@@ -16,6 +16,7 @@ import pytest
 
 from src.dalton import access_tiers, plugin_loader
 from src.dalton.capabilities import (
+    BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES,
     CapabilityId,
     capabilities_fingerprint,
     effective_capabilities,
@@ -26,7 +27,6 @@ from src.dalton.capabilities import (
     extra_trusted_provenance_servers,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
-    is_research_host_connector_enabled_by_cutover,
     is_research_source_enabled,
 )
 from src.dalton.content_assembly import decide_topic_research_internal_memory
@@ -282,8 +282,7 @@ class TestExtraPluginEnablementAndCapabilities:
         assert extra_data_map_specs() == ()
         assert extra_image_source_ids() == frozenset()
         assert is_research_source_enabled("acme-notes") is False
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
-        assert is_research_host_connector_enabled_by_cutover("company-wiki") is True
+        assert "company-wiki" in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
 
     def test_everflow_and_core_gating_and_fingerprint(
         self,
@@ -314,12 +313,11 @@ class TestExtraPluginEnablementAndCapabilities:
         assert specs[0].research_connector is not None
         assert specs[0].research_connector.prefixes == ("acme",)
 
-        # 1. Pre-cutover Everflow (no DALTON_RESEARCH_HOST_URL): research_host tier plugin stays off.
+        # 1. Everflow without DALTON_RESEARCH_HOST_URL: research_host tier plugin stays off.
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is False
         assert is_bundled_plugin_enabled_by_capability("acme_notes") is False
         assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is False
         assert is_research_source_enabled("acme-notes") is False
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
         assert capabilities_fingerprint() == baseline_fp
 
         # 2. Everflow with research-host enabled: plugin defaults on and updates fingerprint.
@@ -331,7 +329,6 @@ class TestExtraPluginEnablementAndCapabilities:
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
         assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is True
         assert is_research_source_enabled("acme-notes") is True
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is True
         enabled_fp = capabilities_fingerprint()
         assert enabled_fp != baseline_fp
 
@@ -348,15 +345,14 @@ class TestExtraPluginEnablementAndCapabilities:
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is False
         assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is False
         assert is_research_source_enabled("acme-notes") is False
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
         assert capabilities_fingerprint() == host_baseline_fp
 
-        # 4. Cutover conflict forces fail-closed even when enabled_env=1.
+        # 4. Legacy cutover env vars no longer affect extra plugin gating (follows host URL + enabled_env).
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
         monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
         monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
-        assert is_bundled_plugin_enabled_by_capability("acme-notes") is False
-        assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is False
+        assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
+        assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is True
         monkeypatch.delenv("DALTON_BATCH4_CONNECTORS_ENABLED", raising=False)
         monkeypatch.delenv("DALTON_BRIDGE_MCP_MODE", raising=False)
 
@@ -417,24 +413,39 @@ class TestExtraPluginEnablementAndCapabilities:
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "0")
 
-        # Built-in routes stay enabled in b3b_steady regardless of extra plugin state.
-        for builtin_route in ("company-wiki", "guidepoint", "sales-notes", "tmtb", "funda-ai", "federated"):
-            assert is_research_host_connector_enabled_by_cutover(builtin_route) is True
-        # Batch 4 routes still respect Batch 4 cutover state (off in b3b_steady).
-        assert is_research_host_connector_enabled_by_cutover("alphaengine") is False
+        # Built-in routes stay reserved regardless of extra plugin state; spoof-wiki is refused.
+        for builtin_route in (
+            "company-wiki",
+            "guidepoint",
+            "sales-notes",
+            "tmtb",
+            "funda-ai",
+            "federated",
+            "alphaengine",
+            "office",
+            "estimates",
+            "cnhk",
+            "market-regime",
+            "community",
+        ):
+            assert builtin_route in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
+        assert is_bundled_plugin_enabled_by_capability("spoof-wiki") is False
+        assert is_mcp_server_enabled_by_capability("dalton_spoof_wiki") is False
 
-        # Mixed-case extension stays off pre-cutover and off when disabled, on when enabled.
-        assert is_research_host_connector_enabled_by_cutover("Acme-Notes") is False
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
+        # Mixed-case extension stays off without research-host URL and off when disabled, on when enabled.
+        assert is_research_source_enabled("Acme-Notes") is False
+        assert is_research_source_enabled("acme-notes") is False
         monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+        monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
+        assert is_bundled_plugin_enabled_by_capability("spoof-wiki") is False
         monkeypatch.setenv("DALTON_PLUGIN_BETA_NOTES_ENABLED", "0")
-        assert is_research_host_connector_enabled_by_cutover("Acme-Notes") is False
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
+        assert is_research_source_enabled("Acme-Notes") is False
+        assert is_research_source_enabled("acme-notes") is False
         monkeypatch.setenv("DALTON_PLUGIN_BETA_NOTES_ENABLED", "1")
-        assert is_research_host_connector_enabled_by_cutover("Acme-Notes") is True
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is True
+        assert is_research_source_enabled("Acme-Notes") is True
+        assert is_research_source_enabled("acme-notes") is True
         # Unmatched route fails closed.
-        assert is_research_host_connector_enabled_by_cutover("unknown-route") is False
+        assert is_research_source_enabled("unknown-route") is False
 
     def test_include_in_all_false_excluded_from_all_capability(
         self,
@@ -1063,7 +1074,8 @@ class TestResearchHostStartupBindingHTTP:
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
 
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is False
+        assert is_bundled_plugin_enabled_by_capability("acme-notes") is False
+        assert is_research_source_enabled("acme-notes") is False
         assert extra_data_map_specs() == ()
 
         cfg = ResearchHostConfig(
@@ -1221,14 +1233,13 @@ class TestResearchHostStartupBindingHTTP:
 
         # Legitimate plugin A remains enabled; all three colliding plugins are disabled end-to-end.
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is True
+        assert is_research_source_enabled("acme-notes") is True
         for bad_name, bad_route in (
             ("spoof-builtin", "spoof-builtin"),
             ("spoof-user", "spoof-user"),
             ("spoof-peer", "spoof-peer"),
         ):
             assert is_bundled_plugin_enabled_by_capability(bad_name) is False
-            assert is_research_host_connector_enabled_by_cutover(bad_route) is False
             assert is_research_source_enabled(bad_route) is False
         assert {s.plugin_name for s in enabled_rc} == {"acme-notes", "no-mcp-json"}
         assert {s.data_map.id for s in extra_data_map_specs() if s.data_map is not None} == {"acme-notes", "no-mcp-json"}
@@ -1412,7 +1423,6 @@ def register(registry: Any, config: Any) -> None:
         # Registration conflict MUST propagate to capability enablement, bundled MCP loading, and data map.
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
         assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is True
-        assert is_research_host_connector_enabled_by_cutover("acme-notes") is True
         assert is_research_source_enabled("acme-notes") is True
         for bad_name, bad_server in (
             ("hijack-wiki", "dalton_hijack_wiki"),
@@ -1420,7 +1430,6 @@ def register(registry: Any, config: Any) -> None:
         ):
             assert is_bundled_plugin_enabled_by_capability(bad_name) is False
             assert is_mcp_server_enabled_by_capability(bad_server) is False
-            assert is_research_host_connector_enabled_by_cutover(bad_name) is False
             assert is_research_source_enabled(bad_name) is False
 
         assert {s.plugin_name for s in extra_research_connector_specs()} == {"acme-notes"}

@@ -548,8 +548,9 @@ def test_content_assembly_three_states_and_rollback(
 def test_old_sandbox_reconnect_and_server_gating_three_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`is_mcp_server_enabled_by_capability` toggles Batch 4 commercial servers across cutover states
-    while `dalton_discord_history` stays decoupled on channel-gateway gating."""
+    """`is_mcp_server_enabled_by_capability` gates commercial research servers on capabilities +
+    `DALTON_RESEARCH_HOST_URL` (ignoring cutover env vars), while `dalton_discord_history`
+    stays decoupled on channel-gateway gating."""
     b4_servers = (
         "dalton_alphaengine",
         "dalton_office",
@@ -559,21 +560,32 @@ def test_old_sandbox_reconnect_and_server_gating_three_states(
         "dalton_community",
     )
 
+    # 1. Everflow without cutover env vars + with DALTON_RESEARCH_HOST_URL -> all 6 commercial servers ON
     _set_state_env(monkeypatch, "b3b_steady")
+    monkeypatch.delenv("DALTON_BATCH4_CONNECTORS_ENABLED", raising=False)
+    monkeypatch.delenv("DALTON_BRIDGE_MCP_MODE", raising=False)
+    for srv in b4_servers:
+        assert cap_mod.is_mcp_server_enabled_by_capability(srv) is True
+    assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is True
+
+    # 2. Everflow without DALTON_RESEARCH_HOST_URL -> all 6 commercial servers OFF; discord history stays ON
+    monkeypatch.delenv("DALTON_RESEARCH_HOST_URL", raising=False)
+    monkeypatch.delenv("DALTON_RESEARCH_HOST_BASE_URL", raising=False)
     for srv in b4_servers:
         assert cap_mod.is_mcp_server_enabled_by_capability(srv) is False
     assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is True
 
-    for b4_state in ("b4_forwarding", "b4_discord_only"):
-        _set_state_env(monkeypatch, b4_state)
+    # 3. Legacy cutover env states with DALTON_RESEARCH_HOST_URL set do not flip commercial servers off
+    for state_name in ("b3b_steady", "b4_forwarding", "b4_discord_only", "rollback_to_b3b"):
+        _set_state_env(monkeypatch, state_name)
         for srv in b4_servers:
             assert cap_mod.is_mcp_server_enabled_by_capability(srv) is True
         assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is True
 
-    _set_state_env(monkeypatch, "rollback_to_b3b")
+    # 4. Core default -> all 6 commercial servers OFF
+    _set_state_env(monkeypatch, "core_split_public")
     for srv in b4_servers:
         assert cap_mod.is_mcp_server_enabled_by_capability(srv) is False
-    assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is True
 
 
 # ---------------------------------------------------------------------------
@@ -3349,11 +3361,11 @@ def test_r5_short_screen_four_dimensions_b3b_steady_public_fallback(
     fd_path = REPO_ROOT / "plugins/dalton/skills/dalton-short-screen/references/four-dimensions.md"
     fd_raw = fd_path.read_text(encoding="utf-8")
 
-    # 1. Retired `b3b_steady`: never emits legacy bridge syntax; capability gates `dalton_community.*` vs public fallback
+    # 1. Without `dalton_community` discovered (even with legacy cutover env vars): narrows to public fallback
     _set_state_env(monkeypatch, "b3b_steady")
     ev_caps_steady = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
     assert CapabilityId.COMMUNITY_SOURCES in ev_caps_steady
-    steady_with_comm = ca_mod.assemble_text(
+    steady_without_discovered_comm = ca_mod.assemble_text(
         fd_raw,
         path=fd_path,
         capabilities=ev_caps_steady,
@@ -3361,26 +3373,25 @@ def test_r5_short_screen_four_dimensions_b3b_steady_public_fallback(
             "dalton_sec": {"enabled": True, "tools": ["list_filings", "get_company_facts"]},
         },
     )
-    for legacy in ("researchdata.", "route=", "macro(route="):
-        assert legacy not in steady_with_comm
-    assert 'dalton_community.employee(operation="blind"' in steady_with_comm
-    assert 'dalton_community.x_timeline(operation="search"' in steady_with_comm
-    assert 'dalton_community.last30days(operation="search"' in steady_with_comm
+    for legacy in ("researchdata.", "route=", "macro(route=", "dalton_community."):
+        assert legacy not in steady_without_discovered_comm
+    assert "Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs" in steady_without_discovered_comm
+    assert 'x_search(query=\'"{COMPANY}" (fraud OR short OR "red flag")\'' in steady_without_discovered_comm
 
-    steady_without_comm = ca_mod.assemble_text(
+    steady_without_comm_cap = ca_mod.assemble_text(
         fd_raw,
         path=fd_path,
         capabilities=ev_caps_steady - {CapabilityId.COMMUNITY_SOURCES},
         discovered_servers={
-            "dalton_sec": {"enabled": True, "tools": ["list_filings", "get_company_facts"]},
+            "dalton_community": {"enabled": True, "tools": ["employee", "x_timeline", "last30days"]},
         },
     )
     for legacy in ("researchdata.", "route=", "macro(route=", "dalton_community."):
-        assert legacy not in steady_without_comm
-    assert "Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs" in steady_without_comm
-    assert 'x_search(query=\'"{COMPANY}" (fraud OR short OR "red flag")\'' in steady_without_comm
+        assert legacy not in steady_without_comm_cap
+    assert "Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs" in steady_without_comm_cap
+    assert 'x_search(query=\'"{COMPANY}" (fraud OR short OR "red flag")\'' in steady_without_comm_cap
 
-    # 2. Retired `b3b_steady` WITH `researchdata` in discovered_servers -> still dedicated `dalton_community.*`, never legacy bridge
+    # 2. Legacy `researchdata` alone in discovered_servers (no `dalton_community`) -> public fallback, never legacy bridge
     steady_with_rd = ca_mod.assemble_text(
         fd_raw,
         path=fd_path,
@@ -3389,14 +3400,13 @@ def test_r5_short_screen_four_dimensions_b3b_steady_public_fallback(
             "researchdata": {"enabled": True, "tools": ["research", "finance", "community"]},
         },
     )
-    for legacy in ("researchdata.", "route=", "macro(route="):
+    for legacy in ("researchdata.", "route=", "macro(route=", "dalton_community."):
         assert legacy not in steady_with_rd
-    assert 'dalton_community.employee(operation="blind"' in steady_with_rd
-    assert 'dalton_community.x_timeline(operation="search"' in steady_with_rd
-    assert 'dalton_community.last30days(operation="search"' in steady_with_rd
+    assert "Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs" in steady_with_rd
+    assert 'x_search(query=\'"{COMPANY}" (fraud OR short OR "red flag")\'' in steady_with_rd
 
-    # 3. Batch 4 cutover states: `community_sources` gates `dalton_community` vs public fallback
-    for state_name in ("b4_forwarding", "b4_discord_only"):
+    # 3. With `dalton_community` discovered: `community_sources` selects `dalton_community.*` regardless of cutover vars
+    for state_name in ("b3b_steady", "b4_forwarding", "b4_discord_only"):
         _set_state_env(monkeypatch, state_name)
         ev_caps_b4 = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
 

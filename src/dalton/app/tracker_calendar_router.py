@@ -238,22 +238,6 @@ async def tracker_calendar_mcp_endpoint(
             eff_timeout=body.timeout_s,
             http_client=get_router_legacy_gws_http_client(),
         )
-        if isinstance(payload, dict) and (
-            payload.get("error_code") == "cutover_mode_conflict"
-            or payload.get("status") == "cutover_mode_conflict"
-        ):
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "code": "cutover_mode_conflict",
-                    "error_code": "cutover_mode_conflict",
-                    "message": str(
-                        payload.get("hint")
-                        or payload.get("error")
-                        or "Conflicting research bridge cutover configuration (cutover_mode_conflict)."
-                    ),
-                },
-            )
 
     return JSONResponse(
         status_code=200,

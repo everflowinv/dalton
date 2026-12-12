@@ -42,9 +42,9 @@ import httpx
 import pytest
 
 from src.dalton.capabilities import (
-    BATCH4_COMMERCIAL_BUNDLED_PLUGINS,
-    BATCH4_COMMERCIAL_MCP_SERVERS,
     CAPABILITY_SPECS,
+    RESEARCH_CONNECTOR_BUNDLED_PLUGINS,
+    RESEARCH_CONNECTOR_MCP_SERVERS,
     CapabilityId,
     ConnectorCutoverState,
     find_capability_env_conflicts,
@@ -178,21 +178,36 @@ def _make_host_app(
 # ---------------------------------------------------------------------------
 
 
+_COMMERCIAL_RESEARCH_SERVERS: tuple[str, ...] = (
+    "dalton_alphaengine",
+    "dalton_office",
+    "dalton_estimates",
+    "dalton_cnhk",
+    "dalton_market_regime",
+    "dalton_community",
+)
+_COMMERCIAL_RESEARCH_PLUGINS: tuple[str, ...] = tuple(
+    name.replace("_", "-") for name in _COMMERCIAL_RESEARCH_SERVERS
+)
+
+
 def test_group_a_cutover_state_machine_and_fail_closed_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
 
-    # Default Everflow state = b3b_steady: Batch 4 commercial connectors NOT mounted in production,
-    # and `dalton_discord_history` defaults OFF until `DALTON_DISCORD_HISTORY_MCP_URL` is explicitly set.
+    # 1. Everflow without DALTON_RESEARCH_HOST_URL: all research connectors (including the 6 commercial ones) are OFF;
+    # `dalton_discord_history` defaults OFF until `DALTON_DISCORD_HISTORY_MCP_URL` is explicitly set.
+    assert set(_COMMERCIAL_RESEARCH_SERVERS).issubset(RESEARCH_CONNECTOR_MCP_SERVERS)
+    assert set(_COMMERCIAL_RESEARCH_PLUGINS).issubset(RESEARCH_CONNECTOR_BUNDLED_PLUGINS)
     assert resolve_connector_cutover_state() == ConnectorCutoverState.B3B_STEADY
-    for srv in BATCH4_COMMERCIAL_MCP_SERVERS:
+    for srv in _COMMERCIAL_RESEARCH_SERVERS:
         assert is_mcp_server_enabled_by_capability(srv) is False
-    for plg in BATCH4_COMMERCIAL_BUNDLED_PLUGINS:
+    for plg in _COMMERCIAL_RESEARCH_PLUGINS:
         assert is_bundled_plugin_enabled_by_capability(plg) is False
     assert is_mcp_server_enabled_by_capability("dalton_discord_history") is False
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is False
-    # Explicitly setting DALTON_DISCORD_HISTORY_MCP_URL mounts it in b3b_steady (decoupled from cutover_state)
+    # Explicitly setting DALTON_DISCORD_HISTORY_MCP_URL mounts it (decoupled from research-host URL and cutover)
     monkeypatch.setenv(
         "DALTON_DISCORD_HISTORY_MCP_URL", "http://host.docker.internal:8962/mcp/discord-history"
     )
@@ -204,44 +219,51 @@ def test_group_a_cutover_state_machine_and_fail_closed_conflict(
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is False
     monkeypatch.delenv("DALTON_DISCORD_HISTORY_MCP_URL", raising=False)
 
-    # b4_forwarding: Batch 4 mounted
+    # 2. Everflow WITHOUT cutover env vars, WITH DALTON_RESEARCH_HOST_URL: all 6 commercial connectors are ON!
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
+    for srv in _COMMERCIAL_RESEARCH_SERVERS:
+        assert is_mcp_server_enabled_by_capability(srv) is True
+    for plg in _COMMERCIAL_RESEARCH_PLUGINS:
+        assert is_bundled_plugin_enabled_by_capability(plg) is True
+
+    # Legacy cutover env vars (valid or conflicting) still feed resolve_connector_cutover_state for legacy bridge,
+    # while service/plugin gating ignores them and follows capabilities + research-host URL only.
     monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
     monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
     monkeypatch.setenv(
         "DALTON_DISCORD_HISTORY_MCP_URL", "http://host.docker.internal:8962/mcp/discord-history"
     )
     assert resolve_connector_cutover_state() == ConnectorCutoverState.B4_FORWARDING
-    for srv in BATCH4_COMMERCIAL_MCP_SERVERS:
-        assert is_mcp_server_enabled_by_capability(srv) is True
-    for plg in BATCH4_COMMERCIAL_BUNDLED_PLUGINS:
-        assert is_bundled_plugin_enabled_by_capability(plg) is True
     assert is_mcp_server_enabled_by_capability("dalton_discord_history") is True
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is True
 
-    # b4_discord_only: same mounting as b4_forwarding
     monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "discord_only")
     assert resolve_connector_cutover_state() == ConnectorCutoverState.B4_DISCORD_ONLY
     assert is_mcp_server_enabled_by_capability("dalton_alphaengine") is True
     assert is_mcp_server_enabled_by_capability("dalton_discord_history") is True
 
-    # cutover_mode_conflict #1: BATCH4=true + MODE=full -> fail-closed for research host servers,
-    # while channel-gateway `dalton_discord_history` stays unaffected by research cutover conflict.
     monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
     assert resolve_connector_cutover_state() == ConnectorCutoverState.CUTOVER_MODE_CONFLICT
     conflicts = find_capability_env_conflicts()
     assert any(c.get("reason") == "cutover_mode_conflict" for c in conflicts)
-    for srv in (*BATCH4_COMMERCIAL_MCP_SERVERS, "dalton_company_wiki", "dalton_guidepoint"):
-        assert is_mcp_server_enabled_by_capability(srv) is False
+    for srv in (*_COMMERCIAL_RESEARCH_SERVERS, "dalton_company_wiki", "dalton_guidepoint"):
+        assert is_mcp_server_enabled_by_capability(srv) is True
     assert is_mcp_server_enabled_by_capability("dalton_discord_history") is True
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is True
 
-    # cutover_mode_conflict #2: BATCH4=false + MODE=forward_migrated -> fail-closed
     monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "false")
     monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
     assert resolve_connector_cutover_state() == ConnectorCutoverState.CUTOVER_MODE_CONFLICT
     conflicts2 = find_capability_env_conflicts()
     assert any(c.get("reason") == "cutover_mode_conflict" for c in conflicts2)
-    assert is_mcp_server_enabled_by_capability("dalton_office") is False
+    assert is_mcp_server_enabled_by_capability("dalton_office") is True
+
+    # 3. Core default: all 6 commercial connectors and bundled plugins are OFF by capability defaults.
+    _clean_env(monkeypatch, app_env="core")
+    for srv in _COMMERCIAL_RESEARCH_SERVERS:
+        assert is_mcp_server_enabled_by_capability(srv) is False
+    for plg in _COMMERCIAL_RESEARCH_PLUGINS:
+        assert is_bundled_plugin_enabled_by_capability(plg) is False
 
 
 @pytest.mark.asyncio
@@ -868,7 +890,7 @@ async def test_group_c_short_observation_gating_restart_gap_and_public_stdio(
         "legacy_forwarded_ingests_by_target": {"wiki": {"real": 1, "probe": 0, "failures": 0}},
     }
 
-    # Pre-live samples: missing boot_id, draining=True, OR ok=False / cutover_mode_conflict
+    # Pre-live samples: missing boot_id, draining=True, OR ok=False
     # MUST NOT set t_metrics_live, start timing, or accumulate counters!
     state = ops_status_mod.update_short_observation_state(
         {},
@@ -893,18 +915,28 @@ async def test_group_c_short_observation_gating_restart_gap_and_public_stdio(
     assert state["t_metrics_live"] is None
     assert state["effective_observation_seconds"] == 0.0
 
-    # ok=False or cutover_mode_conflict on HTTP 200 MUST ALSO NOT open baseline or accumulate!
+    # ok=False on HTTP 200 from either side alone MUST NOT open baseline or accumulate.
     state = ops_status_mod.update_short_observation_state(
         state,
         research_host_status=200,
-        research_host_health={**host_live_0, "ok": False, "status": "cutover_mode_conflict"},
+        research_host_health={**host_live_0, "ok": False},
         legacy_bridge_status=200,
-        legacy_bridge_health={**bridge_live_0, "ok": True, "bridge_mcp_mode": "conflict"},
+        legacy_bridge_health=bridge_live_0,
         now=t_pre3,
     )
     assert state["t_metrics_live"] is None
     assert state["effective_observation_seconds"] == 0.0
-    assert state["pre_live_samples"] == 3
+    state = ops_status_mod.update_short_observation_state(
+        state,
+        research_host_status=200,
+        research_host_health=host_live_0,
+        legacy_bridge_status=200,
+        legacy_bridge_health={**bridge_live_0, "ok": False},
+        now=t_pre3,
+    )
+    assert state["t_metrics_live"] is None
+    assert state["effective_observation_seconds"] == 0.0
+    assert state["pre_live_samples"] == 4
     assert state["services"]["research_host_8951"]["accumulated"] == {}
 
     # First valid live sample on BOTH sides sets t_metrics_live and snapshots baseline without adding pre-live counts!

@@ -1165,11 +1165,13 @@ BUNDLED_PLUGIN_CAPABILITY_MAP: Mapping[str, CapabilityRequirement] = MappingProx
 )
 
 
-# Batch 3 split MCP servers / bundled plugins: enabled by default in Core
-# (subject to their capability requirement), and opted-in in Everflow only once
-# `DALTON_RESEARCH_HOST_URL` (or `DALTON_RESEARCH_HOST_BASE_URL`) is explicitly
-# set in `.env` during cutover (§0.2 #6 single authoritative handler).
-BATCH3_CONNECTOR_MCP_SERVERS: frozenset[str] = frozenset(
+# Split research MCP servers / bundled plugins: enabled by default in Core
+# (subject to their capability requirement), and active in Everflow once
+# `DALTON_RESEARCH_HOST_URL` (or `DALTON_RESEARCH_HOST_BASE_URL`) is configured.
+# `dalton_discord_history` is hosted on `dalton-channel-gateway` and gated
+# independently on `CapabilityId.CHANNEL_DISCORD` + valid HTTP(S)
+# `DALTON_DISCORD_HISTORY_MCP_URL`.
+RESEARCH_CONNECTOR_MCP_SERVERS: frozenset[str] = frozenset(
     {
         "dalton_macro",
         "dalton_company_wiki",
@@ -1179,20 +1181,17 @@ BATCH3_CONNECTOR_MCP_SERVERS: frozenset[str] = frozenset(
         "dalton_tmtb",
         "dalton_funda_ai",
         "dalton_bbg",
+        "dalton_alphaengine",
+        "dalton_office",
+        "dalton_estimates",
+        "dalton_cnhk",
+        "dalton_market_regime",
+        "dalton_community",
     }
 )
 
-BATCH3_CONNECTOR_BUNDLED_PLUGINS: frozenset[str] = frozenset(
-    {
-        "dalton-macro",
-        "dalton-company-wiki",
-        "dalton-research-all",
-        "dalton-guidepoint",
-        "dalton-sales-notes",
-        "dalton-tmtb",
-        "dalton-funda-ai",
-        "dalton-bbg",
-    }
+RESEARCH_CONNECTOR_BUNDLED_PLUGINS: frozenset[str] = frozenset(
+    name.replace("_", "-") for name in RESEARCH_CONNECTOR_MCP_SERVERS
 )
 
 # Batch 3 legacy bridge routes migrated to split connectors / `dalton-research-host`
@@ -1219,68 +1218,8 @@ BATCH3_CUTOVER_INGEST_TARGETS: frozenset[str] = frozenset(
     }
 )
 
-# Batch 4 split MCP servers / bundled plugins: opt-in in Everflow via
-# `DALTON_BATCH4_CONNECTORS_ENABLED=true` + `DALTON_BRIDGE_MCP_MODE=forward_migrated|discord_only`
-# (§6.5 (3) #1). `dalton_discord_history` is hosted on `dalton-channel-gateway` and decoupled
-# from Batch 4 cutover state (gated solely on `CapabilityId.CHANNEL_DISCORD` + valid HTTP(S)
-# `DALTON_DISCORD_HISTORY_MCP_URL`).
-BATCH4_COMMERCIAL_MCP_SERVERS: frozenset[str] = frozenset(
-    {
-        "dalton_alphaengine",
-        "dalton_office",
-        "dalton_estimates",
-        "dalton_cnhk",
-        "dalton_market_regime",
-        "dalton_community",
-    }
-)
-
-BATCH4_COMMERCIAL_BUNDLED_PLUGINS: frozenset[str] = frozenset(
-    {
-        "dalton-alphaengine",
-        "dalton-office",
-        "dalton-estimates",
-        "dalton-cnhk",
-        "dalton-market-regime",
-        "dalton-community",
-    }
-)
-
-BATCH4_CONNECTOR_MCP_SERVERS: frozenset[str] = BATCH4_COMMERCIAL_MCP_SERVERS
-
-BATCH4_CONNECTOR_BUNDLED_PLUGINS: frozenset[str] = BATCH4_COMMERCIAL_BUNDLED_PLUGINS
-
-# The 18 host-side MCP sub-routes forwarded from `:8960/mcp` to `:8951/mcp/<connector>`
-# during the Batch 4 observation window (`DALTON_BRIDGE_MCP_MODE=forward_migrated`).
-BATCH4_HOST_FORWARD_ROUTES: frozenset[str] = frozenset(
-    {
-        # Batch 3b (7 routes)
-        "company-wiki",
-        "guidepoint",
-        "sales-notes",
-        "sales-mail",
-        "tmtb",
-        "funda-ai",
-        "all",
-        # Batch 4 (11 routes)
-        "alphaengine",
-        "transcript",
-        "tmeet",
-        "gcal",
-        "estimates",
-        "cn-hk",
-        "market-regime",
-        "xueqiu",
-        "employee",
-        "last30days",
-        "x-timeline",
-    }
-)
-
-BATCH4_STDIO_PUBLIC_ROUTES: frozenset[str] = frozenset({"sec", "fred", "treasury"})
-
-# Built-in Core / Batch 3b host-side connector route IDs (`/mcp/<route_id>`) that
-# extra plugin manifests must never override or disable.
+# Built-in host-side connector route IDs (`/mcp/<route_id>`) that extra plugin
+# manifests must never override or disable.
 BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
     {
         "company-wiki",
@@ -1290,14 +1229,6 @@ BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
         "funda-ai",
         "federated",
         "bbg",
-    }
-)
-
-# Batch 4 host-side connector route IDs (`/mcp/<route_id>`) and internal routes
-# (`/internal/<subpath>`) that MUST NOT be registered or served during `b3b_steady`
-# or `cutover_mode_conflict` (§6.5 (3) #1).
-BATCH4_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
-    {
         "alphaengine",
         "office",
         "estimates",
@@ -1307,18 +1238,13 @@ BATCH4_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
     }
 )
 
-BATCH4_HOST_INTERNAL_ROUTES: frozenset[str] = frozenset(
-    {
-        "tracker-calendar/runtime-info",
-        "tracker-calendar/legacy-gws",
-    }
-)
-
+# 仅供旧桥及其检查脚本使用，随旧桥删除
 VALID_BRIDGE_MCP_MODES: frozenset[str] = frozenset({"full", "forward_migrated", "discord_only"})
 
 
+# 仅供旧桥及其检查脚本使用，随旧桥删除
 class ConnectorCutoverState(StrEnum):
-    """Canonical connector cutover state shared across backend, `:8951`, and `:8960` (§6.5 (3) #1)."""
+    """Canonical connector cutover state shared across `:8960` and bridge check scripts."""
 
     B3B_STEADY = "b3b_steady"
     B4_FORWARDING = "b4_forwarding"
@@ -1551,6 +1477,7 @@ def find_capability_env_conflicts(
     return conflicts
 
 
+# 仅供旧桥及其检查脚本使用，随旧桥删除
 def resolve_connector_cutover_state(
     *,
     profile: DeploymentProfile | None = None,
@@ -1607,16 +1534,7 @@ def resolve_connector_cutover_state(
     return ConnectorCutoverState.CUTOVER_MODE_CONFLICT
 
 
-def is_batch4_connectors_enabled(
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True iff Everflow Batch 4 split connectors are active (``b4_forwarding`` or ``b4_discord_only``)."""
-    state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    return state in (ConnectorCutoverState.B4_FORWARDING, ConnectorCutoverState.B4_DISCORD_ONLY)
-
-
+# 仅供旧桥及其检查脚本使用，随旧桥删除
 def resolve_bridge_mcp_mode(
     *,
     profile: DeploymentProfile | None = None,
@@ -1698,7 +1616,7 @@ def is_extra_plugin_enabled(
 
     rc = getattr(spec, "research_connector", None)
     if rc is not None:
-        if rc.route_id in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES or rc.route_id in BATCH4_HOST_CONNECTOR_ROUTES:
+        if rc.route_id in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES:
             return False
         if rc.entrypoint is None or not rc.entrypoint.is_file():
             return False
@@ -1716,9 +1634,6 @@ def is_extra_plugin_enabled(
                 return False
 
     if spec.connector_tier == "research_host":
-        cutover_state = resolve_connector_cutover_state(profile=profile, environ=environ)
-        if cutover_state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT:
-            return False
         if not is_batch3_connectors_enabled(profile=profile, environ=environ):
             return False
 
@@ -1861,7 +1776,6 @@ def extra_data_map_specs(
     """Return enabled extra plugin specs that declare a ``data_map`` block."""
     reserved = (
         BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
-        | BATCH4_HOST_CONNECTOR_ROUTES
         | frozenset(BRIDGE_ROUTE_CAPABILITY_MAP.keys())
     )
     return tuple(
@@ -1879,7 +1793,6 @@ def extra_image_source_ids(
     """Return image source IDs declared by enabled extra plugins with ``image_source: true``."""
     reserved = (
         BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
-        | BATCH4_HOST_CONNECTOR_ROUTES
         | frozenset(BRIDGE_ROUTE_CAPABILITY_MAP.keys())
     )
     ids: set[str] = set()
@@ -1892,70 +1805,6 @@ def extra_image_source_ids(
             if src_id and src_id not in reserved:
                 ids.add(src_id)
     return frozenset(ids)
-
-
-def is_research_host_connector_enabled_by_cutover(
-    connector_id: str | None,
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True iff a research-host ``/mcp/<connector_id>`` route is allowed under the cutover state.
-
-    Shared by host connector registration, runtime request admission, and tests:
-    - ``cutover_mode_conflict``: fail-closed (False for ALL old and new connectors).
-    - Batch 4 connectors (``BATCH4_HOST_CONNECTOR_ROUTES``): enabled ONLY in
-      ``b4_forwarding`` / ``b4_discord_only`` (never in ``b3b_steady`` or ``core_split_public``).
-    - Built-in Batch 3b / Core connectors (``BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES``):
-      enabled in all valid non-conflict states and never overridden by extra plugins.
-    - Extra plugins: normalized lowercase lookup; fail-closed when no matching enabled
-      ``research_host`` plugin declaration exists.
-    """
-    cleaned = str(connector_id or "").strip().lower()
-    if not cleaned:
-        return False
-    state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    if state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT:
-        return False
-    if cleaned in BATCH4_HOST_CONNECTOR_ROUTES:
-        return state in (
-            ConnectorCutoverState.B4_FORWARDING,
-            ConnectorCutoverState.B4_DISCORD_ONLY,
-        )
-    if cleaned in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES:
-        return True
-    from src.dalton.plugin_loader import find_extra_plugin_by_route_id
-
-    extra_spec = find_extra_plugin_by_route_id(cleaned, environ=environ)
-    if (
-        extra_spec is not None
-        and extra_spec.connector_tier == "research_host"
-        and extra_spec.research_connector is not None
-        and extra_spec.research_connector.route_id == cleaned
-    ):
-        return is_extra_plugin_enabled(extra_spec, profile=profile, environ=environ)
-    return False
-
-
-def is_research_host_internal_route_enabled_by_cutover(
-    subpath: str | None,
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True iff a research-host ``/internal/<subpath>`` route is allowed under the cutover state."""
-    cleaned = str(subpath or "").strip().lstrip("/").lower()
-    if not cleaned:
-        return False
-    state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    if state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT:
-        return False
-    if cleaned in BATCH4_HOST_INTERNAL_ROUTES:
-        return state in (
-            ConnectorCutoverState.B4_FORWARDING,
-            ConnectorCutoverState.B4_DISCORD_ONLY,
-        )
-    return True
 
 
 def is_discord_history_connector_url_valid(
@@ -2012,28 +1861,16 @@ def is_mcp_server_enabled_by_capability(
     profile: DeploymentProfile | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> bool:
-    """Return True iff the named MCP server is active under profile cutover and capabilities."""
+    """Return True iff the named MCP server is active under capabilities and host configuration."""
     cleaned = str(server_name or "").strip()
     if not cleaned:
         return True
-    cutover_state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    if cutover_state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT and (
-        cleaned in BATCH3_CONNECTOR_MCP_SERVERS
-        or cleaned in BATCH4_CONNECTOR_MCP_SERVERS
-    ):
-        return False
-    if cleaned in BATCH3_CONNECTOR_MCP_SERVERS and not is_batch3_connectors_enabled(
+    if cleaned in RESEARCH_CONNECTOR_MCP_SERVERS and not is_batch3_connectors_enabled(
         profile=profile, environ=environ
     ):
         return False
     if cleaned == "dalton_discord_history":
         if not is_discord_history_connector_url_valid(profile=profile, environ=environ):
-            return False
-    elif cleaned in BATCH4_COMMERCIAL_MCP_SERVERS:
-        if cutover_state not in (
-            ConnectorCutoverState.B4_FORWARDING,
-            ConnectorCutoverState.B4_DISCORD_ONLY,
-        ):
             return False
     if cleaned not in MCP_SERVER_CAPABILITY_MAP:
         from src.dalton.plugin_loader import find_extra_plugin_by_mcp_server
@@ -2081,7 +1918,7 @@ def is_bundled_plugin_enabled_by_capability(
     profile: DeploymentProfile | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> bool:
-    """Return True iff the named bundled plugin is active under profile cutover and capabilities.
+    """Return True iff the named bundled plugin is active under capabilities and host configuration.
 
     Accepts both manifest names (``dalton-data``) and directory names
     (``dalton_data``) so raw directory reads and API lookups always agree.
@@ -2090,24 +1927,12 @@ def is_bundled_plugin_enabled_by_capability(
     if not cleaned:
         return True
     normalized = cleaned.replace("_", "-") if "_" in cleaned else cleaned
-    cutover_state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    if cutover_state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT and (
-        normalized in BATCH3_CONNECTOR_BUNDLED_PLUGINS
-        or normalized in BATCH4_CONNECTOR_BUNDLED_PLUGINS
-    ):
-        return False
-    if normalized in BATCH3_CONNECTOR_BUNDLED_PLUGINS and not is_batch3_connectors_enabled(
+    if normalized in RESEARCH_CONNECTOR_BUNDLED_PLUGINS and not is_batch3_connectors_enabled(
         profile=profile, environ=environ
     ):
         return False
     if normalized == "dalton-discord-history":
         if not is_discord_history_connector_url_valid(profile=profile, environ=environ):
-            return False
-    elif normalized in BATCH4_COMMERCIAL_BUNDLED_PLUGINS:
-        if cutover_state not in (
-            ConnectorCutoverState.B4_FORWARDING,
-            ConnectorCutoverState.B4_DISCORD_ONLY,
-        ):
             return False
     in_map = cleaned in BUNDLED_PLUGIN_CAPABILITY_MAP or (
         "_" in cleaned and normalized in BUNDLED_PLUGIN_CAPABILITY_MAP

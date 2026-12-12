@@ -2016,14 +2016,10 @@ def _is_valid_metrics_health(
     health: dict[str, Any] | None,
     required_counter_fields: tuple[str, ...],
 ) -> bool:
-    """Return True iff health is HTTP 200, `ok=True`, non-conflict, non-empty `boot_id`, `draining is False`, and all required counter dicts."""
+    """Return True iff health is HTTP 200, `ok=True`, non-empty `boot_id`, `draining is False`, and all required counter dicts."""
     if http_status != 200 or not isinstance(health, dict):
         return False
     if health.get("ok") is not True:
-        return False
-    if str(health.get("status") or "").strip().lower() == "cutover_mode_conflict":
-        return False
-    if str(health.get("bridge_mcp_mode") or "").strip().lower() == "conflict":
         return False
     raw_boot = health.get("boot_id")
     if not isinstance(raw_boot, str) or not raw_boot.strip():

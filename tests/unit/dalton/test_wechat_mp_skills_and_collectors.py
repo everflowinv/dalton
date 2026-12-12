@@ -374,8 +374,6 @@ def test_thesis_delta_skill_config_contract_consistency_with_wechat_mp_supplemen
     from src.dalton.workflows.contracts import load_contract
 
     _enable_wechat_mp_env(monkeypatch)
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "discord_only")
 
     td_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-thesis-delta"
     skill_path = td_dir / "SKILL.md"

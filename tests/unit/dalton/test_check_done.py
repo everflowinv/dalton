@@ -8808,8 +8808,6 @@ async def test_build_dalton_tools_check_done_uses_workspace_discovery_view(
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("APP_ENV", "dalton")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "discord_only")
 
     _patch_knowledge(monkeypatch, [])
     _patch_verdicts(
