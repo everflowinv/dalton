@@ -1194,30 +1194,6 @@ RESEARCH_CONNECTOR_BUNDLED_PLUGINS: frozenset[str] = frozenset(
     name.replace("_", "-") for name in RESEARCH_CONNECTOR_MCP_SERVERS
 )
 
-# Batch 3 legacy bridge routes migrated to split connectors / `dalton-research-host`
-# once `is_batch3_connectors_enabled()` is True (§6.4b (1) #3).
-BATCH3_CUTOVER_BRIDGE_ROUTES: frozenset[str] = frozenset(
-    {
-        "sec",
-        "fred",
-        "treasury",
-        "company-wiki",
-        "guidepoint",
-        "sales-notes",
-        "sales-mail",
-        "tmtb",
-        "funda-ai",
-        "all",
-    }
-)
-
-BATCH3_CUTOVER_INGEST_TARGETS: frozenset[str] = frozenset(
-    {
-        "wiki",
-        "sales-notes",
-    }
-)
-
 # Built-in host-side connector route IDs (`/mcp/<route_id>`) that extra plugin
 # manifests must never override or disable.
 BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
@@ -1238,22 +1214,7 @@ BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
     }
 )
 
-# 仅供旧桥及其检查脚本使用，随旧桥删除
-VALID_BRIDGE_MCP_MODES: frozenset[str] = frozenset({"full", "forward_migrated", "discord_only"})
-
-
-# 仅供旧桥及其检查脚本使用，随旧桥删除
-class ConnectorCutoverState(StrEnum):
-    """Canonical connector cutover state shared across `:8960` and bridge check scripts."""
-
-    B3B_STEADY = "b3b_steady"
-    B4_FORWARDING = "b4_forwarding"
-    B4_DISCORD_ONLY = "b4_discord_only"
-    CORE_SPLIT_PUBLIC = "core_split_public"
-    CUTOVER_MODE_CONFLICT = "cutover_mode_conflict"
-
-
-# Profile, capability, and cutover control keys that MUST reside exclusively in
+# Profile and capability control keys that MUST reside exclusively in
 # the shared repository `.env` (never in host service credential files).
 CAPABILITY_CONTROL_ENV_KEYS: frozenset[str] = frozenset(
     {
@@ -1262,14 +1223,12 @@ CAPABILITY_CONTROL_ENV_KEYS: frozenset[str] = frozenset(
         "DALTON_HOST_PLATFORM",
         "DALTON_RESEARCH_HOST_URL",
         "DALTON_RESEARCH_HOST_BASE_URL",
-        "DALTON_BATCH4_CONNECTORS_ENABLED",
-        "DALTON_BRIDGE_MCP_MODE",
     }
 )
 
 
 def is_capability_control_env_key(key: str | None) -> bool:
-    """Return True if ``key`` controls deployment profile, capabilities, or cutover state."""
+    """Return True if ``key`` controls deployment profile or capabilities."""
     cleaned = str(key or "").strip()
     if not cleaned:
         return False
@@ -1291,8 +1250,8 @@ def load_deployment_capability_env(
       2. Shared repository root ``.env`` via ``src.dalton.config_env.load_shared_dotenv``
          (supports ``DALTON_REPO_ENV_FILE`` / ``DALTON_DOTENV_PATH`` and ``PYTHON_DOTENV_DISABLED``).
       3. Optional host-side private service credential file (e.g.
-         ``~/.config/dalton/research-host.env`` or ``~/.config/dalton/researchdata-bridge.env``).
-         Profile, capability, and cutover control keys (``is_capability_control_env_key``)
+         ``~/.config/dalton/research-host.env``).
+         Profile and capability control keys (``is_capability_control_env_key``)
          are ALWAYS ignored from ``service_env_file`` with a warning so services can never
          diverge from the shared repository ``.env``.
     """
@@ -1324,7 +1283,7 @@ def load_deployment_capability_env(
                     continue
                 if is_capability_control_env_key(key):
                     logger.warning(
-                        "Ignoring capability/profile/cutover control key %r in service env file %s "
+                        "Ignoring capability/profile control key %r in service env file %s "
                         "(control keys must be defined only in shared repository .env)",
                         key,
                         resolved_svc,
@@ -1350,18 +1309,15 @@ def find_capability_env_conflicts(
     service_env_file: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
     extra_sources: Mapping[str, Mapping[str, str]] | None = None,
-    expected_bridge_env_file: Path | str | None = None,
 ) -> list[dict[str, Any]]:
-    """Detect profile/capability/cutover env overrides and host routing conflicts (§6.4b (1) #1).
+    """Detect profile/capability env overrides and host routing conflicts (§6.4b (1) #1).
 
     Checks:
-      1. Any capability/profile/cutover control key placed in ``service_env_file``.
+      1. Any capability/profile control key placed in ``service_env_file``.
       2. Process env (``environ``) or ``extra_sources`` (e.g. ``launchctl getenv``,
          loaded ``.plist`` ``EnvironmentVariables``, running host processes) overriding
          control keys relative to ``repo_env_file``.
-      3. ``DALTON_BRIDGE_ENV_FILE`` resolving to an unexpected path (while allowing the
-         canonical resolved ``~/.config/dalton/researchdata-bridge.env`` path).
-      4. ``DALTON_GUIDEPOINT_MCP_URL`` injected in ``extra_sources`` or overriding
+      3. ``DALTON_GUIDEPOINT_MCP_URL`` injected in ``extra_sources`` or overriding
          ``service_env_file``.
     """
     from src.dalton.config_env import parse_and_resolve_dotenv, resolve_shared_dotenv_path
@@ -1393,12 +1349,6 @@ def find_capability_env_conflicts(
                         }
                     )
 
-    expected_bridge_path = (
-        Path(expected_bridge_env_file).expanduser().resolve()
-        if expected_bridge_env_file is not None and str(expected_bridge_env_file).strip()
-        else (Path.home() / ".config" / "dalton" / "researchdata-bridge.env").resolve()
-    )
-
     def _scan_mapping(source_name: str, mapping: Mapping[str, str], *, is_external: bool) -> None:
         for key, raw_val in sorted(mapping.items()):
             val = str(raw_val or "").strip()
@@ -1424,18 +1374,6 @@ def find_capability_env_conflicts(
                             "reason": "control_key_injected",
                         }
                     )
-            elif key == "DALTON_BRIDGE_ENV_FILE" and val:
-                actual_path = Path(val).expanduser().resolve()
-                if actual_path != expected_bridge_path:
-                    conflicts.append(
-                        {
-                            "source": source_name,
-                            "key": key,
-                            "value": str(actual_path),
-                            "expected_value": str(expected_bridge_path),
-                            "reason": "unexpected_bridge_env_file_path",
-                        }
-                    )
             elif key == "DALTON_GUIDEPOINT_MCP_URL" and val:
                 svc_gp = str(svc_vals.get("DALTON_GUIDEPOINT_MCP_URL") or "").strip()
                 if is_external or (svc_gp and val != svc_gp):
@@ -1454,103 +1392,7 @@ def find_capability_env_conflicts(
         for src_name, src_map in extra_sources.items():
             _scan_mapping(str(src_name), src_map, is_external=True)
 
-    # Validate Batch 4 cutover control key consistency on the merged repo + process env (§6.5 (3) #1).
-    effective_check_env = dict(repo_vals)
-    effective_check_env.update(proc_env)
-    try:
-        cutover_state = resolve_connector_cutover_state(environ=effective_check_env)
-    except ValueError:
-        cutover_state = ConnectorCutoverState.CUTOVER_MODE_CONFLICT
-    if cutover_state is ConnectorCutoverState.CUTOVER_MODE_CONFLICT:
-        conflicts.append(
-            {
-                "source": "effective_env",
-                "key": "DALTON_BATCH4_CONNECTORS_ENABLED,DALTON_BRIDGE_MCP_MODE",
-                "value": (
-                    f"enabled={effective_check_env.get('DALTON_BATCH4_CONNECTORS_ENABLED', '')!r},"
-                    f"mode={effective_check_env.get('DALTON_BRIDGE_MCP_MODE', '')!r}"
-                ),
-                "reason": "cutover_mode_conflict",
-            }
-        )
-
     return conflicts
-
-
-# 仅供旧桥及其检查脚本使用，随旧桥删除
-def resolve_connector_cutover_state(
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> ConnectorCutoverState:
-    """Resolve the single authoritative connector cutover state (§6.5 (3) #1).
-
-    - ``DeploymentProfile.CORE`` -> ``core_split_public``.
-    - ``DeploymentProfile.EVERFLOW``:
-      - ``DALTON_BATCH4_CONNECTORS_ENABLED=false`` (default) + ``DALTON_BRIDGE_MCP_MODE=full`` (default)
-        -> ``b3b_steady``.
-      - ``true`` + ``forward_migrated`` -> ``b4_forwarding``.
-      - ``true`` + ``discord_only`` -> ``b4_discord_only``.
-      - Any mismatched combination or invalid value -> ``cutover_mode_conflict`` (fail-closed).
-    """
-    env = os.environ if environ is None else environ
-    active_profile = (
-        resolve_profile(
-            app_env=env.get("APP_ENV", "") if environ is not None else None,
-            dalton_profile=env.get("DALTON_PROFILE", "") if environ is not None else None,
-        )
-        if profile is None
-        else profile
-    )
-    if active_profile is DeploymentProfile.CORE:
-        return ConnectorCutoverState.CORE_SPLIT_PUBLIC
-
-    raw_b4 = env.get("DALTON_BATCH4_CONNECTORS_ENABLED")
-    b4_cleaned = str(raw_b4 or "").strip().lower()
-    if not b4_cleaned:
-        b4_enabled = False
-    elif parse_env_bool(b4_cleaned):
-        b4_enabled = True
-    elif b4_cleaned in FALSY_ENV_VALUES:
-        b4_enabled = False
-    else:
-        return ConnectorCutoverState.CUTOVER_MODE_CONFLICT
-
-    raw_mode = env.get("DALTON_BRIDGE_MCP_MODE")
-    mode_cleaned = str(raw_mode or "").strip().lower()
-    if not mode_cleaned:
-        mcp_mode = "full"
-    elif mode_cleaned in VALID_BRIDGE_MCP_MODES:
-        mcp_mode = mode_cleaned
-    else:
-        return ConnectorCutoverState.CUTOVER_MODE_CONFLICT
-
-    if not b4_enabled and mcp_mode == "full":
-        return ConnectorCutoverState.B3B_STEADY
-    if b4_enabled and mcp_mode == "forward_migrated":
-        return ConnectorCutoverState.B4_FORWARDING
-    if b4_enabled and mcp_mode == "discord_only":
-        return ConnectorCutoverState.B4_DISCORD_ONLY
-    return ConnectorCutoverState.CUTOVER_MODE_CONFLICT
-
-
-# 仅供旧桥及其检查脚本使用，随旧桥删除
-def resolve_bridge_mcp_mode(
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> str:
-    """Return effective legacy bridge MCP mode: ``full``, ``forward_migrated``, ``discord_only``, ``none``, or ``conflict``."""
-    state = resolve_connector_cutover_state(profile=profile, environ=environ)
-    if state is ConnectorCutoverState.B3B_STEADY:
-        return "full"
-    if state is ConnectorCutoverState.B4_FORWARDING:
-        return "forward_migrated"
-    if state is ConnectorCutoverState.B4_DISCORD_ONLY:
-        return "discord_only"
-    if state is ConnectorCutoverState.CORE_SPLIT_PUBLIC:
-        return "none"
-    return "conflict"
 
 
 _EXTRA_PLUGIN_REGISTRATION_CONFLICTS: dict[Path, tuple[str, ...]] = {}
@@ -2129,42 +1971,6 @@ def is_research_source_enabled(
     return False
 
 
-def is_bridge_route_migrated_to_connector(
-    route_id: str | None,
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True iff legacy bridge MCP ``route_id`` has cut over to Batch 3 connectors (§6.4b (1) #3)."""
-    cleaned = str(route_id or "").strip().lower()
-    if cleaned not in BATCH3_CUTOVER_BRIDGE_ROUTES:
-        return False
-    return is_batch3_connectors_enabled(profile=profile, environ=environ)
-
-
-def is_bridge_ingest_migrated_to_connector(
-    target: str | None,
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True iff legacy bridge ingest endpoint ``target`` has cut over to ``research-host`` (§6.4b (1) #3)."""
-    cleaned = str(target or "").strip().lower().strip("/")
-    alias_map = {
-        "wiki": "wiki",
-        "wiki/ingest": "wiki",
-        "company-wiki": "wiki",
-        "company_wiki": "wiki",
-        "sales-notes": "sales-notes",
-        "sales_notes": "sales-notes",
-        "sales-notes/ingest": "sales-notes",
-    }
-    normalized = alias_map.get(cleaned, cleaned)
-    if normalized not in BATCH3_CUTOVER_INGEST_TARGETS:
-        return False
-    return is_batch3_connectors_enabled(profile=profile, environ=environ)
-
-
 # ---------------------------------------------------------------------------
 # Declarative registries for anti-leakage gate tests (§3.4 #1)
 # ---------------------------------------------------------------------------
@@ -2549,8 +2355,6 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("integrations_router.py", "feishu_integration_internal_events_endpoint"): CORE_CAPABILITY,
         # --- tracker_calendar_router.py (Everflow earnings tracker gate, §5.3, §6 item 2) ---
         ("tracker_calendar_router.py", "tracker_calendar_mcp_endpoint"): CapabilityId.FUND_AUTOMATIONS,
-        # --- market_digest_mail_router.py (Everflow market-digest Feishu mail token exchange, §4.1(2)) ---
-        ("market_digest_mail_router.py", "market_digest_mail_token_endpoint"): CapabilityId.FUND_AUTOMATIONS,
         # --- report_profiles_router.py (report profiles the exposed skills declare) ---
         ("report_profiles_router.py", "list_report_profiles"): CORE_CAPABILITY,
     }

@@ -8,8 +8,8 @@ Responsibilities:
    `environment`, `synthetic` / `synthetic_seed`, `request_trace`, `journal` / `llm_journal`,
    `conversation_usages`, `assertions`, `summary_title`, `key_findings`, `notes`,
    `valid`, `invalid_reasons`).
-2. Validate `synthetic` declarations against the 6 allowed injection categories and the
-   explicit `COMMITTED_TEST_HOOKS` registry with full-string (`fullmatch`) and exact matching (P0J §1.5, L37).
+2. Validate `synthetic` declarations against the allowed injection categories with full-string
+   (`fullmatch`) and exact matching (P0J §1.5, L37).
 3. Enforce `INTERNAL_SERVICE_TOKEN` per-user identity and live backend health on all runs (L40),
    and enforce the formal evidence gate (`--record`: clean working tree, merged into `origin/dalton/main`
    after `git fetch`, backend SHA/dirty parity, and pre-run `check_env` pass) before running or writing
@@ -72,7 +72,6 @@ VALID_REALRUN_SCRIPTS = frozenset(
         "g3_publish.py",
         "g4_autonomy.py",
         "g6_lenses.py",
-        "g7_bridge.py",
     }
 )
 
@@ -235,22 +234,9 @@ ALLOWED_SYNTHETIC_KINDS = frozenset(
         "knowledge_api_agenda",
         "knowledge_api_import_fixture",
         "watch_state_unsee_filing",
-        "committed_test_hook",
         "committed_fixture_input",
     }
 )
-
-COMMITTED_TEST_HOOKS: dict[str, dict[str, str]] = {
-    "scripts/dalton/researchdata_bridge.py": {
-        "module": "scripts/dalton/researchdata_bridge.py",
-        "code_location": "scripts/dalton/researchdata_bridge.py:168-190",
-        "flags": "DALTON_BRIDGE_TEST_MODE / DALTON_BRIDGE_TEST_DELAY_S",
-        "description": (
-            "Simulate >240s upstream delay on researchdata_bridge.py via "
-            "DALTON_BRIDGE_TEST_MODE and DALTON_BRIDGE_TEST_DELAY_S (G7.A)."
-        ),
-    },
-}
 
 FORBIDDEN_SYNTHETIC_SUBSTRINGS = (
     "direct_signal_insert",
@@ -457,20 +443,6 @@ def _validate_entry_point_for_kind(
             raise ValueError(
                 f"Synthetic kind 'watch_state_unsee_filing' requires exact 'dalton_watch_state.state.seen_accessions', got: {ep!r}"
             )
-    elif kind == "committed_test_hook":
-        for hook_key, meta in COMMITTED_TEST_HOOKS.items():
-            if not meta.get("code_location"):
-                raise ValueError(f"COMMITTED_TEST_HOOKS[{hook_key!r}] is missing mandatory 'code_location'")
-        valid_hook_entries = set(COMMITTED_TEST_HOOKS.keys()) | {
-            meta["code_location"]
-            for meta in COMMITTED_TEST_HOOKS.values()
-            if meta.get("code_location")
-        }
-        if ep not in valid_hook_entries:
-            raise ValueError(
-                f"Synthetic kind 'committed_test_hook' entry_point {ep!r} is not registered in "
-                f"COMMITTED_TEST_HOOKS {sorted(valid_hook_entries)}"
-            )
     elif kind == "committed_fixture_input":
         if not _FIXTURE_REL_PATH_RE.fullmatch(ep):
             raise ValueError(
@@ -487,7 +459,7 @@ def validate_synthetic_declarations(
     *,
     repo_root: Path = REPO_ROOT,
 ) -> list[dict[str, Any]]:
-    """Validate `synthetic` list against P0G §0.2 / P0J §1.5 6 allowed injection categories and COMMITTED_TEST_HOOKS."""
+    """Validate `synthetic` list against allowed injection categories."""
     validated: list[dict[str, Any]] = []
     for item in synthetic:
         if not isinstance(item, dict):

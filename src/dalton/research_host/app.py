@@ -663,7 +663,6 @@ class ResearchHostRuntime:
                 for s in (
                     self.config.admin_token,
                     *self.config.extra_caller_admin_secrets,
-                    *self.registry.caller_admin_secrets,
                 )
                 if s
             )

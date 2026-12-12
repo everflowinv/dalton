@@ -458,9 +458,9 @@ def _adapter_transport(
 ) -> Any:
     def transport(tool: str, arguments: dict[str, Any], timeout: int = 150) -> dict[str, Any]:
         def submit(params: dict[str, Any]) -> _Ready:
-            operation = params["arguments"]["operation"]
+            operation = params["name"]
             submits.append(operation)
-            produced = submit_result(operation, params["arguments"]["params"])
+            produced = submit_result(operation, params["arguments"].get("params", {}))
             if isinstance(produced, BaseException):
                 return _Ready(error=produced)
             return _Ready(produced)

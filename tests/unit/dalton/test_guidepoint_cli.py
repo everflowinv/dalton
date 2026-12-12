@@ -374,3 +374,71 @@ def test_guidepoint_preflight_and_launcher_resolve_identical_paths(tmp_path: Pat
         assert launcher_res["env_source"] == expected_src, name
         assert Path(launcher_res["tokens_file"]).resolve() == Path(preflight_res["tokens_file"]).resolve(), name
         assert preflight_res["effective_env"].get("GP_ENV_SOURCE") == launcher_res["env_source"], name
+
+
+def test_gp_search_and_data_gateway_read_research_host_env_not_legacy_bridge_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dg = _load_module("test_dg_host_env_mod", RESEARCH_SCRIPTS / "data_gateway.py")
+    fake_home = tmp_path / "home"
+    cfg_dir = fake_home / ".config" / "dalton"
+    cfg_dir.mkdir(parents=True)
+    legacy_env = cfg_dir / "researchdata-bridge.env"
+    legacy_env.write_text(
+        "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18960/legacy\n"
+        "DALTON_RESEARCH_HOST_TOKEN=legacy-tok\n"
+        "DALTON_HOST_DIRECT_PAUSED=1\n",
+        encoding="utf-8",
+    )
+    host_env = cfg_dir / "research-host.env"
+    host_env.write_text(
+        "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18951/host\n"
+        "DALTON_RESEARCH_HOST_TOKEN=host-tok\n",
+        encoding="utf-8",
+    )
+    override_host_env = tmp_path / "custom-research-host.env"
+    override_host_env.write_text(
+        "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18952/override\n"
+        "DALTON_RESEARCH_HOST_TOKEN=override-tok\n"
+        "DALTON_HOST_DIRECT_PAUSED=1\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(legacy_env))
+    monkeypatch.setenv("DALTON_MAINTENANCE_ADMISSION_FILE", str(tmp_path / "missing-gate.json"))
+    for key in (
+        "DALTON_RESEARCH_HOST_ENV_FILE",
+        "DALTON_GUIDEPOINT_MCP_URL",
+        "DALTON_RESEARCH_HOST_TOKEN",
+        "DALTON_HOST_DIRECT_PAUSED",
+        "DALTON_BRIDGE_INTERNAL_CALL",
+        "DALTON_OPS_CONTROLLED_PROBE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    # Default ~/.config/dalton/research-host.env is read; researchdata-bridge.env is ignored
+    assert gp._resolve_base_url() == "http://127.0.0.1:18951/host"
+    assert gp._resolve_host_token() == "host-tok"
+    assert gp._is_host_direct_paused() is False
+    assert dg._resolve_guidepoint_mcp_url() == "http://127.0.0.1:18951/host"
+    assert dg._resolve_research_host_token() == "host-tok"
+    assert dg._is_host_direct_paused() is False
+
+    # DALTON_RESEARCH_HOST_ENV_FILE override is honored
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_ENV_FILE", str(override_host_env))
+    assert gp._resolve_base_url() == "http://127.0.0.1:18952/override"
+    assert gp._resolve_host_token() == "override-tok"
+    assert gp._is_host_direct_paused() is True
+    assert dg._resolve_guidepoint_mcp_url() == "http://127.0.0.1:18952/override"
+    assert dg._resolve_research_host_token() == "override-tok"
+    assert dg._is_host_direct_paused() is True
+
+    # Process environment still takes precedence over research-host.env
+    monkeypatch.setenv("DALTON_GUIDEPOINT_MCP_URL", "http://127.0.0.1:18999/env")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "env-tok")
+    assert gp._resolve_base_url() == "http://127.0.0.1:18999/env"
+    assert gp._resolve_host_token() == "env-tok"
+    assert dg._resolve_guidepoint_mcp_url() == "http://127.0.0.1:18999/env"
+    assert dg._resolve_research_host_token() == "env-tok"

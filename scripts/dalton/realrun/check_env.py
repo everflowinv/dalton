@@ -13,7 +13,7 @@ Checks in order:
    - Sends a minimal `POST /api/v1/threads/messages` turn as `realrun-pm-a` using a subscription model (`gemini-4-hydrogen-low-oauth`),
      verifying HTTP 200 (covering the Redis wake listener pool) and a `conversation_usages` row recorded under `user_id == "realrun-pm-a"` with `cash_usd == 0.0`.
 4. `bridge`:
-   - `http://127.0.0.1:8960/healthz` returns 200 and one real MCP `tools/call` read succeeds.
+   - `http://127.0.0.1:8951/healthz` returns 200 and one real MCP `tools/call` read succeeds.
 5. `deployment`:
    - Reports whether the backend is running in `docker` or `host` mode.
 6. `static_script_scan`:
@@ -60,7 +60,6 @@ from scripts.dalton.realrun.journal_dump import (  # noqa: E402
     format_iso_utc,
 )
 
-BRIDGE_ENV_FILE = Path.home() / ".config" / "dalton" / "researchdata-bridge.env"
 RESEARCH_HOST_ENV_FILE = Path.home() / ".config" / "dalton" / "research-host.env"
 
 _FROM_SRC_RE = re.compile(r"\b(?:from|import)\s+src\b")
@@ -69,27 +68,17 @@ _FOR_CHECK_ENV_PROBE_RE = re.compile(r"\b_for_check_env_probe\b")
 _FN_OVERRIDE_RE = re.compile(r"\b[a-zA-Z0-9_]*_fn\s*=")
 
 
-def _read_bridge_token() -> str:
-    if BRIDGE_ENV_FILE.is_file():
-        for line in BRIDGE_ENV_FILE.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith("DALTON_BRIDGE_TOKEN="):
-                return line.split("=", 1)[1].strip().strip("'").strip('"')
-    return os.environ.get("DALTON_BRIDGE_TOKEN", "").strip()
-
-
 def _read_research_host_token() -> str:
     tok = os.environ.get("DALTON_RESEARCH_HOST_TOKEN", "").strip()
     if tok:
         return tok
-    for p in (RESEARCH_HOST_ENV_FILE, BRIDGE_ENV_FILE):
-        if p.is_file():
-            for line in p.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line.startswith("DALTON_RESEARCH_HOST_TOKEN="):
-                    val = line.split("=", 1)[1].strip().strip("'").strip('"')
-                    if val:
-                        return val
+    if RESEARCH_HOST_ENV_FILE.is_file():
+        for line in RESEARCH_HOST_ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("DALTON_RESEARCH_HOST_TOKEN="):
+                val = line.split("=", 1)[1].strip().strip("'").strip('"')
+                if val:
+                    return val
     return ""
 
 

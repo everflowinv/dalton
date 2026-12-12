@@ -39,10 +39,7 @@ def test_session_token_absent_from_sandbox_job_env_and_caller_env(
 ) -> None:
     """Sandbox job environment and Dalton caller env contain only job paths and
     HMAC-signed bridge claims—never a browser session token or cookie."""
-    monkeypatch.setattr(
-        "src.dalton.settings.get_dalton_bridge_admin_token",
-        lambda: "bridge-admin-test-secret",
-    )
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "research-admin-test-secret")
     fake_workspace = SimpleNamespace(
         mcp_client_config="/workspace/.system/mcp_client.json",
         join=lambda rel: f"/workspace/{rel}",

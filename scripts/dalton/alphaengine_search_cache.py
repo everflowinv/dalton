@@ -1,7 +1,7 @@
 """Host-side SQLite exact search cache for AlphaEngine (`search_library` & `transcript`).
 
 Stdlib-only (`sqlite3`, `asyncio`, `hashlib`, `json`, `unicodedata`) so
-``researchdata_bridge.py`` can import it with zero external dependencies.
+host services can import it with zero external dependencies.
 All disk I/O runs inside ``asyncio.to_thread`` under a thread lock with WAL
 mode and short transactions; any database open/read/write failure logs a single
 warning and degrades cleanly to passthrough.
@@ -32,7 +32,7 @@ try:
 except ImportError:
     import log_redaction as _log_redaction  # type: ignore[no-redef]
 
-logger = logging.getLogger("researchdata_bridge")
+logger = logging.getLogger("alphaengine_search_cache")
 
 CACHE_KEY_VERSION = 4
 LEGACY_CACHE_KEY_VERSION_V3 = 3
@@ -2365,7 +2365,7 @@ class AlphaEngineSearchCache:
 class AlphaEngineSearchCircuitBreaker:
     """In-process circuit breaker for AlphaEngine search (`search_library` / `transcript`).
 
-    `researchdata_bridge.py` runs as a single process (`asyncio` event loop), so
+    The host connector runs as a single process (`asyncio` event loop), so
     an in-memory breaker has no multi-worker split-brain issues. `get_document`
     (read) uses an independent upstream quota and is unaffected by this breaker.
     """

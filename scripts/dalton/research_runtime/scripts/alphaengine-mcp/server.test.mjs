@@ -1574,12 +1574,41 @@ test('book_institution_meeting errors clearly when institution chat ID is unconf
   );
   assert.equal(calls, 0);
 
-  // Verify env file fallback resolves ALPHAENGINE_INSTITUTION_CHAT_ID
+  // Verify env file fallback resolves ALPHAENGINE_INSTITUTION_CHAT_ID (alphaengine.env -> research-host.env)
   const dir = mkdtempSync(path.join(tmpdir(), 'ae-booking-env-'));
   try {
     const envPath = path.join(dir, 'alphaengine.env');
+    const hostEnvPath = path.join(dir, 'research-host.env');
     writeFileSync(envPath, '# comment\nALPHAENGINE_INSTITUTION_CHAT_ID="example@chatroom"\n', 'utf8');
+    writeFileSync(hostEnvPath, 'ALPHAENGINE_INSTITUTION_CHAT_ID="host@chatroom"\n', 'utf8');
     assert.equal(resolveInstitutionChatId({ env: {}, envFiles: [envPath] }), 'example@chatroom');
+    assert.equal(
+      resolveInstitutionChatId({
+        env: {
+          ALPHAENGINE_ENV_FILE: envPath,
+          DALTON_RESEARCH_HOST_ENV_FILE: hostEnvPath,
+        },
+      }),
+      'example@chatroom',
+    );
+    assert.equal(
+      resolveInstitutionChatId({
+        env: {
+          ALPHAENGINE_ENV_FILE: path.join(dir, 'missing-alphaengine.env'),
+          DALTON_RESEARCH_HOST_ENV_FILE: hostEnvPath,
+        },
+      }),
+      'host@chatroom',
+    );
+    assert.equal(
+      resolveInstitutionChatId({
+        env: {
+          ALPHAENGINE_ENV_FILE: path.join(dir, 'missing-alphaengine.env'),
+          DALTON_RESEARCH_HOST_ENV_FILE: path.join(dir, 'missing-research-host.env'),
+        },
+      }),
+      '',
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

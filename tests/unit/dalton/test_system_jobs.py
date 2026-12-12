@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import subprocess
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +17,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import AsyncConnection
 
-import scripts.dalton.researchdata_bridge as bridge_mod
 import src.dalton.autonomy.preflight as preflight_mod
 import src.dalton.autonomy.schedule as schedule_mod
 import src.dalton.autonomy.system_jobs as system_jobs_mod
@@ -983,171 +980,19 @@ async def test_preflight_400s_heartbeat_keeps_execution_alive_beyond_300s_stale_
 
 
 
-@pytest.mark.asyncio
-async def test_bridge_admin_token_separation_and_backend_callers(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Verify bridge separates MCP token (`DALTON_BRIDGE_TOKEN`) from admin token (`DALTON_BRIDGE_ADMIN_TOKEN`),
-    fails closed when admin token is unset, and backend callers (`embedder.py`, `system_jobs.py`) use `get_dalton_bridge_admin_token()`.
-    """
-    import src.dalton.settings as settings_mod
-
-    env_file = tmp_path / "researchdata-bridge.env"
-    env_file.write_text(
-        "DALTON_BRIDGE_TOKEN=mcp-sandbox-token-111\n"
-        "DALTON_BRIDGE_ADMIN_TOKEN=admin-host-token-222\n",
-        encoding="utf-8",
-    )
-
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.delenv("DALTON_BRIDGE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
-
-    cfg = bridge_mod.BridgeConfig()
-    assert cfg.token == "mcp-sandbox-token-111"
-    assert cfg.admin_token == "admin-host-token-222"
-    cfg.repo_root = Path(__file__).resolve().parents[3]
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    monkeypatch.setattr(
-        bridge,
-        "handle_embed",
-        create_autospec(
-            bridge.handle_embed,
-            return_value=(200, {"ok": True, "embeddings": [[0.1, 0.2]], "model": "gemini-embedding-001"}),
-        ),
-    )
-    monkeypatch.setattr(
-        bridge,
-        "handle_get_ops_jobs",
-        create_autospec(
-            bridge.handle_get_ops_jobs,
-            return_value=(200, {"ok": True, "jobs": [{"key": "ops-db-backup"}]}),
-        ),
-    )
-
-    async def _send_http_req(
-        target_bridge: bridge_mod.ResearchDataBridge,
-        method: str,
-        path: str,
-        headers: dict[str, str] | None = None,
-        body_obj: dict[str, Any] | None = None,
-    ) -> tuple[int, dict[str, Any]]:
-        reader = asyncio.StreamReader()
-        body_bytes = json.dumps(body_obj).encode("utf-8") if body_obj is not None else b""
-        hdr_lines = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1:8960"]
-        if body_bytes:
-            hdr_lines.append("Content-Type: application/json")
-            hdr_lines.append(f"Content-Length: {len(body_bytes)}")
-        for hk, hv in (headers or {}).items():
-            hdr_lines.append(f"{hk}: {hv}")
-        raw_req = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("utf-8") + body_bytes
-        reader.feed_data(raw_req)
-        reader.feed_eof()
-        buf = bytearray()
-        writer = create_autospec(asyncio.StreamWriter, instance=True)
-        writer.write.side_effect = buf.extend
-        writer.drain.return_value = None
-        writer.close.return_value = None
-        writer.wait_closed.return_value = None
-        await bridge_mod._handle_client(target_bridge, reader, writer)
-        resp_text = buf.decode("utf-8", errors="replace")
-        head, body_str = resp_text.split("\r\n\r\n", 1)
-        status_code = int(head.splitlines()[0].split(" ")[1])
-        return status_code, (json.loads(body_str) if body_str.strip() else {})
-
-    mcp_headers = {"Authorization": "Bearer mcp-sandbox-token-111"}
-    admin_headers = {"Authorization": "Bearer admin-host-token-222"}
-
-    # 1. Calling /embed, /jobs/ops with MCP token returns 401/403
-    code_embed_mcp, _ = await _send_http_req(
-        bridge, "POST", "/embed", headers=mcp_headers, body_obj={"texts": ["hello"]}
-    )
-    assert code_embed_mcp in (401, 403)
-
-    code_ops_mcp, _ = await _send_http_req(
-        bridge, "GET", "/jobs/ops", headers=mcp_headers
-    )
-    assert code_ops_mcp in (401, 403)
-
-    # Future non-MCP routes (e.g. /notify) also go through _require_admin_token before routing
-    code_future_mcp, _ = await _send_http_req(
-        bridge, "POST", "/notify", headers=mcp_headers, body_obj={"msg": "hi"}
-    )
-    assert code_future_mcp in (401, 403)
-
-    # 2. Calling /embed, /jobs/ops with admin token succeeds (200)
-    code_embed_admin, body_embed_admin = await _send_http_req(
-        bridge, "POST", "/embed", headers=admin_headers, body_obj={"texts": ["hello"]}
-    )
-    assert code_embed_admin == 200
-    assert body_embed_admin["ok"] is True
-
-    code_ops_admin, body_ops_admin = await _send_http_req(
-        bridge, "GET", "/jobs/ops", headers=admin_headers
-    )
-    assert code_ops_admin == 200
-    assert body_ops_admin["ok"] is True
-
-    # 3. MCP endpoint (/mcp) accepts both MCP token and admin token
-    ping_rpc = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
-    code_mcp_tok, body_mcp_tok = await _send_http_req(
-        bridge, "POST", "/mcp", headers=mcp_headers, body_obj=ping_rpc
-    )
-    assert code_mcp_tok == 200
-    assert body_mcp_tok == {"jsonrpc": "2.0", "id": 1, "result": {}}
-
-    code_mcp_admin, body_mcp_admin = await _send_http_req(
-        bridge, "POST", "/mcp", headers=admin_headers, body_obj=ping_rpc
-    )
-    assert code_mcp_admin == 200
-    assert body_mcp_admin == {"jsonrpc": "2.0", "id": 1, "result": {}}
-
-    # 4. When DALTON_BRIDGE_ADMIN_TOKEN is NOT configured, all admin endpoints fail closed (401/403) and startup logs warning
-    env_no_admin = tmp_path / "no-admin.env"
-    env_no_admin.write_text("DALTON_BRIDGE_TOKEN=mcp-sandbox-token-111\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_no_admin))
-    monkeypatch.delenv("DALTON_BRIDGE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
-
-    caplog.clear()
-    with caplog.at_level("WARNING"):
-        cfg_no_admin = bridge_mod.BridgeConfig()
-        assert cfg_no_admin.admin_token == ""
-        bridge_no_admin = bridge_mod.ResearchDataBridge(cfg_no_admin)
-    assert any("DALTON_BRIDGE_ADMIN_TOKEN" in rec.message for rec in caplog.records)
-
-    for method, path, body in (
-        ("POST", "/embed", {"texts": ["hello"]}),
-        ("GET", "/jobs/ops", None),
-    ):
-        code_fail_closed, _ = await _send_http_req(
-            bridge_no_admin, method, path, headers=mcp_headers, body_obj=body
-        )
-        assert code_fail_closed in (401, 403)
-
-    # MCP still works when admin token is unset
-    code_mcp_still_ok, _ = await _send_http_req(
-        bridge_no_admin, "POST", "/mcp", headers=mcp_headers, body_obj=ping_rpc
-    )
-    assert code_mcp_still_ok == 200
-
-    # 5. Admin token getter remains active while legacy bridge callers are retired
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "admin-token-val")
-    assert settings_mod.get_dalton_bridge_admin_token() == "admin-token-val"
+def test_legacy_bridge_callers_are_retired() -> None:
+    """Legacy bridge host callers are removed from `system_jobs` and `data_map.health`."""
     assert not hasattr(system_jobs_mod, "_call_host_bridge")
     assert not hasattr(health_mod, "resolve_researchdata_endpoint_and_token")
 
 
-def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
+def test_plugins_config_and_sandbox_env_exclude_research_admin_token(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Verify sandbox output boundaries (`Sandbox._build_sandbox_env_vars` and
-    `ToolFunctionGenerator.generate_client_config`) scrub `DALTON_BRIDGE_ADMIN_TOKEN`
+    `ToolFunctionGenerator.generate_client_config`) scrub `DALTON_RESEARCH_ADMIN_TOKEN`
     by actual value after `src/harness/config/plugins.py` expands `${VAR}` placeholders:
     1) referencing admin token via another env variable name;
     2) carrying admin token in URL (and headers);
@@ -1157,9 +1002,9 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
     from harness.core.sandbox.sandbox import Sandbox
     from harness.core.tool_generator import ToolFunctionGenerator
 
-    admin_secret = "super-secret-bridge-admin-token-do-not-leak"
+    admin_secret = "super-secret-research-admin-token-do-not-leak"
     mcp_secret = "sandbox-mcp-token-allowed"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_secret)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_secret)
     monkeypatch.setenv("DALTON_BRIDGE_TOKEN", mcp_secret)
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "internal-platform-secret")
 
@@ -1172,7 +1017,7 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
             {
                 "name": "test_admin_token_guard",
                 "version": "1.0.0",
-                "description": "Test bundle for bridge admin token boundary scrubbing",
+                "description": "Test bundle for research admin token boundary scrubbing",
             }
         ),
         encoding="utf-8",
@@ -1186,15 +1031,15 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
                         "command": "python3",
                         "args": ["env_server.py"],
                         "env": {
-                            "CUSTOM_ADMIN_ENV_KEY": "${DALTON_BRIDGE_ADMIN_TOKEN}",
+                            "CUSTOM_ADMIN_ENV_KEY": "${DALTON_RESEARCH_ADMIN_TOKEN}",
                             "SAFE_VAR": "safe-value",
                         },
                     },
                     "leak_url_srv": {
                         "type": "streamable-http",
-                        "url": "http://host.docker.internal:8960/mcp/${DALTON_BRIDGE_ADMIN_TOKEN}",
+                        "url": "http://host.docker.internal:8960/mcp/${DALTON_RESEARCH_ADMIN_TOKEN}",
                         "headers": {
-                            "X-Custom-Admin": "Bearer ${DALTON_BRIDGE_ADMIN_TOKEN}",
+                            "X-Custom-Admin": "Bearer ${DALTON_RESEARCH_ADMIN_TOKEN}",
                         },
                     },
                     "leak_args_srv": {
@@ -1202,7 +1047,7 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
                         "command": "python3",
                         "args": [
                             "args_server.py",
-                            "--admin-token=${DALTON_BRIDGE_ADMIN_TOKEN}",
+                            "--admin-token=${DALTON_RESEARCH_ADMIN_TOKEN}",
                             "--normal-flag=1",
                         ],
                     },
@@ -1217,7 +1062,7 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
     )
     monkeypatch.setattr(plugins_mod, "BUNDLES_DIR", test_plugins_dir)
 
-    # Load through the real plugins.py loader (which expands ${DALTON_BRIDGE_ADMIN_TOKEN} into plaintext)
+    # Load through the real plugins.py loader (which expands ${DALTON_RESEARCH_ADMIN_TOKEN} into plaintext)
     loaded_servers = plugins_mod.bundled_mcp_servers()
     by_name = {s.name: s for s in loaded_servers}
     assert by_name["leak_env_srv"].env["CUSTOM_ADMIN_ENV_KEY"] == admin_secret
@@ -1279,8 +1124,8 @@ def test_plugins_config_and_sandbox_env_exclude_bridge_admin_token(
     assert "url" in caplog.text
     assert "args[1]" in caplog.text
 
-    # 4. When DALTON_BRIDGE_ADMIN_TOKEN is empty, the check is skipped
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "")
+    # 4. When DALTON_RESEARCH_ADMIN_TOKEN is empty, the check is skipped
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "")
     clean_loaded = plugins_mod.bundled_mcp_servers()
     sandbox_stub._builtin_servers.return_value = clean_loaded
     env_when_unset = Sandbox._build_sandbox_env_vars(sandbox_stub, {})
@@ -1294,7 +1139,7 @@ def test_sandbox_env_vars_never_resolve_admin_token_placeholders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Lock the merged env-var loop in ``Sandbox._build_sandbox_env_vars``:
-    an *unexpanded* ``${DALTON_BRIDGE_ADMIN_TOKEN}`` / ``${INTERNAL_SERVICE_TOKEN}``
+    an *unexpanded* ``${DALTON_RESEARCH_ADMIN_TOKEN}`` / ``${INTERNAL_SERVICE_TOKEN}``
     reference under any config key must never resolve into the sandbox env,
     while bridge URLs (``DALTON_RESEARCHDATA_URL`` etc.) still do — on both the
     Dalton oss path and upstream's platform-secret withholding path."""
@@ -1302,7 +1147,7 @@ def test_sandbox_env_vars_never_resolve_admin_token_placeholders(
     from harness.core.sandbox.sandbox import Sandbox
 
     admin_secret = "admin-placeholder-secret"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_secret)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_secret)
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "internal-platform-secret")
     monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "http://host.docker.internal:8960")
     monkeypatch.setenv("DALTON_BRIDGE_TOKEN", "mcp-token-ok")
@@ -1315,7 +1160,7 @@ def test_sandbox_env_vars_never_resolve_admin_token_placeholders(
             env={
                 "DALTON_RESEARCHDATA_URL": "${DALTON_RESEARCHDATA_URL}",
                 "DALTON_BRIDGE_TOKEN": "${DALTON_BRIDGE_TOKEN}",
-                "RENAMED_ADMIN": "${DALTON_BRIDGE_ADMIN_TOKEN}",
+                "RENAMED_ADMIN": "${DALTON_RESEARCH_ADMIN_TOKEN}",
                 "RENAMED_INTERNAL": "${INTERNAL_SERVICE_TOKEN}",
                 "PLAIN_VALUE": "plain-ok",
             },
@@ -1365,8 +1210,8 @@ def test_sandbox_env_and_mcp_config_exclude_internal_service_token(
 
     internal_secret = "internal-service-secret-do-not-leak"
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", internal_secret)
-    # Phase 1 runs with the bridge admin token unset.
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
+    # Phase 1 runs with the research admin token unset.
+    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("DALTON_BRIDGE_TOKEN", "mcp-token-allowed")
 
     test_plugins_dir = tmp_path / "plugins"
@@ -1465,7 +1310,7 @@ def test_sandbox_env_and_mcp_config_exclude_internal_service_token(
     # Phase 2: with the admin token configured too, a server leaking either
     # token is disabled — each token scrubs independently of the other.
     admin_secret = "admin-secret-phase-two"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_secret)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_secret)
     loaded_both = plugins_mod.bundled_mcp_servers()
     by_name_both = {s.name: s for s in loaded_both}
     sandbox_stub._builtin_servers.return_value = loaded_both
@@ -1500,7 +1345,7 @@ def test_transformed_command_log_redacts_management_tokens(
 
     admin_secret = "admin-secret-for-log-test"
     internal_secret = "internal-secret-for-log-test"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_secret)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_secret)
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", internal_secret)
     monkeypatch.delenv("DALTON_BRIDGE_TOKEN", raising=False)
 
@@ -1536,176 +1381,6 @@ def test_transformed_command_log_redacts_management_tokens(
     assert "--internal=***" in emitted
 
 
-@pytest.mark.asyncio
-async def test_realtime_ops_jobs_and_calendar_interval(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify real-time ops jobs inspection (pg-backup + backend-watchdog, no ops-log-rotate)
-    and DST-safe host schedule metadata calculation.
-    """
-    import plistlib
-    from datetime import datetime, timedelta
-
-    pg_log = tmp_path / "dalton-pg-backup.log"
-    pg_plist = tmp_path / "com.dalton.pg-backup.plist"
-    wd_plist = tmp_path / "com.dalton.backend-watchdog.plist"
-    wd_failures = tmp_path / ".watchdog_failures"
-
-    pg_log.write_text(
-        "2026-10-25 04:00:01 ok 750M /Users/alice/Backups/dalton-pg-20261025-040000.dump\n"
-        "2026-10-26 07:42:19 ok 784M /Users/alice/Backups/dalton-pg-20261026-074111.dump\n\n",
-        encoding="utf-8",
-    )
-    pg_plist.write_bytes(
-        plistlib.dumps(
-            {
-                "Label": "com.dalton.pg-backup",
-                "StartCalendarInterval": {"Hour": 4, "Minute": 30},
-            }
-        )
-    )
-    wd_plist.write_bytes(
-        plistlib.dumps(
-            {
-                "Label": "com.dalton.backend-watchdog",
-                "StartInterval": 60,
-            }
-        )
-    )
-    wd_failures.write_text("0\n", encoding="utf-8")
-
-    monkeypatch.setenv("DALTON_PG_BACKUP_LOG_FILE", str(pg_log))
-    monkeypatch.setenv("DALTON_PG_BACKUP_PLIST_FILE", str(pg_plist))
-    monkeypatch.setenv("DALTON_BACKEND_WATCHDOG_PLIST_FILE", str(wd_plist))
-    monkeypatch.setenv("DALTON_WATCHDOG_FAILURES_FILE", str(wd_failures))
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    real_subprocess_run = subprocess.run
-    expected_uid = os.getuid()
-    expected_cmds = {
-        ("launchctl", "print", f"gui/{expected_uid}/com.dalton.pg-backup"),
-        ("launchctl", "print", f"gui/{expected_uid}/com.dalton.backend-watchdog"),
-    }
-
-    def _fake_subprocess_run(
-        cmd: list[str],
-        *,
-        env: Any = None,
-        capture_output: bool = False,
-        text: bool = False,
-        timeout: float | None = None,
-        check: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = env
-        assert tuple(cmd) in expected_cmds
-        assert timeout == 2.0
-        assert capture_output is True
-        assert text is True
-        assert check is False
-        target = cmd[2]
-        if target.endswith("/com.dalton.pg-backup"):
-            return subprocess.CompletedProcess(cmd, 0, stdout="state = waiting\n", stderr="")
-        return subprocess.CompletedProcess(cmd, 113, stdout="", stderr="Could not find service")
-
-    monkeypatch.setattr(
-        bridge_mod.subprocess,
-        "run",
-        create_autospec(real_subprocess_run, side_effect=_fake_subprocess_run),
-    )
-
-    code, payload = await bridge.handle_get_ops_jobs()
-    assert code == 200
-    assert payload["ok"] is True
-    jobs = payload["jobs"]
-    assert [j["key"] for j in jobs] == ["ops-db-backup", "ops-backend-watchdog"]
-
-    db_job = jobs[0]
-    assert db_job["status"] == "on"
-    assert db_job["last_result"] == "成功（784M）"
-    assert "/Users/alice" not in str(db_job["last_result"])
-    parsed_db_last = datetime.fromisoformat(db_job["last_run_at"])
-    assert parsed_db_last.tzinfo is not None
-    assert (parsed_db_last.year, parsed_db_last.month, parsed_db_last.day) == (2026, 10, 26)
-    assert (parsed_db_last.hour, parsed_db_last.minute, parsed_db_last.second) == (7, 42, 19)
-    parsed_db_next = datetime.fromisoformat(db_job["next_run_at"])
-    assert parsed_db_next.tzinfo is not None
-    assert (parsed_db_next.hour, parsed_db_next.minute) == (4, 30)
-
-    wd_job = jobs[1]
-    assert wd_job["status"] == "off"
-    assert wd_job["last_result"] == "健康"
-    parsed_wd_last = datetime.fromisoformat(wd_job["last_run_at"])
-    parsed_wd_next = datetime.fromisoformat(wd_job["next_run_at"])
-    assert parsed_wd_next - parsed_wd_last == timedelta(seconds=60)
-
-    # Check failure formatting for pg-backup and backend-watchdog, plus timeout -> unknown
-    pg_log.write_text(
-        "2026-10-26 08:00:00 fail 0B /Users/alice/Backups/dalton-pg-failed.dump\n",
-        encoding="utf-8",
-    )
-    wd_failures.write_text("3\n", encoding="utf-8")
-
-    def _timeout_subprocess_run(
-        cmd: list[str],
-        *,
-        capture_output: bool = False,
-        text: bool = False,
-        timeout: float | None = None,
-        check: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        assert tuple(cmd) in expected_cmds
-        assert timeout == 2.0
-        assert capture_output is True
-        assert text is True
-        assert check is False
-        raise subprocess.TimeoutExpired(cmd=cmd, timeout=2.0)
-
-    monkeypatch.setattr(
-        bridge_mod.subprocess,
-        "run",
-        create_autospec(real_subprocess_run, side_effect=_timeout_subprocess_run),
-    )
-
-    _, payload_fail = await bridge.handle_get_ops_jobs()
-    db_fail, wd_fail = payload_fail["jobs"]
-    assert db_fail["status"] == "unknown"
-    assert db_fail["last_result"] == "失败"
-    assert wd_fail["status"] == "unknown"
-    assert wd_fail["last_result"] == "连续失败 3 次"
-
-    # Non-negative integer check on watchdog failures: negative or arbitrary text sets last_result=None
-    for invalid_content in ("-1\n", "corrupted /Users/alice/secret\n", ""):
-        wd_failures.write_text(invalid_content, encoding="utf-8")
-        _, payload_invalid = await bridge.handle_get_ops_jobs()
-        assert payload_invalid["jobs"][1]["last_result"] is None
-
-    # Verify _compute_next_calendar_interval_iso across DST boundary (2026-10-31 -> 2026-11-01 04:30 in America/New_York is -05:00)
-    from zoneinfo import ZoneInfo
-
-    ny_tz = ZoneInfo("America/New_York")
-    fake_localtime = tmp_path / "localtime"
-    fake_localtime.symlink_to("/var/db/timezone/zoneinfo/America/New_York")
-    now_before_dst_end = datetime(2026, 10, 31, 12, 0, 0, tzinfo=ny_tz)
-    next_iso_dst = bridge_mod.ResearchDataBridge._compute_next_calendar_interval_iso(
-        {"StartCalendarInterval": {"Hour": 4, "Minute": 30}},
-        now=now_before_dst_end,
-        localtime_path=fake_localtime,
-    )
-    assert next_iso_dst == "2026-11-01T04:30:00-05:00"
-
-    # Weekday / Day / Month in StartCalendarInterval returns None
-    for unsupported_key in ("Weekday", "Day", "Month"):
-        assert (
-            bridge_mod.ResearchDataBridge._compute_next_calendar_interval_iso(
-                {"StartCalendarInterval": {"Hour": 4, "Minute": 30, unsupported_key: 1}},
-                now=now_before_dst_end,
-                localtime_path=fake_localtime,
-            )
-            is None
-        )
 
 
 def test_summarize_last_execution_custom_reason() -> None:

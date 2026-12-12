@@ -1114,7 +1114,7 @@ async def test_scheduler_pre_claim_defers_when_primary_admin_or_secrets_missing(
 async def test_running_conversation_reads_new_tier_on_next_tool_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "test-bridge-admin-token-0123456789abcdef")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "test-research-admin-token-0123456789abcdef")
     db = UnifiedFakeDB()
     db.roles = {
         INTERNAL_ID: {"user_id": INTERNAL_ID, "tier": "internal", "granted_by": "env_import"},

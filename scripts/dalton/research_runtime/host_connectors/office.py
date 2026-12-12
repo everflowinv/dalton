@@ -451,7 +451,6 @@ class OfficeConnector:
         self.admin_token = str(
             admin_token
             or env.get("DALTON_RESEARCH_ADMIN_TOKEN")
-            or env.get("DALTON_BRIDGE_ADMIN_TOKEN")
             or ""
         ).strip()
         self._tmeet_runner = tmeet_runner

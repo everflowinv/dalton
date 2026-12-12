@@ -125,7 +125,6 @@ def _clean_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DALTON_CAP_TRANSCRIPTION", raising=False)
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TICKET_SECRET", raising=False)
     monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("DALTON_WS_ALLOW_QUERY_TOKEN", raising=False)
     monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", "")
     dalton_auth._auth_settings_cache = None
@@ -333,7 +332,6 @@ class TestAuthModeStartupValidationAndTranscriptionSecret:
         monkeypatch.setenv("DALTON_AUTH_MODE", "local")
         monkeypatch.setenv("JWT_SIGNING_SECRET", TEST_JWT_SECRET)
         monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "s" * 40)
-        monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "b" * 40)
         assert get_dalton_transcription_ticket_hmac_key() is None
 
         # 3. Local mode with transcription enabled fails startup without dedicated secret

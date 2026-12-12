@@ -549,7 +549,6 @@ async def test_research_host_credential_isolation_and_wiki_ingest_idempotency(
     monkeypatch.setenv("DALTON_CAP_COMPANY_WIKI", "true")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "host-sandbox-token-aaa")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "admin-backend-token-bbb")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "hmac-caller-secret-ccc")
 
     assert "admin-backend-token-bbb" in dalton_settings.managed_secret_token_values()
     assert dalton_settings.redact_managed_tokens("Bearer admin-backend-token-bbb") == "Bearer ***"
@@ -1186,7 +1185,6 @@ async def test_ingest_tools_pre_cutover_vs_post_cutover_routing_and_or_capabilit
 
     # Unconfigured DALTON_RESEARCH_HOST_URL fails closed (never falls back to legacy :8960 bridge)
     _clean_profile_env(monkeypatch, profile="everflow")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "bridge-admin-1")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "host-admin-2")
 
     seen_calls: list[tuple[str, str]] = []

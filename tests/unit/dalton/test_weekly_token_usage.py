@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import AsyncConnection, AsyncCursor
 
-from scripts.dalton.researchdata_bridge import resolve_host_run_command_spec
+from scripts.dalton.research_runtime.host_runner.helpers import resolve_host_run_command_spec
 from src.dalton.app.internal_usage_router import (
     BY_MODEL_AGGREGATION_SQL,
     BY_MODEL_DAILY_AGGREGATION_SQL,
@@ -813,15 +813,13 @@ def test_data_copy_card_senders_split_oversized_cards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """token_weekly_usage_tracker, cron_command_tasks.etf_dry_run_outbox, and eve_tracking_mirror split oversized cards."""
+    """token_weekly_usage_tracker and cron_command_tasks.etf_dry_run_outbox split oversized cards."""
     import importlib.util
-    from argparse import Namespace
 
     monkeypatch.setenv("DALTON_DATA_TASK_FEISHU_TRACKING_CHAT_ID", "oc_placeholder_tracking")
 
     repo_root = Path(__file__).resolve().parents[3]
     data_scripts = repo_root / "scripts" / "dalton" / "data_assets" / "scripts"
-    rr_scripts = repo_root / "scripts" / "dalton" / "research_runtime" / "scripts"
 
     send_spec = importlib.util.spec_from_file_location(
         "_data_feishu_send_card", data_scripts / "feishu_send_card.py"
@@ -865,29 +863,6 @@ def test_data_copy_card_senders_split_oversized_cards(
     assert len(etf_outbox["feishu_cards"]) > 1
     for item in etf_outbox["feishu_cards"]:
         assert send_mod.is_feishu_card_within_envelope(item["card"])
-
-    # 3. eve_tracking_mirror._load_cards
-    mirror_spec = importlib.util.spec_from_file_location(
-        "_eve_mirror", rr_scripts / "eve_tracking_mirror.py"
-    )
-    assert mirror_spec and mirror_spec.loader
-    mirror_mod = importlib.util.module_from_spec(mirror_spec)
-    mirror_spec.loader.exec_module(mirror_mod)
-    md_file = tmp_path / "eve.md"
-    md_file.write_text(big_md, encoding="utf-8")
-    old_sys_path = list(sys.path)
-    sys.path.insert(0, str(rr_scripts))
-    try:
-        sys.modules.pop("feishu_send_card", None)
-        loaded_cards = mirror_mod._load_cards(
-            Namespace(card_json_file=None, file=str(md_file), title="Eve 跟踪", subtitle="")
-        )
-    finally:
-        sys.path[:] = old_sys_path
-        sys.modules.pop("feishu_send_card", None)
-    assert len(loaded_cards) > 1
-    for card_item in loaded_cards:
-        assert send_mod.is_feishu_card_within_envelope(card_item)
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,7 @@
 
 ## 0. 通用准备
 
-1. **加载环境变量**（每个新终端执行一次；探针从这些变量读取属主、自动化 ID、数据库和研究桥地址）：
+1. **加载环境变量**（每个新终端执行一次；探针从这些变量读取属主、自动化 ID、数据库和研究宿主地址）：
 
    ```bash
    set -a && source .env && set +a
@@ -16,13 +16,13 @@
    ```
 
    - 通过：`echo "${DALTON_TRACKER_CALENDAR_OWNER_ID:+owner_set} ${DALTON_TRACKER_CALENDAR_AUTOMATION_ID:+automation_set}"` 输出 `owner_set automation_set`。
-2. **确认哪个宿主进程在服务财报日历**：研究桥（`:8960`，`~/.config/dalton/researchdata-bridge.env`，LaunchAgent `com.dalton.researchdata-bridge`）或研究宿主（`:8951`，`~/.config/dalton/research-host.env`，LaunchAgent `com.dalton.research-host`）。两份文件都可能写有 `DALTON_GCAL_BACKEND`。
+2. **确认研究宿主（`:8951`）的财报日历配置**：研究宿主配置文件为 `~/.config/dalton/research-host.env`（LaunchAgent `com.dalton.research-host`）。确认当前 `DALTON_GCAL_BACKEND` 取值：
 
    ```bash
-   grep -H '^DALTON_GCAL_BACKEND=' ~/.config/dalton/research-host.env ~/.config/dalton/researchdata-bridge.env
+   grep -H '^DALTON_GCAL_BACKEND=' ~/.config/dalton/research-host.env
    ```
 
-   - 通过：记下每个出现该变量的文件；第 3 节切换和第 5 节回退时这些文件一起改。探针输出的 `bridge_gcal_backend` 是宿主侧的最终判据。
+   - 通过：确认该配置值；第 3 节切换和第 5 节回退时更新 `~/.config/dalton/research-host.env` 并重启 `com.dalton.research-host`。探针输出的 `bridge_gcal_backend` 是宿主侧的最终判据。
 
 ## 1. 预演：切流用到的每个命令先跑一遍
 
@@ -120,11 +120,10 @@
    ```
 
    - 通过：`/health` 返回成功，`printenv` 输出 `official_mcp`。
-2. **改宿主变量并重启宿主进程**：在第 0 节第 2 步记下的每个文件里设 `DALTON_GCAL_BACKEND=official_mcp`，重启对应进程：
+2. **改宿主变量并重启研究宿主**：在 `~/.config/dalton/research-host.env` 里设 `DALTON_GCAL_BACKEND=official_mcp`，重启 `com.dalton.research-host`：
 
    ```bash
-   launchctl kickstart -k "gui/$(id -u)/com.dalton.researchdata-bridge"
-   launchctl kickstart -k "gui/$(id -u)/com.dalton.research-host"   # 仅当 research-host.env 写有该变量
+   launchctl kickstart -k "gui/$(id -u)/com.dalton.research-host"
    bash scripts/dalton/check_bridge.sh
    ```
 
@@ -260,11 +259,10 @@
 观察期内第 3 节第 5 步的核对不符、或第 3 节第 3/4 步不通过时回退。回退按「先宿主、后后端」的顺序。
 
 1. **暂停并排空**：同第 2 节第 1、4 步。通过：`drain` 退出码 `0`。
-2. **宿主切回**：第 0 节第 2 步记下的文件里设 `DALTON_GCAL_BACKEND=legacy_gws`，然后：
+2. **宿主切回**：在 `~/.config/dalton/research-host.env` 里设 `DALTON_GCAL_BACKEND=legacy_gws`，然后：
 
    ```bash
-   launchctl kickstart -k "gui/$(id -u)/com.dalton.researchdata-bridge"
-   launchctl kickstart -k "gui/$(id -u)/com.dalton.research-host"   # 仅当 research-host.env 写有该变量
+   launchctl kickstart -k "gui/$(id -u)/com.dalton.research-host"
    bash scripts/dalton/check_bridge.sh
    ```
 

@@ -23,10 +23,8 @@ Detects all legacy call shapes:
 
 Exemptions are strictly narrowed to specific compatibility branches rather than whole
 directories or whole skill/probe files:
-  - **Zero** skill Markdown/YAML docs, agent declarations, or JS workflows are exempted
-    (all `DALTON_CAP:batch4_connectors` fallback branches have been retired).
-  - Weekly plan scripts and `check_bridge.sh` are NOT whole-file exempted; legacy
-    references are permitted ONLY inside explicitly marked `# b3b_steady-compat` branches.
+  - **Zero** skill Markdown/YAML docs, agent declarations, JS workflows, weekly scripts,
+    or `check_bridge.sh` are exempted.
   - Blanket `scripts/dalton/*/` directory prefixes are eliminated; only exact named
     infrastructure / migration / Step-3 pending files remain.
 """
@@ -124,12 +122,8 @@ _SKIP_DIR_NAMES: frozenset[str] = frozenset(
 # skill Markdown/YAML, agents/*.md, workflows/*.js are NOT in this set.
 _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
     {
-        # Legacy bridge server, launcher, subprocess env helper, and shared legacy runtime
-        "scripts/dalton/researchdata_bridge.py",
+        # Legacy subprocess env helper and shared legacy runtime
         "scripts/dalton/bridge_subprocess_env.py",
-        "scripts/dalton/install_bridge.sh",
-        "scripts/dalton/export_review_window.sh",
-        "scripts/dalton/ai_finance_access.py",
         "scripts/dalton/ai_finance/alphaengine_earnings_ai_scan.py",
         "scripts/dalton/research_runtime/legacy_shared.py",
         "scripts/dalton/research_runtime/scripts/data_gateway.py",
@@ -141,15 +135,11 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         "scripts/dalton/research_runtime/host_connectors/market_regime.py",
         # Step 3 pending realrun probes (explicitly scheduled in design §6.5 Step 3)
         "scripts/dalton/realrun/g4_autonomy.py",
-        "scripts/dalton/realrun/g7_bridge.py",
-        # Recognizes legacy bridge server configs in order to gate them (lane 197); calls nothing
-        "src/dalton/research_source_access.py",
         # Split MCP server docstring referencing legacy contract parity
         "plugins/dalton_macro/dalton_macro_mcp_server.py",
         # Upstream market-data MCP server whose docstring is pinned by agent_docstring_lock.json & check_hooks.sh
         "plugins/langalpha_market_data/fundamentals_mcp_server.py",
-        # Centralized dual-state backend infra (cutover-state gated)
-        "src/dalton/capabilities.py",
+        # Centralized backend infra
         "src/dalton/settings.py",
         "src/dalton/data_map/health.py",
         "src/dalton/autonomy/probes/cnhk.py",
@@ -160,11 +150,10 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         "src/dalton/research_host/connector_registry.py",
         "src/harness/core/sandbox/execution.py",
         "src/harness/agent/prompts/templates/components/tool_guide.md.j2",
-        # Centralized sandbox script transport adapters (dedicated highest priority, legacy fallback in b3b_steady)
+        # Centralized sandbox script transport adapters
         "plugins/dalton/skills/dalton-conventions/scripts/connector_transport.py",
         "plugins/dalton/skills/dalton-thesis-delta/scripts/collect.py",
         # Skill scripts whose internal request helpers dispatch through connector_transport
-        # (dedicated Batch 4 servers strictly above legacy fallback; verified behaviorally)
         "plugins/dalton/skills/dalton-bullbear-tracker/scripts/collect.py",
         "plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/richard_coverage_weekly_cli.py",
         "plugins/dalton/skills/dalton-richard-earnings/scripts/richard_earnings.py",
@@ -176,23 +165,6 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         "docker-compose.dalton.yml",
         ".env.dalton.example",
         ".env.example",
-    }
-)
-
-# Files allowed to carry narrow `# b3b_steady-compat` fallback branches ONLY (NOT whole-file exempt).
-_BRANCH_COMPAT_FILES: frozenset[str] = frozenset(
-    {
-        "plugins/dalton/skills/dalton-china-consumer-weekly/scripts/china_consumer_weekly.py",
-        "plugins/dalton/skills/dalton-global-consumer-weekly/scripts/global_consumer_weekly.py",
-        "plugins/dalton/skills/dalton-humanoid-robot-weekly/scripts/humanoid_robot_weekly.py",
-        "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py",
-        "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/rd_transport.py",
-        "plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/richard_cov_transport.py",
-        "plugins/dalton/skills/dalton-stock-move/scripts/cn_price_fallback.py",
-        "plugins/dalton/skills/dalton-tob-industry-weekly/scripts/tob_industry_weekly.py",
-        "scripts/dalton/check_bridge.sh",
-        # 仅 b3b_steady 分支使用旧桥路由（与主分支 e47e1f770 一致），第 4 批切换完成后删除
-        "src/dalton/tools/model_audit_tools.py",
     }
 )
 
@@ -245,87 +217,21 @@ def _iter_scan_files() -> list[Path]:
     return files
 
 
-def _collect_b3b_compat_lines(text: str) -> frozenset[int]:
-    """Collect 1-based line numbers belonging ONLY to explicitly tagged `# b3b_steady-compat`
-    expressions/blocks, without mutating the source text.
-
-    Supports:
-    - Single-line expression/statement tagged with `# b3b_steady-compat`
-    - Multi-line dict/call literal whose opening line has `# b3b_steady-compat` (balanced `{...}` or `(...)`)
-    """
-    lines = text.splitlines()
-    compat: set[int] = set()
-    depth = 0
-    skipping = False
-    for idx, line in enumerate(lines, start=1):
-        if not skipping and "# b3b_steady-compat" in line:
-            code_part = line.split("#", 1)[0]
-            opens = code_part.count("{") + code_part.count("(") + code_part.count("[")
-            closes = code_part.count("}") + code_part.count(")") + code_part.count("]")
-            depth = opens - closes
-            compat.add(idx)
-            if depth > 0:
-                skipping = True
-            continue
-        if skipping:
-            code_part = line.split("#", 1)[0]
-            depth += (
-                code_part.count("{")
-                + code_part.count("(")
-                + code_part.count("[")
-                - code_part.count("}")
-                - code_part.count(")")
-                - code_part.count("]")
-            )
-            compat.add(idx)
-            if depth <= 0:
-                skipping = False
-                depth = 0
-    return frozenset(compat)
-
-
-def _strip_b3b_compat_branches(text: str) -> str:
-    """Blank out ONLY explicitly tagged `# b3b_steady-compat` lines for regex scanning while preserving line numbers."""
-    compat_lines = _collect_b3b_compat_lines(text)
-    if not compat_lines:
-        return text
-    out: list[str] = []
-    for idx, line in enumerate(text.splitlines(keepends=True), start=1):
-        if idx in compat_lines:
-            out.append("\n" if line.endswith("\n") else "")
-        else:
-            out.append(line)
-    return "".join(out)
-
-
 def _const_str(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     return None
 
 
-def _node_within_exempt_lines(node: ast.AST, exempt_lines: frozenset[int]) -> bool:
-    if not exempt_lines:
-        return False
-    start = getattr(node, "lineno", None)
-    if start is None:
-        return False
-    end = getattr(node, "end_lineno", None) or start
-    return all(ln in exempt_lines for ln in range(start, end + 1))
-
-
 def scan_python_ast_for_legacy_calls(
     text: str,
     *,
     rel_posix: str,
-    exempt_lines: frozenset[int] = frozenset(),
 ) -> list[str]:
     """AST-based detector over FULL unmodified Python source catching import aliases,
     indirect getattr/import_module calls, and route dicts.
 
     Syntax errors are treated as hard guard failures (never silently swallowed).
-    Nodes whose full line span lies inside ``exempt_lines`` (``# b3b_steady-compat``
-    branches) are exempted by AST position.
     """
     try:
         tree = ast.parse(text, filename=rel_posix)
@@ -349,10 +255,9 @@ def scan_python_ast_for_legacy_calls(
                 bound = alias.asname or alias.name.split(".")[-1]
                 if alias.name == "tools.researchdata":
                     rd_module_aliases.add(bound)
-                    if not _node_within_exempt_lines(node, exempt_lines):
-                        violations.append(
-                            f"{rel_posix}:{node.lineno}: legacy import `import {alias.name}` (as `{bound}`)"
-                        )
+                    violations.append(
+                        f"{rel_posix}:{node.lineno}: legacy import `import {alias.name}` (as `{bound}`)"
+                    )
                 elif alias.name == "tools":
                     tools_pkg_aliases.add(bound)
         elif isinstance(node, ast.ImportFrom):
@@ -362,23 +267,19 @@ def scan_python_ast_for_legacy_calls(
                     if alias.name == "researchdata":
                         bound = alias.asname or alias.name
                         rd_module_aliases.add(bound)
-                        if not _node_within_exempt_lines(node, exempt_lines):
-                            violations.append(
-                                f"{rel_posix}:{node.lineno}: legacy import `from tools import researchdata` (as `{bound}`)"
-                            )
+                        violations.append(
+                            f"{rel_posix}:{node.lineno}: legacy import `from tools import researchdata` (as `{bound}`)"
+                        )
             elif mod == "tools.researchdata":
                 for alias in node.names:
                     bound = alias.asname or alias.name
                     rd_fn_aliases[bound] = alias.name
-                    if not _node_within_exempt_lines(node, exempt_lines):
-                        violations.append(
-                            f"{rel_posix}:{node.lineno}: legacy import `from tools.researchdata import {alias.name}` (as `{bound}`)"
-                        )
+                    violations.append(
+                        f"{rel_posix}:{node.lineno}: legacy import `from tools.researchdata import {alias.name}` (as `{bound}`)"
+                    )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            if _node_within_exempt_lines(node, exempt_lines):
-                continue
             fn = node.func
             # 1. Direct or aliased module attribute call: `rd.finance(...)`, `t.researchdata.research(...)`
             if isinstance(fn, ast.Attribute):
@@ -435,8 +336,6 @@ def scan_python_ast_for_legacy_calls(
 
         # 3. AST route-dict check: `{"route": "<migrated>", "operation": ...}` or `{"server": "researchdata", ...}`
         elif isinstance(node, ast.Dict):
-            if _node_within_exempt_lines(node, exempt_lines):
-                continue
             kv: dict[str, str] = {}
             for k_node, v_node in zip(node.keys, node.values):
                 ks = _const_str(k_node)
@@ -459,14 +358,8 @@ def scan_text_for_legacy_calls(
     text: str,
     *,
     rel_posix: str,
-    ast_source_text: str | None = None,
-    ast_exempt_lines: frozenset[int] = frozenset(),
 ) -> list[str]:
-    """Return human-readable violation strings for legacy calls in ``text``.
-
-    For Python files, AST scanning always runs on ``ast_source_text`` (full unmodified
-    source when supplied) with node-position exemptions via ``ast_exempt_lines``.
-    """
+    """Return human-readable violation strings for legacy calls in ``text``."""
     violations: list[str] = []
     for m in _WRAPPER_CALL_RE.finditer(text):
         ln = text.count("\n", 0, m.start()) + 1
@@ -485,9 +378,8 @@ def scan_text_for_legacy_calls(
     if rel_posix.endswith(".py"):
         violations.extend(
             scan_python_ast_for_legacy_calls(
-                text if ast_source_text is None else ast_source_text,
+                text,
                 rel_posix=rel_posix,
-                exempt_lines=ast_exempt_lines,
             )
         )
     return violations
@@ -495,7 +387,7 @@ def scan_text_for_legacy_calls(
 
 def test_no_legacy_researchdata_calls_repo_wide() -> None:
     """Forbid legacy `researchdata` calls, aliases, indirect calls, endpoints, and route dicts
-    outside narrowed infrastructure exemptions and explicit cutover compatibility branches."""
+    outside narrowed infrastructure exemptions."""
     violations: list[str] = []
     scanned_count = 0
     for path in _iter_scan_files():
@@ -507,19 +399,10 @@ def test_no_legacy_researchdata_calls_repo_wide() -> None:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        # Strip ONLY explicit compatibility branches for regex scanning; for Python files,
-        # always AST-parse the FULL unmodified source and exempt nodes by position.
-        effective_text = text
-        compat_lines: frozenset[int] = frozenset()
-        if rel in _BRANCH_COMPAT_FILES:
-            compat_lines = _collect_b3b_compat_lines(text)
-            effective_text = _strip_b3b_compat_branches(text)
         violations.extend(
             scan_text_for_legacy_calls(
-                effective_text,
+                text,
                 rel_posix=rel,
-                ast_source_text=text if rel.endswith(".py") else None,
-                ast_exempt_lines=compat_lines,
             )
         )
 
@@ -577,27 +460,27 @@ def test_exemptions_never_include_skills_docs_agents_workflows_or_broad_script_d
         assert not rel.startswith("workflows/"), f"Workflow must not be exempted: {rel}"
 
 
-def test_check_bridge_sh_is_cutover_state_aware_for_discord_only() -> None:
-    """`scripts/dalton/check_bridge.sh` must resolve cutover state via `resolve_connector_cutover_state`,
-    verify controlled Discord reading, reject migrated MCP routes (`bridge_mcp_discord_only`),
-    and reject both legacy ingest endpoints (`route_migrated`, HTTP 410) under `b4_discord_only`."""
+def test_check_bridge_sh_probes_research_host_without_cutover_state() -> None:
+    """`scripts/dalton/check_bridge.sh` probes research-host (:8951) and host-task-daemon (:8952)
+    with no legacy `:8960` bridge checks or cutover state branches."""
     src = (REPO_ROOT / "scripts/dalton/check_bridge.sh").read_text(encoding="utf-8")
-    assert "resolve_connector_cutover_state" in src
-    assert "B4_DISCORD_ONLY" in src
-    assert "bridge_mcp_discord_only" in src
-    assert "route_migrated" in src
-    assert "list_messages" in src
-    assert "/wiki/ingest" in src
-    assert "/sales-notes/ingest" in src
+    assert "resolve_connector_cutover_state" not in src
+    assert "B4_DISCORD_ONLY" not in src
+    assert "bridge_mcp_discord_only" not in src
+    assert "8960" not in src
+    assert "--mode" not in src
+    assert '"/mcp/company-wiki"' in src
     assert '"/mcp/alphaengine"' in src
+    assert '"/mcp/guidepoint"' in src
+    assert '"/mcp/market-regime"' in src
     assert '"/mcp/estimates"' in src
-    assert 'set(tools.keys()) == {"research"}' in src
+    assert "com.dalton.host-task-daemon" in src
 
 
-def test_branch_compat_weekly_scripts_parse_full_ast_and_catch_aliases_and_syntax_errors() -> None:
-    """All weekly plan scripts (including `mark_weekly.py`) must be branch-compat only (never whole-file
-    exempt), parse cleanly via full-source AST, catch injected import aliases outside `# b3b_steady-compat`,
-    and treat Python SyntaxError as a hard guard failure."""
+def test_weekly_scripts_parse_full_ast_and_catch_aliases_and_syntax_errors() -> None:
+    """All weekly plan scripts (including `mark_weekly.py`) must not be exempted,
+    parse cleanly via full-source AST, catch injected import aliases, and treat Python
+    SyntaxError as a hard guard failure."""
     weekly_scripts = (
         "plugins/dalton/skills/dalton-china-consumer-weekly/scripts/china_consumer_weekly.py",
         "plugins/dalton/skills/dalton-global-consumer-weekly/scripts/global_consumer_weekly.py",
@@ -610,26 +493,17 @@ def test_branch_compat_weekly_scripts_parse_full_ast_and_catch_aliases_and_synta
     )
     for rel in weekly_scripts:
         assert rel not in _INFRA_EXEMPT_FILES, f"{rel} must not be whole-file exempted"
-        assert rel in _BRANCH_COMPAT_FILES, f"{rel} must be in _BRANCH_COMPAT_FILES"
         raw = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        # 1. Clean unmodified file parses & passes with zero violations
-        compat_lines = _collect_b3b_compat_lines(raw)
         clean_hits = scan_text_for_legacy_calls(
-            _strip_b3b_compat_branches(raw),
+            raw,
             rel_posix=rel,
-            ast_source_text=raw,
-            ast_exempt_lines=compat_lines,
         )
         assert not clean_hits, f"Unexpected violations in clean {rel}: {clean_hits}"
 
-        # 2. Injecting an aliased import + call outside `# b3b_steady-compat` MUST be caught by AST
         injected = raw + '\nimport tools.researchdata as _leaked_rd\n_leaked_rd.finance(route="estimates", ticker="NVDA")\n'
-        injected_compat = _collect_b3b_compat_lines(injected)
         injected_hits = scan_text_for_legacy_calls(
-            _strip_b3b_compat_branches(injected),
+            injected,
             rel_posix=rel,
-            ast_source_text=injected,
-            ast_exempt_lines=injected_compat,
         )
         assert any("legacy import" in h for h in injected_hits), (
             f"AST scanner missed injected import alias in {rel}: {injected_hits}"
@@ -638,7 +512,7 @@ def test_branch_compat_weekly_scripts_parse_full_ast_and_catch_aliases_and_synta
             f"AST scanner missed injected aliased call in {rel}: {injected_hits}"
         )
 
-    # 3. SyntaxError MUST fail loudly (never silently return [])
+    # SyntaxError MUST fail loudly (never silently return [])
     syn_hits = scan_python_ast_for_legacy_calls("def broken(:\n    pass\n", rel_posix="synthetic/broken.py")
     assert syn_hits and any("SyntaxError" in h for h in syn_hits), (
         f"Expected SyntaxError violation, got {syn_hits}"
@@ -661,23 +535,21 @@ def test_tool_guide_template_uses_batch4_connector_when_enabled() -> None:
 
 
 def test_host_indirect_ai_finance_callback_uses_research_host_in_b4() -> None:
-    """Structural guard: `_ai_finance_transport` and `ai_finance_access.py`
-    must route AlphaEngine calls through `:8951/mcp/alphaengine` in B4 states rather than
-    unconditionally calling `bridge.handle_tools_call`."""
-    bridge_src = (REPO_ROOT / "scripts/dalton/researchdata_bridge.py").read_text(
-        encoding="utf-8"
-    )
+    """Structural guard: `ai_finance_internal._build_in_process_transport` and `ai_finance_access.py`
+    must route AlphaEngine calls through research-host's `alphaengine` connector dispatcher."""
+    internal_src = (
+        REPO_ROOT / "scripts/dalton/research_runtime/host_connectors/ai_finance_internal.py"
+    ).read_text(encoding="utf-8")
     fn_match = re.search(
-        r"def _ai_finance_transport\(.*?(?=\nasync def |\ndef |\nclass |\n_AI_FINANCE_)",
-        bridge_src,
+        r"def _build_in_process_transport\(.*?(?=\n    async def |\n    def |\nclass |\Z)",
+        internal_src,
         re.DOTALL,
     )
-    assert fn_match is not None, "_ai_finance_transport not found in researchdata_bridge.py"
+    assert fn_match is not None, "_build_in_process_transport not found in ai_finance_internal.py"
     fn_body = fn_match.group(0)
-    assert "/mcp/alphaengine" in fn_body
-    assert "X-Dalton-Caller-Token" in fn_body
-    assert "X-Dalton-Request-Timeout-Ms" in fn_body
-    assert "b4_forwarding" in fn_body and "b4_discord_only" in fn_body
+    assert '"alphaengine"' in fn_body
+    assert "x-dalton-caller-token" in fn_body
+    assert "x-dalton-request-timeout-ms" in fn_body
 
     access_src = (REPO_ROOT / "scripts/dalton/ai_finance_access.py").read_text(
         encoding="utf-8"
@@ -689,6 +561,7 @@ def test_host_indirect_ai_finance_callback_uses_research_host_in_b4() -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "alphaengine_connector_params" in fn_names
+    assert "research_params" not in fn_names
 
 
 def test_guard_detector_catches_direct_aliased_and_indirect_legacy_shapes() -> None:

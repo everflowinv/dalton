@@ -765,7 +765,6 @@ class AiFinanceInternalRoutes:
         return (
             self._admin_token
             or os.environ.get("DALTON_RESEARCH_ADMIN_TOKEN", "").strip()
-            or os.environ.get("DALTON_BRIDGE_ADMIN_TOKEN", "").strip()
         )
 
     def _build_in_process_transport(
@@ -823,7 +822,6 @@ class AiFinanceInternalRoutes:
                 tool=tool,
                 arguments=arguments,
                 timeout=float(timeout),
-                use_dedicated_connector=True,
             )
 
         return transport

@@ -129,7 +129,6 @@ const EXPIRY_ALERT_GRACE_SECONDS = 7 * 24 * 60 * 60;
 const GATEWAY_ENV_FILE = process.env.DALTON_CHANNEL_GATEWAY_ENV_FILE || path.join(homedir(), ".config", "dalton", "channel-gateway.env");
 const ALPHAENGINE_ENV_FILE = process.env.ALPHAENGINE_ENV_FILE || path.join(homedir(), ".config", "dalton", "alphaengine.env");
 const RESEARCH_HOST_ENV_FILE = process.env.DALTON_RESEARCH_HOST_ENV_FILE || path.join(homedir(), ".config", "dalton", "research-host.env");
-const BRIDGE_ENV_FILE = process.env.DALTON_BRIDGE_ENV_FILE || path.join(homedir(), ".config", "dalton", "researchdata-bridge.env");
 const GATEWAY_OPS_ALERTS_URL = process.env.DALTON_OPS_ALERTS_URL || "http://127.0.0.1:8962/internal/ops-alerts";
 const SENSITIVE_KEY_RE = /(?:token|authorization|cookie|password|passcode|secret)/i;
 
@@ -446,7 +445,6 @@ function resolveInstitutionChatId({ institutionChatId, env = process.env, envFil
       : [
           env?.ALPHAENGINE_ENV_FILE || ALPHAENGINE_ENV_FILE,
           env?.DALTON_RESEARCH_HOST_ENV_FILE || RESEARCH_HOST_ENV_FILE,
-          env?.DALTON_BRIDGE_ENV_FILE || BRIDGE_ENV_FILE,
         ];
   for (const file of candidateFiles) {
     const value = readEnvFileValue(file, "ALPHAENGINE_INSTITUTION_CHAT_ID");

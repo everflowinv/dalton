@@ -64,19 +64,10 @@ FEDERATED_ALIASES: dict[str, tuple[str, ...]] = {
     "sales_mail": ("sales-notes", "tmtb"),
 }
 
-
-def get_legacy_bridge_access_module() -> Any:
-    """Return the Everflow legacy-bridge external-access policy & sanitizer module."""
-    from . import legacy_bridge_access
-
-    return legacy_bridge_access
-
 # Credential/runtime keys that `research-host.env` is allowed to populate when this
 # Everflow commercial connector bundle is configured.
 EXTRA_HOST_ENV_KEYS: frozenset[str] = frozenset(
     {
-        "DALTON_BRIDGE_ADMIN_TOKEN",
-        "DALTON_BRIDGE_ENV_FILE",
         "FIRECRAWL_API_KEY",
         "DALTON_BRIDGE_USAGE_FILE",
         "DALTON_BRIDGE_CACHE_DIR",
@@ -128,7 +119,6 @@ AUTOMATION_HOST_ENV_KEYS: frozenset[str] = frozenset(
         "DALTON_AI_FINANCE_FIRST_REPORT_DATE",
         "DALTON_BRIDGE_SUBPROCESS_PROXY",
         "DALTON_BACKEND_INTERNAL_URL",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "MARKET_DIGEST_SHADOW_SCAN_TIMEOUT_SECONDS",
     }
 )
@@ -203,9 +193,6 @@ def register(
     data_root = Path(config.data_root)
     code_root = getattr(config, "code_root", None)
     cfg_env = getattr(config, "environ", None) or os.environ
-    bridge_admin_token = str(cfg_env.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip()
-    if bridge_admin_token:
-        registry.register_caller_admin_secret(bridge_admin_token)
     cfg_profile = getattr(config, "profile", None)
     caps = (
         effective_capabilities(

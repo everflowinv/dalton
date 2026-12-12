@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from email.message import Message
 import importlib.util
 import io
 import json
@@ -51,13 +50,10 @@ import pytest
 
 from src.dalton.app.router import router as dalton_router
 from src.dalton.capabilities import (
-    BATCH3_CUTOVER_BRIDGE_ROUTES,
     CapabilityId,
     effective_capabilities,
     find_capability_env_conflicts,
     is_batch3_connectors_enabled,
-    is_bridge_ingest_migrated_to_connector,
-    is_bridge_route_migrated_to_connector,
     load_deployment_capability_env,
 )
 from src.dalton.maintenance_gate import (
@@ -216,21 +212,17 @@ class _FakePgTxnConn:
 
 
 @pytest.mark.asyncio
-async def test_step1_three_way_capability_env_and_route_migrated_consistency(
+async def test_step1_two_way_capability_env_and_conflict_detection(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Backend, research-host, and legacy bridge share one capability env & route_migrated verdict."""
+    """Backend and research-host share one capability env & conflict detector."""
     _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_b3b_bridge_step1", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
 
     repo_env = tmp_path / "repo.env"
     host_env = tmp_path / "research-host.env"
-    bridge_env = tmp_path / "researchdata-bridge.env"
 
-    # Pre-cutover Everflow repo .env (no DALTON_RESEARCH_HOST_URL, SALES_NOTES disabled)
+    # Everflow repo .env (no DALTON_RESEARCH_HOST_URL, SALES_NOTES disabled)
     repo_env.write_text(
         "\n".join(
             [
@@ -249,20 +241,9 @@ async def test_step1_three_way_capability_env_and_route_migrated_consistency(
             [
                 "DALTON_CAP_SALES_NOTES=true",
                 "DALTON_PROFILE=core",
+                "DALTON_RESEARCH_HOST_URL=http://should-be-ignored:8951",
                 "DALTON_RESEARCH_HOST_TOKEN=rh-tok-1",
                 "DALTON_RESEARCH_ADMIN_TOKEN=rh-adm-1",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    bridge_env.write_text(
-        "\n".join(
-            [
-                "DALTON_CAP_SALES_NOTES=true",
-                "DALTON_RESEARCH_HOST_URL=http://should-be-ignored:8951",
-                "DALTON_BRIDGE_TOKEN=br-tok-1",
-                "DALTON_BRIDGE_ADMIN_TOKEN=br-adm-1",
                 "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:8943/mcp",
             ]
         )
@@ -270,72 +251,37 @@ async def test_step1_three_way_capability_env_and_route_migrated_consistency(
         encoding="utf-8",
     )
 
-    # 1. Conflicts detector flags control keys in service env, plist overrides, and bad bridge env path,
-    #    while ALLOWING canonical resolved DALTON_BRIDGE_ENV_FILE.
+    # 1. Conflicts detector flags control keys in service env, plist overrides, and Guidepoint URL overrides.
     conflicts = find_capability_env_conflicts(
         repo_env_file=repo_env,
-        service_env_file=bridge_env,
-        environ={"DALTON_BRIDGE_ENV_FILE": str(bridge_env)},
+        service_env_file=host_env,
+        environ={},
         extra_sources={
-            "plist:bridge": {
-                "DALTON_BRIDGE_ENV_FILE": str(bridge_env),
+            "plist:host": {
                 "DALTON_GUIDEPOINT_MCP_URL": "http://127.0.0.1:8943/mcp",
             },
             "plist:bad": {
-                "DALTON_BRIDGE_ENV_FILE": str(tmp_path / "wrong.env"),
                 "DALTON_CAP_SALES_NOTES": "true",
             },
         },
-        expected_bridge_env_file=bridge_env,
     )
     reasons = {(c["source"], c["key"], c["reason"]) for c in conflicts}
     assert any(r[2] == "control_key_in_service_env" and r[1] == "DALTON_CAP_SALES_NOTES" for r in reasons)
     assert any(r[2] == "control_key_in_service_env" and r[1] == "DALTON_RESEARCH_HOST_URL" for r in reasons)
     assert any(r[2] == "guidepoint_url_env_override" for r in reasons)
-    assert any(r[0] == "plist:bad" and r[2] == "unexpected_bridge_env_file_path" for r in reasons)
     assert any(r[0] == "plist:bad" and r[2] == "control_key_override" for r in reasons)
-    # Canonical resolved DALTON_BRIDGE_ENV_FILE must NOT be flagged
-    assert not any(
-        r[0] in ("process_env", "plist:bridge") and r[2] == "unexpected_bridge_env_file_path"
-        for r in reasons
-    )
 
-    # 2. Three-way effective capabilities & cutover verdict match BEFORE cutover
-    #    Test REAL backend capability helper, REAL research-host HTTP app, and REAL legacy bridge requests
+    # 2. Backend and research-host effective capabilities match
     backend_env = load_deployment_capability_env(repo_env_file=repo_env, environ={})
     host_loaded_env: dict[str, str] = {}
     load_shared_and_host_env(env_file=str(host_env), repo_env_file=str(repo_env), environ=host_loaded_env)
 
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    pre_cfg = bridge_mod.BridgeConfig()
-    pre_bridge = bridge_mod.ResearchDataBridge(pre_cfg)
-
     caps_backend = effective_capabilities(environ=backend_env)
     caps_host = effective_capabilities(environ=host_loaded_env)
-    caps_bridge = effective_capabilities(environ=pre_cfg.capability_env)
-    assert caps_backend == caps_host == caps_bridge
+    assert caps_backend == caps_host
     assert CapabilityId.SALES_NOTES not in caps_backend
     assert is_batch3_connectors_enabled(environ=backend_env) is False
     assert is_batch3_connectors_enabled(environ=host_loaded_env) is False
-    assert is_batch3_connectors_enabled(environ=pre_cfg.capability_env) is False
-    assert is_bridge_route_migrated_to_connector("guidepoint", environ=pre_cfg.capability_env) is False
-    assert is_bridge_ingest_migrated_to_connector("wiki", environ=pre_cfg.capability_env) is False
-
-    # Real legacy bridge rejects capability-disabled route on both /mcp and /sales-notes/ingest
-    sn_mcp_resp = await pre_bridge.handle_tools_call(
-        1,
-        {"name": "research", "arguments": {"route": "sales-notes", "query": "NVDA"}},
-    )
-    assert sn_mcp_resp["result"]["isError"] is True
-    sn_mcp_body = json.loads(sn_mcp_resp["result"]["content"][0]["text"])
-    assert sn_mcp_body["error_code"] == "capability_disabled"
-    assert sn_mcp_body["http_status"] == 403
-
-    sn_ing_code, sn_ing_body = await pre_bridge.handle_sales_notes_ingest(
-        {"institution": "MS", "title": "Note", "content": "hi"}
-    )
-    assert sn_ing_code == 403 and sn_ing_body["error_code"] == "capability_disabled"
 
     # Real research-host rejects /mcp/sales-notes and /ingest/sales-notes with 403 capability_disabled
     pre_rt = ResearchHostRuntime(
@@ -370,9 +316,7 @@ async def test_step1_three_way_capability_env_and_route_migrated_consistency(
         assert r_sn_ing.json()["error_code"] == "capability_disabled"
     await pre_rt.shutdown()
 
-    # 3. Post-cutover: adding DALTON_RESEARCH_HOST_URL to shared repo .env flips ALL 3 ends;
-    #    research-host routes & ingest transparently forward to :8951 while non-research-host routes
-    #    (e.g. sec) still report route_migrated and disabled capabilities still return 403.
+    # 3. Adding DALTON_RESEARCH_HOST_URL to shared repo .env enables connectors on both ends
     repo_env.write_text(
         repo_env.read_text(encoding="utf-8")
         + "DALTON_RESEARCH_HOST_URL=http://host.docker.internal:8951\n"
@@ -380,66 +324,11 @@ async def test_step1_three_way_capability_env_and_route_migrated_consistency(
         + "DALTON_RESEARCH_ADMIN_TOKEN=rh-adm-1\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    cfg = bridge_mod.BridgeConfig()
     backend_post = load_deployment_capability_env(repo_env_file=repo_env, environ={})
     host_post: dict[str, str] = {}
     load_shared_and_host_env(env_file=host_env, repo_env_file=repo_env, environ=host_post)
     assert is_batch3_connectors_enabled(environ=backend_post) is True
     assert is_batch3_connectors_enabled(environ=host_post) is True
-    assert is_batch3_connectors_enabled(environ=cfg.capability_env) is True
-    for route_id in BATCH3_CUTOVER_BRIDGE_ROUTES:
-        assert is_bridge_route_migrated_to_connector(route_id, environ=cfg.capability_env) is True
-    assert is_bridge_route_migrated_to_connector("alphaengine", environ=cfg.capability_env) is False
-    assert is_bridge_route_migrated_to_connector("discord-history", environ=cfg.capability_env) is False
-    assert is_bridge_ingest_migrated_to_connector("wiki", environ=cfg.capability_env) is True
-    assert is_bridge_ingest_migrated_to_connector("sales-notes", environ=cfg.capability_env) is True
-
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    mock_http = create_autospec(httpx.AsyncClient, instance=True, spec_set=True)
-    gp_http_resp = httpx.Response(
-        200,
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps({"ok": True, "status": "ok", "results": [{"id": "gp-1"}]})}],
-                "structuredContent": {"ok": True, "status": "ok", "results": [{"id": "gp-1"}]},
-                "isError": False,
-            },
-        },
-    )
-    wiki_ing_resp = httpx.Response(
-        200,
-        json={"ok": True, "status": "ingested", "doc_id": "wiki:1"},
-    )
-    mock_http.post.side_effect = [gp_http_resp, wiki_ing_resp]
-    bridge._research_host_http = mock_http
-
-    mcp_resp = await bridge.handle_tools_call(
-        1,
-        {"name": "research", "arguments": {"route": "guidepoint", "operation": "search_library", "query": "cloud"}},
-    )
-    assert mcp_resp["result"]["isError"] is False
-    mcp_body = json.loads(mcp_resp["result"]["content"][0]["text"])
-    assert mcp_body["ok"] is True
-    assert mock_http.post.call_args_list[0].args[0].endswith("/mcp/guidepoint")
-
-    sec_resp = await bridge.handle_tools_call(
-        2,
-        {"name": "finance", "arguments": {"route": "sec", "operation": "list-filings", "ticker": "NVDA"}},
-    )
-    assert sec_resp["result"]["isError"] is True
-    sec_body = json.loads(sec_resp["result"]["content"][0]["text"])
-    assert sec_body["error_code"] == "route_migrated"
-
-    w_code, w_body = await bridge.handle_wiki_ingest({"target_type": "company", "target": "NVDA", "content_type": "note", "content": "hi"})
-    assert w_code == 200 and w_body["ok"] is True
-    assert mock_http.post.call_args_list[1].args[0].endswith("/ingest/wiki")
-
-    s_code, s_body = await bridge.handle_sales_notes_ingest({"institution": "MS", "title": "Note", "content": "hi"})
-    assert s_code == 403 and s_body["error_code"] == "capability_disabled"
 
 
 @pytest.mark.asyncio
@@ -687,21 +576,16 @@ def test_step1_verify_container_maintenance_gate_absent_and_unresponsive() -> No
     assert res_ok.probe_status_code == 503
 
 
-@pytest.mark.asyncio
-async def test_step1_bridge_drain_internal_call_env_and_pgroup_timeout_reap(
+def test_step1_internal_call_env_and_host_task_stripping(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Bridge injects DALTON_BRIDGE_INTERNAL_CALL, host tasks strip it, drain returns 503, and timeout kills pgroup."""
+    """RESEARCH_RUNTIME_ENV_KEYS passes internal marker; host task builder explicitly strips it."""
     _clean_cap_env(monkeypatch)
     benv = _load_script_module(
         "_test_b3b_benv_step1", SCRIPTS_DALTON_DIR / "bridge_subprocess_env.py"
     )
-    bridge_mod = _load_script_module(
-        "_test_b3b_bridge_pgroup", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
 
-    # 1. RESEARCH_RUNTIME_ENV_KEYS passes internal marker; host task builder explicitly strips it
     rt_env = benv.build_research_runtime_subprocess_env(
         {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
         runtime_env={
@@ -725,56 +609,6 @@ async def test_step1_bridge_drain_internal_call_env_and_pgroup_timeout_reap(
     assert "DALTON_BRIDGE_INTERNAL_CALL" not in host_task_env
     assert "DALTON_REQUEST_DEADLINE_EPOCH_MS" not in host_task_env
     assert "DALTON_OPS_CONTROLLED_PROBE" not in host_task_env
-
-    # 2. Bridge compute_timeout allows positive int timeout=1 without 5s floor uplift
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(tmp_path / "missing.env"))
-    cfg = bridge_mod.BridgeConfig()
-    cfg.python_bin = sys.executable
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.compute_timeout("research", {"route": "guidepoint", "timeout": 1}) == 1
-    assert bridge.compute_timeout("research", {"route": "guidepoint", "timeout": 2}) == 2
-
-    # 3. Drain toggles reject ingest with 503 service_draining & report counts
-    st = bridge.set_research_draining(True)
-    assert st["draining"] is True and st["inflight"] == 0 and st["queued"] == 0 and st["ingest_inflight"] == 0
-    w_code, w_body = await bridge.handle_wiki_ingest({"target_type": "company", "target": "NVDA", "content_type": "note", "content": "x"})
-    assert w_code == 503 and w_body["error_code"] == "service_draining"
-    bridge.set_research_draining(False)
-
-    # 4. Real subprocess group kill via os.killpg with zero +5s buffer and zero orphan grandchildren
-    pid_file = tmp_path / "grandchild.pid"
-    slow_mcp = tmp_path / "slow_mcp.py"
-    slow_mcp.write_text(
-        f"""
-import os, subprocess, sys, time
-assert os.environ.get("DALTON_BRIDGE_INTERNAL_CALL") == "1"
-assert os.environ.get("DALTON_REQUEST_DEADLINE_EPOCH_MS")
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-with open({str(pid_file)!r}, "w") as fh:
-    fh.write(f"{{os.getpid()}},{{child.pid}}\\n")
-sys.stdin.readline()
-time.sleep(30)
-""",
-        encoding="utf-8",
-    )
-    cfg.mcp_script = slow_mcp
-    t0 = time.monotonic()
-    with pytest.raises(asyncio.TimeoutError):
-        await bridge._run_stdio_rpc(
-            [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {}}],
-            timeout_s=0.6,
-        )
-    elapsed = time.monotonic() - t0
-    assert elapsed < 3.0, f"Expected ~0.6s timeout without +5s buffer, took {elapsed:.2f}s"
-
-    # Both child and grandchild in the killed process group must be gone
-    assert pid_file.is_file()
-    child_pid, grand_pid = [int(x) for x in pid_file.read_text(encoding="utf-8").strip().split(",")]
-    await asyncio.sleep(0.15)
-    for pid in (child_pid, grand_pid):
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
-    assert bridge.research_drain_status()["inflight"] == 0
 
 
 def test_step1_standalone_compose_env_non_default_project_and_tls_modes(
@@ -969,255 +803,6 @@ async def test_step2_guidepoint_startup_ownership_and_admin_acquire_lock(
     _ = gp_conn_mod
 
 
-@pytest.mark.asyncio
-async def test_step2_real_subprocess_chain_shared_deadline_and_inflight_zero(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Slow upstream + real subprocess chain (:8960 -> researchdata_mcp -> data_gateway),
-    plus :8943 proxy and :8951 research-host GuidepointConnector: shared deadline overrides 120s/60s
-    with no +5s/+10s buffer, reaps full child process group, and returns in_flight to 0."""
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_b3b_gp_lock_slow", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_b3b_gp_proxy_slow", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-    gp_conn_mod = _load_script_module(
-        "_test_b3b_gp_conn_slow", RESEARCH_RUNTIME_DIR / "host_connectors" / "guidepoint.py"
-    )
-    bridge_mod = _load_script_module(
-        "_test_b3b_bridge_slow", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    # 1. Real subprocess chain (:8960 -> researchdata_mcp.py -> data_gateway.py -> slow upstream)
-    shim_dir = tmp_path / "pyshim_slow"
-    shim_dir.mkdir()
-    trace_file = tmp_path / "slow_trace.jsonl"
-    (shim_dir / "sitecustomize.py").write_text(
-        f"""
-import json, os, time, urllib.request
-_orig_open = urllib.request.OpenerDirector.open
-_TRACE = {str(trace_file)!r}
-def _slow_open(self, fullurl, data=None, timeout=None):
-    url = fullurl.full_url if hasattr(fullurl, "full_url") else str(fullurl)
-    if "127.0.0.1:18943" in url:
-        rec = {{
-            "pid": os.getpid(),
-            "ppid": os.getppid(),
-            "pgid": os.getpgid(0),
-            "deadline_env": os.environ.get("DALTON_REQUEST_DEADLINE_EPOCH_MS"),
-            "internal_call": os.environ.get("DALTON_BRIDGE_INTERNAL_CALL"),
-            "timeout_hdr": fullurl.get_header("X-dalton-request-timeout-ms") if hasattr(fullurl, "get_header") else None,
-            "urlopen_timeout": timeout,
-        }}
-        with open(_TRACE, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec) + "\\n")
-        time.sleep(30.0)
-    return _orig_open(self, fullurl, data=data, timeout=timeout)
-urllib.request.OpenerDirector.open = _slow_open
-""",
-        encoding="utf-8",
-    )
-    py_wrapper = tmp_path / "python_with_shim.sh"
-    py_wrapper.write_text(
-        f"#!/bin/sh\nexport PYTHONPATH={str(shim_dir)}:${{PYTHONPATH:-}}\nexec {sys.executable} \"$@\"\n",
-        encoding="utf-8",
-    )
-    py_wrapper.chmod(0o755)
-
-    bridge_env = tmp_path / "researchdata-bridge.env"
-    bridge_env.write_text(
-        "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18943/mcp\n"
-        "DALTON_BRIDGE_TOKEN=br-tok\n"
-        "DALTON_BRIDGE_ADMIN_TOKEN=br-adm\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    monkeypatch.setenv("DALTON_GUIDEPOINT_MCP_URL", "http://127.0.0.1:18943/mcp")
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(RESEARCH_RUNTIME_DIR))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path))
-    cfg = bridge_mod.BridgeConfig()
-    cfg.python_bin = str(py_wrapper)
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    t0 = time.monotonic()
-    resp = await bridge.handle_tools_call(
-        1,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "guidepoint",
-                "operation": "search_library",
-                "query": "cloud",
-                "limit": 1,
-                "timeout": 3,
-            },
-        },
-    )
-    elapsed = time.monotonic() - t0
-    assert elapsed < 5.5, f"Shared 3s deadline exceeded (must not add +5s/+10s buffer): {elapsed:.2f}s"
-    assert resp["result"]["isError"] is True
-    assert bridge.research_drain_status()["inflight"] == 0
-
-    # Verify data_gateway.py actually ran, received shared deadline & internal flag, and was reaped by os.killpg
-    assert trace_file.is_file(), "data_gateway.py grandchild never reached upstream"
-    records = [json.loads(line) for line in trace_file.read_text(encoding="utf-8").splitlines() if line.strip()]
-    assert records, "No upstream trace recorded"
-    rec0 = records[0]
-    assert rec0["internal_call"] == "1"
-    assert rec0["deadline_env"] is not None and int(rec0["deadline_env"]) > 0
-    assert rec0["timeout_hdr"] is not None and int(rec0["timeout_hdr"]) <= 3500
-    assert rec0["urlopen_timeout"] is not None and float(rec0["urlopen_timeout"]) <= 3.5
-    await asyncio.sleep(0.15)
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(rec0["pid"]), 0)
-
-    # 2. Verify :8943 guidepoint_mcp_proxy.ProxyHandler enforces shared deadline (not 120s),
-    # strips arguments.timeout, returns 504 upstream_timeout, and restores in_flight == 0
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-slow",
-                "refresh_token": "ref-slow",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_ID", "cid")
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_SECRET", "csec")
-    monkeypatch.setenv("GUIDEPOINT_PROXY_ADMIN_TOKEN", "gp-adm-1")
-
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    try:
-        seen_proxy_upstream: dict[str, Any] = {}
-
-        def _fake_proxy_urlopen(
-            url: Any,
-            data: Any = None,
-            timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-            *,
-            context: Any = None,
-        ) -> Any:
-            _ = (data, context)
-            seen_proxy_upstream["timeout"] = timeout
-            seen_proxy_upstream["body"] = json.loads((url.data or b"{}").decode("utf-8"))
-            raise socket.timeout("timed out")
-
-        monkeypatch.setattr(
-            proxy_mod.urllib.request,
-            "urlopen",
-            create_autospec(proxy_mod.urllib.request.urlopen, side_effect=_fake_proxy_urlopen),
-        )
-
-        req_body = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": "search_library",
-                    "arguments": {"query": "cloud", "size": 1, "timeout": 1},
-                },
-            }
-        ).encode("utf-8")
-        hdrs = Message()
-        hdrs["Content-Type"] = "application/json"
-        hdrs["Content-Length"] = str(len(req_body))
-        hdrs["X-Dalton-Request-Timeout-Ms"] = "400"
-
-        handler = object.__new__(proxy_mod.ProxyHandler)
-        handler.command = "POST"
-        handler.path = "/mcp"
-        handler.headers = hdrs
-        handler.rfile = io.BytesIO(req_body)
-        handler.wfile = io.BytesIO()
-        sent: list[tuple[int, dict[str, Any]]] = []
-        handler._send_json = lambda status, payload: sent.append((status, payload))
-        handler._proxy()
-
-        assert sent and sent[0][0] == 504
-        assert sent[0][1]["error_code"] == "upstream_timeout"
-        assert float(seen_proxy_upstream["timeout"]) <= 0.5
-        assert "timeout" not in seen_proxy_upstream["body"]["params"]["arguments"]
-        assert proxy_mod.health_payload()["in_flight"] == 0
-    finally:
-        proxy_mod.release_owner_lock()
-
-    # 3. Verify :8951 research-host GuidepointConnector cancels slow upstream on shared deadline
-    # via asyncio.wait_for (overriding 60s default) and restores rt.in_flight == 0
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_RESEARCH_HOST, ownership_file=journal_file)
-    tm = gp_conn_mod.GuidepointTokenManager(token_file, ownership_file=journal_file)
-    tm.initialize_from_ownership(timeout_s=2.0)
-    try:
-        async def _slow_transport_handler(request: httpx.Request) -> httpx.Response:
-            await asyncio.sleep(10.0)
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
-
-        real_async_client = httpx.AsyncClient
-
-        def _build_slow_async_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-            kwargs["transport"] = httpx.MockTransport(_slow_transport_handler)
-            return real_async_client(*args, **kwargs)
-
-        monkeypatch.setattr(
-            gp_conn_mod.httpx,
-            "AsyncClient",
-            create_autospec(real_async_client, side_effect=_build_slow_async_client),
-        )
-        gp_conn = gp_conn_mod.GuidepointConnector(
-            tm, upstream_url="http://127.0.0.1:18999/mcp"
-        )
-        rt = ResearchHostRuntime(
-            ResearchHostConfig(
-                data_root=tmp_path,
-                mcp_token="rh-mcp",
-                admin_token="rh-adm",
-                profile=DeploymentProfile.EVERFLOW,
-            ),
-            capabilities_provider=lambda: frozenset({CapabilityId.GUIDEPOINT}),
-        )
-        rt.registry.register_connector(gp_conn)
-        app = create_app(runtime=rt)
-        async with real_async_client(
-            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951"
-        ) as client:
-            t1 = time.monotonic()
-            r_host = await client.post(
-                "/mcp/guidepoint",
-                headers={
-                    "Authorization": "Bearer rh-mcp",
-                    "X-Dalton-Request-Timeout-Ms": "400",
-                },
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 9,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "search_library",
-                        "arguments": {"query": "cloud", "size": 1, "timeout": 1},
-                    },
-                },
-            )
-            elapsed_host = time.monotonic() - t1
-            assert elapsed_host < 2.0
-            assert r_host.status_code == 200
-            sc = r_host.json()["result"]["structuredContent"]
-            assert sc["ok"] is False and sc["error_code"] == "upstream_timeout"
-            assert rt.in_flight == 0
-    finally:
-        tm.release_owner_lock()
-
-
 def test_step2_host_direct_pause_vs_bridge_internal_and_controlled_probe(
     tmp_path: Path,
 ) -> None:
@@ -1278,8 +863,8 @@ urllib.request.OpenerDirector.open = _fast_open
         },
         state_file=gate_file,
     )
-    bridge_env_file = tmp_path / "researchdata-bridge.env"
-    bridge_env_file.write_text(
+    host_env_file = tmp_path / "research-host.env"
+    host_env_file.write_text(
         "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18944/mcp\n"
         "DALTON_HOST_DIRECT_PAUSED=1\n",
         encoding="utf-8",
@@ -1291,11 +876,10 @@ urllib.request.OpenerDirector.open = _fast_open
         "PYTHONPATH": str(shim_dir),
         "DALTON_RESEARCH_CODE": str(RESEARCH_RUNTIME_DIR),
         "DALTON_RESEARCH_HOME": str(tmp_path),
-        "DALTON_BRIDGE_ENV_FILE": str(bridge_env_file),
+        "DALTON_RESEARCH_HOST_ENV_FILE": str(host_env_file),
         "DALTON_MAINTENANCE_ADMISSION_FILE": str(gate_file),
     }
     dg_script = str(RESEARCH_RUNTIME_DIR / "scripts" / "data_gateway.py")
-    mcp_script = str(RESEARCH_RUNTIME_DIR / "scripts" / "researchdata_mcp.py")
     gp_script = str(
         RESEARCH_RUNTIME_DIR / "skills" / "guidepoint-transcript-search" / "scripts" / "gp_search.py"
     )
@@ -1324,39 +908,7 @@ urllib.request.OpenerDirector.open = _fast_open
     ext_gp_json = json.loads(ext_gp.stdout)
     assert ext_gp_json["error_code"] == "maintenance_host_direct_paused"
 
-    # 3. Internal bridge call (DALTON_BRIDGE_INTERNAL_CALL=1 via researchdata_mcp.py -> data_gateway.py) -> SUCCEEDS
-    internal_env = {**base_env, "DALTON_BRIDGE_INTERNAL_CALL": "1"}
-    rpc_in = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "guidepoint",
-                    "operation": "search_library",
-                    "query": "cloud",
-                    "limit": 1,
-                    "timeout": 5,
-                },
-            },
-        }
-    ) + "\n"
-    int_mcp = subprocess.run(
-        [sys.executable, mcp_script],
-        input=rpc_in,
-        env=internal_env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    int_reply = json.loads(int_mcp.stdout.strip().splitlines()[-1])
-    assert int_reply["result"]["isError"] is False
-    int_payload = json.loads(int_reply["result"]["content"][0]["text"])
-    assert int_payload["ok"] is True
-
-    # 4. Controlled ops probe (DALTON_OPS_CONTROLLED_PROBE=1) -> BOTH data_gateway.py & gp_search.py SUCCEED
+    # 3. Controlled ops probe (DALTON_OPS_CONTROLLED_PROBE=1) -> BOTH data_gateway.py & gp_search.py SUCCEED
     probe_env = {**base_env, "DALTON_OPS_CONTROLLED_PROBE": "1"}
     ok_dg = subprocess.run(
         [sys.executable, dg_script, "fetch", "guidepoint", "--operation=search_library", "--query=cloud", "--limit=1", "--timeout=5"],
@@ -1489,96 +1041,6 @@ def test_step2_real_package_release_and_core_release_gate(tmp_path: Path) -> Non
 # ===========================================================================
 
 
-@pytest.mark.asyncio
-async def test_r2_item1_bridge_does_not_leak_shared_dotenv_secrets_to_env_or_subprocesses(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Item 1: shared .env secrets stay out of os.environ, host-task env, and _run_stdio_rpc env; capability_env reads capability keys."""
-    _clean_cap_env(monkeypatch)
-    for k in ("SUPABASE_SECRET_KEY", "REDIS_PASSWORD", "DALTON_RESEARCH_ADMIN_TOKEN"):
-        monkeypatch.delenv(k, raising=False)
-
-    benv = _load_script_module(
-        "_test_r2_benv_item1", SCRIPTS_DALTON_DIR / "bridge_subprocess_env.py"
-    )
-    bridge_mod = _load_script_module(
-        "_test_r2_bridge_item1", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    shared_env = tmp_path / "shared.env"
-    shared_env.write_text(
-        "\n".join(
-            [
-                "APP_ENV=dalton",
-                "DALTON_CAP_SALES_NOTES=false",
-                "SUPABASE_SECRET_KEY=fake-supa-secret-123",
-                "REDIS_PASSWORD=fake-redis-pass-456",
-                "DALTON_RESEARCH_ADMIN_TOKEN=fake-admin-tok-789",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    alt_env = tmp_path / "alt.env"
-    alt_env.write_text("DALTON_CAP_SALES_NOTES=true\n", encoding="utf-8")
-
-    bridge_env = tmp_path / "researchdata-bridge.env"
-    bridge_env.write_text("DALTON_BRIDGE_TOKEN=br-tok-r2\n", encoding="utf-8")
-
-    # Verify DALTON_DOTENV_PATH takes precedence over DALTON_REPO_ENV_FILE (matching resolve_shared_dotenv_path)
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(shared_env))
-    monkeypatch.setenv("DALTON_REPO_ENV_FILE", str(alt_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-
-    cfg = bridge_mod.BridgeConfig()
-    assert "SUPABASE_SECRET_KEY" not in os.environ
-    assert "REDIS_PASSWORD" not in os.environ
-    assert "DALTON_RESEARCH_ADMIN_TOKEN" not in os.environ
-    assert cfg.capability_env.get("DALTON_CAP_SALES_NOTES") == "false"
-
-    # Host task subprocess env strips secrets and DALTON_RESEARCH_ADMIN_TOKEN (even if present in os.environ)
-    host_env = benv.build_host_task_subprocess_env(
-        {**os.environ, "DALTON_RESEARCH_ADMIN_TOKEN": "fake-admin-tok-789"}
-    )
-    assert "SUPABASE_SECRET_KEY" not in host_env
-    assert "REDIS_PASSWORD" not in host_env
-    assert "DALTON_RESEARCH_ADMIN_TOKEN" not in host_env
-    assert "DALTON_RESEARCH_ADMIN_TOKEN" in benv.BRIDGE_TOKEN_ENV_KEYS
-
-    # Actual env passed to asyncio.create_subprocess_exec by _run_stdio_rpc also excludes all three keys
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "fake-admin-tok-789")
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    captured_envs: list[dict[str, str]] = []
-    monkeypatch.setattr(
-        bridge_mod,
-        "_kill_process_group",
-        create_autospec(bridge_mod._kill_process_group),
-    )
-
-    async def _fake_exec(*cmd: Any, **kwargs: Any) -> asyncio.subprocess.Process:
-        _ = cmd
-        captured_envs.append(dict(kwargs.get("env") or {}))
-        proc = create_autospec(asyncio.subprocess.Process, instance=True)
-        proc.pid = 425101
-        proc.returncode = 0
-        proc.communicate.return_value = (
-            json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode("utf-8") + b"\n",
-            b"",
-        )
-        return proc
-
-    monkeypatch.setattr(
-        bridge_mod.asyncio,
-        "create_subprocess_exec",
-        create_autospec(asyncio.create_subprocess_exec, side_effect=_fake_exec),
-    )
-    await bridge._run_stdio_rpc([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}], 5.0)
-    assert captured_envs
-    for secret_key in ("SUPABASE_SECRET_KEY", "REDIS_PASSWORD", "DALTON_RESEARCH_ADMIN_TOKEN"):
-        assert secret_key not in captured_envs[0]
-
-
 def _pid_is_gone_or_zombie(pid: int) -> bool:
     try:
         res = subprocess.run(
@@ -1596,155 +1058,6 @@ def _pid_is_gone_or_zombie(pid: int) -> bool:
             return False
         except ProcessLookupError:
             return True
-
-
-@pytest.mark.asyncio
-async def test_r2_item2_bridge_internal_data_gateway_timeout_reaps_grandchild(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Item 2: when data_gateway times out BEFORE the bridge and mcp exits normally, _run_stdio_rpc finally kills the process group so bash grandchildren do not survive as orphans."""
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r2_bridge_item2", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    # Build a minimal research_runtime copy with a bash skill that spawns a background sleep grandchild
-    rt_code = tmp_path / "rt_code"
-    (rt_code / "scripts").mkdir(parents=True)
-    (rt_code / "config").mkdir(parents=True)
-    (rt_code / "skills" / "findata-analyst").mkdir(parents=True)
-    shutil.copy2(
-        RESEARCH_RUNTIME_DIR / "scripts" / "researchdata_mcp.py",
-        rt_code / "scripts" / "researchdata_mcp.py",
-    )
-    shutil.copy2(
-        RESEARCH_RUNTIME_DIR / "scripts" / "data_gateway.py",
-        rt_code / "scripts" / "data_gateway.py",
-    )
-    shutil.copy2(
-        RESEARCH_RUNTIME_DIR / "config" / "data_sources.json",
-        rt_code / "config" / "data_sources.json",
-    )
-
-    grand_pid_file = tmp_path / "grandchild.pid"
-    run_sh = rt_code / "skills" / "findata-analyst" / "run.sh"
-    run_sh.write_text(
-        f"""#!/usr/bin/env bash
-sleep 30 &
-echo "$!" > {str(grand_pid_file)!r}
-sleep 30
-""",
-        encoding="utf-8",
-    )
-    run_sh.chmod(0o755)
-
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(rt_code))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path / "home"))
-    cfg = bridge_mod.BridgeConfig()
-    cfg.python_bin = sys.executable
-    cfg.mcp_script = (rt_code / "scripts" / "researchdata_mcp.py").resolve()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    # Inner request timeout=1s while bridge outer timeout=10s -> data_gateway times out first and returns JSON,
-    # researchdata_mcp.py exits 0 normally, and _run_stdio_rpc finally kills the process group!
-    resps = await bridge._run_stdio_rpc(
-        [
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "finance",
-                    "arguments": {
-                        "route": "sec",
-                        "operation": "list-filings",
-                        "ticker": "AAPL",
-                        "timeout": 1,
-                    },
-                },
-            }
-        ],
-        timeout_s=10.0,
-    )
-    assert resps
-    payload = json.loads(resps[0]["result"]["content"][0]["text"])
-    assert payload["status"] == "timeout"
-
-    assert grand_pid_file.is_file(), "bash grandchild PID was never recorded"
-    grand_pid = int(grand_pid_file.read_text(encoding="utf-8").strip())
-    await asyncio.sleep(0.2)
-    assert _pid_is_gone_or_zombie(grand_pid), f"Grandchild pid={grand_pid} survived as orphan!"
-
-
-@pytest.mark.asyncio
-async def test_r2_item3_route_all_shared_deadline_cancels_all_three_legs_and_zeros_inflight(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Item 3: route=all timeout=3 with 3 slow upstreams completes <= 3.5s, cancels all 3 legs, and returns inflight to 0."""
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r2_bridge_item3", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("", encoding="utf-8")
-    repo_env = tmp_path / "repo.env"
-    repo_env.write_text("APP_ENV=dalton\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_MAX_INFLIGHT", "8")
-    monkeypatch.setenv("DALTON_BRIDGE_MAX_INFLIGHT_UNSIGNED", "8")
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge._compute_fanout_timeout({"timeout": 3}, 60) == 3
-
-    cancelled_routes: list[str] = []
-    started_routes: list[str] = []
-
-    async def _slow_rpc(
-        requests: list[dict[str, Any]],
-        timeout_s: float,
-    ) -> list[dict[str, Any]]:
-        route = str(requests[0]["params"]["arguments"]["route"])
-        started_routes.append(route)
-        try:
-            await asyncio.sleep(max(20.0, timeout_s + 10.0))
-        except asyncio.CancelledError:
-            cancelled_routes.append(route)
-            raise
-        return []
-
-    monkeypatch.setattr(
-        bridge,
-        "_run_stdio_rpc",
-        create_autospec(bridge._run_stdio_rpc, side_effect=_slow_rpc),
-    )
-
-    t0 = time.monotonic()
-    resp = await bridge.handle_tools_call(
-        "all-deadline-3s",
-        {
-            "name": "research",
-            "arguments": {
-                "route": "all",
-                "operation": "search",
-                "query": "CATL",
-                "timeout": 3,
-            },
-        },
-    )
-    elapsed = time.monotonic() - t0
-    assert elapsed <= 3.5, f"route=all timeout=3 exceeded 3.5s budget: {elapsed:.2f}s"
-    assert resp["result"]["isError"] is True
-    assert set(started_routes) == {"all", "alphaengine", "guidepoint"}
-    assert set(cancelled_routes) == {"all", "alphaengine", "guidepoint"}
-    assert bridge.research_drain_status()["inflight"] == 0
 
 
 @pytest.mark.enable_socket
@@ -1998,39 +1311,6 @@ def test_r2_item4_proxy_8943_relay_enforces_total_deadline_on_slow_chunked_body(
     finally:
         upstream_stop.set()
         proxy_mod.release_owner_lock()
-
-
-def test_r2_item5_bridge_everflow_prod_all_mapped_routes_enabled(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Item 5 regression guard: under Everflow prod env (APP_ENV=dalton, no DALTON_CAP_*, no DALTON_RESEARCH_HOST_URL), every BRIDGE_ROUTE_CAPABILITY_MAP key is enabled."""
-    from src.dalton.capabilities import BRIDGE_ROUTE_CAPABILITY_MAP, is_research_source_enabled
-
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r2_bridge_item5", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-    repo_env = tmp_path / "everflow.env"
-    repo_env.write_text("APP_ENV=dalton\n", encoding="utf-8")
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    active_caps = bridge._effective_capabilities_cached()
-    for route_id in sorted(BRIDGE_ROUTE_CAPABILITY_MAP):
-        assert is_research_source_enabled(route_id, capabilities=active_caps) is True, (
-            f"Everflow prod route {route_id!r} unexpectedly disabled!"
-        )
-        assert bridge._is_route_capability_disabled(route_id) is False, (
-            f"Bridge unexpectedly disabled Everflow prod route {route_id!r}!"
-        )
-    # Routes not in BRIDGE_ROUTE_CAPABILITY_MAP remain allowed through
-    assert bridge._is_route_capability_disabled("sec") is False
-    assert bridge._is_route_capability_disabled("fred") is False
 
 
 @pytest.mark.asyncio
@@ -2466,9 +1746,9 @@ def test_r2_item12_host_direct_pause_fails_closed_on_corrupt_gate_file(
     )
 
     gate_file = tmp_path / "maintenance-admission.json"
-    bridge_env = tmp_path / "empty-bridge.env"
-    bridge_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
+    host_env = tmp_path / "empty-research-host.env"
+    host_env.write_text("", encoding="utf-8")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_ENV_FILE", str(host_env))
     monkeypatch.setenv("DALTON_MAINTENANCE_ADMISSION_FILE", str(gate_file))
 
     # Missing file -> not paused
@@ -2551,219 +1831,6 @@ async def _send_real_bridge_mcp_request(
     status_line = header_blob.split(b"\r\n", 1)[0].decode("ascii")
     status_code = int(status_line.split(" ", 2)[1])
     return status_code, json.loads(resp_body.decode("utf-8"))
-
-
-@pytest.mark.asyncio
-async def test_r3_item1_bridge_mcp_http_403_and_federated_capability_pruning(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r3 Item 1: real /mcp HTTP requests return 403 on disabled direct/explicit sources, and route=all / sales-mail prune disabled legs without invoking disabled connectors."""
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r3_bridge_item1", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-    rl_mod = _load_script_module(
-        "_test_r3_research_library_item1", RESEARCH_RUNTIME_DIR / "scripts" / "research_library.py"
-    )
-
-    repo_env = tmp_path / "repo.env"
-    repo_env.write_text(
-        "\n".join(
-            [
-                "APP_ENV=dalton",
-                "DALTON_PROFILE=everflow",
-                "DALTON_CAP_SALES_NOTES=false",
-                "DALTON_CAP_GUIDEPOINT=false",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("DALTON_BRIDGE_TOKEN=r3-mcp-tok\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    stdio_calls: list[list[dict[str, Any]]] = []
-
-    async def _fake_stdio_rpc(
-        requests: list[dict[str, Any]], *, timeout_s: float = 30.0
-    ) -> list[dict[str, Any]]:
-        _ = timeout_s
-        stdio_calls.append(requests)
-        payload = {"ok": True, "status": "ok", "results": [], "source_status": {}}
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": requests[0].get("id", 1),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload)}],
-                    "structuredContent": payload,
-                    "isError": False,
-                },
-            }
-        ]
-
-    ae_calls: list[dict[str, Any]] = []
-
-    async def _fake_ae_fanout(
-        req_id: Any,
-        ae_args: dict[str, Any],
-        timeout_s: float,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        _ = (req_id, timeout_s, kwargs)
-        ae_calls.append(dict(ae_args))
-        return {
-            "ok": True,
-            "status": "ok",
-            "route": "alphaengine",
-            "count": 0,
-            "results": [],
-            "raw_payload": {"ok": True, "results": []},
-            "upstream_called": True,
-        }
-
-    gp_mock = create_autospec(bridge._run_guidepoint_fanout, side_effect=AssertionError("Guidepoint must not be called"))
-    stdio_mock = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio_rpc)
-    ae_mock = create_autospec(bridge._run_alphaengine_fanout, side_effect=_fake_ae_fanout)
-    monkeypatch.setattr(bridge, "_run_guidepoint_fanout", gp_mock)
-    monkeypatch.setattr(bridge, "_run_stdio_rpc", stdio_mock)
-    monkeypatch.setattr(bridge, "_run_alphaengine_fanout", ae_mock)
-
-    # 1. Direct disabled route on real /mcp returns HTTP 403 matching JSON payload and calls no connector
-    code_direct, body_direct = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r3-mcp-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "research", "arguments": {"route": "sales-notes", "query": "NVDA"}},
-        },
-    )
-    assert code_direct == 403
-    direct_payload = json.loads(body_direct["result"]["content"][0]["text"])
-    assert direct_payload["error_code"] == "capability_disabled"
-    assert direct_payload["http_status"] == 403
-    assert stdio_mock.await_count == 0
-
-    # 2. Explicit disabled source in route=all params.sources returns HTTP 403 and invokes nothing
-    from src.dalton.sandbox_caller_identity import sign_caller_token
-
-    bridge.cfg.admin_token = "r3-admin-tok"
-    int_tok_r3 = sign_caller_token({"user": "u-int", "tier": "internal"}, admin_token="r3-admin-tok")
-    assert int_tok_r3 is not None
-    code_exp, body_exp = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r3-mcp-tok",
-        extra_headers={
-            "X-Dalton-Caller-Scope": "per-request",
-            "X-Dalton-Caller-Token": int_tok_r3,
-        },
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "all",
-                    "operation": "search",
-                    "query": "NVDA",
-                    "params": {"sources": ["company-wiki", "sales-notes"]},
-                },
-            },
-        },
-    )
-    assert code_exp == 403
-    assert json.loads(body_exp["result"]["content"][0]["text"])["error_code"] == "capability_disabled"
-    assert stdio_mock.await_count == 0
-    assert ae_mock.await_count == 0
-    assert gp_mock.await_count == 0
-
-    # 3. route=all search prunes Guidepoint leg AND prunes local sources to enabled subset only
-    code_all, body_all = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r3-mcp-tok",
-        extra_headers={
-            "X-Dalton-Caller-Scope": "per-request",
-            "X-Dalton-Caller-Token": int_tok_r3,
-        },
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {"route": "all", "operation": "search", "query": "NVDA"},
-            },
-        },
-    )
-    assert code_all == 200
-    assert body_all["result"]["isError"] is False
-    assert gp_mock.await_count == 0
-    assert ae_mock.await_count == 1
-    assert stdio_mock.await_count == 1
-    local_sent_args = stdio_calls[-1][0]["params"]["arguments"]
-    assert local_sent_args["params"]["sources"] == ["company-wiki", "tmtb", "funda-ai"]
-    assert "sales-notes" not in local_sent_args["params"]["sources"]
-
-    # 4. route=sales-mail search prunes disabled sales-notes and only queries tmtb with layer=raw
-    code_sm, _body_sm = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r3-mcp-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {"route": "sales-mail", "operation": "search", "query": "META"},
-            },
-        },
-    )
-    assert code_sm == 200
-    sm_sent_args = stdio_calls[-1][0]["params"]["arguments"]
-    assert sm_sent_args["params"]["sources"] == ["tmtb"]
-    assert sm_sent_args["params"]["layer"] == "raw"
-
-    # 5. route=sales-mail read of mail:* (disabled sales-notes) returns HTTP 403
-    code_sm_read, body_sm_read = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r3-mcp-tok",
-        extra_headers={
-            "X-Dalton-Caller-Scope": "per-request",
-            "X-Dalton-Caller-Token": int_tok_r3,
-        },
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {"route": "sales-mail", "operation": "read", "document": "mail:101"},
-            },
-        },
-    )
-    assert code_sm_read == 403
-    assert json.loads(body_sm_read["result"]["content"][0]["text"])["error_code"] == "capability_disabled"
-
-    # 6. research_library.validate_request prunes disabled sources from bridge-supplied allowlist and rejects explicit disabled sources
-    monkeypatch.setenv("DALTON_ENABLED_LIBRARY_SOURCES", "company-wiki,tmtb,funda-ai")
-    _p_all, pruned_sources = rl_mod.validate_request("all", "search", query="NVDA")
-    assert pruned_sources == ["company-wiki", "tmtb", "funda-ai"]
-    with pytest.raises(ValueError, match="capability_disabled"):
-        rl_mod.validate_request("all", "search", query="NVDA", params={"sources": ["sales-notes"]})
 
 
 @pytest.mark.asyncio
@@ -3210,7 +2277,6 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
 
     # 2. Public ALLOWED_HOST_ENV_KEYS has no legacy bridge credential/URL keys
     for removed_key in (
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "DALTON_LEGACY_BRIDGE_MCP_URL",
         "DALTON_BRIDGE_TOKEN",
     ):
@@ -3222,7 +2288,6 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
     reg_src = (REPO_ROOT / "src" / "dalton" / "research_host" / "connector_registry.py").read_text(encoding="utf-8")
     assert "Everflow" not in app_src
     assert "DALTON_LEGACY_BRIDGE_MCP_URL" not in app_src and "DALTON_LEGACY_BRIDGE_MCP_URL" not in main_src
-    assert "DALTON_BRIDGE_ADMIN_TOKEN" not in app_src and "DALTON_BRIDGE_ADMIN_TOKEN" not in main_src
     assert "DALTON_BRIDGE_TOKEN" not in app_src and "DALTON_BRIDGE_TOKEN" not in main_src
     assert "sales_mail" not in reg_src
 
@@ -3238,10 +2303,10 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
 
     import host_connectors
 
-    assert "DALTON_BRIDGE_ADMIN_TOKEN" in host_connectors.EXTRA_HOST_ENV_KEYS
     for removed_priv_key in (
         "DALTON_LEGACY_BRIDGE_MCP_URL",
         "DALTON_BRIDGE_TOKEN",
+        "DALTON_BRIDGE_ENV_FILE",
     ):
         assert removed_priv_key not in host_connectors.EXTRA_HOST_ENV_KEYS
 
@@ -3251,12 +2316,9 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
         mcp_token="mcp-ef",
         admin_token="adm-ef",
         profile=DeploymentProfile.EVERFLOW,
-        environ={
-            "DALTON_BRIDGE_ADMIN_TOKEN": "bridge-adm-secret-r3",
-        },
+        environ={},
     )
     host_connectors.register(reg, ext_cfg, active_caps=frozenset({CapabilityId.ALPHAENGINE}))
-    assert "bridge-adm-secret-r3" in reg.caller_admin_secrets
     assert "alphaengine" not in reg.federated_sources
 
     # 5. Out-of-package release scan wordlist stays at zero hits across public source dirs
@@ -3302,179 +2364,6 @@ def _make_autospec_503_maintenance_session_factory(
         return session_mock
 
     return create_autospec(orig_session_cls, side_effect=_factory)
-
-
-@pytest.mark.asyncio
-async def test_r4_item1_real_subprocess_chain_never_reloads_shared_env_secrets(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r4 Item 1: real subprocess chain (bridge -> researchdata_mcp -> data_gateway -> research_library) never reloads shared .env secrets and receives only allowed source names."""
-    import sqlite3
-
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r4_bridge_item1", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    rt_code = tmp_path / "rt_code"
-    rt_home = tmp_path / "rt_home"
-    (rt_code / "scripts").mkdir(parents=True)
-    (rt_code / "config").mkdir(parents=True)
-    (rt_code / "skills" / "company-wiki" / "scripts").mkdir(parents=True)
-    (rt_home / "wiki").mkdir(parents=True)
-    venv_bin = rt_home / "venvs" / "market-digest" / "bin"
-    venv_bin.mkdir(parents=True)
-    (venv_bin / "python").symlink_to(Path(sys.executable).resolve())
-
-    for fname in (
-        "researchdata_mcp.py",
-        "data_gateway.py",
-        "research_library.py",
-        "research_library.sh",
-        "research_images.py",
-    ):
-        dst = rt_code / "scripts" / fname
-        shutil.copy2(RESEARCH_RUNTIME_DIR / "scripts" / fname, dst)
-        if fname.endswith(".sh"):
-            dst.chmod(0o755)
-    shutil.copy2(
-        RESEARCH_RUNTIME_DIR / "config" / "data_sources.json",
-        rt_code / "config" / "data_sources.json",
-    )
-
-    env_dump_path = tmp_path / "child_library_env.json"
-    (rt_code / "skills" / "company-wiki" / "config.json").write_text("{}", encoding="utf-8")
-    (rt_code / "skills" / "company-wiki" / "scripts" / "company_wiki_cli.py").write_text(
-        f"""
-import json, os, sys
-from pathlib import Path
-
-def build_doc_filters(_ct, _cn, _start, _end, _tag):
-    Path({str(env_dump_path)!r}).write_text(
-        json.dumps(
-            {{
-                "env": dict(os.environ),
-                "loaded_src_config": "src.config" in sys.modules,
-                "loaded_src_caps": "src.dalton.capabilities" in sys.modules,
-            }},
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    return [], []
-""".lstrip(),
-        encoding="utf-8",
-    )
-
-    wiki_db = rt_home / "wiki" / "vectors.db"
-    with sqlite3.connect(wiki_db) as conn:
-        conn.execute(
-            "CREATE TABLE documents ("
-            "id INTEGER PRIMARY KEY, filepath TEXT, filename TEXT, date TEXT, "
-            "created_at TEXT, category_type TEXT, category_name TEXT, tags TEXT)"
-        )
-        conn.commit()
-
-    shared_env = tmp_path / "shared.env"
-    shared_env.write_text(
-        "\n".join(
-            [
-                "APP_ENV=dalton",
-                "DALTON_PROFILE=everflow",
-                "DALTON_CAP_SALES_NOTES=false",
-                "SUPABASE_SECRET_KEY=supa-secret-r4-must-not-leak",
-                "DALTON_RESEARCH_ADMIN_TOKEN=admin-tok-r4-must-not-leak",
-                "DB_PASSWORD=db-pass-r4-must-not-leak",
-                "POSTGRES_PASSWORD=pg-pass-r4-must-not-leak",
-                "REDIS_PASSWORD=redis-pass-r4-must-not-leak",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("DALTON_BRIDGE_TOKEN=br-tok-r4\n", encoding="utf-8")
-
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(shared_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(rt_code))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(rt_home))
-    # Also plant secrets in bridge process env to verify both parent stripping and non-reloading
-    monkeypatch.setenv("SUPABASE_SECRET_KEY", "supa-secret-r4-parent")
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "admin-tok-r4-parent")
-    monkeypatch.setenv("DB_PASSWORD", "db-pass-r4-parent")
-    monkeypatch.setenv("POSTGRES_PASSWORD", "pg-pass-r4-parent")
-    monkeypatch.setenv("REDIS_PASSWORD", "redis-pass-r4-parent")
-
-    cfg = bridge_mod.BridgeConfig()
-    cfg.python_bin = sys.executable
-    cfg.mcp_script = rt_code / "scripts" / "researchdata_mcp.py"
-    cfg.research_code = rt_code
-    cfg.research_home = rt_home
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    # 1. Real subprocess chain executes company-wiki list -> research_library.py runs and dumps env
-    resps = await bridge._run_stdio_rpc(
-        [
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "research",
-                    "arguments": {
-                        "route": "company-wiki",
-                        "operation": "list",
-                        "params": {"media": "text"},
-                    },
-                },
-            }
-        ],
-        timeout_s=15.0,
-    )
-    assert resps
-    payload = json.loads(resps[0]["result"]["content"][0]["text"])
-    assert payload["ok"] is True
-    assert env_dump_path.is_file(), "research_library.py child did not execute"
-    dumped = json.loads(env_dump_path.read_text(encoding="utf-8"))
-    child_env = dumped["env"]
-    assert child_env.get("DALTON_ENABLED_LIBRARY_SOURCES") == "company-wiki,tmtb,funda-ai"
-    assert dumped["loaded_src_config"] is False
-    assert dumped["loaded_src_caps"] is False
-    for secret_key in (
-        "SUPABASE_SECRET_KEY",
-        "DALTON_RESEARCH_ADMIN_TOKEN",
-        "DB_PASSWORD",
-        "POSTGRES_PASSWORD",
-        "REDIS_PASSWORD",
-        "DALTON_BRIDGE_TOKEN",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
-    ):
-        assert secret_key not in child_env, f"Secret {secret_key} leaked into library subprocess env"
-
-    # 2. Gateway enforces disabled source from bridge-supplied DALTON_ENABLED_LIBRARY_SOURCES
-    disabled_resps = await bridge._run_stdio_rpc(
-        [
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": "research",
-                    "arguments": {
-                        "route": "sales-notes",
-                        "operation": "list",
-                        "params": {"media": "text"},
-                    },
-                },
-            }
-        ],
-        timeout_s=15.0,
-    )
-    disabled_payload = json.loads(disabled_resps[0]["result"]["content"][0]["text"])
-    assert disabled_payload["ok"] is False
-    assert "capability_disabled" in str(disabled_payload.get("error") or "")
 
 
 @pytest.mark.enable_socket
@@ -3780,202 +2669,6 @@ def test_r4_item2_proxy_8943_deadline_on_slow_headers_split_chunks_and_blocked_d
         assert proxy_mod.health_payload()["in_flight"] == 0
     finally:
         proxy_mod.release_owner_lock()
-
-
-@pytest.mark.asyncio
-async def test_r4_item3_sales_mail_explicit_sources_allowlist_and_403_via_real_mcp(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r4 Item 3: real /mcp accepts sales-mail params.sources (sales-notes/tmtb), returns HTTP 403 on disabled explicit source with 0 connector calls, and preserves legal subset."""
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r4_bridge_item3", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    repo_env = tmp_path / "repo.env"
-    repo_env.write_text(
-        "\n".join(
-            [
-                "APP_ENV=dalton",
-                "DALTON_PROFILE=everflow",
-                "DALTON_CAP_SALES_NOTES=false",
-                "DALTON_CAP_TMTB=true",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("DALTON_BRIDGE_TOKEN=r4-sm-tok\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    stdio_calls: list[list[dict[str, Any]]] = []
-
-    async def _fake_stdio_rpc(
-        requests: list[dict[str, Any]], *, timeout_s: float = 30.0
-    ) -> list[dict[str, Any]]:
-        _ = timeout_s
-        stdio_calls.append(requests)
-        payload = {"ok": True, "status": "ok", "results": [], "source_status": {}}
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": requests[0].get("id", 1),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload)}],
-                    "structuredContent": payload,
-                    "isError": False,
-                },
-            }
-        ]
-
-    stdio_mock = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio_rpc)
-    monkeypatch.setattr(bridge, "_run_stdio_rpc", stdio_mock)
-
-    # 1. Explicit disabled source in sales-mail params.sources -> HTTP 403, 0 connector calls
-    from src.dalton.sandbox_caller_identity import sign_caller_token
-
-    bridge.cfg.admin_token = "r4-sm-admin-tok"
-    int_tok_sm = sign_caller_token({"user": "u-int", "tier": "internal"}, admin_token="r4-sm-admin-tok")
-    assert int_tok_sm is not None
-    for req_id, req_sources in ((1, ["sales-notes"]), (2, ["sales-notes", "tmtb"])):
-        code, body = await _send_real_bridge_mcp_request(
-            bridge_mod,
-            bridge,
-            token="r4-sm-tok",
-            extra_headers={
-                "X-Dalton-Caller-Scope": "per-request",
-                "X-Dalton-Caller-Token": int_tok_sm,
-            },
-            rpc_body={
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "method": "tools/call",
-                "params": {
-                    "name": "research",
-                    "arguments": {
-                        "route": "sales-mail",
-                        "operation": "search",
-                        "query": "NVDA",
-                        "params": {"sources": req_sources},
-                    },
-                },
-            },
-        )
-        assert code == 403, f"Expected HTTP 403 for sales-mail sources={req_sources}, got {code}: {body}"
-        parsed = json.loads(body["result"]["content"][0]["text"])
-        assert parsed["error_code"] == "capability_disabled"
-        assert parsed["http_status"] == 403
-        assert stdio_mock.await_count == 0
-
-    # 2. Legal enabled subset ["tmtb"] executes normally with layer=raw
-    code_ok, body_ok = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r4-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "search",
-                    "query": "NVDA",
-                    "params": {"sources": ["tmtb"]},
-                },
-            },
-        },
-    )
-    assert code_ok == 200
-    assert body_ok["result"]["isError"] is False
-    assert stdio_mock.await_count == 1
-    sent_args = stdio_calls[-1][0]["params"]["arguments"]
-    assert sent_args["params"]["sources"] == ["tmtb"]
-    assert sent_args["params"]["layer"] == "raw"
-
-    # 3. With both sales-notes and tmtb enabled, explicit subset ["tmtb"] is preserved on search & list, and unknown source is rejected
-    repo_env.write_text(
-        "APP_ENV=dalton\nDALTON_PROFILE=everflow\nDALTON_CAP_SALES_NOTES=true\nDALTON_CAP_TMTB=true\n",
-        encoding="utf-8",
-    )
-    cfg2 = bridge_mod.BridgeConfig()
-    bridge2 = bridge_mod.ResearchDataBridge(cfg2)
-    stdio_calls2: list[list[dict[str, Any]]] = []
-
-    async def _fake_stdio_rpc2(
-        requests: list[dict[str, Any]], *, timeout_s: float = 30.0
-    ) -> list[dict[str, Any]]:
-        _ = timeout_s
-        stdio_calls2.append(requests)
-        payload = {"ok": True, "status": "ok", "results": [], "source_status": {}}
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": requests[0].get("id", 1),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload)}],
-                    "structuredContent": payload,
-                    "isError": False,
-                },
-            }
-        ]
-
-    stdio_mock2 = create_autospec(bridge2._run_stdio_rpc, side_effect=_fake_stdio_rpc2)
-    monkeypatch.setattr(bridge2, "_run_stdio_rpc", stdio_mock2)
-
-    code_sub, _ = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge2,
-        token="r4-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "list",
-                    "params": {"sources": ["tmtb"]},
-                },
-            },
-        },
-    )
-    assert code_sub == 200
-    assert stdio_calls2[-1][0]["params"]["arguments"]["params"]["sources"] == ["tmtb"]
-    assert stdio_calls2[-1][0]["params"]["arguments"]["params"]["layer"] == "raw"
-
-    code_bad, body_bad = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge2,
-        token="r4-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "search",
-                    "query": "NVDA",
-                    "params": {"sources": ["company-wiki"]},
-                },
-            },
-        },
-    )
-    assert code_bad == 200
-    bad_payload = json.loads(body_bad["result"]["content"][0]["text"])
-    assert bad_payload["ok"] is False
-    assert bad_payload["error_code"] == "invalid_arguments"
-    assert stdio_mock2.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -4902,269 +3595,6 @@ def build_doc_filters(_ct, _cn, _start, _end, _tag):
 
 
 @pytest.mark.asyncio
-async def test_r5_item4_sales_mail_list_and_read_with_sources_via_real_gateway(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r5 Item 4: sales-mail list and read with legal single source (e.g. ['sales-notes'], ['tmtb']) succeed through real data_gateway + research_library + bridge /mcp."""
-    import sqlite3
-
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_r5_bridge_item4", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-
-    rt_code = tmp_path / "rt_code"
-    rt_home = tmp_path / "rt_home"
-    (rt_code / "scripts").mkdir(parents=True)
-    (rt_code / "config").mkdir(parents=True)
-    (rt_home / "skills" / "market-digest").mkdir(parents=True)
-    venv_bin = rt_home / "venvs" / "market-digest" / "bin"
-    venv_bin.mkdir(parents=True)
-    (venv_bin / "python").symlink_to(Path(sys.executable).resolve())
-
-    for fname in (
-        "researchdata_mcp.py",
-        "data_gateway.py",
-        "research_library.py",
-        "research_library.sh",
-        "research_images.py",
-    ):
-        dst = rt_code / "scripts" / fname
-        shutil.copy2(RESEARCH_RUNTIME_DIR / "scripts" / fname, dst)
-        if fname.endswith(".sh"):
-            dst.chmod(0o755)
-    shutil.copy2(
-        RESEARCH_RUNTIME_DIR / "config" / "data_sources.json",
-        rt_code / "config" / "data_sources.json",
-    )
-
-    mail_db = rt_home / "skills" / "market-digest" / "vectors.db"
-    with sqlite3.connect(mail_db) as conn:
-        conn.execute(
-            "CREATE TABLE email_chunks ("
-            "id INTEGER PRIMARY KEY, date TEXT, email_id TEXT, message_id TEXT, "
-            "sender TEXT, subject TEXT, chunk_index INTEGER, content TEXT, "
-            "created_at TEXT, embedding BLOB)"
-        )
-        conn.execute(
-            "CREATE TABLE chunks ("
-            "id INTEGER PRIMARY KEY, date TEXT, period TEXT, section_id TEXT, "
-            "section_label TEXT, content TEXT, source_emails TEXT, "
-            "created_at TEXT, embedding BLOB)"
-        )
-        conn.execute(
-            "INSERT INTO email_chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                101,
-                "2026-11-20",
-                "em-101",
-                "msg-101",
-                "Goldman Sales",
-                "NVDA Blackwell Checks",
-                0,
-                "NVDA Blackwell rack shipments accelerating into Q1.",
-                "2026-11-20T08:00:00Z",
-                None,
-            ),
-        )
-        conn.execute(
-            "INSERT INTO email_chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                102,
-                "2026-11-21",
-                "em-102",
-                "alphaengine:tmtb_doc_9",
-                "TMT Breakout",
-                "TMTB Semicap Note",
-                0,
-                "TMTB semicap order visibility improving across memory.",
-                "2026-11-21T08:00:00Z",
-                None,
-            ),
-        )
-        conn.commit()
-
-    repo_env = tmp_path / "repo.env"
-    repo_env.write_text(
-        "APP_ENV=dalton\nDALTON_PROFILE=everflow\nDALTON_CAP_SALES_NOTES=true\nDALTON_CAP_TMTB=true\n",
-        encoding="utf-8",
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("DALTON_BRIDGE_TOKEN=r5-sm-tok\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(rt_code))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(rt_home))
-
-    gw_env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": str(tmp_path),
-        "DALTON_DOTENV_PATH": str(repo_env),
-        "DALTON_RESEARCH_CODE": str(rt_code),
-        "DALTON_RESEARCH_HOME": str(rt_home),
-        "DALTON_ENABLED_LIBRARY_SOURCES": "company-wiki,sales-notes,tmtb,funda-ai",
-    }
-    dg_script = rt_code / "scripts" / "data_gateway.py"
-
-    # 1. Real data_gateway plan + fetch for sales-mail list
-    plan_list = subprocess.run(
-        [sys.executable, str(dg_script), "plan", "sales-mail", "--operation=list"],
-        env=gw_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert plan_list.returncode == 0, plan_list.stdout + plan_list.stderr
-    assert json.loads(plan_list.stdout)["ok"] is True
-
-    fetch_list = subprocess.run(
-        [
-            sys.executable,
-            str(dg_script),
-            "fetch",
-            "sales-mail",
-            "--operation=list",
-            '--params-json={"sources":["tmtb"],"media":"text"}',
-        ],
-        env=gw_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert fetch_list.returncode == 0, fetch_list.stdout + fetch_list.stderr
-    list_out = json.loads(fetch_list.stdout)
-    assert list_out["ok"] is True
-    assert list_out["data"]["results"]
-    assert all(r["source"] == "tmtb" for r in list_out["data"]["results"])
-
-    # 2. Real data_gateway plan + fetch for sales-mail read with legal single source ["sales-notes"]
-    plan_read = subprocess.run(
-        [
-            sys.executable,
-            str(dg_script),
-            "plan",
-            "sales-mail",
-            "--operation=read",
-            "--document=mail:101",
-            '--params-json={"sources":["sales-notes"]}',
-        ],
-        env=gw_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert plan_read.returncode == 0, plan_read.stdout + plan_read.stderr
-    assert json.loads(plan_read.stdout)["ok"] is True
-
-    fetch_read = subprocess.run(
-        [
-            sys.executable,
-            str(dg_script),
-            "fetch",
-            "sales-mail",
-            "--operation=read",
-            "--document=mail:101",
-            '--params-json={"sources":["sales-notes"]}',
-        ],
-        env=gw_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert fetch_read.returncode == 0, fetch_read.stdout + fetch_read.stderr
-    read_out = json.loads(fetch_read.stdout)
-    assert read_out["ok"] is True
-    assert "NVDA Blackwell rack shipments" in read_out["data"]["document"]["content"]
-
-    # 3. End-to-end real bridge /mcp -> researchdata_mcp -> data_gateway -> research_library (NO _run_stdio_rpc mock!)
-    cfg = bridge_mod.BridgeConfig()
-    cfg.python_bin = sys.executable
-    cfg.mcp_script = rt_code / "scripts" / "researchdata_mcp.py"
-    cfg.research_code = rt_code
-    cfg.research_home = rt_home
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    code_list, body_list = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r5-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 10,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "list",
-                    "params": {"sources": ["tmtb"], "media": "text"},
-                },
-            },
-        },
-    )
-    assert code_list == 200
-    assert body_list["result"]["isError"] is False
-    list_mcp_payload = json.loads(body_list["result"]["content"][0]["text"])
-    assert list_mcp_payload["ok"] is True
-    assert any(r["document_id"] == "tmtb:tmtb_doc_9" for r in list_mcp_payload["data"]["results"])
-
-    code_read_sn, body_read_sn = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r5-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 11,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "read",
-                    "document": "mail:101",
-                    "params": {"sources": ["sales-notes"]},
-                },
-            },
-        },
-    )
-    assert code_read_sn == 200
-    assert body_read_sn["result"]["isError"] is False
-    read_sn_payload = json.loads(body_read_sn["result"]["content"][0]["text"])
-    assert read_sn_payload["ok"] is True
-    assert "NVDA Blackwell rack shipments" in read_sn_payload["data"]["document"]["content"]
-
-    code_read_tmtb, body_read_tmtb = await _send_real_bridge_mcp_request(
-        bridge_mod,
-        bridge,
-        token="r5-sm-tok",
-        rpc_body={
-            "jsonrpc": "2.0",
-            "id": 12,
-            "method": "tools/call",
-            "params": {
-                "name": "research",
-                "arguments": {
-                    "route": "sales-mail",
-                    "operation": "read",
-                    "document": "tmtb:tmtb_doc_9",
-                    "params": {"sources": ["tmtb"]},
-                },
-            },
-        },
-    )
-    assert code_read_tmtb == 200
-    assert body_read_tmtb["result"]["isError"] is False
-    read_tmtb_payload = json.loads(body_read_tmtb["result"]["content"][0]["text"])
-    assert read_tmtb_payload["ok"] is True
-    assert "TMTB semicap order visibility" in read_tmtb_payload["data"]["document"]["content"]
-
-
-@pytest.mark.asyncio
 async def test_r5_item5_task_steer_full_computer_backoff_uses_effective_attempts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -5845,35 +4275,3 @@ def test_r6_item3_host_direct_yaml_capabilities_with_and_without_pyyaml_and_requ
     )
     assert res_complex_fallback["cli_rc"] != 0
     assert "capability_disabled" in str(res_complex_fallback["cli_out"].get("error") or "")
-
-
-def test_bridge_keeps_routes_served_when_host_python_cannot_evaluate_capabilities(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """11-28 D6 outage: on the host Python, effective_capabilities() imports the backend
-    settings stack (src.config -> ptc_agent) and raised ModuleNotFoundError on every call,
-    so every researchdata request failed. The bridge must fall back to serving routes."""
-    from src.dalton.capabilities import BRIDGE_ROUTE_CAPABILITY_MAP
-
-    _clean_cap_env(monkeypatch)
-    bridge_mod = _load_script_module(
-        "_test_bridge_host_python_caps", SCRIPTS_DALTON_DIR / "researchdata_bridge.py"
-    )
-    repo_env = tmp_path / "everflow.env"
-    repo_env.write_text("APP_ENV=dalton\n", encoding="utf-8")
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_DOTENV_PATH", str(repo_env))
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
-    bridge = bridge_mod.ResearchDataBridge(bridge_mod.BridgeConfig())
-
-    caps_mod = bridge_mod._import_dalton_capabilities()
-
-    def _raise(*_a, **_k):
-        raise ModuleNotFoundError("No module named 'ptc_agent'")
-
-    monkeypatch.setattr(caps_mod, "effective_capabilities", _raise)
-    assert bridge._effective_capabilities_cached() is None
-    for route_id in sorted(BRIDGE_ROUTE_CAPABILITY_MAP):
-        assert bridge._is_route_capability_disabled(route_id) is False

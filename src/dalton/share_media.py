@@ -50,7 +50,6 @@ from src.dalton.settings import (
     get_asr_storage_env,
     get_chat_upload_storage_env,
     get_dalton_auth_mode,
-    get_dalton_bridge_admin_token,
     get_dalton_chat_upload_signing_secret,
     get_dalton_media_signing_secret,
     get_dalton_trusted_app_origins,
@@ -1001,7 +1000,6 @@ def _media_hmac_key() -> bytes:
         or get_jwt_signing_secret()
         or get_dalton_chat_upload_signing_secret()
         or get_internal_service_token()
-        or get_dalton_bridge_admin_token()
         or _EPHEMERAL_MEDIA_SECRET
     )
     return hmac.new(seed.encode("utf-8"), b"dalton-share-media-v1", hashlib.sha256).digest()

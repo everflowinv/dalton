@@ -139,7 +139,10 @@ def test_trimmed_skills_come_from_skill_declarations() -> None:
 
 
 def test_core_source_scan_finds_everflow_skill_names(tmp_path: Path) -> None:
+    exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
     checker = _load("check_core_release_package_under_test", CHECKER)
+    assert "src/dalton" in exclusions.CORE_SOURCE_SCAN_DIRS
+    assert "src/dalton" in checker.CORE_SOURCE_SCAN_DIRS
     assert checker.check_core_release_package(repo_root=REPO_ROOT).core_source_skill_name_hits == []
 
     (tmp_path / "src/harness").mkdir(parents=True)
@@ -149,7 +152,7 @@ def test_core_source_scan_finds_everflow_skill_names(tmp_path: Path) -> None:
     hits = checker.check_core_release_package(repo_root=tmp_path).core_source_skill_name_hits
     assert [(h["path"], h["line"]) for h in hits] == [("src/harness/x.py", 1)]
 
-    # Names come from the declarations: a trimmed skill's report profile is caught too.
+    # Names come from the declarations: a trimmed skill's report profile (hyphen + underscore) is caught too.
     skill = tmp_path / "plugins/dalton/skills/dalton-ai-app-weekly-monitor"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(
@@ -160,6 +163,106 @@ def test_core_source_scan_finds_everflow_skill_names(tmp_path: Path) -> None:
     (tmp_path / "web/src/radar.ts").write_text("const p = 'ai-app-weekly';\n", encoding="utf-8")
     hits = checker.check_core_release_package(repo_root=tmp_path).core_source_skill_name_hits
     assert ("web/src/radar.ts", 1) in [(h["path"], h["line"]) for h in hits]
+
+    # Underscore variant of trimmed skill name + full backend module stems under plugins/*/backend/
+    # are caught in src/dalton (skipping __init__, extensions, settings; never splitting into stems).
+    backend_tools = tmp_path / "plugins/dalton_data/backend/tools"
+    backend_tools.mkdir(parents=True)
+    for boilerplate in ("__init__.py", "extensions.py", "settings.py"):
+        (tmp_path / "plugins/dalton_data/backend" / boilerplate).write_text("", encoding="utf-8")
+    (backend_tools / "market_digest_tools.py").write_text("", encoding="utf-8")
+
+    terms = exclusions.core_source_skill_name_terms(exclusions.trimmed_skill_names(tmp_path), tmp_path)
+    assert "ai-app-weekly-monitor" in terms
+    assert "ai_app_weekly_monitor" in terms
+    assert "market_digest_tools" in terms
+    for skipped in ("__init__", "extensions", "settings"):
+        assert skipped not in terms
+
+    repo_terms = exclusions.core_source_skill_name_terms(exclusions.trimmed_skill_names(REPO_ROOT), REPO_ROOT)
+    assert "bullbear-tracker" in repo_terms
+    assert "bullbear_tracker" in repo_terms
+    assert "bullbear" not in repo_terms
+    assert "market_digest_tools" in repo_terms
+
+    # Positive case: writing `market_digest_tools` into a temporary `src/dalton` file fails both
+    # the repo scan and the export-directory scan (via declarations_root).
+    (tmp_path / "src/dalton").mkdir(parents=True)
+    (tmp_path / "src/dalton/leak.py").write_text(
+        "from plugins import market_digest_tools\n", encoding="utf-8"
+    )
+    repo_report = checker.check_core_release_package(repo_root=tmp_path)
+    assert repo_report.ok is False
+    assert ("src/dalton/leak.py", 1) in [
+        (h["path"], h["line"]) for h in repo_report.core_source_skill_name_hits
+    ]
+
+    export_dir = tmp_path / "export"
+    (export_dir / "src/dalton").mkdir(parents=True)
+    (export_dir / "src/dalton/leak.py").write_text("USE = 'market_digest_tools'\n", encoding="utf-8")
+    export_report = checker.check_core_release_package(
+        repo_root=tmp_path, export_dir=export_dir
+    )
+    assert export_report.ok is False
+    assert any(
+        h["path"] == "src/dalton/leak.py" and "USE = 'market_digest_tools'" in str(h["snippet"])
+        for h in export_report.core_source_skill_name_hits
+    )
+
+
+def test_core_source_scan_reads_backend_modules_from_git_ref(tmp_path: Path) -> None:
+    """With git_ref, backend module terms come from `git ls-tree` of that commit, not the working tree."""
+    exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
+    checker = _load("check_core_release_package_under_test", CHECKER)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=str(repo), check=True)
+
+    # Commit 1: has v1_only_tools.py (and boilerplate files that must be skipped).
+    v1_backend = repo / "plugins/dalton_data/backend/tools"
+    v1_backend.mkdir(parents=True)
+    (repo / "plugins/dalton_data/backend/__init__.py").write_text("", encoding="utf-8")
+    (repo / "plugins/dalton_data/backend/extensions.py").write_text("", encoding="utf-8")
+    (repo / "plugins/dalton_data/backend/settings.py").write_text("", encoding="utf-8")
+    (v1_backend / "v1_only_tools.py").write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "v1"], cwd=str(repo), check=True)
+    ref_v1 = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    # Commit 2 (working tree): removes v1_only_tools.py and adds v2_only_tools.py.
+    (v1_backend / "v1_only_tools.py").unlink()
+    (v1_backend / "v2_only_tools.py").write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "v2"], cwd=str(repo), check=True)
+
+    assert exclusions.backend_module_terms(repo) == ("v2_only_tools",)
+    assert exclusions.backend_module_terms(repo, git_ref=ref_v1) == ("v1_only_tools",)
+
+    # Export from ref_v1 containing v1_only_tools fails even though working tree removed it;
+    # mentioning v2_only_tools (which only exists in working tree) does not falsely fail ref_v1.
+    export_v1_clean = tmp_path / "export_v1_clean"
+    (export_v1_clean / "src/dalton").mkdir(parents=True)
+    (export_v1_clean / "src/dalton/note.py").write_text("X = 'v2_only_tools'\n", encoding="utf-8")
+    clean_report = checker.check_core_release_package(
+        repo_root=repo, export_dir=export_v1_clean, git_ref=ref_v1
+    )
+    assert clean_report.core_source_skill_name_hits == []
+
+    export_v1_leak = tmp_path / "export_v1_leak"
+    (export_v1_leak / "src/dalton").mkdir(parents=True)
+    (export_v1_leak / "src/dalton/leak.py").write_text("X = 'v1_only_tools'\n", encoding="utf-8")
+    leak_report = checker.check_core_release_package(
+        repo_root=repo, export_dir=export_v1_leak, git_ref=ref_v1
+    )
+    assert leak_report.ok is False
+    assert [(h["path"], h["line"]) for h in leak_report.core_source_skill_name_hits] == [
+        ("src/dalton/leak.py", 1)
+    ]
 
 
 def test_packaging_reads_the_exported_tree(tmp_path: Path) -> None:

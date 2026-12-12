@@ -135,18 +135,13 @@ def test_common_synthetic_validation_and_artifact_writing(
             "entry_point": "POST /api/v1/dalton/knowledge/ws-123/evidence/import (tests/fixtures/dalton/g3/googl_sec_evidence.json)",
             "description": "Import committed G3 evidence fixture",
         },
-        {
-            "kind": "committed_test_hook",
-            "entry_point": "scripts/dalton/researchdata_bridge.py:168-190",
-            "reason": "Use committed >240s delay hook for G7",
-        },
     ]
     validated = validate_synthetic_declarations(valid_synthetic)
-    assert len(validated) == 3
+    assert len(validated) == 2
 
     # Bare strings are rejected (Must-Fix #11)
     with pytest.raises((TypeError, ValueError), match="must be a dict"):
-        validate_synthetic_declarations(["committed_test_hook:scripts/dalton/researchdata_bridge.py:168-190"])  # type: ignore[list-item]
+        validate_synthetic_declarations(["settings_api_budget:PUT /api/v1/dalton/budget"])  # type: ignore[list-item]
 
     with pytest.raises(ValueError, match="not in ALLOWED_SYNTHETIC_KINDS"):
         validate_synthetic_declarations([{"kind": "bridge_delay_hook", "entry_point": "sleep_s=242"}])
@@ -157,11 +152,6 @@ def test_common_synthetic_validation_and_artifact_writing(
     with pytest.raises(ValueError, match="Forbidden synthetic injection"):
         validate_synthetic_declarations([{"kind": "direct_signal_insert", "entry_point": "dalton_watch_signals"}])
 
-    with pytest.raises(ValueError, match="not registered in COMMITTED_TEST_HOOKS"):
-        validate_synthetic_declarations(
-            [{"kind": "committed_test_hook", "entry_point": "--simulate-upstream"}]
-        )
-
     # Full-string match on entry_point (Must-Fix #11): trailing garbage rejected
     with pytest.raises(ValueError, match="requires exact entry_point"):
         validate_synthetic_declarations(
@@ -169,16 +159,6 @@ def test_common_synthetic_validation_and_artifact_writing(
                 {
                     "kind": "settings_api_budget",
                     "entry_point": "PUT /api/v1/dalton/budget --extra-unregistered-suffix",
-                }
-            ]
-        )
-
-    with pytest.raises(ValueError, match="not registered in COMMITTED_TEST_HOOKS"):
-        validate_synthetic_declarations(
-            [
-                {
-                    "kind": "committed_test_hook",
-                    "entry_point": "scripts/dalton/researchdata_bridge.py:168-190 (trailing text)",
                 }
             ]
         )
@@ -201,11 +181,6 @@ def test_common_synthetic_validation_and_artifact_writing(
                     "entry_point": "POST /api/v1/dalton/knowledge/ws-123/evidence/import",
                 }
             ]
-        )
-
-    with pytest.raises(ValueError, match="not registered in COMMITTED_TEST_HOOKS"):
-        validate_synthetic_declarations(
-            [{"kind": "committed_test_hook", "entry_point": "src/dalton/unregistered.py"}]
         )
 
     with pytest.raises(ValueError, match="secret token pattern"):
@@ -758,7 +733,7 @@ def test_all_realrun_scripts_import_cleanly() -> None:
     """Every `g*.py` (and supporting script) in `scripts/dalton/realrun/` must import cleanly."""
     realrun_dir = Path(__file__).resolve().parents[3] / "scripts" / "dalton" / "realrun"
     g_scripts = sorted(realrun_dir.glob("g*.py"))
-    assert len(g_scripts) >= 6
+    assert len(g_scripts) >= 5
     for script_path in g_scripts:
         mod_name = f"scripts.dalton.realrun.{script_path.stem}"
         mod = importlib.import_module(mod_name)

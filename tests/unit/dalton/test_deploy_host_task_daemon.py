@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from datetime import datetime
 import http.client
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -38,7 +37,6 @@ _DEPLOY_SCRIPT = _REPO_ROOT / "scripts/dalton/ops/prod/deploy_main.sh"
 _CHECK_BRIDGE_SCRIPT = _REPO_ROOT / "scripts/dalton/check_bridge.sh"
 
 _TEST_DAEMON_TOKEN = "htd-admin-secret-4c3b2a1908f7e6d5"
-_TEST_FALLBACK_TOKEN = "bridge-admin-fallback-9988776655aa"
 
 
 def _write_plist(path: Path, payload: dict[str, object]) -> None:
@@ -194,11 +192,6 @@ if "--self-test" in sys.argv:
 
     cfg_dir = tmp_path / ".config/dalton"
     cfg_dir.mkdir(parents=True, exist_ok=True)
-    bridge_env_file = cfg_dir / "researchdata-bridge.env"
-    bridge_env_file.write_text(
-        f'DALTON_BRIDGE_ADMIN_TOKEN="{_TEST_FALLBACK_TOKEN}"\n',
-        encoding="utf-8",
-    )
     daemon_env_file = cfg_dir / "host-task-daemon.env"
     if daemon_env_content is not None:
         daemon_env_file.write_text(daemon_env_content, encoding="utf-8")
@@ -690,7 +683,6 @@ def test_bridge_deploy_skips_host_task_daemon_when_not_loaded(tmp_path: Path) ->
     curl_argvs = env_info["curl_argv_trace"].read_text(encoding="utf-8")
     assert ":8952" not in curl_argvs
     launchctl_argvs = env_info["launchctl_argv_trace"].read_text(encoding="utf-8")
-    assert "kickstart -k" in launchctl_argvs and "com.dalton.researchdata-bridge" in launchctl_argvs
     assert "kickstart" not in "\n".join(
         line for line in launchctl_argvs.splitlines() if "com.dalton.host-task-daemon" in line
     )
@@ -698,22 +690,6 @@ def test_bridge_deploy_skips_host_task_daemon_when_not_loaded(tmp_path: Path) ->
     assert "host-task-daemon (com.dalton.host-task-daemon) is not loaded in launchd" in res.stdout
     assert "host_task_daemon_touched=0" in res.stdout
     assert "host_task_daemon_skipped=0" in res.stdout
-
-
-def test_bridge_deploy_skips_legacy_bridge_with_notice_when_not_loaded(tmp_path: Path) -> None:
-    env_info = _setup_host_task_daemon_deploy_env(tmp_path, daemon_loaded=True, bridge_loaded=False)
-    res = _run_deploy(env_info)
-    assert res.returncode == 0, res.stdout + res.stderr
-
-    events = env_info["events_trace"].read_text(encoding="utf-8").splitlines()
-    assert "self_test:bridge" not in events
-    assert not any(ev.startswith("launchctl:kickstart:bridge") for ev in events), events
-    assert "launchctl:kickstart:host-task-daemon:#1" in events
-    assert ":8960" not in env_info["curl_argv_trace"].read_text(encoding="utf-8")
-    assert "skipping its pre-deploy self-test" in res.stdout
-    assert "NOTE: --bridge: 旧研究数据桥 com.dalton.researchdata-bridge 未在 launchd 加载" in res.stdout
-    assert "bridge_touched=0" in res.stdout
-    assert "host_task_daemon_touched=1" in res.stdout
 
 
 def test_bridge_deploy_uv_sync_failure_warns_when_no_host_service_loaded(tmp_path: Path) -> None:
@@ -728,15 +704,15 @@ def test_bridge_deploy_uv_sync_failure_warns_when_no_host_service_loaded(tmp_pat
     assert "host venv sync failed (exit=1): reverting" not in res.stderr
 
 
-def test_bridge_deploy_uv_sync_failure_reverts_when_bridge_loaded(tmp_path: Path) -> None:
+def test_bridge_deploy_uv_sync_failure_reverts_when_host_task_daemon_loaded(tmp_path: Path) -> None:
     env_info = _setup_host_task_daemon_deploy_env(
-        tmp_path, daemon_loaded=False, bridge_loaded=True, forward_uv_sync_fail=True
+        tmp_path, daemon_loaded=True, bridge_loaded=False, forward_uv_sync_fail=True
     )
     res = _run_deploy(env_info)
     assert res.returncode == 1, res.stdout + res.stderr
     assert "ERROR: host venv sync failed (exit=1): reverting (backend not restarted)" in res.stderr
     events = env_info["events_trace"].read_text(encoding="utf-8").splitlines()
-    assert not any(ev.startswith("launchctl:kickstart:bridge") for ev in events), events
+    assert not any(ev.startswith("launchctl:kickstart:host-task-daemon") for ev in events), events
 
 
 def test_bridge_deploy_loaded_order_plist_env_file_and_token_never_in_argv(tmp_path: Path) -> None:
@@ -754,11 +730,10 @@ def test_bridge_deploy_loaded_order_plist_env_file_and_token_never_in_argv(tmp_p
 
     events = env_info["events_trace"].read_text(encoding="utf-8").splitlines()
     idx_self_test = events.index("self_test:host_task_daemon")
-    idx_bridge_ks = events.index("launchctl:kickstart:bridge:#1")
     idx_drain = events.index("curl:host_task_daemon_drain_post")
     idx_daemon_ks = events.index("launchctl:kickstart:host-task-daemon:#1")
     idx_healthz = events.index("curl:host_task_daemon_healthz:#1")
-    assert idx_self_test < idx_bridge_ks < idx_drain < idx_daemon_ks < idx_healthz, events
+    assert idx_self_test < idx_drain < idx_daemon_ks < idx_healthz, events
 
     self_test_log = env_info["self_test_trace"].read_text(encoding="utf-8")
     assert "--self-test" in self_test_log
@@ -777,34 +752,6 @@ def test_bridge_deploy_loaded_order_plist_env_file_and_token_never_in_argv(tmp_p
     assert _TEST_DAEMON_TOKEN not in res.stderr
     assert "host_task_daemon_touched=1" in res.stdout
     assert "host_task_daemon_skipped=0" in res.stdout
-
-
-def test_bridge_deploy_drain_falls_back_to_bridge_admin_token(tmp_path: Path) -> None:
-    env_info = _setup_host_task_daemon_deploy_env(
-        tmp_path,
-        daemon_loaded=True,
-        daemon_env_content=(
-            'DALTON_HOST_TASK_ADMIN_TOKEN=""\n'
-            f"export DALTON_BRIDGE_ADMIN_TOKEN='{_TEST_FALLBACK_TOKEN}'\n"
-        ),
-        expected_daemon_token=_TEST_FALLBACK_TOKEN,
-    )
-    res = _run_deploy(env_info)
-    assert res.returncode == 0, res.stdout + res.stderr
-
-    events = env_info["events_trace"].read_text(encoding="utf-8").splitlines()
-    assert "curl:host_task_daemon_drain_post" in events
-    assert events.index("curl:host_task_daemon_drain_post") < events.index(
-        "launchctl:kickstart:host-task-daemon:#1"
-    )
-    for trace_path in (
-        env_info["curl_argv_trace"],
-        env_info["launchctl_argv_trace"],
-        env_info["events_trace"],
-    ):
-        assert _TEST_FALLBACK_TOKEN not in trace_path.read_text(encoding="utf-8")
-    assert _TEST_FALLBACK_TOKEN not in res.stdout
-    assert _TEST_FALLBACK_TOKEN not in res.stderr
 
 
 def test_bridge_deploy_invalid_timeouts_warn_and_use_defaults(tmp_path: Path) -> None:
@@ -1049,7 +996,6 @@ def _run_check_bridge_embedded(
     daemon_loaded: bool,
     daemon_healthz: dict[str, Any] | None = None,
     daemon_port_env: str | None = None,
-    bridge_loaded: bool = True,
 ) -> list[str]:
     sh_text = _CHECK_BRIDGE_SCRIPT.read_text(encoding="utf-8")
     match = re.search(r"<<'PY'\n(.*?)\nPY\s*$", sh_text, re.DOTALL)
@@ -1060,15 +1006,7 @@ def _run_check_bridge_embedded(
     case_dir.mkdir(exist_ok=True)
     (case_dir / ".env").write_text(
         "APP_ENV=dalton\n"
-        "DALTON_BATCH4_CONNECTORS_ENABLED=true\n"
-        "DALTON_BRIDGE_MCP_MODE=forward_migrated\n"
         "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:8951\n",
-        encoding="utf-8",
-    )
-    bridge_env = tmp_path / "bridge.env"
-    bridge_env.write_text(
-        "DALTON_BRIDGE_TOKEN=test-b-tok\n"
-        "DALTON_BRIDGE_ADMIN_TOKEN=test-b-adm\n",
         encoding="utf-8",
     )
     host_env = tmp_path / "host.env"
@@ -1083,15 +1021,12 @@ def _run_check_bridge_embedded(
     else:
         monkeypatch.delenv("DALTON_HOST_TASK_DAEMON_PORT", raising=False)
     monkeypatch.delenv("DALTON_RESEARCH_HOST_URL", raising=False)
-    monkeypatch.delenv("DALTON_BATCH4_CONNECTORS_ENABLED", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_MCP_MODE", raising=False)
 
     fake_lctl_bin = tmp_path / "fake_launchctl_bin"
     fake_lctl_bin.mkdir(exist_ok=True)
     fake_lctl = fake_lctl_bin / "launchctl"
     fake_lctl.write_text(
-        f"#!/bin/sh\ncase \"$*\" in *com.dalton.researchdata-bridge*) exit {0 if bridge_loaded else 113};; esac\n"
-        f"exit {0 if daemon_loaded else 113}\n",
+        f"#!/bin/sh\nexit {0 if daemon_loaded else 113}\n",
         encoding="utf-8",
     )
     fake_lctl.chmod(0o755)
@@ -1113,39 +1048,14 @@ def _run_check_bridge_embedded(
     def _urlopen_side_effect(req: Any, timeout: float = 10.0) -> Any:
         url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
         seen_urls.append(url)
-        if url.endswith("/mcp/invalid-token-probe"):
-            raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, BytesIO(b'{"error":"Unauthorized"}'))
-        if url == "http://127.0.0.1:8960/healthz":
-            return _make_http_response(200, {"ok": True, "server_version": "test", "mcp_mode": "forward_migrated"})
         if url == "http://127.0.0.1:8951/healthz":
             return _make_http_response(200, {"ok": True, "draining": False})
         if url == "http://127.0.0.1:8952/healthz":
             return _make_http_response(200, eff_daemon_healthz)
-        if url.endswith(("/ingest/wiki", "/ingest/sales-notes", "/wiki/ingest", "/sales-notes/ingest")):
+        if url.endswith(("/ingest/wiki", "/ingest/sales-notes")):
             return _make_http_response(200, {"ok": True, "status": "preview", "dry_run": True})
         body = json.loads((req.data or b"{}").decode("utf-8"))
-        if body.get("method") == "tools/list":
-            return _make_http_response(
-                200,
-                {
-                    "jsonrpc": "2.0",
-                    "id": body.get("id", 1),
-                    "result": {
-                        "tools": [
-                            {"name": "research", "inputSchema": {"properties": {"route": {"enum": ["alphaengine"]}}}},
-                            {"name": "finance", "inputSchema": {"properties": {"route": {"enum": ["estimates"]}}}},
-                            {"name": "macro", "inputSchema": {"properties": {"route": {"enum": ["fred"]}}}},
-                            {"name": "news", "inputSchema": {"properties": {"route": {"enum": []}}}},
-                            {"name": "community", "inputSchema": {"properties": {"route": {"enum": ["xueqiu"]}}}},
-                            {"name": "catalog", "inputSchema": {"properties": {}}},
-                        ]
-                    },
-                },
-            )
-        t_name = (body.get("params") or {}).get("name")
-        if t_name == "catalog":
-            payload = {"ok": False, "error_code": "route_migrated"}
-        elif url.endswith("/mcp/guidepoint"):
+        if url.endswith("/mcp/guidepoint"):
             payload = {
                 "ok": True,
                 "status": "ok",
@@ -1174,7 +1084,7 @@ def _run_check_bridge_embedded(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["check_bridge.sh", str(bridge_env), str(host_env), str(case_dir), "forward-migrated"],
+        ["check_bridge.sh", str(host_env), str(case_dir)],
     )
     exec(compile(py_code, str(_CHECK_BRIDGE_SCRIPT), "exec"), {"__name__": "__main__"})
     return seen_urls
@@ -1196,20 +1106,21 @@ def test_check_bridge_sh_skips_host_task_daemon_when_unloaded_even_with_invalid_
     assert "com.dalton.host-task-daemon is not loaded in launchd; skipping host-task-daemon /healthz check" in out
 
 
-def test_check_bridge_sh_skips_legacy_bridge_when_unloaded(
+def test_check_bridge_sh_never_probes_legacy_bridge_port(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("DALTON_BRIDGE_PORT", "abc")  # leftover invalid value must not matter when unloaded
-    seen_urls = _run_check_bridge_embedded(tmp_path, monkeypatch, daemon_loaded=True, bridge_loaded=False)
+    monkeypatch.setenv("DALTON_BRIDGE_PORT", "abc")  # leftover invalid value must not matter
+    seen_urls = _run_check_bridge_embedded(tmp_path, monkeypatch, daemon_loaded=True)
     assert not any(":8960/" in u for u in seen_urls)
     assert "http://127.0.0.1:8951/healthz" in seen_urls
     assert "http://127.0.0.1:8952/healthz" in seen_urls
     assert any(u.startswith("http://127.0.0.1:8951/mcp/") for u in seen_urls)
+    assert "http://127.0.0.1:8951/ingest/wiki" in seen_urls
+    assert "http://127.0.0.1:8951/ingest/sales-notes" in seen_urls
     out = capsys.readouterr().out
-    assert "com.dalton.researchdata-bridge is not loaded in launchd; skipping legacy bridge checks" in out
-    assert "ALL RESEARCH-HOST CHECKS PASSED (legacy bridge not loaded, skipped)" in out
+    assert "ALL RESEARCH-HOST CHECKS PASSED." in out
 
 
 def test_check_bridge_sh_probes_host_task_daemon_when_loaded(

@@ -7,7 +7,7 @@
 - 该文件存在就读，环境变量或 `config/data_tasks.env` 若设置则优先覆盖；核心发布包按 `scripts/standalone/release_exclusions.py` 剔除整个 `plugins/dalton_data/`（`verify_release_tarball.py` 同步拦截），所以 Core 读不到它；这样常规部署无需改动生产 `.env` 即可保持 T2/T38/T58/T73/T83 行为不变。
 - 当需要执行 `seed_openclaw_data.sh --apply` 同步版本化脚本到生产 `var/dalton/openclaw-data/scripts/` 时，请将下表全部必填键写入：
 
-- **`<var_data_root>/config/data_tasks.env`**（默认 `var/dalton/openclaw-data/config/data_tasks.env`，也可在 `<var_data_root>` 挂载目录内通过 `DALTON_DATA_TASKS_CONFIG` 指定自定义文件）——任务容器（通过数据卷挂载）、宿主机桥接（`researchdata_bridge.py`）与 `seed_openclaw_data.sh --apply` 预检统一以此为持久化配置源，重复键统一取最后一条；
+- **`<var_data_root>/config/data_tasks.env`**（默认 `var/dalton/openclaw-data/config/data_tasks.env`，也可在 `<var_data_root>` 挂载目录内通过 `DALTON_DATA_TASKS_CONFIG` 指定自定义文件）——任务容器（通过数据卷挂载）、宿主任务守护进程（`host_task_daemon.py`，`:8952`）与 `seed_openclaw_data.sh --apply` 预检统一以此为持久化配置源，重复键统一取最后一条；
 - （可选）后端进程环境 / `.env` 中若同时设置下表键（含 `SEC_USER_AGENT` 与 `DALTON_DATA_TASKS_CONFIG`；解析出的 SEC 身份同时以 `SEC_USER_AGENT` 与 `EDGAR_IDENTITY` 两个键转发），`container_runner.py` 也会在创建临时任务容器时显式转发给容器内脚本（与 `seed_openclaw_data.sh` 共用 `src/dalton/data_jobs/task_config.py` 中的 `/workspace/` 路径映射函数），但**仅写在 `.env` 或当前 shell 环境、未写入 `<var_data_root>/config/data_tasks.env` 的键会被预检判为缺失**。
 
 > **运行时策略**：容器任务与宿主机任务在运行时继续执行工作区 `var/dalton/openclaw-data/scripts/`（及工作区 `skills/.../run.sh`）下的副本。仓库中的 `scripts/dalton/data_assets/scripts/` 作为版本化来源与审查对象，常规 `deploy_main.sh` 不会改写工作区脚本或切换运行路径，部署结束时会检查数据工作区，落后时给出同步命令；需要同步到生产工作区时，由运维显式执行 `bash scripts/dalton/seed_openclaw_data.sh --apply`（内置预检）。

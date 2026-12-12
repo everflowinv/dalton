@@ -156,6 +156,12 @@ def test_every_route_the_app_serves_is_a_parts():
         for router in part.http().routers
         for route in router.routes
     }
+    # DALTON-HOOK(sync17-layers): routers exported by plugins/*/backend/extensions.py.
+    from src.dalton.plugin_loader import load_backend_extensions
+
+    declared |= {
+        _route_key(route) for router in load_backend_extensions().routers for route in router.routes
+    }
     # The schema and the docs pages are FastAPI's own.
     own = {app.openapi_url, app.docs_url, app.redoc_url, app.swagger_ui_oauth2_redirect_url}
     served = [route for route in app.routes if hasattr(route, "endpoint") and route.path not in own]

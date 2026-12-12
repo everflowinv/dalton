@@ -3,8 +3,9 @@
 One definition shared by the proxy (``scripts/dalton/feishu_mail_uds_proxy.py``), which reports
 any other backend code as ``backend_error``, and by the attachment client
 (``research_image_ingest.py``). The backend codes come from the mail-token endpoint
-(``src/dalton/app/market_digest_mail_router.py``, ``src/dalton/integrations/market_digest_mail.py``),
-the execution check it runs (``src/dalton/database/market_digest.py``) and the personal-integration
+(``plugins/dalton_data/backend/app/market_digest_mail_router.py``,
+``plugins/dalton_data/backend/integrations/market_digest_mail.py``),
+the execution check it runs (``plugins/dalton_data/backend/database/market_digest.py``) and the personal-integration
 refresh errors it passes through (``src/dalton/services/user_integrations_oauth.py``);
 ``tests/unit/dalton/test_market_digest_shadow_reason_codes.py`` checks those sources against this set.
 Feishu error numbers and upstream HTTP statuses come through as ``feishu_<number>`` and

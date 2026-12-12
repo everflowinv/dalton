@@ -123,7 +123,7 @@ def test_sse_block_parsing_and_extractors() -> None:
 
 
 def test_scan_tar_stream_inspects_nested_layers_strictly(tmp_path: Path) -> None:
-    l1 = _make_layer_tar([("app/scripts/dalton/researchdata_bridge.py", b"secret")])
+    l1 = _make_layer_tar([("app/scripts/dalton/seed_asr_worker.py", b"secret")])
     l2 = _make_layer_tar([("app/server.py", b"ok")])
     archive = _make_docker_save_tar([("layer1/layer.tar", l1), ("layer2/layer.tar", l2)])
 
@@ -131,15 +131,15 @@ def test_scan_tar_stream_inspects_nested_layers_strictly(tmp_path: Path) -> None
     tar_file.write_bytes(archive)
     hits, scanned = _lib.scan_tar_file_for_paths(
         tar_file,
-        ("scripts/dalton/researchdata_bridge.py", "plugins/dalton_data/"),
+        ("scripts/dalton/seed_asr_worker.py", "plugins/dalton_data/"),
     )
     assert scanned == 2
-    assert hits == ["layer1/layer.tar:app/scripts/dalton/researchdata_bridge.py"]
+    assert hits == ["layer1/layer.tar:app/scripts/dalton/seed_asr_worker.py"]
 
     # Stream wrapper matches
     assert _lib.scan_tar_stream_for_paths(
-        archive, ("scripts/dalton/researchdata_bridge.py",)
-    ) == ["layer1/layer.tar:app/scripts/dalton/researchdata_bridge.py"]
+        archive, ("scripts/dalton/seed_asr_worker.py",)
+    ) == ["layer1/layer.tar:app/scripts/dalton/seed_asr_worker.py"]
 
 
 def test_scan_tar_rejects_missing_manifest_zero_layers_missing_layer_and_corrupt_layer() -> None:
@@ -286,7 +286,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
     for excluded in (
         "plugins/dalton_data/plugin.json",
         "plugins/dalton_data/dalton_sec_mcp_server.py",
-        "scripts/dalton/researchdata_bridge.py",
+        "scripts/dalton/seed_asr_worker.py",
         "scripts/dalton/research_runtime/scripts/data_gateway.py",
         "scripts/dalton/ops/prod/deploy_main.sh",
         "agent_config.dalton.yaml",
@@ -367,7 +367,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
 
     for excluded in (
         "plugins/dalton_data",
-        "scripts/dalton/researchdata_bridge.py",
+        "scripts/dalton/seed_asr_worker.py",
         "scripts/dalton/research_runtime",
         "scripts/dalton/ops",
         "scripts/dalton/launchd",
@@ -756,6 +756,52 @@ def test_package_release_include_ci_vs_customer_and_prod_leak_gates(tmp_path: Pa
     )
     assert ci_prod_fail.returncode != 0, "CI package must still fail on production path leak"
     assert "src/dalton/settings.py" in ci_prod_fail.stdout
+
+
+def test_package_release_ref_scans_src_dalton_against_packaged_commit_backend_modules(
+    tmp_path: Path,
+) -> None:
+    """Packaging `--ref <commit>` derives backend module names via `git ls-tree` of that commit."""
+    checker_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "check_core_release_package.py"
+    if not checker_path.is_file():
+        pytest.skip("Out-of-package checker is absent in exported Standalone Core trees")
+
+    repo = tmp_path / "repo"
+    _seed_minimal_core_repo(repo)
+    v1_backend = repo / "plugins" / "dalton_data" / "backend" / "tools"
+    v1_backend.mkdir(parents=True, exist_ok=True)
+    (v1_backend / "market_digest_tools.py").write_text("", encoding="utf-8")
+    (repo / "src" / "dalton" / "leak.py").write_text(
+        "REF = 'market_digest_tools'\n", encoding="utf-8"
+    )
+    _git_commit_all(repo, "v1 with backend module and src/dalton leak")
+    ref_v1 = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    # Commit 2 cleans up both the backend module and the src/dalton leak in the working tree.
+    (v1_backend / "market_digest_tools.py").unlink()
+    (repo / "src" / "dalton" / "leak.py").unlink()
+    _git_commit_all(repo, "v2 clean working tree")
+
+    res = subprocess.run(
+        [
+            "bash",
+            str(PACKAGE_SCRIPT),
+            "--repo",
+            str(repo),
+            "--ref",
+            ref_v1,
+            "--output",
+            str(tmp_path / "out-v1"),
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0, f"Expected --ref {ref_v1} to fail on src/dalton leak:\n{res.stdout}"
+    assert "src/dalton/leak.py" in res.stdout
 
 
 def test_package_release_rejects_existing_and_unsafe_output_dirs(

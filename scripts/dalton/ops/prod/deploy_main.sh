@@ -3,8 +3,8 @@
 # validate production .env via Python dotenv parser (without sourcing or printing values),
 # wait idle, fetch once and pin TARGET=origin/dalton/main, backup (fresh unless reused),
 # persist pending image state before ff when image build inputs change, ff to TARGET,
-# re-exec if updated, sync host .venv, run offline -B --self-test for bridge when loaded in
-# launchd (and research-host with --bridge), auto-rebuild backend candidate-<TARGET[:12]> when
+# re-exec if updated, sync host .venv, run offline -B --self-test for research-host /
+# host-task-daemon when affected or with --bridge, auto-rebuild backend candidate-<TARGET[:12]> when
 # Python/Dockerfile/chart-render inputs change (state in <lock-dir>/deploy_pending_image.state,
 # rollback-<PRE_FF[:12]>, 45m/2m timeouts, explicit -f docker-compose.yml -f docker-compose.dalton.yml
 # JSON config check via stdin & force-recreate), build web/releases/<build-id>/ & gateway,
@@ -17,10 +17,9 @@
 # --recreate: recreate backend/crawler containers with explicit Compose files after config check.
 # --bridge:   update com.dalton.research-host (:8951: -B --self-test, pin Guidepoint owner, drain,
 #             kickstart + new-PID check, :8951/healthz matching pinned owner), com.dalton.alphaengine-mcp
-#             (:8950: kickstart + read-only /mcp tools/list when loaded), then com.dalton.researchdata-bridge
-#             (:8960, when loaded in launchd; otherwise prints a skip notice: -B --self-test, kickstart, :8960/healthz ok:true & server_version!=unknown, 35s/req,
-#             120s budget), and com.dalton.host-task-daemon (:8952: -B --self-test, drain, kickstart,
-#             :8952/healthz when loaded), then re-check backend idle before backend restart/health.
+#             (:8950: kickstart + read-only /mcp tools/list when loaded), and com.dalton.host-task-daemon
+#             (:8952: -B --self-test, drain, kickstart, :8952/healthz when loaded), then re-check backend
+#             idle before backend restart/health.
 # --gateway:  build integrations/dalton-channel-gateway/ inside .deploy-releases/<id>/
 #             before backend restart, atomically switch .deploy-current (symlinking dist
 #             and node_modules), verify import, kickstart com.dalton.channel-gateway,
@@ -42,7 +41,6 @@ GATEWAY_WAIT_TIMEOUT="${DALTON_GATEWAY_WAIT_TIMEOUT:-60}"
 GATEWAY_POLL_INTERVAL="${DALTON_GATEWAY_POLL_INTERVAL:-1}"
 GATEWAY_ENV_FILE="${DALTON_CHANNEL_GATEWAY_ENV_FILE:-${HOME:-/tmp}/.config/dalton/channel-gateway.env}"
 LAUNCH_AGENTS_DIR="${DALTON_LAUNCH_AGENTS_DIR:-${HOME:-/tmp}/Library/LaunchAgents}"
-BRIDGE_PLIST_FILE="${DALTON_BRIDGE_PLIST_FILE:-${LAUNCH_AGENTS_DIR}/com.dalton.researchdata-bridge.plist}"
 RESEARCH_HOST_PLIST_FILE="${DALTON_RESEARCH_HOST_PLIST_FILE:-${LAUNCH_AGENTS_DIR}/com.dalton.research-host.plist}"
 RESEARCH_HOST_ENV_FILE="${DALTON_RESEARCH_HOST_ENV_FILE:-${HOME:-/tmp}/.config/dalton/research-host.env}"
 HOST_TASK_DAEMON_PLIST_FILE="${DALTON_HOST_TASK_DAEMON_PLIST_FILE:-${LAUNCH_AGENTS_DIR}/com.dalton.host-task-daemon.plist}"
@@ -51,13 +49,6 @@ HOST_TASK_DAEMON_PORT="${DALTON_HOST_TASK_DAEMON_PORT:-8952}"
 HOST_TASK_DAEMON_DRAIN_TIMEOUT="${DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT:-60}"
 HOST_TASK_DAEMON_WAIT_TIMEOUT="${DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT:-30}"
 HOST_TASK_DAEMON_POLL_INTERVAL="${DALTON_HOST_TASK_DAEMON_POLL_INTERVAL:-1}"
-BRIDGE_PORT="${DALTON_BRIDGE_PORT:-8960}"
-BRIDGE_ENV_FILE="${DALTON_BRIDGE_ENV_FILE:-${HOME:-/tmp}/.config/dalton/researchdata-bridge.env}"
-BRIDGE_DRAIN_TIMEOUT="${DALTON_BRIDGE_DRAIN_TIMEOUT:-240}"
-BRIDGE_WAIT_TIMEOUT="${DALTON_BRIDGE_WAIT_TIMEOUT:-300}"
-BRIDGE_HEALTH_REQUEST_TIMEOUT="${DALTON_BRIDGE_HEALTH_REQUEST_TIMEOUT:-35}"
-BRIDGE_POLL_INTERVAL="${DALTON_BRIDGE_POLL_INTERVAL:-1}"
-BRIDGE_DRAIN_POLL_INTERVAL="${DALTON_BRIDGE_DRAIN_POLL_INTERVAL:-$BRIDGE_POLL_INTERVAL}"
 ALPHAENGINE_MCP_PORT="${DALTON_ALPHAENGINE_MCP_PORT:-8950}"
 ALPHAENGINE_MCP_WAIT_TIMEOUT="${DALTON_ALPHAENGINE_MCP_WAIT_TIMEOUT:-30}"
 ALPHAENGINE_MCP_POLL_INTERVAL="${DALTON_ALPHAENGINE_MCP_POLL_INTERVAL:-1}"
@@ -139,8 +130,8 @@ Usage: deploy_main.sh [--local-build] [--bridge] [--research-host] [--gateway] [
   before backend restart, compares pre-deploy DB revisions against TARGET heads (dalton +
   upstream) for backup reuse, against post-ff HEAD for migrating status, and against PRE_FF
   before auto-revert (unreadable DB revisions are treated as migrating).
-  Syncs host .venv and runs offline -B --self-test for researchdata-bridge when it is loaded in
-  launchd (and research-host with host_connectors when --bridge is given and loaded in launchd)
+  Syncs host .venv and runs offline -B --self-test for research-host (with host_connectors) and
+  host-task-daemon when requested via flags or affected by PRE_FF..HEAD changes and loaded in launchd,
   before backend restart.
   When pyproject.toml, uv.lock, scripts/dalton/Dockerfile.dalton, or Dockerfile build inputs
   (libs/*/pyproject.toml, web/package.json, web/pnpm-lock.yaml, web/pnpm-workspace.yaml,
@@ -183,18 +174,15 @@ Usage: deploy_main.sh [--local-build] [--bridge] [--research-host] [--gateway] [
                             bounded Postgres backend drain mode (default deadline: DALTON_DRAIN_DEADLINE_MIN=15 min).
   --no-wait-long-tasks      Skip two waits, each polling every DALTON_DRAIN_POLL_S for at most
                             DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN (default 60) minutes before going on as usual:
-                            before research-host/bridge restarts, for running automations; before the backend
+                            before host service restarts, for running automations; before the backend
                             drain, for conversations running longer than DALTON_DRAIN_LONG_TASK_MIN (default 30)
                             minutes that still have active subagents. For urgent deploys.
   --bridge                  Update com.dalton.research-host (pin expected Guidepoint ownership + drain + kickstart
                             with confirmed new-PID check + /healthz matching pinned owner/lock/standby for both
                             research_host_8951 and legacy_proxy_8943), com.dalton.alphaengine-mcp (:8950, when
-                            loaded in launchd: kickstart + read-only /mcp tools/list check),
-                            com.dalton.researchdata-bridge (when loaded in launchd, otherwise skipped with a notice:
-                            kickstart + /healthz with 35s/req, 120s total budget
-                            requiring ok:true and initialized server_version), and com.dalton.host-task-daemon
-                            (:8952, when loaded in launchd: -B --self-test + /admin/drain + kickstart + /healthz),
-                            then re-check backend idle before touching backend.
+                            loaded in launchd: kickstart + read-only /mcp tools/list check), and
+                            com.dalton.host-task-daemon (:8952, when loaded in launchd: -B --self-test +
+                            /admin/drain + kickstart + /healthz), then re-check backend idle before touching backend.
   --research-host           Update com.dalton.research-host (self-test, pin expected Guidepoint ownership, drain,
                             kickstart with confirmed new-PID check, /healthz, then re-check backend idle before
                             touching backend).
@@ -1717,8 +1705,8 @@ _backend_image_inputs_changed() {
   return 2
 }
 
-# Broad path matcher for all three host-resident Python daemons (research-host,
-# researchdata-bridge, host-task-daemon): any non-doc, non-test file under src/
+# Broad path matcher for both host-resident Python daemons (research-host,
+# host-task-daemon): any non-doc, non-test file under src/
 # or scripts/dalton/ (including src/dalton/migrations/versions/), plus pyproject.toml / uv.lock
 # and the data-task manifest files under plugins/dalton_data/data_jobs/.
 # Prefer over-restarting over leaving stale code resident.
@@ -1751,10 +1739,6 @@ _is_python_host_daemon_affected_path() {
 }
 
 _is_research_host_affected_path() {
-  _is_python_host_daemon_affected_path "${1:-}"
-}
-
-_is_bridge_affected_path() {
   _is_python_host_daemon_affected_path "${1:-}"
 }
 
@@ -1810,10 +1794,6 @@ _host_daemon_code_changed() {
 
 _research_host_code_changed() {
   _host_daemon_code_changed _is_research_host_affected_path "${1:-${PRE_FF:-}}" "${2:-HEAD}"
-}
-
-_bridge_code_changed() {
-  _host_daemon_code_changed _is_bridge_affected_path "${1:-${PRE_FF:-}}" "${2:-HEAD}"
 }
 
 _host_task_daemon_code_changed() {
@@ -3615,16 +3595,6 @@ _on_deploy_interrupt_signal() {
       echo "     curl -fsS -m5 http://127.0.0.1:${RESEARCH_HOST_PORT}/healthz" >&2
     fi
   fi
-  if [ "${BRIDGE_DRAINED:-0}" = "1" ]; then
-    _add_pending_host_restart "bridge" 2>/dev/null || true
-    if undrain_bridge; then
-      echo "researchdata-bridge restored to accepting requests after SIG${sig}" >&2
-    else
-      echo "ERROR: failed to confirm researchdata-bridge accepting requests after SIG${sig}; run manually:" >&2
-      echo "     DALTON_REPO_ROOT=\"${REPO_ROOT}\" DALTON_DEPLOY_LIB_ONLY=1 bash -c 'source scripts/dalton/ops/prod/deploy_main.sh && undrain_bridge'" >&2
-      echo "     curl -fsS -m5 http://127.0.0.1:${BRIDGE_PORT}/healthz" >&2
-    fi
-  fi
   if [ "${HOST_TASK_DAEMON_DRAINED:-0}" = "1" ] && [ "${HOST_TASK_DAEMON_RESTARTED:-0}" = "0" ]; then
     _add_pending_host_restart "host_task_daemon" 2>/dev/null || true
     if undrain_host_task_daemon; then
@@ -4570,10 +4540,6 @@ _is_launchd_service_loaded() {
   launchctl print "gui/$(id -u)/${label}" >/dev/null 2>&1
 }
 
-_is_bridge_loaded() {
-  _is_launchd_service_loaded "com.dalton.researchdata-bridge"
-}
-
 _is_research_host_loaded() {
   _is_launchd_service_loaded "com.dalton.research-host"
 }
@@ -4734,12 +4700,12 @@ _service_uses_repo_venv() {
   if [ -z "$py" ]; then
     return 0
   fi
-  "$py" -B - "$REPO_ROOT" "$BRIDGE_PLIST_FILE" "$RESEARCH_HOST_PLIST_FILE" "$HOST_TASK_DAEMON_PLIST_FILE" "$service" <<'PY'
+  "$py" -B - "$REPO_ROOT" "$RESEARCH_HOST_PLIST_FILE" "$HOST_TASK_DAEMON_PLIST_FILE" "$service" <<'PY'
 import os
 import plistlib
 import sys
 
-repo_root, bridge_plist, host_plist, daemon_plist, service = sys.argv[1:6]
+repo_root, host_plist, daemon_plist, service = sys.argv[1:5]
 default_py = os.path.join(repo_root, ".venv", "bin", "python")
 repo_venv_abs = os.path.abspath(os.path.join(repo_root, ".venv"))
 repo_venv_real = os.path.join(os.path.realpath(repo_root), ".venv")
@@ -4793,16 +4759,14 @@ def in_repo_venv(interp: str) -> bool:
             return True
     return False
 
-if service == "bridge":
-    targets = [(bridge_plist, os.path.join(repo_root, "scripts", "dalton", "research_runtime"))]
-elif service == "research_host":
+if service == "research_host":
     targets = [(host_plist, repo_root)]
 elif service == "host_task_daemon":
     targets = [(daemon_plist, repo_root)]
 else:
     targets = [
-        (bridge_plist, os.path.join(repo_root, "scripts", "dalton", "research_runtime")),
         (host_plist, repo_root),
+        (daemon_plist, repo_root),
     ]
 
 for p, wd in targets:
@@ -4812,25 +4776,14 @@ sys.exit(1)
 PY
 }
 
-_self_test_uses_repo_venv() {
-  if _is_bridge_loaded && _service_uses_repo_venv "bridge"; then
-    return 0
-  fi
-  if { [ "${BRIDGE:-0}" = "1" ] || [ "${RESEARCH_HOST:-0}" = "1" ]; } && _is_research_host_loaded && _service_uses_repo_venv "research_host"; then
-    return 0
-  fi
-  return 1
-}
-
 _run_host_service_self_test() {
   local service="${1:-}" py="" rc=0
   py=$(_resolve_deploy_python) || {
     echo "ERROR: ${service} pre-deploy self-test failed: deploy python not found" >&2
     return 1
   }
-  "$py" -B - "$service" "$REPO_ROOT" "$BRIDGE_PLIST_FILE" "$RESEARCH_HOST_PLIST_FILE" "$RESEARCH_HOST_ENV_FILE" "$SELF_TEST_TIMEOUT_S" "$HOST_TASK_DAEMON_PLIST_FILE" "$HOST_TASK_DAEMON_ENV_FILE" <<'PY' || rc=$?
+  "$py" -B - "$service" "$REPO_ROOT" "$RESEARCH_HOST_PLIST_FILE" "$RESEARCH_HOST_ENV_FILE" "$SELF_TEST_TIMEOUT_S" "$HOST_TASK_DAEMON_PLIST_FILE" "$HOST_TASK_DAEMON_ENV_FILE" <<'PY' || rc=$?
 import importlib
-import importlib.util
 import os
 import plistlib
 import re
@@ -4838,9 +4791,8 @@ import shlex
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-service, repo_root, bridge_plist, host_plist, host_env_file, timeout_raw, daemon_plist, daemon_env_file = sys.argv[1:9]
+service, repo_root, host_plist, host_env_file, timeout_raw, daemon_plist, daemon_env_file = sys.argv[1:8]
 try:
     timeout_s = max(1.0, float(timeout_raw))
 except ValueError:
@@ -4849,12 +4801,7 @@ except ValueError:
 default_py = os.path.join(repo_root, ".venv", "bin", "python")
 default_pythonpath = f"{repo_root}/src:{repo_root}"
 
-if service == "bridge":
-    label = "researchdata-bridge"
-    plist_path = bridge_plist
-    default_args = [os.path.join(repo_root, "scripts", "dalton", "researchdata_bridge.py")]
-    default_workdir = os.path.join(repo_root, "scripts", "dalton", "research_runtime")
-elif service == "research_host":
+if service == "research_host":
     label = "research-host"
     plist_path = host_plist
     default_args = [
@@ -4960,40 +4907,8 @@ def _extract_cli_opt(args: list[str], opt: str) -> str:
             return tok[len(prefix):].strip()
     return ""
 
-_BRIDGE_MOD_CACHE = {"loaded": False, "mod": None}
-
-def _load_bridge_module():
-    if _BRIDGE_MOD_CACHE["loaded"]:
-        return _BRIDGE_MOD_CACHE["mod"]
-    _BRIDGE_MOD_CACHE["loaded"] = True
-    bridge_script = os.path.join(repo_root, "scripts", "dalton", "researchdata_bridge.py")
-    if os.path.isfile(bridge_script):
-        try:
-            with open(bridge_script, "r", encoding="utf-8", errors="replace") as bfh:
-                bridge_src = bfh.read()
-            if "def _read_env_file_dict(" in bridge_src:
-                spec = importlib.util.spec_from_file_location("_dalton_bridge_redact_loader", bridge_script)
-                if spec is not None and spec.loader is not None:
-                    mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(mod)
-                    _BRIDGE_MOD_CACHE["mod"] = mod
-                    return mod
-        except BaseException:
-            pass
-    return None
-
-def _parse_bridge_kv_file(path: str) -> dict[str, str]:
-    """Match scripts/dalton/researchdata_bridge.py:_read_env_file_dict (literal KEY=VALUE, no ${...} expansion)."""
-    mod = _load_bridge_module()
-    if mod is not None:
-        try:
-            reader = getattr(mod, "_read_env_file_dict", None)
-            if callable(reader):
-                res = reader(Path(path))
-                if isinstance(res, dict):
-                    return {str(k): str(v) for k, v in res.items()}
-        except BaseException:
-            pass
+def _parse_literal_kv_file(path: str) -> dict[str, str]:
+    """Parse literal KEY=VALUE pairs (no ${...} expansion) for self-test output redaction."""
     out: dict[str, str] = {}
     if not path or not os.path.isfile(path):
         return out
@@ -5104,39 +5019,7 @@ def collect_secret_literals() -> list[str]:
             if p and os.path.isdir(p) and p not in sys.path:
                 sys.path.insert(0, p)
 
-        if service == "bridge":
-            # Bridge loads shared repo .env via dotenv/capabilities and service env via
-            # resolve_bridge_env_file_path + _read_env_file_dict (KEY=VALUE, no ${...} expansion).
-            bridge_mod = _load_bridge_module()
-            path_resolver = getattr(bridge_mod, "resolve_bridge_env_file_path", None) if bridge_mod is not None else None
-            if callable(path_resolver):
-                bridge_env_path = str(path_resolver(environ=child_env, working_dir=workdir))
-            else:
-                bridge_env_raw = str(child_env.get("DALTON_BRIDGE_ENV_FILE") or "").strip() or os.path.join(
-                    effective_home or os.path.expanduser("~"), ".config", "dalton", "researchdata-bridge.env"
-                )
-                bridge_env_path = _resolve_service_path(bridge_env_raw, workdir, effective_home)
-            if os.path.isfile(bridge_env_path):
-                _add_secrets_from_mapping(found, _parse_bridge_kv_file(bridge_env_path))
-                _add_secrets_from_mapping(found, _parse_dotenv_file(bridge_env_path, dict(child_env)))
-
-            repo_candidates = [
-                child_env.get("DALTON_DOTENV_PATH", ""),
-                child_env.get("DALTON_REPO_ENV_FILE", ""),
-                os.path.join(repo_root, ".env"),
-            ]
-            seen_repo: set[str] = set()
-            accum: dict[str, str] = dict(child_env)
-            for cand in repo_candidates:
-                rp = _resolve_service_path(cand, workdir, effective_home)
-                if not rp or rp in seen_repo or not os.path.isfile(rp):
-                    continue
-                seen_repo.add(rp)
-                parsed_repo = _parse_dotenv_file(rp, accum)
-                for k, v in parsed_repo.items():
-                    accum.setdefault(k, v)
-                _add_secrets_from_mapping(found, parsed_repo)
-        elif service == "host_task_daemon":
+        if service == "host_task_daemon":
             raw_candidates = [
                 arg_env_file,
                 child_env.get("DALTON_HOST_TASK_DAEMON_ENV_FILE", ""),
@@ -5150,7 +5033,7 @@ def collect_secret_literals() -> list[str]:
                 if not ep or ep in seen_paths or not os.path.isfile(ep):
                     continue
                 seen_paths.add(ep)
-                _add_secrets_from_mapping(found, _parse_bridge_kv_file(ep))
+                _add_secrets_from_mapping(found, _parse_literal_kv_file(ep))
                 parsed = _parse_dotenv_file(ep, accum_env)
                 for k, v in parsed.items():
                     accum_env.setdefault(k, v)
@@ -5291,10 +5174,6 @@ print(f"{label} pre-deploy self-test ok")
 sys.exit(0)
 PY
   return "$rc"
-}
-
-run_bridge_self_test() {
-  _run_host_service_self_test "bridge"
 }
 
 run_research_host_self_test() {
@@ -5557,25 +5436,6 @@ except Exception:
 if not isinstance(data, dict):
     sys.exit(1)
 ok = (data.get("ok") is True) and (data.get("draining") is False)
-sys.exit(0 if ok else 1)' <<<"$body"
-}
-
-_bridge_health_body_ok() {
-  local body="${1:-}" py=""
-  if [ -z "$body" ]; then
-    return 1
-  fi
-  py=$(_resolve_deploy_python) || return 1
-  "$py" -B -c 'import json, sys
-try:
-    data = json.loads(sys.stdin.read())
-except Exception:
-    sys.exit(1)
-if not isinstance(data, dict):
-    sys.exit(1)
-sv = data.get("server_version")
-sv_ok = isinstance(sv, str) and bool(sv.strip()) and sv.strip().lower() != "unknown"
-ok = (data.get("ok") is True) and (data.get("draining") is not True) and sv_ok
 sys.exit(0 if ok else 1)' <<<"$body"
 }
 
@@ -5905,10 +5765,6 @@ sys.exit(0)
 PY
 }
 
-_research_service_health_body_ok() {
-  _bridge_health_body_ok "${1:-}"
-}
-
 _split_curl_body_and_code() {
   local raw="${1:-}"
   CURL_RESP_BODY=""
@@ -6127,367 +5983,6 @@ wait_research_host_health() {
   return 1
 }
 
-_resolve_bridge_env_file() {
-  local py="" resolved=""
-  py=$(_resolve_deploy_python) || {
-    printf '%s' "$BRIDGE_ENV_FILE"
-    return 0
-  }
-  resolved=$("$py" -B - "$BRIDGE_PLIST_FILE" "$BRIDGE_ENV_FILE" "$REPO_ROOT" <<'PY'
-import os, plistlib, sys
-
-plist_path, default_env, repo_root = sys.argv[1:4]
-eff_home = os.path.expanduser("~")
-workdir = os.path.join(repo_root, "scripts", "dalton", "research_runtime")
-env_raw = ""
-if plist_path and os.path.isfile(plist_path):
-    try:
-        with open(plist_path, "rb") as fh:
-            data = plistlib.load(fh)
-        if isinstance(data, dict):
-            raw_wd = data.get("WorkingDirectory")
-            if isinstance(raw_wd, str) and raw_wd.strip():
-                workdir = raw_wd.strip()
-            env_vars = data.get("EnvironmentVariables")
-            if isinstance(env_vars, dict):
-                raw_h = env_vars.get("HOME")
-                if isinstance(raw_h, str) and raw_h.strip():
-                    eff_home = raw_h.strip()
-                raw_e = env_vars.get("DALTON_BRIDGE_ENV_FILE")
-                if isinstance(raw_e, str) and raw_e.strip():
-                    env_raw = raw_e.strip()
-    except Exception:
-        pass
-
-cand = env_raw or default_env
-if cand == "~":
-    cand = eff_home
-elif cand.startswith("~/"):
-    cand = os.path.join(eff_home, cand[2:])
-if not os.path.isabs(cand):
-    cand = os.path.join(workdir, cand)
-print(os.path.abspath(cand), end="")
-PY
-  ) || resolved="$BRIDGE_ENV_FILE"
-  printf '%s' "${resolved:-$BRIDGE_ENV_FILE}"
-}
-
-_read_bridge_admin_token() {
-  local _xtrace_was_on=0
-  case "$-" in
-    *x*) _xtrace_was_on=1; set +x ;;
-  esac
-  local py="" resolved_env_file="" token=""
-  py=$(_resolve_deploy_python) || {
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  }
-  resolved_env_file=$(_resolve_bridge_env_file)
-  token=$("$py" -B - "$BRIDGE_PLIST_FILE" "$resolved_env_file" <<'PY'
-import os, plistlib, sys
-
-plist_path, env_path = sys.argv[1:3]
-if plist_path and os.path.isfile(plist_path):
-    try:
-        with open(plist_path, "rb") as fh:
-            data = plistlib.load(fh)
-        env_vars = data.get("EnvironmentVariables") if isinstance(data, dict) else None
-        if isinstance(env_vars, dict):
-            tok = str(env_vars.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip()
-            if tok:
-                print(tok, end="")
-                sys.exit(0)
-    except Exception:
-        pass
-
-vals = {}
-if env_path and os.path.isfile(env_path):
-    try:
-        with open(env_path, "r", encoding="utf-8", errors="replace") as fh:
-            for raw in fh:
-                line = raw.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if line.startswith("export "):
-                    line = line[len("export "):].strip()
-                if "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                k = k.strip()
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                if k:
-                    vals[k] = v
-    except OSError:
-        pass
-tok = str(vals.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip()
-if tok:
-    print(tok, end="")
-    sys.exit(0)
-sys.exit(1)
-PY
-  ) || {
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  }
-  if [ -z "$token" ]; then
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  printf '%s' "$token"
-  token=""
-  [ "$_xtrace_was_on" = "1" ] && set -x
-  return 0
-}
-
-_bridge_drain_body_drained() {
-  local body="${1:-}" py=""
-  py=$(_resolve_deploy_python) || return 1
-  "$py" -B -c '
-import json, sys
-try:
-    data = json.loads(sys.stdin.read())
-except Exception:
-    sys.exit(1)
-if not isinstance(data, dict) or data.get("draining") is not True:
-    sys.exit(1)
-for key in ("inflight", "queued", "ingest_inflight"):
-    v = data.get(key)
-    if isinstance(v, bool) or not isinstance(v, int) or v != 0:
-        sys.exit(1)
-sys.exit(0)
-' <<<"$body" 2>/dev/null
-}
-
-_bridge_drain_body_active() {
-  local body="${1:-}" py=""
-  py=$(_resolve_deploy_python) || return 1
-  "$py" -B -c '
-import json, sys
-try:
-    data = json.loads(sys.stdin.read())
-except Exception:
-    sys.exit(1)
-if not isinstance(data, dict):
-    sys.exit(1)
-sys.exit(0 if data.get("draining") is False else 1)
-' <<<"$body" 2>/dev/null
-}
-
-# Drain researchdata-bridge (:8960/admin/drain):
-# POST {"drain":true}, then poll GET /admin/drain until draining==true and inflight/queued/ingest_inflight==0.
-# Returns: 0 = drained, 1 = auth/transport/config error, 2 = drain timeout (work still in flight).
-drain_bridge() {
-  local _xtrace_was_on=0
-  case "$-" in
-    *x*) _xtrace_was_on=1; set +x ;;
-  esac
-  local timeout="${1:-$BRIDGE_DRAIN_TIMEOUT}"
-  if ! [[ "$timeout" =~ ^[1-9][0-9]*$ ]]; then
-    timeout=240
-  fi
-  local token="" raw_resp="" body="" http_code="" rc=0 ok=0 deadline=0 now=0 remaining=0 max_time=5 sleep_s=0
-  if ! token=$(_read_bridge_admin_token); then
-    echo "ERROR: cannot read DALTON_BRIDGE_ADMIN_TOKEN (checked plist ${BRIDGE_PLIST_FILE} and $(_resolve_bridge_env_file))" >&2
-    token=""
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  BRIDGE_DRAINED=1
-  deadline=$(( $(date +%s) + timeout ))
-  max_time=5
-  if [ "$timeout" -lt "$max_time" ] 2>/dev/null; then
-    max_time="$timeout"
-  fi
-  if [ "$max_time" -lt 1 ] 2>/dev/null; then
-    max_time=1
-  fi
-  rc=0
-  raw_resp=$(curl -q -sS --max-time "$max_time" --noproxy '*' -w '\n%{http_code}' -X POST -H "Content-Type: application/json" -H @- -d '{"drain":true}' "http://127.0.0.1:${BRIDGE_PORT}/admin/drain" <<<"Authorization: Bearer ${token}" 2>/dev/null) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "ERROR: researchdata-bridge POST /admin/drain failed (exit=${rc})" >&2
-    token=""
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  _split_curl_body_and_code "$raw_resp"
-  body="$CURL_RESP_BODY"
-  http_code="$CURL_RESP_CODE"
-  if [ "$http_code" = "401" ] || [ "$http_code" = "403" ]; then
-    echo "ERROR: researchdata-bridge POST /admin/drain returned HTTP ${http_code} (unauthorized)" >&2
-    BRIDGE_DRAINED=0
-    token=""
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  if [ "$http_code" != "200" ]; then
-    echo "ERROR: researchdata-bridge POST /admin/drain returned HTTP ${http_code:-unknown}" >&2
-    token=""
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  if _bridge_drain_body_drained "$body"; then
-    token=""
-    echo "researchdata-bridge drained (inflight=0, queued=0, ingest_inflight=0)"
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 0
-  fi
-  while :; do
-    now=$(date +%s)
-    remaining=$(( deadline - now ))
-    if [ "$remaining" -le 0 ]; then
-      break
-    fi
-    max_time=5
-    if [ "$remaining" -lt "$max_time" ]; then
-      max_time="$remaining"
-    fi
-    rc=0
-    raw_resp=$(curl -q -sS --max-time "$max_time" --noproxy '*' -w '\n%{http_code}' -H @- "http://127.0.0.1:${BRIDGE_PORT}/admin/drain" <<<"Authorization: Bearer ${token}" 2>/dev/null) || rc=$?
-    if [ "$rc" -eq 0 ]; then
-      _split_curl_body_and_code "$raw_resp"
-      body="$CURL_RESP_BODY"
-      http_code="$CURL_RESP_CODE"
-      if [ "$http_code" = "401" ] || [ "$http_code" = "403" ]; then
-        echo "ERROR: researchdata-bridge GET /admin/drain returned HTTP ${http_code} (unauthorized)" >&2
-        token=""
-        [ "$_xtrace_was_on" = "1" ] && set -x
-        return 1
-      fi
-      if [ "$http_code" = "200" ] && _bridge_drain_body_drained "$body"; then
-        ok=1
-        break
-      fi
-    fi
-    now=$(date +%s)
-    remaining=$(( deadline - now ))
-    if [ "$remaining" -le 0 ]; then
-      break
-    fi
-    sleep_s="${BRIDGE_DRAIN_POLL_INTERVAL}"
-    if [ "$sleep_s" -gt 0 ] 2>/dev/null; then
-      if [ "$remaining" -lt "$sleep_s" ]; then
-        sleep_s="$remaining"
-      fi
-      sleep "$sleep_s" &
-      ACTIVE_SLEEP_PID=$!
-      wait "$ACTIVE_SLEEP_PID" 2>/dev/null || true
-      ACTIVE_SLEEP_PID=""
-    fi
-  done
-  token=""
-  if [ "$ok" = "1" ]; then
-    echo "researchdata-bridge drained (inflight=0, queued=0, ingest_inflight=0)"
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 0
-  fi
-  echo "ERROR: researchdata-bridge drain timed out after ${timeout}s (inflight/queued/ingest_inflight did not reach 0)" >&2
-  [ "$_xtrace_was_on" = "1" ] && set -x
-  return 2
-}
-
-undrain_bridge() {
-  local _xtrace_was_on=0
-  case "$-" in
-    *x*) _xtrace_was_on=1; set +x ;;
-  esac
-  local timeout="${1:-30}"
-  local token="" raw_resp="" body="" http_code="" rc=0 max_time=5
-  if ! token=$(_read_bridge_admin_token); then
-    echo "ERROR: cannot read DALTON_BRIDGE_ADMIN_TOKEN to restore researchdata-bridge drain=false" >&2
-    token=""
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  if [ "$timeout" -lt "$max_time" ] 2>/dev/null; then
-    max_time="$timeout"
-  fi
-  if [ "$max_time" -lt 1 ] 2>/dev/null; then
-    max_time=1
-  fi
-  rc=0
-  raw_resp=$(curl -q -sS --max-time "$max_time" --noproxy '*' -w '\n%{http_code}' -X POST -H "Content-Type: application/json" -H @- -d '{"drain":false}' "http://127.0.0.1:${BRIDGE_PORT}/admin/drain" <<<"Authorization: Bearer ${token}" 2>/dev/null) || rc=$?
-  token=""
-  if [ "$rc" -ne 0 ]; then
-    echo "ERROR: researchdata-bridge POST /admin/drain (drain=false) failed (exit=${rc})" >&2
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  _split_curl_body_and_code "$raw_resp"
-  body="$CURL_RESP_BODY"
-  http_code="$CURL_RESP_CODE"
-  if [ "$http_code" != "200" ] || ! _bridge_drain_body_active "$body"; then
-    echo "ERROR: researchdata-bridge POST /admin/drain (drain=false) did not confirm active state (http=${http_code:-unknown})" >&2
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  if ! wait_bridge_health "$timeout"; then
-    echo "ERROR: researchdata-bridge did not confirm accepting requests on /healthz after drain=false" >&2
-    [ "$_xtrace_was_on" = "1" ] && set -x
-    return 1
-  fi
-  BRIDGE_DRAINED=0
-  echo "researchdata-bridge undrained and accepting requests"
-  [ "$_xtrace_was_on" = "1" ] && set -x
-  return 0
-}
-
-wait_bridge_health() {
-  local timeout="${1:-$BRIDGE_WAIT_TIMEOUT}"
-  local req_max="${BRIDGE_HEALTH_REQUEST_TIMEOUT:-35}"
-  local progress_interval=30
-  local ok=0 start_ts=0 deadline=0 next_progress=0 now=0 elapsed=0 remaining=0 max_time=0 sleep_s=0 body="" rc=0
-  start_ts=$(date +%s)
-  deadline=$(( start_ts + timeout ))
-  next_progress=$(( start_ts + progress_interval ))
-  while :; do
-    now=$(date +%s)
-    remaining=$(( deadline - now ))
-    if [ "$remaining" -le 0 ]; then
-      break
-    fi
-    max_time="$req_max"
-    if [ "$remaining" -lt "$max_time" ] 2>/dev/null; then
-      max_time="$remaining"
-    fi
-    if [ "$max_time" -lt 1 ] 2>/dev/null; then
-      max_time=1
-    fi
-    rc=0
-    body=$(curl -q -sf --max-time "$max_time" --noproxy '*' "http://127.0.0.1:${BRIDGE_PORT}/healthz" 2>/dev/null) || rc=$?
-    if [ "$rc" -eq 0 ] && _bridge_health_body_ok "$body"; then
-      ok=1
-      break
-    fi
-    now=$(date +%s)
-    remaining=$(( deadline - now ))
-    if [ "$remaining" -le 0 ]; then
-      break
-    fi
-    if [ "$now" -ge "$next_progress" ]; then
-      elapsed=$(( now - start_ts ))
-      echo "bridge health: still waiting (${elapsed}s/${timeout}s elapsed, ${remaining}s remaining)"
-      while [ "$next_progress" -le "$now" ]; do
-        next_progress=$(( next_progress + progress_interval ))
-      done
-    fi
-    sleep_s="${BRIDGE_POLL_INTERVAL}"
-    if [ "$sleep_s" -gt 0 ] 2>/dev/null; then
-      if [ "$remaining" -lt "$sleep_s" ]; then
-        sleep_s="$remaining"
-      fi
-      sleep "$sleep_s"
-    fi
-  done
-  if [ "$ok" = "1" ]; then
-    echo "bridge health ok"
-    return 0
-  fi
-  echo "bridge health: failed (not ready within ${timeout}s)"
-  return 1
-}
-
 _alphaengine_mcp_tools_list_ok() {
   local body="${1:-}"
   [ -n "$body" ] || return 1
@@ -6683,10 +6178,7 @@ if env_path and os.path.isfile(env_path):
     except OSError:
         pass
 
-token = (
-    vals.get("DALTON_HOST_TASK_ADMIN_TOKEN", "").strip()
-    or vals.get("DALTON_BRIDGE_ADMIN_TOKEN", "").strip()
-)
+token = vals.get("DALTON_HOST_TASK_ADMIN_TOKEN", "").strip()
 if token:
     sys.stdout.write(token)
     sys.exit(0)
@@ -6746,7 +6238,7 @@ drain_host_task_daemon() {
   local token="" raw_resp="" body="" http_code="" rc=0 post_max_time=0 resolved_env_file=""
   resolved_env_file=$(_resolve_host_task_daemon_env_file)
   if ! token=$(_read_host_task_daemon_admin_token); then
-    echo "ERROR: cannot read DALTON_HOST_TASK_ADMIN_TOKEN or DALTON_BRIDGE_ADMIN_TOKEN from ${resolved_env_file}" >&2
+    echo "ERROR: cannot read DALTON_HOST_TASK_ADMIN_TOKEN from ${resolved_env_file}" >&2
     token=""
     if [ "$_xtrace_was_on" = "1" ]; then set -x; fi
     return 1
@@ -6898,7 +6390,7 @@ _format_deploy_record() {
   local target_ref="${TARGET:-$cur_head}"
   local pending_restarts=""
   pending_restarts=$(_list_pending_host_restarts)
-  local rec="部署记录: PRE_FF=${PRE_FF:-未知}, TARGET=${target_ref:-未知}, HEAD=${cur_head}, backend_touched=${BACKEND_TOUCHED}, crawler_touched=${CRAWLER_TOUCHED}, edge_touched=${EDGE_TOUCHED}, bridge_touched=${BRIDGE_TOUCHED}, bridge_skipped=${BRIDGE_SKIPPED:-0}, research_host_touched=${RESEARCH_HOST_TOUCHED}, research_host_skipped=${RESEARCH_HOST_SKIPPED:-0}, research_host_drained=${RESEARCH_HOST_DRAINED}, research_host_restart_initiated=${RESEARCH_HOST_RESTART_INITIATED:-0}, research_host_replaced=${RESEARCH_HOST_REPLACED:-0}, research_host_replacement_state=${RESEARCH_HOST_REPLACEMENT_STATE:-none}, research_host_restarted=${RESEARCH_HOST_RESTARTED}, alphaengine_mcp_touched=${ALPHAENGINE_MCP_TOUCHED}, host_task_daemon_touched=${HOST_TASK_DAEMON_TOUCHED}, host_task_daemon_skipped=${HOST_TASK_DAEMON_SKIPPED}, pending_host_restarts=${pending_restarts}, image_rebuilt=${IMAGE_REBUILT}, gateway_switched=${GATEWAY_SWITCHED}"
+  local rec="部署记录: PRE_FF=${PRE_FF:-未知}, TARGET=${target_ref:-未知}, HEAD=${cur_head}, backend_touched=${BACKEND_TOUCHED}, crawler_touched=${CRAWLER_TOUCHED}, edge_touched=${EDGE_TOUCHED}, research_host_touched=${RESEARCH_HOST_TOUCHED}, research_host_skipped=${RESEARCH_HOST_SKIPPED:-0}, research_host_drained=${RESEARCH_HOST_DRAINED}, research_host_restart_initiated=${RESEARCH_HOST_RESTART_INITIATED:-0}, research_host_replaced=${RESEARCH_HOST_REPLACED:-0}, research_host_replacement_state=${RESEARCH_HOST_REPLACEMENT_STATE:-none}, research_host_restarted=${RESEARCH_HOST_RESTARTED}, alphaengine_mcp_touched=${ALPHAENGINE_MCP_TOUCHED}, host_task_daemon_touched=${HOST_TASK_DAEMON_TOUCHED}, host_task_daemon_skipped=${HOST_TASK_DAEMON_SKIPPED}, pending_host_restarts=${pending_restarts}, image_rebuilt=${IMAGE_REBUILT}, gateway_switched=${GATEWAY_SWITCHED}"
   if [ -n "$extra" ]; then
     rec="${rec}, ${extra}"
   fi
@@ -6931,17 +6423,10 @@ _print_backup_restore_hint() {
 
 _print_research_services_revert_manual_instructions() {
   local cur_head="${1:-unknown}" failed_summary="${2:-unknown}"
-  local host_skipped="${3:-0}" bridge_skipped="${4:-0}" undrain_failed="${5:-0}" daemon_skipped="${6:-0}" daemon_undrain_failed="${7:-0}"
+  local host_skipped="${3:-0}" undrain_failed="${4:-0}" daemon_skipped="${5:-0}" daemon_undrain_failed="${6:-0}"
   local skipped_list=""
   if [ "$host_skipped" = "1" ]; then
     skipped_list="com.dalton.research-host"
-  fi
-  if [ "$bridge_skipped" = "1" ]; then
-    if [ -n "$skipped_list" ]; then
-      skipped_list="${skipped_list}, com.dalton.researchdata-bridge"
-    else
-      skipped_list="com.dalton.researchdata-bridge"
-    fi
   fi
   if [ "$daemon_skipped" = "1" ]; then
     if [ -n "$skipped_list" ]; then
@@ -6960,15 +6445,15 @@ _print_research_services_revert_manual_instructions() {
     echo "     DALTON_REPO_ROOT=\"${REPO_ROOT}\" DALTON_DEPLOY_LIB_ONLY=1 bash -c 'source scripts/dalton/ops/prod/deploy_main.sh && undrain_research_host'"
     echo "     curl -fsS -m5 http://127.0.0.1:${RESEARCH_HOST_PORT}/healthz"
   fi
-  echo "1. 查看研究宿主与研究数据桥日志及 launchd 状态："
-  echo "     tail -n 100 ~/Library/Logs/Dalton/dalton-research-host.err.log ~/Library/Logs/dalton-researchdata-bridge.err.log"
-  echo "     launchctl list | grep -E 'com\.dalton\.(research-host|researchdata-bridge)'"
+  echo "1. 查看研究宿主与宿主任务守护进程日志及 launchd 状态："
+  echo "     tail -n 100 ~/Library/Logs/Dalton/dalton-research-host.err.log ~/Library/Logs/Dalton/dalton-host-task-daemon.err.log"
+  echo "     launchctl list | grep -E 'com\.dalton\.(research-host|host-task-daemon)'"
   if [ -n "$skipped_list" ]; then
     echo "2. 先恢复旧代码 .venv 依赖并确认成功："
     echo "     uv sync --frozen"
-    echo "3. 依赖恢复后，按顺序手工重启并核验健康接口（先研究宿主，再研究数据桥，最后后端）："
+    echo "3. 依赖恢复后，按顺序手工重启并核验健康接口（先研究宿主，再宿主任务守护进程，最后后端）："
   else
-    echo "2. 按顺序手工重启或恢复接单，并核验健康接口（先研究宿主，再研究数据桥，最后后端）："
+    echo "2. 按顺序手工重启或恢复接单，并核验健康接口（先研究宿主，再宿主任务守护进程，最后后端）："
   fi
   if [ "$RESEARCH_HOST_RESTARTED" = "1" ] || [ "$host_skipped" = "1" ]; then
     echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.research-host"
@@ -6980,10 +6465,6 @@ _print_research_services_revert_manual_instructions() {
   if [ "$ALPHAENGINE_MCP_TOUCHED" = "1" ]; then
     echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.alphaengine-mcp"
     echo "     curl -fsS -m5 -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}' http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp"
-  fi
-  if [ "$BRIDGE_TOUCHED" = "1" ] || [ "$bridge_skipped" = "1" ]; then
-    echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.researchdata-bridge"
-    echo "     curl -fsS -m${BRIDGE_HEALTH_REQUEST_TIMEOUT:-35} http://127.0.0.1:${BRIDGE_PORT}/healthz"
   fi
   if [ "$HOST_TASK_DAEMON_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_RESTARTED" = "1" ] || [ "$daemon_skipped" = "1" ] || [ "$daemon_undrain_failed" = "1" ]; then
     echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.host-task-daemon"
@@ -7123,9 +6604,6 @@ MIGRATING_DEPLOY="${MIGRATING_DEPLOY:-0}"
 BACKEND_TOUCHED="${BACKEND_TOUCHED:-0}"
 CRAWLER_TOUCHED="${CRAWLER_TOUCHED:-0}"
 EDGE_TOUCHED="${EDGE_TOUCHED:-0}"
-BRIDGE_TOUCHED="${BRIDGE_TOUCHED:-0}"
-BRIDGE_DRAINED="${BRIDGE_DRAINED:-0}"
-BRIDGE_SKIPPED="${BRIDGE_SKIPPED:-0}"
 ALPHAENGINE_MCP_TOUCHED="${ALPHAENGINE_MCP_TOUCHED:-0}"
 HOST_TASK_DAEMON_TOUCHED="${HOST_TASK_DAEMON_TOUCHED:-0}"
 HOST_TASK_DAEMON_DRAINED="${HOST_TASK_DAEMON_DRAINED:-0}"
@@ -7340,7 +6818,6 @@ _print_manual_revert_instructions() {
   echo "3. 【方案 B】先停所有写入并暂停看门狗（docs/dalton/OPERATIONS.md §4），再确认后端已停："
   echo "     launchctl bootout gui/\$(id -u)/com.dalton.backend-watchdog"
   echo "     launchctl bootout gui/\$(id -u)/com.dalton.monitor-feeds"
-  echo "     launchctl bootout gui/\$(id -u)/com.dalton.researchdata-bridge"
   echo "     launchctl bootout gui/\$(id -u)/com.dalton.research-host   # 若已加载研究宿主，先经 :${RESEARCH_HOST_PORT}/admin/drain 排空再停"
   echo "     launchctl bootout gui/\$(id -u)/com.dalton.channel-gateway"
   echo "     docker stop dalton-langalpha-edge-1 dalton-langalpha-crawler-1 dalton-langalpha-backend-1"
@@ -7424,12 +6901,11 @@ _print_manual_revert_instructions() {
   echo "9. 【方案 B】恢复宿主机服务与看门狗，并验证："
   echo "     launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/com.dalton.monitor-feeds.plist"
   echo "     launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/com.dalton.research-host.plist   # 若已启用研究宿主，先拉起并确认 :${RESEARCH_HOST_PORT}/healthz"
-  echo "     launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/com.dalton.researchdata-bridge.plist"
   echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.host-task-daemon   # 若已启用宿主数据任务守护进程，重启并确认 :${HOST_TASK_DAEMON_PORT}/healthz"
   echo "     launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/com.dalton.channel-gateway.plist"
   echo "     ok=0; for i in \$(seq 1 60); do curl -fsS -m3 http://127.0.0.1:8000/health >/dev/null && { ok=1; break; }; sleep 5; done; [ \$ok = 1 ] && echo backend ok || echo 'BACKEND NOT HEALTHY'"
   echo "     ok=0; for i in \$(seq 1 20); do docker exec dalton-langalpha-backend-1 sh -c 'curl -fsS -m5 http://crawler:8100/health' >/dev/null 2>&1 && { ok=1; break; }; sleep 3; done; [ \$ok = 1 ] && echo crawler ok || echo 'CRAWLER NOT HEALTHY'"
-  echo "     for s in researchdata-bridge channel-gateway monitor-feeds; do launchctl list | grep -q \"com.dalton.\$s\" && echo \"\$s loaded\" || echo \"\$s NOT LOADED\"; done"
+  echo "     for s in research-host channel-gateway monitor-feeds; do launchctl list | grep -q \"com.dalton.\$s\" && echo \"\$s loaded\" || echo \"\$s NOT LOADED\"; done"
   echo "     bash scripts/dalton/check_public_edge.sh"
   echo "   以上全部通过后再恢复看门狗："
   echo "     launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/com.dalton.backend-watchdog.plist"
@@ -7522,7 +6998,7 @@ _can_auto_revert_to_pre_ff() {
 revert_deploy() {
   local need_post_health=0 post_ok=1 cur_head gw_dir="" rel_dir="" revert_expected_build=""
   local cur_dalton_rev="" cur_upstream_rev="" cur_finance_rev="" fe_was_switched="${FRONTEND_SWITCHED:-0}"
-  local uv_sync_ok=1 research_host_restart_skipped=0 bridge_restart_skipped=0 research_host_undrain_failed=0 host_task_daemon_restart_skipped=0 host_task_daemon_undrain_failed=0
+  local uv_sync_ok=1 research_host_restart_skipped=0 research_host_undrain_failed=0 host_task_daemon_restart_skipped=0 host_task_daemon_undrain_failed=0
   local -a failed_steps=()
 
   gw_dir=$(_gateway_dir)
@@ -7588,12 +7064,6 @@ revert_deploy() {
       research_host_undrain_failed=1
       post_ok=0
       failed_steps+=("research_host_undrain")
-    fi
-  fi
-  if [ "${BRIDGE_DRAINED:-0}" = "1" ]; then
-    if ! undrain_bridge; then
-      post_ok=0
-      failed_steps+=("bridge_undrain")
     fi
   fi
   if [ "${HOST_TASK_DAEMON_DRAINED:-0}" = "1" ] && [ "${HOST_TASK_DAEMON_RESTARTED:-0}" = "0" ]; then
@@ -7768,29 +7238,6 @@ revert_deploy() {
       failed_steps+=("alphaengine_mcp_revert")
     fi
   fi
-  if [ "$BRIDGE_TOUCHED" = "1" ]; then
-    if [ "$uv_sync_ok" != "1" ] && _service_uses_repo_venv "bridge"; then
-      echo "WARN: skipping researchdata-bridge revert restart because host .venv re-sync failed"
-      post_ok=0
-      bridge_restart_skipped=1
-      failed_steps+=("bridge_revert_skipped_uv_sync")
-    else
-      echo "$(date '+%T') reverting researchdata-bridge"
-      if launchctl kickstart -k "gui/$(id -u)/com.dalton.researchdata-bridge" >/dev/null 2>&1; then
-        if wait_bridge_health; then
-          echo "POST-REVERT CHECK: bridge health OK"
-        else
-          echo "POST-REVERT CHECK: bridge health FAILED"
-          post_ok=0
-          failed_steps+=("bridge_health")
-        fi
-      else
-        echo "WARN: bridge revert kickstart failed"
-        post_ok=0
-        failed_steps+=("bridge_revert")
-      fi
-    fi
-  fi
   if [ "$HOST_TASK_DAEMON_RESTARTED" = "1" ]; then
     if [ "$uv_sync_ok" != "1" ]; then
       echo "WARN: skipping host-task-daemon revert restart because host .venv re-sync failed"
@@ -7955,8 +7402,8 @@ revert_deploy() {
     return 0
   else
     echo "POST-REVERT REPORT: FAILED (failed steps: ${failed_steps[*]})"
-    if [ "$RESEARCH_HOST_TOUCHED" = "1" ] || [ "$BRIDGE_TOUCHED" = "1" ] || [ "$ALPHAENGINE_MCP_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_RESTARTED" = "1" ] || [ "$research_host_restart_skipped" = "1" ] || [ "$bridge_restart_skipped" = "1" ] || [ "$research_host_undrain_failed" = "1" ] || [ "$host_task_daemon_restart_skipped" = "1" ] || [ "$host_task_daemon_undrain_failed" = "1" ]; then
-      _print_research_services_revert_manual_instructions "$cur_head" "${failed_steps[*]}" "$research_host_restart_skipped" "$bridge_restart_skipped" "$research_host_undrain_failed" "$host_task_daemon_restart_skipped" "$host_task_daemon_undrain_failed"
+    if [ "$RESEARCH_HOST_TOUCHED" = "1" ] || [ "$ALPHAENGINE_MCP_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_RESTARTED" = "1" ] || [ "$research_host_restart_skipped" = "1" ] || [ "$research_host_undrain_failed" = "1" ] || [ "$host_task_daemon_restart_skipped" = "1" ] || [ "$host_task_daemon_undrain_failed" = "1" ]; then
+      _print_research_services_revert_manual_instructions "$cur_head" "${failed_steps[*]}" "$research_host_restart_skipped" "$research_host_undrain_failed" "$host_task_daemon_restart_skipped" "$host_task_daemon_undrain_failed"
     else
       _format_deploy_record "$cur_head"
       _print_backup_restore_hint
@@ -8968,190 +8415,6 @@ ensure_everflow_host_platform_env() {
   return 0
 }
 
-_cutover_shared_lock_file() {
-  if [ -n "${DALTON_OPS_LOCK_FILE:-}" ]; then
-    printf '%s' "${DALTON_OPS_LOCK_FILE}"
-  else
-    printf '%s' "${REPO_ROOT}/var/dalton/cutover-snapshots/research-host/.ops.lock"
-  fi
-}
-
-_verify_inherited_cutover_lock_fd8() {
-  local ops_lock_file="" py=""
-  ops_lock_file="$(_cutover_shared_lock_file)"
-  [ -n "$ops_lock_file" ] || return 1
-  py=$(_resolve_deploy_python) || return 1
-  "$py" - "$ops_lock_file" <<'PY'
-import fcntl
-import os
-import sys
-
-lock_file = sys.argv[1]
-try:
-    path_st = os.stat(lock_file)
-    fd_st = os.fstat(8)
-except OSError:
-    sys.exit(1)
-if (fd_st.st_dev, fd_st.st_ino) != (path_st.st_dev, path_st.st_ino):
-    sys.exit(1)
-probe_fd = None
-try:
-    probe_fd = os.open(lock_file, os.O_RDONLY)
-    try:
-        fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        pass
-    else:
-        try:
-            fcntl.flock(probe_fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        sys.exit(1)
-except OSError:
-    sys.exit(1)
-finally:
-    if probe_fd is not None:
-        try:
-            os.close(probe_fd)
-        except OSError:
-            pass
-try:
-    fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError:
-    sys.exit(1)
-PY
-}
-
-_acquire_cutover_lock_for_deploy() {
-  local ops_lock_file="" ops_lock_dir="" py=""
-  ops_lock_file="$(_cutover_shared_lock_file)"
-  if [ -z "$ops_lock_file" ]; then
-    return 0
-  fi
-  if [ "${DALTON_OPS_LOCK_HELD_FD:-}" = "8" ] && _verify_inherited_cutover_lock_fd8 2>/dev/null; then
-    DEPLOY_OPS_LOCK_OWNED=0
-    return 0
-  fi
-  ops_lock_dir=$(dirname "$ops_lock_file")
-  if ! mkdir -p "$ops_lock_dir" 2>/dev/null; then
-    echo "ERROR: failed to create ops lock directory ${ops_lock_dir}" >&2
-    return 1
-  fi
-  chmod 0700 "$ops_lock_dir" 2>/dev/null || true
-  py=$(_resolve_deploy_python) || return 1
-  if ! exec 8<>"$ops_lock_file"; then
-    echo "ERROR: failed to open shared ops lock file ${ops_lock_file}" >&2
-    return 1
-  fi
-  if ! "$py" - "$ops_lock_file" "$$" "$REPO_ROOT" <<'PY'
-import datetime
-import fcntl
-import os
-import sys
-
-lock_file, pid_str, repo_root = sys.argv[1:4]
-try:
-    fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    holder = ""
-    try:
-        with open(lock_file, encoding="utf-8") as fh:
-            holder = fh.read().strip()
-    except OSError:
-        holder = ""
-    detail = f" ({holder})" if holder else ""
-    print(
-        f"ERROR: refusing deploy because a research-host cutover/rollback holds shared ops lock {lock_file}{detail}",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-os.ftruncate(8, 0)
-os.lseek(8, 0, os.SEEK_SET)
-ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-os.write(8, f"pid={pid_str} started={ts} repo={repo_root} caller=deploy_main\n".encode("utf-8"))
-os.fsync(8)
-PY
-  then
-    { exec 8>&-; } 2>/dev/null || true
-    return 1
-  fi
-  DEPLOY_OPS_LOCK_OWNED=1
-  export DALTON_OPS_LOCK_HELD_FD=8
-  export DALTON_OPS_LOCK_FILE="$ops_lock_file"
-  export DALTON_OPS_LOCK_OWNER_PID="$$"
-  return 0
-}
-
-_release_cutover_lock_for_deploy() {
-  if [ "${DEPLOY_OPS_LOCK_OWNED:-0}" = "1" ]; then
-    { exec 8>&-; } 2>/dev/null || true
-    DEPLOY_OPS_LOCK_OWNED=0
-    unset DALTON_OPS_LOCK_HELD_FD
-    unset DALTON_OPS_LOCK_OWNER_PID
-  fi
-  return 0
-}
-
-_check_connectors_cutover_guard() {
-  local _rh_cutover_dir="${REPO_ROOT}/var/dalton/cutover-snapshots/research-host"
-  if [ ! -f "${_rh_cutover_dir}/baseline-snapshot.json" ] && [ ! -f "${_rh_cutover_dir}/handoff-journal.json" ]; then
-    return 0
-  fi
-  local _cutover_py="${REPO_ROOT}/.venv/bin/python"
-  [ -x "$_cutover_py" ] || _cutover_py="$(command -v python3 2>/dev/null || true)"
-  if [ -z "$_cutover_py" ]; then
-    return 0
-  fi
-  local _cutover_guard_msg=""
-  if ! _cutover_guard_msg="$("$_cutover_py" -B - "${_rh_cutover_dir}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-d = Path(sys.argv[1])
-b = d / "baseline-snapshot.json"
-bd = None
-if b.is_file():
-    try:
-        bd = json.loads(b.read_text(encoding="utf-8"))
-        if isinstance(bd, dict) and bd.get("pending_transition") is not None:
-            print(f"baseline-snapshot.json has active pending_transition={bd.get('pending_transition')!r}")
-            sys.exit(1)
-    except Exception as exc:
-        print(f"baseline-snapshot.json unreadable: {exc}")
-        sys.exit(1)
-j = d / "handoff-journal.json"
-if j.is_file():
-    try:
-        jd = json.loads(j.read_text(encoding="utf-8"))
-        if (
-            isinstance(jd, dict)
-            and jd.get("completed") is False
-            and str(jd.get("operation") or "").strip() in ("switch_b4", "rollback_b4", "switch_b5", "rollback_b5")
-        ):
-            j_op = str(jd.get("operation") or "").strip()
-            ab = str(bd.get("active_batch") or "").strip() if isinstance(bd, dict) else ""
-            if j_op in ("switch_b4", "switch_b5") and ab in ("b4", "b5"):
-                print(
-                    f"active_batch={ab!r} pointer updated but handoff-journal.json {j_op} is incomplete "
-                    f"(completed=false, operation_id={jd.get('operation_id')!r}); "
-                    f"resolve the incomplete cutover state in handoff-journal.json first"
-                )
-            else:
-                print(f"handoff-journal.json has incomplete operation={j_op!r}")
-            sys.exit(1)
-    except Exception as exc:
-        print(f"handoff-journal.json unreadable: {exc}")
-        sys.exit(1)
-PY
-)"; then
-    echo "ERROR: refusing routine deploy during incomplete connectors cutover/rollback (${_cutover_guard_msg}). Resolve the incomplete cutover state first." >&2
-    return 1
-  fi
-  return 0
-}
-
 _acquire_deploy_lock() {
   local lock_file="${DEPLOY_LOCK_FILE}" lock_dir="" py=""
   if [ -z "$lock_file" ]; then
@@ -9224,13 +8487,6 @@ PY
   export DALTON_DEPLOY_LOCK_HELD_FD=9
   export DALTON_DEPLOY_LOCK_FILE="$lock_file"
   export DALTON_DEPLOY_LOCK_OWNER_PID="$$"
-  if ! _acquire_cutover_lock_for_deploy; then
-    exec 9>&-
-    DEPLOY_LOCK_OWNED=0
-    unset DALTON_DEPLOY_LOCK_HELD_FD
-    unset DALTON_DEPLOY_LOCK_OWNER_PID
-    return 1
-  fi
   return 0
 }
 
@@ -9323,17 +8579,10 @@ if f"pid={owner_pid}" not in content:
     sys.exit(1)
 PY
   local rc=$?
-  if [ "$rc" -ne 0 ]; then
-    return "$rc"
-  fi
-  if [ "${DALTON_OPS_LOCK_HELD_FD:-}" = "8" ] && _verify_inherited_cutover_lock_fd8 2>/dev/null; then
-    return 0
-  fi
-  _acquire_cutover_lock_for_deploy || return 1
+  return "$rc"
 }
 
 release_deploy_lock() {
-  _release_cutover_lock_for_deploy || true
   if [ "${DEPLOY_LOCK_OWNED:-0}" = "1" ]; then
     exec 9>&-
     DEPLOY_LOCK_OWNED=0
@@ -10367,7 +9616,6 @@ run_deploy_main() {
   local BASEBACKUP_LOG="${DALTON_PG_BASEBACKUP_LOG:-$HOME/Library/Logs/dalton-pg-basebackup.log}"
   if [ -n "${DALTON_DEPLOY_REEXECED:-}" ] && [ -n "${DALTON_DEPLOY_STATE_FILE:-}" ]; then
     _verify_inherited_deploy_lock || exit 1
-    _check_connectors_cutover_guard || { release_deploy_lock || true; exit 1; }
     DEPLOY_BACKUP_STATUS=""
     DEPLOY_BACKUP_KIND=""
     DEPLOY_BACKUP_ID=""
@@ -10393,9 +9641,6 @@ run_deploy_main() {
     BACKEND_TOUCHED=0
     CRAWLER_TOUCHED=0
     EDGE_TOUCHED=0
-    BRIDGE_TOUCHED=0
-    BRIDGE_DRAINED=0
-    BRIDGE_SKIPPED=0
     ALPHAENGINE_MCP_TOUCHED=0
     HOST_TASK_DAEMON_TOUCHED=0
     HOST_TASK_DAEMON_DRAINED=0
@@ -10442,11 +9687,6 @@ run_deploy_main() {
     fi
   else
     _acquire_deploy_lock || exit 1
-    if ! _check_connectors_cutover_guard; then
-      release_deploy_lock || true
-      trap - INT TERM
-      exit 1
-    fi
     if ! _reject_if_pending_backend_image_state_exists; then
       release_deploy_lock || true
       trap - INT TERM
@@ -10557,9 +9797,6 @@ run_deploy_main() {
     BACKEND_TOUCHED=0
     CRAWLER_TOUCHED=0
     EDGE_TOUCHED=0
-    BRIDGE_TOUCHED=0
-    BRIDGE_DRAINED=0
-    BRIDGE_SKIPPED=0
     ALPHAENGINE_MCP_TOUCHED=0
     HOST_TASK_DAEMON_TOUCHED=0
     HOST_TASK_DAEMON_DRAINED=0
@@ -10854,19 +10091,16 @@ run_deploy_main() {
     RECREATE_EDGE=1
   fi
   AUTO_RESEARCH_HOST=0
-  AUTO_BRIDGE=0
   AUTO_HOST_TASK_DAEMON=0
   AUTO_ALPHAENGINE_MCP=0
   local _py_daemon_diff_rc=0 _ae_mcp_diff_rc=0 _pending_restarts_pre=""
   _host_daemon_code_changed _is_python_host_daemon_affected_path "$PRE_FF" HEAD || _py_daemon_diff_rc=$?
   if [ "$_py_daemon_diff_rc" -eq 0 ]; then
     AUTO_RESEARCH_HOST=1
-    AUTO_BRIDGE=1
     AUTO_HOST_TASK_DAEMON=1
   elif [ "$_py_daemon_diff_rc" -eq 2 ]; then
     echo "WARN: git diff failed while checking host daemon affected paths; treating all Python host daemons as affected" >&2
     AUTO_RESEARCH_HOST=1
-    AUTO_BRIDGE=1
     AUTO_HOST_TASK_DAEMON=1
   fi
   _alphaengine_mcp_code_changed "$PRE_FF" HEAD || _ae_mcp_diff_rc=$?
@@ -10880,12 +10114,11 @@ run_deploy_main() {
   if [ "$_pending_restarts_pre" != "none" ]; then
     echo "$(date '+%T') pending host daemon restarts found in $(_pending_host_restarts_file): ${_pending_restarts_pre}"
     _has_pending_host_restart "research_host" && AUTO_RESEARCH_HOST=1
-    _has_pending_host_restart "bridge" && AUTO_BRIDGE=1
     _has_pending_host_restart "host_task_daemon" && AUTO_HOST_TASK_DAEMON=1
     _has_pending_host_restart "alphaengine_mcp" && AUTO_ALPHAENGINE_MCP=1
   fi
-  if [ "$AUTO_RESEARCH_HOST" = "1" ] || [ "$AUTO_BRIDGE" = "1" ] || [ "$AUTO_HOST_TASK_DAEMON" = "1" ] || [ "$AUTO_ALPHAENGINE_MCP" = "1" ]; then
-    echo "$(date '+%T') host daemon restart triggers (PRE_FF..HEAD + pending): research_host=${AUTO_RESEARCH_HOST}, bridge=${AUTO_BRIDGE}, host_task_daemon=${AUTO_HOST_TASK_DAEMON}, alphaengine_mcp=${AUTO_ALPHAENGINE_MCP}"
+  if [ "$AUTO_RESEARCH_HOST" = "1" ] || [ "$AUTO_HOST_TASK_DAEMON" = "1" ] || [ "$AUTO_ALPHAENGINE_MCP" = "1" ]; then
+    echo "$(date '+%T') host daemon restart triggers (PRE_FF..HEAD + pending): research_host=${AUTO_RESEARCH_HOST}, host_task_daemon=${AUTO_HOST_TASK_DAEMON}, alphaengine_mcp=${AUTO_ALPHAENGINE_MCP}"
   fi
   # Initialize web/releases/current from legacy web/dist on first rollout (leaving web/dist intact).
   if ! ensure_frontend_releases_initialized; then
@@ -10895,20 +10128,18 @@ run_deploy_main() {
     exit 1
   fi
   # Host jobs (conversation archive) and host research services run on this checkout's .venv, not
-  # the container: keep it on the lockfile, and fail/revert when --bridge (with any host service loaded)
-  # or self-test uses .venv.
-  local uv_sync_out="" uv_sync_rc=0 research_host_loaded=0 bridge_should_restart=0 host_task_daemon_loaded=0
+  # the container: keep it on the lockfile, and fail/revert when --bridge (with any host service
+  # loaded) or a host service deploy needs .venv.
+  local uv_sync_out="" uv_sync_rc=0 research_host_loaded=0 host_task_daemon_loaded=0
   uv_sync_out=$(uv sync --frozen -q 2>&1) || uv_sync_rc=$?
   if [ -n "$uv_sync_out" ]; then
     printf '%s\n' "$uv_sync_out" | tail -2
   fi
   if [ "$uv_sync_rc" -ne 0 ]; then
-    if { [ "$BRIDGE" = "1" ] && { _is_bridge_loaded || _is_research_host_loaded || _is_host_task_daemon_loaded || _is_launchd_service_loaded "com.dalton.alphaengine-mcp"; }; } \
+    if { [ "$BRIDGE" = "1" ] && { _is_research_host_loaded || _is_host_task_daemon_loaded || _is_launchd_service_loaded "com.dalton.alphaengine-mcp"; }; } \
        || [ "$RESEARCH_HOST" = "1" ] \
        || { [ "$AUTO_RESEARCH_HOST" = "1" ] && _is_research_host_loaded; } \
-       || { [ "$AUTO_BRIDGE" = "1" ] && _is_bridge_loaded; } \
-       || { [ "$AUTO_HOST_TASK_DAEMON" = "1" ] && _is_host_task_daemon_loaded; } \
-       || _self_test_uses_repo_venv; then
+       || { [ "$AUTO_HOST_TASK_DAEMON" = "1" ] && _is_host_task_daemon_loaded; }; then
       echo "ERROR: host venv sync failed (exit=${uv_sync_rc}): reverting (backend not restarted)" >&2
       revert_deploy
       release_deploy_lock || true
@@ -10917,19 +10148,8 @@ run_deploy_main() {
       echo "WARN: host venv sync failed (host jobs may break)"
     fi
   fi
-  # Pre-deploy offline import & config self-test: check researchdata-bridge whenever it is loaded in
-  # launchd, and check research-host / host-task-daemon when requested via flags or affected
-  # by PRE_FF..HEAD changes and loaded in launchd.
-  if _is_bridge_loaded; then
-    if ! run_bridge_self_test; then
-      echo "ERROR: researchdata-bridge pre-deploy self-test failed: reverting (backend not restarted)" >&2
-      revert_deploy
-      release_deploy_lock || true
-      exit 1
-    fi
-  else
-    echo "researchdata-bridge (com.dalton.researchdata-bridge) is not loaded in launchd; skipping its pre-deploy self-test"
-  fi
+  # Pre-deploy offline import & config self-test: check research-host / host-task-daemon when
+  # requested via flags or affected by PRE_FF..HEAD changes and loaded in launchd.
   if [ "$BRIDGE" = "1" ] || [ "$RESEARCH_HOST" = "1" ] || [ "$AUTO_RESEARCH_HOST" = "1" ]; then
     if _is_research_host_loaded; then
       research_host_loaded=1
@@ -10947,18 +10167,6 @@ run_deploy_main() {
     else
       research_host_loaded=0
       echo "research-host (com.dalton.research-host) is not loaded in launchd; skipping self-test and restart"
-    fi
-  fi
-  if [ "$BRIDGE" = "1" ] || [ "$AUTO_BRIDGE" = "1" ]; then
-    if _is_bridge_loaded; then
-      bridge_should_restart=1
-    else
-      bridge_should_restart=0
-      if [ "$BRIDGE" = "1" ]; then
-        echo "NOTE: --bridge: 旧研究数据桥 com.dalton.researchdata-bridge 未在 launchd 加载（已停用），跳过它的重启；研究宿主、alphaengine-mcp、宿主任务守护进程照常处理"
-      else
-        echo "researchdata-bridge (com.dalton.researchdata-bridge) is not loaded in launchd; skipping restart"
-      fi
     fi
   fi
   if [ "$BRIDGE" = "1" ] || [ "$AUTO_HOST_TASK_DAEMON" = "1" ]; then
@@ -11162,7 +10370,7 @@ run_deploy_main() {
     exit 1
   fi
 
-  if [ "$research_host_loaded" = "1" ] || [ "$BRIDGE" = "1" ] || [ "$bridge_should_restart" = "1" ] || [ "$host_task_daemon_loaded" = "1" ] || [ "${AUTO_ALPHAENGINE_MCP:-0}" = "1" ]; then
+  if [ "$research_host_loaded" = "1" ] || [ "$BRIDGE" = "1" ] || [ "$host_task_daemon_loaded" = "1" ] || [ "${AUTO_ALPHAENGINE_MCP:-0}" = "1" ]; then
     if [ "$NO_WAIT_LONG_TASKS" != "1" ]; then
       _wait_running_automations_before_host_restart
     fi
@@ -11262,60 +10470,6 @@ run_deploy_main() {
         launchctl list | grep alphaengine-mcp || true
       fi
     fi
-    if [ "$bridge_should_restart" = "1" ]; then
-      # An automation may have started while research-host restarted.
-      if [ "$NO_WAIT_LONG_TASKS" != "1" ]; then
-        _wait_running_automations_before_host_restart
-      fi
-      echo "$(date '+%T') draining and restarting researchdata-bridge"
-      local _br_pre_pid="" _br_drain_rc=0
-      _br_pre_pid=$(_get_launchd_service_pid "com.dalton.researchdata-bridge" || true)
-      drain_bridge || _br_drain_rc=$?
-      if [ "$_br_drain_rc" -ne 0 ]; then
-        if [ "${BRIDGE_DRAINED:-0}" = "1" ]; then
-          if ! undrain_bridge; then
-            HOST_DAEMON_UNDRAIN_FAILED=1
-            echo "ERROR: researchdata-bridge undrain did not confirm active state; check :${BRIDGE_PORT}/healthz" >&2
-          fi
-        fi
-        _add_pending_host_restart "bridge" || echo "WARN: failed to record pending restart for bridge" >&2
-        BRIDGE_TOUCHED=0
-        BRIDGE_SKIPPED=1
-        echo "WARN: 研究数据桥排空失败或超时，本次跳过重启（仍运行旧代码），已记录待重启（$(_pending_host_restarts_file)），下次部署将自动重试"
-      else
-        BRIDGE_TOUCHED=1
-        local _br_ks_rc=0 _br_post_pid="" _br_still_alive=0
-        launchctl kickstart -k "gui/$(id -u)/com.dalton.researchdata-bridge" || _br_ks_rc=$?
-        if [ "$_br_ks_rc" -ne 0 ]; then
-          _br_post_pid=$(_get_launchd_service_pid "com.dalton.researchdata-bridge" || true)
-          if [ -n "$_br_post_pid" ] && { [ -z "$_br_pre_pid" ] || [ "$_br_post_pid" = "$_br_pre_pid" ]; }; then
-            _br_still_alive=1
-          elif curl -q -sS --max-time 3 --noproxy '*' "http://127.0.0.1:${BRIDGE_PORT}/healthz" >/dev/null 2>&1; then
-            _br_still_alive=1
-          fi
-          if [ "$_br_still_alive" = "1" ]; then
-            if ! undrain_bridge; then
-              echo "WARN: researchdata-bridge undrain after failed kickstart did not confirm active state" >&2
-            fi
-          fi
-          _add_pending_host_restart "bridge" || echo "WARN: failed to record pending restart for bridge" >&2
-          echo "WARN: researchdata-bridge kickstart failed (exit=${_br_ks_rc}); recorded bridge as pending restart ($(_pending_host_restarts_file))" >&2
-          echo "ERROR: researchdata-bridge kickstart failed: reverting" >&2
-          revert_deploy
-          release_deploy_lock || true
-          exit 1
-        fi
-        BRIDGE_DRAINED=0
-        if ! wait_bridge_health; then
-          echo "ERROR: researchdata-bridge health check failed: reverting" >&2
-          revert_deploy
-          release_deploy_lock || true
-          exit 1
-        fi
-        _clear_pending_host_restart "bridge" || true
-        launchctl list | grep researchdata-bridge || true
-      fi
-    fi
     if [ "$host_task_daemon_loaded" = "1" ]; then
       echo "$(date '+%T') draining and restarting host-task-daemon"
       if ! drain_host_task_daemon; then
@@ -11349,8 +10503,8 @@ run_deploy_main() {
         launchctl list | grep host-task-daemon || true
       fi
     fi
-    if [ "$WAIT_FULL_IDLE" = "1" ] && { [ "$research_host_loaded" = "1" ] || [ "$BRIDGE" = "1" ] || [ "$bridge_should_restart" = "1" ] || [ "$host_task_daemon_loaded" = "1" ] || [ "${AUTO_ALPHAENGINE_MCP:-0}" = "1" ]; }; then
-      # Re-check backend idle AFTER research-host & researchdata-bridge are ready and BEFORE touching backend
+    if [ "$WAIT_FULL_IDLE" = "1" ] && { [ "$research_host_loaded" = "1" ] || [ "$BRIDGE" = "1" ] || [ "$host_task_daemon_loaded" = "1" ] || [ "${AUTO_ALPHAENGINE_MCP:-0}" = "1" ]; }; then
+      # Re-check backend idle AFTER host services are ready and BEFORE touching backend
       # (legacy --wait-full-idle mode only; in drain mode backend drain is already active).
       while busy; do
         echo "$(date '+%T') work started during research-host/bridge restart; waiting for idle again"
@@ -11593,7 +10747,7 @@ run_deploy_main() {
   if [ "${BACKEND_DRAIN_STARTED:-0}" = "1" ]; then
     _stop_backend_drain || true
   fi
-  if [ "${RESEARCH_HOST_SKIPPED:-0}" = "1" ] || [ "${BRIDGE_SKIPPED:-0}" = "1" ] || [ "${HOST_TASK_DAEMON_SKIPPED:-0}" = "1" ]; then
+  if [ "${RESEARCH_HOST_SKIPPED:-0}" = "1" ] || [ "${HOST_TASK_DAEMON_SKIPPED:-0}" = "1" ]; then
     echo "WARN: 本次部署跳过部分宿主机常驻进程重启，待重启列表=$(_list_pending_host_restarts)（状态文件: $(_pending_host_restarts_file)），下次部署将自动重试"
   fi
   if [ "${HOST_DAEMON_UNDRAIN_FAILED:-0}" = "1" ]; then

@@ -14,7 +14,6 @@ SCRIPTS_DALTON = Path(__file__).resolve().parents[3] / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 from log_redaction import (  # noqa: E402
     clean_log_field,
     format_docker_window,
@@ -209,15 +208,6 @@ def test_url_query_params_including_aws_sig_and_oauth_code_are_redacted() -> Non
         assert kept_param in redacted
 
 
-def test_shared_rules_match_bridge_failure_log_sanitizer() -> None:
-    sample = (
-        'upstream failed: {"api_key": "sekrit123"} '
-        "Cookie: a=1; b=2 https://example.com/p?code=oauth123&sig=abc "
-        "contact alice@example.com or 13800138000"
-    )
-    assert rb._sanitize_failure_log_excerpt(sample, max_len=500) == redact_text(sample)[:500]
-
-
 def test_clean_log_field_redacts_strips_control_chars_and_truncates() -> None:
     dirty = 'reason with "token": "my_secret_tok"\nforged_line=1\r\tand\x00control ' + ("word " * 60)
     cleaned_reason = clean_log_field(dirty, max_len=200)
@@ -332,28 +322,16 @@ def test_export_script_captures_docker_stderr_and_fails_on_invalid_window(
         '  echo "sha256:fakeimage"\n'
         "  exit 0\n"
         "fi\n"
-        'echo "2026-10-27 23:00:02,000 [INFO] stdout line api_key=stdout_secret_111"\n'
+        'echo "2026-10-27 22:00:00,000 [INFO] outside window before"\n'
+        'echo "2026-10-27 23:00:02,000 [INFO] stdout line api_key=stdout_secret_111 /mcp/bridge_secret_333"\n'
         'echo "2026-10-27 23:00:01,000 [ERROR] stderr root logger Bearer stderr_secret_222" >&2\n',
         encoding="utf-8",
     )
     fake_docker.chmod(0o755)
 
-    log_dir = tmp_path / "logs"
-    log_dir.mkdir()
-    (log_dir / "dalton-researchdata-bridge.err.log").write_text(
-        "2026-10-27 22:00:00,000 [INFO] outside window before\n"
-        "2026-10-27 23:00:03,000 [INFO] inside window /mcp/bridge_secret_333\n",
-        encoding="utf-8",
-    )
-    (log_dir / "dalton-web-search-bridge.err.log").write_text(
-        '2026-10-27 23:00:04,000 [INFO] web search {"password": "ws_secret_444"}\n',
-        encoding="utf-8",
-    )
-
     env = {
         **os.environ,
         "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
-        "DALTON_LOG_DIR": str(log_dir),
         "DALTON_PYTHON": sys.executable,
     }
     out_file = tmp_path / "exported.txt"
@@ -383,10 +361,9 @@ def test_export_script_captures_docker_stderr_and_fails_on_invalid_window(
         "stdout_secret_111",
         "stderr_secret_222",
         "bridge_secret_333",
-        "ws_secret_444",
     ):
         assert secret not in exported
-    # Window filter dropped the 22:00 line from the bridge log.
+    # Window filter dropped the 22:00 line from the backend log.
     assert "outside window before" not in exported
     assert "/mcp/<redacted>" in exported
 
@@ -555,12 +532,6 @@ def test_export_script_hands_docker_rfc3339_with_local_offset(
     )
     fake_docker.chmod(0o755)
 
-    log_dir = tmp_path / "logs"
-    log_dir.mkdir()
-    (log_dir / "dalton-researchdata-bridge.err.log").write_text(
-        "2026-10-27 09:00:03,000 [INFO] inside window\n", encoding="utf-8"
-    )
-
     out_file = tmp_path / "exported.txt"
     proc = subprocess.run(
         [
@@ -577,7 +548,6 @@ def test_export_script_hands_docker_rfc3339_with_local_offset(
             **os.environ,
             "TZ": "America/New_York",
             "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
-            "DALTON_LOG_DIR": str(log_dir),
             "DALTON_PYTHON": sys.executable,
             "CAPTURE_ARGS": str(args_file),
         },
@@ -598,4 +568,5 @@ def test_export_script_hands_docker_rfc3339_with_local_offset(
     # The header still shows the operator's original spelling for readability.
     header = out_file.read_text(encoding="utf-8")
     assert "since: 2026-10-27 09:00" in header
-    assert "inside window" in header  # bridge leg unaffected
+    assert "stdout line" in header
+    assert "stderr line" in header

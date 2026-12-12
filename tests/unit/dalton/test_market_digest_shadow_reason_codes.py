@@ -20,6 +20,11 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts" / "dalton"
+
+from scripts.dalton.research_runtime.host_connectors import (
+    market_digest_internal as _mdi_routes_mod,
+)
+
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 CLI_SCRIPT = SCRIPTS_DIR / "research_runtime" / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
 
@@ -642,17 +647,17 @@ def _str_constants(node: ast.AST) -> set[str]:
 
 def _backend_reason_codes() -> set[str]:
     codes: set[str] = set()
-    mail = ast.parse((REPO_ROOT / "src/dalton/integrations/market_digest_mail.py").read_text(encoding="utf-8"))
+    mail = ast.parse((REPO_ROOT / "plugins/dalton_data/backend/integrations/market_digest_mail.py").read_text(encoding="utf-8"))
     for node in ast.walk(mail):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "MailExchangeError" and node.args:
             codes |= _str_constants(node.args[0])
-    router = ast.parse((REPO_ROOT / "src/dalton/app/market_digest_mail_router.py").read_text(encoding="utf-8"))
+    router = ast.parse((REPO_ROOT / "plugins/dalton_data/backend/app/market_digest_mail_router.py").read_text(encoding="utf-8"))
     for node in ast.walk(router):
         if isinstance(node, ast.Dict):
             for k, v in zip(node.keys, node.values, strict=True):
                 if isinstance(k, ast.Constant) and k.value == "code":
                     codes |= _str_constants(v)
-    execution = ast.parse((REPO_ROOT / "src/dalton/database/market_digest.py").read_text(encoding="utf-8"))
+    execution = ast.parse((REPO_ROOT / "plugins/dalton_data/backend/database/market_digest.py").read_text(encoding="utf-8"))
     for node in ast.walk(execution):
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_MESSAGES" for t in node.targets):
             assert isinstance(node.value, ast.Dict)
@@ -1233,12 +1238,11 @@ async def test_mail_token_exchange_still_rejects_completed_execution_with_403(
     import httpx
     from fastapi import FastAPI
 
-    from src.dalton.app import market_digest_mail_router as md_mail_router
-    from src.dalton.database import market_digest as md_db
-    from src.dalton.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.app import market_digest_mail_router as md_mail_router
+    from plugins.dalton_data.backend.database import market_digest as md_db
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 
-    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-513-secret")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-513-secret")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "shadow_compare_user_only")
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
@@ -1400,14 +1404,14 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     from unittest.mock import patch
 
     from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env
-    from src.dalton.database import market_digest as md_db
-    from src.dalton.integrations import market_digest_mail as md_mail
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.database import market_digest as md_db
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-513-secret")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-513-secret")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", shadow_backend)
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "pub@everflow.test")
     monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
@@ -1427,7 +1431,7 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(root))
 
     mdi = _load_module(f"test_mdi_l513_{shadow_backend}", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module(f"test_bridge_l513_{shadow_backend}", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     proxy_mod = _load_module(f"test_proxy_l513_{shadow_backend}", SCRIPTS_DIR / "feishu_mail_uds_proxy.py")
     cli = _setup_cli(root, monkeypatch, f"test_cli_l513_{shadow_backend}")
     fmi = cli.feishu_ingest_helpers()
@@ -1678,21 +1682,22 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
         desc = uds.child_descriptor()
         return uds, (json.dumps(desc, ensure_ascii=False) + "\n").encode("utf-8")
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=root / "prep.json",
-        backend_internal_url="http://backend.local",
-        admin_token="adm-513-secret",
-    )
-    server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-    server_obj.cfg = cfg_stub
+    monkeypatch.setenv("DALTON_MARKET_DIGEST_STATE_ROOT", str(prep_cfg.state_root))
+    monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(root / "prep.json"))
+    monkeypatch.setenv("DALTON_BACKEND_INTERNAL_URL", "http://backend.local")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-513-secret")
+    server_obj = _mdi_routes_mod.MarketDigestInternalRoutes()
 
     def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+        kw.pop("host_env_file", None)
         return mdi.prepare_execution_inputs(
             loaded_cfg, per, eid, now=now_hkt, runner=runner_mock, env_builder=env_builder_mock, **kw
         )
 
     def _bridge_shadow(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+        kw.pop("host_env_file", None)
         with patch.object(
             mdi,
             "_start_mail_uds_proxy",
@@ -1705,8 +1710,8 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     async def _post_bridge(path: str, body: Mapping[str, Any], timeout: float) -> tuple[int, dict[str, Any] | None]:
         _ = timeout
         if path == "/internal/market-digest/prepare":
-            return await server_obj.handle_market_digest_prepare(dict(body))
-        return await server_obj.handle_market_digest_shadow_compare(dict(body))
+            return await server_obj.handle_prepare(dict(body))
+        return await server_obj.handle_shadow_compare(dict(body))
 
     async def _build_bundle(*_a: Any, **_kw: Any) -> dict[str, Any]:
         timeline.append(f"build_mail_bundle:{exec_row['status']}")
@@ -1782,8 +1787,8 @@ async def test_shadow_failure_during_prepare_never_breaks_formal_gmail_response(
     from collections.abc import Mapping
     from unittest.mock import patch
 
-    from src.dalton.integrations import market_digest_mail as md_mail
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
@@ -1857,7 +1862,7 @@ def test_host_shadow_subprocess_timeout_stays_below_backend_http_timeout(
 ) -> None:
     """Host shadow scan timeout is capped below backend _SHADOW_HTTP_TIMEOUT_S (600s)
     so prepare cannot time out and detach a host shadow subprocess past completion."""
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     mdi = _load_module("test_mdi_l532_timeout", SCRIPTS_DIR / "market_digest_inputs.py")
     monkeypatch.setenv("MARKET_DIGEST_SHADOW_SCAN_TIMEOUT_SECONDS", "900")
@@ -1908,17 +1913,16 @@ async def test_shadow_mail_token_exchange_before_and_within_post_completion_grac
     import httpx
     from fastapi import FastAPI
 
-    from src.dalton.app import market_digest_mail_router as md_mail_router
+    from plugins.dalton_data.backend.app import market_digest_mail_router as md_mail_router
     from src.dalton.database import automation_reports as reports_db
-    from src.dalton.database import market_digest as md_db
-    from src.dalton.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.database import market_digest as md_db
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 
     # DB clock drives the grace window in SQL (no worker time.time() comparison)
     assert "NOW() - completed_at" in reports_db._LOCK_EXECUTION_FOR_SHARE_SQL
     assert "NOW() - completed_at" in reports_db._LOCK_EXECUTION_FOR_UPDATE_SQL
 
-    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-532-secret")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-532-secret")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", shadow_backend)
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "pub@everflow.test")
     owner_id = str(uuid.uuid4())
@@ -2137,12 +2141,11 @@ async def test_shadow_grace_rejects_app_level_tenant_token_refresh(
     import uuid
     from unittest.mock import patch
 
-    from src.dalton.database import market_digest as md_db
+    from plugins.dalton_data.backend.database import market_digest as md_db
     from src.dalton.integrations import feishu_mail as feishu_mail_mod
-    from src.dalton.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 
-    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-532-secret")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-532-secret")
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "pub@everflow.test")
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
@@ -2193,8 +2196,8 @@ async def test_shadow_grace_rejects_app_level_tenant_token_refresh(
 def test_shadow_only_backend_predicate_has_single_source_of_truth() -> None:
     """Both market_digest_tools and market_digest_mail share is_shadow_only_ingest_backend
     derived from MAIL_INGEST_BACKEND_SPECS (no duplicate hardcoded backend set)."""
-    from src.dalton.integrations import market_digest_mail as md_mail
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     assert not hasattr(md_tools, "_GMAIL_PROD_SHADOW_BACKENDS")
     assert md_tools.is_shadow_only_ingest_backend is md_mail.is_shadow_only_ingest_backend
@@ -2222,11 +2225,10 @@ async def test_formal_mail_token_exchange_still_requires_running_even_within_gra
     import uuid
     from unittest.mock import patch
 
-    from src.dalton.database import market_digest as md_db
-    from src.dalton.integrations import market_digest_mail as md_mail
+    from plugins.dalton_data.backend.database import market_digest as md_db
+    from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 
-    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-532-secret")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-532-secret")
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "pub@everflow.test")
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())

@@ -97,7 +97,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LANGALPHA_DESKTOP_APP", raising=False)
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TICKET_SECRET", raising=False)
     monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("DALTON_TRUSTED_APP_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
 

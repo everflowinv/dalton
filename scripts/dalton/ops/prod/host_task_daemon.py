@@ -127,7 +127,6 @@ class HostTaskDaemonConfig:
     repo_python: Path = (_REPO_ROOT / ".venv" / "bin" / "python")
     python_bin: str = sys.executable
     admin_token: str = ""
-    mcp_token: str = ""
     lock_timeout_s: float = DEFAULT_HOST_RUNNER_LOCK_TIMEOUT_S
     host_task_sigterm_grace_s: float = 5.0
     host_task_mirror_poll_interval_s: float = 15.0
@@ -202,11 +201,7 @@ class HostTaskDaemonConfig:
             else (eff_repo / ".venv" / "bin" / "python")
         )
 
-        admin_token = (
-            _get("DALTON_HOST_TASK_ADMIN_TOKEN")
-            or _get("DALTON_BRIDGE_ADMIN_TOKEN")
-        )
-        mcp_token = _get("DALTON_BRIDGE_TOKEN")
+        admin_token = _get("DALTON_HOST_TASK_ADMIN_TOKEN")
 
         raw_lock_to = _get("DALTON_HOST_RUNNER_LOCK_TIMEOUT_S")
         if raw_lock_to:
@@ -241,7 +236,6 @@ class HostTaskDaemonConfig:
             repo_python=repo_python,
             python_bin=sys.executable,
             admin_token=admin_token,
-            mcp_token=mcp_token,
             lock_timeout_s=lock_timeout_s,
             host_task_sigterm_grace_s=sigterm_grace_s,
             host_task_mirror_poll_interval_s=mirror_poll_s,
@@ -559,7 +553,7 @@ async def _require_admin_token(
     headers: Mapping[str, str],
     writer: asyncio.StreamWriter,
 ) -> bool:
-    """Verify admin management token (fail closed when unset; 403 for non-admin MCP token)."""
+    """Verify admin management token (fail closed when unset)."""
     supplied_token = _extract_supplied_token(headers)
     expected_admin = (runtime.config.admin_token or "").strip()
     if not expected_admin or not supplied_token:
@@ -568,10 +562,6 @@ async def _require_admin_token(
     supplied_bytes = supplied_token.encode("utf-8")
     if hmac.compare_digest(supplied_bytes, expected_admin.encode("utf-8")):
         return True
-    mcp_token = (runtime.config.mcp_token or "").strip()
-    if mcp_token and hmac.compare_digest(supplied_bytes, mcp_token.encode("utf-8")):
-        await _send_http(writer, 403, "Forbidden", {"ok": False, "error": "Forbidden"})
-        return False
     await _send_http(writer, 401, "Unauthorized", {"ok": False, "error": "Unauthorized"})
     return False
 
@@ -884,7 +874,7 @@ async def run_daemon(config: HostTaskDaemonConfig) -> int:
 
     if not config.admin_token:
         logger.warning(
-            "DALTON_HOST_TASK_ADMIN_TOKEN / DALTON_BRIDGE_ADMIN_TOKEN is not set; "
+            "DALTON_HOST_TASK_ADMIN_TOKEN is not set; "
             "all admin endpoints will fail closed with 401 Unauthorized"
         )
 

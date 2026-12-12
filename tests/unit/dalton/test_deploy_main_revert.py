@@ -153,7 +153,7 @@ def _run_revert_with_fake_docker(
     backend_touched: str,
     crawler_touched: str = "1",
     edge_touched: str = "0",
-    bridge_touched: str = "0",
+    alphaengine_mcp_touched: str = "0",
     pre_ff_dalton_rev: str = "d040",
     pre_ff_upstream_rev: str = "146",
     pre_ff_finance_rev: str = "未建",
@@ -192,7 +192,7 @@ MIGRATING_DEPLOY="{migrating_deploy}"
 BACKEND_TOUCHED="{backend_touched}"
 CRAWLER_TOUCHED="{crawler_touched}"
 EDGE_TOUCHED="{edge_touched}"
-BRIDGE_TOUCHED="{bridge_touched}"
+ALPHAENGINE_MCP_TOUCHED="{alphaengine_mcp_touched}"
 
 uv() {{ echo "uv:$*" >> "{trace_log}"; return 0; }}
 pnpm() {{ echo "pnpm:$*" >> "{trace_log}"; return 0; }}
@@ -208,7 +208,7 @@ apply_backend() {{ echo "apply_backend" >> "{trace_log}"; return 0; }}
 apply_crawler() {{ echo "apply_crawler" >> "{trace_log}"; return 0; }}
 recreate_edge() {{ echo "recreate_edge" >> "{trace_log}"; return 0; }}
 wait_backend_health() {{ echo "wait_backend_health" >> "{trace_log}"; return 0; }}
-wait_bridge_health() {{ echo "wait_bridge_health" >> "{trace_log}"; return 0; }}
+wait_alphaengine_mcp_health() {{ echo "wait_alphaengine_mcp_health" >> "{trace_log}"; return 0; }}
 wait_research_host_health() {{ echo "wait_research_host_health" >> "{trace_log}"; return 0; }}
 wait_crawler_health() {{ echo "wait_crawler_health" >> "{trace_log}"; return 0; }}
 wait_edge_ready() {{ echo "wait_edge_ready" >> "{trace_log}"; return 0; }}
@@ -708,7 +708,7 @@ def test_revert_deploy_runs_original_flow_when_backend_touched_without_migration
         backend_touched="1",
         crawler_touched="1",
         edge_touched="1",
-        bridge_touched="1",
+        alphaengine_mcp_touched="1",
     )
     assert res.returncode == 0, res.stdout + res.stderr
     assert "POST-REVERT HEALTH REPORT: all revert steps and post-revert checks passed" in res.stdout
@@ -743,7 +743,7 @@ def test_revert_deploy_aborts_without_reset_when_backend_touched_with_migration(
         backend_touched="1",
         crawler_touched="1",
         edge_touched="0",
-        bridge_touched="1",
+        alphaengine_mcp_touched="1",
         pre_ff_dalton_rev="d040",
         pre_ff_upstream_rev="146",
         cur_dalton_out="d041\n",
@@ -765,7 +765,8 @@ def test_revert_deploy_aborts_without_reset_when_backend_touched_with_migration(
     assert "后端可能已经或将会执行迁移" in out1
     assert "后端已启动" not in out1
     assert f"cd {repo1}" in out1
-    assert "backend_touched=1, crawler_touched=1, edge_touched=0, bridge_touched=1" in out1
+    assert "backend_touched=1, crawler_touched=1, edge_touched=0, research_host_touched=0" in out1
+    assert "alphaengine_mcp_touched=1" in out1
     assert "部署前=d040, 刚才读到=d041" in out1
     assert "部署前=146, 刚才读到=147" in out1
     assert "Finance 链 (alembic_version_finance): 部署前=未建, 刚才读到=0001" in out1
@@ -801,13 +802,11 @@ def test_revert_deploy_aborts_without_reset_when_backend_touched_with_migration(
     assert "tail -n 3 ~/Library/Logs/dalton-pg-basebackup.log" not in out1
     assert "--target <backup_id>" not in out1
     assert "com.dalton.monitor-feeds" in out1
-    assert "com.dalton.researchdata-bridge" in out1
     assert "com.dalton.channel-gateway" in out1
     assert "不用 docker exec" in out1
     assert "维护容器" in out1
     assert "launchctl bootout gui/$(id -u)/com.dalton.backend-watchdog" in out1
     assert "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.backend-watchdog.plist" in out1
-    assert "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.researchdata-bridge.plist" in out1
     assert "crawler:8100/health" in out1
     assert "check_public_edge.sh" in out1
     assert "src/dalton/alembic.ini downgrade d040" in out1

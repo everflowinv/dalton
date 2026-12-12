@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Manage launchd switch/rerender for host research services
 # (alphaengine-mcp, alphaengine-desktop-watchdog, guidepoint-mcp-proxy)
-# using the unified DALTON_RESEARCH_HOME mode configured in the bridge env file.
+# using the unified DALTON_RESEARCH_HOME mode configured in the research-host env file.
 # Default mode is --plan (read-only). Compatible with macOS Bash 3.2.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 
-BRIDGE_ENV_FILE="${DALTON_BRIDGE_ENV_FILE:-${HOME}/.config/dalton/researchdata-bridge.env}"
+HOST_ENV_FILE="${DALTON_RESEARCH_HOST_ENV_FILE:-${HOME}/.config/dalton/research-host.env}"
 LAUNCH_AGENTS_DIR="${DALTON_LAUNCH_AGENTS_DIR:-${HOME}/Library/LaunchAgents}"
 LOGS_DIR="${DALTON_LOGS_DIR:-${HOME}/Library/Logs}"
 NODE_BIN="${DALTON_NODE_BIN:-/opt/homebrew/bin/node}"
@@ -104,19 +104,19 @@ resolve_helper_python() {
   fi
 }
 
-# Resolve runtime root using DALTON_RESEARCH_HOME from BRIDGE_ENV_FILE
+# Resolve runtime root using DALTON_RESEARCH_HOME from HOST_ENV_FILE
 # (plus process environment override). Never read or print any other key.
 RUNTIME_MODE=""
 DATA_ROOT=""
 RUNTIME_ENV_KEY=""
 RUNTIME_ENV_VAL=""
-BRIDGE_ENV_STATUS=""
+HOST_ENV_STATUS=""
 
 resolve_runtime_context() {
   local helper_py
   helper_py="$(resolve_helper_python)"
   local resolved_lines
-  resolved_lines="$("${helper_py}" - "${BRIDGE_ENV_FILE}" "${HOME}" <<'PY'
+  resolved_lines="$("${helper_py}" - "${HOST_ENV_FILE}" "${HOME}" <<'PY'
 import os
 import sys
 from pathlib import Path
@@ -165,7 +165,7 @@ PY
   DATA_ROOT="$(printf '%s\n' "${resolved_lines}" | sed -n '2p')"
   RUNTIME_ENV_KEY="$(printf '%s\n' "${resolved_lines}" | sed -n '3p')"
   RUNTIME_ENV_VAL="$(printf '%s\n' "${resolved_lines}" | sed -n '4p')"
-  BRIDGE_ENV_STATUS="$(printf '%s\n' "${resolved_lines}" | sed -n '5p')"
+  HOST_ENV_STATUS="$(printf '%s\n' "${resolved_lines}" | sed -n '5p')"
 }
 
 resolve_runtime_context
@@ -652,7 +652,7 @@ rollback_one_service() {
 
 run_plan() {
   echo "=== Dalton Host Services Switch Plan (dry-run) ==="
-  echo "BRIDGE_ENV_FILE:   ${BRIDGE_ENV_FILE} (${BRIDGE_ENV_STATUS})"
+  echo "HOST_ENV_FILE:     ${HOST_ENV_FILE} (${HOST_ENV_STATUS})"
   echo "DETECTED_MODE:     ${RUNTIME_MODE}"
   echo "DATA_ROOT:         ${DATA_ROOT}"
   echo "PLIST_RUNTIME_ENV: ${RUNTIME_ENV_KEY}=${RUNTIME_ENV_VAL}"
@@ -701,8 +701,8 @@ run_plan() {
 }
 
 run_apply() {
-  if [[ "${BRIDGE_ENV_STATUS}" != "ok" ]]; then
-    echo "ERROR: bridge env file ${BRIDGE_ENV_FILE} is ${BRIDGE_ENV_STATUS}; cannot resolve runtime environment" >&2
+  if [[ "${HOST_ENV_STATUS}" != "ok" ]]; then
+    echo "ERROR: host env file ${HOST_ENV_FILE} is ${HOST_ENV_STATUS}; cannot resolve runtime environment" >&2
     exit 1
   fi
   echo "=== Dalton Host Services Switch (--apply, mode=${RUNTIME_MODE}) ==="
@@ -825,8 +825,8 @@ run_apply() {
 }
 
 run_rerender_only() {
-  if [[ "${BRIDGE_ENV_STATUS}" != "ok" ]]; then
-    echo "ERROR: bridge env file ${BRIDGE_ENV_FILE} is ${BRIDGE_ENV_STATUS}; cannot resolve runtime environment" >&2
+  if [[ "${HOST_ENV_STATUS}" != "ok" ]]; then
+    echo "ERROR: host env file ${HOST_ENV_FILE} is ${HOST_ENV_STATUS}; cannot resolve runtime environment" >&2
     exit 1
   fi
   echo "=== Dalton Host Services Rerender (--apply --rerender-only, mode=${RUNTIME_MODE}) ==="

@@ -313,62 +313,62 @@ def load_deployment_env(
     return applied
 
 
-def _read_bridge_env_file(path: Path) -> dict[str, str]:
-    """Read simple ``KEY=VALUE`` lines from a host bridge env file without following symlinks."""
+def _read_host_env_file(path: Path) -> dict[str, str]:
+    """Read simple ``KEY=VALUE`` lines from a research-host env file without following symlinks."""
     try:
         return _read_simple_env_file(path)
     except (OSError, UnicodeError, ValueError) as exc:
-        raise MailLockCheckError(f"cannot read bridge env file {path}: {exc}") from exc
+        raise MailLockCheckError(f"cannot read host env file {path}: {exc}") from exc
 
 
-def _load_host_bridge_env(*, bridge_env_file: Path | None = None) -> dict[str, str]:
-    """Load host service env settings from ``--bridge-env-file``, ``DALTON_BRIDGE_ENV_FILE``,
-    or ``~/.config/dalton/researchdata-bridge.env`` when present.
+def _load_research_host_env(*, host_env_file: Path | None = None) -> dict[str, str]:
+    """Load host service env settings from ``--host-env-file``, ``DALTON_RESEARCH_HOST_ENV_FILE``,
+    or ``~/.config/dalton/research-host.env`` when present.
     """
     raw_env_file = (
-        str(bridge_env_file).strip()
-        if bridge_env_file is not None
-        else os.getenv("DALTON_BRIDGE_ENV_FILE", "").strip()
+        str(host_env_file).strip()
+        if host_env_file is not None
+        else os.getenv("DALTON_RESEARCH_HOST_ENV_FILE", "").strip()
     )
     env_file_explicit = bool(raw_env_file)
     env_path = (
         Path(raw_env_file).expanduser()
         if env_file_explicit
-        else Path.home() / ".config" / "dalton" / "researchdata-bridge.env"
+        else Path.home() / ".config" / "dalton" / "research-host.env"
     )
     try:
         os.lstat(env_path)
     except FileNotFoundError:
         if env_file_explicit:
-            raise MailLockCheckError(f"bridge env file not found: {env_path}") from None
+            raise MailLockCheckError(f"host env file not found: {env_path}") from None
         return {}
     except OSError as exc:
         if env_file_explicit:
-            raise MailLockCheckError(f"cannot access bridge env file {env_path}: {exc}") from exc
+            raise MailLockCheckError(f"cannot access host env file {env_path}: {exc}") from exc
         return {}
-    return _read_bridge_env_file(env_path)
+    return _read_host_env_file(env_path)
 
 
 def _resolve_host_path_setting(
     *,
     explicit_path: Path | None,
     env_key: str,
-    bridge_env: Mapping[str, str],
+    host_env: Mapping[str, str],
     require_absolute: bool = True,
 ) -> Path | None:
-    """Resolve one path setting from explicit CLI arg, host bridge env file, and process env."""
+    """Resolve one path setting from explicit CLI arg, research-host env file, and process env."""
     if explicit_path is not None:
         explicit = Path(explicit_path).expanduser()
         if require_absolute and not explicit.is_absolute():
             raise MailLockCheckError(f"{env_key} must be an absolute path")
         return explicit
 
-    raw_from_file = str(bridge_env.get(env_key) or "").strip()
+    raw_from_file = str(host_env.get(env_key) or "").strip()
     from_env_file: Path | None = None
     if raw_from_file:
         cand = Path(raw_from_file).expanduser()
         if require_absolute and not cand.is_absolute():
-            raise MailLockCheckError(f"bridge env {env_key} must be an absolute path")
+            raise MailLockCheckError(f"host env {env_key} must be an absolute path")
         from_env_file = cand
 
     raw_from_proc = os.getenv(env_key, "").strip()
@@ -382,7 +382,7 @@ def _resolve_host_path_setting(
     if from_env_file is not None and from_proc is not None:
         if from_env_file.resolve() != from_proc.resolve():
             raise MailLockCheckError(
-                f"bridge env {env_key} does not match process {env_key}"
+                f"host env {env_key} does not match process {env_key}"
             )
         return from_env_file
     return from_env_file or from_proc
@@ -392,24 +392,24 @@ def resolve_mail_prepare_state_root(
     *,
     prepare_config_path: Path | None = None,
     state_root: Path | None = None,
-    bridge_env_file: Path | None = None,
+    host_env_file: Path | None = None,
 ) -> Path:
-    """Resolve the authoritative market-digest prepare state directory from CLI, host bridge env, or process env."""
-    bridge_env = (
+    """Resolve the authoritative market-digest prepare state directory from CLI, research-host env, or process env."""
+    host_env = (
         {}
         if (prepare_config_path is not None and state_root is not None)
-        else _load_host_bridge_env(bridge_env_file=bridge_env_file)
+        else _load_research_host_env(host_env_file=host_env_file)
     )
     cfg_path = _resolve_host_path_setting(
         explicit_path=prepare_config_path,
         env_key="DALTON_MARKET_DIGEST_PREPARE_CONFIG",
-        bridge_env=bridge_env,
+        host_env=host_env,
         require_absolute=False,
     )
     resolved_from_arg = _resolve_host_path_setting(
         explicit_path=state_root,
         env_key="DALTON_MARKET_DIGEST_STATE_ROOT",
-        bridge_env=bridge_env,
+        host_env=host_env,
         require_absolute=True,
     )
 
@@ -447,7 +447,7 @@ def resolve_mail_prepare_state_root(
         raise MailLockCheckError(
             "market-digest prepare state_root is not configured "
             "(set DALTON_MARKET_DIGEST_PREPARE_CONFIG or DALTON_MARKET_DIGEST_STATE_ROOT "
-            "in researchdata-bridge.env or environment)"
+            "in research-host.env or environment)"
         )
     if chosen.is_symlink():
         raise MailLockCheckError("market-digest state_root must not be a symlink")
@@ -457,7 +457,7 @@ def resolve_mail_prepare_state_root(
 def resolve_mail_research_home(
     *,
     research_home: Path | None = None,
-    bridge_env_file: Path | None = None,
+    host_env_file: Path | None = None,
 ) -> Path:
     """Resolve ``DALTON_RESEARCH_HOME`` from actual host service config for ``worker.lock`` checks."""
     if research_home is not None:
@@ -468,11 +468,11 @@ def resolve_mail_research_home(
             raise MailLockCheckError("research_home must be an absolute path")
         return explicit
 
-    bridge_env = _load_host_bridge_env(bridge_env_file=bridge_env_file)
+    host_env = _load_research_host_env(host_env_file=host_env_file)
     resolved = _resolve_host_path_setting(
         explicit_path=None,
         env_key="DALTON_RESEARCH_HOME",
-        bridge_env=bridge_env,
+        host_env=host_env,
         require_absolute=True,
     )
     chosen = resolved or (
@@ -487,7 +487,7 @@ def check_mail_host_locks(
     state_root: Path,
     *,
     research_home: Path | None = None,
-    bridge_env_file: Path | None = None,
+    host_env_file: Path | None = None,
 ) -> list[str]:
     """Return names of currently held mail prepare/execution and image worker lock files."""
     if state_root.is_symlink():
@@ -526,7 +526,7 @@ def check_mail_host_locks(
 
     effective_home = resolve_mail_research_home(
         research_home=research_home,
-        bridge_env_file=bridge_env_file,
+        host_env_file=host_env_file,
     )
     state_sub = effective_home / "state"
     images_sub = state_sub / "research-images"
@@ -2678,7 +2678,7 @@ async def run_drain(
     prepare_config_path: Path | None = None,
     state_root: Path | None = None,
     research_home: Path | None = None,
-    bridge_env_file: Path | None = None,
+    host_env_file: Path | None = None,
     count_running_fn: Any = None,
     check_locks_fn: Any = None,
 ) -> tuple[int, dict[str, Any]]:
@@ -2711,11 +2711,11 @@ async def run_drain(
             resolved_state_root = resolve_mail_prepare_state_root(
                 prepare_config_path=prepare_config_path,
                 state_root=state_root,
-                bridge_env_file=bridge_env_file,
+                host_env_file=host_env_file,
             )
             resolved_research_home = resolve_mail_research_home(
                 research_home=research_home,
-                bridge_env_file=bridge_env_file,
+                host_env_file=host_env_file,
             )
         except MailLockCheckError as exc:
             return 1, {
@@ -2776,7 +2776,7 @@ async def run_drain(
                             check_mail_host_locks(
                                 resolved_state_root,
                                 research_home=resolved_research_home,
-                                bridge_env_file=bridge_env_file,
+                                host_env_file=host_env_file,
                             )
                         )
                 except MailLockCheckError as exc:
@@ -2861,13 +2861,13 @@ async def run_mail_shadow_streak_check(
     as_of: datetime | None = None,
     holiday_dates: Sequence[str] = (),
     research_home: Path | None = None,
-    bridge_env_file: Path | None = None,
+    host_env_file: Path | None = None,
     conn: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Evaluate consecutive green shadow shifts using live DB cron schedules & execution outcomes."""
     from datetime import timedelta as _timedelta
 
-    from src.dalton.database.market_digest import (
+    from plugins.dalton_data.backend.database.market_digest import (
         load_market_digest_shift_schedules_and_outcomes,
     )
 
@@ -2876,7 +2876,7 @@ async def run_mail_shadow_streak_check(
         eff_as_of = eff_as_of.replace(tzinfo=UTC)
     data_root = resolve_mail_research_home(
         research_home=research_home,
-        bridge_env_file=bridge_env_file,
+        host_env_file=host_env_file,
     )
     lookback_since = eff_as_of - _timedelta(days=max(28, int(required) * 5))
 
@@ -2995,7 +2995,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_drain.add_argument("--state-root", default="")
     p_drain.add_argument("--research-home", default="")
     p_drain.add_argument(
-        "--bridge-env-file", default=os.getenv("DALTON_BRIDGE_ENV_FILE", "")
+        "--host-env-file", default=os.getenv("DALTON_RESEARCH_HOST_ENV_FILE", "")
     )
 
     p_streak = sub.add_parser(
@@ -3008,7 +3008,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_streak.add_argument("--holiday", action="append", default=[], help="Off-day date YYYY-MM-DD (repeatable).")
     p_streak.add_argument("--research-home", default="")
     p_streak.add_argument(
-        "--bridge-env-file", default=os.getenv("DALTON_BRIDGE_ENV_FILE", "")
+        "--host-env-file", default=os.getenv("DALTON_RESEARCH_HOST_ENV_FILE", "")
     )
 
     return parser
@@ -3090,7 +3090,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prep_cfg = Path(args.prepare_config).expanduser() if args.prepare_config else None
         sr = Path(args.state_root).expanduser() if args.state_root else None
         home = Path(args.research_home).expanduser() if args.research_home else None
-        benv = Path(args.bridge_env_file).expanduser() if args.bridge_env_file else None
+        henv = Path(args.host_env_file).expanduser() if args.host_env_file else None
         code, payload = asyncio.run(
             run_drain(
                 target=args.target,
@@ -3100,12 +3100,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 prepare_config_path=prep_cfg,
                 state_root=sr,
                 research_home=home,
-                bridge_env_file=benv,
+                host_env_file=henv,
             )
         )
     elif args.command == "mail-shadow-streak":
         home = Path(args.research_home).expanduser() if args.research_home else None
-        benv = Path(args.bridge_env_file).expanduser() if args.bridge_env_file else None
+        henv = Path(args.host_env_file).expanduser() if args.host_env_file else None
         as_of_dt: datetime | None = None
         if str(args.as_of or "").strip():
             as_of_dt = datetime.fromisoformat(str(args.as_of).strip().replace("Z", "+00:00"))
@@ -3116,7 +3116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 as_of=as_of_dt,
                 holiday_dates=list(args.holiday or []),
                 research_home=home,
-                bridge_env_file=benv,
+                host_env_file=henv,
             )
         )
     else:

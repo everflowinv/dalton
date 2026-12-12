@@ -274,6 +274,8 @@ def test_every_route_naming_a_user_passes_the_gate():
         ("POST", "/api/v1/setup/keys/test"),
         ("PUT", "/api/v1/setup/sandbox"),
         ("POST", "/api/v1/setup/complete"),
+        # DALTON-HOOK(backend-extensions): Everflow backend extension routes are not mounted in Core.
+        ("POST", "/api/v1/dalton/internal/market-digest/mail-token"),
     } | (set() if finance_runs else FINANCE_NO_USER_CREDENTIAL)
 
 

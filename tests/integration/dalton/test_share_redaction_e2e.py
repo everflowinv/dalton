@@ -643,7 +643,6 @@ async def test_e2e_s19_unkeyed_oss_remote_and_dev_fallback_transcription_ticket_
     monkeypatch.setenv("DALTON_AUTH_MODE", "oss")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TICKET_SECRET", raising=False)
     monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     if with_owner_secret:
         monkeypatch.setenv(owner_requests.OWNER_SECRET_ENV, "s19-configured-owner-secret")
     else:

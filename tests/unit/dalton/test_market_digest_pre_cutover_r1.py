@@ -1007,7 +1007,7 @@ async def test_a7_rules_version_prevents_old_reports_from_completing_six_shifts(
     """
     fmi = _load_module("test_fmi_a7", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
     probe = _load_module("test_probe_a7", PROBE_SCRIPT)
-    from src.dalton.database import market_digest as md_db
+    from plugins.dalton_data.backend.database import market_digest as md_db
 
     am_auto_id = str(uuid.uuid4())
     pm_auto_id = str(uuid.uuid4())

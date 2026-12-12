@@ -140,7 +140,7 @@ flowchart TD
    - 核心安装配置 `config.core.yaml:4-21` 默认行情链为公开源 `yfinance`（可选配置 `FMP`〔Financial Modeling Prep，金融建模数据服务〕）。
 2. **前瞻市盈率（`FY1 / FY2 P/E`）真实数据接口核实**：
    - 通用财务封装 `src/data_client/yfinance/financial_source.py:215-221` 仅返回历史滚动 `trailingPE`、`trailingEps` 与 52 周高低价；`src/data_client/fmp/financial_source.py:40-141` 仅封装财务报表，底层分析师年度预测方法为 `src/data_client/fmp/fmp_client.py:701-707`（`get_analyst_estimates(..., period="annual")`，按年度财年截止日返回预测数组）。
-   - 真正获取 `0y`（当前财年）与 `+1y`（下一财年）一致预期 `EPS` 的公开路径为 `yfinance` 的 `Ticker.earnings_estimate` 与 `_analysis._earnings_trend`（已在 `plugins/dalton/skills/dalton-thesis-delta/scripts/collect.py:75-135, 390-409` 验证运行；内部 `scripts/dalton/researchdata_bridge.py:2363-2398, 4753-4795` 受 `CapabilityId.RESEARCHDATA_BRIDGE` 门控且一致预期同样基于 `yfinance`）。
+   - 真正获取 `0y`（当前财年）与 `+1y`（下一财年）一致预期 `EPS` 的公开路径为 `yfinance` 的 `Ticker.earnings_estimate` 与 `_analysis._earnings_trend`（已在 `plugins/dalton/skills/dalton-thesis-delta/scripts/collect.py:75-135, 390-409` 验证运行；内部研究宿主连接器 `scripts/dalton/research_runtime/host_connectors/estimates.py` 受 `CapabilityId.ESTIMATES` 门控且一致预期同样基于 `yfinance`）。
    - 跨币种换算工具 `plugins/dalton/skills/dalton-financial-lenses/scripts/anchors.py:202-213, 246-299` 接收调用方显式传入的 `adr_ratio`（缺省为 `1.0`），本身未内置自动查询全市场存托凭证换算比的数据源。因此关注列表估值模块须单独定义公开一致预期适配器与股份单位核验规则（详见 §6.3）。
 
 ---

@@ -12,9 +12,11 @@ a Core release.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import importlib.util
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -56,22 +58,94 @@ def release_deny_paths(skill_names: tuple[str, ...]) -> tuple[str, ...]:
     return (_DENY_PATHS[0], *(SKILLS_DIR + name for name in skill_names), *_DENY_PATHS[1:])
 
 
-_REPORT_PROFILES_RE = re.compile(r"""^["']?report_profiles["']?:\s*\[([^\]]*)\]""", re.MULTILINE)
+_REPORT_PROFILES_RE = re.compile(r"""^["']?(?:helper_)?report_profiles["']?:\s*\[([^\]]*)\]""", re.MULTILINE)
+_BACKEND_MODULE_SKIP_NAMES: frozenset[str] = frozenset({"__init__", "extensions", "settings"})
+
+
+def _backend_module_terms_from_paths(paths: Iterable[str]) -> tuple[str, ...]:
+    terms: list[str] = []
+    for raw in paths:
+        parts = PurePosixPath(raw).parts
+        if len(parts) < 4 or parts[0] != "plugins" or parts[2] != "backend":
+            continue
+        if "__pycache__" in parts or not parts[-1].endswith(".py"):
+            continue
+        stem = parts[-1][:-3]
+        if stem and stem not in _BACKEND_MODULE_SKIP_NAMES:
+            terms.append(stem)
+    return tuple(dict.fromkeys(terms))
+
+
+def backend_module_terms(
+    root: Path | str | None = None, *, git_ref: str | None = None
+) -> tuple[str, ...]:
+    """Full Python module stems under `plugins/*/backend/` (skipping `__init__`,
+    `extensions`, and `settings`). When *git_ref* is given, reads paths from that
+    commit via `git ls-tree` rather than the working tree."""
+    base = Path(root) if root is not None else _REPO_ROOT
+    if git_ref:
+        proc = subprocess.run(
+            ["git", "-C", str(base), "ls-tree", "-r", "-z", "--name-only", git_ref, "--", "plugins"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        paths = sorted(p for p in proc.stdout.split("\0") if p)
+        return _backend_module_terms_from_paths(paths)
+
+    paths = []
+    for backend_dir in sorted(base.glob("plugins/*/backend")):
+        if not backend_dir.is_dir():
+            continue
+        for py_file in sorted(backend_dir.rglob("*.py")):
+            if py_file.is_file():
+                paths.append(py_file.relative_to(base).as_posix())
+    return _backend_module_terms_from_paths(paths)
+
+
+def _read_skill_frontmatter(base: Path, skill_name: str, git_ref: str | None) -> str | None:
+    rel = f"{SKILLS_DIR}{skill_name}/SKILL.md"
+    if git_ref:
+        proc = subprocess.run(
+            ["git", "-C", str(base), "show", f"{git_ref}:{rel}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        text = proc.stdout if proc.returncode == 0 else None
+    else:
+        skill_md = base / rel
+        text = skill_md.read_text(encoding="utf-8") if skill_md.is_file() else None
+    if text is None:
+        return None
+    match = _FRONTMATTER_RE.match(text)
+    return match.group(1) if match else None
 
 
 def core_source_skill_name_terms(
-    skill_names: tuple[str, ...], root: Path | str | None = None
+    skill_names: tuple[str, ...],
+    root: Path | str | None = None,
+    *,
+    git_ref: str | None = None,
 ) -> tuple[str, ...]:
-    """Case-insensitive names Core source must not contain: each trimmed skill without its
-    `dalton-` prefix, the report profiles it declares (read under *root*), plus the owner
-    prefixes of Everflow report profiles."""
-    terms = [name.removeprefix("dalton-") for name in skill_names]
+    """Case-insensitive names Core source must not contain:
+    - each trimmed skill without its `dalton-` prefix (hyphen + underscore variants),
+    - the report and helper report profiles it declares (read under *root* or *git_ref*, hyphen + underscore),
+    - full Python module names under `plugins/*/backend/` (skipping `__init__`,
+      `extensions`, and `settings`), read from *root* or *git_ref* via `git ls-tree`,
+    - the owner prefixes of Everflow report profiles."""
+    base = Path(root) if root is not None else _REPO_ROOT
+    raw_terms = [name.removeprefix("dalton-") for name in skill_names]
     for name in skill_names:
-        skill_md = Path(root or _REPO_ROOT) / SKILLS_DIR / name / "SKILL.md"
-        match = _FRONTMATTER_RE.match(skill_md.read_text(encoding="utf-8")) if skill_md.is_file() else None
-        profiles = _REPORT_PROFILES_RE.search(match.group(1)) if match else None
-        if profiles:
-            terms += [p.strip().strip("\"'") for p in profiles.group(1).split(",") if p.strip()]
+        frontmatter = _read_skill_frontmatter(base, name, git_ref)
+        for profiles in _REPORT_PROFILES_RE.finditer(frontmatter or ""):
+            raw_terms += [p.strip().strip("\"'") for p in profiles.group(1).split(",") if p.strip()]
+    terms: list[str] = []
+    for term in raw_terms:
+        terms.append(term)
+        if "-" in term:
+            terms.append(term.replace("-", "_"))
+    terms.extend(backend_module_terms(base, git_ref=git_ref))
     return tuple(dict.fromkeys([*terms, "richard-", "mark-weekly"]))
 
 
@@ -80,7 +154,6 @@ def core_source_skill_name_terms(
 # skills go after the first entry (`release_deny_paths`).
 _DENY_PATHS: tuple[str, ...] = (
     "plugins/dalton_data",
-    "scripts/dalton/researchdata_bridge.py",
     "scripts/dalton/seed_asr_worker.py",
     "scripts/dalton/research_runtime",
     "scripts/dalton/ops",
@@ -104,7 +177,6 @@ RELEASE_DENY_PATHS: tuple[str, ...] = release_deny_paths(trimmed_skill_names())
 PROPRIETARY_SCAN_TERMS: tuple[str, ...] = (
     "guidepoint",
     "alphaengine",
-    "researchdata_bridge",
     "everflowinv",
     "Proprietary",
     "clapi.guidepoint.io",
@@ -146,9 +218,10 @@ LEAK_REGEX_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 # Core source trees (in the repo and in the export) that must not name Everflow-only
-# skills or their report profiles. Test files are skipped (CI test-path rules in
-# check_core_release_package.py). The names come from `core_source_skill_name_terms`.
-CORE_SOURCE_SCAN_DIRS: tuple[str, ...] = ("src/harness", "web/src")
+# skills, their report profiles, or Everflow-only plugin backend modules. Test files are
+# skipped (CI test-path rules in check_core_release_package.py). The names come from
+# `core_source_skill_name_terms`.
+CORE_SOURCE_SCAN_DIRS: tuple[str, ...] = ("src/harness", "src/dalton", "web/src")
 # Paths the scan skips; empty now that the app reads report profiles from the backend.
 CORE_SOURCE_SCAN_KNOWN_EXCEPTIONS: tuple[str, ...] = ()
 
@@ -183,7 +256,7 @@ BINARY_SUFFIXES: frozenset[str] = frozenset(
 
 
 # Capabilities whose connectors/runtime never ship in Standalone Core (excluded via
-# `_DENY_PATHS` above: `plugins/dalton_data`, `scripts/dalton/researchdata_bridge.py`,
+# `_DENY_PATHS` above: `plugins/dalton_data`,
 # `scripts/dalton/research_runtime/extra_plugins/*`). Every other capability stays
 # toggleable at runtime in Core.
 EVERFLOW_ONLY_CAPABILITIES: frozenset[str] = frozenset(

@@ -15,19 +15,21 @@ from scripts.dalton.feishu_mail_uds_proxy import FeishuMailReadOnlyUdsProxy
 from scripts.dalton.research_runtime.host_connectors.market_digest_internal import (
     MarketDigestInternalRoutes,
 )
-from src.dalton import settings as dalton_settings
-from src.dalton.app import market_digest_mail_router as md_mail_router
-from src.dalton.capabilities import (
-    INTERNAL_RESEARCH_CAPABILITIES,
-    has_any_research_connector_capability,
+from plugins.dalton_data.backend.app import (
+    market_digest_mail_router as md_mail_router,
 )
-from src.dalton.integrations import market_digest_mail as md_mail
-from src.dalton.tools import (
+from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
+from plugins.dalton_data.backend.tools import (
     ai_finance_inputs_tools,
     ai_finance_report_tools,
     ai_finance_signals_tools,
     market_digest_output_tools,
     market_digest_tools,
+)
+from src.dalton import settings as dalton_settings
+from src.dalton.capabilities import (
+    INTERNAL_RESEARCH_CAPABILITIES,
+    has_any_research_connector_capability,
 )
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
@@ -65,7 +67,6 @@ def _clear_target_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DALTON_BRIDGE_URL",
         "DALTON_RESEARCHDATA_URL",
         "DALTON_BRIDGE_PORT",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "DALTON_CAP_FUND_AUTOMATIONS",
         "DALTON_CAP_ALLOWLIST",
         "DALTON_CAP_DENYLIST",
@@ -166,7 +167,6 @@ def test_core_profile_with_fund_automations_targets_research_host_never_bridge(
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "core-rh-tok")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-br-tok")
 
     assert dalton_settings.get_dalton_research_host_base_url() == "http://research-host:8951"
     base_url, token, header = dalton_settings.resolve_fund_automation_internal_target()
@@ -189,7 +189,6 @@ async def test_five_tools_route_to_research_host_with_both_admin_headers(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-admin-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-tok-8960")
 
     captured: list[httpx.Request] = []
     for mod in (
@@ -235,7 +234,6 @@ async def test_five_tools_route_to_research_host_in_everflow_when_bridge_still_e
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "prod-rh-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "prod-bridge-tok-8960")
 
     captured: list[httpx.Request] = []
     for mod in (
@@ -273,7 +271,6 @@ async def test_five_tools_fail_closed_with_config_error_when_only_legacy_bridge_
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
     monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "http://127.0.0.1:8960/mcp")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-tok-8960")
 
     base_url, token, header = dalton_settings.resolve_fund_automation_internal_target()
     assert base_url == ""
@@ -320,7 +317,6 @@ async def test_five_tools_send_no_request_when_fund_automations_disabled(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-admin-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-tok-8960")
 
     captured: list[httpx.Request] = []
     for mod in (
@@ -367,12 +363,11 @@ def _sample_handle_claims() -> dict[str, Any]:
     }
 
 
-def test_mail_exchange_handle_prefers_research_admin_token_with_bridge_fallback(
+def test_mail_exchange_handle_uses_research_admin_token_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-handle-secret")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "br-handle-secret")
 
     claims = _sample_handle_claims()
     handle = md_mail.sign_mail_exchange_handle(claims)
@@ -383,28 +378,17 @@ def test_mail_exchange_handle_prefers_research_admin_token_with_bridge_fallback(
     verified_explicit = md_mail.verify_mail_exchange_handle(handle, admin_token="rh-handle-secret")
     assert verified_explicit["execution_id"] == claims["execution_id"]
     with pytest.raises(md_mail.MailExchangeError) as exc_wrong:
-        md_mail.verify_mail_exchange_handle(handle, admin_token="br-handle-secret")
+        md_mail.verify_mail_exchange_handle(handle, admin_token="other-secret")
     assert exc_wrong.value.status_code == 401
 
-    # Both tokens configured: pre-deploy handle signed with bridge token still verifies by default
-    pre_deploy_handle = md_mail.sign_mail_exchange_handle(claims, admin_token="br-handle-secret")
-    verified_pre_deploy = md_mail.verify_mail_exchange_handle(pre_deploy_handle)
-    assert verified_pre_deploy["execution_id"] == claims["execution_id"]
-
-    # Handle signed with an unknown secret still fails with 401
+    # Handle signed with an unknown secret fails with 401
     unknown_handle = md_mail.sign_mail_exchange_handle(claims, admin_token="unrelated-secret")
     with pytest.raises(md_mail.MailExchangeError) as exc_unknown:
         md_mail.verify_mail_exchange_handle(unknown_handle)
     assert exc_unknown.value.status_code == 401
 
-    # Fallback to bridge token when research admin token is unset
+    # Unset research admin token -> 503 bridge_not_configured for both sign and verify
     monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    handle_br = md_mail.sign_mail_exchange_handle(claims)
-    verified_br = md_mail.verify_mail_exchange_handle(handle_br, admin_token="br-handle-secret")
-    assert verified_br["execution_id"] == claims["execution_id"]
-
-    # Neither configured -> 503 bridge_not_configured for both sign and verify
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     with pytest.raises(md_mail.MailExchangeError) as exc_unconf:
         md_mail.sign_mail_exchange_handle(claims)
     assert exc_unconf.value.status_code == 503
@@ -416,13 +400,12 @@ def test_mail_exchange_handle_prefers_research_admin_token_with_bridge_fallback(
 
 
 @pytest.mark.asyncio
-async def test_mail_token_router_accepts_research_and_bridge_tokens_and_rejects_invalid_or_unconfigured(
+async def test_mail_token_router_accepts_research_token_and_rejects_invalid_or_unconfigured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-mail-tok")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "br-mail-tok")
 
     app = FastAPI()
     app.include_router(md_mail_router.router)
@@ -452,29 +435,12 @@ async def test_mail_token_router_accepts_research_and_bridge_tokens_and_rejects_
             )
             assert r_rh_bearer.status_code == 200
 
-            # 3. Legacy bridge header -> 200
-            r_br_hdr = await client.post(
-                "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": "br-mail-tok"},
-                json=body,
-            )
-            assert r_br_hdr.status_code == 200
-
-            # 4. Legacy bridge Bearer -> 200
-            r_br_bearer = await client.post(
-                "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"Authorization": "Bearer br-mail-tok"},
-                json=body,
-            )
-            assert r_br_bearer.status_code == 200
-
-            # 5. Wrong token & non-ASCII header values -> 401 (never 500)
+            # 3. Wrong token, legacy bridge header, & non-ASCII header values -> 401 (never 500)
             for bad_headers in (
                 {},
                 {"X-Dalton-Research-Admin-Token": "wrong-tok"},
                 {"X-Dalton-Bridge-Token": "wrong-tok"},
                 {"Authorization": "Bearer wrong-tok"},
-                {"X-Dalton-Research-Admin-Token": "br-mail-tok"},
                 {"X-Dalton-Bridge-Token": "rh-mail-tok"},
                 httpx.Headers([(b"x-dalton-research-admin-token", "caf\xe9".encode("latin-1"))]),
                 httpx.Headers([(b"x-dalton-bridge-token", "caf\xe9".encode("latin-1"))]),
@@ -487,9 +453,8 @@ async def test_mail_token_router_accepts_research_and_bridge_tokens_and_rejects_
                 )
                 assert r_bad.status_code == 401
 
-            # 6. Neither token configured -> 503
+            # 4. Unconfigured research admin token -> 503
             monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-            monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
             r_unconf = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
                 headers={"X-Dalton-Research-Admin-Token": "rh-mail-tok"},
@@ -503,7 +468,6 @@ def test_host_mail_callback_token_priority_and_uds_proxy_headers(
 ) -> None:
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-cb-tok")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "br-cb-tok")
 
     assert MarketDigestInternalRoutes._mail_callback_admin_token() == "rh-cb-tok"
 
@@ -549,29 +513,6 @@ def test_host_mail_callback_token_priority_and_uds_proxy_headers(
     assert seen_headers[-1]["Authorization"] == "Bearer rh-cb-tok"
     assert "X-Dalton-Bridge-Token" not in seen_headers[-1]
 
-    # Legacy bridge process passing DALTON_BRIDGE_ADMIN_TOKEN -> keeps X-Dalton-Bridge-Token
-    proxy_br = FeishuMailReadOnlyUdsProxy(
-        bundle,
-        backend_base_url="http://127.0.0.1:8000",
-        admin_token="br-cb-tok",
-        http_json_fn=_fake_http_json,
-    )
-    status_br, _ = proxy_br._call_backend_mail_token(refresh_tenant=True)
-    assert status_br == 200
-    assert seen_headers[-1]["X-Dalton-Bridge-Token"] == "br-cb-tok"
-    assert seen_headers[-1]["Authorization"] == "Bearer br-cb-tok"
-    assert "X-Dalton-Research-Admin-Token" not in seen_headers[-1]
-
-    # Fallback when DALTON_RESEARCH_ADMIN_TOKEN is unset -> picks DALTON_BRIDGE_ADMIN_TOKEN & bridge header
+    # When DALTON_RESEARCH_ADMIN_TOKEN is unset -> returns empty string (no fallback)
     monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    assert MarketDigestInternalRoutes._mail_callback_admin_token() == "br-cb-tok"
-    proxy_fb = FeishuMailReadOnlyUdsProxy(
-        bundle,
-        backend_base_url="http://127.0.0.1:8000",
-        admin_token=MarketDigestInternalRoutes._mail_callback_admin_token(),
-        http_json_fn=_fake_http_json,
-    )
-    status_fb, _ = proxy_fb._call_backend_mail_token(refresh_tenant=True)
-    assert status_fb == 200
-    assert seen_headers[-1]["X-Dalton-Bridge-Token"] == "br-cb-tok"
-    assert seen_headers[-1]["Authorization"] == "Bearer br-cb-tok"
+    assert MarketDigestInternalRoutes._mail_callback_admin_token() == ""

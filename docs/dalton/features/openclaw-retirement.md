@@ -9,7 +9,7 @@ OpenClaw 已于 2026-11-19 全部停用，宿主机 `~/.openclaw` 已归档移�
 | **模型调用与 OAuth 接口** | LangAlpha / Dalton 原生 OAuth 与直连模型提供商 | `agent_config.dalton.yaml`、`src/dalton/services/native_admin.py` |
 | **Web Search** | Everflow 默认 `serper`（支持 `start_date` / `end_date` / `topic`）；配置 `GEMINI_API_KEY` 后成员可选 `gemini_grounding` 直连 Gemini Google Search Grounding（配置为 `openclaw` 时启动直接报配置错误） | `src/dalton/web_search/serper_dated.py`、`src/dalton/web_search/gemini_grounding.py`、`src/dalton/web_search_spec.py` |
 | **X / Twitter 检索** | `x_search_direct.py` 直连 xAI Responses 接口 | `src/dalton/web_search/x_search_direct.py` |
-| **研究运行时与桥接** | `DALTON_RESEARCH_CODE`（代码与 `venv`）+ `DALTON_RESEARCH_HOME`（运行态数据与配置）双目录模式；研究宿主（`com.dalton.research-host`）的连接器提供 `xueqiu`/`employee`/`last30days`/`x-timeline`（community 连接器）与 AlphaEngine 缓存，宿主机数据任务由宿主任务守护进程（`com.dalton.host-task-daemon`）承接；未设置宿主任务地址 `DALTON_HOST_RUNNER_URL` 时，这些请求仍发给旧研究数据桥 `researchdata_bridge.py`（见 [data-jobs.md](./data-jobs.md) §3） | `scripts/dalton/research_runtime/host_connectors/`、`scripts/dalton/research_runtime/`、`scripts/dalton/researchdata_bridge.py` |
+| **研究运行时与宿主服务** | `DALTON_RESEARCH_CODE`（代码与 `venv`）+ `DALTON_RESEARCH_HOME`（运行态数据与配置）双目录模式；研究宿主（`com.dalton.research-host`，`:8951`）的连接器提供全部宿主机数据源（含 `xueqiu`/`employee`/`last30days`/`x-timeline` 与 AlphaEngine 缓存），宿主机数据任务由宿主任务守护进程（`com.dalton.host-task-daemon`，`:8952`）执行（见 [data-jobs.md](./data-jobs.md) §3）；原单进程旧数据桥已于 2026-12-12 退役（历史实现见 git 记录） | `src/dalton/research_host/`、`scripts/dalton/research_runtime/host_connectors/`、`scripts/dalton/ops/prod/host_task_daemon.py` |
 | **周期分析报告与投递** | Dalton 技能（`plugins/dalton/skills/dalton-*`）+ 公司自动化 + `automation_report` + `dalton-channel-gateway` 飞书/Discord 投递 | `plugins/dalton/skills/`、`src/dalton/services/company_automations.py` |
 | **外部群消息交互与通道** | 独立网关 `dalton-channel-gateway` 承担飞书（含互动卡片）、Discord 与微信 iLink | `integrations/dalton-channel-gateway/` |
 | **数据资产与静态看板** | 仓库内置 `scripts/dalton/data_assets/`，经 `seed_openclaw_data.sh` 安装进 `var/dalton/openclaw-data/`，由 `src/dalton/data_jobs/` 与 `FeedDaemon` 驱动 | `scripts/dalton/data_assets/`、`plugins/dalton_data/data_jobs/manifest.yaml`、`scripts/dalton/monitor_feeds/` |
@@ -19,7 +19,7 @@ OpenClaw 已于 2026-11-19 全部停用，宿主机 `~/.openclaw` 已归档移�
 下列组件与兼容路径已在正式版清理中全部移除：
 
 1. **Web Search OpenClaw 路径**：`integrations/openclaw/dalton-langalpha-broker/`、`scripts/dalton/web_search_bridge.py`、`src/dalton/web_search/{provider.py,x_search.py,broker_protocol.py}`、`com.dalton.web-search-bridge` 及 `DALTON-HOOK(web-search-openclaw)`。
-2. **Gateway 消息兜底**：`researchdata_bridge.py` 中 `_invoke_openclaw_gateway` 等 gateway 通知路径已移除（飞书走卡片脚本，Discord 走 `dalton-channel-gateway`）。
+2. **Gateway 消息兜底与旧数据桥**：`_invoke_openclaw_gateway` 等旧 gateway 通知路径已移除，原单进程旧数据桥也已于 2026-12-12 退役（见 git 记录；飞书走卡片脚本与渠道网关，Discord 走 `dalton-channel-gateway`）。
 3. **旧单目录运行模式**：`DALTON_OCW_ROOT` / `legacy_ocw_mode` 与 `host_services_switch.sh --rollback` 已移除，`DALTON_RESEARCH_CODE` + `DALTON_RESEARCH_HOME` 为唯一支持模式。
 4. **一次性迁移工具与历史会话导出**：`import_openclaw_skill_state.py`、`migrate_legacy_knowledge.py`、`wiki_coverage_report.py`、`build_coverage.py`、`check_skill_refs.py`、`data_tasks_parity.py`、`scripts/dalton/conversations/export_openclaw.py`、`scripts/dalton/conversation_archive.py`、`reextract_conversations.py` 及 `com.dalton.conversation-archive` 已移除。
 5. **`seed_openclaw_data.sh` 旧同步路径与 `openclaw_overlays/`**：`openclaw_overlays/` 中的活跃脚本已迁至 `scripts/dalton/data_assets/`，`seed_openclaw_data.sh` 仅从仓库 `data_assets/` 安装到 `var/dalton/openclaw-data/`。

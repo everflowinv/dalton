@@ -16,7 +16,7 @@ newly generated `test_user_id` (`realrun-g4-...`):
    - Triggers `dalton-meta-watch` via `POST /api/v1/automations/{id}/trigger`.
    - Verifies preflight invokes `assist.preflight.triage` (`replayed=false` in `dalton_llm_journal`) and settles
      the execution as `status='skipped'`, `skip_reason='precheck'` (`reason='triage_filtered_all'`).
-   - Checks live `researchdata` MCP (`127.0.0.1:8960`) for today's internal literature; when no new internal
+   - Checks live research-host MCP (`127.0.0.1:8951`) for today's internal literature; when no new internal
      documents exist today, records the internal-literature sub-item as 🟦 without synthesizing fake documents (P0I §7 G4).
 3. Scenario 3 (`dalton_agenda_note` Tool Write + Due Validation `V-201` Wake & Verdict):
    - Runs a real HTTP turn (`POST /api/v1/threads/messages`) calling `dalton_agenda_note` on `GOOGL` workspace,
@@ -77,7 +77,6 @@ from scripts.dalton.realrun._common import (  # noqa: E402
     write_evidence_and_summary,
 )
 from scripts.dalton.realrun.check_env import (  # noqa: E402
-    _read_bridge_token,
     _restore_api_keys_state,
     _restore_budget_state,
     _restore_subagent_state,
@@ -502,30 +501,21 @@ def _check_live_internal_literature_today(
     meta_ws_id: str,
     googl_watch_id: str,
     googl_ws_id: str,
-    bridge_base_url: str = "http://127.0.0.1:8960",
     research_host_base_url: str = "http://127.0.0.1:8951",
 ) -> dict[str, Any]:
     """Check today's internal literature (using `Asia/Shanghai` `datetime` objects) via the
-    split Batch 3b connectors (`dalton_sales_notes`, `dalton_guidepoint`) and the AlphaEngine
-    bridge route, and trigger internal probe when docs exist, scoping signal assertions
+    research-host connectors (`dalton_sales_notes`, `dalton_guidepoint`, `dalton_alphaengine`),
+    and trigger internal probe when docs exist, scoping signal assertions
     strictly to the current execution (Review Item 9).
     """
-    batch4_enabled = is_batch4_cutover_active()
-    bridge_token = _read_bridge_token()
-    host_token = _read_research_host_token() or bridge_token
-    if batch4_enabled:
-        if not host_token:
-            raise RuntimeError(
-                "DALTON_RESEARCH_HOST_TOKEN is missing (~/.config/dalton/research-host.env or env); "
-                "refusing to skip internal literature check silently (Review Item 9)."
-            )
-    elif not bridge_token:
+    is_batch4_cutover_active()
+    host_token = _read_research_host_token()
+    if not host_token:
         raise RuntimeError(
-            "DALTON_BRIDGE_TOKEN is missing (~/.config/dalton/researchdata-bridge.env or env); "
+            "DALTON_RESEARCH_HOST_TOKEN is missing (~/.config/dalton/research-host.env or env); "
             "refusing to skip internal literature check silently (Review Item 9)."
         )
     host_base = os.environ.get("DALTON_RESEARCH_HOST_URL", research_host_base_url).rstrip("/")
-    bridge_mcp_url = f"{bridge_base_url.rstrip('/')}/mcp/{bridge_token}"
     host_headers = {"Authorization": f"Bearer {host_token}", "Content-Type": "application/json"}
     now_shanghai = datetime.now(SHANGHAI_TZ)
     today_shanghai_date = now_shanghai.date()
@@ -535,45 +525,22 @@ def _check_live_internal_literature_today(
     with httpx.Client(timeout=20.0, trust_env=False) as http_client:
         for ticker in ("META", "GOOGL"):
             alphaengine_check: tuple[str, str, dict[str, str], dict[str, Any]] = (
-                (
-                    "dalton_alphaengine",
-                    f"{host_base}/mcp/alphaengine",
-                    host_headers,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": f"g4-internal-alphaengine-{ticker}",
-                        "method": "tools/call",
-                        "params": {
-                            "name": "search_library",
-                            "arguments": {
-                                "ticker": ticker,
-                                "query": ticker,
-                                "limit": 10,
-                            },
+                "dalton_alphaengine",
+                f"{host_base}/mcp/alphaengine",
+                host_headers,
+                {
+                    "jsonrpc": "2.0",
+                    "id": f"g4-internal-alphaengine-{ticker}",
+                    "method": "tools/call",
+                    "params": {
+                        "name": "search_library",
+                        "arguments": {
+                            "ticker": ticker,
+                            "query": ticker,
+                            "limit": 10,
                         },
                     },
-                )
-                if batch4_enabled
-                else (
-                    "alphaengine",
-                    bridge_mcp_url,
-                    {"Content-Type": "application/json"},
-                    {
-                        "jsonrpc": "2.0",
-                        "id": f"g4-internal-alphaengine-{ticker}",
-                        "method": "tools/call",
-                        "params": {
-                            "name": "research",
-                            "arguments": {
-                                "route": "alphaengine",
-                                "operation": "search_library",
-                                "ticker": ticker,
-                                "query": ticker,
-                                "limit": 10,
-                            },
-                        },
-                    },
-                )
+                },
             )
             checks: list[tuple[str, str, dict[str, str], dict[str, Any]]] = [
                 (

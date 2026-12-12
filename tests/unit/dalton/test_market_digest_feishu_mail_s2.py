@@ -14,7 +14,6 @@ import hashlib
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -28,24 +27,56 @@ import httpx
 from PIL import Image
 import pytest
 
-from src.dalton.app import market_digest_mail_router as md_mail_router
+from plugins.dalton_data.backend.app import market_digest_mail_router as md_mail_router
 from src.dalton.database import user_integrations as integrations_db
 from src.dalton.database.user_integrations import (
     IntegrationRow,
     IntegrationStatus,
 )
-from src.dalton.integrations import market_digest_mail as md_mail
+from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 from src.dalton.integrations.constants import FEISHU_MAIL_READONLY_SCOPES
 from src.dalton.integrations.feishu_mail import (
     FeishuPublicMailboxClientProtocol,
     TenantAccessToken,
 )
 from src.dalton.services.user_integrations_oauth import FreshAccessToken
-from src.dalton.settings import get_dalton_mail_ingest_backend
-from src.dalton.tools import market_digest_tools as md_tools
+from plugins.dalton_data.backend.settings import get_dalton_mail_ingest_backend
+from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts" / "dalton"
+
+from scripts.dalton.research_runtime.host_connectors import (
+    market_digest_internal as _mdi_routes_mod,
+)
+
+
+def _make_market_digest_routes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    state_root: Path | None = None,
+    prepare_config: Path | None = None,
+    backend_internal_url: str | None = None,
+    admin_token: str | None = None,
+) -> _mdi_routes_mod.MarketDigestInternalRoutes:
+    if state_root is None:
+        monkeypatch.delenv("DALTON_MARKET_DIGEST_STATE_ROOT", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_MARKET_DIGEST_STATE_ROOT", str(state_root))
+    if prepare_config is None:
+        monkeypatch.delenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(prepare_config))
+    if backend_internal_url is None:
+        monkeypatch.delenv("DALTON_BACKEND_INTERNAL_URL", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_BACKEND_INTERNAL_URL", backend_internal_url)
+    if admin_token is None:
+        monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_token)
+    return _mdi_routes_mod.MarketDigestInternalRoutes()
+
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 MD_CLI_PATH = (
     SCRIPTS_DIR / "research_runtime" / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
@@ -194,7 +225,7 @@ async def test_build_mail_bundle_all_seven_modes_and_prepare_body(
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "bridge-admin-secret-xyz")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "bridge-admin-secret-xyz")
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "funda@everflowinv.com")
 
     now = datetime.now(UTC)
@@ -315,8 +346,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
     exec_id = str(uuid.uuid4())
     admin_tok = "bridge-admin-tok-999"
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_tok)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_tok)
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "funda@everflowinv.com")
 
     app = FastAPI()
@@ -419,7 +449,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
             # 1. Refresh ONLY tenant token (independent of user token)
             r1 = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": admin_tok},
+                headers={"X-Dalton-Research-Admin-Token": admin_tok},
                 json={
                     "mail_exchange_handle": dual_handle,
                     "refresh_user": False,
@@ -439,7 +469,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
             # 2. Refresh ONLY user token
             r2 = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": admin_tok},
+                headers={"X-Dalton-Research-Admin-Token": admin_tok},
                 json={
                     "mail_exchange_handle": dual_handle,
                     "refresh_user": True,
@@ -461,7 +491,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
             )
             r3 = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": admin_tok},
+                headers={"X-Dalton-Research-Admin-Token": admin_tok},
                 json={
                     "mail_exchange_handle": dual_handle,
                     "check_only": True,
@@ -475,7 +505,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
             mock_get_conn.return_value = None
             r4 = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": admin_tok},
+                headers={"X-Dalton-Research-Admin-Token": admin_tok},
                 json={
                     "mail_exchange_handle": pub_only_handle,
                     "refresh_tenant": True,
@@ -488,7 +518,7 @@ async def test_mail_token_endpoint_independent_refresh_epoch_check_and_public_on
             # 5. public_only refuses requesting user token
             r5 = await client.post(
                 "/api/v1/dalton/internal/market-digest/mail-token",
-                headers={"X-Dalton-Bridge-Token": admin_tok},
+                headers={"X-Dalton-Research-Admin-Token": admin_tok},
                 json={
                     "mail_exchange_handle": pub_only_handle,
                     "refresh_user": True,
@@ -672,16 +702,17 @@ def test_market_digest_inputs_strips_mail_bundle_from_attempt_json(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: Path) -> None:
-    bridge_mod = _load_module("test_bridge_s2_prepare", SCRIPTS_DIR / "researchdata_bridge.py")
-    cfg = SimpleNamespace(
+async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge_mod = _mdi_routes_mod
+    bridge = _make_market_digest_routes(
+        monkeypatch,
         admin_token="adm-tok-123",
         backend_internal_url="http://backend.local",
-        market_digest_state_root=tmp_path,
-        market_digest_prepare_config=tmp_path / "prepare.json",
+        state_root=tmp_path,
+        prepare_config=tmp_path / "prepare.json",
     )
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = cfg
 
     exec_id = str(uuid.uuid4())
     loaded_cfg = SimpleNamespace(state_root=tmp_path)
@@ -714,7 +745,7 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
         ),
     ):
         # 1. Legacy 2-key request still accepted
-        st1, p1 = await bridge.handle_market_digest_prepare(
+        st1, p1 = await bridge.handle_prepare(
             {"period": "AM", "automation_execution_id": exec_id}
         )
         assert st1 == 200 and p1["ok"] is True
@@ -740,13 +771,13 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
                 },
             },
         }
-        st2, p2 = await bridge.handle_market_digest_prepare(v2_body)
+        st2, p2 = await bridge.handle_prepare(v2_body)
         assert st2 == 200 and p2["ok"] is True
         assert captured_calls[-1]["mail_bundle"]["mode"] == "public_only"
         assert captured_calls[-1]["backend_base_url"] == "http://backend.local"
 
         # 3. Unknown key rejected with 400
-        st3, p3 = await bridge.handle_market_digest_prepare({**v2_body, "extra": 1})
+        st3, p3 = await bridge.handle_prepare({**v2_body, "extra": 1})
         assert st3 == 400 and p3["code"] == "unknown_field"
 
         # 4. Mismatched user_mailbox in public_only rejected with 400
@@ -754,7 +785,7 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
             **v2_body,
             "mail_bundle": {**v2_body["mail_bundle"], "user_mailbox": {"access_token": "x"}},
         }
-        st4, p4 = await bridge.handle_market_digest_prepare(bad_v2)
+        st4, p4 = await bridge.handle_prepare(bad_v2)
         assert st4 == 400 and p4["code"] == "invalid_mail_bundle"
 
 
@@ -1386,7 +1417,7 @@ async def test_market_digest_tools_prepare_legacy_vs_v2_and_read_epoch_check(
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-1")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-1")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "legacy_gws")
 
     posted: list[tuple[str, dict[str, Any]]] = []
@@ -1511,7 +1542,7 @@ async def test_s2_r2_item3_live_fetch_auth_validation_and_alarm_on_disconnect_or
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-item3")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-item3")
     monkeypatch.setenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "funda@everflowinv.com")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
 
@@ -2186,7 +2217,6 @@ async def test_s2_r3_item3_legacy_gws_fallback_reuses_and_reads_stored_feishu_pe
     2. Host `handle_market_digest_read` serves pages both by execution_id and by date/period."""
     _ = monkeypatch
     mdi = _load_module("test_mdi_s2_r3_item3", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_s2_r3_item3", SCRIPTS_DIR / "researchdata_bridge.py")
 
     state_root = tmp_path / "md_state"
     (state_root / "attempts" / "AM").mkdir(parents=True)
@@ -2311,9 +2341,8 @@ async def test_s2_r3_item3_legacy_gws_fallback_reuses_and_reads_stored_feishu_pe
     assert invoked_argvs == []
 
     # 2. Host read by new execution_id AND by date-only (no execution_id) BOTH succeed!
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(market_digest_state_root=state_root)
-    read_status, read_payload = await bridge.handle_market_digest_read(
+    bridge = _make_market_digest_routes(monkeypatch, state_root=state_root)
+    read_status, read_payload = await bridge.handle_read(
         {
             "automation_execution_id": new_exec_id,
             "period": "AM",
@@ -2325,7 +2354,7 @@ async def test_s2_r3_item3_legacy_gws_fallback_reuses_and_reads_stored_feishu_pe
     assert read_status == 200 and read_payload["ok"] is True
     assert "Stored company research body" in read_payload["text"]
 
-    date_status, date_payload = await bridge.handle_market_digest_read(
+    date_status, date_payload = await bridge.handle_read(
         {
             "period": "AM",
             "date": "2026-11-28",
@@ -2974,7 +3003,6 @@ async def test_s2_r5_item1_four_paths_reuse_personal_mail_identically_to_gmail(
     import research_images
 
     mdi = _load_module("test_mdi_s2_r5_item1", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_s2_r5_item1", SCRIPTS_DIR / "researchdata_bridge.py")
     cli = _load_module("test_cli_s2_r5_item1", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -3097,17 +3125,16 @@ async def test_s2_r5_item1_four_paths_reuse_personal_mail_identically_to_gmail(
         mail_production_source="legacy_gws",
     )
 
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(market_digest_state_root=state_root)
+    bridge = _make_market_digest_routes(monkeypatch, state_root=state_root)
 
     # Path 2: Date/shift read (no automation_execution_id) SUCCEEDS for BOTH personal Feishu and Gmail!
-    st_date_p, body_date_p = await bridge.handle_market_digest_read(
+    st_date_p, body_date_p = await bridge.handle_read(
         {"period": "AM", "date": "2026-11-28", "offset": 0, "max_chars": 4000}
     )
     assert st_date_p == 200 and body_date_p["ok"] is True
     assert "PERSONAL_RESEARCH_BODY_1" in body_date_p["text"]
 
-    st_date_g, body_date_g = await bridge.handle_market_digest_read(
+    st_date_g, body_date_g = await bridge.handle_read(
         {"period": "PM", "date": "2026-11-28", "offset": 0, "max_chars": 4000}
     )
     assert st_date_g == 200 and body_date_g["ok"] is True
@@ -3605,7 +3632,7 @@ async def test_s2_r4_item5_shadow_streak_cron_schedule_offdays_latest_missing_te
     6. `load_market_digest_shift_schedules_and_outcomes` reads `automations` cron+timezone and `automation_executions`.
     """
     from zoneinfo import ZoneInfo
-    from src.dalton.database import market_digest as md_db
+    from plugins.dalton_data.backend.database import market_digest as md_db
 
     fmi = _load_module("test_fmi_s2_r4_item5", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
     hkt = ZoneInfo("Asia/Hong_Kong")
@@ -4453,7 +4480,7 @@ async def test_s2_r5_item3e_ops_mail_shadow_streak_wires_cron_and_execution_id_o
 
     probe = _load_module("test_probe_s2_r5_3e", REPO_ROOT / "scripts" / "dalton" / "ops" / "gws_migration_probe.py")
     fmi = _load_module("test_fmi_s2_r5_3e", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
-    from src.dalton.database import market_digest as md_db
+    from plugins.dalton_data.backend.database import market_digest as md_db
 
     # Mon–Fri AM/PM cron schedule in Asia/Shanghai (no Sat/Sun shifts)
     am_auto_id = str(uuid.uuid4())
@@ -4727,12 +4754,12 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
     exec_2 = str(uuid.uuid4())
     exec_3_pm = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r6")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r6")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
 
     mdi = _load_module("test_mdi_s2_r6_item2", SCRIPTS_DIR / "market_digest_inputs.py")
     mdo = _load_module("test_mdo_s2_r6_item2", SCRIPTS_DIR / "market_digest_outputs.py")
-    bridge_mod = _load_module("test_bridge_s2_r6_item2", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     cli = _load_module("test_cli_s2_r6_item2", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -4846,10 +4873,10 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
     assert res1["ok"] is True and res1["usable"] is True
 
     # Wire real ResearchDataBridge handlers to the tool's `_post_json`
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=prep_cfg_path,
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=prep_cfg_path,
         backend_internal_url="http://backend.local",
         admin_token="adm-secret-r6",
     )
@@ -4863,6 +4890,7 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
         backend_base_url: str = "",
         admin_token: str = "",
         reuse_only: bool = False,
+            host_env_file: Any = None,
     ) -> dict[str, Any]:
         return mdi.prepare_execution_inputs(
             config,
@@ -4891,9 +4919,9 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
             ),
         ):
             if path == md_tools._PREPARE_PATH:
-                return await bridge.handle_market_digest_prepare(dict(body))
+                return await bridge.handle_prepare(dict(body))
             if path == md_tools._READ_PATH:
-                return await bridge.handle_market_digest_read(dict(body))
+                return await bridge.handle_read(dict(body))
         return 404, {"ok": False, "code": "not_found"}
 
     tools = md_tools.create_market_digest_tools()
@@ -5613,11 +5641,11 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
     exec_bound_pm = str(uuid.uuid4())
     exec_unpersisted = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-cutover-i1")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-cutover-i1")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
 
     mdi = _load_module("test_mdi_cutover_i1", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_cutover_i1", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     cli = _load_module("test_cli_cutover_i1", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -5781,10 +5809,10 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
         raise AssertionError(f"Digest CLI must NOT be re-invoked for persisted mail: {argv}")
 
     # Wire real ResearchDataBridge handlers to the tool's `_post_json`
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=prep_cfg_path,
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=prep_cfg_path,
         backend_internal_url="http://backend.local",
         admin_token="adm-secret-cutover-i1",
     )
@@ -5798,6 +5826,7 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
         backend_base_url: str = "",
         admin_token: str = "",
         reuse_only: bool = False,
+            host_env_file: Any = None,
     ) -> dict[str, Any]:
         return mdi.prepare_execution_inputs(
             config,
@@ -5826,9 +5855,9 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
             ),
         ):
             if path == md_tools._PREPARE_PATH:
-                return await bridge.handle_market_digest_prepare(dict(body))
+                return await bridge.handle_prepare(dict(body))
             if path == md_tools._READ_PATH:
-                return await bridge.handle_market_digest_read(dict(body))
+                return await bridge.handle_read(dict(body))
         return 404, {"ok": False, "code": "not_found"}
 
     tools = md_tools.create_market_digest_tools()
@@ -6355,10 +6384,10 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
 
     owner_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r2-shadow")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r2-shadow")
 
     mdi = _load_module("test_mdi_r2_shadow", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r2_shadow", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     cli = _load_module("test_cli_r2_shadow", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -6506,14 +6535,13 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=state_root,
-            market_digest_prepare_config=tmp_path / f"prep_{shadow_backend}.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=state_root,
+            prepare_config=tmp_path / f"prep_{shadow_backend}.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r2-shadow",
         )
-        server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-        server_obj.cfg = cfg_stub
 
         def _bridge_call_prepare(
             loaded_cfg: Any,
@@ -6524,6 +6552,7 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
             backend_base_url: str = "",
             admin_token: str = "",
             reuse_only: bool = False,
+            host_env_file: Any = None,
         ) -> dict[str, Any]:
             return mdi.prepare_execution_inputs(
                 loaded_cfg,
@@ -6546,6 +6575,7 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
             backend_base_url: str = "",
             admin_token: str = "",
             shadow_failure: dict[str, Any] | None = None,
+            host_env_file: Any = None,
         ) -> dict[str, Any]:
             return mdi.run_shadow_compare_inputs(
                 loaded_cfg,
@@ -6567,12 +6597,12 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
                 patch.object(bridge_mod, "_call_run_shadow_compare_inputs", create_autospec(bridge_mod._call_run_shadow_compare_inputs, side_effect=_bridge_call_shadow)),
             ):
                 if path == "/internal/market-digest/prepare":
-                    return await server_obj.handle_market_digest_prepare(dict(body))
+                    return await server_obj.handle_prepare(dict(body))
                 if path == "/internal/market-digest/shadow-compare":
-                    return await server_obj.handle_market_digest_shadow_compare(dict(body))
-                return await server_obj.handle_market_digest_read(dict(body))
+                    return await server_obj.handle_shadow_compare(dict(body))
+                return await server_obj.handle_read(dict(body))
 
-        from src.dalton.tools import market_digest_tools as md_tools
+        from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
         tool_obj = md_tools.create_market_digest_tools()[0]
         disconnected_mock = create_autospec(
@@ -6781,11 +6811,11 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r2-cand")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r2-cand")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
 
     mdi = _load_module("test_mdi_r2_cand", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r2_cand", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     cli = _load_module("test_cli_r2_cand", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -6884,14 +6914,13 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
             still_running=False,
         )
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=tmp_path / "prep_cand.json",
+    server_obj = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=tmp_path / "prep_cand.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-secret-r2-cand",
     )
-    server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-    server_obj.cfg = cfg_stub
 
     def _bridge_call(
         loaded_cfg: Any,
@@ -6902,6 +6931,7 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
         backend_base_url: str = "",
         admin_token: str = "",
         reuse_only: bool = False,
+            host_env_file: Any = None,
     ) -> dict[str, Any]:
         return mdi.prepare_execution_inputs(
             loaded_cfg,
@@ -6922,10 +6952,10 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
             patch.object(bridge_mod, "_call_prepare_execution_inputs", create_autospec(bridge_mod._call_prepare_execution_inputs, side_effect=_bridge_call)),
         ):
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_prepare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     tool_obj = md_tools.create_market_digest_tools()[0]
     disconnected_mock = create_autospec(
@@ -6989,11 +7019,11 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
     owner_id = str(uuid.uuid4())
     exec_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r2-revoked")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r2-revoked")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
 
     mdi = _load_module("test_mdi_r2_revoked", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r2_revoked", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     cli = _load_module("test_cli_r2_revoked", MD_CLI_PATH)
     cli.DATA_ROOT = tmp_path
     cli.WORKSPACE = tmp_path
@@ -7119,14 +7149,13 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
     }
     fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=tmp_path / "prep_rev.json",
+    server_obj = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=tmp_path / "prep_rev.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-secret-r2-revoked",
     )
-    server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-    server_obj.cfg = cfg_stub
 
     def _bridge_call(
         loaded_cfg: Any,
@@ -7137,6 +7166,7 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
         backend_base_url: str = "",
         admin_token: str = "",
         reuse_only: bool = False,
+            host_env_file: Any = None,
     ) -> dict[str, Any]:
         with patch.object(
             mdi,
@@ -7162,10 +7192,10 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
             patch.object(bridge_mod, "_call_prepare_execution_inputs", create_autospec(bridge_mod._call_prepare_execution_inputs, side_effect=_bridge_call)),
         ):
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_prepare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     tool_obj = md_tools.create_market_digest_tools()[0]
     reconnected_bundle_mock = create_autospec(
@@ -7520,490 +7550,6 @@ def test_r2_candidate_promotion_never_overwrites_pure_gmail_and_cleans_used_cand
 # ---------------------------------------------------------------------------
 
 
-# Exact SHA-256 digests of the production main-branch (`6febbb81f`) source files used for
-# byte-for-byte parity tests. The loader extracts directly via `git show 6febbb81f:<path>`
-# (and only when `6febbb81f` has not yet been fetched into a pre-merge lane clone, its
-# immutable D9 integration ancestor SHA `36d00bd4461bdb6df86fd26fea8890064b17617d`, NEVER
-# any movable branch/remote ref), then strictly verifies the exact SHA-256 digest and FAILS
-# (never skips) if unavailable or mismatched.
-# The byte-for-byte parity tests against main (`6febbb81f`) are a pre-merge cutover check for this
-# lane: they need full git history (CI checks out a single commit) and they intentionally compare
-# against a fixed historical commit, so later legitimate edits on main would trip them. Run them
-# explicitly with DALTON_MAIL_PARITY_CHECK=1 in a full clone before merging this lane.
-_requires_mail_parity_opt_in = pytest.mark.skipif(
-    os.environ.get("DALTON_MAIL_PARITY_CHECK") != "1",
-    reason="pre-merge parity check; set DALTON_MAIL_PARITY_CHECK=1 in a full clone to run",
-)
-_PINNED_MAIN_COMMIT = "6febbb81f"
-_PINNED_MAIN_IMMUTABLE_COMMITS = (
-    _PINNED_MAIN_COMMIT,
-    "36d00bd4461bdb6df86fd26fea8890064b17617d",
-)
-_PINNED_MAIN_FILE_SHA256: dict[str, str] = {
-    "src/dalton/tools/market_digest_tools.py": "19801b7bb07adbff0830c12fc0e08859cf6502edd8204e371e9f8395aaaa8599",
-    "scripts/dalton/market_digest_inputs.py": "db12182e9e0544b1195a8057f444f68744fbda55bf663f0f68b64323a3e77ab5",
-    "scripts/dalton/research_runtime/skills/market-digest/scripts/market_digest_cli.py": "50d5bfaa498ac4e08af67d4b890a81a6f4ec44fe27a6c55a0419e09bddf6cdd3",
-    "scripts/dalton/research_runtime/scripts/funda_ai.py": "f761cef3c61506e6ab4a9319dcf420949b5562202de8e0493aaaa8cef23dbd63",
-    "scripts/dalton/research_runtime/scripts/research_images.py": "e7c0079aaa60d31af53e54d05c4771e8a15201f7fe85bf6cbe160823ff5ba429",
-    "scripts/dalton/research_runtime/scripts/research_image_ingest.py": "cda13c084840c40fdb7676e574f3582e848424b44c5ecf76128e603fc5f08d3f",
-    "scripts/dalton/research_runtime/scripts/tmtb_alphaengine_sync.py": "a98cc710409f35a26cf1a18025cd59457bbffde4dc58d577c3be5b5fac1d3ca0",
-}
-
-
-def _resolve_pinned_main_commit(
-    commits: tuple[str, ...] = _PINNED_MAIN_IMMUTABLE_COMMITS,
-) -> str:
-    """Resolve an immutable pinned commit SHA for main-branch parity tests; FAIL if unavailable."""
-    import subprocess
-
-    for sha in commits:
-        chk = subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-        )
-        if chk.returncode == 0:
-            return sha
-    raise AssertionError(
-        f"Pinned main-branch commit(s) {commits} not available in git object store; "
-        "parity test MUST fail rather than skip or fall back to movable git refs."
-    )
-
-
-def _load_git_ref_module(
-    ref: str,
-    rel_path: str,
-    tmp_dir: Path,
-    mod_name: str,
-    *,
-    expected_sha256: str | None = None,
-) -> Any:
-    """Load a Python module from a pinned git commit into a temporary file and verify its SHA-256."""
-    import hashlib
-    import subprocess
-
-    exp_hash = expected_sha256 if expected_sha256 is not None else _PINNED_MAIN_FILE_SHA256.get(rel_path)
-    assert exp_hash, f"Missing pinned SHA-256 expectation for parity target {rel_path}"
-
-    proc = subprocess.run(
-        ["git", "show", f"{ref}:{rel_path}"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise AssertionError(
-            f"git show {ref}:{rel_path} failed (rc={proc.returncode}); "
-            "parity test MUST fail rather than skip or fall back to movable git refs."
-        )
-    raw_bytes = proc.stdout
-    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-    assert actual_sha == exp_hash, (
-        f"Pinned source SHA-256 mismatch for {ref}:{rel_path}: "
-        f"expected {exp_hash}, got {actual_sha}"
-    )
-    dst = tmp_dir / f"{mod_name}.py"
-    dst.write_bytes(raw_bytes)
-    return _load_module(mod_name, dst)
-
-
-@_requires_mail_parity_opt_in
-@pytest.mark.asyncio
-async def test_r3_legacy_gws_matches_main_branch_call_sequence_and_output(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """R3 Mode 1 (legacy_gws) main-branch parity test:
-    Directly compares current HEAD against pinned main-branch (`6febbb81f`) source verified by SHA-256 for:
-    1. `src/dalton/tools/market_digest_tools.py`
-    2. `scripts/dalton/market_digest_inputs.py`
-    3. `scripts/dalton/research_runtime/skills/market-digest/scripts/market_digest_cli.py`
-    Verifies identical call sequence and identical outputs, with ZERO Feishu token calls,
-    ZERO candidate recovery/promotion (even when corrupt UTF-8 candidate files exist on disk),
-    and ZERO reads/writes of Feishu state or `ingested_mail_dedupe`.
-    """
-    from datetime import timezone as _tz
-    from io import StringIO
-
-    from src.dalton.tools import market_digest_tools as md_tools_head
-
-    base_ref = _resolve_pinned_main_commit()
-
-    base_dir = tmp_path / "base_mods"
-    base_dir.mkdir(parents=True)
-    md_tools_base = _load_git_ref_module(
-        base_ref, "src/dalton/tools/market_digest_tools.py", base_dir, "md_tools_base_r3"
-    )
-    mdi_base = _load_git_ref_module(
-        base_ref, "scripts/dalton/market_digest_inputs.py", base_dir, "mdi_base_r3"
-    )
-    cli_base = _load_git_ref_module(
-        base_ref,
-        "scripts/dalton/research_runtime/skills/market-digest/scripts/market_digest_cli.py",
-        base_dir,
-        "cli_base_r3",
-    )
-    mdi_head = _load_module("mdi_head_r3", SCRIPTS_DIR / "market_digest_inputs.py")
-    cli_head = _load_module("cli_head_r3", MD_CLI_PATH)
-
-    monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "legacy_gws")
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
-    if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))
-
-    # --- 1. market_digest_tools.py parity ---
-    owner_id = str(uuid.uuid4())
-    exec_id = str(uuid.uuid4())
-    ident = _sample_owner_identity(owner_id, exec_id)
-    monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    fixed_attempt_hex = "a" * 32
-
-    async def _run_tools_variant(mod: Any) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, Any]]:
-        calls: list[tuple[str, dict[str, Any]]] = []
-
-        async def _fake_post(path: str, body: Mapping[str, Any], timeout: float) -> tuple[int, dict[str, Any]]:
-            _ = timeout
-            calls.append((path, dict(body)))
-            return 200, {
-                "ok": True,
-                "usable": True,
-                "preparation_status": "ready",
-                "period": "AM",
-                "started_hkt_date": "2026-11-29",
-                "authoritative_date": "2026-11-29",
-                "execution_id": fixed_attempt_hex,
-                "automation_execution_id": exec_id,
-                "batch_id": "AM/2026-11-29",
-                "hashes": {"input_sha256": "b" * 64},
-            }
-
-        tool_fn = mod.create_market_digest_tools()[0]
-        ctx_patches = [
-            patch.object(mod, "extract_automation_turn_identity", create_autospec(mod.extract_automation_turn_identity, return_value=ident)),
-            patch.object(mod, "is_internal_or_admin", create_autospec(mod.is_internal_or_admin, return_value=True)),
-            patch.object(
-                mod,
-                "authorize_market_digest_execution",
-                create_autospec(mod.authorize_market_digest_execution, return_value={"ok": True}),
-            ),
-            patch.object(mod, "_post_json", create_autospec(mod._post_json, side_effect=_fake_post)),
-        ]
-        if hasattr(mod, "build_market_digest_mail_bundle"):
-            ctx_patches.append(
-                patch.object(
-                    mod,
-                    "build_market_digest_mail_bundle",
-                    create_autospec(
-                        mod.build_market_digest_mail_bundle,
-                        side_effect=AssertionError("legacy_gws must never request Feishu mail bundle"),
-                    ),
-                )
-            )
-        from contextlib import ExitStack
-
-        with ExitStack() as stack:
-            for p in ctx_patches:
-                stack.enter_context(p)
-            raw_out = await tool_fn.ainvoke({"period": "AM", "action": "prepare"}, config={"configurable": {}})
-        return calls, json.loads(raw_out)
-
-    base_tool_calls, base_tool_out = await _run_tools_variant(md_tools_base)
-    head_tool_calls, head_tool_out = await _run_tools_variant(md_tools_head)
-    assert head_tool_calls == base_tool_calls == [
-        ("/internal/market-digest/prepare", {"period": "AM", "automation_execution_id": exec_id})
-    ]
-    assert head_tool_out == base_tool_out
-
-    # --- 2. market_digest_inputs.py parity ---
-    now_hkt = datetime(2026, 11, 29, 9, 0, tzinfo=_tz(timedelta(hours=8)))
-
-    def _run_mdi_variant(mod: Any, label: str) -> tuple[list[tuple[list[str], bytes | None]], dict[str, Any]]:
-        root = tmp_path / f"mdi_{label}"
-        skill_dir = root / "skills" / "market-digest"
-        (skill_dir / "scripts").mkdir(parents=True)
-        (skill_dir / "scripts" / "market_digest_cli.py").write_text("# stub\n", encoding="utf-8")
-        out_dir = skill_dir / "output"
-        out_dir.mkdir(parents=True)
-        tmtb_out = root / "tmtb_out"
-        tmtb_out.mkdir(parents=True)
-        tmtb_script = root / "tmtb.py"
-        tmtb_script.write_text("# stub\n", encoding="utf-8")
-        # Plant a corrupt invalid-UTF-8 candidate file; legacy_gws MUST NOT touch or fail on it!
-        (out_dir / ".digest_2026-11-29_AM.json.candidate.bad.999.tmp").write_bytes(b"\xff\xfe{broken")
-
-        cfg = mod.PrepareConfig(
-            state_root=root / "state",
-            skill_dir=skill_dir,
-            tmtb_script=tmtb_script,
-            python_executable=Path(sys.executable),
-            repo_root=REPO_ROOT,
-            digest_output_dir=out_dir,
-            tmtb_output_dir=tmtb_out,
-        )
-        invoked: list[tuple[list[str], bytes | None]] = []
-
-        def _fake_runner(
-            argv: list[str],
-            env: Mapping[str, str],
-            *,
-            timeout_seconds: float,
-            stdout_limit_bytes: int,
-            stderr_limit_bytes: int,
-            on_spawn: Any = None,
-            input_bytes: bytes | None = None,
-        ) -> Any:
-            _ = (env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes)
-            if on_spawn:
-                on_spawn(999991)
-            rel_argv = [Path(a).name if i < 2 else a for i, a in enumerate(argv)]
-            invoked.append((rel_argv, input_bytes))
-            if "market_digest_cli.py" in argv[1]:
-                snap = out_dir / "digest_2026-11-29_AM.json"
-                snap.write_text(
-                    json.dumps(
-                        {
-                            "ok": True,
-                            "status": "emails_fetched",
-                            "date": "2026-11-29",
-                            "period": "AM",
-                            "emails": [{"id": "g-parity-1", "from": "analyst@gs.com", "subject": "Parity", "date": "2026-11-29", "body": "BODY"}],
-                        }
-                    ),
-                    encoding="utf-8",
-                )
-                return mod.ChildResult(
-                    returncode=0,
-                    stdout=json.dumps(
-                        {
-                            "ok": True,
-                            "status": "emails_fetched",
-                            "date": "2026-11-29",
-                            "period": "AM",
-                            "count": 1,
-                            "output_file": str(snap),
-                        }
-                    ),
-                    stdout_truncated=False,
-                    stderr_byte_count=0,
-                    stderr_truncated=False,
-                    timed_out=False,
-                    pid=999991,
-                    still_running=False,
-                )
-            tmtb_snap = tmtb_out / "tmtb_2026-11-29_AM.json"
-            tmtb_snap.write_text(json.dumps({"ok": True, "docs": [], "date": "2026-11-29", "period": "AM"}), encoding="utf-8")
-            return mod.ChildResult(
-                returncode=0,
-                stdout=json.dumps({"ok": True, "status": "no_new_docs", "date": "2026-11-29", "period": "AM"}),
-                stdout_truncated=False,
-                stderr_byte_count=0,
-                stderr_truncated=False,
-                timed_out=False,
-                pid=999992,
-                still_running=False,
-            )
-
-        res = mod.prepare_execution_inputs(
-            cfg,
-            "AM",
-            exec_id,
-            now=now_hkt,
-            runner=_fake_runner,
-            env_builder=lambda *a, **kw: {},
-        )
-        norm_res = dict(res)
-        norm_res.pop("execution_id", None)
-        return invoked, norm_res
-
-    base_mdi_calls, base_mdi_out = _run_mdi_variant(mdi_base, "base")
-    head_mdi_calls, head_mdi_out = _run_mdi_variant(mdi_head, "head")
-    assert head_mdi_calls == base_mdi_calls
-    assert head_mdi_out == base_mdi_out
-    assert "--mail-proxy-stdin" not in head_mdi_calls[0][0]
-    assert head_mdi_calls[0][1] is None
-
-    # --- 3. market_digest_cli.py parity ---
-    today_hkt = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
-
-    def _run_cli_variant(mod: Any, label: str) -> tuple[list[str], dict[str, Any], dict[str, Any]]:
-        home = tmp_path / f"cli_{label}"
-        out_dir = home / "skills" / "market-digest" / "output"
-        out_dir.mkdir(parents=True)
-        mod.DATA_ROOT = home
-        mod.WORKSPACE = home
-        mod.DB_PATH = home / "skills" / "market-digest" / "vectors.db"
-        mod.DIGEST_OUTPUT_DIR = out_dir
-        # Plant a corrupt UTF-8 candidate file — legacy_gws MUST ignore it completely!
-        bad_cand = out_dir / f".digest_{today_hkt}_AM.json.candidate.corrupt.123.tmp"
-        bad_cand.write_bytes(b"\xff\xfe{invalid")
-
-        seq: list[str] = []
-        sample_mail = {
-            "id": "gmail-parity-99",
-            "from": "analyst@gs.com",
-            "subject": "Parity Research Note",
-            "date": today_hkt,
-            "body": "PARITY_BODY_EXACT_MATCH",
-            "_mime_payload": {"payload": {"headers": [{"name": "Message-ID", "value": "<parity-99@gs.com>"}]}},
-        }
-        cfg = {
-            "gmail": {"label_id": "LBL_PROCESSED"},
-            "email_sources": {"domains": ["gs.com"], "priority_senders": ["analyst"]},
-            "embedding": {"model": "gemini-embedding-2-preview"},
-            "_fetch_coverage": {"more_unfetched": False, "pages": 1, "listed": 1},
-        }
-        buf = StringIO()
-
-        def _fetch(c: Any) -> list[dict[str, Any]]:
-            seq.append("fetch_new_emails")
-            return [dict(sample_mail)]
-
-        def _funda(es: Any, c: Any) -> dict[str, Any]:
-            seq.append("ingest_funda_emails")
-            return {"received": 0, "status": "ok"}
-
-        def _qimg(e: Any, d: str) -> dict[str, str]:
-            seq.append("queue_email_images")
-            return {"status": "no_images"}
-
-        def _idx(es: Any, d: str, c: Any) -> int:
-            seq.append("index_raw_emails")
-            return 2
-
-        def _lbl(ids: list[str], lid: str) -> None:
-            seq.append(f"label_emails:{','.join(ids)}:{lid}")
-
-        def _pimg(*a: Any, **kw: Any) -> dict[str, Any]:
-            seq.append(f"process_image_queue:args={len(a)},kw={sorted(kw)}")
-            return {"ok": True, "status": "ok", "indexed": 0}
-
-        from contextlib import ExitStack
-
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(mod, "JSON_MODE", True))
-            stack.enter_context(patch.object(mod, "fetch_new_emails", create_autospec(mod.fetch_new_emails, side_effect=_fetch)))
-            stack.enter_context(patch.object(mod, "ingest_funda_emails", create_autospec(mod.ingest_funda_emails, side_effect=_funda)))
-            stack.enter_context(patch.object(mod, "queue_email_images", create_autospec(mod.queue_email_images, side_effect=_qimg)))
-            stack.enter_context(patch.object(mod, "index_raw_emails", create_autospec(mod.index_raw_emails, side_effect=_idx)))
-            stack.enter_context(patch.object(mod, "label_emails", create_autospec(mod.label_emails, side_effect=_lbl)))
-            stack.enter_context(patch.object(mod, "process_image_queue", create_autospec(mod.process_image_queue, side_effect=_pimg)))
-            stack.enter_context(patch.object(mod, "output", side_effect=lambda d: buf.write(json.dumps(d))))
-            if hasattr(mod, "feishu_ingest_helpers"):
-                stack.enter_context(
-                    patch.object(
-                        mod,
-                        "feishu_ingest_helpers",
-                        side_effect=AssertionError("legacy_gws must never load feishu_mail_ingest"),
-                    )
-                )
-            if hasattr(mod, "init_db"):
-                stack.enter_context(
-                    patch.object(
-                        mod,
-                        "init_db",
-                        side_effect=AssertionError("legacy_gws must not open vectors.db outside index_raw_emails"),
-                    )
-                )
-            mod.cmd_digest(SimpleNamespace(period="AM", mail_proxy_stdin=False), cfg)
-
-        out_doc = json.loads(buf.getvalue())
-        snap_doc = json.loads((out_dir / f"digest_{today_hkt}_AM.json").read_text(encoding="utf-8"))
-        # Normalize output_file path for cross-dir equality
-        out_doc["output_file"] = Path(out_doc["output_file"]).name
-        # Corrupt candidate file was never touched or promoted; no .last_committed.json created
-        assert bad_cand.exists()
-        assert not (out_dir / f".digest_{today_hkt}_AM.json.last_committed.json").exists()
-        return seq, out_doc, snap_doc
-
-    base_seq, base_out, base_snap = _run_cli_variant(cli_base, "base")
-    head_seq, head_out, head_snap = _run_cli_variant(cli_head, "head")
-    assert head_seq == base_seq
-    assert head_out == base_out
-    assert head_snap == base_snap
-
-    # --- 4. Real image queue processing parity (Codex line 12): NO `paused` field in legacy_gws
-    #     and leftover Feishu image queue jobs are NEVER read or modified in legacy_gws! ---
-    img_base_mod = _load_git_ref_module(
-        base_ref, "scripts/dalton/research_runtime/scripts/research_image_ingest.py", base_dir, "img_ingest_base_r3"
-    )
-    img_head_mod = _load_module("test_img_ingest_head", RUNTIME_SCRIPTS_DIR / "research_image_ingest.py")
-    import research_images as _rimg
-    import numpy as _np
-
-    def _run_real_image_parity(cli_mod: Any, img_mod: Any, label: str, *, plant_feishu_job: bool = False) -> tuple[dict[str, Any], Path | None]:
-        home = tmp_path / f"cli_img_{label}"
-        out_dir = home / "skills" / "market-digest" / "output"
-        out_dir.mkdir(parents=True)
-        cli_mod.DATA_ROOT = home
-        cli_mod.WORKSPACE = home
-        cli_mod.DB_PATH = home / "skills" / "market-digest" / "vectors.db"
-        cli_mod.DIGEST_OUTPUT_DIR = out_dir
-        store = _rimg.ImageStore(home)
-        store.embed = create_autospec(store.embed, side_effect=lambda *_a, **_kw: _np.ones(_rimg.DIMS, dtype=_np.float32))
-        feishu_job_path: Path | None = None
-        if plant_feishu_job:
-            enq_f = _rimg.enqueue(
-                "sales-notes",
-                "feishu:user:leftover-1",
-                "feishu",
-                {
-                    "mime_payload": {"payload": {"mimeType": "text/plain", "headers": [], "body": {}}},
-                    "mailbox_key": "user",
-                    "feishu_message_id": "leftover-1",
-                    "attachments": [{"id": "att-leftover", "filename": "x.png", "mime_type": "image/png", "cid": ""}],
-                },
-                {"title": "Leftover Feishu", "date": today_hkt, "original_source": "gs@gs.com"},
-                root=home,
-            )
-            feishu_job_path = home / "state" / "research-images" / "queue" / f"{enq_f['job']}.json"
-
-        def _inproc_drain(source: str | None = None, **kw: Any) -> dict[str, Any]:
-            if kw.get("legacy_gmail_only"):
-                return img_mod.process(store, source=source, legacy_gmail_only=True)
-            return img_mod.process(store, source=source)
-
-        helper_stub = SimpleNamespace(
-            drain=_inproc_drain,
-            atomic_json=_rimg.atomic_json,
-            enqueue=_rimg.enqueue,
-        )
-        cfg_img = {
-            "gmail": {"label_id": "LBL_PROCESSED"},
-            "email_sources": {"domains": ["gs.com"], "priority_senders": []},
-            "embedding": {"model": "gemini-embedding-2-preview"},
-            "_fetch_coverage": {"more_unfetched": False, "pages": 1, "listed": 0},
-        }
-        buf_img = StringIO()
-        with (
-            patch.object(cli_mod, "JSON_MODE", True),
-            patch.object(cli_mod, "image_helpers", return_value=helper_stub),
-            patch.object(cli_mod, "fetch_new_emails", create_autospec(cli_mod.fetch_new_emails, return_value=[])),
-            patch.object(cli_mod, "ingest_funda_emails", create_autospec(cli_mod.ingest_funda_emails, return_value={"received": 0, "status": "ok"})),
-            patch.object(cli_mod, "output", side_effect=lambda d: buf_img.write(json.dumps(d))),
-        ):
-            cli_mod.cmd_digest(SimpleNamespace(period="AM", mail_proxy_stdin=False), cfg_img)
-        return json.loads(buf_img.getvalue()), feishu_job_path
-
-    base_img_out, _ = _run_real_image_parity(cli_base, img_base_mod, "base_empty")
-    head_img_out, _ = _run_real_image_parity(cli_head, img_head_mod, "head_empty")
-    assert head_img_out == base_img_out
-    assert "paused" not in head_img_out["image_ingestion"]["sources"]["sales-notes"]
-    assert "paused" not in head_img_out["image_ingestion"]["sources"]["funda-ai"]
-
-    # With a leftover Feishu job in queue/, legacy_gws MUST NOT read/modify it and output stays identical to main!
-    head_leftover_out, leftover_path = _run_real_image_parity(
-        cli_head, img_head_mod, "head_with_leftover_feishu", plant_feishu_job=True
-    )
-    assert leftover_path is not None and leftover_path.is_file()
-    leftover_doc = json.loads(leftover_path.read_text(encoding="utf-8"))
-    assert leftover_doc["attempts"] == 0
-    assert leftover_doc["results"] == {}
-    assert leftover_doc["status"] == "queued"
-    assert head_leftover_out == base_img_out
-    assert "paused" not in head_leftover_out["image_ingestion"]["sources"]["sales-notes"]
-
-
 @pytest.mark.asyncio
 async def test_r3_shadow_modes_gmail_first_deadline_and_persisted_failure_state(
     tmp_path: Path,
@@ -8024,7 +7570,7 @@ async def test_r3_shadow_modes_gmail_first_deadline_and_persisted_failure_state(
     from io import StringIO
     import time as _time
 
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path))
     monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
@@ -8832,7 +8378,7 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
        formal Gmail prepare request has completed.
     """
     from datetime import timezone as _tz
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path))
     monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
@@ -8841,10 +8387,10 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
 
     owner_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r4")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r4")
 
     mdi = _load_module("test_mdi_r4_sep", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r4_sep", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     fmi = _load_module("test_fmi_r4_sep", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
 
     hkt = _tz(timedelta(hours=8))
@@ -8950,20 +8496,23 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=prep_cfg.state_root,
-            market_digest_prepare_config=root / "prep.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=prep_cfg.state_root,
+            prepare_config=root / "prep.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r4",
         )
-        server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-        server_obj.cfg = cfg_stub
         fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
         def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+            kw.pop("host_env_file", None)
             return mdi.prepare_execution_inputs(loaded_cfg, per, eid, now=now_hkt, runner=_sep_runner, env_builder=lambda *a, **k: {}, **kw)
 
         def _bridge_shadow(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+            kw.pop("host_env_file", None)
             with patch.object(
                 mdi,
                 "_start_mail_uds_proxy",
@@ -8979,8 +8528,8 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
                 patch.object(bridge_mod, "_call_run_shadow_compare_inputs", create_autospec(bridge_mod._call_run_shadow_compare_inputs, side_effect=_bridge_shadow)),
             ):
                 if path == "/internal/market-digest/prepare":
-                    return await server_obj.handle_market_digest_prepare(dict(body))
-                return await server_obj.handle_market_digest_shadow_compare(dict(body))
+                    return await server_obj.handle_prepare(dict(body))
+                return await server_obj.handle_shadow_compare(dict(body))
 
         async def _build_shadow_bundle(*a: Any, **kw: Any) -> dict[str, Any]:
             _ = (a, kw)
@@ -9640,656 +9189,6 @@ def test_r4_shadow_in_memory_pagination_resumes_only_from_written_report_and_fai
     assert rep_partial["shadow_error"] == "shadow_read_failed"
 
 
-def _make_non_decoration_png_bytes(seed_rgb: tuple[int, int, int]) -> bytes:
-    """Create a deterministic 240x180 PNG image that passes research_images size/format checks."""
-    from io import BytesIO
-    from PIL import Image
-
-    img = Image.new("RGB", (240, 180), seed_rgb)
-    # Draw deterministic non-uniform pattern so preview compression is deterministic and realistic.
-    for x in range(0, 240, 4):
-        for y in range(0, 180, 4):
-            img.putpixel((x, y), ((seed_rgb[0] + x) % 256, (seed_rgb[1] + y) % 256, seed_rgb[2]))
-    buf = BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
-
-
-@_requires_mail_parity_opt_in
-def test_r5_legacy_gws_byte_for_byte_parity_across_digest_funda_and_images(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """R5 Item 1 (Codex line 8 + line 15):
-    End-to-end byte-for-byte parity test between pre-mail2 main branch and current HEAD
-    for ``legacy_gws`` across ALL THREE paths with identical real inputs:
-      1. Market digest (`cmd_digest` + real `index_raw_emails` -> `vectors.db` + `digest_*.json`)
-      2. FUNDA AI (`ingest_funda_emails` + real `funda_ai.Store.capture` & `index_pending` -> `funda.sqlite` + `originals/`)
-      3. Image ingestion (`queue_email_images` + `funda_ai` image enqueue + real `research_image_ingest.process` -> `images.sqlite` + `assets/` + `queue/`)
-    Asserts:
-      - `vectors.db` schema (tables, indexes, columns) and rows/BLOBs are identical; HEAD creates
-        ZERO Feishu tables (`email_batch_commits`, `ingested_mail_dedupe`) and ZERO `email_chunks.batch_id`.
-      - `funda.sqlite` schema/rows and `originals/` files are byte-for-byte identical.
-      - `images.sqlite` schema/rows, `assets/` files, and `queue/*.json` files are byte-for-byte identical.
-      - Formal `digest_<date>_AM.json` output file is byte-for-byte identical, and stdout JSON matches.
-      - Planting leftover Feishu image queue jobs — including Feishu FUNDA AI inline `kind='file'` jobs
-        (both legacy metadata without `source_channel` and new jobs with `source_channel`) plus `kind='feishu'` —
-        leaves those Feishu queue files byte-for-byte untouched and keeps HEAD output byte-for-byte identical to main.
-    """
-    import base64
-    from contextlib import ExitStack
-    from datetime import timezone as _tz
-    from io import StringIO
-    import sqlite3
-    import numpy as _np
-
-    base_ref = _resolve_pinned_main_commit()
-
-    # Verify pinned loader fails (never skips or falls back) when commit is missing or hash mismatches.
-    with pytest.raises(AssertionError):
-        _resolve_pinned_main_commit(("0" * 40,))
-    with pytest.raises(AssertionError):
-        _load_git_ref_module(
-            base_ref,
-            "scripts/dalton/research_runtime/scripts/research_image_ingest.py",
-            tmp_path / "bad_hash_check",
-            "r6_bad_hash_mod",
-            expected_sha256="f" * 64,
-        )
-
-    base_dir = tmp_path / "git_base_modules"
-    base_dir.mkdir(parents=True)
-    base_cli = _load_git_ref_module(
-        base_ref,
-        "scripts/dalton/research_runtime/skills/market-digest/scripts/market_digest_cli.py",
-        base_dir,
-        "r5_parity_cli_base",
-    )
-    base_funda = _load_git_ref_module(
-        base_ref,
-        "scripts/dalton/research_runtime/scripts/funda_ai.py",
-        base_dir,
-        "r5_parity_funda_base",
-    )
-    base_rimg = _load_git_ref_module(
-        base_ref,
-        "scripts/dalton/research_runtime/scripts/research_images.py",
-        base_dir,
-        "r5_parity_rimg_base",
-    )
-    with patch.dict(sys.modules, {"research_images": base_rimg}):
-        base_ingest = _load_git_ref_module(
-            base_ref,
-            "scripts/dalton/research_runtime/scripts/research_image_ingest.py",
-            base_dir,
-            "r5_parity_ingest_base",
-        )
-    base_tmtb = _load_git_ref_module(
-        base_ref,
-        "scripts/dalton/research_runtime/scripts/tmtb_alphaengine_sync.py",
-        base_dir,
-        "r6_parity_tmtb_base",
-    )
-    head_tmtb = _load_module(
-        "r6_parity_tmtb_head",
-        RUNTIME_SCRIPTS_DIR / "tmtb_alphaengine_sync.py",
-    )
-
-    head_cli = _load_module("r5_parity_cli_head", MD_CLI_PATH)
-    head_funda = _load_module("r5_parity_funda_head", RUNTIME_SCRIPTS_DIR / "funda_ai.py")
-    head_rimg = _load_module("r5_parity_rimg_head", RUNTIME_SCRIPTS_DIR / "research_images.py")
-    with patch.dict(sys.modules, {"research_images": head_rimg}):
-        head_ingest = _load_module("r5_parity_ingest_head", RUNTIME_SCRIPTS_DIR / "research_image_ingest.py")
-
-    today_hkt = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
-    fixed_iso = "2026-11-29T01:23:45+00:00"
-    sales_png = _make_non_decoration_png_bytes((20, 80, 160))
-    funda_png = _make_non_decoration_png_bytes((180, 60, 40))
-    sales_png_b64 = base64.urlsafe_b64encode(sales_png).decode("ascii")
-    funda_png_b64 = base64.urlsafe_b64encode(funda_png).decode("ascii")
-    funda_html_b64 = base64.urlsafe_b64encode(
-        b"<html><body><p>Read at https://fundaai.substack.com/p/parity-note</p></body></html>"
-    ).decode("ascii")
-
-    def _build_identical_inputs() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        sales_mail = {
-            "id": "gmail-sales-r5-1",
-            "from": "Goldman Analyst <analyst@gs.com>",
-            "subject": "China Macro & Semis Morning Note",
-            "date": today_hkt,
-            "body": (
-                "Paragraph one covers AI server capex acceleration across hyperscalers.\n\n"
-                "Paragraph two covers memory pricing trends and HBM supply discipline."
-            ),
-            "_mime_payload": {
-                "id": "gmail-sales-r5-1",
-                "internalDate": "1795915000000",
-                "payload": {
-                    "mimeType": "multipart/mixed",
-                    "headers": [
-                        {"name": "Message-ID", "value": "<sales-r5-1@gs.com>"},
-                        {"name": "Date", "value": "Sun, 29 Nov 2026 01:10:00 +0000"},
-                    ],
-                    "parts": [
-                        {
-                            "partId": "0",
-                            "mimeType": "text/plain",
-                            "filename": "",
-                            "headers": [],
-                            "body": {"data": base64.urlsafe_b64encode(b"Sales body text").decode("ascii")},
-                        },
-                        {
-                            "partId": "1",
-                            "mimeType": "image/png",
-                            "filename": "capex_chart.png",
-                            "headers": [],
-                            "body": {"data": sales_png_b64},
-                        },
-                    ],
-                },
-            },
-        }
-        funda_mail = {
-            "id": "gmail-funda-r5-1",
-            "from": "FUNDA AI <fundaai@substack.com>",
-            "subject": "Weekly AI Compute Deep Dive",
-            "date": "Sun, 29 Nov 2026 01:15:00 +0000",
-            "body": (
-                "FUNDA AI deep dive on inference efficiency and datacenter power bottlenecks.\n\n"
-                "Full post: https://fundaai.substack.com/p/parity-note"
-            ),
-            "_mime_payload": {
-                "id": "gmail-funda-r5-1",
-                "internalDate": "1795915200000",
-                "payload": {
-                    "mimeType": "multipart/related",
-                    "headers": [
-                        {"name": "Message-ID", "value": "<funda-r5-1@substack.com>"},
-                        {"name": "Date", "value": "Sun, 29 Nov 2026 01:15:00 +0000"},
-                        {"name": "From", "value": "FUNDA AI <fundaai@substack.com>"},
-                    ],
-                    "parts": [
-                        {
-                            "partId": "0",
-                            "mimeType": "text/html",
-                            "filename": "",
-                            "headers": [],
-                            "body": {"data": funda_html_b64},
-                        },
-                        {
-                            "partId": "1",
-                            "mimeType": "image/png",
-                            "filename": "funda_chart.png",
-                            "headers": [],
-                            "body": {"data": funda_png_b64},
-                        },
-                    ],
-                },
-            },
-        }
-        cfg = {
-            "gmail": {"label_id": "LBL_PROCESSED"},
-            "email_sources": {"domains": ["gs.com", "substack.com"], "priority_senders": ["analyst"]},
-            "embedding": {"model": "gemini-embedding-2-preview", "dimensions": 3072},
-            "_fetch_coverage": {"more_unfetched": False, "pages": 1, "listed": 2},
-        }
-        return [sales_mail, funda_mail], cfg
-
-    def _deterministic_embed_texts(texts: list[str], _cfg: Any) -> list[list[float]]:
-        vecs: list[list[float]] = []
-        for idx, txt in enumerate(texts):
-            v = [0.0] * 3072
-            v[idx % 3072] = 1.0
-            v[(len(txt) + idx) % 3072] = 0.5
-            vecs.append(v)
-        return vecs
-
-    def _deterministic_image_embed(*_a: Any, **_kw: Any) -> Any:
-        vec = _np.zeros(3072, dtype=_np.float32)
-        vec[0] = 1.0
-        vec[7] = 0.25
-        return vec
-
-    def _snapshot_sqlite(db_path: Path) -> dict[str, Any]:
-        conn = sqlite3.connect(str(db_path))
-        try:
-            schema = conn.execute(
-                "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
-            ).fetchall()
-            tables: dict[str, Any] = {}
-            for typ, name, _tbl, _sql in schema:
-                if typ != "table":
-                    continue
-                cols = conn.execute(f"PRAGMA table_info({name})").fetchall()
-                col_names = [c[1] for c in cols]
-                # Exclude SQLite CURRENT_TIMESTAMP wall-clock column (`created_at` on vectors.db) only if wall-clock,
-                # while keeping fixed timestamps from `funda_ai.now()` / `research_images.now()`.
-                select_cols = [c for c in col_names if not (db_path.name == "vectors.db" and c == "created_at")]
-                rows = conn.execute(
-                    f"SELECT {', '.join(select_cols)} FROM {name} ORDER BY rowid"
-                ).fetchall()
-                tables[name] = {"columns": cols, "rows": rows}
-            return {"schema": schema, "tables": tables}
-        finally:
-            conn.close()
-
-    def _run_end_to_end_variant(
-        cli_mod: Any,
-        funda_mod: Any,
-        rimg_mod: Any,
-        ingest_mod: Any,
-        label: str,
-        *,
-        plant_feishu_jobs: bool = False,
-    ) -> dict[str, Any]:
-        home = tmp_path / f"e2e_{label}"
-        out_dir = home / "skills" / "market-digest" / "output"
-        out_dir.mkdir(parents=True)
-        cli_mod.DATA_ROOT = home
-        cli_mod.WORKSPACE = home
-        cli_mod.DB_PATH = home / "skills" / "market-digest" / "vectors.db"
-        cli_mod.DIGEST_OUTPUT_DIR = out_dir
-        funda_mod.DATA_ROOT = home
-        funda_mod.ROOT = home
-        rimg_mod.DATA_ROOT = home
-        rimg_mod.ROOT = home
-
-        planted_paths: list[Path] = []
-        planted_before: dict[str, bytes] = {}
-        if plant_feishu_jobs:
-            # 1) Legacy Feishu FUNDA AI inline job queued as kind='file' (NO `source_channel`, only mailbox_key/feishu_message_id)
-            eml_path = home / "funda_feishu_inline_legacy.eml"
-            eml_path.write_bytes(b"From: fundaai@substack.com\r\nSubject: Inline\r\n\r\nhello")
-            q1 = rimg_mod.enqueue(
-                "funda-ai",
-                "9001",
-                "file",
-                {"path": str(eml_path)},
-                {
-                    "title": "Leftover Legacy Feishu FUNDA Inline",
-                    "date": today_hkt,
-                    "original_source": "FUNDA AI",
-                    "parent_document_id": "funda:9001",
-                    "date_basis": "原邮件 Date（UTC）",
-                    "mailbox_key": "user",
-                    "feishu_message_id": "om_feishu_legacy_inline_1",
-                },
-                root=home,
-            )
-            # 2) New Feishu FUNDA AI inline job produced by funda_ai.Store.enqueue_images_for_doc (kind='file' + source_channel)
-            funda_store_tmp = funda_mod.Store(home)
-            eml_path2 = home / "funda_feishu_inline_new.eml"
-            eml_path2.write_bytes(b"From: fundaai@substack.com\r\nSubject: Inline2\r\n\r\nhello2")
-            q2 = funda_store_tmp.enqueue_images_for_doc(
-                9002,
-                {"title": "Leftover New Feishu FUNDA Inline", "date": today_hkt},
-                {
-                    "id": "feishu:user:om_feishu_new_inline_2",
-                    "subject": "Leftover New Feishu FUNDA Inline",
-                    "_feishu_mailbox_key": "user",
-                    "_feishu_message_id": "om_feishu_new_inline_2",
-                    "_feishu_attachments": [],
-                    "_mime_payload": {
-                        "payload": {
-                            "mimeType": "multipart/mixed",
-                            "headers": [],
-                            "parts": [
-                                {
-                                    "partId": "1",
-                                    "mimeType": "image/png",
-                                    "filename": "inline.png",
-                                    "headers": [],
-                                    "body": {"data": funda_png_b64},
-                                }
-                            ],
-                        }
-                    },
-                },
-                original_file=eml_path2,
-            )
-            assert q2 is not None
-            # 3) Feishu sales-notes kind='feishu' job
-            q3 = rimg_mod.enqueue(
-                "sales-notes",
-                "feishu:user:om_feishu_sales_3",
-                "feishu",
-                {
-                    "mime_payload": {"payload": {"mimeType": "text/plain", "headers": [], "body": {}}},
-                    "mailbox_key": "user",
-                    "feishu_message_id": "om_feishu_sales_3",
-                    "attachments": [{"id": "att-1", "filename": "s.png", "mime_type": "image/png", "cid": ""}],
-                },
-                {"title": "Leftover Feishu Sales", "date": today_hkt, "original_source": "gs@gs.com"},
-                root=home,
-            )
-            for qinfo in (q1, q2, q3):
-                qp = home / "state" / "research-images" / "queue" / f"{qinfo['job']}.json"
-                assert qp.is_file()
-                planted_paths.append(qp)
-                planted_before[qp.name] = qp.read_bytes()
-
-        emails_in, cfg_in = _build_identical_inputs()
-        labeled: list[tuple[list[str], str]] = []
-        buf = StringIO()
-        digest_writes: list[bytes] = []
-        orig_atomic_json = rimg_mod.atomic_json
-
-        def _spy_atomic_json(path: Any, data: Any) -> None:
-            orig_atomic_json(path, data)
-            p = Path(path)
-            if p.name == f"digest_{today_hkt}_AM.json":
-                digest_writes.append(p.read_bytes())
-
-        def _inproc_drain(source: str | None = None, **kw: Any) -> dict[str, Any]:
-            st = rimg_mod.ImageStore(home)
-            st.embed = create_autospec(st.embed, side_effect=_deterministic_image_embed)
-            if kw.get("legacy_gmail_only"):
-                return ingest_mod.process(st, source=source, legacy_gmail_only=True)
-            return ingest_mod.process(st, source=source)
-
-        with ExitStack() as stack:
-            # Isolate module imports inside `ingest_funda_emails` / `queue_email_images` / `process_image_queue`
-            stack.enter_context(
-                patch.dict(
-                    sys.modules,
-                    {
-                        "funda_ai": funda_mod,
-                        "research_images": rimg_mod,
-                        "research_image_ingest": ingest_mod,
-                    },
-                )
-            )
-            stack.enter_context(patch.object(funda_mod, "now", create_autospec(funda_mod.now, return_value=fixed_iso)))
-            stack.enter_context(patch.object(rimg_mod, "now", create_autospec(rimg_mod.now, return_value=fixed_iso)))
-            stack.enter_context(patch.object(ingest_mod, "now", create_autospec(ingest_mod.now, return_value=fixed_iso)))
-            stack.enter_context(
-                patch.object(
-                    rimg_mod,
-                    "atomic_json",
-                    create_autospec(rimg_mod.atomic_json, side_effect=_spy_atomic_json),
-                )
-            )
-            stack.enter_context(patch.object(rimg_mod, "drain", create_autospec(rimg_mod.drain, side_effect=_inproc_drain)))
-            stack.enter_context(patch.object(cli_mod, "JSON_MODE", True))
-            stack.enter_context(
-                patch.object(
-                    cli_mod,
-                    "fetch_new_emails",
-                    create_autospec(cli_mod.fetch_new_emails, return_value=emails_in),
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli_mod,
-                    "embed_texts",
-                    create_autospec(cli_mod.embed_texts, side_effect=_deterministic_embed_texts),
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli_mod,
-                    "label_emails",
-                    create_autospec(cli_mod.label_emails, side_effect=lambda ids, lid: labeled.append((list(ids), lid))),
-                )
-            )
-            stack.enter_context(patch.object(cli_mod, "output", create_autospec(cli_mod.output, side_effect=lambda d: buf.write(json.dumps(d)))))
-            if hasattr(cli_mod, "feishu_ingest_helpers"):
-                stack.enter_context(
-                    patch.object(
-                        cli_mod,
-                        "feishu_ingest_helpers",
-                        create_autospec(
-                            cli_mod.feishu_ingest_helpers,
-                            side_effect=AssertionError("legacy_gws must never load feishu_mail_ingest"),
-                        ),
-                    )
-                )
-            cli_mod.cmd_digest(SimpleNamespace(period="AM", mail_proxy_stdin=False), cfg_in)
-
-        planted_after = {qp.name: qp.read_bytes() for qp in planted_paths}
-        digest_file = out_dir / f"digest_{today_hkt}_AM.json"
-        stdout_doc = json.loads(buf.getvalue())
-        stdout_doc["output_file"] = Path(stdout_doc["output_file"]).name
-
-        funda_orig_dir = home / "state" / "funda-ai" / "originals"
-        funda_originals = {
-            p.name: p.read_bytes()
-            for p in sorted(funda_orig_dir.glob("*"))
-            if p.is_file()
-        }
-        img_assets_dir = home / "state" / "research-images" / "assets"
-        img_assets = {
-            str(p.relative_to(img_assets_dir)): p.read_bytes()
-            for p in sorted(img_assets_dir.rglob("*"))
-            if p.is_file()
-        }
-        img_queue_dir = home / "state" / "research-images" / "queue"
-        planted_names = set(planted_before.keys())
-        img_queue = {
-            p.name: p.read_bytes()
-            for p in sorted(img_queue_dir.glob("*.json"))
-            if p.is_file() and p.name not in planted_names
-        }
-        return {
-            "labeled": labeled,
-            "stdout": stdout_doc,
-            "digest_writes": digest_writes,
-            "digest_bytes": digest_file.read_bytes(),
-            "vectors_db": _snapshot_sqlite(cli_mod.DB_PATH),
-            "funda_db": _snapshot_sqlite(home / "state" / "funda-ai" / "index.sqlite"),
-            "funda_originals": funda_originals,
-            "images_db": _snapshot_sqlite(home / "state" / "research-images" / "index.sqlite"),
-            "img_assets": img_assets,
-            "img_queue": img_queue,
-            "planted_before": planted_before,
-            "planted_after": planted_after,
-        }
-
-    base_res = _run_end_to_end_variant(base_cli, base_funda, base_rimg, base_ingest, "base")
-    head_res = _run_end_to_end_variant(head_cli, head_funda, head_rimg, head_ingest, "head")
-    head_with_feishu_res = _run_end_to_end_variant(
-        head_cli, head_funda, head_rimg, head_ingest, "head_with_leftover_feishu", plant_feishu_jobs=True
-    )
-
-    # Sanity check that real data actually flowed through all 3 paths!
-    assert len(base_res["vectors_db"]["tables"]["email_chunks"]["rows"]) >= 1
-    assert len(base_res["funda_db"]["tables"]["documents"]["rows"]) == 1
-    assert len(base_res["funda_originals"]) == 1
-    assert len(base_res["images_db"]["tables"]["refs"]["rows"]) == 2
-    assert len(base_res["img_assets"]) == 4  # 2 original PNGs + 2 preview JPEGs
-    assert len(base_res["img_queue"]) == 2
-    assert len(base_res["digest_writes"]) == 2
-    assert json.loads(base_res["digest_writes"][0].decode("utf-8"))["image_ingestion"] == {"status": "pending"}
-
-    # Explicitly assert HEAD vectors.db has NO Feishu tables and NO email_chunks.batch_id column!
-    head_table_names = set(head_res["vectors_db"]["tables"].keys())
-    assert "email_batch_commits" not in head_table_names
-    assert "ingested_mail_dedupe" not in head_table_names
-    head_ec_cols = {c[1] for c in head_res["vectors_db"]["tables"]["email_chunks"]["columns"]}
-    assert "batch_id" not in head_ec_cols
-
-    # Assert byte-for-byte parity between main branch and HEAD (both clean and with leftover Feishu queue jobs)!
-    for cand in (head_res, head_with_feishu_res):
-        assert cand["labeled"] == base_res["labeled"]
-        assert cand["stdout"] == base_res["stdout"]
-        assert cand["digest_writes"] == base_res["digest_writes"]
-        assert cand["digest_bytes"] == base_res["digest_bytes"]
-        assert cand["vectors_db"] == base_res["vectors_db"]
-        assert cand["funda_db"] == base_res["funda_db"]
-        assert cand["funda_originals"] == base_res["funda_originals"]
-        assert cand["images_db"] == base_res["images_db"]
-        assert cand["img_assets"] == base_res["img_assets"]
-        assert cand["img_queue"] == base_res["img_queue"]
-
-    # Assert ALL 3 leftover Feishu image queue jobs (including Feishu FUNDA AI kind='file' inline jobs)
-    # were left byte-for-byte untouched by legacy_gws!
-    assert len(head_with_feishu_res["planted_before"]) == 3
-    assert head_with_feishu_res["planted_after"] == head_with_feishu_res["planted_before"]
-
-    # Assert invalid non-UTF-8 existing formal digest matches main branch: raises UnicodeDecodeError
-    # and preserves the existing file byte-for-byte instead of treating it as empty and overwriting it.
-    bad_utf8_bytes = b"\xff\xfe{\"emails\": []}"
-    for tag, cli_mod in (("base_bad_utf8", base_cli), ("head_bad_utf8", head_cli)):
-        bad_home = tmp_path / tag
-        bad_out_dir = bad_home / "skills" / "market-digest" / "output"
-        bad_out_dir.mkdir(parents=True)
-        bad_file = bad_out_dir / f"digest_{today_hkt}_AM.json"
-        bad_file.write_bytes(bad_utf8_bytes)
-        cli_mod.DATA_ROOT = bad_home
-        cli_mod.WORKSPACE = bad_home
-        cli_mod.DB_PATH = bad_home / "skills" / "market-digest" / "vectors.db"
-        cli_mod.DIGEST_OUTPUT_DIR = bad_out_dir
-        _emails_bad, cfg_bad = _build_identical_inputs()
-        with (
-            patch.object(
-                cli_mod,
-                "fetch_new_emails",
-                create_autospec(cli_mod.fetch_new_emails, side_effect=AssertionError("must fail before fetching")),
-            ),
-            pytest.raises(UnicodeDecodeError),
-        ):
-            cli_mod.cmd_digest(SimpleNamespace(period="AM", mail_proxy_stdin=False), cfg_bad)
-        assert bad_file.read_bytes() == bad_utf8_bytes
-
-    # R6 Item 1B (Codex medium: merge existing digest with >=2 records missing `id`):
-    # Both main branch (`6febbb81f`) and HEAD keep ONLY the first record missing `id`,
-    # producing byte-for-byte identical formal digest JSON and stdout counts.
-    prior_missing_ids_doc = {
-        "ok": True,
-        "status": "emails_fetched",
-        "date": today_hkt,
-        "period": "PM",
-        "raw_chunks_indexed": 2,
-        "emails": [
-            {"from": "first-noid@gs.com", "subject": "No ID 1", "date": today_hkt, "is_priority": False, "body": "NOID1"},
-            {"from": "second-noid@gs.com", "subject": "No ID 2", "date": today_hkt, "is_priority": False, "body": "NOID2"},
-            {"id": "prior-with-id", "from": "kept@gs.com", "subject": "Has ID", "date": today_hkt, "is_priority": True, "body": "HASID"},
-        ],
-    }
-
-    def _run_merge_missing_id_variant(cli_mod: Any, rimg_mod: Any, ingest_mod: Any, label: str) -> tuple[bytes, dict[str, Any]]:
-        mhome = tmp_path / f"merge_noid_{label}"
-        mout = mhome / "skills" / "market-digest" / "output"
-        mout.mkdir(parents=True)
-        existing_p = mout / f"digest_{today_hkt}_PM.json"
-        existing_p.write_text(json.dumps(prior_missing_ids_doc, ensure_ascii=False, indent=2), encoding="utf-8")
-        cli_mod.DATA_ROOT = mhome
-        cli_mod.WORKSPACE = mhome
-        cli_mod.DB_PATH = mhome / "skills" / "market-digest" / "vectors.db"
-        cli_mod.DIGEST_OUTPUT_DIR = mout
-        rimg_mod.DATA_ROOT = mhome
-        new_mail = {
-            "id": "gmail-new-merge-1",
-            "from": "analyst@gs.com",
-            "subject": "Fresh Arrival",
-            "date": today_hkt,
-            "body": "FRESH_BODY",
-            "_mime_payload": {"payload": {"headers": [{"name": "Message-ID", "value": "<fresh-merge@gs.com>"}]}},
-        }
-        cfg_m = {
-            "gmail": {"label_id": "LBL_PROCESSED"},
-            "email_sources": {"domains": ["gs.com"], "priority_senders": ["analyst"]},
-            "embedding": {"model": "gemini-embedding-2-preview"},
-            "_fetch_coverage": {"pages": 1, "listed": 1, "more_unfetched": False, "failed_reads": 0},
-        }
-        buf_m = StringIO()
-
-        def _fake_drain_m(source: str | None = None, **kw: Any) -> dict[str, Any]:
-            st = rimg_mod.ImageStore(mhome)
-            return ingest_mod.process(st, source=source, **kw)
-
-        with (
-            patch.dict(sys.modules, {"research_images": rimg_mod, "research_image_ingest": ingest_mod}),
-            patch.object(cli_mod, "JSON_MODE", True),
-            patch.object(cli_mod, "fetch_new_emails", create_autospec(cli_mod.fetch_new_emails, return_value=[new_mail])),
-            patch.object(cli_mod, "ingest_funda_emails", create_autospec(cli_mod.ingest_funda_emails, return_value={"ok": True, "status": "empty", "received": 0})),
-            patch.object(cli_mod, "index_raw_emails", create_autospec(cli_mod.index_raw_emails, return_value=1)),
-            patch.object(cli_mod, "label_emails", create_autospec(cli_mod.label_emails, return_value=None)),
-            patch.object(rimg_mod, "drain", create_autospec(rimg_mod.drain, side_effect=_fake_drain_m)),
-            patch.object(cli_mod, "output", create_autospec(cli_mod.output, side_effect=lambda d: buf_m.write(json.dumps(d)))),
-        ):
-            cli_mod.cmd_digest(SimpleNamespace(period="PM", mail_proxy_stdin=False), cfg_m)
-        out_s = json.loads(buf_m.getvalue())
-        out_s["output_file"] = Path(out_s["output_file"]).name
-        return existing_p.read_bytes(), out_s
-
-    base_merge_bytes, base_merge_stdout = _run_merge_missing_id_variant(base_cli, base_rimg, base_ingest, "base")
-    head_merge_bytes, head_merge_stdout = _run_merge_missing_id_variant(head_cli, head_rimg, head_ingest, "head")
-    assert head_merge_bytes == base_merge_bytes
-    assert head_merge_stdout == base_merge_stdout
-    merged_doc = json.loads(head_merge_bytes.decode("utf-8"))
-    # Only the FIRST missing-id record was kept (plus prior-with-id + gmail-new-merge-1 == 3 total)!
-    assert merged_doc["count"] == 3
-    assert [e.get("from") for e in merged_doc["emails"]] == ["first-noid@gs.com", "kept@gs.com", "analyst@gs.com"]
-
-    # R6 Item 1A (Codex medium: default image ingest & TMTB formal JSON must NOT add `paused: 0`):
-    # Compare default `research_image_ingest.process(store)` (empty queue) AND end-to-end
-    # `tmtb_alphaengine_sync.cmd_sync` writing `tmtb_<date>_AM.json` byte-for-byte against `6febbb81f`.
-    base_default_img = base_ingest.process(base_rimg.ImageStore(tmp_path / "default_img_base"))
-    head_default_img = head_ingest.process(head_rimg.ImageStore(tmp_path / "default_img_head"))
-    assert head_default_img == base_default_img
-    assert "paused" not in head_default_img
-
-    def _run_tmtb_parity_variant(tmtb_mod: Any, rimg_mod: Any, ingest_mod: Any, label: str) -> tuple[bytes, dict[str, Any]]:
-        thome = tmp_path / f"tmtb_parity_{label}"
-        thome.mkdir(parents=True)
-        rimg_mod.DATA_ROOT = thome
-        tmtb_mod.STATE_DIR = thome / "tmtb_state"
-        tmtb_mod.JSON_MODE = True
-
-        def _fake_tmtb_drain(source: str | None = None, **kw: Any) -> dict[str, Any]:
-            st = rimg_mod.ImageStore(thome)
-            return ingest_mod.process(st, source=source, **kw)
-
-        fake_md = SimpleNamespace(
-            init_db=lambda: sqlite3.connect(":memory:"),
-            embed_texts=lambda texts, _cfg: [[0.1] * 4 for _ in texts],
-            store_email_chunks=lambda *_a, **_k: None,
-        )
-        tmtb_stdout_buf: list[dict[str, Any]] = []
-
-        def _capture_emit(payload: dict[str, Any], code: int = 0) -> None:
-            _ = code
-            tmtb_stdout_buf.append(dict(payload))
-
-        sample_index_res = {
-            "found": 1,
-            "already_indexed": 0,
-            "new_docs": [
-                {
-                    "doc_id": "tmtb-doc-1",
-                    "title": "AI Capex Note",
-                    "date": today_hkt,
-                    "rank_date": today_hkt,
-                    "chunks": 1,
-                    "source_attribution": "AlphaEngine",
-                    "text": "TMTB_BODY_PARITY",
-                }
-            ],
-            "pending": [],
-            "failures": [],
-            "quota_hit": False,
-            "image_ingestion": _fake_tmtb_drain("tmtb"),
-        }
-        with (
-            patch.dict(sys.modules, {"research_images": rimg_mod, "research_image_ingest": ingest_mod}),
-            patch.object(tmtb_mod, "auth_ready", create_autospec(tmtb_mod.auth_ready, return_value=(True, "ok"))),
-            patch.object(tmtb_mod, "index_window", create_autospec(tmtb_mod.index_window, return_value=sample_index_res)),
-            patch.object(tmtb_mod, "emit", create_autospec(tmtb_mod.emit, side_effect=_capture_emit)),
-        ):
-            tmtb_mod.cmd_sync(SimpleNamespace(date=today_hkt, period="AM", lookback_days=3), fake_md, {})
-        out_p = tmtb_mod.STATE_DIR / f"tmtb_{today_hkt}_AM.json"
-        emitted = dict(tmtb_stdout_buf[0])
-        emitted["output_file"] = Path(emitted["output_file"]).name
-        return out_p.read_bytes(), emitted
-
-    base_tmtb_bytes, base_tmtb_out = _run_tmtb_parity_variant(base_tmtb, base_rimg, base_ingest, "base")
-    head_tmtb_bytes, head_tmtb_out = _run_tmtb_parity_variant(head_tmtb, head_rimg, head_ingest, "head")
-    assert head_tmtb_bytes == base_tmtb_bytes
-    assert head_tmtb_out == base_tmtb_out
-    assert "paused" not in json.loads(head_tmtb_bytes.decode("utf-8"))["image_ingestion"]
-
-
 @pytest.mark.asyncio
 async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_locks(
     tmp_path: Path,
@@ -10311,7 +9210,7 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
     import os
     import threading
     from datetime import timezone as _tz
-    from src.dalton.tools import market_digest_tools as md_tools
+    from plugins.dalton_data.backend.tools import market_digest_tools as md_tools
 
     monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
     if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
@@ -10319,10 +9218,10 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
 
     owner_id = str(uuid.uuid4())
     monkeypatch.setenv("DALTON_MARKET_DIGEST_OWNER_ID", owner_id)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "adm-secret-r5")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-secret-r5")
 
     mdi = _load_module("test_mdi_r5_shadow_decouple", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r5_shadow_decouple", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
 
     hkt = _tz(timedelta(hours=8))
     now_hkt = datetime(2026, 11, 29, 9, 20, tzinfo=hkt)
@@ -10468,20 +9367,23 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=prep_cfg.state_root,
-            market_digest_prepare_config=root / "prep.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=prep_cfg.state_root,
+            prepare_config=root / "prep.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r5",
         )
-        server_obj = object.__new__(bridge_mod.ResearchDataBridge)
-        server_obj.cfg = cfg_stub
         fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
         def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+            kw.pop("host_env_file", None)
             return mdi.prepare_execution_inputs(loaded_cfg, per, eid, now=now_hkt, runner=_runner, env_builder=lambda *a, **k: {}, **kw)
 
         def _bridge_shadow(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+            kw.pop("host_env_file", None)
             with patch.object(
                 mdi,
                 "_start_mail_uds_proxy",
@@ -10492,10 +9394,10 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
         async def _post_bridge(path: str, body: Mapping[str, Any], timeout: float) -> tuple[int, dict[str, Any] | None]:
             _ = timeout
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
+                return await server_obj.handle_prepare(dict(body))
             if path == "/internal/market-digest/shadow-compare":
-                return await server_obj.handle_market_digest_shadow_compare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_shadow_compare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
         async def _slow_token(*_a: Any, **_kw: Any) -> dict[str, Any]:
             token_started.set()
@@ -10903,7 +9805,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))
 
     mdi = _load_module("test_mdi_r6_reject_shadow", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_r6_reject_shadow", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
 
     hkt = _tz(timedelta(hours=8))
     now_hkt = datetime(2026, 11, 29, 9, 10, tzinfo=hkt)
@@ -10929,10 +9831,10 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         python_executable=Path(sys.executable),
         repo_root=REPO_ROOT,
     )
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=tmp_path / "prep.json",
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=prep_cfg.state_root,
+        prepare_config=tmp_path / "prep.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-r6",
     )
@@ -10955,7 +9857,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
     )
     with patch.object(bridge_mod, "_call_prepare_execution_inputs", never_call):
         # 1a. shadow_failure rejected on /prepare
-        st_sf, body_sf = await bridge.handle_market_digest_prepare(
+        st_sf, body_sf = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -10966,7 +9868,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert st_sf == 400 and body_sf["code"] == "unknown_field"
 
         # 1b. shadow_backend rejected on /prepare
-        st_sb, body_sb = await bridge.handle_market_digest_prepare(
+        st_sb, body_sb = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -10977,7 +9879,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert st_sb == 400 and body_sb["code"] == "unknown_field"
 
         # 1c. Gmail-production shadow mail_bundle rejected on /prepare
-        st_mb, body_mb = await bridge.handle_market_digest_prepare(
+        st_mb, body_mb = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11072,7 +9974,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
             "_call_prepare_execution_inputs",
             create_autospec(
                 bridge_mod._call_prepare_execution_inputs,
-                side_effect=lambda cfg, per, eid, **kw: mdi.prepare_execution_inputs(cfg, per, eid, now=now_hkt, runner=_empty_formal_runner, env_builder=lambda *a, **k: {}, **kw),
+                side_effect=lambda cfg, per, eid, **kw: mdi.prepare_execution_inputs(cfg, per, eid, now=now_hkt, runner=_empty_formal_runner, env_builder=lambda *a, **k: {}, **{k: v for k, v in kw.items() if k != "host_env_file"}),
             ),
         ),
         patch.object(
@@ -11080,7 +9982,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
             "_call_run_shadow_compare_inputs",
             create_autospec(
                 bridge_mod._call_run_shadow_compare_inputs,
-                side_effect=lambda cfg, per, eid, **kw: mdi.run_shadow_compare_inputs(cfg, per, eid, now=now_hkt, runner=_empty_formal_runner, env_builder=lambda *a, **k: {}, **kw),
+                side_effect=lambda cfg, per, eid, **kw: mdi.run_shadow_compare_inputs(cfg, per, eid, now=now_hkt, runner=_empty_formal_runner, env_builder=lambda *a, **k: {}, **{k: v for k, v in kw.items() if k != "host_env_file"}),
             ),
         ),
         patch.object(
@@ -11089,7 +9991,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
             create_autospec(mdi._start_mail_uds_proxy, return_value=(fake_uds, b'{"uds_socket_path":"/tmp/r6.sock"}\n')),
         ),
     ):
-        st_ok, body_ok = await bridge.handle_market_digest_prepare(
+        st_ok, body_ok = await bridge.handle_prepare(
             {"period": "AM", "automation_execution_id": exec_id}
         )
         assert st_ok == 200 and body_ok["ok"] is True
@@ -11110,7 +10012,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
                 os.close(fd)
 
         # Both shadow requests work via /internal/market-digest/shadow-compare
-        st_sh1, body_sh1 = await bridge.handle_market_digest_shadow_compare(
+        st_sh1, body_sh1 = await bridge.handle_shadow_compare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11122,7 +10024,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert "--formal-empty-shift" in seen_shadow_argvs[-1]
         assert "--formal-coverage-json" in seen_shadow_argvs[-1]
 
-        st_sh2, body_sh2 = await bridge.handle_market_digest_shadow_compare(
+        st_sh2, body_sh2 = await bridge.handle_shadow_compare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -12053,7 +10955,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))
 
     mdi = _load_module("test_mdi_shadow_acc_item3", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module("test_bridge_shadow_acc_item3", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
 
     hkt = _tz(timedelta(hours=8))
     now_hkt = datetime(2026, 11, 29, 9, 20, tzinfo=hkt)
@@ -12093,15 +10995,16 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         mdi.run_json_command,
         side_effect=AssertionError("shadow subprocess must not run when formal batch is incomplete/unbound"),
     )
-    bridge = object.__new__(bridge_mod.ResearchDataBridge)
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=tmp_path / "prep.json",
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=prep_cfg.state_root,
+        prepare_config=tmp_path / "prep.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-item3",
     )
 
     def _call_shadow(cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+        kw.pop("host_env_file", None)
         return mdi.run_shadow_compare_inputs(
             cfg,
             per,
@@ -12160,7 +11063,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
     ):
         # 1. Unbound execution ID MUST be rejected (no fallback to covering attempt!)
         exec_unbound = str(uuid.uuid4())
-        st1, body1 = await bridge.handle_market_digest_shadow_compare(
+        st1, body1 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "AM", "automation_execution_id": exec_unbound, "mail_bundle": shadow_bundle}
         )
         assert st1 == 409
@@ -12169,7 +11072,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         assert body1["reason"] == "binding_missing"
 
         # 2. Period mismatch on bound execution MUST be rejected
-        st2, body2 = await bridge.handle_market_digest_shadow_compare(
+        st2, body2 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "PM", "automation_execution_id": exec_done, "mail_bundle": shadow_bundle}
         )
         assert st2 == 409
@@ -12190,7 +11093,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         mdi._save_attempt(prep_cfg.state_root, running_attempt)
         mdi._bind_attempt(prep_cfg.state_root, exec_running, "PM", running_attempt)
 
-        st3, body3 = await bridge.handle_market_digest_shadow_compare(
+        st3, body3 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "PM", "automation_execution_id": exec_running, "mail_bundle": shadow_bundle}
         )
         assert st3 == 409
@@ -12204,7 +11107,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         archived_am = prep_cfg.state_root / "batches" / "AM" / today_hkt / "digest_source.json"
         assert archived_am.is_file() and live_am.is_file()
         archived_am.unlink()
-        st4, body4 = await bridge.handle_market_digest_shadow_compare(
+        st4, body4 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "AM", "automation_execution_id": exec_done, "mail_bundle": shadow_bundle}
         )
         assert st4 == 409

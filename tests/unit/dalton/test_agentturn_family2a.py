@@ -1112,10 +1112,9 @@ def test_documented_commands_run_in_skill_order(tmp_path: Path) -> None:
 def test_sentiment_coverage_and_utc_window() -> None:
     from datetime import timezone
 
-    scripts_dalton = REPO_ROOT / "scripts" / "dalton"
-    if str(scripts_dalton) not in sys.path:
-        sys.path.insert(0, str(scripts_dalton))
-    import researchdata_bridge as rb
+    from scripts.dalton.research_runtime.legacy_shared import (
+        normalize_x_timeline_output,
+    )
 
     sentiment = _sentiment()
 
@@ -1124,7 +1123,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
     assert win_evening["summary_date"] == "2026-11-12"
     assert win_evening["start_date"] == "2026-11-12"
     assert win_evening["end_date"] == "2026-11-13"
-    bridge_evening = rb._normalize_x_timeline_output(
+    bridge_evening = normalize_x_timeline_output(
         {
             "items": [
                 {
@@ -1173,7 +1172,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
                 "user": {"screenName": "xiaomustock", "name": "xiaomustock"},
             }
         )
-    bridge_covered = rb._normalize_x_timeline_output(
+    bridge_covered = normalize_x_timeline_output(
         {"items": raw_49, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1201,7 +1200,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
             "user": {"screenName": "nft_hu", "name": "nft_hu"},
         }
     )
-    bridge_51 = rb._normalize_x_timeline_output(
+    bridge_51 = normalize_x_timeline_output(
         {"items": raw_51, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1210,7 +1209,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
     )
     assert bridge_51["truncated"] is True
 
-    bridge_pinned = rb._normalize_x_timeline_output(
+    bridge_pinned = normalize_x_timeline_output(
         {
             "items": [
                 {
@@ -1316,7 +1315,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
             "user": {"screenName": "degentradingLSD", "name": "degentradingLSD"},
         }
     )
-    bridge_50_plus_1 = rb._normalize_x_timeline_output(
+    bridge_50_plus_1 = normalize_x_timeline_output(
         {"items": raw_50_plus_1, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1332,7 +1331,7 @@ def test_sentiment_coverage_and_utc_window() -> None:
         }
         for idx in range(51)
     ]
-    bridge_51_only = rb._normalize_x_timeline_output(
+    bridge_51_only = normalize_x_timeline_output(
         {"items": raw_51_only, "hasMore": False},
         operation="tweets",
         count=50,

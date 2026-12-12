@@ -2,8 +2,8 @@
 `ingest_research` router.
 
 Routing follows "who is speaking" (`.agy/ref/openclaw_AGENTS_ingest.md` rule 2,
-user decision 2026-10-19): sell-side voices go to sales notes (OpenClaw
-market-digest `add-note`, run host-side by the researchdata bridge); expert
+user decision 2026-10-19): sell-side voices go to sales notes (the host-side
+sales-notes `add-note` endpoint); expert
 calls, company meetings and everything else go to the company wiki. A
 workspace whose `dalton_auto_ingest` config flag is on ingests confirmed
 material without the two-step preview and answers with a one-line receipt;

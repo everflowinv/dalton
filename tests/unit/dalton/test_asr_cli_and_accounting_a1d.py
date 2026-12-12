@@ -1290,8 +1290,8 @@ async def test_usage_accounting_colleague_workspace_failed_and_retried_attempts_
         assert a1_rec["duration_seconds"] == 60.0
         assert a1_rec["segment_count"] == 1
 
-        # Bridge JSONL ledger also has exactly 1 record for (job_id, attempt=1)
-        mgr = bridge._asr_job_manager()
+        # Transcription service JSONL ledger also has exactly 1 record for (job_id, attempt=1)
+        mgr = bridge
         bridge_jsonl_a1 = mgr.read_usage_ledger()
         assert len(bridge_jsonl_a1) == 1
         assert bridge_jsonl_a1[0]["job_id"] == job_id
@@ -2087,7 +2087,7 @@ async def test_fix3_raw_provider_response_streamed_or_marked_unavailable_without
     _wire_ledger_and_bridge(monkeypatch, ledger, bridge)
 
     async def _bridge_raw_stream(job_id_arg: str) -> tuple[int, Any]:
-        code, body_or_path = await bridge.handle_transcription_raw_result(job_id_arg)
+        code, body_or_path = await bridge.get_job_raw_result(job_id_arg)
         if code != 200 or not isinstance(body_or_path, Path):
             return code, body_or_path
 
@@ -2310,8 +2310,8 @@ async def test_fix5_periodic_reconciliation_loop_syncs_active_jobs_and_lifespan_
         job_id=job_id,
     )
 
-    # Wait for bridge worker to finish in background WITHOUT any CLI or HTTP status polling
-    mgr = bridge._asr_job_manager()
+    # Wait for transcription worker to finish in background WITHOUT any CLI or HTTP status polling
+    mgr = bridge
     for _ in range(50):
         st = mgr.read_state(job_id)
         if st and st.get("status") == "succeeded":

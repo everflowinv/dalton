@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -50,13 +50,11 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON_DIR = REPO_ROOT / "scripts" / "dalton"
 RESEARCH_RUNTIME_DIR = SCRIPTS_DALTON_DIR / "research_runtime"
 RESEARCH_SCRIPTS_DIR = RESEARCH_RUNTIME_DIR / "scripts"
-OPS_PROD_DIR = SCRIPTS_DALTON_DIR / "ops" / "prod"
 
 for _p in (
     str(SCRIPTS_DALTON_DIR),
     str(RESEARCH_RUNTIME_DIR),
     str(RESEARCH_SCRIPTS_DIR),
-    str(OPS_PROD_DIR),
 ):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -64,27 +62,15 @@ for _p in (
 import alphaengine_lock as ae_lock_mod  # noqa: E402
 import alphaengine_search_cache as ae_cache_mod  # noqa: E402
 import data_gateway as dg_mod  # noqa: E402
-import export_ops_status as ops_status_mod  # noqa: E402
 from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
 from host_connectors.market_regime import MarketRegimeConnector  # noqa: E402
 import legacy_shared  # noqa: E402
-import researchdata_bridge as bridge_mod  # noqa: E402
 
 from tests.unit.dalton.test_researchdata_connectors_b4_r3 import (  # noqa: E402
     _clean_env,
-    _make_bridge,
     _make_httpx_async_client_double,
     _make_httpx_response_double,
 )
-
-
-def _unwrap_bridge_rpc_payload(rpc_reply: dict[str, Any]) -> dict[str, Any]:
-    res = rpc_reply.get("result") or {}
-    blocks = res.get("content") or []
-    if blocks and isinstance(blocks[0], dict) and isinstance(blocks[0].get("text"), str):
-        return json.loads(blocks[0]["text"])
-    sc = res.get("structuredContent")
-    return dict(sc) if isinstance(sc, dict) else {}
 
 
 # ---------------------------------------------------------------------------
@@ -97,194 +83,162 @@ async def test_r5_item1_shutdown_drains_blocked_ledger_publish_and_receipt_write
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both legacy bridge and host MUST stop admission, wait for blocked ledger publish and
+    """Host AlphaEngineConnector MUST stop admission, wait for blocked ledger publish and
     blocked receipt writes to exit, and ONLY THEN release `.alphaengine.owner.lock` so a late
     publish can never overwrite a new lock holder's usage ledger."""
     _clean_env(monkeypatch, app_env="dalton")
 
-    # --- Part A: Blocked ledger publish during shutdown (legacy bridge & host) ---
-    for side in ("legacy", "host"):
-        side_dir = tmp_path / f"ledger_{side}"
-        side_dir.mkdir(parents=True, exist_ok=True)
-        ownership_file = side_dir / "handoff-journal.json"
-        monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
-        owner_name = (
-            ae_lock_mod.OWNER_LEGACY_BRIDGE if side == "legacy" else ae_lock_mod.OWNER_RESEARCH_HOST
+    # --- Part A: Blocked ledger publish during shutdown (host) ---
+    side = "host"
+    side_dir = tmp_path / f"ledger_{side}"
+    side_dir.mkdir(parents=True, exist_ok=True)
+    ownership_file = side_dir / "handoff-journal.json"
+    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
+    ownership_file.write_text(
+        json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST, "operation_id": "op-host"}),
+        encoding="utf-8",
+    )
+
+    cache_db = side_dir / "ae_cache.sqlite3"
+    usage_file = side_dir / "bridge-usage.json"
+    holder = AlphaEngineConnector(
+        cache_db=cache_db,
+        usage_file=usage_file,
+        alphaengine_usage_file=side_dir / "ae.jsonl",
+        query_log_dir=side_dir / "ae_q",
+        ownership_file=ownership_file,
+    )
+    holder.initialize_from_ownership()
+    cache_obj = holder.cache
+
+    publish_entered = threading.Event()
+    release_publish = threading.Event()
+    orig_write_usage = ae_cache_mod._write_usage_json_atomic
+
+    def _blocking_write_usage(u_path: Path, data: dict[str, Any]) -> None:
+        publish_entered.set()
+        assert release_publish.wait(timeout=5.0), "timed out waiting to unblock ledger publish"
+        orig_write_usage(u_path, data)
+
+    monkeypatch.setattr(ae_cache_mod, "_write_usage_json_atomic", _blocking_write_usage)
+
+    fixed_now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    write_task = asyncio.create_task(
+        cache_obj.record_doc_read_and_publish("doc-old-1", 1200, usage_file, now=fixed_now)
+    )
+    for _ in range(200):
+        if publish_entered.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert publish_entered.is_set(), "host: ledger publish never started"
+
+    write_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await write_task
+
+    shutdown_task = asyncio.create_task(holder.shutdown())
+    await asyncio.sleep(0.08)
+
+    # 1) Admission MUST already be stopped
+    assert holder.draining is True
+    denied = await holder.call_tool(
+        "list_filters",
+        {"filter_type": "categories"},
+        active_caps=frozenset({CapabilityId.ALPHAENGINE}),
+    )
+    assert denied["ok"] is False and denied["error_code"] == "service_draining"
+
+    # 2) Owner lock MUST STILL BE HELD while ledger publish thread is blocked!
+    assert not shutdown_task.done(), "host: shutdown returned before blocked publish finished"
+    probe_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
+    with pytest.raises(ae_lock_mod.AlphaEngineLockBusyError):
+        probe_lock.acquire(timeout_s=0.05)
+
+    # 3) Unblock publish -> shutdown finishes and releases lock
+    monkeypatch.setattr(ae_cache_mod, "_write_usage_json_atomic", orig_write_usage)
+    release_publish.set()
+    await asyncio.wait_for(shutdown_task, timeout=5.0)
+
+    # 4) New holder now acquires lock cleanly and records a second doc read; final ledger is NOT overwritten
+    new_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
+    new_lock.acquire(timeout_s=1.0)
+    try:
+        new_cache = ae_cache_mod.AlphaEngineSearchCache(
+            cache_db, lock_check_fn=lambda: new_lock.held
         )
-        ownership_file.write_text(
-            json.dumps({"alphaengine_target_owner": owner_name, "operation_id": f"op-{side}"}),
-            encoding="utf-8",
+        new_cache.initialize_sync()
+        new_cache.sync_usage_ledger_on_startup_sync(usage_file)
+        new_cache.record_doc_read_and_publish_sync(
+            "doc-new-2", 800, usage_file, now=fixed_now + 10.0
         )
-
-        if side == "legacy":
-            holder = _make_bridge(side_dir)
-            holder.initialize_alphaengine_on_startup()
-            cache_db = holder.cfg.alphaengine_cache_db
-            usage_file = holder.cfg.usage_file
-            cache_obj = holder._get_alphaengine_search_cache()
-        else:
-            cache_db = side_dir / "ae_cache.sqlite3"
-            usage_file = side_dir / "bridge-usage.json"
-            holder = AlphaEngineConnector(
-                cache_db=cache_db,
-                usage_file=usage_file,
-                alphaengine_usage_file=side_dir / "ae.jsonl",
-                query_log_dir=side_dir / "ae_q",
-                ownership_file=ownership_file,
-            )
-            holder.initialize_from_ownership()
-            cache_obj = holder.cache
-
-        publish_entered = threading.Event()
-        release_publish = threading.Event()
-        orig_write_usage = ae_cache_mod._write_usage_json_atomic
-
-        def _blocking_write_usage(u_path: Path, data: dict[str, Any]) -> None:
-            publish_entered.set()
-            assert release_publish.wait(timeout=5.0), "timed out waiting to unblock ledger publish"
-            orig_write_usage(u_path, data)
-
-        monkeypatch.setattr(ae_cache_mod, "_write_usage_json_atomic", _blocking_write_usage)
-
-        fixed_now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc).timestamp()
-        write_task = asyncio.create_task(
-            cache_obj.record_doc_read_and_publish("doc-old-1", 1200, usage_file, now=fixed_now)
-        )
-        for _ in range(200):
-            if publish_entered.is_set():
-                break
-            await asyncio.sleep(0.01)
-        assert publish_entered.is_set(), f"{side}: ledger publish never started"
-
-        # Cancel caller coroutine while underlying OS thread stays blocked between SQLite commit and JSON publish!
-        write_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await write_task
-
-        shutdown_task = asyncio.create_task(
-            holder.close() if side == "legacy" else holder.shutdown()
-        )
-        await asyncio.sleep(0.08)
-
-        # 1) Admission MUST already be stopped
-        if side == "legacy":
-            assert holder._alphaengine_draining is True
-            with pytest.raises(bridge_mod._AlphaEngineRequestDenied):
-                async with holder._admit_alphaengine_request():
-                    pass
-        else:
-            assert holder.draining is True
-            denied = await holder.call_tool(
-                "list_filters",
-                {"filter_type": "categories"},
-                active_caps=frozenset({CapabilityId.ALPHAENGINE}),
-            )
-            assert denied["ok"] is False and denied["error_code"] == "service_draining"
-
-        # 2) Owner lock MUST STILL BE HELD while ledger publish thread is blocked!
-        assert not shutdown_task.done(), f"{side}: shutdown returned before blocked publish finished"
-        probe_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-        with pytest.raises(ae_lock_mod.AlphaEngineLockBusyError):
-            probe_lock.acquire(timeout_s=0.05)
-
-        # 3) Unblock publish -> shutdown finishes and releases lock
-        monkeypatch.setattr(ae_cache_mod, "_write_usage_json_atomic", orig_write_usage)
-        release_publish.set()
-        await asyncio.wait_for(shutdown_task, timeout=5.0)
-
-        # 4) New holder now acquires lock cleanly and records a second doc read; final ledger is NOT overwritten
-        new_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-        new_lock.acquire(timeout_s=1.0)
-        try:
-            new_cache = ae_cache_mod.AlphaEngineSearchCache(
-                cache_db, lock_check_fn=lambda: new_lock.held
-            )
-            new_cache.initialize_sync()
-            new_cache.sync_usage_ledger_on_startup_sync(usage_file)
-            new_cache.record_doc_read_and_publish_sync(
-                "doc-new-2", 800, usage_file, now=fixed_now + 10.0
-            )
-            final_json = json.loads(usage_file.read_text(encoding="utf-8"))
-            assert final_json["2026-11-28"]["calls"] == 2
-            assert final_json["2026-11-28"]["total_calls"] == 2
-            assert final_json["2026-11-28"]["chars"] == 2000
-        finally:
-            new_lock.release()
+        final_json = json.loads(usage_file.read_text(encoding="utf-8"))
+        assert final_json["2026-11-28"]["calls"] == 2
+        assert final_json["2026-11-28"]["total_calls"] == 2
+        assert final_json["2026-11-28"]["chars"] == 2000
+    finally:
+        new_lock.release()
 
     # --- Part B: Blocked receipt write during prepare-handoff + concurrent shutdown ---
-    for side in ("legacy", "host"):
-        side_dir = tmp_path / f"receipt_{side}"
-        side_dir.mkdir(parents=True, exist_ok=True)
-        ownership_file = side_dir / "handoff-journal.json"
-        monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
-        owner_name = (
-            ae_lock_mod.OWNER_LEGACY_BRIDGE if side == "legacy" else ae_lock_mod.OWNER_RESEARCH_HOST
-        )
-        ownership_file.write_text(
-            json.dumps({"alphaengine_target_owner": owner_name, "operation_id": f"op-r-{side}"}),
-            encoding="utf-8",
-        )
+    side_dir = tmp_path / "receipt_host"
+    side_dir.mkdir(parents=True, exist_ok=True)
+    ownership_file = side_dir / "handoff-journal.json"
+    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
+    ownership_file.write_text(
+        json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST, "operation_id": "op-r-host"}),
+        encoding="utf-8",
+    )
 
-        if side == "legacy":
-            holder = _make_bridge(side_dir)
-            holder.initialize_alphaengine_on_startup()
-            cache_db = holder.cfg.alphaengine_cache_db
-        else:
-            cache_db = side_dir / "ae_cache.sqlite3"
-            holder = AlphaEngineConnector(
-                cache_db=cache_db,
-                usage_file=side_dir / "bridge-usage.json",
-                alphaengine_usage_file=side_dir / "ae.jsonl",
-                query_log_dir=side_dir / "ae_q",
-                ownership_file=ownership_file,
-            )
-            holder.initialize_from_ownership()
+    cache_db = side_dir / "ae_cache.sqlite3"
+    holder = AlphaEngineConnector(
+        cache_db=cache_db,
+        usage_file=side_dir / "bridge-usage.json",
+        alphaengine_usage_file=side_dir / "ae.jsonl",
+        query_log_dir=side_dir / "ae_q",
+        ownership_file=ownership_file,
+    )
+    holder.initialize_from_ownership()
 
-        receipt_entered = threading.Event()
-        release_receipt = threading.Event()
-        orig_write_atomic = ae_lock_mod._write_json_atomic
+    receipt_entered = threading.Event()
+    release_receipt = threading.Event()
+    orig_write_atomic = ae_lock_mod._write_json_atomic
 
-        def _blocking_receipt_json(target: Path, payload: dict[str, Any], *, prefix: str) -> Path:
-            if "receipt" in prefix:
-                receipt_entered.set()
-                assert release_receipt.wait(timeout=5.0), "timed out waiting to unblock receipt write"
-            return orig_write_atomic(target, payload, prefix=prefix)
+    def _blocking_receipt_json(target: Path, payload: dict[str, Any], *, prefix: str) -> Path:
+        if "receipt" in prefix:
+            receipt_entered.set()
+            assert release_receipt.wait(timeout=5.0), "timed out waiting to unblock receipt write"
+        return orig_write_atomic(target, payload, prefix=prefix)
 
-        monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", _blocking_receipt_json)
+    monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", _blocking_receipt_json)
 
-        prep_task = asyncio.create_task(
-            holder.handle_alphaengine_prepare_handoff("POST", {"operation_id": f"op-shut-{side}"})
-            if side == "legacy"
-            else holder.handle_prepare_handoff("POST", {"operation_id": f"op-shut-{side}"})
-        )
-        for _ in range(200):
-            if receipt_entered.is_set():
-                break
-            await asyncio.sleep(0.01)
-        assert receipt_entered.is_set(), f"{side}: receipt write never started"
+    prep_task = asyncio.create_task(
+        holder.handle_prepare_handoff("POST", {"operation_id": "op-shut-host"})
+    )
+    for _ in range(200):
+        if receipt_entered.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert receipt_entered.is_set(), "host: receipt write never started"
 
-        shutdown_task = asyncio.create_task(
-            holder.close() if side == "legacy" else holder.shutdown()
-        )
-        await asyncio.sleep(0.08)
+    shutdown_task = asyncio.create_task(holder.shutdown())
+    await asyncio.sleep(0.08)
 
-        # Lock MUST NOT be released while receipt write thread is still blocked!
-        assert not shutdown_task.done(), f"{side}: shutdown released lock while receipt write was blocked"
-        probe_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-        with pytest.raises(ae_lock_mod.AlphaEngineLockBusyError):
-            probe_lock.acquire(timeout_s=0.05)
+    # Lock MUST NOT be released while receipt write thread is still blocked!
+    assert not shutdown_task.done(), "host: shutdown released lock while receipt write was blocked"
+    probe_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
+    with pytest.raises(ae_lock_mod.AlphaEngineLockBusyError):
+        probe_lock.acquire(timeout_s=0.05)
 
-        release_receipt.set()
-        code, body = await asyncio.wait_for(prep_task, timeout=5.0)
-        assert code == 200 and body["handoff_ready"] is True
-        await asyncio.wait_for(shutdown_task, timeout=5.0)
-        monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", orig_write_atomic)
+    release_receipt.set()
+    code, body = await asyncio.wait_for(prep_task, timeout=5.0)
+    assert code == 200 and body["handoff_ready"] is True
+    await asyncio.wait_for(shutdown_task, timeout=5.0)
+    monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", orig_write_atomic)
 
-        check_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-        check_lock.acquire(timeout_s=1.0)
-        check_lock.release()
-        saved_receipt = ae_lock_mod.read_handoff_receipt(cache_db)
-        assert saved_receipt is not None and saved_receipt["operation_id"] == f"op-shut-{side}"
+    check_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
+    check_lock.acquire(timeout_s=1.0)
+    check_lock.release()
+    saved_receipt = ae_lock_mod.read_handoff_receipt(cache_db)
+    assert saved_receipt is not None and saved_receipt["operation_id"] == "op-shut-host"
 
 
 # ---------------------------------------------------------------------------
@@ -358,177 +312,55 @@ async def test_r5_item2_alphaengine_shared_business_failure_and_http_429_parity(
     )
     ae.initialize_from_ownership()
 
-    # --- Legacy bridge setup ---
-    leg_dir = tmp_path / "legacy"
-    leg_dir.mkdir()
-    leg_own = leg_dir / "handoff-journal.json"
-    leg_own.write_text(json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_LEGACY_BRIDGE}), encoding="utf-8")
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(leg_own))
-    bridge = _make_bridge(leg_dir)
-    bridge.initialize_alphaengine_on_startup()
-    leg_mode: dict[str, Any] = {"kind": "business_fail"}
-
-    async def _leg_stdio_rpc(reqs: list[dict[str, Any]], *, timeout_s: float = 30.0) -> list[dict[str, Any]]:
-        req_id = reqs[0].get("id", 1)
-        kind = leg_mode["kind"]
-        if kind == "http_429":
-            payload = {"ok": False, "status": "error", "status_code": 429, "error": "HTTP 429 Too Many Requests"}
-        elif kind == "business_fail":
-            payload = {
-                "ok": True,
-                "data": {
-                    "isError": False,
-                    "structuredContent": {"ok": False, "status": "error", "error": "文档不存在或无权限"},
-                },
-            }
-        else:
-            payload = {
-                "ok": True,
-                "data": {
-                    "structuredContent": {
-                        "results": [{"doc_id": "doc-seed-1", "title": "Seeded Report"}],
-                        "returned": 1,
-                        "cursor": "cur-live-1",
-                        "has_more": True,
-                    }
-                },
-            }
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "isError": False,
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-                },
-            }
-        ]
-
-    stdio_spy = create_autospec(_leg_stdio_rpc, side_effect=_leg_stdio_rpc)
-    bridge._run_stdio_rpc = stdio_spy
-
     try:
         # 1) Structured business failure (`isError=false`, `structuredContent.ok=false`) on search_library:
-        #    BOTH sides return ok=False and DO NOT write to search cache!
+        #    returns ok=False and DOES NOT write to search cache!
         host_mode["kind"] = "business_fail"
-        leg_mode["kind"] = "business_fail"
         h_sfail = await ae.call_tool(
             "search_library",
             {"query": "biz-fail-query", "start": "2026-11-01", "end": "2026-11-28"},
             active_caps=frozenset({CapabilityId.ALPHAENGINE}),
         )
-        l_sfail = _unwrap_bridge_rpc_payload(
-            await bridge.handle_tools_call(
-                10,
-                {
-                    "name": "research",
-                    "arguments": {
-                        "route": "alphaengine",
-                        "operation": "search_library",
-                        "query": "biz-fail-query",
-                        "start": "2026-11-01",
-                        "end": "2026-11-28",
-                    },
-                },
-            )
-        )
         assert h_sfail["ok"] is False
-        assert l_sfail["ok"] is False
         h_plan = ae_cache_mod.prepare_alphaengine_search_request(
             {"query": "biz-fail-query", "date_from": "2026-11-01", "date_to": "2026-11-28"},
             op=ae_cache_mod.OP_SEARCH_LIBRARY,
         )
         h_hit, _ = await ae.cache.get(h_plan.cache_key, h_plan.base_key, h_plan.req_limit, op=ae_cache_mod.OP_SEARCH_LIBRARY)
-        l_hit, _ = await bridge._get_alphaengine_search_cache().get(
-            h_plan.cache_key, h_plan.base_key, h_plan.req_limit, op=ae_cache_mod.OP_SEARCH_LIBRARY
-        )
-        assert h_hit is None and l_hit is None, "Failed search MUST NOT be written to cache"
+        assert h_hit is None, "Failed search MUST NOT be written to cache"
 
         # 2) Structured business failure on get_document:
-        #    BOTH sides return ok=False, DO NOT count daily usage, and log ok=False, count=0 in JSONL!
+        #    returns ok=False, DOES NOT count daily usage, and logs ok=False, count=0 in JSONL!
         h_dfail = await ae.call_tool(
             "get_document",
             {"doc_id": "doc-fail-99"},
             active_caps=frozenset({CapabilityId.ALPHAENGINE}),
         )
-        l_dfail = _unwrap_bridge_rpc_payload(
-            await bridge.handle_tools_call(
-                11,
-                {
-                    "name": "research",
-                    "arguments": {
-                        "route": "alphaengine",
-                        "operation": "get_document",
-                        "params": {"doc_id": "doc-fail-99"},
-                    },
-                },
-            )
-        )
         assert h_dfail["ok"] is False
-        assert l_dfail["ok"] is False
         assert not (host_dir / "bridge-usage.json").exists()
-        assert not bridge.cfg.usage_file.exists()
         h_jsonl_lines = [json.loads(ln) for ln in (host_dir / "ae_usage.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
-        l_jsonl_lines = [json.loads(ln) for ln in bridge.cfg.alphaengine_usage_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
         assert h_jsonl_lines[-1]["operation"] == "get_document" and h_jsonl_lines[-1]["ok"] is False and h_jsonl_lines[-1]["count"] == 0
-        assert l_jsonl_lines[-1]["operation"] == "get_document" and l_jsonl_lines[-1]["ok"] is False and l_jsonl_lines[-1]["count"] == 0
 
-        # 3) HTTP 429 on search_library -> trips breaker AND serves stale cache (with cursor stripped) on BOTH sides!
+        # 3) HTTP 429 on search_library -> trips breaker AND serves stale cache (with cursor stripped)!
         host_mode["kind"] = "ok"
-        leg_mode["kind"] = "ok"
         h_seed = await ae.call_tool(
             "search_library",
             {"query": "rate-limit-test", "start": "2026-11-01", "end": "2026-11-28"},
             active_caps=frozenset({CapabilityId.ALPHAENGINE}),
         )
-        l_seed = _unwrap_bridge_rpc_payload(
-            await bridge.handle_tools_call(
-                12,
-                {
-                    "name": "research",
-                    "arguments": {
-                        "route": "alphaengine",
-                        "operation": "search_library",
-                        "query": "rate-limit-test",
-                        "start": "2026-11-01",
-                        "end": "2026-11-28",
-                    },
-                },
-            )
-        )
-        assert h_seed["ok"] is True and l_seed["ok"] is True
+        assert h_seed["ok"] is True
 
         # Now force fresh=True and return HTTP 429 -> trips breaker + falls back to stale cache!
         host_mode["kind"] = "http_429"
-        leg_mode["kind"] = "http_429"
         h_429 = await ae.call_tool(
             "search_library",
             {"query": "rate-limit-test", "start": "2026-11-01", "end": "2026-11-28", "params": {"fresh": True}},
             active_caps=frozenset({CapabilityId.ALPHAENGINE}),
         )
-        l_429 = _unwrap_bridge_rpc_payload(
-            await bridge.handle_tools_call(
-                13,
-                {
-                    "name": "research",
-                    "arguments": {
-                        "route": "alphaengine",
-                        "operation": "search_library",
-                        "query": "rate-limit-test",
-                        "start": "2026-11-01",
-                        "end": "2026-11-28",
-                        "params": {"fresh": True},
-                    },
-                },
-            )
-        )
         assert ae.breaker.is_open() is True
-        assert bridge._get_ae_search_breaker().is_open() is True
         assert h_429["ok"] is True and h_429.get("stale") is True and h_429.get("stale_reason") == "quota"
-        assert l_429["ok"] is True and l_429.get("stale") is True and l_429.get("stale_reason") == "quota"
         assert h_429.get("cursor") is None
         assert (h_429.get("data") or {}).get("structuredContent", {}).get("cursor") is None
-        assert l_429.get("cursor_unavailable") == "stale"
         assert h_429.get("cursor_unavailable") == "stale"
 
         # 4) HTTP 429 on get_document -> rate_limited error, zero usage counted!
@@ -541,7 +373,6 @@ async def test_r5_item2_alphaengine_shared_business_failure_and_http_429_parity(
         assert not (host_dir / "bridge-usage.json").exists()
     finally:
         await ae.shutdown()
-        await bridge.close()
 
 
 # ---------------------------------------------------------------------------
@@ -550,48 +381,20 @@ async def test_r5_item2_alphaengine_shared_business_failure_and_http_429_parity(
 
 
 @pytest.mark.asyncio
-async def test_r5_item3_public_stdio_real_tool_calls_vs_probes_and_observation_metrics(
+async def test_r5_item3_public_stdio_real_tool_calls_vs_probes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Real `dalton_sec` / `dalton_macro` tool calls (success, failure, timeout) across
     in-sandbox `mcp_client_runtime` + `ProvenanceMiddleware`, direct MCP, and settled
-    background commands MUST drive `public_stdio_sources`, while data-map probes record
-    separately under `probes` and never inflate real success samples."""
+    background commands MUST drive `public_stdio_metrics.json` `sources`, while data-map
+    probes record separately under `probes` and never inflate real success samples."""
 
     stdio_file = tmp_path / "public_stdio_metrics.json"
-    obs_file = tmp_path / "short_observation_metrics.json"
     trace_file = tmp_path / "sandbox_mcp_trace.jsonl"
     monkeypatch.setenv("DALTON_PUBLIC_STDIO_METRICS_FILE", str(stdio_file))
     monkeypatch.setenv("MCP_TRACE_FILE", str(trace_file))
-
-    t0 = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
-    host_health = {
-        "ok": True,
-        "boot_id": "host-b1",
-        "draining": False,
-        "connector_metrics": {"alphaengine": {"requests": 1, "ok": 1, "errors": 0, "timeouts": 0}},
-        "ingest_metrics": {"wiki": {"requests": 0, "ok": 0, "errors": 0, "timeouts": 0}},
-    }
-    bridge_health = {
-        "ok": True,
-        "boot_id": "bridge-b1",
-        "draining": False,
-        "route_metrics": {"alphaengine": {"real": 1, "real_ok": 1, "failures": 0, "timeouts": 0}},
-        "legacy_forwarded_calls_by_route": {},
-        "legacy_forwarded_ingests_by_target": {},
-    }
-
-    def _fetcher(url: str) -> tuple[int, dict[str, Any]]:
-        return (200, host_health) if "8951" in url else (200, bridge_health)
-
     stdio_file.write_text(json.dumps({"schema_version": 2, "series_id": "s-r5", "sources": {}, "probes": {}}), encoding="utf-8")
-    st0 = ops_status_mod.sample_short_observation_metrics(
-        obs_file, public_stdio_metrics_path=stdio_file, now=t0, fetcher=_fetcher
-    )
-    assert st0["public_stdio_baseline_established"] is True
-    assert st0["public_stdio_sources"]["dalton_sec"]["accumulated"]["ok"] == 0
-    assert st0["public_stdio_sources"]["dalton_macro"]["accumulated"]["ok"] == 0
 
     # 1. Run data-map probes (sec_filings ok, fred ok, treasury timeout) -> MUST NOT touch `sources`!
     sem = asyncio.Semaphore(2)
@@ -611,12 +414,6 @@ async def test_r5_item3_public_stdio_real_tool_calls_vs_probes_and_observation_m
     assert probes_after_probes["dalton_sec"]["ok"] == 1
     assert probes_after_probes["dalton_macro"]["ok"] == 1
     assert probes_after_probes["dalton_macro"]["timeouts"] == 1
-
-    st1 = ops_status_mod.sample_short_observation_metrics(
-        obs_file, public_stdio_metrics_path=stdio_file, now=t0 + timedelta(seconds=30), fetcher=_fetcher
-    )
-    assert st1["public_stdio_sources"]["dalton_sec"]["accumulated"] == {"requests": 0, "ok": 0, "failures": 0, "timeouts": 0}
-    assert st1["public_stdio_sources"]["dalton_macro"]["accumulated"] == {"requests": 0, "ok": 0, "failures": 0, "timeouts": 0}
 
     # 2. Drive REAL in-sandbox `mcp_client_runtime`: success, business error, JSON-RPC error, and TimeoutError
     val_ok = mcp_client_runtime._settle_reply(
@@ -698,16 +495,25 @@ async def test_r5_item3_public_stdio_real_tool_calls_vs_probes_and_observation_m
     # 5. Background settled command trace outcome (1 real macro ok)
     assert record_public_stdio_trace_outcomes([{"server": "dalton_macro", "tool": "get_fred_series"}]) == 1
 
-    # 6. Verify short-observation real deltas reflect ONLY the real tool calls (zero probe inflation)!
-    st2 = ops_status_mod.sample_short_observation_metrics(
-        obs_file, public_stdio_metrics_path=stdio_file, now=t0 + timedelta(seconds=60), fetcher=_fetcher
-    )
-    sec_acc = st2["public_stdio_sources"]["dalton_sec"]["accumulated"]
-    macro_acc = st2["public_stdio_sources"]["dalton_macro"]["accumulated"]
-    assert sec_acc == {"requests": 3, "ok": 2, "failures": 1, "timeouts": 0}
-    assert macro_acc == {"requests": 4, "ok": 1, "failures": 3, "timeouts": 2}
-    assert st2["public_stdio_probes"]["dalton_sec"]["last_raw"]["ok"] == 1
-    assert st2["public_stdio_probes"]["dalton_macro"]["last_raw"]["timeouts"] == 1
+    # 6. Verify persisted real counters reflect ONLY the real tool calls (zero probe inflation)!
+    sources_final, probes_final = load_public_stdio_metrics_document(stdio_file)
+    assert sources_final is not None and probes_final is not None
+    sec_src = sources_final["dalton_sec"]
+    macro_src = sources_final["dalton_macro"]
+    assert {k: sec_src[k] for k in ("requests", "ok", "failures", "timeouts")} == {
+        "requests": 3,
+        "ok": 2,
+        "failures": 1,
+        "timeouts": 0,
+    }
+    assert {k: macro_src[k] for k in ("requests", "ok", "failures", "timeouts")} == {
+        "requests": 4,
+        "ok": 1,
+        "failures": 3,
+        "timeouts": 2,
+    }
+    assert probes_final["dalton_sec"]["ok"] == 1
+    assert probes_final["dalton_macro"]["timeouts"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -751,7 +557,6 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
         ticker="ACME", query="", start="2026-01-01", end="2026-11-28", limit=5, timeout=30
     )
     leg_raw = dg_mod.fetch_transcripts(reg, dg_args, None)
-    bridge_mod._apply_error_and_empty_contract("research", "transcript", "transcript", leg_raw, {})
 
     assert leg_raw["ok"] is False
     assert leg_raw.get("empty_reason") is None
@@ -910,14 +715,6 @@ async def test_r5_item5_transcript_usage_count_supports_transcripts_results_and_
     """Legacy bridge and host MUST extract identical transcript candidate counts for
     `transcripts`, `results`, and `items` payload structures in JSONL usage records."""
     _clean_env(monkeypatch, app_env="dalton")
-    leg_dir = tmp_path / "leg"
-    leg_dir.mkdir()
-    leg_own = leg_dir / "handoff-journal.json"
-    leg_own.write_text(json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_LEGACY_BRIDGE}), encoding="utf-8")
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(leg_own))
-    bridge = _make_bridge(leg_dir)
-    bridge.initialize_alphaengine_on_startup()
-
     host_dir = tmp_path / "host"
     host_dir.mkdir()
     host_own = host_dir / "handoff-journal.json"
@@ -942,20 +739,8 @@ async def test_r5_item5_transcript_usage_count_supports_transcripts_results_and_
     try:
         for label, payload, expected_count in samples:
             args = {"ticker": "NVDA", "query": label}
-            old_cnt = bridge._extract_alphaengine_usage_count("transcript", payload)
             new_cnt = legacy_shared.extract_alphaengine_usage_count("transcript", payload)
-            assert old_cnt == expected_count, f"legacy extract mismatch for {label}: {old_cnt}"
             assert new_cnt == expected_count, f"host extract mismatch for {label}: {new_cnt}"
-            await bridge._record_alphaengine_usage(
-                operation="transcript",
-                arguments=args,
-                ok=bool(payload.get("ok")),
-                error_category="",
-                count=old_cnt,
-                caller={"user": "tester", "workspace": "ws-r5", "thread": "th-r5"},
-                cache="miss",
-                upstream=True,
-            )
             host_entry = legacy_shared.build_alphaengine_usage_entry(
                 operation="transcript",
                 arguments=args,
@@ -968,17 +753,13 @@ async def test_r5_item5_transcript_usage_count_supports_transcripts_results_and_
             )
             await ae._append_usage_jsonl(host_entry)
 
-        leg_rows = [json.loads(ln) for ln in bridge.cfg.alphaengine_usage_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
         host_rows = [json.loads(ln) for ln in (host_dir / "ae_usage.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
-        assert len(leg_rows) == len(samples)
         assert len(host_rows) == len(samples)
-        for (label, _payload, expected_count), l_row, h_row in zip(samples, leg_rows, host_rows, strict=True):
-            assert l_row["operation"] == h_row["operation"] == "transcript", label
-            assert l_row["ok"] is True and h_row["ok"] is True, label
-            assert l_row["count"] == expected_count, f"legacy mismatch for {label}: {l_row}"
+        for (label, _payload, expected_count), h_row in zip(samples, host_rows, strict=True):
+            assert h_row["operation"] == "transcript", label
+            assert h_row["ok"] is True, label
             assert h_row["count"] == expected_count, f"host mismatch for {label}: {h_row}"
     finally:
-        await bridge.close()
         await ae.shutdown()
 
 
@@ -1008,13 +789,6 @@ async def test_r5_item6_cn_leverage_malformed_csv_error_parity(
     csv_path = tmp_path / "cn_leverage_unwind.csv"
 
     ref = date(2026, 11, 28)
-    bridge = _make_bridge(tmp_path)
-    bridge.cfg.sentiment_signals_json = signals_json
-    bridge.cfg.cn_crowding_official_json = crowding_json
-    bridge.cfg.cn_leverage_status_json = pipe_json
-    bridge.cfg.cn_leverage_unwind_csv = csv_path
-    bridge._reference_date = lambda: ref
-
     mr_conn = MarketRegimeConnector(
         data_root=tmp_path,
         environ={
@@ -1039,27 +813,20 @@ async def test_r5_item6_cn_leverage_malformed_csv_error_parity(
     ]
 
     mtime_bump = 1_000_000
-    try:
-        for case_name, content, expected_err_substr in bad_samples:
-            csv_path.write_text(content, encoding="utf-8")
-            st = csv_path.stat()
-            os.utime(csv_path, ns=(st.st_mtime_ns + mtime_bump, st.st_mtime_ns + mtime_bump))
-            mtime_bump += 1_000_000
+    for case_name, content, expected_err_substr in bad_samples:
+        csv_path.write_text(content, encoding="utf-8")
+        st = csv_path.stat()
+        os.utime(csv_path, ns=(st.st_mtime_ns + mtime_bump, st.st_mtime_ns + mtime_bump))
+        mtime_bump += 1_000_000
 
-            leg_res = bridge._build_market_regime_sync({"route": "market-regime", "operation": "cn_leverage"})
-            host_res = await mr_conn.call_tool(
-                "cn_leverage",
-                {},
-                active_caps=frozenset({CapabilityId.DATA_JOBS}),
-            )
+        host_res = await mr_conn.call_tool(
+            "cn_leverage",
+            {},
+            active_caps=frozenset({CapabilityId.DATA_JOBS}),
+        )
 
-            assert leg_res["ok"] is False, case_name
-            assert host_res["ok"] is False, case_name
-            assert leg_res["status"] == "invalid_source", case_name
-            assert host_res["status"] == "invalid_source", case_name
-            assert leg_res["route"] == host_res["route"] == "market-regime", case_name
-            assert leg_res["operation"] == host_res["operation"] == "cn_leverage", case_name
-            assert expected_err_substr in leg_res["error"], f"{case_name}: {leg_res}"
-            assert host_res["error"] == leg_res["error"], f"{case_name}: {host_res} != {leg_res}"
-    finally:
-        await bridge.close()
+        assert host_res["ok"] is False, case_name
+        assert host_res["status"] == "invalid_source", case_name
+        assert host_res["route"] == "market-regime", case_name
+        assert host_res["operation"] == "cn_leverage", case_name
+        assert expected_err_substr in host_res["error"], f"{case_name}: {host_res}"

@@ -1,6 +1,6 @@
 """Unit tests for Modeling P2 Step 5 (including Round-2 review fixes):
 - Dual-profile actuals source hints (Core public-only, Everflow B4, B3b with
-  ``researchdata_bridge``, and ``cn_hk`` without ``researchdata_bridge``).
+  the legacy bridge, and ``cn_hk`` without the legacy bridge).
 - Proprietary-term isolation & script neutrality.
 - Staging prefill isolation (``model_edit.py apply --staging --skip-recalc``):
   writes to ``model_dump/actuals_prefill.xlsx`` with no publish receipt, no
@@ -97,8 +97,6 @@ def _clean_profile_env(monkeypatch: pytest.MonkeyPatch, *, profile: str) -> None
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "DALTON_BATCH3_CONNECTORS",
         "DALTON_BATCH4_CONNECTORS",
-        "DALTON_BATCH4_CONNECTORS_ENABLED",
-        "DALTON_BRIDGE_MCP_MODE",
     ):
         monkeypatch.delenv(k, raising=False)
     if profile == "core":

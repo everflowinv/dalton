@@ -674,22 +674,6 @@ def _load_declared_extra_connector_modules(
     return loaded_mods
 
 
-def _load_legacy_bridge_access_module(
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> Any | None:
-    """Resolve optional legacy-bridge access policy module from loaded extra connector modules."""
-    for mod in _load_declared_extra_connector_modules(profile=profile, environ=environ):
-        getter = getattr(mod, "get_legacy_bridge_access_module", None)
-        if callable(getter):
-            try:
-                return getter()
-            except Exception as exc:
-                logger.debug("Failed to load legacy bridge access module (%s)", type(exc).__name__)
-    return None
-
-
 def _builtin_core_connector_classes() -> tuple[type[Any], ...]:
     """Return built-in open-source Core connector classes directly importable from ``research_host``."""
     from src.dalton.research_host.wiki_store import CompanyWikiConnector
@@ -1300,7 +1284,7 @@ def attach_host_discovery_caller_headers(
 
     Only runs in the backend process (which holds the admin signing secret) and only
     when ``server_config`` targets the configured research host (or declares
-    ``DALTON_RESEARCH_HOST_TOKEN`` / ``DALTON_RESEARCH_HOST_URL`` / bridge token).
+    ``DALTON_RESEARCH_HOST_TOKEN`` / ``DALTON_RESEARCH_HOST_URL``).
     """
     if not isinstance(headers, dict):
         return
@@ -1310,14 +1294,10 @@ def attach_host_discovery_caller_headers(
     raw_headers = getattr(server_config, "headers", None) or {}
     raw_hdr_text = " ".join(str(v) for v in raw_headers.values()) if isinstance(raw_headers, Mapping) else ""
     base_url = get_dalton_research_host_base_url().strip().rstrip("/")
-    srv_name = str(getattr(server_config, "name", "") or "").strip()
     targets_host = (
         "DALTON_RESEARCH_HOST_URL" in raw_url
         or "DALTON_RESEARCH_HOST_BASE_URL" in raw_url
         or "DALTON_RESEARCH_HOST_TOKEN" in raw_hdr_text
-        or "DALTON_RESEARCHDATA_URL" in raw_url
-        or "DALTON_BRIDGE_TOKEN" in raw_hdr_text
-        or srv_name == "researchdata"
         or (bool(base_url) and raw_url.rstrip("/").startswith(base_url + "/mcp/"))
     )
     if not targets_host:
@@ -1538,8 +1518,7 @@ class _FilteredMCPRegistry:
     """Non-mutating per-turn read-only view of an ``MCPRegistry`` for external callers.
 
     Hides external-unreadable built-in research servers and sanitizes
-    ``dalton_research_all`` and legacy ``researchdata`` tool definitions without
-    modifying the shared session.
+    ``dalton_research_all`` tool definitions without modifying the shared session.
     """
 
     def __init__(
@@ -1549,19 +1528,11 @@ class _FilteredMCPRegistry:
         hidden_servers: frozenset[str],
         unreadable_sources: frozenset[str],
         catalog: SourceCatalog,
-        legacy_unreadable_sources: frozenset[str] | None = None,
-        legacy_sanitizer: Any = None,
     ) -> None:
         self._inner = inner
         self._hidden_servers = frozenset(hidden_servers)
         self._unreadable_sources = frozenset(unreadable_sources)
         self._catalog = catalog
-        self._legacy_unreadable_sources = (
-            frozenset(legacy_unreadable_sources)
-            if legacy_unreadable_sources is not None
-            else frozenset(unreadable_sources)
-        )
-        self._legacy_sanitizer = legacy_sanitizer
         inner_cfg = getattr(inner, "config", None)
         if inner_cfg is not None and hasattr(inner_cfg, "mcp"):
             kept_servers = [
@@ -1606,23 +1577,13 @@ class _FilteredMCPRegistry:
                 if sanitized:
                     out[name] = sanitized
                 continue
-            if name == "researchdata":
-                if callable(self._legacy_sanitizer):
-                    sanitized = self._legacy_sanitizer(
-                        tools,
-                        unreadable_sources=self._legacy_unreadable_sources,
-                    )
-                    if sanitized:
-                        out[name] = sanitized
-                # Undeclared / Core build without legacy sanitizer: fail closed (omit tools).
-                continue
             out[name] = list(tools)
         return out
 
     def get_tool_info(self, server_name: str, tool_name: str) -> Any:
         if server_name in self._hidden_servers:
             return None
-        if server_name in ("dalton_research_all", "researchdata"):
+        if server_name == "dalton_research_all":
             for tool in self.get_all_tools().get(server_name, ()):
                 if getattr(tool, "name", None) == tool_name:
                     return tool
@@ -1644,9 +1605,8 @@ async def filter_mcp_registry_for_caller(
     Internal/admin members (including on shared workspaces) receive the original
     ``mcp_registry`` unchanged with ``was_filtered=False``. External members receive
     a per-turn filtered view hiding external-unreadable servers and sanitizing
-    ``dalton_research_all`` and legacy ``researchdata`` tool definitions, with
-    ``was_filtered=True`` so callers rebuild the turn's ``tool_summary`` instead of
-    reusing the holder's cached copy.
+    ``dalton_research_all`` tool definitions, with ``was_filtered=True`` so callers
+    rebuild the turn's ``tool_summary`` instead of reusing the holder's cached copy.
     """
     if mcp_registry is None:
         return mcp_registry, False
@@ -1693,29 +1653,7 @@ async def filter_mcp_registry_for_caller(
         catalog=catalog,
     )
 
-    legacy_mod = _load_legacy_bridge_access_module()
-    legacy_sanitizer = None
-    legacy_unreadable_sources: frozenset[str] = unreadable_sources
-    if legacy_mod is not None:
-        legacy_unreadable_sources = legacy_mod.get_legacy_bridge_unreadable_source_ids(
-            overrides=overrides,
-            fail_closed_all=fail_closed_all,
-            extra_unreadable_sources=unreadable_sources,
-        )
-        hidden_servers.update(
-            legacy_mod.get_legacy_extra_hidden_mcp_servers(
-                legacy_unreadable_sources=legacy_unreadable_sources
-            )
-        )
-        legacy_sanitizer = getattr(legacy_mod, "sanitize_legacy_bridge_tools_for_external", None)
-
-    has_legacy_server = "researchdata" in (getattr(mcp_registry, "connectors", None) or {})
-    if (
-        not hidden_servers
-        and not unreadable_sources
-        and not legacy_unreadable_sources
-        and not has_legacy_server
-    ):
+    if not hidden_servers and not unreadable_sources:
         return mcp_registry, False
     return (
         _FilteredMCPRegistry(
@@ -1723,8 +1661,6 @@ async def filter_mcp_registry_for_caller(
             hidden_servers=frozenset(hidden_servers),
             unreadable_sources=unreadable_sources,
             catalog=catalog,
-            legacy_unreadable_sources=legacy_unreadable_sources,
-            legacy_sanitizer=legacy_sanitizer,
         ),
         True,
     )

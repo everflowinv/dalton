@@ -82,8 +82,6 @@ def _clean_env(
         "DALTON_RESEARCH_HOST_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "DALTON_EXTRA_PLUGINS_DIR",
-        "DALTON_BATCH4_CONNECTORS_ENABLED",
-        "DALTON_BRIDGE_MCP_MODE",
         *(spec.env_var for spec in CAPABILITY_SPECS.values()),
     ):
         monkeypatch.delenv(var, raising=False)
@@ -524,7 +522,7 @@ def test_bbg_utc_staleness_boundary_and_empty_window_dates(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_bbg_health_check_b3b_steady_and_status_recording(
+async def test_bbg_health_check_and_status_recording(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import httpx

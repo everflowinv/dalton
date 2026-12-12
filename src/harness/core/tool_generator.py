@@ -80,7 +80,7 @@ def _safe_func_name(name: str) -> str:
 
 def _redact_managed_tokens(values: list[str]) -> list[str]:
     """DALTON-HOOK(bridge-admin-token): replace each management token's value
-    (``DALTON_BRIDGE_ADMIN_TOKEN`` / ``INTERNAL_SERVICE_TOKEN``) with ``***``.
+    (``INTERNAL_SERVICE_TOKEN``, ``DALTON_RESEARCH_ADMIN_TOKEN``, etc.) with ``***``.
 
     The plugins loader expands ``${...}`` refs into plaintext on the server
     objects this module reads, so anything logged off them — before the

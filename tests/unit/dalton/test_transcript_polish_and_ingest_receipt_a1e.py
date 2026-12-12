@@ -8,25 +8,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from unittest.mock import create_autospec, patch
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILL_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-transcript-polish"
 AUDIT_SCRIPT = SKILL_DIR / "scripts" / "audit_numeric_units.py"
-SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
-if str(SCRIPTS_DALTON) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 from src.dalton.tools import ingest_tools  # noqa: E402
 
 
@@ -294,162 +286,3 @@ class TestIngestReceiptIdentifiers:
         assert receipt["receipt"] == "已入库 sales-notes；编号 编号未返回；Semiconductor Call"
         assert "cli_result" not in receipt["receipt"]
         assert "audit_path" not in receipt["receipt"]
-
-    @pytest.mark.asyncio
-    async def test_bridge_sales_notes_ingest_multiline_cli_json_and_note_id_extraction(
-        self, tmp_path: Path
-    ) -> None:
-        bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-        bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-        bridge.cfg.wiki_ingest_timeout_s = 10.0
-        bridge.cfg.wiki_ingest_temp_dir = tmp_path / "tmp"
-        bridge.cfg.env_path = tmp_path / ".nonexistent.env"
-        bridge.cfg.research_code = tmp_path / "ocw"
-        bridge.cfg.research_home = tmp_path / "ocw"
-        bridge.cfg.subprocess_proxy = ""
-
-        multiline_cli_stdout = json.dumps(
-            {
-                "ok": True,
-                "status": "ok",
-                "note_id": "9a8b7c6d5e4f",
-                "note_path": "state/sales-notes/notes/2026/10/2026-10-29_9a8b7c6d5e4f.md",
-                "chunks": 4,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        proc = create_autospec(asyncio.subprocess.Process, instance=True)
-        proc.returncode = 0
-        proc.communicate.return_value = (multiline_cli_stdout.encode("utf-8"), b"")
-
-        async def fake_exec(*cmd: Any, **kwargs: Any) -> Any:
-            return proc
-
-        with (
-            patch.object(
-                rb.ResearchDataBridge,
-                "_resolve_market_digest_run_sh",
-                new=create_autospec(
-                    rb.ResearchDataBridge._resolve_market_digest_run_sh,
-                    return_value=Path("/nonexistent/run.sh"),
-                ),
-            ),
-            patch.object(
-                rb.asyncio,
-                "create_subprocess_exec",
-                new=create_autospec(rb.asyncio.create_subprocess_exec, side_effect=fake_exec),
-            ),
-        ):
-            code, payload = await bridge.handle_sales_notes_ingest(
-                {
-                    "institution": "Morgan Stanley",
-                    "title": "ORCL 3Q26 Call",
-                    "kind": "卖方电话会",
-                    "content": "卖方电话会整理正文",
-                    "ingested_by": {"user_id": "u-1"},
-                    "dry_run": False,
-                    "request_id": "req-multiline-1",
-                }
-            )
-
-        assert code == 200
-        assert payload["ok"] is True
-        assert payload["doc_key"] == "9a8b7c6d5e4f"
-        assert payload["document_id"] == "manual:9a8b7c6d5e4f"
-
-        # Verify end-to-end receipt rendering with the bridge response
-        receipt = json.loads(
-            ingest_tools._render_ingest_receipt(
-                "sales-notes", payload, auto_ingest=True, effective_confirm=True
-            )
-        )
-        assert receipt["document_id"] == "manual:9a8b7c6d5e4f"
-        assert "编号 manual:9a8b7c6d5e4f" in receipt["receipt"]
-        assert "cli_result" not in receipt["receipt"]
-
-    @pytest.mark.asyncio
-    async def test_bridge_sales_notes_ingest_reads_the_real_add_note_output(
-        self, tmp_path: Path
-    ) -> None:
-        bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-        bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-        bridge.cfg.wiki_ingest_timeout_s = 10.0
-        bridge.cfg.wiki_ingest_temp_dir = tmp_path / "tmp"
-        bridge.cfg.env_path = tmp_path / ".nonexistent.env"
-        bridge.cfg.research_code = tmp_path / "ocw"
-        bridge.cfg.research_home = tmp_path / "ocw"
-        bridge.cfg.subprocess_proxy = ""
-
-        multiline_cli_stdout = json.dumps(
-            {
-                # What `market-digest/run.sh --json add-note` prints on success
-                "ok": True,
-                "status": "added",
-                "document_id": "mail:48213",
-                "doc_key": "manual-3f9c2a7be41d90c8",
-                "sender": "Morgan Stanley",
-                "subject": "ORCL 3Q26 Call",
-                "date": "2026-10-29",
-                "doc_date": None,
-                "kind": "卖方电话会",
-                "tickers": ["ORCL"],
-                "chunks": 4,
-                "chars": 5210,
-                "image_only": False,
-                "path": "notes/2026-10-29-morgan-stanley-orcl-3q26-call-be41d90c8.md",
-                "original": None,
-                "embedding_model": "text-embedding-3-large",
-                "image_ingestion": None,
-                "read": "researchdata.research(route=\"sales-notes\", operation=\"read\", document=\"mail:48213\")",
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        proc = create_autospec(asyncio.subprocess.Process, instance=True)
-        proc.returncode = 0
-        proc.communicate.return_value = (multiline_cli_stdout.encode("utf-8"), b"")
-
-        async def fake_exec(*cmd: Any, **kwargs: Any) -> Any:
-            return proc
-
-        with (
-            patch.object(
-                rb.ResearchDataBridge,
-                "_resolve_market_digest_run_sh",
-                new=create_autospec(
-                    rb.ResearchDataBridge._resolve_market_digest_run_sh,
-                    return_value=Path("/nonexistent/run.sh"),
-                ),
-            ),
-            patch.object(
-                rb.asyncio,
-                "create_subprocess_exec",
-                new=create_autospec(rb.asyncio.create_subprocess_exec, side_effect=fake_exec),
-            ),
-        ):
-            code, payload = await bridge.handle_sales_notes_ingest(
-                {
-                    "institution": "Morgan Stanley",
-                    "title": "ORCL 3Q26 Call",
-                    "kind": "卖方电话会",
-                    "content": "卖方电话会整理正文",
-                    "ingested_by": {"user_id": "u-1"},
-                    "dry_run": False,
-                    "request_id": "req-real-shape-1",
-                }
-            )
-
-        assert code == 200
-        assert payload["ok"] is True
-        assert payload["document_id"] == "mail:48213"
-
-        # Verify end-to-end receipt rendering with the bridge response
-        receipt = json.loads(
-            ingest_tools._render_ingest_receipt(
-                "sales-notes", payload, auto_ingest=True, effective_confirm=True
-            )
-        )
-        assert receipt["document_id"] == "mail:48213"
-        assert "编号 mail:48213" in receipt["receipt"]
-        assert "cli_result" not in receipt["receipt"]

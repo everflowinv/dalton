@@ -37,9 +37,7 @@ notify() {  # $1 = text, $2 = ops alert code (backend_down | backend_recovered)
   fi
   echo "$(date '+%F %T') ops-alert http=$code: $1" >> "$LOG"
   [ "$code" = "200" ] && return 0
-  # Fallback: a macOS notification. The bridge /notify only sends Feishu cards
-  # now (plain text went through the retired OpenClaw gateway), so it cannot carry
-  # this alert.
+  # Fallback: a macOS notification.
   osascript -e "display notification \"$1\" with title \"Dalton\"" >/dev/null 2>&1 || true
 }
 

@@ -175,7 +175,6 @@ class ConnectorRegistry:
     prefix_read_handlers: dict[str, tuple[CapabilityId | None, ReadHandler]] = field(default_factory=dict)
     prefix_to_source: dict[str, str] = field(default_factory=dict)
     # Additional caller-identity verification secrets registered by host extensions
-    caller_admin_secrets: list[str] = field(default_factory=list)
     # Optional health probes and extra top-level health fields contributed by extra modules
     health_probes: dict[str, Callable[[], dict[str, Any]]] = field(default_factory=dict)
     health_fields: dict[str, tuple[CapabilityId | None, HealthFieldProvider]] = field(default_factory=dict)
@@ -331,11 +330,6 @@ class ConnectorRegistry:
             raise ValueError("internal route subpath must be non-empty")
         self.internal_routes[(norm_method, norm_subpath)] = (capability, handler)
 
-    def register_caller_admin_secret(self, secret: str) -> None:
-        cleaned = str(secret or "").strip()
-        if cleaned and cleaned not in self.caller_admin_secrets:
-            self.caller_admin_secrets.append(cleaned)
-
     def register_shutdown_hook(self, hook: Callable[[], Awaitable[None] | None]) -> None:
         self.shutdown_hooks.append(hook)
 
@@ -455,8 +449,6 @@ def _commit_staged_registry(target: ConnectorRegistry, staged: ConnectorRegistry
     target.prefix_read_handlers.update(staged.prefix_read_handlers)
     for pref, src_id in staged.prefix_to_source.items():
         target.prefix_to_source[pref] = str(src_id).strip().lower()
-    for secret in staged.caller_admin_secrets:
-        target.register_caller_admin_secret(secret)
     target.health_probes.update(staged.health_probes)
     target.health_fields.update(staged.health_fields)
     target.lock_handoff_handlers.update(staged.lock_handoff_handlers)

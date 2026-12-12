@@ -308,7 +308,7 @@ def alphaengine_connector_params(
     *,
     timeout: float | None = None,
 ) -> dict[str, Any]:
-    """Build one direct `:8951/mcp/alphaengine` tool call payload (Batch 4 cutover)."""
+    """Build one direct `:8951/mcp/alphaengine` tool call payload."""
     if tool not in _ALLOWED_OPERATIONS:
         raise AeCallError("operation_rejected")
     if not isinstance(arguments, dict):
@@ -324,22 +324,6 @@ def alphaengine_connector_params(
     return {
         "name": tool,
         "arguments": call_args,
-    }
-
-
-def research_params(tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-    """Build one legacy ``research`` call (`b3b_steady` / rollback compatibility only)."""
-    if tool not in _ALLOWED_OPERATIONS:
-        raise AeCallError("operation_rejected")
-    if not isinstance(arguments, dict):
-        raise AeCallError("invalid_arguments")
-    return {
-        "name": "research",
-        "arguments": {
-            "route": "alphaengine",
-            "operation": tool,
-            "params": dict(arguments),
-        },
     }
 
 
@@ -377,7 +361,6 @@ def run_research_call(
     tool: str,
     arguments: Mapping[str, Any],
     timeout: float,
-    use_dedicated_connector: bool = False,
 ) -> dict[str, Any]:
     """Submit one call and wait once.
 
@@ -387,10 +370,7 @@ def run_research_call(
     """
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         raise AeCallError("invalid_arguments")
-    if use_dedicated_connector:
-        params = alphaengine_connector_params(tool, arguments, timeout=float(timeout))
-    else:
-        params = research_params(tool, arguments)
+    params = alphaengine_connector_params(tool, arguments, timeout=float(timeout))
     future = submit(params)
     try:
         envelope = future.result(timeout=float(timeout))
@@ -1318,13 +1298,13 @@ __all__ = [
     "AccessError",
     "AeCallError",
     "OperatorConfig",
+    "alphaengine_connector_params",
     "configured_owner_user_id",
     "load_operator_config",
     "parse_prepare_request",
     "parse_read_request",
     "prepare_ai_finance_batch",
     "read_ai_finance_page",
-    "research_params",
     "run_research_call",
     "unwrap_research_envelope",
 ]

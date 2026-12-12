@@ -60,8 +60,6 @@ def _reset_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DALTON_RESEARCH_HOST_URL",
         "DALTON_RESEARCH_HOST_BASE_URL",
         "DALTON_RESEARCH_HOST_TOKEN",
-        "DALTON_BATCH4_CONNECTORS_ENABLED",
-        "DALTON_BRIDGE_MCP_MODE",
         "DALTON_PLUGIN_WECHAT_MP_ENABLED",
         "DALTON_EMBEDDING_MODEL",
         "DALTON_RESEARCH_CODE",

@@ -70,24 +70,23 @@ FastAPI backend（Everflow 监听 127.0.0.1:8000；核心安装仅监听容器�
    ├── 远程 MCP（可选）：/mcp（OAuth 2.1 + dmcp_ PAT，CapabilityId.MCP_GATEWAY 默认关）
    ├── 网页抓取：→ crawler 容器 (:8100, crawl 隔离网络, X-Service-Token)
    ├── 语音转写：→ dalton-transcription (:8965 或核心转写容器, DALTON_TRANSCRIPTION_TOKEN)
-   ├── 消息投递：→ dalton-channel-gateway (127.0.0.1:8962) → 飞书 / Discord / 多账号微信
+   ├── 消息投递与频道历史：→ dalton-channel-gateway (127.0.0.1:8962) → 飞书 / Discord（含 discord-history）/ 多账号微信
+   ├── 宿主机数据任务：→ dalton-host-task-daemon (127.0.0.1:8952, DALTON_HOST_TASK_ADMIN_TOKEN) → /internal/data-tasks/{host-run,host-kill}
    └── 智能体引擎 (PTCAgent / Docker Sandbox)
           ├── 公开 stdio MCP：plugins/dalton_sec/ (SEC EDGAR)、plugins/dalton_macro/ (FRED/财政部)
-          ├── 研究宿主 HTTP MCP：→ dalton-research-host (:8951 / 核心 sandbox-net 容器)
-          │                      ├── 开源连接器：company-wiki、federated（跨库联搜）
-          │                      ├── 商业连接器（Everflow）：alphaengine (:8950)、guidepoint、
-          │                      │   sales-notes、tmtb、funda-ai、bbg、estimates、cnhk、
-          │                      │   market-regime、community、office
-          │                      └── 扩展插件（DALTON_EXTRA_PLUGINS_DIR）：如 dalton-wechat-mp
-          └── 缩减后的旧桥 (researchdata_bridge.py, 127.0.0.1:8960, Everflow)
-                                 ├── discord-history (plugins/dalton_discord_history/)
-                                 ├── /notify、/feishu/*、/internal/market-digest/*、/internal/ai-finance/*
-                                 └── /internal/data-tasks/{host-run,host-kill}（及观测期迁移路由转发）
+          ├── 频道只读历史 MCP：plugins/dalton_discord_history/ → dalton-channel-gateway (:8962)
+          └── 研究宿主 HTTP MCP：→ dalton-research-host (:8951 / 核心 sandbox-net 容器)
+                                 ├── 开源连接器：company-wiki、federated（跨库联搜）
+                                 ├── 商业连接器（Everflow）：alphaengine (:8950)、guidepoint、
+                                 │   sales-notes、tmtb、funda-ai、bbg、estimates、cnhk、
+                                 │   market-regime、community、office
+                                 ├── 后端管理入口：/ingest/*、/internal/market-digest/*、/internal/ai-finance/*、/internal/tracker-calendar/*
+                                 └── 扩展插件（DALTON_EXTRA_PLUGINS_DIR）：如 dalton-wechat-mp
 ```
 
 数据流关键约束：
 
-1. **容器与宿主机隔离及三类研究凭据分离**：商业数据库、本地索引与供应商密钥全部留在宿主机侧，不注入沙箱。全链路区分三类凭据：① **沙箱只读连接器令牌**（仅访问已启用 `/mcp/<connector>`，不下发厂商密钥或管理令牌）；② **逐请求调用方身份签名**（`X-Dalton-Caller-Token`，携带账号层级用于并发队列与数据源可见性校验）；③ **后端独立管理凭据**（`DALTON_RESEARCH_ADMIN_TOKEN` / `DALTON_BRIDGE_ADMIN_TOKEN` / `DALTON_TRANSCRIPTION_TOKEN` / `INTERNAL_SERVICE_TOKEN`，专用于 `/ingest/*`、`/internal/*` 与转写管理口）。
+1. **容器与宿主机隔离及三类研究凭据分离**：商业数据库、本地索引与供应商密钥全部留在宿主机侧，不注入沙箱。全链路区分三类凭据：① **沙箱只读连接器令牌**（`DALTON_RESEARCH_HOST_TOKEN`，仅访问已启用 `/mcp/<connector>`，不下发厂商密钥或管理令牌）；② **逐请求调用方身份签名**（`X-Dalton-Caller-Token`，携带账号层级用于并发队列与数据源可见性校验）；③ **后端独立管理凭据**（`DALTON_RESEARCH_ADMIN_TOKEN` / `DALTON_HOST_TASK_ADMIN_TOKEN` / `DALTON_TRANSCRIPTION_TOKEN` / `INTERNAL_SERVICE_TOKEN`，分别用于研究宿主 `/ingest/*` 与 `/internal/*`、宿主机任务守护进程 `/internal/data-tasks/*` 与转写管理口）。
 2. **数据与运维状态去桥化**：对话归档向量嵌入已迁至后端直连（`src/dalton/embeddings/`）；运维任务状态由宿主机 `com.dalton.ops-status-exporter` 定时写 JSON 文件，后端校验后读取展示。
 3. **监控面板实时推送**：宿主机 `FeedDaemon`（`scripts/dalton/monitor_feeds/run_feeds.py`）采集行情并计算快照后，经 `PUT /api/v1/dalton/monitors/internal/{slug}/data/{key}`（带 `X-Service-Token`）写入 `dalton_monitor_data`。前端凭 12 小时 HMAC 签名 `grant` 加载静态页面与实时 JSON，每次读取重查成员权限。
 
@@ -116,7 +115,7 @@ Dalton 在上游库之外维护独立的 Alembic 版本表 `alembic_version_dalt
 
 Everflow 的 macOS 宿主机通过 `launchd` 托管常驻与定时服务（模板位于 `scripts/dalton/launchd/`、`scripts/dalton/ops/launchd/`、`scripts/dalton/ops/prod/launchd/` 与 `scripts/dalton/monitor_feeds/`，涵盖生产常驻、数据采集、增量与异地备份及预置守护进程；独立核心安装运行在 Linux Docker Compose 上，不依赖 `launchd`）。带 `StartCalendarInterval` 的定时任务按宿主机本地时区触发（生产完整清单与重启命令见 [OPERATIONS.md §3](./OPERATIONS.md#3-宿主机-launchd-服务运维)）：
 
-- **研究宿主、桥接、转写与消息网关**：`com.dalton.research-host`（`127.0.0.1:8951`，承载宿主机研究连接器与 Guidepoint/AlphaEngine 排他锁）、`com.dalton.researchdata-bridge`（`127.0.0.1:8960`，保留 `discord-history`、飞书/通知、市场摘要/AI Finance 与宿主数据任务入口）、`com.dalton.transcription`（`127.0.0.1:8965`，独立语音转写服务）、`com.dalton.channel-gateway`（`127.0.0.1:8962`，飞书 / Discord / 多账号微信网关）、`com.dalton.host-task-daemon`（`127.0.0.1:8952`，执行宿主机数据任务的独立守护进程，部署时随研究宿主一起自检并重启）。
+- **研究宿主、任务守护、转写与消息网关**：`com.dalton.research-host`（`127.0.0.1:8951`，承载宿主机研究连接器、内部入库/摘要接口与 Guidepoint/AlphaEngine 排他锁）、`com.dalton.host-task-daemon`（`127.0.0.1:8952`，执行宿主机数据任务的独立守护进程，部署时随研究宿主一起自检并重启）、`com.dalton.transcription`（`127.0.0.1:8965`，独立语音转写服务）、`com.dalton.channel-gateway`（`127.0.0.1:8962`，飞书 / Discord 含 `discord-history` / 多账号微信网关）。
 - **研究数据代理、公众号同步与计量**：`com.dalton.alphaengine-mcp`（`127.0.0.1:8950`）、`com.dalton.alphaengine-desktop-watchdog`（120s 巡检）、`com.dalton.guidepoint-mcp-proxy`（`127.0.0.1:8943`，研究宿主接管后 Guidepoint 归属在 `:8951`）、`com.dalton.wechat-mp-sync` & `com.dalton.wechat-mp-backfill`（公众号文章库每日同步与补库）、`com.dalton.usage-collector`（60s 用量账本采集）。
 - **实时看板采集与状态导出**：`com.dalton.monitor-feeds`（交易时段 60s 轮询，推送 `cn-intraday` 与 `hk-momentum` 实时快照）、`com.dalton.ops-status-exporter`（定时导出运维任务状态 JSON 文件供后端读取）。
 - **生产底座与灾备**：`com.dalton.colima`（容器虚拟机）、`com.dalton.backend-watchdog`（60s 巡检）、`com.dalton.portwatch`（300s 端口观测）、`com.dalton.pg-basebackup`（PostgreSQL 18 每日增量 / 每周全量物理备份）、`com.dalton.pg-backup`（本地逻辑备份）、`com.dalton.config-git-backup`、`com.dalton.db-offsite`、`com.dalton.data-backup`（三层异地加密备份）。

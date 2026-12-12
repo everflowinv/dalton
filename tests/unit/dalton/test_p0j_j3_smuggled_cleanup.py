@@ -524,21 +524,6 @@ async def test_review_rejects_when_no_cross_family_reviewer_available(monkeypatc
     assert "不同家族" in (res2.reason or "")
 
 
-def test_researchdata_bridge_test_delay_try_except_and_test_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """J3 §2.8: researchdata_bridge wraps DALTON_BRIDGE_TEST_DELAY_S in try/except and checks self.test_mode."""
-    from scripts.dalton import researchdata_bridge as bridge_mod
-
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "1")
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_DELAY_S", "malformed-float")
-    cfg = bridge_mod.BridgeConfig()
-    assert cfg.test_mode is True
-    assert cfg.test_delay_s == 0.0
-    assert cfg.resolve_test_delay_s() == 0.0
-
-    # When self.test_mode is False, runtime resolve_test_delay_s() returns 0.0 even if env vars change later
-    cfg.test_mode = False
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_DELAY_S", "5.0")
-    assert cfg.resolve_test_delay_s() == 0.0
 
 
 @pytest.mark.asyncio

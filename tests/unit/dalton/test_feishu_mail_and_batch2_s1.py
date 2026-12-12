@@ -326,10 +326,8 @@ def test_feishu_mail_capability_defaults_and_route_registry(
     assert CapabilityId.CHANNEL_GATEWAY not in core_enabled
 
     assert (
-        DALTON_ROUTE_CAPABILITY_REGISTRY[
-            ("market_digest_mail_router.py", "market_digest_mail_token_endpoint")
-        ]
-        == CapabilityId.FUND_AUTOMATIONS
+        ("market_digest_mail_router.py", "market_digest_mail_token_endpoint")
+        not in DALTON_ROUTE_CAPABILITY_REGISTRY
     )
     assert (
         ("tracker_calendar_router.py", "tracker_calendar_reconcile_status_endpoint")
@@ -339,6 +337,35 @@ def test_feishu_mail_capability_defaults_and_route_registry(
         ("tracker_calendar_router.py", "tracker_calendar_reconcile_ack_endpoint")
         not in DALTON_ROUTE_CAPABILITY_REGISTRY
     )
+
+
+@pytest.mark.asyncio
+async def test_market_digest_mail_token_extension_route_404_when_fund_automations_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Everflow mounts the mail-token route via backend extensions and gates it on FUND_AUTOMATIONS."""
+    from fastapi.routing import APIRoute
+
+    from src.dalton.app import dalton_router
+
+    mounted_paths = {
+        r.path for r in dalton_router.routes if isinstance(r, APIRoute)
+    }
+    assert "/api/v1/dalton/internal/market-digest/mail-token" in mounted_paths
+
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
+
+    app = FastAPI()
+    app.include_router(dalton_router)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/dalton/internal/market-digest/mail-token",
+            json={"mail_exchange_handle": "dummy.handle", "check_only": True},
+        )
+    assert resp.status_code == 404
 
 
 # ---------------------------------------------------------------------------
