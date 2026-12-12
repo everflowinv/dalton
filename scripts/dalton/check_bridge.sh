@@ -130,7 +130,7 @@ def _build_ingest_preview_payload(kind: str) -> bytes:
     if kind == "wiki":
         payload = {
             "target_type": "company",
-            "target": "ops-probe",
+            "target": "OPS-PROBE",
             "content_type": "note",
             "date": "2026-01-01",
             "content": f"Dalton check_bridge wiki preview probe (dry_run only, nonce={nonce}).",
