@@ -1981,19 +1981,14 @@ def test_thesis_delta_alphaengine_capability_gating_in_skill_and_collect(
     raw_md = skill_md_path.read_text(encoding="utf-8")
 
     everflow_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
-    everflow_without_bridge = everflow_caps - {CapabilityId.RESEARCHDATA_BRIDGE}
     if cap_mode == "wiki_on_ae_off":
         target_caps = frozenset({CapabilityId.COMPANY_WIKI})
     else:
         target_caps = frozenset()
 
     md_everflow = assemble_markdown_text(raw_md, path=skill_md_path, capabilities=everflow_caps)
-    md_everflow_no_bridge = assemble_markdown_text(
-        raw_md, path=skill_md_path, capabilities=everflow_without_bridge
-    )
     md_target = assemble_markdown_text(raw_md, path=skill_md_path, capabilities=target_caps)
     assert "DALTON_CAP" not in md_everflow and "DALTON_CAP" not in md_target
-    assert md_everflow == md_everflow_no_bridge
     assert "--no-ae" not in md_everflow
     assert "scripts/collect.py" in md_everflow
     assert "dalton_alphaengine.get_document" in md_everflow
@@ -2023,13 +2018,10 @@ def test_thesis_delta_alphaengine_capability_gating_in_skill_and_collect(
         hits = [term for term in proprietary_blacklist if term in lowered]
         assert not hits, f"Core skill {fp.name} ({cap_mode}) leaked proprietary terms: {hits}"
 
-    # default-thresholds.json 装配：Everflow（无论是否含旧桥能力）逐字不变；AE 关闭时仅写入中性布尔键，零专有词
+    # default-thresholds.json 装配：Everflow 逐字不变；AE 关闭时仅写入中性布尔键，零专有词
     thr_path = skill_dir / "config" / "default-thresholds.json"
     raw_thr = thr_path.read_text(encoding="utf-8")
     assert assemble_json_text(raw_thr, path=thr_path, capabilities=everflow_caps) == raw_thr
-    assert (
-        assemble_json_text(raw_thr, path=thr_path, capabilities=everflow_without_bridge) == raw_thr
-    )
     assembled_thr = assemble_json_text(raw_thr, path=thr_path, capabilities=target_caps)
     assert json.loads(assembled_thr)["_skip_sellside_library"] is True
     assert not [term for term in proprietary_blacklist if term in assembled_thr.lower()]

@@ -1034,7 +1034,6 @@ async def test_federated_all_per_source_capabilities_partial_timeout_and_alphaen
 
     active = frozenset(
         {
-            CapabilityId.RESEARCHDATA_BRIDGE,
             CapabilityId.COMPANY_WIKI,
             CapabilityId.TMTB,
             CapabilityId.GUIDEPOINT,
@@ -3075,7 +3074,6 @@ async def test_r7_wiki_pause_writes_shared_dotenv_interpolation_host_allowlist_a
     assert CapabilityId.COMPANY_WIKI not in rh_caps
     assert CapabilityId.CHANNEL_GATEWAY not in rh_caps
     assert CapabilityId.TRANSCRIPTION not in rh_caps
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in rh_caps
     # Allowlisted host keys WERE loaded; forbidden ones were NOT loaded and emitted warnings
     assert rh_env["DALTON_RESEARCH_HOST_PORT"] == "8999"
     assert rh_env["DALTON_RESEARCH_HOST_TOKEN"] == "host-tok-allow"

@@ -8,7 +8,7 @@ Covers the 4 acceptance criteria in `.agy/design_278.md` §5 Step 3:
    `HostRunnerLockBusyError`; when `DALTON_HOST_RUNNER_URL` targets `:8952`, the bridge
    yields without taking the lock and returns `503 host_tasks_migrated_to_daemon`.
 3. Under Everflow with `DALTON_HOST_RUNNER_URL` set, `host_runner.py` targets `:8952`
-   (even with `RESEARCHDATA_BRIDGE` disabled) using `DALTON_HOST_TASK_ADMIN_TOKEN` with
+   (gated on `DATA_JOBS`) using `DALTON_HOST_TASK_ADMIN_TOKEN` with
    symmetric fallback to `DALTON_BRIDGE_ADMIN_TOKEN` and matching headers; under `CORE`,
    `get_dalton_host_runner_base_url()` has no default and fails closed (`host_runner_unconfigured`).
 4. `DALTON_HOST_TASK_ADMIN_TOKEN` is registered as server-only and stripped from sandbox
@@ -301,10 +301,9 @@ async def test_acceptance3_everflow_routes_to_daemon_without_bridge_cap_and_core
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # 3a. Everflow + DALTON_HOST_RUNNER_URL=:8952 + RESEARCHDATA_BRIDGE disabled -> hits :8952
+    # 3a. Everflow + DALTON_HOST_RUNNER_URL=:8952 + DATA_JOBS enabled -> hits :8952
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_DATA_JOBS", "true")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "false")
     monkeypatch.setenv("DALTON_HOST_RUNNER_URL", "http://host.docker.internal:8952")
     monkeypatch.setenv("DALTON_HOST_TASK_ADMIN_TOKEN", "daemon-only-admin-secret")
     monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-admin-secret")
@@ -406,7 +405,6 @@ async def test_acceptance3_everflow_routes_to_daemon_without_bridge_cap_and_core
 
     # 3d. Everflow without DALTON_HOST_RUNNER_URL fails closed (never falls back to legacy :8960)
     monkeypatch.delenv("DALTON_HOST_RUNNER_URL", raising=False)
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.delenv("DALTON_BRIDGE_URL", raising=False)
     monkeypatch.delenv("DALTON_RESEARCHDATA_URL", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_PORT", raising=False)
@@ -448,7 +446,6 @@ async def test_acceptance3_everflow_routes_to_daemon_without_bridge_cap_and_core
     assert dalton_settings.get_dalton_host_runner_base_url() == ""
 
     monkeypatch.setenv("DALTON_CAP_DATA_JOBS", "true")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     assert dalton_settings.get_dalton_host_runner_base_url() == ""
     captured_calls.clear()
     core_out = await hr_mod.post_bridge_host_run(

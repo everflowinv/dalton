@@ -122,7 +122,6 @@ def _clear_b1_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DALTON_OPS_STATUS_FILE",
         "DALTON_OPS_STATUS_MAX_AGE_SECONDS",
         "DALTON_BACKEND_VAR_DIR",
-        "DALTON_CAP_RESEARCHDATA_BRIDGE",
         "DALTON_CAP_ALPHAENGINE",
         "DALTON_CAP_DATA_JOBS",
     ):
@@ -164,15 +163,15 @@ def test_resolve_host_platform_and_batch1_depends_on_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_b1_env(monkeypatch)
-    # Stage 3 cutover: FEISHU_DOCS depends on CHANNEL_GATEWAY instead of RESEARCHDATA_BRIDGE.
+    # Stage 3 cutover: FEISHU_DOCS depends on CHANNEL_GATEWAY.
     assert CAPABILITY_SPECS[CapabilityId.FEISHU_DOCS].depends_on == (
         CapabilityId.CHANNEL_GATEWAY,
     )
-    # Batch 2 (docs/dalton/features/researchdata-connectors.md §6.3) decoupled
-    # TRANSCRIPTION from RESEARCHDATA_BRIDGE so standalone dalton-transcription runs without the bridge.
+    # Batch 2 (docs/dalton/features/researchdata-connectors.md §6.3):
+    # standalone dalton-transcription has no parent capability dependency.
     assert CAPABILITY_SPECS[CapabilityId.TRANSCRIPTION].depends_on == ()
-    # Batch 3 (§6.4 #4) + Batch 4 (§6.5 (2)) decoupled research connector capabilities
-    # from RESEARCHDATA_BRIDGE so they run independently on dalton-research-host (:8951).
+    # Batch 3 (§6.4 #4) + Batch 4 (§6.5 (2)): research connector capabilities
+    # run independently on dalton-research-host (:8951).
     for cap in (
         CapabilityId.GUIDEPOINT,
         CapabilityId.COMPANY_WIKI,
@@ -217,7 +216,6 @@ def test_resolve_host_platform_and_batch1_depends_on_unchanged(
     caps_core_linux = effective_capabilities(
         profile=DeploymentProfile.CORE,
         environ={
-            "DALTON_CAP_RESEARCHDATA_BRIDGE": "true",
             "DALTON_CAP_ALPHAENGINE": "true",
         },
     )
@@ -1104,8 +1102,7 @@ async def test_system_jobs_ops_status_file_fresh_stale_core_and_via_bridge_rollb
     monkeypatch.setenv("DALTON_OPS_STATUS_FILE", str(status_file))
     assert not hasattr(system_jobs_mod, "_call_host_bridge")
 
-    # 1) Fresh status file succeeds even when RESEARCHDATA_BRIDGE capability is disabled!
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "false")
+    # 1) Fresh status file succeeds in Everflow
     fresh_payload = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -1155,7 +1152,6 @@ async def test_system_jobs_ops_status_file_fresh_stale_core_and_via_bridge_rollb
 
     # 4) Even with DALTON_OPS_JOBS_VIA_BRIDGE=true set, ops jobs stays on file reader (no bridge fallback).
     monkeypatch.setenv("APP_ENV", "dalton")
-    monkeypatch.delenv("DALTON_CAP_RESEARCHDATA_BRIDGE", raising=False)
     monkeypatch.setenv("DALTON_OPS_JOBS_VIA_BRIDGE", "true")
     status_file.write_text(json.dumps(fresh_payload, ensure_ascii=False), encoding="utf-8")
     rb_jobs = await system_jobs_mod._fetch_ops_jobs()
@@ -1252,9 +1248,8 @@ def test_ops_jobs_enabled_prompt_gate_and_dalton_hook_markers(
         assert "DALTON-HOOK(standalone-core)" in text
         assert "ops_jobs_enabled" in text
 
-    # Everflow with RESEARCHDATA_BRIDGE disabled still renders 运维任务只读 (decoupled from bridge!).
+    # Everflow renders 运维任务只读 (gated on DATA_JOBS).
     monkeypatch.setenv("APP_ENV", "dalton")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "false")
     loader = prompt_loader_mod.PromptLoader()
     cos_ef = loader.render("components/chief_of_staff.md.j2")
     assert "运维任务只读" in cos_ef

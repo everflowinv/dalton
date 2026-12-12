@@ -188,7 +188,6 @@ BINARY_SUFFIXES: frozenset[str] = frozenset(
 # toggleable at runtime in Core.
 EVERFLOW_ONLY_CAPABILITIES: frozenset[str] = frozenset(
     {
-        "researchdata_bridge",
         "cn_hk",
         "alphaengine",
         "guidepoint",

@@ -45,13 +45,11 @@ def _setup_gateway_env(
     channel_gateway: bool = True,
     channel_feishu: bool = True,
     feishu_docs: bool = True,
-    researchdata_bridge: bool = False,
 ) -> None:
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "true" if channel_gateway else "false")
     monkeypatch.setenv("DALTON_CAP_CHANNEL_FEISHU", "true" if channel_feishu else "false")
     monkeypatch.setenv("DALTON_CAP_FEISHU_DOCS", "true" if feishu_docs else "false")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true" if researchdata_bridge else "false")
     if gateway_url:
         monkeypatch.setenv("CHANNEL_GATEWAY_URL", gateway_url)
     else:
@@ -94,9 +92,8 @@ async def test_all_eight_routes_hit_channel_gateway_with_service_token(
     monkeypatch: pytest.MonkeyPatch,
     route: str,
 ) -> None:
-    """All 8 Feishu routes POST to `{gateway}/internal/feishu/{route}` with X-Service-Token,
-    even when RESEARCHDATA_BRIDGE is disabled."""
-    _setup_gateway_env(monkeypatch, researchdata_bridge=False)
+    """All 8 Feishu routes POST to `{gateway}/internal/feishu/{route}` with X-Service-Token."""
+    _setup_gateway_env(monkeypatch)
     seen_requests, client_kwargs = _install_mock_httpx(
         monkeypatch,
         lambda req: httpx.Response(200, json={"ok": True, "route": route}),
@@ -516,21 +513,21 @@ async def test_doc_create_grant_chat_id_from_dedicated_env_var(
     assert captured[-1][1]["grant_chat_id"] == "oc_doc_grant_prefixed_789"
 
 
-def test_feishu_docs_depends_on_channel_gateway_not_researchdata_bridge() -> None:
-    """`CapabilityId.FEISHU_DOCS` depends on CHANNEL_GATEWAY, not RESEARCHDATA_BRIDGE."""
+def test_feishu_docs_depends_on_channel_gateway() -> None:
+    """`CapabilityId.FEISHU_DOCS` depends on CHANNEL_GATEWAY."""
     assert CAPABILITY_SPECS[CapabilityId.FEISHU_DOCS].depends_on == (
         CapabilityId.CHANNEL_GATEWAY,
     )
 
-    caps_bridge_only = effective_capabilities(
+    caps_without_gateway = effective_capabilities(
         profile=DeploymentProfile.CORE,
         environ={
-            "DALTON_CAP_RESEARCHDATA_BRIDGE": "true",
+            "DALTON_CAP_GUIDEPOINT": "true",
             "DALTON_CAP_FEISHU_DOCS": "true",
         },
     )
-    assert CapabilityId.RESEARCHDATA_BRIDGE in caps_bridge_only
-    assert CapabilityId.FEISHU_DOCS not in caps_bridge_only
+    assert CapabilityId.GUIDEPOINT in caps_without_gateway
+    assert CapabilityId.FEISHU_DOCS not in caps_without_gateway
 
     caps_gateway_only = effective_capabilities(
         profile=DeploymentProfile.CORE,
@@ -539,7 +536,6 @@ def test_feishu_docs_depends_on_channel_gateway_not_researchdata_bridge() -> Non
             "DALTON_CAP_FEISHU_DOCS": "true",
         },
     )
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in caps_gateway_only
     assert CapabilityId.CHANNEL_GATEWAY in caps_gateway_only
     assert CapabilityId.FEISHU_DOCS in caps_gateway_only
 

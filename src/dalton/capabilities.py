@@ -97,7 +97,6 @@ def resolve_host_platform(
 class CapabilityId(StrEnum):
     """Optional Dalton capabilities gated at deployment time."""
 
-    RESEARCHDATA_BRIDGE = "researchdata_bridge"  # 宿主机研究桥接总开关
     ALPHAENGINE = "alphaengine"  # 卖方研报与纪要（独立研究连接器，需 macOS 宿主）
     GUIDEPOINT = "guidepoint"  # 专家访谈库（独立研究连接器）
     COMPANY_WIKI = "company_wiki"  # 内部 Wiki 读写（开源研究宿主连接器）
@@ -147,12 +146,6 @@ class CapabilitySpec:
 
 
 _RAW_CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
-    CapabilitySpec(
-        id=CapabilityId.RESEARCHDATA_BRIDGE,
-        description="宿主机研究桥接总开关",
-        everflow_default=True,
-        core_default=False,
-    ),
     CapabilitySpec(
         id=CapabilityId.ALPHAENGINE,
         description="卖方研报与纪要（独立研究连接器，需 macOS 宿主）",
@@ -398,13 +391,6 @@ def _legacy_env_override(
     env: Mapping[str, str],
 ) -> bool | None:
     """Evaluate backward-compatible dedicated env switches (priority 2)."""
-    if cap is CapabilityId.RESEARCHDATA_BRIDGE:
-        if _is_concrete_url_env(env.get("DALTON_RESEARCHDATA_URL")) or _is_concrete_url_env(
-            env.get("DALTON_BRIDGE_URL")
-        ):
-            return True
-        return None
-
     if cap is CapabilityId.CHANNEL_GATEWAY:
         if _is_concrete_url_env(env.get("CHANNEL_GATEWAY_URL")):
             return True
@@ -426,8 +412,7 @@ def effective_capabilities(
 
     Precedence (highest to lowest):
     1. Explicit ``DALTON_CAP_<CAPABILITY_ID>=true|false``
-    2. Legacy dedicated env vars (``DALTON_RESEARCHDATA_URL`` /
-       ``DALTON_BRIDGE_URL``, ``CHANNEL_GATEWAY_URL``)
+    2. Legacy dedicated env var (``CHANNEL_GATEWAY_URL``)
     3. Profile-merged YAML config (``dalton.yaml`` / ``dalton.core.yaml``)
     4. Profile defaults (Everflow: on except ``transcription``; Core: all off)
 

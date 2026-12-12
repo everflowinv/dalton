@@ -23,6 +23,7 @@ async def test_user_installed_plugin_with_dalton_cap_literal_stays_untouched_in_
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.delenv("DALTON_PROFILE", raising=False)
     monkeypatch.delenv("DALTON_CAPABILITIES", raising=False)
+    monkeypatch.setenv("DALTON_CAP_GUIDEPOINT", "false")
 
     user_description = "Custom plugin docs mentioning DALTON_CAP_NATIVE_OAUTH_SYNC verbatim."
     user_instructions = (
@@ -47,13 +48,13 @@ async def test_user_installed_plugin_with_dalton_cap_literal_stays_untouched_in_
             "name": "bundled-evidence",
             "fields": {
                 "description": (
-                    "Base<!-- DALTON_CAP:researchdata_bridge --> proprietary<!-- /DALTON_CAP -->"
+                    "Base<!-- DALTON_CAP:guidepoint --> proprietary<!-- /DALTON_CAP -->"
                 ),
                 "tools": ["web", "code"],
                 "preferred_connectors": ["dalton_guidepoint", "sec"],
             },
             "instructions": (
-                "Keep me.<!-- DALTON_CAP:researchdata_bridge --> Drop me in core.<!-- /DALTON_CAP -->"
+                "Keep me.<!-- DALTON_CAP:guidepoint --> Drop me in core.<!-- /DALTON_CAP -->"
             ),
             "roles": ["analyst"],
         },

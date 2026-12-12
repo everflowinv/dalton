@@ -604,11 +604,11 @@ async def test_auto_ingest_refusal_from_access_check_is_returned(
 async def test_auto_ingest_follows_the_web_switch_capabilities(
     monkeypatch: pytest.MonkeyPatch, auto_ingest: dict[str, Any]
 ) -> None:
-    """The web shows the switch under company_wiki or sales_notes; the research bridge alone is not enough."""
+    """The web shows the switch under company_wiki or sales_notes; an unrelated capability is not enough."""
     monkeypatch.setattr(
         ws_tools_mod,
         "has_capability",
-        create_autospec(has_capability, side_effect=lambda cap: cap is CapabilityId.RESEARCHDATA_BRIDGE),
+        create_autospec(has_capability, side_effect=lambda cap: cap is CapabilityId.GUIDEPOINT),
     )
     res = _payload(await _ws({"action": "set_auto_ingest", "workspace_id": WS_ID, "enabled": True}))
     assert res["success"] is False and "未开启自动入库" in res["error"]
@@ -655,7 +655,6 @@ def test_workspace_settings_capabilities_match_web_switch() -> None:
         CapabilityId.COMPANY_WIKI,
         CapabilityId.SALES_NOTES,
     }
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in ws_tools_mod.AUTO_INGEST_CAPABILITIES
     assert CapabilityId.COMPANY_WIKI in effective_capabilities()
 
 

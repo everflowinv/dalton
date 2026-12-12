@@ -5629,7 +5629,6 @@ def test_bullbear_config_pruning_by_connector_capabilities_and_sec_preserved(
 
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     everflow_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
-    no_bridge_only_caps = everflow_caps - {CapabilityId.RESEARCHDATA_BRIDGE}
     no_ae_caps = everflow_caps - {CapabilityId.ALPHAENGINE}
     no_comm_caps = everflow_caps - {CapabilityId.COMMUNITY_SOURCES}
     minimal_caps = frozenset({CapabilityId.FUND_AUTOMATIONS})
@@ -5644,9 +5643,8 @@ def test_bullbear_config_pruning_by_connector_capabilities_and_sec_preserved(
         raw = src_cfg.read_text(encoding="utf-8")
         raw_doc = json.loads(raw)
 
-        # Everflow 全开与仅关闭旧桥能力均原样返回（不再按旧桥一刀切关停）
+        # Everflow 全开原样返回
         assert assemble_json_text(raw, path=src_cfg, capabilities=everflow_caps) == raw
-        assert assemble_json_text(raw, path=src_cfg, capabilities=no_bridge_only_caps) == raw
 
         # 仅关闭 ALPHAENGINE：关闭 alphaengine 与 _dalton_cap_alphaengine，不影响 x 与 sec
         parsed_no_ae = json.loads(assemble_json_text(raw, path=src_cfg, capabilities=no_ae_caps))

@@ -152,22 +152,20 @@ async def test_scoped_data_map_cache_isolates_core_wiki_from_everflow_db(
         if key.startswith("DALTON_CAP_"):
             monkeypatch.delenv(key, raising=False)
 
-    # 1. Core default (includes open-source company_wiki; researchdata_bridge remains OFF)
+    # 1. Core default (includes open-source company_wiki)
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("DALTON_HOST_PLATFORM", "linux")
     caps_core_default = effective_capabilities()
     assert CapabilityId.COMPANY_WIKI in caps_core_default
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in caps_core_default
     fp_core_default = capabilities_fingerprint(caps_core_default)
     md_core_default = dm_builder.render_static_data_map_markdown(team_memory_enabled=False)
     assert "company-wiki" in md_core_default
 
-    # 2. Core + default-off capability (sales_notes) enabled (researchdata_bridge remains OFF)
+    # 2. Core + default-off capability (sales_notes) enabled
     monkeypatch.setenv("DALTON_CAP_SALES_NOTES", "true")
     caps_core_sales = effective_capabilities()
     assert CapabilityId.SALES_NOTES in caps_core_sales
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in caps_core_sales
     fp_core_sales = capabilities_fingerprint(caps_core_sales)
     md_core_sales = dm_builder.render_static_data_map_markdown(team_memory_enabled=False)
 

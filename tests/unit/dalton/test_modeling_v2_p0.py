@@ -4914,7 +4914,7 @@ async def test_p0b_content_assembly_js_include_confinement_cycles_and_prebuilt_r
     shared.mkdir(parents=True)
     (shared / "leaf.js").write_text(
         "function leafSrc() {\n"
-        "  /* DALTON_CAP:researchdata_bridge */\n"
+        "  /* DALTON_CAP:guidepoint */\n"
         "  return 'bridge_estimates'\n"
         "  /* DALTON_CAP_ELSE */\n"
         "  return 'public_estimates'\n"
@@ -4941,7 +4941,7 @@ async def test_p0b_content_assembly_js_include_confinement_cycles_and_prebuilt_r
     assert compile_check(core_js).name == "demo"
 
     ef_js = read_assembled_text(
-        wf_file, capabilities=frozenset({CapabilityId.RESEARCHDATA_BRIDGE})
+        wf_file, capabilities=frozenset({CapabilityId.GUIDEPOINT})
     )
     assert "bridge_estimates" in ef_js and "public_estimates" not in ef_js
     assert compile_check(ef_js).name == "demo"
