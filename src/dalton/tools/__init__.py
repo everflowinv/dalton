@@ -56,7 +56,7 @@ class DaltonToolRegistration:
     roles: frozenset[str]
     min_tier: ToolMinTier
     capability: CapabilityRequirement
-    description: str
+    description: str = ""
     any_capabilities: tuple[CapabilityId, ...] = ()
     kwarg_mode: ToolKwargMode = "none"
     single_tool: bool = False
@@ -67,10 +67,11 @@ class DaltonToolRegistration:
 
 
 # Canonical ordered registry of every Dalton tool factory under `src/dalton/tools/`.
-# Order matches the existing Everflow mounting order so Everflow tool lists stay
-# byte-identical. Every tool exported from `src/dalton/tools/*.py` must be listed
-# here with either `CORE_CAPABILITY` (None) or a specific `CapabilityId`.
-DALTON_TOOL_REGISTRY: tuple[DaltonToolRegistration, ...] = (
+# Split at the extension insertion point: extension tools land right after
+# `card_push_tools` and before `feishu_tools`. Every tool exported from
+# `src/dalton/tools/*.py` must be listed here with either `CORE_CAPABILITY` (None)
+# or a specific `CapabilityId`.
+_DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
     # --- Internal/admin tools mounted for both roles ---
     DaltonToolRegistration(
         id="notify_tools",
@@ -113,72 +114,9 @@ DALTON_TOOL_REGISTRY: tuple[DaltonToolRegistration, ...] = (
         capability=CapabilityId.CHANNEL_GATEWAY,
         description="对话里把卡片推送到群或本人私信（每次弹确认卡；没有已启用的卡片发送器时不出现）",
     ),
-    DaltonToolRegistration(
-        id="market_digest_tools",
-        module="src.dalton.tools.market_digest_tools",
-        builder_name="create_market_digest_tools",
-        tool_names=("market_digest_inputs",),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部市场摘要批次输入读取",
-        automation_only=True,
-    ),
-    DaltonToolRegistration(
-        id="market_digest_output_tools",
-        module="src.dalton.tools.market_digest_output_tools",
-        builder_name="create_market_digest_output_tools",
-        tool_names=("market_digest_output",),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部市场摘要输出提交",
-        automation_only=True,
-    ),
-    DaltonToolRegistration(
-        id="ai_finance_inputs_tools",
-        module="src.dalton.tools.ai_finance_inputs_tools",
-        builder_name="create_ai_finance_inputs_tools",
-        tool_names=("ai_finance_prepare", "ai_finance_read"),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部 AI Finance 日报数据准备与读取",
-        automation_only=True,
-    ),
-    DaltonToolRegistration(
-        id="ai_finance_signals_tools",
-        module="src.dalton.tools.ai_finance_signals_tools",
-        builder_name="create_ai_finance_signals_tools",
-        tool_names=("ai_finance_signals",),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部 AI Finance 信号管理",
-        automation_only=True,
-    ),
-    DaltonToolRegistration(
-        id="ai_finance_report_tools",
-        module="src.dalton.tools.ai_finance_report_tools",
-        builder_name="create_ai_finance_report_tools",
-        tool_names=("ai_finance_report",),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部 AI Finance 日报提交",
-        automation_only=True,
-    ),
-    DaltonToolRegistration(
-        id="podcast_weekly_tools",
-        module="src.dalton.tools.podcast_weekly_tools",
-        builder_name="create_podcast_weekly_tools",
-        tool_names=("podcast_weekly_read", "podcast_weekly_write"),
-        roles=_ALL_ROLES,
-        min_tier="non_external",
-        capability=CapabilityId.FUND_AUTOMATIONS,
-        description="内部播客周报读写",
-        kwarg_mode="filesystem",
-    ),
+)
+
+_DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
     # --- Shared Dalton tools mounted for both roles ---
     DaltonToolRegistration(
         id="feishu_tools",
@@ -511,6 +449,20 @@ DALTON_TOOL_REGISTRY: tuple[DaltonToolRegistration, ...] = (
     ),
 )
 
+DALTON_TOOL_REGISTRY: tuple[DaltonToolRegistration, ...] = (
+    _DALTON_TOOL_REGISTRY_HEAD + _DALTON_TOOL_REGISTRY_TAIL
+)
+
+
+def effective_dalton_tool_registry() -> tuple[DaltonToolRegistration, ...]:
+    """Return core tool registrations merged with profile-active backend extensions."""
+    from src.dalton.plugin_loader import load_backend_extensions
+
+    ext_tools = load_backend_extensions().tools
+    if not ext_tools:
+        return DALTON_TOOL_REGISTRY
+    return _DALTON_TOOL_REGISTRY_HEAD + ext_tools + _DALTON_TOOL_REGISTRY_TAIL
+
 
 def _passes_setting_gate(
     gate: str | None,
@@ -634,7 +586,7 @@ def build_dalton_tools(
     transcription_on = is_transcription_enabled()
 
     tools: list[BaseTool] = []
-    for entry in DALTON_TOOL_REGISTRY:
+    for entry in effective_dalton_tool_registry():
         if entry.automation_only and not is_automation_turn:
             continue
         if active_role not in entry.roles:
@@ -770,10 +722,12 @@ async def resolve_thread_automation_tool_mount(thread_id: str) -> bool:
 __all__ = [
     "DALTON_TOOL_REGISTRY",
     "DaltonToolRegistration",
+    "ToolMinTier",
     "build_coverage_tools",
     "build_dalton_tools",
     "build_director_tools",
     "build_watchlist_tools",
+    "effective_dalton_tool_registry",
     "is_automation_tool_mount_turn",
     "resolve_thread_automation_tool_mount",
 ]

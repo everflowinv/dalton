@@ -1326,11 +1326,11 @@ class TestRedirectUriRedactionAndVaultHooks:
 
         # Ensure management tokens are unset so only deployment Vault secrets are under test.
         for tok_env in (
-            "DALTON_BRIDGE_ADMIN_TOKEN",
             "INTERNAL_SERVICE_TOKEN",
             "DALTON_TRANSCRIPTION_TICKET_SECRET",
             "DALTON_TRANSCRIPTION_TOKEN",
             "DALTON_RESEARCH_ADMIN_TOKEN",
+            "DALTON_HOST_TASK_ADMIN_TOKEN",
         ):
             monkeypatch.delenv(tok_env, raising=False)
 

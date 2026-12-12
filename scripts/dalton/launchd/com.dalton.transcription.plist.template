@@ -2,9 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   LaunchAgent template for Everflow standalone Dalton Transcription service (127.0.0.1:8965).
-  Uses the exact same DALTON_ASR_JOBS_DIR (<repo>/var/dalton/asr_jobs) and
-  DALTON_ASR_USAGE_FILE (<repo>/var/dalton/asr_jobs/asr_usage.jsonl) as the legacy
-  researchdata_bridge.py so historical and in-flight jobs carry over across cutover/rollback.
+  Stores job state and usage accounting under DALTON_ASR_JOBS_DIR (<repo>/var/dalton/asr_jobs)
+  and DALTON_ASR_USAGE_FILE (<repo>/var/dalton/asr_jobs/asr_usage.jsonl).
 
   Install to ~/Library/LaunchAgents/com.dalton.transcription.plist:
     1. Replace __PYTHON_BIN__, __REPO__, __HOME__, and __LOG_DIR__ with host paths.

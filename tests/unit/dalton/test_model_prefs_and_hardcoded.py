@@ -45,10 +45,6 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/antigravity_series.py", "gemini-"): "Google vendor prefix for Antigravity vendor-level quota cooldown pooling",
     ("llm/antigravity_series.py", "claude-"): "Anthropic vendor prefix for Antigravity vendor-level quota cooldown pooling",
     ("llm/antigravity_series.py", "gpt-"): "OpenAI vendor prefix for Antigravity vendor-level quota cooldown pooling",
-    ("tools/ai_finance_signals_tools.py", "gemini-embedding-2"): (
-        "Validates the migrated signal store's fixed 768-dimensional embedding format; "
-        "does not select the conversation model."
-    ),
     ("llm/unattended_fallback.py", "muse-api-key"): (
         "Prefix of Muse's sentinel account_id; the cooldown key mirrors oauth_refresh.py and skips it"
     ),

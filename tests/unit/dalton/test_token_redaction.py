@@ -7,7 +7,7 @@ from src.dalton import settings as dalton_settings
 
 def test_redact_managed_tokens_masks_both_values(monkeypatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "tok-internal-123")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "tok-admin-456")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "tok-admin-456")
     out = dalton_settings.redact_managed_tokens(
         "spawn failed: --a=tok-internal-123 --b=tok-admin-456"
     )
@@ -17,6 +17,6 @@ def test_redact_managed_tokens_masks_both_values(monkeypatch):
 
 def test_redact_managed_tokens_passes_through_non_strings_and_empty_tokens(monkeypatch):
     monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
     assert dalton_settings.redact_managed_tokens(None) is None
     assert dalton_settings.redact_managed_tokens("plain text") == "plain text"

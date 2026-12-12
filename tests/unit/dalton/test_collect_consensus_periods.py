@@ -378,3 +378,189 @@ def test_packet_md_discloses_period_alignment() -> None:
     assert "未计算较上次变化" in md_old
     # deltas 原文保留结构化对齐结果（代理读 packet.json 用）。
     assert "period_alignment" in json.dumps(deltas, ensure_ascii=False)
+
+
+def test_collect_company_wiki_truncation_marks_incomplete_and_blocks_short_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_bridge(tool_name: str, arguments: dict[str, Any], timeout: int = 120) -> dict[str, Any]:
+        del arguments, timeout
+        if tool_name == "dalton_company_wiki.list":
+            return {
+                "ok": True,
+                "status": "partial",
+                "data": {
+                    "ok": True,
+                    "status": "partial",
+                    "results": [{"document_id": "wiki:1", "company": "META", "title": "Old doc"}],
+                    "warnings": ["列表有更多文档，请缩小筛选或提高 limit"],
+                },
+            }
+        return {"ok": True, "status": "ok", "data": {"ok": True, "status": "ok", "results": []}}
+
+    bridge_double = create_autospec(collect_mod.call_bridge_jsonrpc, side_effect=_fake_bridge)
+    monkeypatch.setattr(collect_mod, "call_bridge_jsonrpc", bridge_double)
+
+    meta = {"ticker": "META", "name": "Meta", "aliases": ["META"], "sec_forms": ["8-K"]}
+    internal_data, ae_data = collect_mod.collect_internal_and_ae(
+        meta=meta,
+        since="2026-10-20",
+        until="2026-10-28",
+        seen={"wiki:1"},
+        skip_ae=True,
+    )
+    assert internal_data["new"] == {}
+    wiki_st = internal_data["status"]["company-wiki"]
+    assert wiki_st["incomplete"] is True
+    assert wiki_st["completed"] is False
+    assert wiki_st["status"] == "incomplete"
+    assert internal_data["status"]["guidepoint"]["scope"] == "摘录检索，非全量"
+
+    failures = collect_mod.summarize_source_failures(
+        internal_data, ae_data, {"status": [{"form": "8-K", "ok": True, "count": 0}], "new": {}}
+    )
+    assert any(f["source"] == "company-wiki" and "未完成" in f["error"] for f in failures)
+    assert (
+        collect_mod.can_short_circuit(
+            auto_flags=[],
+            internal_data=internal_data,
+            ae_data=ae_data,
+            sec_data={"status": [{"form": "8-K", "ok": True, "count": 0}], "new": {}},
+        )
+        is False
+    )
+
+
+def test_collect_estimates_completeness_currency_and_zero_eps() -> None:
+    thr = collect_mod.load_thresholds(Path("."))
+
+    # 1. All-empty estimates -> status="error", ok=False -> blocks short-circuit
+    empty_cons = collect_mod._compute_consensus_status(
+        {
+            "ticker": "META",
+            "fetched_at": "2026-10-28T21:00:00-04:00",
+            "earnings_estimate": {},
+            "revenue_estimate": {},
+            "eps_trend": {},
+            "eps_revisions": {},
+            "price_targets": {},
+            "price": {},
+        }
+    )
+    assert empty_cons["ok"] is False
+    assert empty_cons["status"] == "error"
+    assert (
+        collect_mod.can_short_circuit(
+            auto_flags=[],
+            internal_data={"status": {}, "new": {}},
+            ae_data={"status": [], "new": {}},
+            sec_data={"status": [], "new": {}},
+            consensus_data=empty_cons,
+        )
+        is False
+    )
+
+    # 2. Valid original-currency (CNY) partial estimates
+    cny_partial_cons = collect_mod._compute_consensus_status(
+        {
+            "ticker": "BABA",
+            "fetched_at": "2026-10-28T21:00:00-04:00",
+            "earnings_estimate": {
+                "0y": {"avg": 0.0, "low": -1.0, "high": 1.0, "numberOfAnalysts": 15, "currency": "CNY", "period_end": "2027-03-31"},
+                "+1y": {"avg": 65.0, "low": 60.0, "high": 70.0, "numberOfAnalysts": 20, "currency": "CNY", "period_end": "2028-03-31"},
+            },
+            "revenue_estimate": {
+                "0y": {"avg": 1000e9, "currency": "CNY", "period_end": "2027-03-31"},
+                "+1y": {"avg": 1100e9, "currency": "CNY", "period_end": "2028-03-31"},
+            },
+            "eps_trend": {
+                "0y": {"current": 0.0, "7daysAgo": 0.5},
+                "+1y": {"current": 65.0, "7daysAgo": 64.0},
+            },
+            "eps_revisions": {
+                "+1y": {"upLast7days": 3, "downLast7Days": 1},
+            },
+            "price_targets": {"mean": 120.0, "median": 118.0, "low": 95.0, "high": 150.0},
+            "price": {"as_of": "2026-10-28", "close": 100.0, "chg_1d_pct": 0.5, "chg_5d_pct": 1.2},
+            "implied_model": {
+                "warnings": ["+1y EPS/收入币种为 ['CNY', 'CNY']，未确认同为 USD，跳过美元隐含模型"]
+            },
+        }
+    )
+    assert cny_partial_cons["ok"] is True
+    assert cny_partial_cons["status"] == "partial"
+    assert cny_partial_cons["currency"] == "CNY"
+
+    prev_cny_cons = {
+        "ticker": "BABA",
+        "fetched_at": "2026-10-27T21:00:00-04:00",
+        "currency": "CNY",
+        "earnings_estimate": {
+            "0y": {"avg": 0.5, "currency": "CNY", "period_end": "2027-03-31"},
+            "+1y": {"avg": 64.0, "currency": "CNY", "period_end": "2028-03-31"},
+        },
+        "revenue_estimate": {
+            "+1y": {"avg": 1095e9, "currency": "CNY", "period_end": "2028-03-31"},
+        },
+        "price_targets": {"mean": 119.5},
+    }
+    deltas, _flags = collect_mod.compute_consensus_deltas(cny_partial_cons, prev_cny_cons, thr)
+    assert deltas["eps_0y_vs_last_pct"] == -100.0
+    assert deltas["eps_0y_vs_7d_pct"] == -100.0
+    assert deltas["eps_+1y_vs_last_pct"] == 1.56
+
+    prev_usd_cons = {
+        "ticker": "BABA",
+        "fetched_at": "2026-10-27T21:00:00-04:00",
+        "currency": "USD",
+        "earnings_estimate": {"+1y": {"avg": 9.0, "currency": "USD", "period_end": "2028-03-31"}},
+        "revenue_estimate": {"+1y": {"avg": 150e9, "currency": "USD", "period_end": "2028-03-31"}},
+    }
+    mismatch_deltas, _ = collect_mod.compute_consensus_deltas(cny_partial_cons, prev_usd_cons, thr)
+    assert mismatch_deltas["currency_mismatch"] is True
+    assert mismatch_deltas["eps_+1y_vs_last_pct"] is None
+    assert mismatch_deltas["rev_+1y_vs_last_pct"] is None
+
+    failures = collect_mod.summarize_source_failures(
+        {"status": {}, "new": {}},
+        {"status": [], "new": {}},
+        {"status": [], "new": {}},
+        cny_partial_cons,
+    )
+    assert any(f["source"] == "estimates" and "partial" in f["error"] for f in failures)
+    assert (
+        collect_mod.can_short_circuit(
+            auto_flags=[],
+            internal_data={"status": {}, "new": {}},
+            ae_data={"status": [], "new": {}},
+            sec_data={"status": [], "new": {}},
+            consensus_data=cny_partial_cons,
+        )
+        is False
+    )
+
+    usd_complete_cons = collect_mod._compute_consensus_status(
+        {
+            "ticker": "META",
+            "fetched_at": "2026-10-28T21:00:00-04:00",
+            "earnings_estimate": {"+1y": {"avg": 30.0, "currency": "USD"}},
+            "revenue_estimate": {"+1y": {"avg": 200e9, "currency": "USD"}},
+            "eps_trend": {"+1y": {"current": 30.0, "7daysAgo": 29.9}},
+            "eps_revisions": {"+1y": {"upLast7days": 2, "downLast7Days": 0}},
+            "price_targets": {"mean": 620.0},
+            "price": {"as_of": "2026-10-28", "close": 590.0},
+        }
+    )
+    assert usd_complete_cons["ok"] is True
+    assert usd_complete_cons["status"] == "ok"
+    assert usd_complete_cons["currency"] == "USD"
+    assert (
+        collect_mod.can_short_circuit(
+            auto_flags=[],
+            internal_data={"status": {}, "new": {}},
+            ae_data={"status": [], "new": {}},
+            sec_data={"status": [], "new": {}},
+            consensus_data=usd_complete_cons,
+        )
+        is True
+    )

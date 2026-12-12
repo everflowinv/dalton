@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Subprocess environment filtering and atomic env-file/plist merge.
+"""Subprocess environment filtering and atomic host-service plist rendering.
 
-Used by `researchdata_bridge.py`, `seed_asr_client.py`, `install_bridge.sh`,
-and the `company-wiki` / `market-digest` skill `run.sh` launchers.
+Used by `dalton-research-host`, `host_task_daemon.py`, `seed_asr_client.py`,
+`host_services_switch.sh`, and the `company-wiki` / `market-digest` skill `run.sh` launchers.
 
 Pure Python 3 standard library only so host launchd and skill virtualenvs can invoke
 this module without third-party dependencies.
@@ -12,19 +12,15 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
-import errno
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
-import secrets
-import shutil
 import stat
 import sys
 import tempfile
 from typing import Any
-from urllib.parse import urlparse
 from xml.sax.saxutils import escape as xml_escape
 
 DEFAULT_SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -86,7 +82,6 @@ STRIPPED_CREDENTIAL_ENV_PREFIXES: tuple[str, ...] = (
 
 BRIDGE_TOKEN_ENV_KEYS: frozenset[str] = frozenset(
     {
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "DALTON_BRIDGE_TOKEN",
         "DALTON_HOST_TASK_ADMIN_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
@@ -278,8 +273,6 @@ DIRECT_EMBEDDING_CREDENTIAL_KEYS: tuple[str, ...] = (
     "OPENAI_API_KEY",
 )
 
-VALID_HOST_PLATFORMS: frozenset[str] = frozenset({"macos", "linux"})
-
 XAI_OAUTH_ALLOWED_ENV_KEYS: frozenset[str] = frozenset(
     {
         "DALTON_XAI_OAUTH_CLIENT_ID",
@@ -375,9 +368,8 @@ def build_nonarchive_subprocess_env(
 
     Strips all ASR/TOS, Feishu (`FEISHU_*`, `LARK_*`, `OPENCLAW_FEISHU_*`, `DALTON_FEISHU_*`),
     gateway/broker tokens, shell startup injection variables (`BASH_ENV`, `ENV`, `ZDOTDIR`,
-    `PROMPT_COMMAND`, `PYTHONSTARTUP`, etc.), both `DALTON_BRIDGE_ADMIN_TOKEN` and
-    `DALTON_BRIDGE_TOKEN`, and all unrelated LLM/search/market/DB/encryption secrets unless
-    explicitly listed in `allow_keys`.
+    `PROMPT_COMMAND`, `PYTHONSTARTUP`, etc.), `DALTON_BRIDGE_TOKEN`, and all unrelated
+    LLM/search/market/DB/encryption secrets unless explicitly listed in `allow_keys`.
     """
     merged: dict[str, str] = {}
     src = base_env if base_env is not None else os.environ
@@ -455,38 +447,6 @@ def build_host_task_subprocess_env(
             cleaned[key] = str(raw_val)
     for stripped_k in HOST_TASK_STRIPPED_INTERNAL_ENV_KEYS:
         cleaned.pop(stripped_k, None)
-    return cleaned
-
-
-def build_feishu_card_send_subprocess_env(
-    base_env: Mapping[str, str] | None = None,
-    *,
-    feishu_app_id: str,
-    feishu_app_secret: str,
-    feishu_default_grant_chat_id: str = "",
-    extra_env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Build environment for the Batch 1 card-send subprocess (`feishu_send_card.py`).
-
-    Starts from the scrubbed non-archive baseline (removing ASR/TOS, gateway/broker,
-    `DALTON_FEISHU_*`, `OPENCLAW_FEISHU_*`, `DALTON_BRIDGE_ADMIN_TOKEN`, `DALTON_BRIDGE_TOKEN`,
-    and `DALTON_NO_DIRECT_SEND`), then injects only the explicitly supplied Bridge Feishu
-    sending credentials.
-    """
-    cleaned = build_nonarchive_subprocess_env(
-        base_env,
-        extra_env=extra_env,
-        drop_keys=("DALTON_NO_DIRECT_SEND",),
-    )
-    app_id = str(feishu_app_id or "").strip()
-    app_secret = str(feishu_app_secret or "").strip()
-    grant_chat_id = str(feishu_default_grant_chat_id or "").strip()
-    if app_id:
-        cleaned["FEISHU_APP_ID"] = app_id
-    if app_secret:
-        cleaned["FEISHU_APP_SECRET"] = app_secret
-    if grant_chat_id:
-        cleaned["FEISHU_DEFAULT_GRANT_CHAT_ID"] = grant_chat_id
     return cleaned
 
 
@@ -783,7 +743,7 @@ def scrub_post_dotenv_import_env(
         | set(ARCHIVE_WORKSPACE_RUNTIME_KEYS)
         | set(DIRECT_EMBEDDING_CONFIG_KEYS)
         | set(DIRECT_EMBEDDING_CREDENTIAL_KEYS)
-        | {"DALTON_BRIDGE_ADMIN_TOKEN", "no_proxy", "DALTON_OCW_AGENTS_ROOT"}
+        | {"no_proxy", "DALTON_OCW_AGENTS_ROOT"}
     )
 
     if extra_preserve_keys:
@@ -1007,304 +967,6 @@ def parse_env_file_strict(
     return entries, values
 
 
-def _apply_env_defaults(
-    entries: list[tuple[str, str | None, str]],
-    existing_values: Mapping[str, str],
-    defaults: list[tuple[str, str]],
-    *,
-    remove_keys: Iterable[str] = (),
-) -> tuple[str, dict[str, str]]:
-    """Preserve all existing lines/comments and existing non-empty values; fill missing or empty default keys."""
-    remove_set = {str(k) for k in remove_keys if k}
-    effective = {k: v for k, v in existing_values.items() if k not in remove_set}
-    default_map = dict(defaults)
-    out_lines: list[str] = []
-    seen_default_keys: set[str] = set()
-
-    for kind, key, raw_line in entries:
-        if kind != "kv" or key is None:
-            out_lines.append(raw_line)
-            continue
-        if key in remove_set:
-            continue
-        if key in default_map:
-            seen_default_keys.add(key)
-            cur_val = str(existing_values.get(key) or "").strip()
-            if cur_val:
-                out_lines.append(raw_line)
-                effective[key] = cur_val
-            else:
-                new_val = default_map[key]
-                out_lines.append(f"{key}={new_val}")
-                effective[key] = new_val
-        else:
-            out_lines.append(raw_line)
-
-    for key, def_val in defaults:
-        if key not in seen_default_keys:
-            out_lines.append(f"{key}={def_val}")
-            effective[key] = def_val
-
-    return "\n".join(out_lines) + "\n", effective
-
-
-def _validate_no_control_or_whitespace(
-    *, path: Path, key: str, value: str, allow_spaces: bool = False
-) -> None:
-    if not value:
-        raise EnvFileValidationError(path=path, key=key, reason="required value is empty")
-    if any(ord(ch) < 32 for ch in value):
-        raise EnvFileValidationError(
-            path=path, key=key, reason="contains control characters"
-        )
-    if not allow_spaces and any(ch.isspace() for ch in value):
-        raise EnvFileValidationError(
-            path=path, key=key, reason="must not contain whitespace"
-        )
-
-
-def _read_plist_env_vars(plist_path: Path | None) -> dict[str, str]:
-    """Safely read `EnvironmentVariables` from an existing launchd plist if present."""
-    if plist_path is None:
-        return {}
-    validate_safe_regular_file_target(plist_path, allow_missing=True)
-    if not plist_path.exists():
-        return {}
-    try:
-        parsed = plistlib.loads(plist_path.read_bytes())
-    except Exception:
-        return {}
-    if not isinstance(parsed, Mapping):
-        return {}
-    env_map = parsed.get("EnvironmentVariables")
-    if not isinstance(env_map, Mapping):
-        return {}
-    return {
-        str(k): str(v)
-        for k, v in env_map.items()
-        if isinstance(k, str) and v is not None
-    }
-
-
-def merge_bridge_and_repo_env_files(
-    *,
-    bridge_env_path: Path,
-    repo_env_path: Path,
-    default_port: str = "8960",
-    default_python_bin: str,
-    default_research_code: str = "",
-    default_research_home: str = "",
-    existing_plist_path: Path | None = None,
-    research_runtime: str = "new",
-    default_host_platform: str = "macos",
-) -> dict[str, Any]:
-    """Validate and atomically merge defaults into `researchdata-bridge.env` and `<repo>/.env`.
-
-    - Existing comments, ordering, extra keys (`FEISHU_*`, `SEED_ASR_*`, etc.), and all
-      existing non-empty values are preserved verbatim.
-    - Existing tokens are never rotated; existing `FEISHU_*` values are never overwritten.
-    - Only the decoupled `DALTON_RESEARCH_CODE` / `DALTON_RESEARCH_HOME` mode is supported;
-      any legacy `DALTON_OCW_ROOT` entry is removed.
-    - Duplicate keys, malformed lines, partial Feishu credentials (`FEISHU_APP_ID` without
-      `FEISHU_APP_SECRET` or vice versa), and invalid required values fail closed before
-      modifying either target file.
-    - Returns non-secret metadata only (`port`, `research_code`, `research_home`, `python_bin`).
-    """
-    if research_runtime not in ("auto", "new"):
-        raise ValueError(f"unsupported research_runtime mode: {research_runtime!r}")
-    _ = existing_plist_path
-    bridge_entries, bridge_vals = parse_env_file_strict(bridge_env_path)
-    repo_entries, repo_vals = parse_env_file_strict(repo_env_path)
-
-    # Validate partial Feishu configuration in bridge env before generating or writing anything.
-    feishu_id = str(bridge_vals.get("FEISHU_APP_ID") or "").strip()
-    feishu_secret = str(bridge_vals.get("FEISHU_APP_SECRET") or "").strip()
-    if bool(feishu_id) != bool(feishu_secret):
-        missing_key = "FEISHU_APP_SECRET" if feishu_id else "FEISHU_APP_ID"
-        raise EnvFileValidationError(
-            path=bridge_env_path,
-            key=missing_key,
-            reason="incomplete Feishu app credentials (both FEISHU_APP_ID and FEISHU_APP_SECRET must be set together)",
-        )
-
-    seed_token = (
-        str(bridge_vals.get("DALTON_BRIDGE_TOKEN") or "").strip()
-        or str(repo_vals.get("DALTON_BRIDGE_TOKEN") or "").strip()
-        or secrets.token_hex(32)
-    )
-    seed_admin_token = (
-        str(bridge_vals.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip()
-        or str(repo_vals.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip()
-        or secrets.token_hex(32)
-    )
-
-    bridge_defaults: list[tuple[str, str]] = [
-        ("DALTON_BRIDGE_HOST", "127.0.0.1"),
-        ("DALTON_BRIDGE_PORT", str(default_port).strip() or "8960"),
-        ("DALTON_BRIDGE_TOKEN", seed_token),
-        ("DALTON_BRIDGE_ADMIN_TOKEN", seed_admin_token),
-        ("DALTON_OCW_PYTHON", str(default_python_bin).strip()),
-        ("DALTON_BRIDGE_MAX_INFLIGHT", "2"),
-        ("DALTON_BRIDGE_CALLER_BUDGET_S", "625"),
-    ]
-    if str(default_research_code).strip():
-        bridge_defaults.append(("DALTON_RESEARCH_CODE", str(default_research_code).strip()))
-    if str(default_research_home).strip():
-        bridge_defaults.append(("DALTON_RESEARCH_HOME", str(default_research_home).strip()))
-    bridge_rendered, bridge_eff = _apply_env_defaults(
-        bridge_entries, bridge_vals, bridge_defaults, remove_keys=("DALTON_OCW_ROOT",)
-    )
-
-    # Validate all required bridge effective values before touching disk.
-    _validate_no_control_or_whitespace(
-        path=bridge_env_path,
-        key="DALTON_BRIDGE_HOST",
-        value=str(bridge_eff.get("DALTON_BRIDGE_HOST") or "").strip(),
-    )
-    raw_port = str(bridge_eff.get("DALTON_BRIDGE_PORT") or "").strip()
-    try:
-        port_int = int(raw_port)
-    except ValueError as exc:
-        raise EnvFileValidationError(
-            path=bridge_env_path,
-            key="DALTON_BRIDGE_PORT",
-            reason="must be an integer in 1..65535",
-        ) from exc
-    if not (1 <= port_int <= 65535):
-        raise EnvFileValidationError(
-            path=bridge_env_path,
-            key="DALTON_BRIDGE_PORT",
-            reason="must be in range 1..65535",
-        )
-
-    _validate_no_control_or_whitespace(
-        path=bridge_env_path,
-        key="DALTON_BRIDGE_TOKEN",
-        value=str(bridge_eff.get("DALTON_BRIDGE_TOKEN") or "").strip(),
-    )
-    _validate_no_control_or_whitespace(
-        path=bridge_env_path,
-        key="DALTON_BRIDGE_ADMIN_TOKEN",
-        value=str(bridge_eff.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip(),
-    )
-
-    eff_research_code = str(bridge_eff.get("DALTON_RESEARCH_CODE") or "").strip()
-    if eff_research_code:
-        _validate_no_control_or_whitespace(
-            path=bridge_env_path,
-            key="DALTON_RESEARCH_CODE",
-            value=eff_research_code,
-            allow_spaces=True,
-        )
-
-    eff_research_home = str(bridge_eff.get("DALTON_RESEARCH_HOME") or "").strip()
-    if eff_research_home:
-        _validate_no_control_or_whitespace(
-            path=bridge_env_path,
-            key="DALTON_RESEARCH_HOME",
-            value=eff_research_home,
-            allow_spaces=True,
-        )
-
-    eff_python = str(bridge_eff.get("DALTON_OCW_PYTHON") or "").strip()
-    _validate_no_control_or_whitespace(
-        path=bridge_env_path,
-        key="DALTON_OCW_PYTHON",
-        value=eff_python,
-        allow_spaces=True,
-    )
-    py_path = Path(eff_python).expanduser()
-    if not (py_path.is_file() and os.access(py_path, os.X_OK)):
-        raise EnvFileValidationError(
-            path=bridge_env_path,
-            key="DALTON_OCW_PYTHON",
-            reason="executable Python binary does not exist or is not executable",
-        )
-
-    for int_key in ("DALTON_BRIDGE_MAX_INFLIGHT", "DALTON_BRIDGE_CALLER_BUDGET_S"):
-        raw_iv = str(bridge_eff.get(int_key) or "").strip()
-        try:
-            iv = int(raw_iv)
-        except ValueError as exc:
-            raise EnvFileValidationError(
-                path=bridge_env_path,
-                key=int_key,
-                reason="must be a positive integer",
-            ) from exc
-        if iv < 1:
-            raise EnvFileValidationError(
-                path=bridge_env_path,
-                key=int_key,
-                reason="must be >= 1",
-            )
-
-    eff_default_host_platform = str(default_host_platform or "macos").strip().lower()
-    if eff_default_host_platform not in VALID_HOST_PLATFORMS:
-        raise EnvFileValidationError(
-            path=repo_env_path,
-            key="DALTON_HOST_PLATFORM",
-            reason="must be 'macos' or 'linux'",
-        )
-
-    repo_defaults: list[tuple[str, str]] = [
-        ("DALTON_BRIDGE_TOKEN", str(bridge_eff["DALTON_BRIDGE_TOKEN"]).strip()),
-        ("DALTON_BRIDGE_ADMIN_TOKEN", str(bridge_eff["DALTON_BRIDGE_ADMIN_TOKEN"]).strip()),
-        ("DALTON_RESEARCHDATA_URL", f"http://host.docker.internal:{port_int}/mcp"),
-        ("DALTON_HOST_PLATFORM", eff_default_host_platform),
-        ("SEC_USER_AGENT", "DaltonResearch research@dalton.local"),
-    ]
-    repo_rendered, repo_eff = _apply_env_defaults(repo_entries, repo_vals, repo_defaults)
-
-    eff_host_platform = str(repo_eff.get("DALTON_HOST_PLATFORM") or "").strip().lower()
-    if eff_host_platform not in VALID_HOST_PLATFORMS:
-        raise EnvFileValidationError(
-            path=repo_env_path,
-            key="DALTON_HOST_PLATFORM",
-            reason="must be 'macos' or 'linux'",
-        )
-
-    _validate_no_control_or_whitespace(
-        path=repo_env_path,
-        key="DALTON_BRIDGE_TOKEN",
-        value=str(repo_eff.get("DALTON_BRIDGE_TOKEN") or "").strip(),
-    )
-    _validate_no_control_or_whitespace(
-        path=repo_env_path,
-        key="DALTON_BRIDGE_ADMIN_TOKEN",
-        value=str(repo_eff.get("DALTON_BRIDGE_ADMIN_TOKEN") or "").strip(),
-    )
-    eff_rd_url = str(repo_eff.get("DALTON_RESEARCHDATA_URL") or "").strip()
-    _validate_no_control_or_whitespace(
-        path=repo_env_path,
-        key="DALTON_RESEARCHDATA_URL",
-        value=eff_rd_url,
-    )
-    parsed_rd = urlparse(eff_rd_url)
-    if parsed_rd.scheme not in ("http", "https") or not parsed_rd.netloc:
-        raise EnvFileValidationError(
-            path=repo_env_path,
-            key="DALTON_RESEARCHDATA_URL",
-            reason="must be a valid http(s) URL",
-        )
-    _validate_no_control_or_whitespace(
-        path=repo_env_path,
-        key="SEC_USER_AGENT",
-        value=str(repo_eff.get("SEC_USER_AGENT") or "").strip(),
-        allow_spaces=True,
-    )
-
-    atomic_write_text(bridge_env_path, bridge_rendered, mode=0o600, parent_mode=0o700)
-    atomic_write_text(repo_env_path, repo_rendered, mode=0o600)
-
-    return {
-        "port": port_int,
-        "research_code": eff_research_code,
-        "research_home": eff_research_home,
-        "python_bin": str(py_path),
-        "research_runtime_mode": "new",
-    }
-
-
 _PLIST_PLACEHOLDER_RE = re.compile(r"__[A-Z][A-Z0-9_]*__")
 _DEFAULT_OWNERSHIP_REL_PATH = Path(
     "var/dalton/cutover-snapshots/research-host/handoff-journal.json"
@@ -1361,32 +1023,6 @@ _KNOWN_PROXY_OPTIONAL_ENV_KEYS: frozenset[str] = frozenset(
         "GUIDEPOINT_TOKEN_URL",
     }
 )
-
-
-class StageAPlistRollbackError(OSError):
-    """Raised when Stage A plist commit fails AND rollback cannot fully restore targets."""
-
-    def __init__(
-        self,
-        *,
-        backup_dir: Path,
-        affected_files: Sequence[Path],
-        commit_error: BaseException,
-        rollback_errors: Sequence[str],
-        err_no: int | None = None,
-    ) -> None:
-        self.backup_dir = backup_dir
-        self.affected_files = tuple(affected_files)
-        self.commit_error = commit_error
-        self.rollback_errors = tuple(rollback_errors)
-        affected_text = ", ".join(str(p) for p in self.affected_files) or "(directory fsync)"
-        rb_text = "; ".join(self.rollback_errors)
-        commit_desc = f"{type(commit_error).__name__}: {commit_error}"
-        msg = (
-            f"Stage A plist commit failed ({commit_desc}) AND rollback was incomplete "
-            f"for [{affected_text}] ({rb_text}); original backups preserved at {backup_dir}"
-        )
-        super().__init__(err_no if err_no is not None else errno.EIO, msg)
 
 
 def _expand_shell_dollar(
@@ -2023,111 +1659,6 @@ def resolve_legacy_proxy_effective_paths(
     }
 
 
-def _build_bridge_plist_xml(
-    *,
-    template_path: Path,
-    bridge_env_path: Path,
-    repo_root: Path,
-    home_dir: Path,
-    logs_dir: Path | None = None,
-    repo_env_path: Path | None = None,
-    ownership_file_path: Path | None = None,
-    research_runtime: str = "new",
-) -> tuple[str, int, Path]:
-    if research_runtime not in ("auto", "new"):
-        raise ValueError(f"unsupported research_runtime mode: {research_runtime!r}")
-    validate_safe_regular_file_target(bridge_env_path, allow_missing=False)
-    validate_safe_regular_file_target(template_path, allow_missing=False)
-    _, bridge_vals = parse_env_file_strict(bridge_env_path)
-
-    repo_abs = repo_root.expanduser().resolve()
-    home_abs = home_dir.expanduser().resolve()
-    bridge_env_abs = _resolve_abs_without_symlink_deref(bridge_env_path)
-    repo_env_abs = (
-        _resolve_abs_without_symlink_deref(repo_env_path)
-        if repo_env_path is not None
-        else (repo_abs / ".env")
-    )
-    ownership_abs = (
-        _resolve_abs_without_symlink_deref(ownership_file_path)
-        if ownership_file_path is not None
-        else (repo_abs / _DEFAULT_OWNERSHIP_REL_PATH)
-    )
-
-    port_int = int(str(bridge_vals.get("DALTON_BRIDGE_PORT") or "8960").strip())
-    env_research_code = str(bridge_vals.get("DALTON_RESEARCH_CODE") or "").strip()
-    env_research_home = str(bridge_vals.get("DALTON_RESEARCH_HOME") or "").strip()
-
-    research_code = (
-        str(_resolve_abs_without_symlink_deref(Path(env_research_code)))
-        if env_research_code
-        else str(repo_abs / "scripts" / "dalton" / "research_runtime")
-    )
-    research_home = (
-        str(_resolve_abs_without_symlink_deref(Path(env_research_home)))
-        if env_research_home
-        else str(home_abs / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    python_bin = str(_resolve_repo_venv_python(repo_abs))
-    tpl = template_path.read_text(encoding="utf-8")
-    eff_logs = (
-        _resolve_abs_without_symlink_deref(logs_dir)
-        if logs_dir is not None
-        else (home_abs / "Library" / "Logs")
-    )
-
-    rendered = (
-        tpl.replace(
-            "__HOME__/.config/dalton/researchdata-bridge.env",
-            xml_escape(str(bridge_env_abs)),
-        )
-        .replace("__HOME__/Library/Logs", xml_escape(str(eff_logs)))
-        .replace("__PYTHON_BIN__", xml_escape(python_bin))
-        .replace("__REPO_ROOT__", xml_escape(str(repo_abs)))
-        .replace("__REPO_ENV_FILE__", xml_escape(str(repo_env_abs)))
-        .replace("__GUIDEPOINT_OWNERSHIP_FILE__", xml_escape(str(ownership_abs)))
-        .replace("__RESEARCH_CODE__", xml_escape(research_code))
-        .replace("__RESEARCH_HOME__", xml_escape(research_home))
-        .replace("__HOME__", xml_escape(str(home_abs)))
-    )
-
-    _validate_rendered_plist(rendered, template_path=template_path)
-    return rendered, port_int, eff_logs
-
-
-def render_plist_atomic(
-    *,
-    template_path: Path,
-    dest_path: Path,
-    bridge_env_path: Path,
-    repo_root: Path,
-    home_dir: Path,
-    logs_dir: Path | None = None,
-    repo_env_path: Path | None = None,
-    ownership_file_path: Path | None = None,
-    research_runtime: str = "new",
-    create_logs_dir: bool = True,
-) -> int:
-    """Render bridge launchd plist atomically (`0644` + fsync) using `<repo>/.venv/bin/python`."""
-    validate_safe_regular_file_target(dest_path, allow_missing=True)
-    rendered, port_int, eff_logs = _build_bridge_plist_xml(
-        template_path=template_path,
-        bridge_env_path=bridge_env_path,
-        repo_root=repo_root,
-        home_dir=home_dir,
-        logs_dir=logs_dir,
-        repo_env_path=repo_env_path,
-        ownership_file_path=ownership_file_path,
-        research_runtime=research_runtime,
-    )
-    if create_logs_dir:
-        validate_safe_directory_target(eff_logs)
-        eff_logs.mkdir(parents=True, exist_ok=True)
-        validate_safe_directory_target(eff_logs)
-    atomic_write_text(dest_path, rendered, mode=0o644)
-    return port_int
-
-
 def _build_research_host_plist_xml(
     *,
     template_path: Path,
@@ -2405,352 +1936,8 @@ def render_guidepoint_proxy_plist_atomic(
     }
 
 
-def render_stage_a_plists_atomic(
-    *,
-    output_dir: Path,
-    repo_root: Path,
-    home_dir: Path,
-    bridge_env_path: Path | None = None,
-    research_host_env_path: Path | None = None,
-    repo_env_path: Path | None = None,
-    logs_dir: Path | None = None,
-    ownership_file_path: Path | None = None,
-    guidepoint_python: Path | str | None = None,
-    existing_proxy_plist_path: Path | None = None,
-) -> dict[str, str]:
-    """Render all three Stage A LaunchAgent plists atomically inside `output_dir` only.
-
-    - Reconciles live legacy proxy paths (plist -> `source guidepoint_mcp.env`) before rendering.
-    - Validates all three plists in a staging directory inside `output_dir` with `fsync`
-      before committing any of them, and never creates directories outside `output_dir`.
-    """
-    repo_abs = repo_root.expanduser().resolve()
-    home_abs = home_dir.expanduser().resolve()
-    out_abs = _resolve_abs_without_symlink_deref(output_dir)
-    validate_safe_directory_target(out_abs)
-    out_abs.mkdir(parents=True, exist_ok=True)
-    validate_safe_directory_target(out_abs)
-
-    tpl_dir = repo_abs / "scripts" / "dalton" / "launchd"
-    eff_bridge_env = (
-        _resolve_abs_without_symlink_deref(bridge_env_path)
-        if bridge_env_path is not None
-        else (home_abs / ".config" / "dalton" / "researchdata-bridge.env")
-    )
-    eff_host_env = (
-        _resolve_abs_without_symlink_deref(research_host_env_path)
-        if research_host_env_path is not None
-        else (home_abs / ".config" / "dalton" / "research-host.env")
-    )
-    target_ownership_abs = (
-        _resolve_abs_without_symlink_deref(ownership_file_path)
-        if ownership_file_path is not None
-        else (repo_abs / _DEFAULT_OWNERSHIP_REL_PATH)
-    )
-
-    bridge_vals: dict[str, str] = {}
-    if eff_bridge_env.is_file():
-        validate_safe_regular_file_target(eff_bridge_env, allow_missing=False)
-        _, bridge_vals = parse_env_file_strict(eff_bridge_env)
-
-    host_vals: dict[str, str] = {}
-    if eff_host_env.is_file():
-        validate_safe_regular_file_target(eff_host_env, allow_missing=False)
-        _, host_vals = parse_env_file_strict(eff_host_env)
-
-    # Reconcile live legacy proxy actual runtime paths (plist -> source guidepoint_mcp.env)
-    eff_existing_proxy_plist = (
-        _resolve_abs_without_symlink_deref(existing_proxy_plist_path)
-        if existing_proxy_plist_path is not None
-        else (home_abs / "Library" / "LaunchAgents" / "com.dalton.guidepoint-mcp-proxy.plist")
-    )
-    live_proxy = resolve_legacy_proxy_effective_paths(
-        repo_root=repo_abs,
-        home_dir=home_abs,
-        existing_proxy_plist_path=eff_existing_proxy_plist,
-        bridge_env_vals=bridge_vals,
-    )
-
-    # If guidepoint_mcp.env explicitly overrides ownership to a different file, fail closed
-    # because `guidepoint_mcp_proxy_run.sh` sources it AFTER the plist environment.
-    if live_proxy["env_file_ownership_override"]:
-        env_own_resolved = Path(live_proxy["env_file_ownership_override"]).resolve()
-        if env_own_resolved != target_ownership_abs.resolve():
-            raise EnvFileValidationError(
-                path=Path(live_proxy["guidepoint_env_file"]),
-                key="DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-                reason=(
-                    f"sourced guidepoint env overrides ownership file to {env_own_resolved}, "
-                    f"conflicting with canonical {target_ownership_abs}"
-                ),
-            )
-
-    host_explicit_tokens_raw = (
-        str(host_vals.get("GUIDEPOINT_TOKENS_FILE") or "").strip()
-        or str(host_vals.get("DALTON_GUIDEPOINT_TOKENS_FILE") or "").strip()
-    )
-    host_explicit_tokens = (
-        _resolve_abs_without_symlink_deref(Path(host_explicit_tokens_raw))
-        if host_explicit_tokens_raw
-        else None
-    )
-    live_proxy_tokens = _resolve_abs_without_symlink_deref(Path(live_proxy["tokens_file"]))
-    live_proxy_has_explicit = bool(
-        live_proxy["existing_plist_found"]
-        or live_proxy["env_file_tokens_override"]
-        or live_proxy["env_file_exists"]
-    )
-
-    if host_explicit_tokens is not None and live_proxy_has_explicit:
-        if host_explicit_tokens.resolve() != live_proxy_tokens.resolve():
-            raise EnvFileValidationError(
-                path=eff_host_env,
-                key="GUIDEPOINT_TOKENS_FILE",
-                reason=(
-                    f"research-host tokens path {host_explicit_tokens} conflicts with live "
-                    f"legacy proxy effective tokens path {live_proxy_tokens}"
-                ),
-            )
-
-    # Choose effective tokens path using the EXACT live runtime resolution (`live_proxy["tokens_file"]`)
-    # so primary `GUIDEPOINT_TOKENS_FILE` in the existing plist is NEVER silently superseded by a
-    # secondary alias `DALTON_GUIDEPOINT_TOKENS_FILE` in `guidepoint_mcp.env`.
-    if live_proxy_has_explicit:
-        eff_tokens_abs = live_proxy_tokens
-    elif host_explicit_tokens is not None:
-        eff_tokens_abs = host_explicit_tokens
-    else:
-        eff_tokens_abs = live_proxy_tokens
-
-    # If `guidepoint_mcp.env` sets primary `GUIDEPOINT_TOKENS_FILE`, verify it won't override
-    # our chosen `eff_tokens_abs` on restart (when live_proxy_has_explicit is True they already match).
-    if live_proxy["env_file_primary_tokens_override"]:
-        env_primary_tok = Path(live_proxy["env_file_primary_tokens_override"]).resolve()
-        if env_primary_tok != eff_tokens_abs.resolve():
-            raise EnvFileValidationError(
-                path=Path(live_proxy["guidepoint_env_file"]),
-                key="GUIDEPOINT_TOKENS_FILE",
-                reason=(
-                    f"sourced guidepoint env overrides GUIDEPOINT_TOKENS_FILE to {env_primary_tok}, "
-                    f"conflicting with {eff_tokens_abs}"
-                ),
-            )
-
-    bridge_dest = out_abs / "com.dalton.researchdata-bridge.plist"
-    host_dest = out_abs / "com.dalton.research-host.plist"
-    proxy_dest = out_abs / "com.dalton.guidepoint-mcp-proxy.plist"
-    for dest in (bridge_dest, host_dest, proxy_dest):
-        validate_safe_regular_file_target(dest, allow_missing=True)
-
-    # Phase 1: Render and validate all three XML payloads in memory (zero disk writes yet).
-    bridge_xml, _, _ = _build_bridge_plist_xml(
-        template_path=tpl_dir / "com.dalton.researchdata-bridge.plist.template",
-        bridge_env_path=eff_bridge_env,
-        repo_root=repo_abs,
-        home_dir=home_abs,
-        logs_dir=logs_dir,
-        repo_env_path=repo_env_path,
-        ownership_file_path=target_ownership_abs,
-    )
-    host_xml, _, _ = _build_research_host_plist_xml(
-        template_path=tpl_dir / "com.dalton.research-host.plist.template",
-        repo_root=repo_abs,
-        home_dir=home_abs,
-        research_host_env_path=eff_host_env,
-        repo_env_path=repo_env_path,
-        logs_dir=logs_dir,
-        ownership_file_path=target_ownership_abs,
-        tokens_file_path=eff_tokens_abs,
-    )
-    proxy_xml, _, _ = _build_launchd_service_plist_xml(
-        template_path=tpl_dir / "com.dalton.guidepoint-mcp-proxy.plist.template",
-        repo_root=repo_abs,
-        home_dir=home_abs,
-        bridge_env_path=eff_bridge_env,
-        logs_dir=logs_dir,
-        research_home=live_proxy["research_home"],
-        guidepoint_env_path=Path(live_proxy["guidepoint_env_file"]),
-        tokens_file_path=eff_tokens_abs,
-        ownership_file_path=target_ownership_abs,
-        python_bin=guidepoint_python,
-    )
-
-    # Phase 2: Write all three staged files inside output_dir, fsync, and re-parse from disk.
-    stage_dir = Path(tempfile.mkdtemp(prefix=".stage-a-plists.", dir=str(out_abs)))
-    backup_dir = stage_dir / "backup"
-    staged_pairs: list[tuple[Path, Path]] = [
-        (stage_dir / bridge_dest.name, bridge_dest),
-        (stage_dir / host_dest.name, host_dest),
-        (stage_dir / proxy_dest.name, proxy_dest),
-    ]
-    payloads = [bridge_xml, host_xml, proxy_xml]
-    commit_started = False
-    commit_succeeded = False
-    rollback_succeeded = False
-    try:
-        for (staged_path, _dest), xml_text in zip(staged_pairs, payloads):
-            fd = os.open(str(staged_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            closed = False
-            try:
-                os.fchmod(fd, 0o644)
-                raw = xml_text.encode("utf-8")
-                view = memoryview(raw)
-                written = 0
-                while written < len(view):
-                    written += os.write(fd, view[written:])
-                os.fsync(fd)
-                os.close(fd)
-                closed = True
-            except BaseException:
-                if not closed:
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
-                raise
-            os.chmod(staged_path, 0o644)
-            # Re-verify written bytes on disk via plistlib before committing any file
-            plistlib.loads(staged_path.read_bytes())
-
-        # Post-render runtime check: verify newly rendered proxy plist -> `source guidepoint_mcp.env`
-        # resolves directly from the rendered plist to the exact expected env/tokens/ownership paths.
-        staged_proxy_path = stage_dir / proxy_dest.name
-        post_proxy = resolve_legacy_proxy_effective_paths(
-            repo_root=repo_abs,
-            home_dir=home_abs,
-            existing_proxy_plist_path=staged_proxy_path,
-            bridge_env_vals=bridge_vals,
-        )
-        if Path(post_proxy["guidepoint_env_file"]).resolve() != Path(live_proxy["guidepoint_env_file"]).resolve():
-            raise EnvFileValidationError(
-                path=staged_proxy_path,
-                key="GUIDEPOINT_ENV_FILE",
-                reason=(
-                    f"post-render proxy runtime env path {post_proxy['guidepoint_env_file']} "
-                    f"diverges from rendered {live_proxy['guidepoint_env_file']}"
-                ),
-            )
-        if Path(post_proxy["tokens_file"]).resolve() != eff_tokens_abs.resolve():
-            raise EnvFileValidationError(
-                path=Path(live_proxy["guidepoint_env_file"]),
-                key="GUIDEPOINT_TOKENS_FILE",
-                reason=(
-                    f"post-render proxy runtime tokens path {post_proxy['tokens_file']} "
-                    f"diverges from rendered {eff_tokens_abs}"
-                ),
-            )
-        if Path(post_proxy["ownership_file"]).resolve() != target_ownership_abs.resolve():
-            raise EnvFileValidationError(
-                path=Path(live_proxy["guidepoint_env_file"]),
-                key="DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-                reason=(
-                    f"post-render proxy runtime ownership path {post_proxy['ownership_file']} "
-                    f"diverges from canonical {target_ownership_abs}"
-                ),
-            )
-
-        # Snapshot pre-existing destination files into stage_dir/backup before committing any file
-        # so a mid-commit failure cleanly rolls back all previously replaced destinations.
-        backup_dir.mkdir(mode=0o700)
-        commit_plan: list[tuple[Path, Path, bool, Path | None]] = []
-        for staged_path, dest_path in staged_pairs:
-            validate_safe_regular_file_target(dest_path, allow_missing=True)
-            if dest_path.exists():
-                bkp_path = backup_dir / dest_path.name
-                old_mode = stat.S_IMODE(dest_path.stat().st_mode)
-                old_bytes = dest_path.read_bytes()
-                bfd = os.open(str(bkp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, old_mode)
-                bclosed = False
-                try:
-                    os.fchmod(bfd, old_mode)
-                    bview = memoryview(old_bytes)
-                    bwritten = 0
-                    while bwritten < len(bview):
-                        bwritten += os.write(bfd, bview[bwritten:])
-                    os.fsync(bfd)
-                    os.close(bfd)
-                    bclosed = True
-                except BaseException:
-                    if not bclosed:
-                        try:
-                            os.close(bfd)
-                        except OSError:
-                            pass
-                    raise
-                os.chmod(bkp_path, old_mode)
-                commit_plan.append((staged_path, dest_path, True, bkp_path))
-            else:
-                commit_plan.append((staged_path, dest_path, False, None))
-
-        _fsync_directory(backup_dir, strict=True)
-        _fsync_directory(stage_dir, strict=True)
-
-        # Phase 3: Commit all three validated files; roll back all committed files on ANY failure.
-        # If rollback encounters any OSError, preserve `backup_dir` intact and report all affected files.
-        committed: list[tuple[Path, bool, Path | None]] = []
-        commit_started = True
-        try:
-            for staged_path, dest_path, existed, bkp_path in commit_plan:
-                os.replace(staged_path, dest_path)
-                committed.append((dest_path, existed, bkp_path))
-            _fsync_directory(out_abs, strict=True)
-            commit_succeeded = True
-        except BaseException as commit_exc:
-            if not committed:
-                rollback_succeeded = True
-                raise
-            affected_files: list[Path] = []
-            rollback_failures: list[str] = []
-            first_errno: int | None = None
-            for dest_path, existed, bkp_path in reversed(committed):
-                try:
-                    if existed:
-                        if bkp_path is None or not bkp_path.exists():
-                            raise OSError(errno.ENOENT, "backup file missing", str(bkp_path))
-                        os.replace(bkp_path, dest_path)
-                    else:
-                        dest_path.unlink(missing_ok=True)
-                except OSError as rb_exc:
-                    affected_files.append(dest_path)
-                    if first_errno is None and rb_exc.errno is not None:
-                        first_errno = rb_exc.errno
-                    rollback_failures.append(
-                        f"{dest_path} ({type(rb_exc).__name__}: errno={rb_exc.errno} {rb_exc.strerror or rb_exc})"
-                    )
-            if not rollback_failures:
-                try:
-                    _fsync_directory(out_abs, strict=True)
-                except OSError as fsync_rb_exc:
-                    if first_errno is None and fsync_rb_exc.errno is not None:
-                        first_errno = fsync_rb_exc.errno
-                    rollback_failures.append(
-                        f"fsync {out_abs} ({type(fsync_rb_exc).__name__}: errno={fsync_rb_exc.errno} "
-                        f"{fsync_rb_exc.strerror or fsync_rb_exc})"
-                    )
-            if rollback_failures:
-                _fsync_directory(out_abs, strict=False)
-                raise StageAPlistRollbackError(
-                    backup_dir=backup_dir,
-                    affected_files=affected_files,
-                    commit_error=commit_exc,
-                    rollback_errors=rollback_failures,
-                    err_no=first_errno,
-                ) from commit_exc
-            rollback_succeeded = True
-            raise
-    finally:
-        if (not commit_started) or commit_succeeded or rollback_succeeded:
-            shutil.rmtree(stage_dir, ignore_errors=True)
-
-    return {
-        "com.dalton.guidepoint-mcp-proxy": str(proxy_dest),
-        "com.dalton.researchdata-bridge": str(bridge_dest),
-        "com.dalton.research-host": str(host_dest),
-    }
-
-
 # ---------------------------------------------------------------------------
-# CLI entrypoints (`exec-nonarchive`, `merge-bridge-env`, etc.)
+# CLI entrypoints (`exec-nonarchive`, `render-research-host-plist`, etc.)
 # ---------------------------------------------------------------------------
 
 
@@ -2778,60 +1965,6 @@ def _cmd_exec_nonarchive(args: argparse.Namespace) -> int:
     )
     os.execvpe(cmd[0], cmd, env)
     return 127
-
-
-def _cmd_merge_bridge_env(args: argparse.Namespace) -> int:
-    try:
-        meta = merge_bridge_and_repo_env_files(
-            bridge_env_path=Path(args.bridge_env).expanduser(),
-            repo_env_path=Path(args.repo_env).expanduser(),
-            default_port=str(args.default_port),
-            default_python_bin=str(args.default_python),
-            default_research_code=str(args.default_research_code),
-            default_research_home=str(args.default_research_home),
-            existing_plist_path=Path(args.existing_plist).expanduser() if args.existing_plist else None,
-            research_runtime=str(args.research_runtime),
-        )
-    except EnvFileValidationError as exc:
-        print(f"[install_bridge] ERROR: {exc}", file=sys.stderr)
-        return 1
-    except OSError as exc:
-        print(
-            f"[install_bridge] ERROR: failed writing configuration ({type(exc).__name__}: errno={exc.errno})",
-            file=sys.stderr,
-        )
-        return 1
-    if args.print_port_only:
-        print(meta["port"])
-    else:
-        print(json.dumps(meta, ensure_ascii=False))
-    return 0
-
-
-def _cmd_render_plist(args: argparse.Namespace) -> int:
-    try:
-        port = render_plist_atomic(
-            template_path=Path(args.template).expanduser(),
-            dest_path=Path(args.dest).expanduser(),
-            bridge_env_path=Path(args.bridge_env).expanduser(),
-            repo_root=Path(args.repo_root).expanduser(),
-            home_dir=Path(args.home).expanduser(),
-            logs_dir=Path(args.logs_dir).expanduser() if args.logs_dir else None,
-            repo_env_path=Path(args.repo_env).expanduser() if args.repo_env else None,
-            ownership_file_path=Path(args.ownership_file).expanduser() if args.ownership_file else None,
-            research_runtime=str(args.research_runtime),
-        )
-    except EnvFileValidationError as exc:
-        print(f"[install_bridge] ERROR: {exc}", file=sys.stderr)
-        return 1
-    except OSError as exc:
-        print(
-            f"[install_bridge] ERROR: failed writing launchd plist ({type(exc).__name__}: errno={exc.errno})",
-            file=sys.stderr,
-        )
-        return 1
-    print(port)
-    return 0
 
 
 def _cmd_render_research_host_plist(args: argparse.Namespace) -> int:
@@ -2891,38 +2024,6 @@ def _cmd_render_host_service_plist(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_render_stage_a_plists(args: argparse.Namespace) -> int:
-    try:
-        rendered = render_stage_a_plists_atomic(
-            output_dir=Path(args.output_dir).expanduser(),
-            repo_root=Path(args.repo_root).expanduser(),
-            home_dir=Path(args.home).expanduser(),
-            bridge_env_path=Path(args.bridge_env).expanduser() if args.bridge_env else None,
-            research_host_env_path=Path(args.research_host_env).expanduser() if args.research_host_env else None,
-            repo_env_path=Path(args.repo_env).expanduser() if args.repo_env else None,
-            logs_dir=Path(args.logs_dir).expanduser() if args.logs_dir else None,
-            ownership_file_path=Path(args.ownership_file).expanduser() if args.ownership_file else None,
-            guidepoint_python=args.guidepoint_python,
-            existing_proxy_plist_path=(
-                Path(args.existing_proxy_plist).expanduser() if args.existing_proxy_plist else None
-            ),
-        )
-    except EnvFileValidationError as exc:
-        print(f"[render_stage_a_plists] ERROR: {exc}", file=sys.stderr)
-        return 1
-    except StageAPlistRollbackError as exc:
-        print(f"[render_stage_a_plists] ERROR: {exc}", file=sys.stderr)
-        return 1
-    except OSError as exc:
-        print(
-            f"[render_stage_a_plists] ERROR: failed writing launchd plists ({type(exc).__name__}: errno={exc.errno})",
-            file=sys.stderr,
-        )
-        return 1
-    print(json.dumps(rendered, ensure_ascii=False, sort_keys=True))
-    return 0
-
-
 def _cmd_check_env_keys(args: argparse.Namespace) -> int:
     presence = inspect_env_key_presence(args.keys)
     print(json.dumps(presence, sort_keys=True))
@@ -2931,7 +2032,7 @@ def _cmd_check_env_keys(args: argparse.Namespace) -> int:
 
 def build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Dalton Bridge subprocess environment filter and config installer helper"
+        description="Dalton host subprocess environment filter and plist renderer"
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -2944,28 +2045,6 @@ def build_cli_parser() -> argparse.ArgumentParser:
         help="Explicitly allow a specific credential variable (repeatable)",
     )
     p_na.add_argument("command", nargs=argparse.REMAINDER)
-
-    p_mg = sub.add_parser("merge-bridge-env", help="Atomically merge defaults into bridge and repo env files")
-    p_mg.add_argument("--bridge-env", required=True)
-    p_mg.add_argument("--repo-env", required=True)
-    p_mg.add_argument("--default-port", default="8960")
-    p_mg.add_argument("--default-research-code", default="")
-    p_mg.add_argument("--default-research-home", default="")
-    p_mg.add_argument("--default-python", required=True)
-    p_mg.add_argument("--existing-plist", default="")
-    p_mg.add_argument("--research-runtime", choices=("auto", "new"), default="new")
-    p_mg.add_argument("--print-port-only", action="store_true")
-
-    p_pl = sub.add_parser("render-plist", help="Atomically render bridge launchd plist")
-    p_pl.add_argument("--template", required=True)
-    p_pl.add_argument("--dest", required=True)
-    p_pl.add_argument("--bridge-env", required=True)
-    p_pl.add_argument("--repo-root", required=True)
-    p_pl.add_argument("--home", required=True)
-    p_pl.add_argument("--logs-dir", default=None)
-    p_pl.add_argument("--repo-env", default=None)
-    p_pl.add_argument("--ownership-file", default=None)
-    p_pl.add_argument("--research-runtime", choices=("auto", "new"), default="new")
 
     p_rh = sub.add_parser("render-research-host-plist", help="Atomically render com.dalton.research-host plist")
     p_rh.add_argument("--template", required=True)
@@ -2996,21 +2075,6 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_hs.add_argument("--tokens-file", default=None)
     p_hs.add_argument("--ownership-file", default=None)
 
-    p_sa = sub.add_parser(
-        "render-stage-a-plists",
-        help="Atomically render all three Stage A LaunchAgent plists into an output directory",
-    )
-    p_sa.add_argument("--output-dir", required=True)
-    p_sa.add_argument("--repo-root", required=True)
-    p_sa.add_argument("--home", required=True)
-    p_sa.add_argument("--bridge-env", default=None)
-    p_sa.add_argument("--research-host-env", default=None)
-    p_sa.add_argument("--repo-env", default=None)
-    p_sa.add_argument("--logs-dir", default=None)
-    p_sa.add_argument("--ownership-file", default=None)
-    p_sa.add_argument("--guidepoint-python", default=None)
-    p_sa.add_argument("--existing-proxy-plist", default=None)
-
     p_ck = sub.add_parser("check-env-keys", help="Output boolean presence map for named keys")
     p_ck.add_argument("keys", nargs="+")
     return parser
@@ -3020,16 +2084,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_cli_parser().parse_args(argv)
     if args.subcommand == "exec-nonarchive":
         return _cmd_exec_nonarchive(args)
-    if args.subcommand == "merge-bridge-env":
-        return _cmd_merge_bridge_env(args)
-    if args.subcommand == "render-plist":
-        return _cmd_render_plist(args)
     if args.subcommand == "render-research-host-plist":
         return _cmd_render_research_host_plist(args)
     if args.subcommand == "render-host-service-plist":
         return _cmd_render_host_service_plist(args)
-    if args.subcommand == "render-stage-a-plists":
-        return _cmd_render_stage_a_plists(args)
     if args.subcommand == "check-env-keys":
         return _cmd_check_env_keys(args)
     return 2

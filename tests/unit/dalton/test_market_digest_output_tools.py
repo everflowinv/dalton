@@ -13,10 +13,12 @@ from uuid import UUID
 import httpx
 import pytest
 
+from plugins.dalton_data.backend.database.market_digest import (
+    authorize_market_digest_execution,
+)
+from plugins.dalton_data.backend.tools import market_digest_output_tools as tools
 from src.dalton.channels.feishu.cards import markdown_to_card_elements
 from src.dalton.database.automation_reports import automation_report_content_sha256
-from src.dalton.database.market_digest import authorize_market_digest_execution
-from src.dalton.tools import market_digest_output_tools as tools
 from src.dalton.tools.automation_report_tools import create_automation_report_tools
 
 pytestmark = pytest.mark.asyncio

@@ -7,14 +7,10 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
-import socket
 import subprocess
-import sys
 import time
 from typing import Any
-from unittest.mock import create_autospec
 
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
@@ -23,11 +19,6 @@ WATCHDOG_SH = (
 )
 PROD_WATCHDOG_SH = SCRIPTS_DALTON / "ops" / "prod" / "watchdog.sh"
 SWITCH_SH = SCRIPTS_DALTON / "ops" / "host_services_switch.sh"
-
-if str(SCRIPTS_DALTON) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DALTON))
-
-import researchdata_bridge as rb  # noqa: E402
 
 
 def _make_stub(path: Path, body: str) -> Path:
@@ -326,7 +317,7 @@ def test_prod_watchdog_gateway_token_via_header_file_and_macos_fallback(tmp_path
     (ops_state_dir / "alert_targets.json").write_text('{"targets":["feishu:user:ou_test"]}\n', encoding="utf-8")
 
     repo_env = tmp_path / ".env"
-    repo_env.write_text("DALTON_BRIDGE_ADMIN_TOKEN=bridge_tok_never_in_argv\n", encoding="utf-8")
+    repo_env.write_text("DALTON_RESEARCH_ADMIN_TOKEN=rh_tok_never_in_argv\n", encoding="utf-8")
     gw_env = tmp_path / "channel-gateway.env"
     gw_env.write_text("INTERNAL_SERVICE_TOKEN=gw_tok_never_in_argv\n", encoding="utf-8")
 
@@ -370,7 +361,7 @@ printf '503'
     assert res.returncode == 0, res.stderr
     argv_text = curl_argv_log.read_text(encoding="utf-8")
     assert "gw_tok_never_in_argv" not in argv_text
-    assert "bridge_tok_never_in_argv" not in argv_text
+    assert "rh_tok_never_in_argv" not in argv_text
     hdr_text = curl_hdr_log.read_text(encoding="utf-8")
     assert "X-Service-Token: gw_tok_never_in_argv" in hdr_text
     # The gateway failed (503): the alert falls back to a macOS notification; the
@@ -413,10 +404,10 @@ def _setup_switch_env(
         encoding="utf-8",
     )
 
-    bridge_env = tmp_path / "researchdata-bridge.env"
+    host_env = tmp_path / "research-host.env"
     del mode
-    bridge_env.write_text(
-        f"DALTON_BRIDGE_TOKEN=bridge_tok_never_print\nDALTON_RESEARCH_CODE={REPO_ROOT / 'scripts' / 'dalton' / 'research_runtime'}\nDALTON_RESEARCH_HOME={research_home}\n",
+    host_env.write_text(
+        f"DALTON_RESEARCH_HOST_TOKEN=host_tok_never_print\nDALTON_RESEARCH_CODE={REPO_ROOT / 'scripts' / 'dalton' / 'research_runtime'}\nDALTON_RESEARCH_HOME={research_home}\n",
         encoding="utf-8",
     )
     data_root = research_home
@@ -588,7 +579,7 @@ exit 7
     env = {
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(tmp_path),
-        "DALTON_BRIDGE_ENV_FILE": str(bridge_env),
+        "DALTON_RESEARCH_HOST_ENV_FILE": str(host_env),
         "DALTON_LAUNCH_AGENTS_DIR": str(launch_agents),
         "DALTON_LOGS_DIR": str(logs_dir),
         "LAUNCHCTL_BIN": str(launchctl_stub),
@@ -817,52 +808,6 @@ exit 7
     assert "alphaengine-desktop-watchdog:com.dalton.alphaengine-desktop-watchdog" in fail_res.stderr
     assert "guidepoint-mcp-proxy:com.dalton.guidepoint-mcp-proxy" in fail_res.stderr
     assert not list(launch_agents.glob("*.tmp.*"))
-
-
-def test_check_runtime_host_services_reports_ports_and_launchd_labels(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    launchctl_mixed = _make_stub(
-        tmp_path / "launchctl_mixed",
-        """
-target="${2:-}"
-case "$target" in
-  */com.dalton.alphaengine-mcp|*/com.dalton.alphaengine-desktop-watchdog)
-    exit 0
-    ;;
-  *)
-    exit 113
-    ;;
-esac
-""",
-    )
-    monkeypatch.setenv("LAUNCHCTL_BIN", str(launchctl_mixed))
-
-    def _fake_create_connection(addr: tuple[str, int], timeout: float = 0.5) -> Any:
-        assert timeout == 0.5
-        if addr == ("127.0.0.1", 8950):
-            sock = create_autospec(socket.socket, instance=True)
-            sock.__enter__.return_value = sock
-            sock.__exit__.return_value = False
-            return sock
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(rb.socket, "create_connection", _fake_create_connection)
-    hs = rb._check_host_services_status()
-    assert hs["alphaengine_mcp"]["reachable"] is True
-    assert hs["alphaengine_mcp"]["label_kind"] == "new"
-    assert hs["alphaengine_mcp"]["active_label"] == "com.dalton.alphaengine-mcp"
-    assert hs["alphaengine_desktop_watchdog"]["label_kind"] == "new"
-    assert hs["guidepoint_mcp_proxy"]["reachable"] is False
-    assert hs["guidepoint_mcp_proxy"]["label_kind"] == "unknown"
-    assert hs["guidepoint_mcp_proxy"]["active_label"] == "unknown"
-
-    monkeypatch.setenv("LAUNCHCTL_BIN", str(tmp_path / "nonexistent_launchctl"))
-    hs_unknown = rb._check_host_services_status()
-    assert hs_unknown["alphaengine_mcp"]["label_kind"] == "unknown"
-    assert hs_unknown["alphaengine_mcp"]["active_label"] == "unknown"
-    assert hs_unknown["guidepoint_mcp_proxy"]["label_kind"] == "unknown"
 
 
 def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Path) -> None:

@@ -36,7 +36,6 @@ if str(REPO_ROOT) not in sys.path:
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 from scripts.dalton import ai_finance_access as access  # noqa: E402
 from scripts.dalton import ai_finance_signals as signals  # noqa: E402
 from scripts.dalton.ai_finance.ai_finance_daily_validate import validate_records  # noqa: E402
@@ -50,15 +49,13 @@ from scripts.dalton.ai_finance.ai_finance_signal_memory import (  # noqa: E402
 )
 from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env  # noqa: E402
 from scripts.dalton.market_digest_inputs import ChildResult, run_json_command  # noqa: E402
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
+from plugins.dalton_data.backend.database.ai_finance import authorize_ai_finance_execution  # noqa: E402
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
+from plugins.dalton_data.backend.tools import ai_finance_signals_tools as signal_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database import ai_finance as ai_finance_db  # noqa: E402
-from src.dalton.database.ai_finance import authorize_ai_finance_execution  # noqa: E402
 from src.dalton.database.automation_reports import lock_report_execution  # noqa: E402
-from src.dalton.settings import (  # noqa: E402
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
-)
-from src.dalton.tools import ai_finance_signals_tools as signal_tools  # noqa: E402
+from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 BRIDGE_TOKEN = "bridge-mcp-token-secret"
@@ -281,7 +278,7 @@ def _env(home: Path, api_key: str | None = None) -> dict[str, str]:
             "PATH": "/usr/bin:/bin",
             "HOME": str(home),
             "OPENAI_API_KEY": "sk-test-openai",
-            "DALTON_BRIDGE_ADMIN_TOKEN": ADMIN_TOKEN,
+            "DALTON_RESEARCH_ADMIN_TOKEN": ADMIN_TOKEN,
             "GEMINI_API_KEY": "base-key-must-not-pass",
         },
         api_key=api_key,
@@ -1203,7 +1200,7 @@ def test_child_argv_keeps_the_interpreter_and_strips_secrets(tmp_path: Path) -> 
     assert child_env["AI_SIGNAL_EMBEDDING_DIM"] == "768"
     assert child_env["GEMINI_API_KEY"] == API_KEY
     assert "OPENAI_API_KEY" not in child_env
-    assert "DALTON_BRIDGE_ADMIN_TOKEN" not in child_env
+    assert "DALTON_RESEARCH_ADMIN_TOKEN" not in child_env
     assert "base-key-must-not-pass" not in child_env.values()
 
 
@@ -1597,234 +1594,62 @@ async def test_tool_gate_releases_the_database_before_http(monkeypatch: pytest.M
     assert "/tmp/state" not in json.dumps(rejected)
 
 
-def _bridge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: Path | None, env_text: str) -> rb.ResearchDataBridge:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text(env_text, encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_AI_FINANCE_OWNER_USER_ID", OWNER)
-    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    if config is None:
-        monkeypatch.delenv("DALTON_AI_FINANCE_CONFIG", raising=False)
-    else:
-        monkeypatch.setenv("DALTON_AI_FINANCE_CONFIG", str(config))
-    return rb.ResearchDataBridge(rb.BridgeConfig())
-
-
-async def _drive(
-    bridge: rb.ResearchDataBridge,
-    *,
-    path: str,
-    body: bytes,
-    token: str | None,
-    method: str = "POST",
-    content_type: str = "application/json",
-) -> tuple[int, dict[str, Any]]:
-    header_lines = ["Host: 127.0.0.1", f"Content-Type: {content_type}"]
-    if token:
-        header_lines.append(f"Authorization: Bearer {token}")
-    raw = (
-        f"{method} {path} HTTP/1.1\r\n"
-        + "\r\n".join(header_lines)
-        + f"\r\nContent-Length: {len(body)}\r\n\r\n"
-    ).encode() + body
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw)
-    reader.feed_eof()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    await rb._handle_client(bridge, reader, writer)
-    written = b"".join(call.args[0] for call in writer.write.call_args_list)
-    status = int(written.split(b"\r\n", 1)[0].decode("utf-8").split(" ")[1])
-    parsed = json.loads(written.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-    return status, parsed
-
-
 @pytest.mark.asyncio
-async def test_admin_route_rejects_tokens_and_runs_one_real_compare(
+async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    called: list[dict[str, Any]] = []
-    original_handler = rb.ResearchDataBridge.handle_ai_finance_signals
-    previous_key = os.environ.get("GEMINI_API_KEY")
-    previous_openai = os.environ.get("OPENAI_API_KEY")
+    """`POST :8951/internal/ai-finance/signals` calls `kill_owned_group` to reap the spawned
+    process group both on request timeout and on request cancellation."""
+    from scripts.dalton.research_runtime.host_connectors import ai_finance_internal
+    from src.dalton.capabilities import CapabilityId
+    from src.dalton.profile import DeploymentProfile
+    from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime, create_app
 
-    async def _record(self: rb.ResearchDataBridge, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        del self
-        called.append(body)
-        return 200, {"ok": True}
-
-    monkeypatch.setattr(rb.ResearchDataBridge, "handle_ai_finance_signals", _record)
-    try:
-        gate = _bridge(monkeypatch, tmp_path, None, "")
-        missing, missing_body = await _drive(
-            gate,
-            path="/internal/ai-finance/signals",
-            body=b"{}",
-            token=None,
-        )
-        assert missing == 401
-        assert missing_body == {"ok": False, "error": "Unauthorized"}
-        forbidden, forbidden_body = await _drive(
-            gate,
-            path="/internal/ai-finance/signals",
-            body=b"{}",
-            token=BRIDGE_TOKEN,
-        )
-        assert forbidden == 403
-        assert forbidden_body == {"ok": False, "error": "Forbidden"}
-        assert called == []
-
-        root = tmp_path / "state"
-        _write_prepared(root, DATE, OWNER)
-        link = _python_link(tmp_path)
-        config = tmp_path / "operator.json"
-        config.write_text(json.dumps({
-            "state_root": str(root),
-            "python_executable": str(link),
-            "embedding_model": "gemini-embedding-2",
-            "embedding_dim": 768,
-        }), encoding="utf-8")
-        bridge = _bridge(
-            monkeypatch,
-            tmp_path / "bridge-home",
-            config,
-            f"GEMINI_API_KEY={API_KEY}\nOPENAI_API_KEY=sk-should-not-reach-the-child\n",
-        )
-        monkeypatch.setattr(rb.ResearchDataBridge, "handle_ai_finance_signals", original_handler)
-        seen_env: list[dict[str, str]] = []
-        module = rb._ai_finance_signals()
-        real_build = module.build_signal_subprocess_env
-
-        def spy(base_env: dict[str, str], **kwargs: Any) -> dict[str, str]:
-            built = real_build(base_env, **kwargs)
-            seen_env.append(built)
-            return built
-
-        monkeypatch.setattr(module, "build_signal_subprocess_env", spy)
-        decisions, dispositions, records = _bundle()
-        save_body = _body(
-            "save",
-            github_decisions=decisions,
-            earnings_dispositions=dispositions,
-            signal_records=records,
-        )
-        status, payload = await _drive(
-            bridge,
-            path="/internal/ai-finance/signals",
-            body=json.dumps(save_body).encode(),
-            token=ADMIN_TOKEN,
-        )
-        assert status == 200
-        assert payload["ok"] is True
-        assert payload["status"] == "open"
-        assert str(root) not in json.dumps(payload)
-        assert API_KEY not in json.dumps(payload)
-        extra = dict(save_body)
-        extra["shell"] = "rm"
-        rejected, rejected_body = await _drive(
-            bridge,
-            path="/internal/ai-finance/signals",
-            body=json.dumps(extra).encode(),
-            token=ADMIN_TOKEN,
-        )
-        assert rejected == 400
-        assert rejected_body["code"] == "unknown_field"
-        assert "rm" not in json.dumps(rejected_body)
-        method, method_body = await _drive(
-            bridge,
-            path="/internal/ai-finance/signals",
-            body=b"{}",
-            token=ADMIN_TOKEN,
-            method="GET",
-        )
-        assert method == 405
-        assert method_body == {"ok": False, "error": "Method Not Allowed"}
-        compare_status, compare_body = await _drive(
-            bridge,
-            path="/internal/ai-finance/signals",
-            body=json.dumps(_body("compare")).encode(),
-            token=ADMIN_TOKEN,
-        )
-        assert compare_status == 200
-        assert compare_body["search_modes"] == ["empty_history"]
-        assert compare_body["history_signals_before_ingest"] == 0
-        assert "comparisons" not in compare_body
-        assert API_KEY not in json.dumps(compare_body)
-        assert seen_env
-        assert seen_env[-1]["GEMINI_API_KEY"] == API_KEY
-        assert seen_env[-1]["AI_SIGNAL_EMBEDDING_DIM"] == "768"
-        assert "OPENAI_API_KEY" not in seen_env[-1]
-        assert "DALTON_BRIDGE_ADMIN_TOKEN" not in seen_env[-1]
-        assert (root / "ai_signal_memory.sqlite").is_file()
-        wrong, wrong_body = await _drive(
-            bridge,
-            path="/internal/ai-finance/signals",
-            body=json.dumps(_body("stats", owner_user_id=OTHER, user_id=OTHER)).encode(),
-            token=ADMIN_TOKEN,
-        )
-        assert wrong == 409
-        assert wrong_body["code"] == "owner_mismatch"
-    finally:
-        if previous_key is None:
-            os.environ.pop("GEMINI_API_KEY", None)
-        else:
-            os.environ["GEMINI_API_KEY"] = previous_key
-        if previous_openai is None:
-            os.environ.pop("OPENAI_API_KEY", None)
-        else:
-            os.environ["OPENAI_API_KEY"] = previous_openai
-
-
-@pytest.mark.asyncio
-async def test_route_timeout_and_cancel_stop_one_child(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
     root = tmp_path / "state"
     root.mkdir()
     config = tmp_path / "operator.json"
-    config.write_text(json.dumps({
-        "state_root": str(root),
-        "python_executable": sys.executable,
-    }), encoding="utf-8")
-    previous_key = os.environ.get("GEMINI_API_KEY")
-    bridge = _bridge(monkeypatch, tmp_path / "timeout-home", config, "")
-    if previous_key is None:
-        os.environ.pop("GEMINI_API_KEY", None)
-    else:
-        os.environ["GEMINI_API_KEY"] = previous_key
-    module = rb._ai_finance_signals()
-    calls = {"count": 0}
-    cancelled_seen = threading.Event()
-
-    def execute(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        del parsed
-        calls["count"] += 1
-        kwargs["cancelled"].wait(5)
-        cancelled_seen.set()
-        return {"ok": False, "code": "signal_timeout", "error": "The signal operation did not finish before the timeout."}
-
-    monkeypatch.setattr(module, "execute_signal", execute)
-    monkeypatch.setattr(module, "operation_timeout_seconds", lambda action: 0.05)
-    status, payload = await _drive(
-        bridge,
-        path="/internal/ai-finance/signals",
-        body=json.dumps(_body("compare")).encode(),
-        token=ADMIN_TOKEN,
+    config.write_text(
+        json.dumps({"state_root": str(root), "python_executable": sys.executable}),
+        encoding="utf-8",
     )
-    assert status == 503
-    assert payload["code"] == "signal_timeout"
-    assert cancelled_seen.wait(2)
-    assert calls["count"] == 1
+    host_env = tmp_path / "research-host.env"
+    host_env.write_text("", encoding="utf-8")
 
-    children: list[subprocess.Popen[bytes]] = []
+    monkeypatch.setenv("DALTON_AI_FINANCE_OWNER_USER_ID", OWNER)
+    monkeypatch.setenv("DALTON_AI_FINANCE_CONFIG", str(config))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
-    def blocking(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    cfg = ResearchHostConfig(
+        data_root=tmp_path / "host-root",
+        mcp_token=BRIDGE_TOKEN,
+        admin_token=ADMIN_TOKEN,
+        profile=DeploymentProfile.EVERFLOW,
+    )
+    runtime = ResearchHostRuntime(
+        cfg,
+        capabilities_provider=lambda: frozenset({CapabilityId.FUND_AUTOMATIONS}),
+    )
+    handler = ai_finance_internal.AiFinanceInternalRoutes(
+        registry=runtime.registry,
+        admin_token=ADMIN_TOKEN,
+        host_env_file=host_env,
+    )
+    handler.register_internal_routes(runtime.registry)
+    app = create_app(cfg, runtime=runtime)
+
+    signals_mod = ai_finance_internal._ai_finance_signals()
+    orig_execute_signal = signals_mod.execute_signal
+    orig_op_timeout = signals_mod.operation_timeout_seconds
+    reaper_spy = create_autospec(signals_mod.kill_owned_group, wraps=signals_mod.kill_owned_group)
+    monkeypatch.setattr(signals_mod, "kill_owned_group", reaper_spy)
+
+    # 1. Timeout via POST /internal/ai-finance/signals -> 503 signal_timeout + reaps process group
+    timeout_children: list[subprocess.Popen[bytes]] = []
+    timeout_cancelled_seen = threading.Event()
+    timeout_spawned = threading.Event()
+
+    def _exec_for_timeout(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         del parsed
         proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -1832,10 +1657,82 @@ async def test_route_timeout_and_cancel_stop_one_child(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        timeout_children.append(proc)
         try:
-            children.append(proc)
             kwargs["on_spawn"](proc.pid)
-            kwargs["cancelled"].wait(5)
+            timeout_spawned.set()
+            if kwargs["cancelled"].wait(5):
+                timeout_cancelled_seen.set()
+            return {"ok": False, "code": "signal_timeout", "error": "timed out"}
+        finally:
+            deadline = time.monotonic() + 2
+            while proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if proc.poll() is not None:
+                proc.wait(timeout=1)
+
+    monkeypatch.setattr(
+        signals_mod,
+        "execute_signal",
+        create_autospec(orig_execute_signal, side_effect=_exec_for_timeout),
+    )
+    monkeypatch.setattr(
+        signals_mod,
+        "operation_timeout_seconds",
+        create_autospec(orig_op_timeout, return_value=0.15),
+    )
+
+    timeout_owned: subprocess.Popen[bytes] | None = None
+    try:
+        async with REAL_ASYNC_CLIENT(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1:8951",
+        ) as client:
+            resp = await client.post(
+                "/internal/ai-finance/signals",
+                headers={"Authorization": f"Bearer {ADMIN_TOKEN}"},
+                json=_body("compare"),
+            )
+        assert resp.status_code == 503
+        assert resp.json()["code"] == "signal_timeout"
+        assert timeout_spawned.wait(2)
+        assert timeout_cancelled_seen.wait(2)
+        assert len(timeout_children) == 1
+        timeout_owned = timeout_children[0]
+        reaper_spy.assert_any_call(timeout_owned.pid)
+        deadline = time.monotonic() + 2
+        while timeout_owned.poll() is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        rc = timeout_owned.poll()
+        assert rc in {-signal.SIGTERM, -signal.SIGKILL}
+        assert timeout_owned.wait(timeout=1) == rc
+        with pytest.raises(ProcessLookupError):
+            os.kill(timeout_owned.pid, 0)
+    finally:
+        if timeout_owned is not None and timeout_owned.poll() is None:
+            signals_mod.kill_owned_group(timeout_owned.pid)
+            timeout_owned.wait(timeout=2)
+
+    # 2. Cancellation of handler.handle_signals -> CancelledError + reaps process group
+    reaper_spy.reset_mock()
+    cancel_children: list[subprocess.Popen[bytes]] = []
+    cancel_spawned = threading.Event()
+    cancel_seen = threading.Event()
+
+    def _exec_for_cancel(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        del parsed
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cancel_children.append(proc)
+        try:
+            kwargs["on_spawn"](proc.pid)
+            cancel_spawned.set()
+            if kwargs["cancelled"].wait(5):
+                cancel_seen.set()
             return {"ok": True, "action": "compare", "code": "ok"}
         finally:
             deadline = time.monotonic() + 2
@@ -1844,36 +1741,40 @@ async def test_route_timeout_and_cancel_stop_one_child(
             if proc.poll() is not None:
                 proc.wait(timeout=1)
 
-    monkeypatch.setattr(module, "execute_signal", blocking)
-    monkeypatch.setattr(module, "operation_timeout_seconds", lambda action: 30)
-    task = asyncio.create_task(bridge.handle_ai_finance_signals(_body("compare")))
-    owned: subprocess.Popen[bytes] | None = None
+    monkeypatch.setattr(
+        signals_mod,
+        "execute_signal",
+        create_autospec(orig_execute_signal, side_effect=_exec_for_cancel),
+    )
+    monkeypatch.setattr(
+        signals_mod,
+        "operation_timeout_seconds",
+        create_autospec(orig_op_timeout, return_value=30.0),
+    )
+
+    task = asyncio.create_task(handler.handle_signals(_body("compare")))
+    cancel_owned: subprocess.Popen[bytes] | None = None
     try:
-        for _ in range(50):
-            if children:
-                break
-            await asyncio.sleep(0.05)
-        assert len(children) == 1
-        owned = children[0]
+        assert await asyncio.to_thread(cancel_spawned.wait, 5.0) is True
+        assert len(cancel_children) == 1
+        cancel_owned = cancel_children[0]
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert cancel_seen.wait(2)
+        reaper_spy.assert_any_call(cancel_owned.pid)
         deadline = time.monotonic() + 2
-        while owned.poll() is None and time.monotonic() < deadline:
+        while cancel_owned.poll() is None and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
-        returncode = owned.poll()
-        assert returncode in {-signal.SIGTERM, -signal.SIGKILL}
-        assert owned.wait(timeout=1) == returncode
+        rc = cancel_owned.poll()
+        assert rc in {-signal.SIGTERM, -signal.SIGKILL}
+        assert cancel_owned.wait(timeout=1) == rc
         with pytest.raises(ProcessLookupError):
-            os.kill(owned.pid, 0)
+            os.kill(cancel_owned.pid, 0)
     finally:
-        if owned is not None and owned.poll() is None:
-            signals.kill_owned_group(owned.pid)
-            try:
-                owned.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                owned.kill()
-                owned.wait(timeout=2)
+        if cancel_owned is not None and cancel_owned.poll() is None:
+            signals_mod.kill_owned_group(cancel_owned.pid)
+            cancel_owned.wait(timeout=2)
 
 
 _LEGAL_EMBEDDING_ERRORS = (

@@ -360,7 +360,7 @@ def test_thesis_delta_skill_config_contract_consistency_with_wechat_mp_supplemen
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """In Everflow `b4_discord_only` with supplemental `dalton-wechat-mp` enabled:
+    """In Everflow with supplemental `dalton-wechat-mp` enabled:
     - `{}` empty discovery -> skill, collect config, and completion contract all take public branch.
     - Only `dalton_wechat_mp` discovered -> supplemental source does NOT satisfy `internal_research`;
       skill, collect config, and completion contract all take public branch.

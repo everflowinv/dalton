@@ -1115,51 +1115,6 @@ def get_xai_grok_client_version() -> str:
     return raw or DEFAULT_XAI_GROK_CLIENT_VERSION
 
 
-
-
-def get_dalton_bridge_admin_token() -> str:
-    """Return ``DALTON_BRIDGE_ADMIN_TOKEN`` from environment (empty string if unset)."""
-    return os.getenv("DALTON_BRIDGE_ADMIN_TOKEN", "").strip()
-
-
-def get_market_digest_owner_user_id() -> str | None:
-    """Return the operator user allowed to read prepared market-digest batches.
-
-    ``DALTON_MARKET_DIGEST_OWNER_ID`` must be one hyphenated UUID. Blank,
-    malformed, and non-canonical values return None. There is no default user.
-    """
-    raw = os.getenv("DALTON_MARKET_DIGEST_OWNER_ID", "").strip()
-    if len(raw) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(raw)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != raw.lower():
-        return None
-    return canonical
-
-
-def get_ai_finance_owner_user_id() -> str | None:
-    """Return the operator user allowed to prepare AI-finance batches.
-
-    ``DALTON_AI_FINANCE_OWNER_USER_ID`` must be one hyphenated UUID. Blank,
-    malformed, and non-canonical values return None. There is no default user.
-    """
-    raw = os.getenv("DALTON_AI_FINANCE_OWNER_USER_ID", "").strip()
-    if len(raw) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(raw)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != raw.lower():
-        return None
-    return canonical
-
-
 def get_dalton_gcal_backend() -> str:
     """Return the tracker calendar backend channel (``legacy_gws`` or ``official_mcp``).
 
@@ -1204,34 +1159,6 @@ def get_feishu_public_mailbox_id() -> str:
     return os.getenv("DALTON_FEISHU_PUBLIC_MAILBOX_ID", "").strip()
 
 
-VALID_MAIL_INGEST_BACKENDS: frozenset[str] = frozenset(
-    {
-        "legacy_gws",
-        "shadow_compare",
-        "shadow_compare_user_only",
-        "feishu_user_only",
-        "feishu_user_prod_plus_public_shadow",
-        "feishu_mail",
-        "legacy_gws_plus_feishu_public",
-    }
-)
-
-
-def get_dalton_mail_ingest_backend() -> str:
-    """Return the market-digest mail ingest backend channel (§4.1(2), §7.4).
-
-    Defaults to ``legacy_gws`` when unset so production Gmail behavior remains
-    unchanged until shadow compare or production cutover is explicitly configured.
-    Any unknown non-empty value raises ``ValueError`` (fail closed).
-    """
-    raw = os.getenv("DALTON_MAIL_INGEST_BACKEND", "").strip().lower()
-    if not raw:
-        return "legacy_gws"
-    if raw in VALID_MAIL_INGEST_BACKENDS:
-        return raw
-    raise ValueError(f"Unsupported DALTON_MAIL_INGEST_BACKEND value: {raw!r}")
-
-
 def get_internal_service_token() -> str:
     """Return ``INTERNAL_SERVICE_TOKEN`` from environment (empty string if unset)."""
     return os.getenv("INTERNAL_SERVICE_TOKEN", "").strip()
@@ -1265,17 +1192,15 @@ def get_dalton_transcription_ticket_secret() -> str:
 def is_dalton_transcription_ticket_using_dev_fallback() -> bool:
     """Return True when transcription tickets are signed by the predictable local dev seed.
 
-    Decoupled from ``LANGALPHA_OWNER_SECRET``: whenever ``DALTON_TRANSCRIPTION_TICKET_SECRET``,
-    ``INTERNAL_SERVICE_TOKEN``, and ``DALTON_BRIDGE_ADMIN_TOKEN`` are all unset in ``oss``
-    auth mode, tickets use the predictable dev seed and MUST be restricted to direct
-    loopback non-proxied requests.
+    Decoupled from ``LANGALPHA_OWNER_SECRET``: whenever ``DALTON_TRANSCRIPTION_TICKET_SECRET``
+    and ``INTERNAL_SERVICE_TOKEN`` are both unset in ``oss`` auth mode, tickets use the
+    predictable dev seed and MUST be restricted to direct loopback non-proxied requests.
     """
     if is_dalton_local_auth_enabled():
         return False
     explicit_seed = (
         get_dalton_transcription_ticket_secret()
         or get_internal_service_token()
-        or get_dalton_bridge_admin_token()
     )
     return not explicit_seed and get_dalton_auth_mode() == "oss"
 
@@ -1296,7 +1221,6 @@ def get_dalton_transcription_ticket_hmac_key() -> bytes | None:
         seed = (
             get_dalton_transcription_ticket_secret()
             or get_internal_service_token()
-            or get_dalton_bridge_admin_token()
         )
         if not seed and get_dalton_auth_mode() == "oss":
             seed = f"dalton-local-dev-transcription-ticket-seed:{LOCAL_DEV_USER_ID}"
@@ -1397,7 +1321,6 @@ _catalog_llm_secret_env_names: tuple[str, ...] = STATIC_CATALOG_LLM_SECRET_ENV_N
 _BASE_SERVER_ONLY_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
     {
         "INTERNAL_SERVICE_TOKEN",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "DALTON_TRANSCRIPTION_TICKET_SECRET",
         "DALTON_TRANSCRIPTION_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
@@ -1520,9 +1443,9 @@ _HOST_INFRA_SUBSTRING_MIN16_ENV_NAMES: frozenset[str] = frozenset(
 def managed_secret_token_values() -> tuple[str, ...]:
     """Non-empty values of the management tokens and server-only secrets that must never leak.
 
-    Includes ``DALTON_BRIDGE_ADMIN_TOKEN``, ``INTERNAL_SERVICE_TOKEN``,
-    ``DALTON_TRANSCRIPTION_TICKET_SECRET``, ``DALTON_TRANSCRIPTION_TOKEN``,
-    ``DALTON_RESEARCH_ADMIN_TOKEN``, ``DALTON_HOST_TASK_ADMIN_TOKEN``, active deployment credential secrets
+    Includes ``INTERNAL_SERVICE_TOKEN``, ``DALTON_TRANSCRIPTION_TICKET_SECRET``,
+    ``DALTON_TRANSCRIPTION_TOKEN``, ``DALTON_RESEARCH_ADMIN_TOKEN``,
+    ``DALTON_HOST_TASK_ADMIN_TOKEN``, active deployment credential secrets
     meeting ``MIN_REDACT_SECRET_LEN`` (environment, startup snapshot, and saved snapshot
     via ``active_deployment_secret_values``), and remaining configured host-infrastructure
     values in ``SERVER_ONLY_CREDENTIAL_ENV_NAMES`` meeting ``SERVER_ONLY_SECRET_MIN_SUBSTRING_LEN``
@@ -1531,7 +1454,6 @@ def managed_secret_token_values() -> tuple[str, ...]:
     values: list[str] = []
     seen: set[str] = set()
     for token in (
-        get_dalton_bridge_admin_token(),
         get_internal_service_token(),
         get_dalton_transcription_ticket_secret(),
         get_dalton_transcription_token(),
@@ -1723,7 +1645,7 @@ def sanitize_mcp_client_config_server(
 ) -> dict[str, Any]:
     """Strip any MCP client config field (``url``, ``headers``, ``command``,
     ``args``, ``env``, ``env_keys``) whose string content contains a management
-    token (``DALTON_BRIDGE_ADMIN_TOKEN`` or ``INTERNAL_SERVICE_TOKEN``, by
+    token (``INTERNAL_SERVICE_TOKEN``, ``DALTON_RESEARCH_ADMIN_TOKEN``, etc., by
     value) and mark the server unavailable so it cannot start with one. Each
     token is checked only when set in the environment.
     """

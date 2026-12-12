@@ -1,7 +1,7 @@
 """Host-side Volcengine Seed-ASR 2.0 and TOS S3-compatible client (Backlog A1c).
 
 Enforces:
-- Credentials read strictly from the host bridge process environment (`os.environ`),
+- Credentials read strictly from the host transcription service process environment (`os.environ`),
   never from `.env` files, never printed/logged, and never passed in subprocess argv
   or child CLI environments.
 - Strict 3-way validation on every Seed-ASR call: HTTP status code, provider
@@ -38,7 +38,7 @@ try:
 except ImportError:
     from scripts.dalton import bridge_subprocess_env as _bridge_subprocess_env
 
-logger = logging.getLogger("researchdata-bridge")
+logger = logging.getLogger("seed_asr_client")
 
 API_SUBMIT = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit"
 API_QUERY = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query"
@@ -310,7 +310,6 @@ def redact_asr_secrets(
         "STORAGE_ACCESS_KEY_ID",
         "STORAGE_SECRET_ACCESS_KEY",
         "DALTON_BRIDGE_TOKEN",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
         "FEISHU_APP_SECRET",
         "DALTON_FEISHU_APP_SECRET",
         "OPENCLAW_FEISHU_APP_SECRET",

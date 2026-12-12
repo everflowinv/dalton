@@ -298,22 +298,22 @@ python3 .agents/skills/dalton-model/scripts/model_scan.py <workbook.xlsx> \
 ### 6.1 市场一致预期与卖方预测取数规则（按指标处理状态与双能力门控）
 
 1. **按指标与期间读取返回状态、通用来源及 `implied_model` 口径**：
-   - **覆盖范围与双部署共用来源**：公开 MCP（Model Context Protocol，模型上下文协议）工具 `yf_analysis.get_revenue_estimates`、`yf_analysis.get_earnings_estimates`（返回 `0q` 当季、`+1q` 下季、`0y` 本财年、`+1y` 下一财年四个期间的营业收入与每股收益一致预期均值、高低区间、覆盖分析师人数、期末日期 `period_end` 与 `methodology`）以及可选 `FMP`（Financial Modeling Prep，金融数据服务商）工具 `fundamentals.get_analyst_estimates`（配置密钥后返回按财年或财季展开的多期收入、`EBITDA`、息税前利润 `EBIT`、净利润与 `EPS` 一致预期）**在 Everflow 生产形态与独立核心安装形态中均可使用**；生产形态下还可调用 `researchdata.finance(route="estimates", operation="consensus", ticker=...)`（支持美股与港股代码）。
-   - **按指标和期间读取 `field_status` 与有效数值**：桥接接口顶层 `status == "partial"` 可能由行情、目标价或 `implied_model` 缺项引起，调用方按指标（`revenue_estimate`、`earnings_estimate`）和具体期间读取 `field_status` 与有效数值，`partial` 只影响实际缺项的指标或期间，已返回的收入与 `EPS` 照常采用；需要确认财季归属时结合公开 `yf_analysis` 的 `period_end` 或公司财报日历核实。
-   - **`implied_model` 反推性质与利润预期来源**：桥接返回的 `implied_model`（含隐含税前利润、总费用与经营利润率）是由一致预期收入、`EPS`、稀释股数与税率反推的利润，引用时标注 **「由一致预期 `EPS` 折算」**，不当作营业利润或净利润的一致预期。营业利润、净利润、各分部拆解及 `+2y`（如 `2028E`）等远期预测查阅卖方研究报告（或已配置密钥时的 `fundamentals.get_analyst_estimates`）；A 股公司在桥接 `estimates` 无返回时同样查阅卖方研究报告或公开一致预期汇总。
+   - **覆盖范围与双部署共用来源**：公开 MCP（Model Context Protocol，模型上下文协议）工具 `yf_analysis.get_revenue_estimates`、`yf_analysis.get_earnings_estimates`（返回 `0q` 当季、`+1q` 下季、`0y` 本财年、`+1y` 下一财年四个期间的营业收入与每股收益一致预期均值、高低区间、覆盖分析师人数、期末日期 `period_end` 与 `methodology`）以及可选 `FMP`（Financial Modeling Prep，金融数据服务商）工具 `fundamentals.get_analyst_estimates`（配置密钥后返回按财年或财季展开的多期收入、`EBITDA`、息税前利润 `EBIT`、净利润与 `EPS` 一致预期）**在 Everflow 生产形态与独立核心安装形态中均可使用**；生产形态下还可调用 `dalton_estimates.consensus(ticker=...)`（支持美股与港股代码）。
+   - **按指标和期间读取 `field_status` 与有效数值**：连接器接口顶层 `status == "partial"` 可能由行情、目标价或 `implied_model` 缺项引起，调用方按指标（`revenue_estimate`、`earnings_estimate`）和具体期间读取 `field_status` 与有效数值，`partial` 只影响实际缺项的指标或期间，已返回的收入与 `EPS` 照常采用；需要确认财季归属时结合公开 `yf_analysis` 的 `period_end` 或公司财报日历核实。
+   - **`implied_model` 反推性质与利润预期来源**：`dalton_estimates.consensus` 返回的 `implied_model`（含隐含税前利润、总费用与经营利润率）是由一致预期收入、`EPS`、稀释股数与税率反推的利润，引用时标注 **「由一致预期 `EPS` 折算」**，不当作营业利润或净利润的一致预期。营业利润、净利润、各分部拆解及 `+2y`（如 `2028E`）等远期预测查阅卖方研究报告（或已配置密钥时的 `fundamentals.get_analyst_estimates`）；A 股公司在 `dalton_estimates` 无返回时同样查阅卖方研究报告或公开一致预期汇总。
    - **区分三类异常与缺失情况**：工作簿对照表与文字说明明确区分三种情况：（1）**取数失败**（接口返回 `error` 或连接超时，如实写明取数失败原因）；（2）**覆盖不足**（接口正常返回但该指标或期间为空、分析师人数为 `0`，或卖方与公开渠道均无预测，外部预期格留空并标「无公开一致预期」）；（3）**期间或会计口径无法核实**（外部数据的财季截止日 `period_end`、币种、每股/`ADS` 单位或 `GAAP`/`Non-GAAP` 口径无法确认，仅列原始参考值并标注「期间或会计口径无法核实」，不计算偏离幅度）。
-2. **双形态独立能力门控组装（分别按 `researchdata_bridge` 与 `alphaengine` 门控）**：
-   `dalton-model` 正文与 `references/sanity-check.md` 将专有桥接调用及说明全部置于条件注释块内，使核心安装组装后零专有词且两种部署形态均可调用公开 `yf_analysis` 与可选 `FMP`：
+2. **双形态独立能力门控组装（分别按 `estimates` 与 `alphaengine` 门控）**：
+   `dalton-model` 正文与 `references/sanity-check.md` 将专有连接器调用及说明全部置于条件注释块内，使核心安装组装后零专有词且两种部署形态均可调用公开 `yf_analysis` 与可选 `FMP`：
 
 ```markdown
-<!-- DALTON_CAP:researchdata_bridge -->
-1. **市场一致预期（按指标与期间提取有效值）**：美股与港股调用 `researchdata.finance(route="estimates", operation="consensus", ticker=...)`，按 `field_status` 逐指标（`revenue_estimate`、`earnings_estimate`）和期间（`0q`、`+1q`、`0y`、`+1y`）提取有效均值、高低区间、币种与分析师人数（`status == "partial"` 仅影响缺项指标；返回中的 `implied_model` 为由一致预期 `EPS` 反推的利润，引用时标注「由一致预期 `EPS` 折算」，不当作营业利润或净利润的一致预期）；同步可调用公开 `yf_analysis.get_revenue_estimates` / `get_earnings_estimates` 核实 `period_end` 与 `methodology`，已配置 `FMP` 密钥时可调用 `fundamentals.get_analyst_estimates(symbol=..., period="annual"|"quarter")` 补充多期收入、`EBITDA`、`EBIT`、净利润与 `EPS` 一致预期；A 股标的转查下方卖方报告或公开一致预期汇总。原始返回保存快照至 `data/consensus/<YYYY-MM-DD_HHMM>.json`，并区分取数失败、覆盖不足、期间或会计口径无法核实三种情况。
+<!-- DALTON_CAP:estimates -->
+1. **市场一致预期（按指标与期间提取有效值）**：美股与港股调用 `dalton_estimates.consensus(ticker=...)`，按 `field_status` 逐指标（`revenue_estimate`、`earnings_estimate`）和期间（`0q`、`+1q`、`0y`、`+1y`）提取有效均值、高低区间、币种与分析师人数（`status == "partial"` 仅影响缺项指标；返回中的 `implied_model` 为由一致预期 `EPS` 反推的利润，引用时标注「由一致预期 `EPS` 折算」，不当作营业利润或净利润的一致预期）；同步可调用公开 `yf_analysis.get_revenue_estimates` / `get_earnings_estimates` 核实 `period_end` 与 `methodology`，已配置 `FMP` 密钥时可调用 `fundamentals.get_analyst_estimates(symbol=..., period="annual"|"quarter")` 补充多期收入、`EBITDA`、`EBIT`、净利润与 `EPS` 一致预期；A 股标的转查下方卖方报告或公开一致预期汇总。原始返回保存快照至 `data/consensus/<YYYY-MM-DD_HHMM>.json`，并区分取数失败、覆盖不足、期间或会计口径无法核实三种情况。
 <!-- DALTON_CAP_ELSE -->
 1. **市场一致预期（公开市场数据与可选 `FMP` 接口）**：调用公开工具 `yf_analysis.get_revenue_estimates(ticker=...)` 与 `yf_analysis.get_earnings_estimates(ticker=...)`，按指标与期间（`0q`、`+1q`、`0y`、`+1y`）获取收入与 `EPS` 一致预期均值、高低区间、分析师人数、期末日期 `period_end` 与计算口径 `methodology`（`gaap` 或 `normalized`，留意 `year_ago_stale` 标记）；当环境已配置 `FMP` 密钥使 `fundamentals.get_analyst_estimates(symbol=..., period="annual"|"quarter")` 可用时，同步调用补充多期收入、`EBITDA`、`EBIT`、净利润与 `EPS` 一致预期；将取数结果保存快照至 `data/consensus/<YYYY-MM-DD_HHMM>.json`，并区分取数失败、覆盖不足、期间或会计口径无法核实三种情况。
 <!-- /DALTON_CAP -->
 
-<!-- DALTON_CAP:researchdata_bridge,alphaengine -->
-2. **卖方报告（营业利润、净利润、分部拆解与 `2028E` 等远期预测）**：调用 `researchdata.research(route="alphaengine", ...)` 检索最近一个财报季后 3–5 家覆盖机构的深度与业绩点评报告，提取各分部收入与利润率、集团营业利润、净利润及 `+2y`（如 `2028E`）远期预测数字与核心假设；报告未覆盖的远期或细分项标注「无公开一致预期」。
+<!-- DALTON_CAP:alphaengine -->
+2. **卖方报告（营业利润、净利润、分部拆解与 `2028E` 等远期预测）**：调用 `dalton_alphaengine.search_library(...)` 检索最近一个财报季后 3–5 家覆盖机构的深度与业绩点评报告，提取各分部收入与利润率、集团营业利润、净利润及 `+2y`（如 `2028E`）远期预测数字与核心假设；报告未覆盖的远期或细分项标注「无公开一致预期」。
 <!-- DALTON_CAP_ELSE -->
 2. **卖方与公开预期参照（营业利润、净利润、分部拆解与远期预测）**：优先读取用户放入工作区 `sources/` 的参考报告，结合公司官方投资者关系（`IR`〔Investor Relations〕）网站披露的一致预期汇总、公开财报电话会问答纪要，以及通过 `web_search` / `web_fetch` 检索到的公开机构业绩点评摘要，提取分部、营业利润、净利润与远期预测参考值；公开渠道未披露的期间或分部标注「无公开一致预期」。
 <!-- /DALTON_CAP -->
@@ -388,7 +388,7 @@ python3 .agents/skills/dalton-model/scripts/model_scan.py <workbook.xlsx> \
 
 | 类别 | 文件路径 | 修改内容 |
 |---|---|---|
-| 新技能目录 | `plugins/dalton/skills/dalton-model/**` | 新增 `SKILL.md`、`references/{format-spec,forecast-rules,rollforward,sanity-check}.md`、`scripts/{model_style,model_scan}.py`（按 `researchdata_bridge` 与 `alphaengine` 分别门控专有数据源说明，零内部域名硬编码）。 |
+| 新技能目录 | `plugins/dalton/skills/dalton-model/**` | 新增 `SKILL.md`、`references/{format-spec,forecast-rules,rollforward,sanity-check}.md`、`scripts/{model_style,model_scan}.py`（按 `cn_hk`、`estimates` 与 `alphaengine` 分别门控专有数据源说明，零内部域名硬编码）。 |
 | 方法论索引与一致预期入口 | `plugins/dalton/skills/dalton-conventions/SKILL.md` | 1. 在第 4 节按任务查参考表格的「财务建模 / 历史对表 / 财务镜头」行增列 `.agents/skills/dalton-model/SKILL.md`；<br/>2. 将第 6 节「卖方一致预期（`estimates`）」核心安装分支中的 `yf_fundamentals` 改为 `yf_analysis.get_revenue_estimates` / `get_earnings_estimates`（及可选 `fundamentals.get_analyst_estimates`）。 |
 | 技能注册表 | `src/ptc_agent/agent/middleware/skills/dalton_registry.py` | `_DALTON_SKILL_SPECS` 与 `DALTON_SKILL_CAPABILITY_MAP` 新增 `dalton-model`，分组注释 `29 skills` 改为 `30 skills`。 |
 | 能力、注册与独立核心检查 | `tests/unit/dalton/test_core_capabilities_gate.py`<br/>`tests/unit/dalton/test_b3_skills_data_map_prompts_migration.py`<br/>`tests/standalone/checks/b3_skills_prompts_ui.py` | `test_core_capabilities_gate.py` 与 `tests/standalone/checks/b3_skills_prompts_ui.py`（`len(enabled_skills) == 29`）的核心可见技能数断言更新为 `30`；磁盘技能总数断言由 `51` 更新为 `52`。 |

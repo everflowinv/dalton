@@ -17,9 +17,9 @@ from harness.core.sandbox.sandbox import Sandbox
 from harness.core.session import Session
 from src.dalton import access_tiers, research_source_access, sharing
 from src.dalton.tools import (
-    DALTON_TOOL_REGISTRY,
     DaltonToolRegistration,
     build_dalton_tools,
+    effective_dalton_tool_registry,
     is_automation_tool_mount_turn,
 )
 from src.server.contracts.turn_kinds import classify_origin
@@ -91,16 +91,17 @@ def test_tool_registry_automation_only_registration_flags() -> None:
     )
     assert default_entry.automation_only is False
 
-    flagged_ids = {entry.id for entry in DALTON_TOOL_REGISTRY if entry.automation_only}
+    registry = effective_dalton_tool_registry()
+    flagged_ids = {entry.id for entry in registry if entry.automation_only}
     assert flagged_ids == _EXPECTED_AUTOMATION_ONLY_IDS
 
     for interactive_id in ("report_delivery_tools", "podcast_weekly_tools"):
-        entry = next(e for e in DALTON_TOOL_REGISTRY if e.id == interactive_id)
+        entry = next(e for e in registry if e.id == interactive_id)
         assert entry.automation_only is False
 
     flagged_tool_names = tuple(
         name
-        for entry in DALTON_TOOL_REGISTRY
+        for entry in registry
         if entry.automation_only
         for name in entry.tool_names
     )
@@ -148,7 +149,7 @@ def test_tool_registry_mounts_automation_only_tools_in_canonical_order(
 
     registry_index: dict[str, int] = {}
     idx = 0
-    for entry in DALTON_TOOL_REGISTRY:
+    for entry in effective_dalton_tool_registry():
         if role not in entry.roles:
             continue
         for tname in entry.tool_names:

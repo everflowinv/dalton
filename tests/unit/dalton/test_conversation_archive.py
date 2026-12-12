@@ -12,7 +12,6 @@ import pytest
 
 from deepagents.backends.protocol import ExecuteResponse
 from harness.agent.backends.sandbox import SandboxBackend
-from scripts.dalton import researchdata_bridge as bridge_mod
 from src.dalton.conversations import render as render_mod
 from src.dalton.conversations import search as search_mod
 from src.dalton.database import conversations as db_conv
@@ -418,43 +417,6 @@ async def test_render_per_company_and_home_topics_and_backfill_429_backoff(
 
 
 
-@pytest.mark.asyncio
-async def test_researchdata_bridge_embed_security_and_limits(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify `/embed` rejects `/embed/<token>` path tokens, enforces dedicated byte limit,
-    reads GEMINI_API_KEY strictly from the bridge env file (never overridden by process `os.environ`
-    and never sourcing user shell rc files), and uses `-B` + read-only config parsing for `company-wiki`.
-    """
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("GEMINI_API_KEY=bridge_env_test_key\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", "test_bridge_secret_token")
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path))
-    monkeypatch.setenv("DALTON_BRIDGE_EMBED_MAX_INFLIGHT", "2")
-    monkeypatch.setenv("DALTON_BRIDGE_EMBED_MAX_BYTES", "8192")
-    # Even when process environment has a different GEMINI_API_KEY, bridge env file wins!
-    monkeypatch.setenv("GEMINI_API_KEY", "process_env_should_not_override")
-
-    cfg = bridge_mod.BridgeConfig()
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert os.environ.get("GEMINI_API_KEY") == "bridge_env_test_key"
-    assert cfg.embed_max_inflight == 2
-    assert cfg.embed_max_bytes == 8192
-    assert bridge.embed_sem._value == 2
-
-    # When GEMINI_API_KEY is absent from env_file, bridge refuses even if process os.environ has GEMINI_API_KEY
-    empty_env = tmp_path / "empty.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-    monkeypatch.setenv("GEMINI_API_KEY", "leaked_process_env_key")
-    cfg_no_key = bridge_mod.BridgeConfig()
-    bridge_no_key = bridge_mod.ResearchDataBridge(cfg_no_key)
-    monkeypatch.setenv("GEMINI_API_KEY", "leaked_process_env_key")
-    res_no_key = await bridge_no_key._run_company_wiki_embed(["test"], "RETRIEVAL_QUERY")
-    assert res_no_key["ok"] is False
-    assert "GEMINI_API_KEY" in res_no_key["error"]
 
 
 def test_integration_conftest_sessionstart_test_db_guard(

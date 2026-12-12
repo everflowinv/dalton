@@ -32,7 +32,7 @@ BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
-import asr_jobs  # noqa: E402  (scripts/dalton, on sys.path like the other A1 tests)
+from src.dalton.transcription_service import worker_base as ts_worker_base  # noqa: E402
 
 _ALL_STORE_VARS = (
     "DALTON_ASR_STORAGE_ENDPOINT_URL",
@@ -176,7 +176,7 @@ def test_public_endpoint_drives_presigned_upload_urls(
 
 
 # ---------------------------------------------------------------------------
-# 2. Key-prefix parity with the bridge (`asr_jobs.SourceObjectStore`)
+# 2. Key-prefix parity with the transcription worker (`worker_base.SourceObjectStore`)
 # ---------------------------------------------------------------------------
 
 
@@ -193,19 +193,14 @@ def test_public_endpoint_drives_presigned_upload_urls(
         ("asr-audio", ""),
     ],
 )
-def test_resolve_full_key_matches_bridge_source_object_store(
+def test_resolve_full_key_matches_worker_source_object_store(
     monkeypatch: pytest.MonkeyPatch, key_prefix: str, object_key: str
 ) -> None:
-    """Backend and bridge must derive the exact same stored key for every input.
-
-    The bridge's `SourceObjectStore` downloads what the backend uploads; the
-    two `resolve_full_key` implementations share the env var but not the code,
-    so this is the one test that catches a rule change on either side.
-    """
+    """Backend and transcription worker must derive the exact same stored key for every input."""
     _clear_store_env(monkeypatch)
     monkeypatch.setenv("DALTON_ASR_STORAGE_KEY_PREFIX", key_prefix)
 
-    store = asr_jobs.SourceObjectStore(environ=os.environ)
+    store = ts_worker_base.SourceObjectStore(environ=os.environ)
 
     assert tstore.resolve_full_key(object_key) == store.resolve_full_key(object_key)
 

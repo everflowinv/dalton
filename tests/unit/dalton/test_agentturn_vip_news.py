@@ -1229,10 +1229,9 @@ def test_wire_has_more_checks_oldest_timestamp() -> None:
 def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
     from datetime import timezone
 
-    scripts_dalton = REPO_ROOT / "scripts" / "dalton"
-    if str(scripts_dalton) not in sys.path:
-        sys.path.insert(0, str(scripts_dalton))
-    import researchdata_bridge as rb
+    from scripts.dalton.research_runtime.legacy_shared import (
+        normalize_x_timeline_output,
+    )
 
     cli = _load("vip_news_nested_utc", CLI_PATH)
     window = cli.compute_window(AS_OF)
@@ -1262,7 +1261,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
             }
         )
     plan = cli.plan_requests(AS_OF)
-    bridge_data = rb._normalize_x_timeline_output(
+    bridge_data = normalize_x_timeline_output(
         {"items": raw_tweets, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1295,7 +1294,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
             "user": {"screenName": "FT", "name": "FT"},
         }
     )
-    bridge_51 = rb._normalize_x_timeline_output(
+    bridge_51 = normalize_x_timeline_output(
         {"items": raw_51, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1307,7 +1306,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
     assert bridge_51["oldest_returned_at"] == (start + timedelta(minutes=40)).astimezone(timezone.utc).isoformat(timespec="seconds")
 
     # 1c. Codex middle-2: old pinned tweet at index 0 + in-window tweets with hasMore=True -> pinned excluded -> warns!
-    bridge_pinned = rb._normalize_x_timeline_output(
+    bridge_pinned = normalize_x_timeline_output(
         {
             "items": [
                 {
@@ -1415,7 +1414,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
             "user": {"screenName": "FoxNews", "name": "FoxNews"},
         }
     )
-    bridge_50_plus_1 = rb._normalize_x_timeline_output(
+    bridge_50_plus_1 = normalize_x_timeline_output(
         {"items": raw_50_plus_1, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1431,7 +1430,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
         }
         for idx in range(51)
     ]
-    bridge_51_only = rb._normalize_x_timeline_output(
+    bridge_51_only = normalize_x_timeline_output(
         {"items": raw_51_only, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1464,7 +1463,7 @@ def test_vip_news_nested_bridge_coverage_and_utc_window() -> None:
     assert plan_0730["window"]["summary_date"] == "2026-11-12"
     assert plan_0730["wires"][0]["since"] == "2026-11-10"
     assert plan_0730["wires"][0]["until"] == "2026-11-11"
-    bridge_0730 = rb._normalize_x_timeline_output(
+    bridge_0730 = normalize_x_timeline_output(
         {
             "items": [
                 {

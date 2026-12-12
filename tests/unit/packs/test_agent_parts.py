@@ -384,12 +384,12 @@ def _dalton_skill_names() -> list[str]:
 
 
 def _dalton_tool_names() -> frozenset[str]:
-    from src.dalton.tools import DALTON_TOOL_REGISTRY
+    from src.dalton.tools import effective_dalton_tool_registry
 
     # Include Dalton-registered tools plus retained server-side CoS tools
     # (manage_workspaces, manage_threads, agent_output) bound under computer-cli-tokens-off.
     return frozenset(
-        name for reg in DALTON_TOOL_REGISTRY for name in reg.tool_names
+        name for reg in effective_dalton_tool_registry() for name in reg.tool_names
     ) | frozenset({"manage_workspaces", "manage_threads", "agent_output"})
 
 

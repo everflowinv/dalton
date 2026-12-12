@@ -32,20 +32,18 @@ if str(REPO_ROOT) not in sys.path:
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_connectors import ai_finance_internal  # noqa: E402
 from scripts.dalton import ai_finance_reports as reports  # noqa: E402
 from scripts.dalton import ai_finance_signals as signals  # noqa: E402
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
+from plugins.dalton_data.backend.tools import ai_finance_report_tools as report_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database import ai_finance as ai_finance_db  # noqa: E402
 from src.dalton.database.automation_reports import (  # noqa: E402
     automation_report_content_sha256,
     lock_report_execution,
 )
-from src.dalton.settings import (  # noqa: E402
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
-)
-from src.dalton.tools import ai_finance_report_tools as report_tools  # noqa: E402
+from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 from src.dalton.tools import build_dalton_tools  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -578,7 +576,7 @@ def test_product_sources_do_not_name_the_closed_calendar_day() -> None:
     for relative in (
         "scripts/dalton/ai_finance_reports.py",
         "scripts/dalton/ai_finance_signals.py",
-        "src/dalton/tools/ai_finance_report_tools.py",
+        "plugins/dalton_data/backend/tools/ai_finance_report_tools.py",
     ):
         assert "2026-11-11" not in (REPO_ROOT / relative).read_text(encoding="utf-8")
 
@@ -745,7 +743,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, root: Path, *, through_bridge: boo
             parsed = reports.parse_report_request(body)
             result = reports.execute_report(parsed, state_root=root)
             if through_bridge:
-                status, public = rb._ai_finance_report_response(result, failed_code="report_failed")
+                status, public = ai_finance_internal._ai_finance_report_response(result, failed_code="report_failed")
                 return httpx.Response(status, json=public)
             status = 200 if result.get("ok") is True else 409
             if isinstance(result.get("code"), str) and (result["code"] == "unknown_field" or result["code"].startswith("invalid")):
@@ -939,108 +937,6 @@ def test_external_tier_does_not_mount_the_report_tool(role: str) -> None:
     assert "ai_finance_report" not in names
 
 
-def _bridge(monkeypatch: pytest.MonkeyPatch, home: Path, config: Path) -> rb.ResearchDataBridge:
-    env_file = home / "bridge.env"
-    env_file.parent.mkdir(parents=True, exist_ok=True)
-    env_file.write_text("DALTON_TEST=1\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(home / "usage.json"))
-    monkeypatch.setenv("DALTON_AI_FINANCE_OWNER_USER_ID", OWNER)
-    monkeypatch.setenv("DALTON_AI_FINANCE_CONFIG", str(config))
-    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    return rb.ResearchDataBridge(rb.BridgeConfig())
-
-
-def _report_body(action: str, **extra: Any) -> dict[str, Any]:
-    payload = {
-        "action": action,
-        "batch_id": DATE,
-        "automation_execution_id": EXECUTION,
-        "owner_user_id": OWNER,
-        "user_id": OWNER,
-        "workspace_id": WORKSPACE,
-        "thread_id": THREAD,
-        "profile": "ai-finance-daily",
-    }
-    payload.update(extra)
-    return payload
-
-
-async def _drive(bridge: rb.ResearchDataBridge, *, body: bytes, token: str | None, method: str = "POST") -> tuple[int, dict[str, Any]]:
-    header_lines = ["Host: 127.0.0.1", "Content-Type: application/json"]
-    if token:
-        header_lines.append(f"Authorization: Bearer {token}")
-    raw = (
-        f"{method} /internal/ai-finance/report HTTP/1.1\r\n"
-        + "\r\n".join(header_lines)
-        + f"\r\nContent-Length: {len(body)}\r\n\r\n"
-    ).encode() + body
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw)
-    reader.feed_eof()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    await rb._handle_client(bridge, reader, writer)
-    written = b"".join(call.args[0] for call in writer.write.call_args_list)
-    status = int(written.split(b"\r\n", 1)[0].decode("utf-8").split(" ")[1])
-    parsed = json.loads(written.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-    return status, parsed
-
-
-@pytest.mark.asyncio
-async def test_admin_report_route_saves_and_hides_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    root = _ingested(tmp_path)
-    config = tmp_path / "operator.json"
-    config.write_text(json.dumps({"state_root": str(root)}), encoding="utf-8")
-    bridge = _bridge(monkeypatch, tmp_path / "home", config)
-    denied, denied_body = await _drive(bridge, body=b"{}", token=None)
-    assert denied == 401
-    forbidden, forbidden_body = await _drive(bridge, body=b"{}", token=BRIDGE_TOKEN)
-    assert forbidden == 403
-    assert denied_body["ok"] is False
-    assert forbidden_body["ok"] is False
-    method, method_body = await _drive(bridge, body=b"{}", token=ADMIN_TOKEN, method="GET")
-    assert method == 405
-    assert method_body == {"ok": False, "error": "Method Not Allowed"}
-    extra = _report_body("save", markdown=MARKDOWN, news_events=_news(), shell="rm")
-    rejected, rejected_body = await _drive(bridge, body=json.dumps(extra).encode(), token=ADMIN_TOKEN)
-    assert rejected == 400
-    assert rejected_body["code"] == "unknown_field"
-    assert str(root) not in json.dumps(rejected_body)
-    status, payload = await _drive(
-        bridge,
-        body=json.dumps(_report_body("save", markdown=MARKDOWN, news_events=_news())).encode(),
-        token=ADMIN_TOKEN,
-    )
-    assert status == 200, payload
-    assert payload["card"]["schema"] == "2.0"
-    assert payload["owner_user_id"] == OWNER
-    assert str(root) not in json.dumps(payload)
-    page_status, page = await _drive(
-        bridge,
-        body=json.dumps(_report_body("get", offset=0, max_chars=12)).encode(),
-        token=ADMIN_TOKEN,
-    )
-    assert page_status == 200
-    assert page["text"] == MARKDOWN[:12]
-    assert "state_root" not in page
-    commit_status, committed = await _drive(
-        bridge,
-        body=json.dumps(_report_body(
-            "commit_seen",
-            body_sha256=payload["body_sha256"],
-            content_sha256=payload["content_sha256"],
-        )).encode(),
-        token=ADMIN_TOKEN,
-    )
-    assert commit_status == 200, committed
-    assert committed["seen_status"] == "complete"
-    assert "card" not in committed
-    assert str(root) not in json.dumps(committed)
-
-
 @pytest.mark.asyncio
 async def test_initial_submit_returns_validation_details_without_sending(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root = _ingested(tmp_path)
@@ -1070,9 +966,9 @@ _FEEDBACK_REPOS = (
 
 def _public_violation_layers(text: str) -> tuple[str, str, str]:
     host = reports._safe_violation(text)
-    bridge = rb._ai_finance_report_violations({"violations": [text]})
+    internal = ai_finance_internal._ai_finance_report_violations({"violations": [text]})
     tool = report_tools._bounded_violations([text])
-    return host, bridge[0] if bridge else "", tool[0] if tool else ""
+    return host, internal[0] if internal else "", tool[0] if tool else ""
 
 
 def _mismatch_daily(repos: tuple[str, ...] | list[str]) -> str:
@@ -1156,11 +1052,11 @@ def test_public_violations_keep_repo_names_and_drop_paths() -> None:
         assert len(layer) <= 180
     items = [f"GitHub displayed stars disagree with verified data: acme/repo{index}" for index in range(9)]
     host_list = reports._invalid(DATE, items)
-    bridge_list = rb._ai_finance_report_violations({"violations": items})
+    internal_list = ai_finance_internal._ai_finance_report_violations({"violations": items})
     tool_list = report_tools._bounded_violations(items)
     assert host_list["violation_count"] == 9
     assert len(host_list["violations"]) == 8
-    assert bridge_list == tool_list == host_list["violations"]
+    assert internal_list == tool_list == host_list["violations"]
     assert host_list["violations"][0] == items[0]
     assert all("acme/repo8" not in item for item in host_list["violations"])
     assert all(len(item) <= 180 for item in host_list["violations"])
@@ -1291,7 +1187,7 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
         submit_automation_report,
     )
     from src.dalton.notify.dispatch import dispatch_automation_report
-    from src.dalton.tools import ai_finance_report_tools as af_tools
+    from plugins.dalton_data.backend.tools import ai_finance_report_tools as af_tools
     from src.dalton.tools import automation_report_tools as auto_tools
 
     md = MARKDOWN.replace("### 来源说明", "核心指标 `16,956.0`（`+46.7%`）。\n\n### 来源说明")

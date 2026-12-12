@@ -1299,8 +1299,8 @@ async def test_gateway_notice_failure_truthful_and_no_global_dm_expansion(
 async def test_missing_profile_notice_retries_up_to_3_and_early_rejections_notify(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton.database import ai_finance as ai_finance_db
-    from src.dalton.database import market_digest as market_digest_db
+    from plugins.dalton_data.backend.database import ai_finance as ai_finance_db
+    from plugins.dalton_data.backend.database import market_digest as market_digest_db
 
     # State machine: failed -> retries up to 3, stops at 3; concurrent pending blocks duplicate
     stored_row: dict[str, Any] = {

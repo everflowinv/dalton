@@ -41,7 +41,11 @@ SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_runner import helpers as host_helpers  # noqa: E402
+from scripts.dalton.research_runtime.host_runner.manager import (  # noqa: E402
+    HostRunnerConfig,
+    HostTaskManager,
+)
 
 JOB_KEY = "richard-relative-dashboard-refresh"
 DATA_COPY_CWD = "var/dalton/openclaw-data"
@@ -118,7 +122,7 @@ def test_t34_manifest_matches_openclaw_schedule() -> None:
     assert entry.timeout_seconds == 900
     assert entry.no_output_timeout_seconds == 600
     assert entry.output_max_bytes == 50000
-    assert entry.cwd == DATA_COPY_CWD == rb.HOST_DATA_COPY_CWD
+    assert entry.cwd == DATA_COPY_CWD == host_helpers.HOST_DATA_COPY_CWD
     assert entry.command == KWEB_COMMAND
     assert list(entry.command_argv) == KWEB_ARGV
     assert "--allow-warnings" not in entry.command_argv
@@ -217,7 +221,7 @@ def test_host_whitelist_accepts_t34_manifest_command(tmp_path: Path) -> None:
     ocw = tmp_path / "ocw"
     data.mkdir()
     ocw.mkdir()
-    accepted = rb.resolve_host_run_command_spec(
+    accepted = host_helpers.resolve_host_run_command_spec(
         job_key=JOB_KEY,
         command_argv=list(KWEB_ARGV),
         cwd=DATA_COPY_CWD,
@@ -241,8 +245,8 @@ def test_host_whitelist_accepts_t34_manifest_command(tmp_path: Path) -> None:
         ("podcast-weekly-pipeline", KWEB_ARGV, DATA_COPY_CWD),
     )
     for job_key, argv, cwd in rejected:
-        with pytest.raises(rb.HostCommandRejected):
-            rb.resolve_host_run_command_spec(
+        with pytest.raises(host_helpers.HostCommandRejected):
+            host_helpers.resolve_host_run_command_spec(
                 job_key=job_key,
                 command_argv=argv,
                 cwd=cwd,
@@ -292,15 +296,15 @@ async def test_host_run_rejects_t34_drift_and_mirror_before_launch(
     )
 
     async def _call(root: Path, body: dict) -> tuple[int, dict]:
-        cfg = rb.BridgeConfig()
-        cfg.data_tasks_data_root = root
         root.mkdir()
-        bridge = rb.ResearchDataBridge(cfg)
-        assert bridge.acquire_host_runner_owner_lock()[0]
-        try:
-            return await bridge.handle_data_task_host_run(body)
-        finally:
-            bridge.release_host_runner_owner_lock()
+        bridge = HostTaskManager(
+            HostRunnerConfig(
+                data_tasks_data_root=root,
+                research_home=tmp_path,
+                repo_python=Path(sys.executable),
+            )
+        )
+        return await bridge.handle_data_task_host_run(body)
 
     cases = (
         {"command_argv": ["python", "-c", "print(1)"]},
@@ -349,15 +353,15 @@ async def test_host_run_accepts_t34_and_points_workspace_at_data_copy(
     )
     root = (tmp_path / "openclaw-data").resolve()
     root.mkdir()
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = root
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
-    try:
-        with pytest.raises(RuntimeError, match="stop-after-launch"):
-            await bridge.handle_data_task_host_run(_host_body("run-t34-accept"))
-    finally:
-        bridge.release_host_runner_owner_lock()
+    bridge = HostTaskManager(
+        HostRunnerConfig(
+            data_tasks_data_root=root,
+            research_home=tmp_path,
+            repo_python=Path(sys.executable),
+        )
+    )
+    with pytest.raises(RuntimeError, match="stop-after-launch"):
+        await bridge.handle_data_task_host_run(_host_body("run-t34-accept"))
     assert len(launched) == 1
     args, kwargs = launched[0]
     blob = next(arg for arg in args if isinstance(arg, str) and '"mode"' in arg)

@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 import logging
 from pathlib import Path
-import subprocess
 import sys
 from typing import Any
 from unittest.mock import create_autospec
@@ -23,7 +22,6 @@ if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
 import notify_preview  # noqa: E402
-import researchdata_bridge as rb  # noqa: E402
 from src.dalton.database.verdicts import get_verdict_for_execution  # noqa: E402
 import src.dalton.llm.model_prefs as model_prefs_mod  # noqa: E402
 from src.dalton.llm.model_prefs import (  # noqa: E402
@@ -60,17 +58,6 @@ from src.llms.preferences import TuningError  # noqa: E402
 import src.server.database.pool as pool_mod  # noqa: E402
 from src.server.models.automation import AutomationResponse  # noqa: E402
 from tests.fakes.notify_sender import post_notify_spec
-
-
-def _make_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> rb.ResearchDataBridge:
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-    monkeypatch.setenv("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789")
-    monkeypatch.setenv("OPENCLAW_GATEWAY_TOKEN", "secret-gateway-token-xyz987")
-    return rb.ResearchDataBridge(rb.BridgeConfig())
 
 
 @pytest.mark.asyncio
@@ -1759,96 +1746,6 @@ def test_feishu_card_schema_2_0_real_sentences_truncation_and_behaviors_button()
             ],
         }
     ]
-
-
-@pytest.mark.asyncio
-async def test_bridge_feishu_card_and_discord_log_hygiene_never_logs_body_or_exception_string(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    bridge = _make_bridge(tmp_path, monkeypatch)
-    subprocess_secret = "feishu-app-secret-never-log-me-999"
-    sensitive_message_body = "机密研报正文：GOOGL 核心客户未公开谈判细节绝不写进日志。"
-
-    c_earn = classify_automation_for_notify(
-        {
-            "name": "dalton-googl-earn-2026q1-t0",
-            "metadata": {"dalton_kind": "earnings_t0", "ticker": "GOOGL"},
-        }
-    )
-    assert c_earn is not None
-    card = build_feishu_notify_card(
-        c_earn,
-        verdict_word="THESIS_STRENGTHENED",
-        final_text=sensitive_message_body,
-        thread_id="th-1",
-        frontend_base_url="https://dalton.example.com",
-    )
-
-    def _fake_subprocess_run(
-        cmd: list[str],
-        *,
-        env: Any = None,
-        capture_output: bool = True,
-        text: bool = True,
-        timeout: float = 15.0,
-        check: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = (env, capture_output, text, timeout, check)
-        chat_id_idx = cmd.index("--chat-id")
-        open_id = cmd[chat_id_idx + 1]
-        if open_id == "ou_fail_card":
-            return subprocess.CompletedProcess(
-                cmd,
-                returncode=1,
-                stdout=f"stdout leak {subprocess_secret}",
-                stderr=f"stderr leak {subprocess_secret}",
-            )
-        return subprocess.CompletedProcess(
-            cmd,
-            returncode=0,
-            stdout=f'{{"status": "ok", "secret": "{subprocess_secret}"}}',
-            stderr="",
-        )
-
-    run_spy = create_autospec(subprocess.run, side_effect=_fake_subprocess_run)
-    monkeypatch.setattr(rb.subprocess, "run", run_spy)
-
-    with caplog.at_level(logging.INFO):
-        code, resp = await bridge.handle_notify(
-            {
-                "targets": [
-                    "feishu:user:ou_ok_card",
-                    "feishu:user:ou_fail_card",
-                    "discord:user:11223344",
-                ],
-                "text": sensitive_message_body,
-                "card": card,
-            }
-        )
-
-    assert code == 200
-    assert resp["ok"] is False
-    assert resp["results"] == [
-        {"target": "feishu:user:ou_ok_card", "channel": "feishu", "ok": True},
-        {
-            "target": "feishu:user:ou_fail_card",
-            "channel": "feishu",
-            "ok": False,
-            "error": "exit_code=1",
-        },
-        {
-            "target": "discord:user:11223344",
-            "channel": "discord",
-            "ok": False,
-            "error": "unsupported_notify_channel",
-        },
-    ]
-
-    # Assert message body and subprocess stdout/stderr secrets NEVER appear in logs
-    assert sensitive_message_body not in caplog.text
-    assert subprocess_secret not in caplog.text
 
 
 def test_notify_preview_loads_real_result_excerpt_and_fails_without_sample(

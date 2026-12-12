@@ -21,7 +21,6 @@ from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILLS_ROOT = REPO_ROOT / "plugins" / "dalton" / "skills"
 SEC_MCP_PATH = REPO_ROOT / "plugins" / "dalton_sec" / "dalton_sec_mcp_server.py"
-BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 
 BATCH2_SKILL_DIRS: frozenset[str] = frozenset(
     {
@@ -188,32 +187,7 @@ def build_tool_signature_registry(*, is_automation_turn: bool = False) -> dict[s
         "tool_call_id",
     }
 
-    # 6. Five `researchdata` tools (`catalog`, `finance`, `macro`, `research`, `community`),
-    # each with its own inputSchema parameter set from `scripts/dalton/researchdata_bridge.py`.
-    if str(BRIDGE_DIR) not in sys.path:
-        sys.path.insert(0, str(BRIDGE_DIR))
-    import researchdata_bridge as rb
-
-    per_tool_params: dict[str, set[str]] = {
-        "catalog": {"category", "route"},
-        "finance": {"route", "operation", "timeout", "mode"},
-        "macro": {"route", "operation", "timeout", "mode"},
-        "research": {"route", "operation", "timeout", "mode"},
-        "community": {"route", "operation", "timeout", "mode"},
-    }
-    for route_spec in rb.ROUTE_CONTRACT_SPECS.values():
-        tool_short = route_spec["tool"]
-        per_tool_params[tool_short].update(route_spec.get("accepted_params", []))
-    # The aliases the bridge adds to each tool's published inputSchema are legal too.
-    for tool_short, aliases in rb.TOOL_SCHEMA_ALIAS_PROPERTIES.items():
-        if tool_short in per_tool_params:
-            per_tool_params[tool_short].update(aliases)
-
-    for tool_short, params in per_tool_params.items():
-        registry[f"researchdata.{tool_short}"] = set(params)
-        registry[tool_short] = set(params)
-
-    # 7. Batch 3b & Batch 4 split research connectors from their real MCP `list_tools()` schemas.
+    # 6. Batch 3b & Batch 4 split research connectors from their real MCP `list_tools()` schemas.
     from src.dalton.capabilities import CapabilityId
     from src.dalton.research_host.federated import FederatedResearchConnector
     from src.dalton.research_host.connector_registry import ConnectorRegistry
@@ -464,180 +438,6 @@ def extract_tool_calls_from_markdown(
     return calls
 
 
-def _validate_researchdata_bridge_call(
-    rel_path: str,
-    call: dict[str, Any],
-) -> list[tuple[str, int, str, str]]:
-    """Validate `researchdata.*` calls (including nested `params`) via `researchdata_bridge`."""
-    if str(BRIDGE_DIR) not in sys.path:
-        sys.path.insert(0, str(BRIDGE_DIR))
-    import researchdata_bridge as rb
-
-    name = call["tool_name"]
-    line_no = call["line_no"]
-    tool_short = name.split(".", 1)[1] if name.startswith("researchdata.") else name
-    if tool_short not in ("research", "finance", "macro", "community"):
-        return []
-
-    kwarg_values: dict[str, str] = call.get("kwarg_values") or {}
-    route_expr = (
-        kwarg_values.get("route")
-        or kwarg_values.get("source")
-        or kwarg_values.get("channel")
-        or kwarg_values.get("provider")
-        or ""
-    )
-    routes = _extract_quoted_literals(route_expr)
-    if not routes:
-        return []
-
-    op_expr = kwarg_values.get("operation") or kwarg_values.get("action") or ""
-    ops = _extract_quoted_literals(op_expr)
-
-    nested_keys: list[str] | None = None
-    if "params" in kwarg_values:
-        nested_keys = _extract_dict_literal_keys(kwarg_values["params"])
-
-    errors: list[tuple[str, int, str, str]] = []
-    for route in routes:
-        spec = rb.ROUTE_CONTRACT_SPECS.get(route)
-        if spec is None:
-            errors.append(
-                (
-                    rel_path,
-                    line_no,
-                    name,
-                    f"Unknown researchdata route {route!r} in {call['raw']}",
-                )
-            )
-            continue
-        if spec.get("tool") != tool_short:
-            errors.append(
-                (
-                    rel_path,
-                    line_no,
-                    name,
-                    f"Route {route!r} belongs to tool {spec.get('tool')!r}, not {tool_short!r}, in {call['raw']}",
-                )
-            )
-            continue
-
-        if nested_keys is not None:
-            accepted_nested = set(spec.get("accepted_nested_params") or [])
-            bad_nested = sorted(k for k in nested_keys if k not in accepted_nested)
-            if bad_nested:
-                errors.append(
-                    (
-                        rel_path,
-                        line_no,
-                        name,
-                        f"Unknown nested params {bad_nested} for route={route!r} "
-                        f"(accepted_nested_params: {sorted(accepted_nested)}) in {call['raw']}",
-                    )
-                )
-
-        eff_ops = ops or [str(spec.get("default_operation") or "")]
-        for op in eff_ops:
-            synth_args: dict[str, Any] = {"route": route}
-            if op:
-                synth_args["operation"] = op
-            for k in call["kwargs"]:
-                if k in ("route", "source", "channel", "provider", "operation", "action", "params"):
-                    continue
-                raw_expr = kwarg_values.get(k, "").strip()
-                lits = _extract_quoted_literals(raw_expr)
-                if lits:
-                    synth_args[k] = lits[0]
-                elif k in ("limit", "pages", "page", "offset", "max_chars", "size"):
-                    parsed_lit: Any = _UNPARSED_LIT
-                    if raw_expr:
-                        try:
-                            parsed_lit = ast.literal_eval(raw_expr)
-                        except (SyntaxError, ValueError):
-                            parsed_lit = _UNPARSED_LIT
-                    # Keep real literal types (e.g. `1.5`, `True`) so bridge type
-                    # validation catches them; only symbolic expressions default to `1`.
-                    synth_args[k] = 1 if parsed_lit is _UNPARSED_LIT else parsed_lit
-                else:
-                    synth_args[k] = "2026-01-01" if k in ("start", "end", "since", "until") else "META"
-            if nested_keys is not None:
-                params_expr = kwarg_values.get("params", "")
-                synth_params: dict[str, Any] = {}
-                for k in nested_keys:
-                    m_kv = re.search(
-                        rf"""['"]{re.escape(k)}['"]\s*:\s*(['"])((?:\\.|(?!\1).)*)\1""",
-                        params_expr,
-                    )
-                    lit_val = m_kv.group(2) if m_kv else None
-                    if lit_val is not None and not (lit_val.startswith("<") and lit_val.endswith(">")):
-                        synth_params[k] = lit_val
-                    elif k == "sort":
-                        synth_params[k] = "relevance" if ("query" in synth_args or "query" in nested_keys) else "newest"
-                    elif k == "doc_id":
-                        synth_params[k] = "290001790954279_inst_134249"
-                    elif k == "roadshow_id":
-                        synth_params[k] = "134249"
-                    elif k == "filter_type":
-                        synth_params[k] = "document_types"
-                    elif k == "document_code":
-                        synth_params[k] = "summary"
-                    elif k == "content_field":
-                        synth_params[k] = "content"
-                    elif k == "meeting_scope":
-                        synth_params[k] = "institution"
-                    elif k == "search_in":
-                        synth_params[k] = "title"
-                    elif k in ("date_from", "date_to", "start_date", "end_date", "indexed_since"):
-                        synth_params[k] = "2026-01-01"
-                    elif k in ("offset", "page", "limit", "max_chars", "size"):
-                        synth_params[k] = 1
-                    else:
-                        synth_params[k] = "1"
-                synth_args["params"] = synth_params
-            if route == "alphaengine":
-                canon_op = (spec.get("operation_aliases") or {}).get(op, op) or "search_library"
-                if canon_op in ("get_document", "get_document_info", "list_attachments") and "document" not in synth_args:
-                    synth_args.setdefault("params", {}).setdefault("doc_id", "290001790954279_inst_134249")
-                elif canon_op == "get_recording_task":
-                    synth_args.setdefault("params", {}).setdefault("roadshow_id", "134249")
-                elif canon_op == "list_filters" and isinstance(synth_args.get("params"), dict):
-                    if synth_args["params"].get("filter_type") == "companies":
-                        synth_args["params"].setdefault("query", "META")
-                    elif synth_args["params"].get("filter_type") == "watchlist_stocks":
-                        synth_args["params"].setdefault("group_id", "1")
-            # Populate route-level required fields when omitted in prose shorthand so
-            # `_normalize_and_validate_call_args` reaches top-level, operation, and nested `params` checks.
-            canon_present = {rb.PARAM_ALIAS_TABLE.get(k, k) for k in synth_args}
-            # Fill the operation's own required fields when the route declares
-            # them; filling every accepted field would hand e.g. cn-hk filings
-            # a query it refuses.
-            canon_op = (spec.get("operation_aliases") or {}).get(op, op)
-            op_required = (spec.get("required_params") or {}).get(canon_op)
-            fill_keys = (
-                tuple(op_required)
-                if op_required is not None
-                else ("ticker", "query", "start", "end", "concept", "item", "series", "dataset")
-            )
-            for req_k in fill_keys:
-                if req_k in (spec.get("accepted_params") or []) and req_k not in canon_present:
-                    if route == "alphaengine":
-                        continue
-                    synth_args[req_k] = "2026-01-01" if req_k in ("start", "end") else "META"
-
-            _, _, bridge_err = rb._normalize_and_validate_call_args(tool_short, synth_args)
-            if bridge_err is not None:
-                errors.append(
-                    (
-                        rel_path,
-                        line_no,
-                        name,
-                        f"Bridge rejected call for route={route!r}, operation={op!r}: "
-                        f"{bridge_err.get('error')} in {call['raw']}",
-                    )
-                )
-    return errors
-
-
 def validate_extracted_calls(
     rel_path: str,
     calls: list[dict[str, Any]],
@@ -667,7 +467,6 @@ def validate_extracted_calls(
                 )
             )
             continue
-        errors.extend(_validate_researchdata_bridge_call(rel_path, call))
     return errors
 
 
@@ -729,15 +528,6 @@ def test_tool_registry_loads_dalton_direct_and_sec_mcp_signatures() -> None:
         "dalton_sec.fetch_company_facts",
     ):
         assert disallowed_sec not in registry
-
-    # Each of the 5 researchdata tools has its own inputSchema parameters, not a shared union
-    assert registry["researchdata.catalog"] == {"category", "route", "source", "channel", "provider"}
-    assert "form" in registry["researchdata.finance"]
-    assert "form" not in registry["researchdata.research"]
-    assert "series" in registry["researchdata.macro"]
-    assert "series" not in registry["researchdata.finance"]
-    assert "pages" in registry["researchdata.community"]
-    assert "pages" not in registry["researchdata.research"]
 
 
 @pytest.mark.usefixtures("coverage_units_enabled")
@@ -841,27 +631,6 @@ def test_scanner_rejects_sec_helper_functions_and_unprefixed_sec_tools() -> None
     assert all("Unknown tool" in e[3] for e in errors)
 
 
-def test_scanner_rejects_cross_tool_researchdata_exclusive_params() -> None:
-    registry = build_tool_signature_registry()
-    sample = """
-    1. `researchdata.research(route="alphaengine", operation="search_library", query="META", form="10-K")`
-    2. `researchdata.finance(route="sec", operation="financials", ticker="META", pages=2)`
-    3. `researchdata.macro(route="fred", operation="macro", series="DGS10", ticker="META")`
-    4. `researchdata.catalog(route="sec", query="filings")`
-    """
-    calls = extract_tool_calls_from_markdown(sample, registry)
-    errors = validate_extracted_calls("synthetic/SKILL.md", calls, registry)
-    assert len(errors) == 4
-    assert ("synthetic/SKILL.md", 2, "researchdata.research") == errors[0][:3]
-    assert "['form']" in errors[0][3]
-    assert ("synthetic/SKILL.md", 3, "researchdata.finance") == errors[1][:3]
-    assert "['pages']" in errors[1][3]
-    assert ("synthetic/SKILL.md", 4, "researchdata.macro") == errors[2][:3]
-    assert "['ticker']" in errors[2][3]
-    assert ("synthetic/SKILL.md", 5, "researchdata.catalog") == errors[3][:3]
-    assert "['query']" in errors[3][3]
-
-
 def test_scanner_catches_camelcase_kwarg_and_parens_inside_quoted_strings() -> None:
     registry = build_tool_signature_registry()
     sample = """
@@ -894,44 +663,4 @@ def test_a_space_before_the_paren_does_not_hide_a_tool_call():
 def test_prose_with_a_space_before_the_paren_is_not_a_call():
     registry = build_tool_signature_registry()
     assert extract_tool_calls_from_markdown("汇率取 yfinance (CNYUSD=X) 的收盘价", registry) == []
-
-
-def test_researchdata_schema_aliases_are_legal():
-    registry = build_tool_signature_registry()
-    calls = extract_tool_calls_from_markdown('`finance(source="sec", symbol="META")`', registry)
-    assert validate_extracted_calls("x.md", calls, registry) == []
-
-
-def test_scanner_rejects_invalid_nested_bridge_params():
-    registry = build_tool_signature_registry()
-    sample = """
-    1. `researchdata.research(route="alphaengine", operation="list_filters", params={"filter_type": "document_types", "document_code": "summary"})`
-    2. `researchdata.research(route="guidepoint", operation="search_library", query="META", params={"bad_nested": 1})`
-    3. `researchdata.research(route="alphaengine", operation="search_library", query="META", params={"type_ids": [1], "sort": "relevance"})`
-    4. `researchdata.research(route="alphaengine", operation="search_library", query="META", params={"companies": ["META"]})`
-    """
-    calls = extract_tool_calls_from_markdown(sample, registry)
-    errors = validate_extracted_calls("synthetic/SKILL.md", calls, registry)
-    assert not any(e[1] == 2 for e in errors)
-    assert any(e[1] == 3 and "bad_nested" in e[3] for e in errors)
-    assert not any(e[1] == 4 for e in errors)
-    assert any(e[1] == 5 and "companies" in e[3] for e in errors)
-
-
-_UNPARSED_LIT = object()
-
-
-def test_scanner_rejects_non_int_literal_limit_and_keeps_variable_placeholder():
-    registry = build_tool_signature_registry()
-    sample = """
-    1. `researchdata.research(route="alphaengine", operation="search_library", query="META", limit=1.5)`
-    2. `researchdata.research(route="alphaengine", operation="search_library", query="META", limit=True)`
-    3. `researchdata.research(route="alphaengine", operation="search_library", query="META", limit=LIMIT)`
-    4. `researchdata.research(route="alphaengine", operation="search_library", query="META", limit=20)`
-    """
-    calls = extract_tool_calls_from_markdown(sample, registry)
-    errors = validate_extracted_calls("synthetic/SKILL.md", calls, registry)
-    assert any(e[1] == 2 and "limit" in e[3] for e in errors)
-    assert any(e[1] == 3 and "limit" in e[3] for e in errors)
-    assert not any(e[1] in (4, 5) for e in errors)
 

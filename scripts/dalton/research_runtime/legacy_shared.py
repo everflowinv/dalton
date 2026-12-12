@@ -252,7 +252,7 @@ async def terminate_and_reap_process(
 
 
 def default_private_cred_files(environ: Mapping[str, str] | None = None) -> tuple[Path, ...]:
-    """Return ordered candidate host/bridge private env files for host-side credential lookup."""
+    """Return ordered candidate research-host private env files for host-side credential lookup."""
     src = os.environ if environ is None else environ
     files: list[Path] = []
     seen: set[str] = set()
@@ -270,10 +270,8 @@ def default_private_cred_files(environ: Mapping[str, str] | None = None) -> tupl
             files.append(p)
 
     _add(src.get("DALTON_RESEARCH_HOST_ENV_FILE"))
-    _add(src.get("DALTON_BRIDGE_ENV_FILE"))
     home_cfg = Path.home() / ".config" / "dalton"
     _add(home_cfg / "research-host.env")
-    _add(home_cfg / "researchdata-bridge.env")
     return tuple(files)
 
 

@@ -406,7 +406,7 @@ elif [[ -f "${REPO_ROOT}/scripts/dalton/ops/check_core_release_package.py" ]]; t
 fi
 CHECKER_RC=0
 if [[ -n "$OUT_OF_PKG_CHECKER" ]]; then
-  CHECKER_ARGS=(--export-dir "$EXPORT_ROOT" --repo-root "$REPO_ROOT")
+  CHECKER_ARGS=(--export-dir "$EXPORT_ROOT" --repo-root "$REPO_ROOT" --ref "$COMMIT_SHA")
   if [[ "$INCLUDE_CI" -eq 1 ]]; then
     CHECKER_ARGS+=(--include-ci)
   fi

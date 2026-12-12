@@ -1564,7 +1564,7 @@ def test_backup_and_restore_include_wiki_volume_sqlite_originals_and_receipts(tm
             {
                 "request_id": "br-req-pdf-001",
                 "target_type": "company",
-                "target": "BRCorp",
+                "target": "BRCORP",
                 "content_type": "研报笔记",
                 "title": "BR Compressed Memo",
                 "date": "2026-11-26",
@@ -1587,7 +1587,7 @@ def test_backup_and_restore_include_wiki_volume_sqlite_originals_and_receipts(tm
             {
                 "request_id": "br-req-img-001",
                 "target_type": "company",
-                "target": "BRCorp",
+                "target": "BRCORP",
                 "content_type": "研报笔记",
                 "title": "BR Chart Image",
                 "date": "2026-11-26",

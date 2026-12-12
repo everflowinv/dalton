@@ -369,7 +369,6 @@ def _managed_host_secret_token_values() -> tuple[str, ...]:
     return tuple(
         t
         for t in (
-            os.environ.get("DALTON_BRIDGE_ADMIN_TOKEN", "").strip(),
             os.environ.get("DALTON_HOST_TASK_ADMIN_TOKEN", "").strip(),
             os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip(),
             os.environ.get("DALTON_TRANSCRIPTION_TICKET_SECRET", "").strip(),

@@ -41,6 +41,34 @@ _SLUG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _FILENAME_SEGMENT_UNSAFE_RE = re.compile(r"[^\w.-]+", re.UNICODE)
 _MAX_INGEST_FILE_BYTES = 20 * 1024 * 1024
 _MAX_READ_CHARS = 30_000
+_WIKI_EXISTING_TARGETS_MAX = 2000
+_WIKI_ALIASES_MAX = 10
+_COMPANY_SLUG_RE = re.compile(r"^[A-Z][A-Z0-9-]{0,29}$")
+_SECTOR_SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+_WIKI_ALIAS_TEXT_RE = re.compile(r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff .&()（）·'-]*")
+_WIKI_NEEDS_ALIAS_RE = re.compile(
+    r"(?i)(?:[\u4e00-\u9fff]|^(?:SH|SZ|BJ|HK)[.\-]?\d{4,6}$|^\d{4,6}\.(?:HK|SH|SZ|SS|BJ)$)"
+)
+_WIKI_NEEDS_ALIAS_HINT = (
+    "先在 existing_targets 里找已有的英文目录名，确认是同一家公司或同一行业后用它作为 target 重新入库；"
+    "确实没有时，可用英文目录名新建目录（公司 ^[A-Z][A-Z0-9-]{0,29}$，行业 ^[a-z][a-z0-9-]{0,39}$），"
+    "并在回执里告诉用户用了哪个目录名。拿不准时先问用户。"
+    "重新入库时把这次用的中文名或代码放进 aliases，以后就能直接用它们入库。"
+)
+_WIKI_ALIAS_STORE_UNREADABLE: dict[str, Any] = {
+    "ok": False,
+    "status": "alias_store_unreadable",
+    "error_code": "alias_store_unreadable",
+    "error": "公司别名表（wiki_aliases.json）读取失败，为避免写错目录已暂停入库；请联系管理员修复该文件。",
+}
+
+
+class WikiAliasStoreError(RuntimeError):
+    """Raised when `wiki_aliases.json` exists on disk but cannot be read or validated."""
+
+
+def _wiki_alias_error_status(err: dict[str, Any]) -> int:
+    return {"alias_conflict": 409, "alias_store_unreadable": 503}.get(str(err.get("status")), 400)
 _TEXT_FILE_EXTENSIONS: frozenset[str] = frozenset({".md", ".txt", ".markdown", ".rst", ".csv", ".json"})
 _PDF_FILE_EXTENSIONS: frozenset[str] = frozenset({".pdf"})
 _DOCX_FILE_EXTENSIONS: frozenset[str] = frozenset({".docx"})
@@ -343,7 +371,7 @@ def extract_ingest_attachment(
                 tf.write(file_bytes)
                 tmp_path = Path(tf.name)
             try:
-                cfg = cli_mod.load_config() if hasattr(cli_mod, "load_config") else {}
+                cfg = _load_cli_config(cli_mod)
                 extracted = str(cli_mod.extract_from_image(tmp_path, cfg) or "").strip()
             except (SystemExit, Exception):
                 extracted = ""
@@ -363,15 +391,23 @@ def extract_ingest_attachment(
     )
 
 
+def _load_cli_config(cli_mod: Any | None) -> dict[str, Any]:
+    """Read `company-wiki/config.json` through `cli_mod.load_config()` without side effects."""
+    if cli_mod is None or not callable(getattr(cli_mod, "load_config", None)):
+        return {}
+    cfg_path = getattr(cli_mod, "CONFIG_PATH", None)
+    if isinstance(cfg_path, Path) and not cfg_path.is_file():
+        return {}
+    try:
+        parsed = cli_mod.load_config()
+        return parsed if isinstance(parsed, dict) else {}
+    except (SystemExit, Exception) as exc:
+        logger.warning("Failed reading company-wiki config.json: %s", type(exc).__name__)
+        return {}
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _normalize_slug(raw: str) -> str:
-    cleaned = _SLUG_SAFE_RE.sub("-", str(raw or "").strip()).strip("-._")
-    if not cleaned:
-        raise ValueError("target must contain at least one alphanumeric character")
-    return cleaned[:100]
 
 
 def _safe_filename_segment(raw: str, *, fallback: str = "note") -> str:
@@ -465,31 +501,19 @@ class OpenWikiStore:
         if self._cli_checked:
             return self._cli_module
         self._cli_checked = True
-        candidates: list[Path] = []
-        if self.code_root is not None:
-            candidates.append(self.code_root / "skills" / "company-wiki" / "scripts" / "company_wiki_cli.py")
-        candidates.append(
-            Path(__file__).resolve().parents[3]
-            / "scripts"
-            / "dalton"
-            / "research_runtime"
-            / "skills"
-            / "company-wiki"
-            / "scripts"
-            / "company_wiki_cli.py"
-        )
-        for path in candidates:
-            if path.is_file():
-                try:
-                    spec = importlib.util.spec_from_file_location("_dalton_company_wiki_cli", path)
-                    if spec and spec.loader:
-                        mod = importlib.util.module_from_spec(spec)
-                        spec.loader.exec_module(mod)
-                        if hasattr(mod, "insert_document_and_chunks"):
-                            self._cli_module = mod
-                            break
-                except Exception:
-                    continue
+        if self.code_root is None:
+            return None
+        path = self.code_root / "skills" / "company-wiki" / "scripts" / "company_wiki_cli.py"
+        if path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("_dalton_company_wiki_cli", path)
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    if hasattr(mod, "insert_document_and_chunks"):
+                        self._cli_module = mod
+            except Exception:
+                pass
         return self._cli_module
 
     def ensure_schema(self) -> None:
@@ -1448,6 +1472,356 @@ class OpenWikiStore:
         with self.audit_file.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    def _wiki_target_base_dir(self, target_type: str) -> Path:
+        subdir = "companies" if target_type == "company" else "sectors"
+        return self.wiki_dir / subdir
+
+    def _list_existing_target_dirs(self, target_type: str) -> dict[str, str]:
+        base_dir = self._wiki_target_base_dir(target_type)
+        if not base_dir.is_dir():
+            return {}
+        return {d.name.lower(): d.name for d in base_dir.iterdir() if d.is_dir()}
+
+    def _load_company_wiki_config(self) -> dict[str, Any]:
+        """Read `skills/company-wiki/config.json` via the CLI module's `load_config()`."""
+        return _load_cli_config(self._load_company_wiki_cli())
+
+    @staticmethod
+    def _config_wiki_aliases(target_type: str, wiki_cfg: dict[str, Any]) -> dict[str, str]:
+        """`alias_lower -> slug` from company-wiki `config.json` (nested per type, then flat)."""
+        alias_map: dict[str, str] = {}
+        raw_aliases = wiki_cfg.get("aliases")
+        if isinstance(raw_aliases, dict):
+            nested = raw_aliases.get(target_type)
+            if isinstance(nested, dict):
+                for k, v in nested.items():
+                    if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                        alias_map[k.strip().lower()] = v.strip()
+            for k, v in raw_aliases.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                    alias_map.setdefault(k.strip().lower(), v.strip())
+        return alias_map
+
+    def _wiki_alias_file(self) -> Path:
+        return self.audit_file.with_name("wiki_aliases.json")
+
+    def _parse_wiki_alias_file_strict(self) -> dict[str, dict[str, dict[str, Any]]]:
+        """`{target_type: {alias_lower: record}}`; raises on I/O or format corruption."""
+        path = self._wiki_alias_file()
+        if not path.exists():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Wiki alias store root must be a JSON object")
+        out: dict[str, dict[str, dict[str, Any]]] = {}
+        for ttype, entries in raw.items():
+            if ttype not in ("company", "sector") or not isinstance(entries, dict):
+                raise ValueError("Wiki alias store sections must be company/sector objects")
+            section: dict[str, dict[str, Any]] = {}
+            for key, rec in entries.items():
+                if not isinstance(rec, dict) or not isinstance(rec.get("slug"), str):
+                    raise ValueError("Wiki alias records must carry a slug")
+                section[str(key)] = rec
+            out[ttype] = section
+        return out
+
+    def _read_wiki_aliases(self, target_type: str) -> dict[str, str]:
+        """`alias_lower -> slug` from the self-service alias store.
+
+        Raises `WikiAliasStoreError` when the store exists but cannot be read,
+        so a registered alias is never silently filed under a new directory.
+        """
+        try:
+            store = self._parse_wiki_alias_file_strict()
+        except Exception as exc:
+            logger.error("Failed reading wiki alias store: %s", type(exc).__name__)
+            raise WikiAliasStoreError(type(exc).__name__) from exc
+        return {
+            k: str(rec["slug"]).strip()
+            for k, rec in (store.get(target_type) or {}).items()
+            if str(rec.get("slug") or "").strip()
+        }
+
+    def _resolve_wiki_target(
+        self,
+        target_type: str,
+        raw_target: str,
+        wiki_cfg: dict[str, Any],
+    ) -> tuple[str | None, bool, dict[str, Any] | None]:
+        """Resolve `raw_target` against aliases/existing dirs or validate new slug regex.
+
+        Order: `config.json` aliases (wins) -> `wiki_aliases.json` -> existing directories
+        (case-insensitive) -> `needs_alias` for non-ASCII names and bare numeric tickers ->
+        new-directory slug regex.
+        """
+        cleaned = raw_target.strip()
+        pattern = _COMPANY_SLUG_RE if target_type == "company" else _SECTOR_SLUG_RE
+        expected_re = "^[A-Z][A-Z0-9-]{0,29}$" if target_type == "company" else "^[a-z][a-z0-9-]{0,39}$"
+        if cleaned.lower().startswith("temp"):
+            return None, False, {
+                "ok": False,
+                "status": "invalid_slug",
+                "error_code": "reserved_slug",
+                "target": cleaned,
+                "target_type": target_type,
+                "error": f"无效的 {target_type} 名称 '{cleaned}'：temp* 为保留目录名，禁止入库。",
+            }
+
+        alias_map = self._config_wiki_aliases(target_type, wiki_cfg)
+        try:
+            dalton_aliases = self._read_wiki_aliases(target_type)
+        except WikiAliasStoreError:
+            return None, False, dict(_WIKI_ALIAS_STORE_UNREADABLE)
+        for k, v in dalton_aliases.items():
+            alias_map.setdefault(k, v)
+
+        existing_dirs = self._list_existing_target_dirs(target_type)
+        lowered = cleaned.lower()
+
+        if lowered in alias_map:
+            resolved = alias_map[lowered]
+            if resolved.lower().startswith("temp"):
+                return None, False, {
+                    "ok": False,
+                    "status": "invalid_slug",
+                    "error_code": "reserved_slug",
+                    "target": cleaned,
+                    "target_type": target_type,
+                    "error": f"别名映射结果 '{resolved}' 命中保留前缀 temp*，禁止入库。",
+                }
+            if resolved.lower() in existing_dirs:
+                return existing_dirs[resolved.lower()], True, None
+            if not pattern.fullmatch(resolved):
+                return None, False, {
+                    "ok": False,
+                    "status": "invalid_slug",
+                    "error_code": "invalid_slug",
+                    "target": cleaned,
+                    "target_type": target_type,
+                    "error": f"别名映射结果 '{resolved}' 不是有效的 {target_type} slug（须已存在或匹配 {expected_re}）",
+                }
+            return resolved, False, None
+
+        if lowered in existing_dirs:
+            return existing_dirs[lowered], True, None
+
+        all_targets = sorted(existing_dirs.values())
+        existing_targets = all_targets[:_WIKI_EXISTING_TARGETS_MAX]
+        targets_truncated = len(all_targets) > len(existing_targets)
+        if _WIKI_NEEDS_ALIAS_RE.search(cleaned) or not cleaned.isascii():
+            return None, False, {
+                "ok": False,
+                "status": "needs_alias",
+                "error_code": "needs_alias",
+                "needs_alias": True,
+                "target": cleaned,
+                "target_type": target_type,
+                "existing_targets": existing_targets,
+                "existing_targets_truncated": targets_truncated,
+                "error": (
+                    f"'{cleaned}' 未在 config.json 配置别名 (needs_alias)；"
+                    "A股/港股/中文名称不自动添加别名。"
+                ),
+                "hint": _WIKI_NEEDS_ALIAS_HINT,
+            }
+        if cleaned.isdigit():
+            return None, False, {
+                "ok": False,
+                "status": "needs_alias",
+                "error_code": "numeric_ticker_rejected",
+                "needs_alias": True,
+                "target": cleaned,
+                "target_type": target_type,
+                "existing_targets": existing_targets,
+                "existing_targets_truncated": targets_truncated,
+                "error": f"纯数字 ticker '{cleaned}' 拒绝直接建目录 (needs_alias)。",
+                "hint": _WIKI_NEEDS_ALIAS_HINT,
+            }
+
+        if not pattern.fullmatch(cleaned):
+            return None, False, {
+                "ok": False,
+                "status": "invalid_slug",
+                "error_code": "invalid_slug",
+                "target": cleaned,
+                "target_type": target_type,
+                "error": f"无效的 {target_type} slug '{cleaned}'（须已存在或匹配 {expected_re}）",
+            }
+        return cleaned, False, None
+
+    def _plan_wiki_alias_additions(
+        self,
+        target_type: str,
+        resolved_slug: str,
+        raw_aliases: Any,
+        wiki_cfg: dict[str, Any],
+    ) -> tuple[list[str], list[str], dict[str, Any] | None]:
+        """Validate requested aliases for `resolved_slug`: `(to_add, already, error)`."""
+        if raw_aliases is None:
+            return [], [], None
+        if not isinstance(raw_aliases, list) or len(raw_aliases) > _WIKI_ALIASES_MAX:
+            return [], [], {
+                "ok": False,
+                "status": "bad_request",
+                "error_code": "invalid_aliases",
+                "error": f"aliases 必须是字符串列表，最多 {_WIKI_ALIASES_MAX} 个。",
+            }
+        config_map = self._config_wiki_aliases(target_type, wiki_cfg)
+        try:
+            dalton_map = self._read_wiki_aliases(target_type)
+        except WikiAliasStoreError:
+            return [], [], dict(_WIKI_ALIAS_STORE_UNREADABLE)
+        existing_dirs = self._list_existing_target_dirs(target_type)
+        to_add: list[str] = []
+        already: list[str] = []
+        seen: set[str] = set()
+        slug_lower = resolved_slug.lower()
+        for item in raw_aliases:
+            alias = item.strip() if isinstance(item, str) else ""
+            if not alias or len(alias) > 60 or not _WIKI_ALIAS_TEXT_RE.fullmatch(alias):
+                return [], [], {
+                    "ok": False,
+                    "status": "bad_request",
+                    "error_code": "invalid_alias",
+                    "alias": item if isinstance(item, str) else None,
+                    "error": "别名须为 1–60 个字符的公司名称或股票代码，不能含路径字符或控制字符。",
+                }
+            key = alias.lower()
+            if key in seen or key == slug_lower:
+                continue
+            seen.add(key)
+            mapped = config_map.get(key) or dalton_map.get(key) or existing_dirs.get(key)
+            if mapped is not None and mapped.lower() != slug_lower:
+                return [], [], {
+                    "ok": False,
+                    "status": "alias_conflict",
+                    "error_code": "alias_conflict",
+                    "alias": alias,
+                    "mapped_to": mapped,
+                    "target": resolved_slug,
+                    "error": f"别名 '{alias}' 已指向 '{mapped}'，不能再指向 '{resolved_slug}'。",
+                }
+            if mapped is not None:
+                already.append(alias)
+            else:
+                to_add.append(alias)
+        return to_add, already, None
+
+    def _save_wiki_aliases(
+        self,
+        target_type: str,
+        resolved_slug: str,
+        aliases: list[str],
+        added_by: Any,
+    ) -> list[str]:
+        """Persist `aliases -> resolved_slug` atomically; returns those written.
+
+        Re-checks each alias under lock and skips any that now name another
+        target. Refuses to overwrite a corrupted store.
+        """
+        import fcntl
+
+        if not aliases:
+            return []
+        path = self._wiki_alias_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = path.with_suffix(".lock")
+        written: list[str] = []
+        with lock_path.open("a", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                try:
+                    store = self._parse_wiki_alias_file_strict()
+                except Exception as exc:
+                    logger.error(
+                        "Refusing to overwrite corrupted wiki alias store %s: %s",
+                        path,
+                        type(exc).__name__,
+                    )
+                    return []
+                section = store.setdefault(target_type, {})
+                now_iso = _now_iso()
+                fresh_cfg = self._load_company_wiki_config()
+                taken = {**self._config_wiki_aliases(target_type, fresh_cfg)}
+                for k, dirname in self._list_existing_target_dirs(target_type).items():
+                    taken.setdefault(k, dirname)
+                for alias in aliases:
+                    key = alias.lower()
+                    other = taken.get(key)
+                    if other is not None and other.lower() != resolved_slug.lower():
+                        logger.warning("Wiki alias %r now names %r; skipped", alias, other)
+                        continue
+                    prior = section.get(key)
+                    if prior is not None:
+                        if str(prior.get("slug") or "").lower() == resolved_slug.lower():
+                            continue
+                        logger.warning("Wiki alias %r was mapped concurrently; skipped", alias)
+                        continue
+                    section[key] = {
+                        "alias": alias,
+                        "slug": resolved_slug,
+                        "added_by": added_by,
+                        "added_at": now_iso,
+                    }
+                    written.append(alias)
+                if not written:
+                    return []
+                tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+                try:
+                    with tmp_path.open("w", encoding="utf-8") as fh:
+                        json.dump(store, fh, ensure_ascii=False, indent=2, sort_keys=True)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    os.replace(tmp_path, path)
+                    dir_fd = os.open(str(path.parent), os.O_RDONLY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                finally:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        return written
+
+    def _persist_wiki_aliases_and_audit(
+        self,
+        target_type: str,
+        resolved_slug: str,
+        aliases_to_add: list[str],
+        ingested_by: Any,
+        ingested_via: Any,
+    ) -> list[str]:
+        if not aliases_to_add:
+            return []
+        added: list[str] = []
+        try:
+            added = self._save_wiki_aliases(target_type, resolved_slug, aliases_to_add, ingested_by)
+        except Exception as exc:
+            logger.warning("Failed saving wiki aliases: %s", type(exc).__name__)
+        if added:
+            try:
+                self._append_audit(
+                    {
+                        "timestamp": _now_iso(),
+                        "request_id": None,
+                        "ingested_by": ingested_by,
+                        "ingested_via": ingested_via,
+                        "target_type": target_type,
+                        "target": resolved_slug,
+                        "result": "ok",
+                        "status": "aliases_added",
+                        "aliases": added,
+                    }
+                )
+            except Exception as exc:
+                logger.warning("Failed writing wiki alias audit entry: %s", type(exc).__name__)
+        return added
+
     async def ingest(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """Handle `POST /ingest/wiki` with validation, preview (`dry_run`), and idempotent writes."""
         if bool(body.get("dry_run", False)):
@@ -1472,15 +1846,20 @@ class OpenWikiStore:
                 "error_code": "empty_target",
                 "error": "target 必须为非空字符串",
             }
-        try:
-            slug = _normalize_slug(raw_target)
-        except ValueError as exc:
-            return 400, {
-                "ok": False,
-                "status": "invalid_slug",
-                "error_code": "invalid_slug",
-                "error": str(exc),
-            }
+        wiki_cfg = self._load_company_wiki_config()
+        resolved_slug, is_existing_slug, slug_err = self._resolve_wiki_target(
+            target_type, raw_target, wiki_cfg
+        )
+        if slug_err is not None:
+            return _wiki_alias_error_status(slug_err), slug_err
+        assert resolved_slug is not None
+        slug = resolved_slug
+
+        aliases_to_add, aliases_existing, alias_err = self._plan_wiki_alias_additions(
+            target_type, slug, body.get("aliases"), wiki_cfg
+        )
+        if alias_err is not None:
+            return _wiki_alias_error_status(alias_err), alias_err
 
         content_type = str(body.get("content_type") or "").strip()
         if not content_type:
@@ -1572,6 +1951,10 @@ class OpenWikiStore:
         dry_run = bool(body.get("dry_run", False))
         source = str(body.get("source") or "company-wiki").strip()
         source_url = str(body.get("source_url") or "").strip()
+        raw_ingested_by = body.get("ingested_by")
+        ingested_by = dict(raw_ingested_by) if isinstance(raw_ingested_by, dict) else None
+        raw_ingested_via = body.get("ingested_via")
+        ingested_via = dict(raw_ingested_via) if isinstance(raw_ingested_via, dict) else None
 
         # Full-byte + extracted-text + metadata credential check (reused from legacy wiki ingest)
         secret_kind = detect_ingest_secret(raw_attachment_scan, body_text, source, source_url)
@@ -1587,6 +1970,13 @@ class OpenWikiStore:
         # 1. Atomic DB-backed idempotent replay & crash-recovery backfill (with OR without request_id)
         if not dry_run:
             self.ensure_schema()
+
+            def _replay_matches_target(entry: dict[str, Any]) -> bool:
+                return (
+                    str(entry.get("target_type") or "").strip().lower() == target_type
+                    and str(entry.get("target") or "") == slug
+                )
+
             if request_id:
                 db_prior = self._find_db_receipt_by_request_id(request_id)
                 audit_prior = self._find_audit_by_request_id(request_id)
@@ -1594,13 +1984,20 @@ class OpenWikiStore:
                 if prior is not None and prior.get("status") in ("ingested", "done"):
                     if db_prior is not None and audit_prior is None:
                         self._append_audit(db_prior)
-                    return 200, {
+                    replay = {
                         **prior,
                         "ok": True,
                         "status": "ingested",
                         "idempotent_replay": True,
                         "request_id": request_id,
                     }
+                    if aliases_to_add and _replay_matches_target(replay):
+                        added = self._persist_wiki_aliases_and_audit(
+                            target_type, slug, aliases_to_add, ingested_by, ingested_via
+                        )
+                        replay["aliases_added"] = added
+                        replay["aliases_not_added"] = [a for a in aliases_to_add if a not in added]
+                    return 200, replay
             else:
                 db_sha_prior = self._find_db_receipt_by_sha256(payload_sha)
                 if (
@@ -1609,12 +2006,19 @@ class OpenWikiStore:
                     and self._find_audit_by_sha256(payload_sha) is None
                 ):
                     self._append_audit(db_sha_prior)
-                    return 200, {
+                    replay = {
                         **db_sha_prior,
                         "ok": True,
                         "status": "ingested",
                         "idempotent_replay": True,
                     }
+                    if aliases_to_add and _replay_matches_target(replay):
+                        added = self._persist_wiki_aliases_and_audit(
+                            target_type, slug, aliases_to_add, ingested_by, ingested_via
+                        )
+                        replay["aliases_added"] = added
+                        replay["aliases_not_added"] = [a for a in aliases_to_add if a not in added]
+                    return 200, replay
 
         # 2. Exact content fingerprint duplicate check (strictly read-only on dry_run; never creates DB)
         dup_row = None
@@ -1689,6 +2093,8 @@ class OpenWikiStore:
                 "dry_run": True,
                 "target_type": target_type,
                 "target": slug,
+                "raw_target": raw_target.strip(),
+                "is_existing_slug": is_existing_slug,
                 "content_type": content_type,
                 "date": doc_date,
                 "filename": orig_name,
@@ -1697,6 +2103,8 @@ class OpenWikiStore:
                 "sha256": payload_sha,
                 "bytes": len(body_text.encode("utf-8")),
                 "duplicate": False,
+                "aliases_to_add": aliases_to_add,
+                "aliases_existing": aliases_existing,
             }
 
         # 3. DB-first atomic ingest: insert into SQLite + persist files + record receipt inside ONE transaction;
@@ -1881,6 +2289,11 @@ class OpenWikiStore:
             conn.close()
 
         self._append_audit(receipt)
+        aliases_added = self._persist_wiki_aliases_and_audit(
+            target_type, slug, aliases_to_add, ingested_by, ingested_via
+        )
+        receipt["aliases_added"] = aliases_added
+        receipt["aliases_not_added"] = [a for a in aliases_to_add if a not in aliases_added]
         if orig_written and orig_dest_path is not None and not is_image_ingest and self._post_ingest_hooks:
             base_info: dict[str, Any] = {
                 "doc_id": doc_id,

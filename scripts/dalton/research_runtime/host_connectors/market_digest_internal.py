@@ -1075,10 +1075,7 @@ class MarketDigestInternalRoutes:
 
     @staticmethod
     def _mail_callback_admin_token() -> str:
-        return (
-            os.environ.get("DALTON_RESEARCH_ADMIN_TOKEN", "").strip()
-            or os.environ.get("DALTON_BRIDGE_ADMIN_TOKEN", "").strip()
-        )
+        return os.environ.get("DALTON_RESEARCH_ADMIN_TOKEN", "").strip()
 
     async def handle_prepare(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """Handle `POST /internal/market-digest/prepare`."""

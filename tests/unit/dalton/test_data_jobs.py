@@ -2334,7 +2334,7 @@ def _write_valid_xlsx_zip(path: Path) -> None:
 
 
 def test_bridge_secret_redactor_matches_runner_wrapper_redactor() -> None:
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
 
     literals = ["super-secret-token-value-12345", "another_secret_987654"]
     wrapper_redactor = SecretRedactor(literals)
@@ -2432,7 +2432,7 @@ def test_t1_and_t29_evaluator_registration_and_validation() -> None:
 async def test_bridge_gate_wrapper_exits_without_running_when_pipe_closed(
     tmp_path: Path,
 ) -> None:
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
 
     marker = tmp_path / "should_not_exist.txt"
     bridge_script = Path(bridge_mod.__file__).resolve()
@@ -2485,19 +2485,13 @@ async def test_bridge_host_run_state_file_0600_generation_fence_host_kill_and_st
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "test-bridge-admin-token")
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    monkeypatch.setenv("DALTON_HOST_TASK_ADMIN_TOKEN", "test-host-task-admin-token")
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.3
 
-    # Verify default data_root derivation on a fresh BridgeConfig matches repo/var/dalton/openclaw-data
-    fresh_cfg = bridge_mod.BridgeConfig()
-    assert fresh_cfg.data_tasks_data_root == (
-        Path(bridge_mod.__file__).resolve().parents[2] / "var" / "dalton" / "openclaw-data"
-    )
 
     # Create a real executable script at <data_root>/scripts/bbg_remote_refresh.sh
     scripts_dir = cfg.data_tasks_data_root / "scripts"
@@ -2547,8 +2541,7 @@ async def test_bridge_host_run_state_file_0600_generation_fence_host_kill_and_st
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _wrapped_create_subproc)
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(
         bridge_mod._list_host_processes_ps, side_effect=_ps_for_bridge
     )
@@ -2676,9 +2669,7 @@ async def test_bridge_host_run_state_file_0600_generation_fence_host_kill_and_st
         },
     )
 
-    bridge.release_host_runner_owner_lock()
-    bridge2 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge2.acquire_host_runner_owner_lock()[0]
+    bridge2 = HostTaskManager(cfg)
     bridge2._host_ps_list_fn = create_autospec(
         bridge_mod._list_host_processes_ps, side_effect=_ps_for_bridge
     )
@@ -2697,7 +2688,7 @@ async def test_bridge_host_run_state_file_0600_generation_fence_host_kill_and_st
 async def test_bridge_bbg_mirror_mode_timeout_validation_failure_and_success(
     tmp_path: Path,
 ) -> None:
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
 
     openclaw_ws = tmp_path / "openclaw_ws"
     openclaw_temp = openclaw_ws / "temp"
@@ -3147,13 +3138,8 @@ async def test_host_runner_client_and_bump_slot_generation(
         "get_dalton_host_task_admin_token",
         create_autospec(hr_mod.get_dalton_host_task_admin_token, return_value=""),
     )
-    monkeypatch.setattr(
-        hr_mod,
-        "get_dalton_bridge_admin_token",
-        create_autospec(hr_mod.get_dalton_bridge_admin_token, return_value=""),
-    )
 
-    # Missing DALTON_BRIDGE_ADMIN_TOKEN returns auth_failed=True without network call
+    # Missing DALTON_HOST_TASK_ADMIN_TOKEN returns auth_failed=True without network call
     res_no_token = await post_bridge_host_run(
         generation=1,
         run_id="run-no-tok",
@@ -3165,7 +3151,7 @@ async def test_host_runner_client_and_bump_slot_generation(
     )
     assert res_no_token.ok is False
     assert res_no_token.auth_failed is True
-    assert "DALTON_BRIDGE_ADMIN_TOKEN" in (res_no_token.failure_reason or "")
+    assert "DALTON_HOST_TASK_ADMIN_TOKEN" in (res_no_token.failure_reason or "")
 
     kill_no_token = await post_bridge_host_kill(generation=2, run_id="run-no-tok")
     assert kill_no_token.confirmed is False
@@ -3203,12 +3189,11 @@ async def test_bridge_mirror_mode_production_path_refreshes_no_output_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Item 1 & Item 7: Mirror mode runs through real gate wrapper subprocess and real timeout/no-output monitoring."""
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "test-bridge-admin-token")
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    monkeypatch.setenv("DALTON_HOST_TASK_ADMIN_TOKEN", "test-host-task-admin-token")
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.research_home = tmp_path / "openclaw-ws"
     cfg.host_task_mirror_poll_interval_s = 0.2
     cfg.host_task_sigterm_grace_s = 0.2
@@ -3239,8 +3224,7 @@ async def test_bridge_mirror_mode_production_path_refreshes_no_output_timeout(
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _wrapped_create_subproc)
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = _make_live_ps_autospec(bridge_mod, tracked_procs)
 
     # Wait deadline is timeout - 60 = 62.2 - 60 = 2.2s, while no_output_timeout is 1.2s (< 2.2s!).
@@ -3285,8 +3269,8 @@ async def test_host_runner_connect_error_vs_result_unknown_and_scheduler_kill(
     )
     monkeypatch.setattr(
         hr_mod,
-        "get_dalton_bridge_admin_token",
-        create_autospec(hr_mod.get_dalton_bridge_admin_token, return_value="valid-admin-token"),
+        "get_dalton_host_task_admin_token",
+        create_autospec(hr_mod.get_dalton_host_task_admin_token, return_value="valid-admin-token"),
     )
 
     # 1. ConnectError -> bridge_unreachable
@@ -3509,7 +3493,8 @@ async def test_process_identity_lstart_mismatch_not_killed_and_child_cmd_prevent
     - `ps` failure (`None`) returns `confirmed=False` and preserves state record.
     """
     import signal
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
 
@@ -3518,15 +3503,12 @@ async def test_process_identity_lstart_mismatch_not_killed_and_child_cmd_prevent
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.1
 
     # 1. Reused pgid (recorded lstart != current leader lstart, even when reused by OpenClaw's bbg_remote_refresh.sh):
     #    Must NOT call os.killpg, and must remove the stale record from the state file.
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._write_host_runner_state_file_sync(
         max_seen_generation=10,
         active_runs={
@@ -3633,7 +3615,8 @@ async def test_corrupt_state_file_archives_fence_lost_scans_stops_and_recovers_o
     - Recovers from `fence_lost` after confirmed `host-kill`, setting `max_seen_generation` to the `host-kill` generation;
     - Scheduler `execute_claimed_host_run` on `fence_lost` increments generation + 1, calls `host-kill`, and retries `host-run` once.
     """
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
     alive_pgids: set[int] = {7001, 7002, 7003}
@@ -3644,9 +3627,7 @@ async def test_corrupt_state_file_archives_fence_lost_scans_stops_and_recovers_o
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.06
     cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
 
@@ -3669,8 +3650,7 @@ async def test_corrupt_state_file_archives_fence_lost_scans_stops_and_recovers_o
     def _ps_scan_side_effect() -> list[tuple[int, int, str, str]]:
         return [r for r in all_scan_rows if r[1] in alive_pgids]
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(
         bridge_mod._list_host_processes_ps,
         side_effect=_ps_scan_side_effect,
@@ -3868,7 +3848,7 @@ async def test_corrupt_state_file_archives_fence_lost_scans_stops_and_recovers_o
 def test_real_ps_rows_parse_under_a_chinese_locale(monkeypatch: pytest.MonkeyPatch) -> None:
     """The bridge's own ps call must split lstart the same way whatever locale launchd hands it."""
     import subprocess as _sp
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
 
     monkeypatch.setenv("LANG", "zh_CN.UTF-8")
     monkeypatch.setenv("LC_ALL", "zh_CN.UTF-8")
@@ -3909,7 +3889,8 @@ async def test_leader_exited_with_child_remaining_is_not_treated_as_stopped_and_
     """
     import logging
     import signal
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
     child_exits_on_kill = [False]
@@ -3923,13 +3904,10 @@ async def test_leader_exited_with_child_remaining_is_not_treated_as_stopped_and_
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.06
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._write_host_runner_state_file_sync(
         max_seen_generation=10,
         active_runs={
@@ -4009,7 +3987,8 @@ async def test_fence_lost_persisted_to_disk_blocks_host_run_and_rescans_on_resta
     - A subsequent bridge startup stays in `fence_lost`, blocks `host-run` (409), and re-scans/stops Dalton groups;
     - Only after a confirmed `host-kill` is the marker file removed and `fence_lost` written as `false`.
     """
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
     allow_exit = [False]
@@ -4022,9 +4001,7 @@ async def test_fence_lost_persisted_to_disk_blocks_host_run_and_rescans_on_resta
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.05
     cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
 
@@ -4043,8 +4020,7 @@ async def test_fence_lost_persisted_to_disk_blocks_host_run_and_rescans_on_resta
         return [r for r in scan_rows if r[1] in alive_pgids]
 
     # First bridge startup: creates marker file (0600), archives corrupt file, scans, persists fence_lost=True
-    bridge1 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge1.acquire_host_runner_owner_lock()[0]
+    bridge1 = HostTaskManager(cfg)
     bridge1._host_ps_list_fn = create_autospec(bridge_mod._list_host_processes_ps, side_effect=_ps_fn)
     rec1 = await bridge1.recover_host_runner_state_on_startup()
     assert rec1["fence_lost"] is True
@@ -4066,9 +4042,7 @@ async def test_fence_lost_persisted_to_disk_blocks_host_run_and_rescans_on_resta
     # Second bridge instance restarts -> sees marker file, stays in fence_lost and re-scans!
     killpg_calls.clear()
     allow_exit[0] = True
-    bridge1.release_host_runner_owner_lock()
-    bridge2 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge2.acquire_host_runner_owner_lock()[0]
+    bridge2 = HostTaskManager(cfg)
     bridge2._host_ps_list_fn = create_autospec(bridge_mod._list_host_processes_ps, side_effect=_ps_fn)
     rec2 = await bridge2.recover_host_runner_state_on_startup()
     assert rec2["fence_lost"] is True
@@ -4124,7 +4098,8 @@ async def test_fence_lost_retry_rechecks_identity_and_skips_reused_non_dalton_pg
       `lstart` is NOT killed;
     - `pgid` 8303 (leader absent, child with Dalton marker `<data_root>/scripts/bbg_export_to_csv.py` still in group) IS killed.
     """
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
     alive_8303 = [True]
@@ -4136,14 +4111,11 @@ async def test_fence_lost_retry_rechecks_identity_and_skips_reused_non_dalton_pg
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.05
     cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._write_fence_lost_marker_file_sync(reason="corrupt_state_file")
     bridge._write_host_runner_state_file_sync(
         fence_lost=True,
@@ -4201,7 +4173,8 @@ async def test_fence_lost_survives_bridge_exit_after_rename_before_new_state_wri
     because `<data_root>/.dalton-host-runner-fence-lost` was created FIRST, the next bridge startup
     still enters `fence_lost`, re-scans/stops Dalton groups, and blocks `host-run` with 409.
     """
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
     killpg_calls: list[tuple[int, int]] = []
     alive_pgids: set[int] = {8401}
@@ -4212,9 +4185,7 @@ async def test_fence_lost_survives_bridge_exit_after_rename_before_new_state_wri
 
     monkeypatch.setattr(os, "killpg", create_autospec(os.killpg, side_effect=_record_killpg))
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.host_task_sigterm_grace_s = 0.05
     cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
 
@@ -4223,8 +4194,7 @@ async def test_fence_lost_survives_bridge_exit_after_rename_before_new_state_wri
     state_file.write_text("{corrupt-state-before-crash", encoding="utf-8")
 
     # Simulate bridge1 crashing inside `_write_host_runner_state_file_sync` right after marker creation + archive rename
-    bridge1 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge1.acquire_host_runner_owner_lock()[0]
+    bridge1 = HostTaskManager(cfg)
     monkeypatch.setattr(
         bridge1,
         "_write_host_runner_state_file_sync",
@@ -4248,9 +4218,7 @@ async def test_fence_lost_survives_bridge_exit_after_rename_before_new_state_wri
             return [(8401, 8401, "Sat Nov  7 12:20:00 2026", f"python3 {bridge_mod.HOST_TASK_GATE_FLAG}")]
         return []
 
-    bridge1.release_host_runner_owner_lock()
-    bridge2 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge2.acquire_host_runner_owner_lock()[0]
+    bridge2 = HostTaskManager(cfg)
     bridge2._host_ps_list_fn = create_autospec(bridge_mod._list_host_processes_ps, side_effect=_ps_fn)
     rec2 = await bridge2.recover_host_runner_state_on_startup()
     assert rec2["fence_lost"] is True
@@ -4278,9 +4246,7 @@ async def test_fence_lost_survives_bridge_exit_after_rename_before_new_state_wri
         json.dumps({"fence_lost": False, "max_seen_generation": 99, "pgids": [], "active_runs": []}),
         encoding="utf-8",
     )
-    bridge2.release_host_runner_owner_lock()
-    bridge3 = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge3.acquire_host_runner_owner_lock()[0]
+    bridge3 = HostTaskManager(cfg)
     bridge3._host_ps_list_fn = create_autospec(bridge_mod._list_host_processes_ps, return_value=[])
     rec3 = await bridge3.recover_host_runner_state_on_startup()
     assert rec3["fence_lost"] is True
@@ -4300,11 +4266,10 @@ async def test_fence_lost_marker_write_failure_preserves_corrupt_state_file_and_
     - `host-run` returns HTTP 409 `{"error": "fence_lost"}`.
     """
     import logging
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
+    from scripts.dalton.research_runtime.host_runner.manager import HostRunnerConfig, HostTaskManager
 
-    cfg = bridge_mod.BridgeConfig()
-    cfg.admin_token = "test-bridge-admin-token"
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
+    cfg = HostRunnerConfig(data_tasks_data_root=tmp_path / "openclaw-data", research_home=tmp_path, repo_python=Path(sys.executable))
     cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
 
     state_file = cfg.data_tasks_data_root / ".dalton-host-runner-state.json"
@@ -4312,8 +4277,7 @@ async def test_fence_lost_marker_write_failure_preserves_corrupt_state_file_and_
     corrupt_raw = "{corrupt-do-not-rename-if-marker-fails"
     state_file.write_text(corrupt_raw, encoding="utf-8")
 
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(bridge_mod._list_host_processes_ps, return_value=[])
     monkeypatch.setattr(
         bridge,
@@ -4363,7 +4327,7 @@ def test_validate_bbg_mirror_files_short_data_rows_pass_with_accurate_counts(
     - Validation succeeds when every series still has `>= 252` valid values, with exact counts;
     - Header row with `< 20` columns still fails immediately.
     """
-    import scripts.dalton.researchdata_bridge as bridge_mod
+    from scripts.dalton.research_runtime.host_runner import helpers as bridge_mod
 
     csv_path = tmp_path / "bbg_data_latest.csv"
     xlsx_path = tmp_path / "bbg_data_remote.xlsx"
@@ -4484,8 +4448,8 @@ async def test_a_host_run_reply_without_exit_confirmed_counts_as_unconfirmed(
         create_autospec(hr_mod.get_dalton_host_runner_base_url, return_value="http://127.0.0.1:18799"),
     )
     monkeypatch.setattr(
-        hr_mod, "get_dalton_bridge_admin_token",
-        create_autospec(hr_mod.get_dalton_bridge_admin_token, return_value="valid-admin-token"),
+        hr_mod, "get_dalton_host_task_admin_token",
+        create_autospec(hr_mod.get_dalton_host_task_admin_token, return_value="valid-admin-token"),
     )
     base = {"ok": True, "exit_code": 0, "timed_out": False, "killed_by_host_kill": False,
             "stdout": "", "stderr": "", "log_tail": ""}
@@ -6737,253 +6701,6 @@ def test_pr11_seed_openclaw_data_script_dry_run_and_apply_exclusions(
     assert overlaid_dst.read_bytes() == asset_src.read_bytes()
 
 
-def test_pr12_feishu_send_card_overlay_no_direct_send_and_dry_run_parity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import subprocess
-    import urllib.request
-
-    repo_root = Path(__file__).resolve().parents[3]
-    overlay_script = (
-        repo_root
-        / "scripts"
-        / "dalton"
-        / "data_assets"
-        / "scripts"
-        / "feishu_send_card.py"
-    )
-    # OpenClaw's feishu_send_card.py as of the overlay (tracked fixture; the
-    # .agy copy it was taken from is not part of the repository).
-    original_script = (
-        repo_root / "tests" / "unit" / "dalton" / "fixtures" / "openclaw_feishu_send_card.py"
-    )
-    assert overlay_script.is_file()
-    assert original_script.is_file()
-
-    # Prepare sample markdown (T52/T54 style with table + IMG:) and sample card JSON file (T13 style with collapsible_panel + __img__)
-    img1 = tmp_path / "nav_chart.png"
-    img1.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-1")
-    img2 = tmp_path / "sentiment_panel.png"
-    img2.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-2")
-
-    md_file = tmp_path / "t52_report.md"
-    md_file.write_text(
-        f"# SoftBank NAV Monitor\n\n"
-        f"| Metric | Value |\n"
-        f"|---|---|\n"
-        f"| Discount | 48.2% |\n\n"
-        f"IMG:{img1}\n",
-        encoding="utf-8",
-    )
-
-    t13_card_obj = {
-        "schema": "2.0",
-        "config": {"wide_screen_mode": True},
-        "header": {
-            "title": {"tag": "plain_text", "content": "📊 情绪仪表盘日报"},
-            "template": "wathet",
-        },
-        "body": {
-            "elements": [
-                {"tag": "markdown", "content": "**主信号汇总**"},
-                {"tag": "__img__", "path": str(img2), "alt": "Sentiment Dashboard"},
-                {
-                    "tag": "collapsible_panel",
-                    "expanded": False,
-                    "header": {
-                        "title": {"tag": "plain_text", "content": "展开详情"}
-                    },
-                    "elements": [
-                        {"tag": "markdown", "content": "详细分位数表"},
-                        {"tag": "__img__", "path": str(img1), "alt": "Sub Chart"},
-                    ],
-                },
-            ]
-        },
-    }
-    card_json_file = tmp_path / "t13_card.json"
-    card_json_file.write_text(
-        json.dumps(t13_card_obj, ensure_ascii=False), encoding="utf-8"
-    )
-
-    # 1. Without DALTON_NO_DIRECT_SEND, --dry-run output is byte-for-byte identical to original script
-    base_env = {
-        k: v for k, v in os.environ.items() if k != "DALTON_NO_DIRECT_SEND"
-    }
-    orig_dry_md = subprocess.run(
-        [
-            sys.executable,
-            str(original_script),
-            "--chat-id",
-            "oc_test_chat_1",
-            "--file",
-            str(md_file),
-            "--dry-run",
-        ],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    overlay_dry_md = subprocess.run(
-        [
-            sys.executable,
-            str(overlay_script),
-            "--chat-id",
-            "oc_test_chat_1",
-            "--file",
-            str(md_file),
-            "--dry-run",
-        ],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert overlay_dry_md.stdout == orig_dry_md.stdout
-
-    orig_dry_json = subprocess.run(
-        [
-            sys.executable,
-            str(original_script),
-            "--chat-id",
-            "oc_test_chat_2",
-            "--card-json-file",
-            str(card_json_file),
-            "--dry-run",
-        ],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    overlay_dry_json = subprocess.run(
-        [
-            sys.executable,
-            str(overlay_script),
-            "--chat-id",
-            "oc_test_chat_2",
-            "--card-json-file",
-            str(card_json_file),
-            "--dry-run",
-        ],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert overlay_dry_json.stdout == orig_dry_json.stdout
-
-    # 2. With DALTON_NO_DIRECT_SEND=1, both --file (T52/T54) and --card-json-file (T13)
-    #    make zero network calls, exit 0, print "✅ 卡片发送成功", copy images into run_dir
-    #    with sanitized filenames, and stage cards ONLY to tmpfs (DALTON_OUTBOX_FILE),
-    #    leaving zero unredacted JSON files in the persistent run_dir.
-    run_dir = tmp_path / ".dalton-runs" / "run-123"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    staging_outbox = tmp_path / "tmpfs_outbox" / "outbox.json"
-
-    no_send_env = dict(base_env)
-    no_send_env["DALTON_NO_DIRECT_SEND"] = "1"
-    no_send_env["DALTON_RUN_ID"] = "run-123"
-    no_send_env["DALTON_RUN_DIR"] = str(run_dir)
-    no_send_env["DALTON_OUTBOX_FILE"] = str(staging_outbox)
-
-    # Also test in-process with urllib.request.urlopen autospecced to fail if any network call is attempted
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "feishu_send_card_overlay_test", overlay_script
-    )
-    assert spec is not None and spec.loader is not None
-    overlay_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(overlay_mod)
-
-    urlopen_Guard = create_autospec(
-        urllib.request.urlopen,
-        side_effect=AssertionError("Network call must not happen when DALTON_NO_DIRECT_SEND=1"),
-    )
-    # urllib is the process-wide module: patch through monkeypatch so it is restored.
-    monkeypatch.setattr(overlay_mod.urllib.request, "urlopen", urlopen_Guard)
-
-    # Call 1: --file (T52/T54 style)
-    res_call1 = subprocess.run(
-        [
-            sys.executable,
-            str(overlay_script),
-            "--chat-id",
-            "oc_test_chat_1",
-            "--file",
-            str(md_file),
-        ],
-        env=no_send_env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res_call1.returncode == 0, res_call1.stderr
-    assert "✅ 卡片发送成功:" in res_call1.stdout
-
-    # Call 2: --card-json-file (T13 style) with --json flag
-    res_call2 = subprocess.run(
-        [
-            sys.executable,
-            str(overlay_script),
-            "--chat-id",
-            "oc_test_chat_2",
-            "--card-json-file",
-            str(card_json_file),
-            "--json",
-        ],
-        env=no_send_env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res_call2.returncode == 0, res_call2.stderr
-    call2_stdout_obj = json.loads(res_call2.stdout.strip())
-    assert call2_stdout_obj["status"] == "ok"
-    assert call2_stdout_obj["result"]["code"] == 0
-    urlopen_Guard.assert_not_called()
-
-    # Persistent run_dir has NO card_N.json and NO unredacted outbox.json prior to wrapper redaction
-    assert not (run_dir / "outbox.json").exists()
-    assert not (run_dir / "card_0.json").exists()
-    assert not (run_dir / "card_1.json").exists()
-
-    assert staging_outbox.is_file()
-    outbox_data = json.loads(staging_outbox.read_text(encoding="utf-8"))
-    assert "feishu_cards" in outbox_data
-    feishu_cards = outbox_data["feishu_cards"]
-    assert len(feishu_cards) == 2
-
-    # First card matches original --dry-run output for --file
-    expected_card_1 = json.loads(orig_dry_md.stdout)
-    assert feishu_cards[0]["card"] == expected_card_1
-    assert feishu_cards[0]["chat_id"] == "oc_test_chat_1"
-    assert len(feishu_cards[0]["images"]) == 1
-    assert feishu_cards[0]["images"][0]["placeholder"] == str(img1)
-    assert feishu_cards[0]["images"][0]["path"] == "images/card_0_img_0.png"
-    copied_img_1 = run_dir / feishu_cards[0]["images"][0]["path"]
-    assert copied_img_1.is_file()
-    assert copied_img_1.read_bytes() == img1.read_bytes()
-
-    # Second card matches original --dry-run output for --card-json-file
-    expected_card_2 = json.loads(orig_dry_json.stdout)
-    assert feishu_cards[1]["card"] == expected_card_2
-    assert feishu_cards[1]["chat_id"] == "oc_test_chat_2"
-    assert len(feishu_cards[1]["images"]) == 2
-    assert [im["placeholder"] for im in feishu_cards[1]["images"]] == [
-        str(img2),
-        str(img1),
-    ]
-    assert [im["path"] for im in feishu_cards[1]["images"]] == [
-        "images/card_1_img_0.png",
-        "images/card_1_img_1.png",
-    ]
-    for im_entry in feishu_cards[1]["images"]:
-        copied_p = run_dir / im_entry["path"]
-        assert copied_p.is_file()
 
 
 @pytest.mark.asyncio
@@ -7254,169 +6971,6 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
     ]
 
 
-@pytest.mark.asyncio
-async def test_pr12_bridge_handle_notify_feishu_cards_and_image_path_validation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import scripts.dalton.researchdata_bridge as bridge_mod
-
-    cfg = bridge_mod.BridgeConfig()
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
-    cfg.data_tasks_data_root.mkdir(parents=True, exist_ok=True)
-    cfg.openclaw_workspace = tmp_path / "openclaw-ws"
-    (cfg.openclaw_workspace / "scripts").mkdir(parents=True, exist_ok=True)
-    send_script = cfg.openclaw_workspace / "scripts" / "feishu_send_card.py"
-    send_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-    cfg.feishu_app_id = "cli_synth_pr12_app_id"
-    cfg.feishu_app_secret = "sec_synth_pr12_app_secret"
-    cfg.feishu_default_grant_chat_id = "oc_synth_pr12_grant_chat"
-
-    bridge = bridge_mod.ResearchDataBridge(cfg)
-
-    # Create a valid image inside run directory under data_tasks_data_root
-    run_id = "run-bridge-img-1"
-    run_dir = cfg.data_tasks_data_root / ".dalton-runs" / run_id
-    img_dir = run_dir / "outbox_images"
-    img_dir.mkdir(parents=True, exist_ok=True)
-    valid_img = img_dir / "000_chart.png"
-    valid_img.write_bytes(b"\x89PNG\r\n\x1a\nvalid")
-
-    # Also create an outside file and a symlink inside run_dir pointing outside
-    outside_file = tmp_path / "outside_secret.png"
-    outside_file.write_bytes(b"outside-secret")
-    escaping_symlink = img_dir / "symlink_outside.png"
-    escaping_symlink.symlink_to(outside_file)
-
-    captured_cards: list[dict[str, Any]] = []
-
-    def _fake_run_feishu_send_card(
-        *,
-        script_path: Path,
-        receive_id: str,
-        card: dict[str, Any],
-        receive_id_type: str = "open_id",
-        timeout_s: float = 30.0,
-        dry_run: bool = False,
-        feishu_app_id: str = "",
-        feishu_app_secret: str = "",
-        feishu_default_grant_chat_id: str = "",
-    ) -> dict[str, Any]:
-        _ = (script_path, receive_id_type, timeout_s, dry_run)
-        captured_cards.append(
-            {
-                "chat_id": receive_id,
-                "card": json.loads(json.dumps(card)),
-                "feishu_app_id": feishu_app_id,
-                "feishu_app_secret": feishu_app_secret,
-                "feishu_default_grant_chat_id": feishu_default_grant_chat_id,
-            }
-        )
-        return {"ok": True, "exit_code": 0}
-
-    monkeypatch.setattr(
-        bridge_mod,
-        "_run_feishu_send_card",
-        create_autospec(
-            bridge_mod._run_feishu_send_card, side_effect=_fake_run_feishu_send_card
-        ),
-    )
-
-    # 1. Valid card + relative image path inside run_dir -> rewrites __img__.path to resolved host path and calls feishu_send_card.py
-    card_payload = {
-        "schema": "2.0",
-        "header": {"title": {"tag": "plain_text", "content": "TSMC ADR"}},
-        "body": {
-            "elements": [
-                {"tag": "markdown", "content": "Premium +18.2%"},
-                {"tag": "__img__", "path": "/tmp/container_chart.png", "alt": "Chart"},
-            ]
-        },
-    }
-    status_ok, resp_ok = await bridge.handle_notify(
-        {
-            "targets": ["feishu:chat:oc_target_1"],
-            "message": "TSMC ADR",
-            "card": card_payload,
-            "images": [
-                {
-                    "placeholder": "/tmp/container_chart.png",
-                    "path": "outbox_images/000_chart.png",
-                }
-            ],
-            "run_id": run_id,
-        }
-    )
-    assert status_ok == 200
-    assert resp_ok["ok"] is True
-    assert len(captured_cards) == 1
-    assert captured_cards[0]["chat_id"] == "oc_target_1"
-    assert captured_cards[0]["feishu_app_id"] == "cli_synth_pr12_app_id"
-    assert captured_cards[0]["feishu_app_secret"] == "sec_synth_pr12_app_secret"
-    assert (
-        captured_cards[0]["feishu_default_grant_chat_id"]
-        == "oc_synth_pr12_grant_chat"
-    )
-    rewritten_img_el = captured_cards[0]["card"]["body"]["elements"][1]
-    assert rewritten_img_el["tag"] == "__img__"
-    assert rewritten_img_el["path"] == str(valid_img.resolve())
-
-    # 2. Path traversal ('..') in images[].path -> rejected with HTTP 400
-    status_dotdot, resp_dotdot = await bridge.handle_notify(
-        {
-            "targets": ["feishu:chat:oc_target_1"],
-            "message": "TSMC ADR",
-            "card": card_payload,
-            "images": [
-                {
-                    "placeholder": "/tmp/container_chart.png",
-                    "path": "../../../outside_secret.png",
-                }
-            ],
-            "run_id": run_id,
-        }
-    )
-    assert status_dotdot == 400
-    assert resp_dotdot["ok"] is False
-    assert "invalid_image_path" in resp_dotdot["error"]
-
-    # 3. Absolute path outside data_tasks_data_root -> rejected with HTTP 400
-    status_outside, resp_outside = await bridge.handle_notify(
-        {
-            "targets": ["feishu:chat:oc_target_1"],
-            "message": "TSMC ADR",
-            "card": card_payload,
-            "images": [
-                {
-                    "placeholder": "/tmp/container_chart.png",
-                    "path": str(outside_file),
-                }
-            ],
-            "run_id": run_id,
-        }
-    )
-    assert status_outside == 400
-    assert resp_outside["ok"] is False
-    assert "invalid_image_path" in resp_outside["error"]
-
-    # 4. Symlink inside run_dir escaping data_tasks_data_root -> rejected with HTTP 400
-    status_sym, resp_sym = await bridge.handle_notify(
-        {
-            "targets": ["feishu:chat:oc_target_1"],
-            "message": "TSMC ADR",
-            "card": card_payload,
-            "images": [
-                {
-                    "placeholder": "/tmp/container_chart.png",
-                    "path": "outbox_images/symlink_outside.png",
-                }
-            ],
-            "run_id": run_id,
-        }
-    )
-    assert status_sym == 400
-    assert resp_sym["ok"] is False
-    assert "invalid_image_path" in resp_sym["error"]
 
 
 @pytest.mark.asyncio

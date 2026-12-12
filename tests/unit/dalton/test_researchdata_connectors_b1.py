@@ -82,8 +82,6 @@ SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import bridge_subprocess_env as bse  # noqa: E402
-
 OPS_EXPORTER_PATH = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "export_ops_status.py"
 OPS_PLIST_TEMPLATE = (
     REPO_ROOT / "scripts" / "dalton" / "launchd" / "com.dalton.ops-status-exporter.plist.template"
@@ -312,28 +310,6 @@ def test_init_sh_detect_and_validate_host_platform(tmp_path: Path) -> None:
         )
         assert res.returncode == 0, res.stderr
         assert res.stdout.strip() == expected
-
-
-def test_bridge_subprocess_env_host_platform(tmp_path: Path) -> None:
-    # merge_bridge_and_repo_env_files writes DALTON_HOST_PLATFORM=macos by default and rejects bad values.
-    bridge_env = tmp_path / "bridge.env"
-    repo_env = tmp_path / "repo.env"
-    bse.merge_bridge_and_repo_env_files(
-        bridge_env_path=bridge_env,
-        repo_env_path=repo_env,
-        default_python_bin=sys.executable,
-    )
-    _, repo_vals = bse.parse_env_file_strict(repo_env)
-    assert repo_vals["DALTON_HOST_PLATFORM"] == "macos"
-
-    bad_repo_env = tmp_path / "bad_repo.env"
-    bad_repo_env.write_text("DALTON_HOST_PLATFORM=freebsd\n", encoding="utf-8")
-    with pytest.raises(bse.EnvFileValidationError, match="DALTON_HOST_PLATFORM"):
-        bse.merge_bridge_and_repo_env_files(
-            bridge_env_path=bridge_env,
-            repo_env_path=bad_repo_env,
-            default_python_bin=sys.executable,
-        )
 
 
 # ---------------------------------------------------------------------------

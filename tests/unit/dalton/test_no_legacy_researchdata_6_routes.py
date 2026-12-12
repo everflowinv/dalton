@@ -26,19 +26,21 @@ x-timeline) are allowed to stay on `researchdata`.
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import create_autospec
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Fake `launchctl`: only the legacy researchdata-bridge is loaded (check_bridge.sh runs its :8960 checks).
-_FAKE_LAUNCHCTL_BRIDGE_LOADED = "#!/bin/sh\ncase \"$*\" in *com.dalton.researchdata-bridge*) exit 0;; esac\nexit 113\n"
+# Fake `launchctl`: no host-task-daemon loaded so check_bridge.sh probes research-host only.
+_FAKE_LAUNCHCTL_NONE_LOADED = "#!/bin/sh\nexit 113\n"
 
 MIGRATED_ROUTES: tuple[str, ...] = (
     "guidepoint",
@@ -130,6 +132,16 @@ _PROSE_RESEARCHDATA_ROUTE_RE = re.compile(
     rf"""researchdata\s*(?:的|上的|中的|\.)\s*[^。\n]{{0,40}}\b({_MIGRATED_ALT})\b"""
 )
 
+
+
+def _http_resp(body: dict[str, Any], status: int = 200) -> Any:
+    resp = create_autospec(http.client.HTTPResponse, instance=True)
+    resp.status = status
+    resp.headers = {}
+    resp.read.return_value = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = None
+    return resp
 
 def _find_matching_delimiter(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
     """Delimiter matcher that properly skips single/double/triple-quoted strings."""
@@ -1137,320 +1149,249 @@ def test_g4_autonomy_rejects_mcp_is_error_and_ok_false() -> None:
     assert len(rows) == 1
 
 
-def test_g7_bridge_probes_dalton_company_wiki_via_research_host_sources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """G7 real-content check must probe `dalton_company_wiki` on `dalton-research-host` and
-    validate its `_sources`, while keeping AlphaEngine and SEC checks."""
-    from unittest.mock import create_autospec
-
-    import httpx
-
-    g7_path = REPO_ROOT / "scripts" / "dalton" / "realrun" / "g7_bridge.py"
-    spec = importlib.util.spec_from_file_location("_g7_bridge_test", g7_path)
-    assert spec is not None and spec.loader is not None
-    g7_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(g7_mod)
-
-    class _FakeResp:
-        def raise_for_status(self) -> None: ...
-        def json(self) -> dict[str, Any]:
-            return {"ok": True}
-
-    class _FakeHttpClient:
-        def __enter__(self) -> "_FakeHttpClient":
-            return self
-        def __exit__(self, *args: Any) -> None: ...
-        def get(self, url: str) -> _FakeResp:
-            assert url.endswith("/healthz")
-            return _FakeResp()
-
-    monkeypatch.setattr(g7_mod.httpx, "Client", create_autospec(httpx.Client, return_value=_FakeHttpClient()))
-
-    host_calls: list[tuple[str, str, dict[str, Any]]] = []
-
-    def _fake_host_mcp(
-        base_url: str,
-        token: str,
-        endpoint_path: str,
-        tool_name: str,
-        arguments: dict[str, Any],
-        timeout_s: float = 300.0,
-    ) -> tuple[int, float, dict[str, Any], dict[str, Any]]:
-        del base_url, token, timeout_s
-        host_calls.append((endpoint_path, tool_name, dict(arguments)))
-        payload = {"ok": True, "results": [{"document_id": "wiki:1"}], "_sources": [{"document_id": "wiki:1", "identity": "wiki"}]}
-        return 200, 0.1, {"jsonrpc": "2.0", "id": 1, "result": {"isError": False}}, payload
-
-    def _fake_bridge_mcp(
-        base_url: str,
-        token: str,
-        tool_name: str,
-        arguments: dict[str, Any],
-        timeout_s: float = 630.0,
-    ) -> tuple[int, float, dict[str, Any], dict[str, Any]]:
-        del base_url, token, tool_name, arguments, timeout_s
-        payload = {
-            "_declared_sources": [{"document_id": "doc:1"}],
-            "_sources": [{"document_id": "doc:1"}],
-            "ok": True,
-        }
-        return 200, 0.2, {"jsonrpc": "2.0", "id": 2, "result": {}}, payload
-
-    orig_host_mcp = g7_mod._call_research_host_mcp
-    monkeypatch.setattr(
-        g7_mod,
-        "_call_research_host_mcp",
-        create_autospec(orig_host_mcp, side_effect=_fake_host_mcp),
-    )
-    monkeypatch.setattr(
-        g7_mod,
-        "_call_bridge_mcp",
-        create_autospec(g7_mod._call_bridge_mcp, side_effect=_fake_bridge_mcp),
-    )
-
-    res = g7_mod._run_real_content_long_reads(
-        live_bridge_url="http://127.0.0.1:8960",
-        token="tok",
-        research_host_url="http://127.0.0.1:8951",
-        research_host_token="host-tok",
-    )
-    assert host_calls == [
-        ("/mcp/company-wiki", "search", {"query": "GOOGL", "limit": 5}),
-        ("/mcp/alphaengine", "search_library", {"query": "GOOGL", "limit": 5}),
-        ("/mcp/estimates", "consensus", {"ticker": "GOOGL"}),
-    ]
-    assert res["company_wiki_read"]["server"] == "dalton_company_wiki"
-    assert res["company_wiki_read"]["sources_count"] == 1
-    assert res["alphaengine_read"]["sources_count"] == 1
-    assert res["sec_financials_read"]["sources_count"] == 1
-
-    # Missing `_sources` from company-wiki must fail assertion
-    def _fake_host_empty(*args: Any, **kwargs: Any) -> tuple[int, float, dict[str, Any], dict[str, Any]]:
-        del args, kwargs
-        return 200, 0.1, {"jsonrpc": "2.0", "id": 1, "result": {"isError": False}}, {"ok": True, "results": []}
-
-    monkeypatch.setattr(
-        g7_mod,
-        "_call_research_host_mcp",
-        create_autospec(orig_host_mcp, side_effect=_fake_host_empty),
-    )
-    with pytest.raises(AssertionError, match="dalton_company_wiki probe failed"):
-        g7_mod._run_real_content_long_reads(
-            live_bridge_url="http://127.0.0.1:8960",
-            token="tok",
-            research_host_url="http://127.0.0.1:8951",
-            research_host_token="host-tok",
-        )
-
-
 @pytest.mark.asyncio
-async def test_check_bridge_sh_allows_bridge_community_routes_and_reaches_wiki_and_guidepoint_probes(
+async def test_check_bridge_sh_probes_research_host_connectors_without_legacy_bridge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Item 4: `check_bridge.sh` must accept bridge-served community routes
-    (`xueqiu`, `employee`, `last30days`, `x-timeline`), reject migrated routes in
-    `community.route.enum`, and actually reach the Wiki and Guidepoint probes
-    when given the real `get_filtered_tools()` `tools/list` shape."""
-    import urllib.error
+    """`check_bridge.sh` probes research-host `/healthz` and all five host connectors
+    without hitting the retired `:8960` legacy bridge."""
+    import os as _os
     import urllib.request
-    from io import BytesIO
     from unittest.mock import create_autospec
 
-    # Build a realistic `tools/list` payload using the real `researchdata_bridge.get_filtered_tools()`
-    scripts_dir = str(
-        (REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts").resolve()
-    )
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import researchdata_mcp as rd_mcp
-
-    bridge_path = REPO_ROOT / "scripts" / "dalton" / "researchdata_bridge.py"
-    bridge_spec = importlib.util.spec_from_file_location("_rb_for_check_bridge", bridge_path)
-    assert bridge_spec is not None and bridge_spec.loader is not None
-    rb_mod = importlib.util.module_from_spec(bridge_spec)
-    bridge_spec.loader.exec_module(rb_mod)
-
-    bridge_env = tmp_path / "researchdata-bridge.env"
-    bridge_env.write_text(
-        "DALTON_BRIDGE_HOST=127.0.0.1\nDALTON_BRIDGE_PORT=8960\nDALTON_BRIDGE_TOKEN=tok-check\n",
-        encoding="utf-8",
-    )
     host_env = tmp_path / "research-host.env"
     host_env.write_text(
-        "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:8951\nDALTON_RESEARCH_HOST_TOKEN=host-tok\n",
+        "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:8951\n"
+        "DALTON_RESEARCH_HOST_TOKEN=host-tok\n"
+        "DALTON_RESEARCH_ADMIN_TOKEN=host-adm-tok\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(bridge_env))
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("APP_ENV", "dalton")
 
-    bridge = rb_mod.ResearchDataBridge(rb_mod.BridgeConfig())
-    init_stub = create_autospec(bridge.ensure_initialized, spec_set=True)
-    init_stub.return_value = {"serverInfo": {"version": "1.0"}}
-    stdio_stub = create_autospec(bridge._run_stdio_rpc, spec_set=True)
-    stdio_stub.return_value = [{"jsonrpc": "2.0", "id": 2, "result": {"tools": rd_mcp.tool_catalog()}}]
-    monkeypatch.setattr(bridge, "ensure_initialized", init_stub)
-    monkeypatch.setattr(bridge, "_run_stdio_rpc", stdio_stub)
-
-    real_filtered_tools = await bridge.get_filtered_tools()
-    comm_tool = next(t for t in real_filtered_tools if t["name"] == "community")
-    assert set(comm_tool["inputSchema"]["properties"]["route"]["enum"]) == {
-        "xueqiu",
-        "employee",
-        "last30days",
-        "x-timeline",
-    }
-
-    # Extract embedded Python body from scripts/dalton/check_bridge.sh
     sh_text = (REPO_ROOT / "scripts" / "dalton" / "check_bridge.sh").read_text(encoding="utf-8")
     m_py = re.search(r"<<'PY'\n(.*?)\nPY\s*$", sh_text, re.DOTALL)
     assert m_py is not None, "Could not locate embedded Python script in check_bridge.sh"
     py_body = m_py.group(1)
 
-    class _FakeHttpResp:
-        def __init__(self, body: dict[str, Any]) -> None:
-            self._raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
-
-        def read(self) -> bytes:
-            return self._raw
-
-        def __enter__(self) -> "_FakeHttpResp":
-            return self
-
-        def __exit__(self, *args: Any) -> None:
-            return None
 
     orig_urlopen = urllib.request.urlopen
+    probed_urls: list[str] = []
+    ingest_payloads: dict[str, dict[str, Any]] = {}
 
-    def _run_embedded(tools_payload: list[dict[str, Any]]) -> list[str]:
-        probed_urls: list[str] = []
-
-        def _fake_urlopen(req: Any, timeout: float | None = None) -> _FakeHttpResp:
-            del timeout
-            url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
-            probed_urls.append(url)
-            if url.endswith("/healthz"):
-                return _FakeHttpResp({"ok": True, "server_version": "test", "max_inflight": 4})
-            if "/mcp/invalid-token-probe" in url:
-                raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, BytesIO(b""))
+    def _fake_urlopen(req: Any, timeout: float | None = None) -> Any:
+        del timeout
+        url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+        probed_urls.append(url)
+        assert ":8960" not in url, f"Legacy bridge port must not be probed: {url}"
+        if url.endswith("/healthz"):
+            return _http_resp({"ok": True, "draining": False})
+        if url.endswith(("/ingest/wiki", "/ingest/sales-notes")):
+            assert req.get_header("Authorization") == "Bearer host-adm-tok"
+            assert req.get_header("X-dalton-ops-controlled-probe") == "1"
             body = json.loads((req.data or b"{}").decode("utf-8"))
-            method = body.get("method")
-            if method == "tools/list":
-                return _FakeHttpResp({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools_payload}})
-            if url.endswith("/mcp/company-wiki"):
-                return _FakeHttpResp(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 2,
-                        "result": {
-                            "isError": False,
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": json.dumps(
-                                        {
-                                            "ok": True,
-                                            "status": "ok",
-                                            "_sources": [
-                                                {"document_id": "wiki:1", "identity": "internal_note"}
-                                            ],
-                                        }
-                                    ),
-                                }
-                            ],
-                        },
-                    }
-                )
-            if url.endswith("/mcp/guidepoint"):
-                return _FakeHttpResp(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 4,
-                        "result": {
-                            "isError": False,
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": json.dumps(
-                                        {
-                                            "ok": True,
-                                            "status": "ok",
-                                            "_sources": [
-                                                {
-                                                    "document_id": "guidepoint:1",
-                                                    "identity": "expert",
-                                                    "publisher": "Guidepoint",
-                                                }
-                                            ],
-                                        }
-                                    ),
-                                }
-                            ],
-                        },
-                    }
-                )
-            params = body.get("params") or {}
-            args = params.get("arguments") or {}
-            route = args.get("route")
-            if route == "alphaengine":
-                src = {"document_id": "alphaengine:1", "identity": "broker_report", "publisher": "MS"}
-            elif route == "sec":
-                src = {"document_id": "sec:0001", "identity": "filing", "publisher": "SEC EDGAR"}
-            elif route == "estimates":
-                src = {"document_id": "estimates:yahoo:META", "identity": "street_estimate", "publisher": "Yahoo"}
-            else:
-                raise AssertionError(f"Unexpected probe call: url={url} body={body}")
-            return _FakeHttpResp(
-                {
-                    "jsonrpc": "2.0",
-                    "id": body.get("id", 1),
-                    "result": {
-                        "isError": False,
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": json.dumps(
-                                    {"ok": True, "status": "ok", "_declared_sources": [src]}
-                                ),
-                            }
-                        ],
-                    },
-                }
-            )
-
-        import os as _os
-
-        fake_lctl_bin = tmp_path / "fake_launchctl_bin"
-        fake_lctl_bin.mkdir(exist_ok=True)
-        fake_lctl = fake_lctl_bin / "launchctl"
-        fake_lctl.write_text(_FAKE_LAUNCHCTL_BRIDGE_LOADED, encoding="utf-8")
-        fake_lctl.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{_os.environ.get('PATH', '')}")
-        monkeypatch.setattr(
-            urllib.request,
-            "urlopen",
-            create_autospec(orig_urlopen, side_effect=_fake_urlopen),
+            assert body.get("dry_run") is True
+            ingest_payloads[url] = body
+            return _http_resp({"ok": True, "status": "preview", "dry_run": True})
+        if url.endswith("/mcp/company-wiki"):
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "wiki:1", "identity": "internal_note"}]}
+        elif url.endswith("/mcp/alphaengine"):
+            payload = {"ok": True, "status": "ok", "_declared_sources": [{"document_id": "ae:1", "identity": "broker_report"}]}
+        elif url.endswith("/mcp/guidepoint"):
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "gp:1", "identity": "expert", "publisher": "Guidepoint"}]}
+        elif url.endswith("/mcp/market-regime"):
+            payload = {"ok": True, "status": "ok"}
+        elif url.endswith("/mcp/estimates"):
+            payload = {"ok": True, "status": "ok", "_declared_sources": [{"document_id": "est:1", "identity": "street_estimate"}]}
+        else:
+            raise AssertionError(f"Unexpected probe URL: {url}")
+        return _http_resp(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "isError": False,
+                    "content": [{"type": "text", "text": json.dumps(payload)}],
+                },
+            }
         )
-        monkeypatch.setattr(sys, "argv", ["check_bridge.py", str(bridge_env), str(host_env)])
-        exec(compile(py_body, "scripts/dalton/check_bridge.sh", "exec"), {"__name__": "__main__"})
-        return probed_urls
 
-    # 1. Real tools/list shape passes [1/6] and reaches BOTH /mcp/company-wiki and /mcp/guidepoint
-    probed = _run_embedded(real_filtered_tools)
+    fake_lctl_bin = tmp_path / "fake_launchctl_bin"
+    fake_lctl_bin.mkdir(exist_ok=True)
+    fake_lctl = fake_lctl_bin / "launchctl"
+    fake_lctl.write_text(_FAKE_LAUNCHCTL_NONE_LOADED, encoding="utf-8")
+    fake_lctl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{_os.environ.get('PATH', '')}")
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        create_autospec(orig_urlopen, side_effect=_fake_urlopen),
+    )
+    monkeypatch.setattr(sys, "argv", ["check_bridge.py", str(host_env), str(tmp_path)])
+    exec(compile(py_body, "scripts/dalton/check_bridge.sh", "exec"), {"__name__": "__main__"})
+
     out = capsys.readouterr().out
-    assert "http://127.0.0.1:8951/mcp/company-wiki" in probed
-    assert "http://127.0.0.1:8951/mcp/guidepoint" in probed
-    assert "ALL 6 BRIDGE CHECKS PASSED." in out
+    assert "http://127.0.0.1:8951/healthz" in probed_urls
+    assert "http://127.0.0.1:8951/mcp/company-wiki" in probed_urls
+    assert "http://127.0.0.1:8951/mcp/alphaengine" in probed_urls
+    assert "http://127.0.0.1:8951/mcp/guidepoint" in probed_urls
+    assert "http://127.0.0.1:8951/mcp/market-regime" in probed_urls
+    assert "http://127.0.0.1:8951/mcp/estimates" in probed_urls
+    assert "http://127.0.0.1:8951/ingest/wiki" in probed_urls
+    assert "http://127.0.0.1:8951/ingest/sales-notes" in probed_urls
+    assert ingest_payloads["http://127.0.0.1:8951/ingest/wiki"]["dry_run"] is True
+    assert ingest_payloads["http://127.0.0.1:8951/ingest/sales-notes"]["dry_run"] is True
+    assert "ALL RESEARCH-HOST CHECKS PASSED." in out
 
-    # 2. A migrated route leaking into `community.route.enum` MUST fail [1/6]
-    bad_tools = json.loads(json.dumps(real_filtered_tools))
-    bad_comm = next(t for t in bad_tools if t["name"] == "community")
-    bad_comm["inputSchema"]["properties"]["route"]["enum"].append("guidepoint")
-    with pytest.raises(AssertionError, match="guidepoint"):
-        _run_embedded(bad_tools)
+
+@pytest.mark.parametrize("broken_path", ["/ingest/wiki", "/ingest/sales-notes"])
+@pytest.mark.parametrize(
+    "bad_body",
+    [
+        {"ok": False, "error": "ingest_broken"},
+        {"ok": True, "status": "ingested"},
+    ],
+)
+def test_check_bridge_sh_fails_when_ingest_dry_run_probe_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken_path: str,
+    bad_body: dict[str, Any],
+) -> None:
+    """`check_bridge.sh` must fail when either `:8951/ingest/wiki` or `/ingest/sales-notes`
+    dry-run probe returns `ok=false` OR a non-preview response (e.g. `status=ingested`)."""
+    import os as _os
+    import urllib.request
+    from unittest.mock import create_autospec
+
+    host_env = tmp_path / "research-host.env"
+    host_env.write_text(
+        "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:8951\n"
+        "DALTON_RESEARCH_HOST_TOKEN=host-tok\n"
+        "DALTON_RESEARCH_ADMIN_TOKEN=host-adm-tok\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_CAP_SALES_NOTES", "true")
+
+    sh_text = (REPO_ROOT / "scripts" / "dalton" / "check_bridge.sh").read_text(encoding="utf-8")
+    m_py = re.search(r"<<'PY'\n(.*?)\nPY\s*$", sh_text, re.DOTALL)
+    assert m_py is not None
+    py_body = m_py.group(1)
+
+
+    def _fake_urlopen(req: Any, timeout: float | None = None) -> Any:
+        del timeout
+        url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+        if url.endswith("/healthz"):
+            return _http_resp({"ok": True, "draining": False})
+        if url.endswith(broken_path):
+            return _http_resp(bad_body)
+        if url.endswith(("/ingest/wiki", "/ingest/sales-notes")):
+            return _http_resp({"ok": True, "status": "preview", "dry_run": True})
+        if url.endswith("/mcp/guidepoint"):
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "gp:1", "identity": "expert", "publisher": "Guidepoint"}]}
+        else:
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "doc:1", "identity": "internal_note"}]}
+        return _http_resp(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"isError": False, "content": [{"type": "text", "text": json.dumps(payload)}]},
+            }
+        )
+
+    fake_lctl_bin = tmp_path / "fake_launchctl_bin"
+    fake_lctl_bin.mkdir(exist_ok=True)
+    fake_lctl = fake_lctl_bin / "launchctl"
+    fake_lctl.write_text(_FAKE_LAUNCHCTL_NONE_LOADED, encoding="utf-8")
+    fake_lctl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{_os.environ.get('PATH', '')}")
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        create_autospec(urllib.request.urlopen, side_effect=_fake_urlopen),
+    )
+    monkeypatch.setattr(sys, "argv", ["check_bridge.py", str(host_env), str(tmp_path)])
+
+    with pytest.raises(AssertionError, match=re.escape(broken_path)):
+        exec(compile(py_body, "scripts/dalton/check_bridge.sh", "exec"), {"__name__": "__main__"})
+
+
+def test_check_bridge_sh_skips_sales_notes_ingest_when_capability_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`check_bridge.sh` skips `/ingest/sales-notes` when `CapabilityId.SALES_NOTES` is off."""
+    import os as _os
+    import urllib.request
+    from unittest.mock import create_autospec
+
+    host_env = tmp_path / "research-host.env"
+    host_env.write_text(
+        "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:8951\n"
+        "DALTON_RESEARCH_HOST_TOKEN=host-tok\n"
+        "DALTON_RESEARCH_ADMIN_TOKEN=host-adm-tok\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_CAP_SALES_NOTES", "false")
+
+    sh_text = (REPO_ROOT / "scripts" / "dalton" / "check_bridge.sh").read_text(encoding="utf-8")
+    m_py = re.search(r"<<'PY'\n(.*?)\nPY\s*$", sh_text, re.DOTALL)
+    assert m_py is not None
+    py_body = m_py.group(1)
+
+
+    probed_urls: list[str] = []
+
+    def _fake_urlopen(req: Any, timeout: float | None = None) -> Any:
+        del timeout
+        url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+        probed_urls.append(url)
+        if url.endswith("/healthz"):
+            return _http_resp({"ok": True, "draining": False})
+        if url.endswith("/ingest/wiki"):
+            return _http_resp({"ok": True, "status": "preview", "dry_run": True})
+        if url.endswith("/ingest/sales-notes"):
+            raise AssertionError("/ingest/sales-notes must be skipped when sales_notes capability is off")
+        if url.endswith("/mcp/guidepoint"):
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "gp:1", "identity": "expert", "publisher": "Guidepoint"}]}
+        else:
+            payload = {"ok": True, "status": "ok", "_sources": [{"document_id": "doc:1", "identity": "internal_note"}]}
+        return _http_resp(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"isError": False, "content": [{"type": "text", "text": json.dumps(payload)}]},
+            }
+        )
+
+    fake_lctl_bin = tmp_path / "fake_launchctl_bin"
+    fake_lctl_bin.mkdir(exist_ok=True)
+    fake_lctl = fake_lctl_bin / "launchctl"
+    fake_lctl.write_text(_FAKE_LAUNCHCTL_NONE_LOADED, encoding="utf-8")
+    fake_lctl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{_os.environ.get('PATH', '')}")
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        create_autospec(urllib.request.urlopen, side_effect=_fake_urlopen),
+    )
+    monkeypatch.setattr(sys, "argv", ["check_bridge.py", str(host_env), str(tmp_path)])
+
+    exec(compile(py_body, "scripts/dalton/check_bridge.sh", "exec"), {"__name__": "__main__"})
+
+    out = capsys.readouterr().out
+    assert "http://127.0.0.1:8951/ingest/wiki" in probed_urls
+    assert "http://127.0.0.1:8951/ingest/sales-notes" not in probed_urls
+    assert "[7/7] POST /ingest/sales-notes (dry_run) skipped (sales-notes off)" in out
+    assert "ALL RESEARCH-HOST CHECKS PASSED." in out
 
 
 def test_g4_autonomy_alphaengine_only_today_extracts_structured_content_results_and_publish_time(
@@ -1559,7 +1500,6 @@ def test_g4_autonomy_alphaengine_only_today_extracts_structured_content_results_
             )
 
     json_module = json
-    monkeypatch.setattr(g4_mod, "_read_bridge_token", create_autospec(g4_mod._read_bridge_token, return_value="br-tok"))
     monkeypatch.setattr(g4_mod, "_read_research_host_token", create_autospec(g4_mod._read_research_host_token, return_value="rh-tok"))
     monkeypatch.setattr(g4_mod.httpx, "Client", create_autospec(httpx.Client, return_value=_FakeHttpxClient()))
 

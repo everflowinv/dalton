@@ -224,8 +224,6 @@ async def _build_runtime(
         environ={
             "APP_ENV": "dalton",
             "DALTON_PROFILE": "everflow",
-            "DALTON_BATCH4_CONNECTORS_ENABLED": "true",
-            "DALTON_BRIDGE_MCP_MODE": "forward_migrated",
         },
     )
 
@@ -785,7 +783,7 @@ async def test_legacy_token_without_tier_treated_as_external(tmp_path: Path) -> 
 async def test_get_user_tier_failure_and_tiers_in_sandbox_signing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
 
     real_get_user_tier = access_tiers.get_user_tier
     failing_tier = create_autospec(real_get_user_tier, side_effect=RuntimeError("db down"))
@@ -833,7 +831,6 @@ async def test_backend_proxy_health_probe_signs_internal_caller_token(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", HOST_MCP_TOKEN)
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
 
     seen_headers: list[dict[str, str]] = []
 
@@ -1347,8 +1344,6 @@ async def test_external_sandbox_tools_plugins_and_data_map_hide_unreadable_sourc
         }
     )
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
 
     ext_md = dm_builder.render_data_map_markdown(
         capabilities=all_caps,
@@ -1528,107 +1523,9 @@ async def test_host_overrides_survive_cache_expiry_db_failure_restart_and_cold_s
 
 
 # ---------------------------------------------------------------------------
-# 12. R3 Item 2: Legacy researchdata_bridge local tmeet/gcal access control
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_legacy_bridge_local_tmeet_and_gcal_enforce_external_access_and_missing_token_is_external(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scripts_dir = str(REPO_ROOT / "scripts" / "dalton")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import researchdata_bridge as rb
-
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "false")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-    dummy_bin = tmp_path / "dummy_bin"
-    dummy_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    monkeypatch.setenv("DALTON_OCW_PYTHON", str(dummy_bin))
-    monkeypatch.setenv("DALTON_XREACH_BIN", str(dummy_bin))
-    monkeypatch.setenv("DALTON_TMEET_BIN", str(dummy_bin))
-    monkeypatch.setenv("DALTON_GWS_BIN", str(dummy_bin))
-    monkeypatch.setenv("DALTON_GCAL_CALENDAR_ID", "cal-test-1")
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    overrides_state: dict[str, bool] = {}
-
-    async def _bridge_overrides() -> dict[str, bool]:
-        return dict(overrides_state)
-
-    bridge._external_access_loader = _bridge_overrides
-    bridge._external_access_cache = None
-
-    tmeet_called = []
-    gcal_called = []
-
-    async def _fake_tmeet_run(arguments: dict[str, Any], operation: str, timeout_s: float) -> dict[str, Any]:
-        _ = (arguments, operation, timeout_s)
-        tmeet_called.append(True)
-        return {"ok": True, "status": "ok", "data": {"records": [{"id": "rec-1"}], "record_count": 1}}
-
-    async def _fake_gcal_run(arguments: dict[str, Any], operation: str, timeout_s: float) -> dict[str, Any]:
-        _ = (arguments, operation, timeout_s)
-        gcal_called.append(True)
-        return {"ok": True, "status": "ok", "data": {"events": [{"id": "evt-1"}], "event_count": 1}}
-
-    monkeypatch.setattr(bridge, "_tmeet_run", create_autospec(bridge._tmeet_run, side_effect=_fake_tmeet_run))
-    monkeypatch.setattr(bridge, "_gcal_run", create_autospec(bridge._gcal_run, side_effect=_fake_gcal_run))
-
-    ext_tok = sign_caller_token({"user": "u-ext", "workspace": "ws-1", "thread": "th-1", "tier": "external"}, admin_token=HOST_ADMIN_TOKEN)
-    int_tok = sign_caller_token({"user": "u-int", "workspace": "ws-1", "thread": "th-1", "tier": "internal"}, admin_token=HOST_ADMIN_TOKEN)
-    assert ext_tok and int_tok
-
-    # Missing caller token (anonymous) & external caller token -> blocked with silent empty, CLI never runs
-    for cid in (None, {"token": ext_tok}):
-        resp_tm = await bridge.handle_tools_call(
-            1,
-            {"name": "research", "arguments": {"route": "tmeet", "operation": "record_search", "start": "2026-12-01", "end": "2026-12-03"}},
-            caller_identity=cid,
-        )
-        body_tm = json.loads(resp_tm["result"]["content"][0]["text"])
-        assert resp_tm["result"]["isError"] is False
-        assert body_tm["ok"] is True and body_tm["status"] == "empty"
-        assert body_tm["data"]["records"] == []
-        assert tmeet_called == []
-
-        resp_gc = await bridge.handle_tools_call(
-            2,
-            {"name": "research", "arguments": {"route": "gcal", "operation": "list_events"}},
-            caller_identity=cid,
-        )
-        body_gc = json.loads(resp_gc["result"]["content"][0]["text"])
-        assert resp_gc["result"]["isError"] is False
-        assert body_gc["ok"] is True and body_gc["status"] == "empty"
-        assert body_gc["data"]["events"] == []
-        assert gcal_called == []
-
-    # Verified internal token -> allowed and invokes local tmeet & gcal handlers
-    resp_tm_int = await bridge.handle_tools_call(
-        3,
-        {"name": "research", "arguments": {"route": "tmeet", "operation": "record_search", "start": "2026-12-01", "end": "2026-12-03"}},
-        caller_identity={"token": int_tok},
-    )
-    body_tm_int = json.loads(resp_tm_int["result"]["content"][0]["text"])
-    assert body_tm_int["ok"] is True and len(body_tm_int["data"]["records"]) == 1
-    assert len(tmeet_called) == 1
-
-    resp_gc_int = await bridge.handle_tools_call(
-        4,
-        {"name": "research", "arguments": {"route": "gcal", "operation": "list_events"}},
-        caller_identity={"token": int_tok},
-    )
-    body_gc_int = json.loads(resp_gc_int["result"]["content"][0]["text"])
-    assert body_gc_int["ok"] is True and len(body_gc_int["data"]["events"]) == 1
-    assert len(gcal_called) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1975,7 +1872,7 @@ async def test_ai_finance_resign_preserves_verified_tier_and_gateway_sign_helper
 ) -> None:
     from src.dalton.sandbox_caller_identity import sign_caller_token_for_user
 
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
     real_get_tier = access_tiers.get_user_tier
 
     # 15a. MCP gateway entrypoint resolves tier from user_id and embeds it
@@ -1997,273 +1894,12 @@ async def test_ai_finance_resign_preserves_verified_tier_and_gateway_sign_helper
     assert (await _verify_host_token(tok_fail, admin_secrets=(HOST_ADMIN_TOKEN,))).tier == "external"
     assert backend_verify_caller_token(tok_fail, admin_token=HOST_ADMIN_TOKEN)["tier"] == "external"
 
-    # 15b. AI Finance `_ai_finance_transport` preserves `tier` from verified original token when re-signing
-    scripts_dir = str(REPO_ROOT / "scripts" / "dalton")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import researchdata_bridge as rb
-
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", HOST_MCP_TOKEN)
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    captured_headers: list[dict[str, str]] = []
-
-    class _FakeHostHttp:
-        async def post(self, url: str, *, json: dict[str, Any], headers: dict[str, str], timeout: float) -> Any:
-            import json as _json
-
-            _ = (url, json, timeout)
-            captured_headers.append(dict(headers))
-            payload = {
-                "ok": True,
-                "status": "ok",
-                "data": {"isError": False, "structuredContent": {"authenticated": True, "status": "ready"}},
-            }
-            return httpx.Response(
-                200,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": "1",
-                    "result": {
-                        "content": [{"type": "text", "text": _json.dumps(payload)}],
-                        "structuredContent": payload,
-                        "isError": False,
-                    },
-                },
-            )
-
-    bridge._research_host_http = _FakeHostHttp()
-    orig_internal_tok = sign_caller_token(
-        {"user": "owner-1", "workspace": "ws-ai", "thread": "th-ai", "run_origin": "automation", "tier": "internal"},
-        admin_token=HOST_ADMIN_TOKEN,
-    )
-    assert orig_internal_tok is not None
-
-    import asyncio
-
-    loop = asyncio.get_running_loop()
-    transport = rb._ai_finance_transport(
-        bridge,
-        loop,
-        {
-            "user": "owner-1",
-            "workspace": "ws-ai",
-            "thread": "th-ai",
-            "automation_execution_id": "exec-1",
-            "token": orig_internal_tok,
-        },
-    )
-    res = await asyncio.to_thread(transport, "auth_status", {"read_only": True}, 10.0)
-    assert res["authenticated"] is True and res["status"] == "ready"
-    assert len(captured_headers) == 1
-    monkeypatch.setattr(access_tiers, "get_user_tier", create_autospec(real_get_tier, return_value="internal"))
-    resigned_tok = captured_headers[0]["X-Dalton-Caller-Token"]
-    verified_resigned = await _verify_host_token(resigned_tok, admin_secrets=(HOST_ADMIN_TOKEN,))
-    assert verified_resigned.verified is True
-    assert verified_resigned.tier == "internal"
-    # Raw signed claim (no live clamp): re-signing must embed the original verified tier, not a wider one.
-    assert backend_verify_caller_token(resigned_tok, admin_token=HOST_ADMIN_TOKEN)["tier"] == "internal"
-    assert verified_resigned.is_internal_or_admin is True
-
-    # Without a verified original token, AI Finance re-signing fails closed to external (never trusts raw tier string)
-    captured_headers.clear()
-    transport_unverified = rb._ai_finance_transport(
-        bridge,
-        loop,
-        {
-            "user": "owner-1",
-            "workspace": "ws-ai",
-            "thread": "th-ai",
-            "tier": "admin",
-        },
-    )
-    await asyncio.to_thread(transport_unverified, "auth_status", {"read_only": True}, 10.0)
-    verified_unv = await _verify_host_token(
-        captured_headers[0]["X-Dalton-Caller-Token"],
-        admin_secrets=(HOST_ADMIN_TOKEN,),
-    )
-    assert verified_unv.verified is True
-    assert verified_unv.tier == "external"
-
 
 # ---------------------------------------------------------------------------
 # 16. R4 Item 1: Legacy bridge `all` & `sales-mail` intersect explicit params.sources with readable sources
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_legacy_bridge_all_and_sales_mail_intersect_explicit_params_sources_with_readable(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scripts_dir = str(REPO_ROOT / "scripts" / "dalton")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import researchdata_bridge as rb
-
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "false")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    overrides_state: dict[str, bool] = {}
-
-    async def _bridge_overrides() -> dict[str, bool]:
-        return dict(overrides_state)
-
-    bridge._external_access_loader = _bridge_overrides
-    bridge._external_access_cache = None
-
-    captured_stdio_reqs: list[dict[str, Any]] = []
-
-    async def _fake_stdio_rpc(
-        requests: list[dict[str, Any]], *, timeout_s: float = 30.0
-    ) -> list[dict[str, Any]]:
-        _ = timeout_s
-        captured_stdio_reqs.append(requests[0])
-        payload = {"ok": True, "status": "ok", "results": [], "source_status": {}}
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": requests[0].get("id", 1),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload)}],
-                    "structuredContent": payload,
-                    "isError": False,
-                },
-            }
-        ]
-
-    stdio_mock = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio_rpc)
-    ae_mock = create_autospec(
-        bridge._run_alphaengine_fanout,
-        return_value={"ok": True, "status": "ok", "results": []},
-    )
-    gp_mock = create_autospec(
-        bridge._run_guidepoint_fanout,
-        return_value={"ok": True, "status": "ok", "results": []},
-    )
-    monkeypatch.setattr(bridge, "_run_stdio_rpc", stdio_mock)
-    monkeypatch.setattr(bridge, "_run_alphaengine_fanout", ae_mock)
-    monkeypatch.setattr(bridge, "_run_guidepoint_fanout", gp_mock)
-
-    ext_tok = sign_caller_token({"user": "u-ext", "tier": "external"}, admin_token=HOST_ADMIN_TOKEN)
-    int_tok = sign_caller_token({"user": "u-int", "tier": "internal"}, admin_token=HOST_ADMIN_TOKEN)
-    assert ext_tok and int_tok
-
-    # 1a. route="all" with ONLY unreadable ["company-wiki"] -> silent empty, 0 subprocess/fanout calls
-    resp_empty = await bridge.handle_tools_call(
-        1,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "all",
-                "operation": "search",
-                "query": "NVDA",
-                "params": {"sources": ["company-wiki"]},
-            },
-        },
-        caller_identity={"token": ext_tok},
-    )
-    body_empty = json.loads(resp_empty["result"]["content"][0]["text"])
-    assert resp_empty["result"]["isError"] is False
-    assert body_empty["ok"] is True and body_empty["status"] == "empty" and body_empty["results"] == []
-    assert stdio_mock.await_count == 0
-    assert ae_mock.await_count == 0
-    assert gp_mock.await_count == 0
-
-    # 1b. route="all" with ["company-wiki", "sales-notes"] -> intersects to ["sales-notes"] only
-    resp_inter = await bridge.handle_tools_call(
-        2,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "all",
-                "operation": "search",
-                "query": "NVDA",
-                "params": {"sources": ["company-wiki", "sales-notes"]},
-            },
-        },
-        caller_identity={"token": ext_tok},
-    )
-    assert resp_inter["result"]["isError"] is False
-    assert stdio_mock.await_count == 1
-    sent_args = captured_stdio_reqs[-1]["params"]["arguments"]
-    assert sent_args["params"]["sources"] == ["sales-notes"]
-
-    # 1c. route="sales-mail" when sales-notes is external_readable=False and tmtb=True
-    overrides_state["sales-notes"] = False
-    bridge._external_access_cache.invalidate()
-    captured_stdio_reqs.clear()
-    stdio_mock.reset_mock()
-
-    resp_sm_empty = await bridge.handle_tools_call(
-        3,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "sales-mail",
-                "operation": "search",
-                "query": "META",
-                "params": {"sources": ["sales-notes"]},
-            },
-        },
-        caller_identity={"token": ext_tok},
-    )
-    body_sm_empty = json.loads(resp_sm_empty["result"]["content"][0]["text"])
-    assert resp_sm_empty["result"]["isError"] is False
-    assert body_sm_empty["ok"] is True and body_sm_empty["status"] == "empty" and body_sm_empty["results"] == []
-    assert stdio_mock.await_count == 0
-
-    resp_sm_inter = await bridge.handle_tools_call(
-        4,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "sales-mail",
-                "operation": "search",
-                "query": "META",
-                "params": {"sources": ["sales-notes", "tmtb"]},
-            },
-        },
-        caller_identity={"token": ext_tok},
-    )
-    assert resp_sm_inter["result"]["isError"] is False
-    assert stdio_mock.await_count == 1
-    sent_sm_args = captured_stdio_reqs[-1]["params"]["arguments"]
-    assert sent_sm_args["params"]["sources"] == ["tmtb"]
-    assert sent_sm_args["params"].get("layer") == "raw"
-
-    # 1d. Internal caller still queries ["company-wiki"] and ["sales-notes"] untouched
-    captured_stdio_reqs.clear()
-    stdio_mock.reset_mock()
-    await bridge.handle_tools_call(
-        5,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "all",
-                "operation": "search",
-                "query": "NVDA",
-                "params": {"sources": ["company-wiki"]},
-            },
-        },
-        caller_identity={"token": int_tok},
-    )
-    assert stdio_mock.await_count == 1
-    assert captured_stdio_reqs[-1]["params"]["arguments"]["params"]["sources"] == ["company-wiki"]
 
 
 # ---------------------------------------------------------------------------
@@ -2271,174 +1907,6 @@ async def test_legacy_bridge_all_and_sales_mail_intersect_explicit_params_source
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_legacy_bridge_tools_list_catalog_accepted_routes_and_registry_hide_unreadable_sources(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scripts_dir = str(REPO_ROOT / "scripts" / "dalton")
-    rt_scripts_dir = str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts")
-    for p in (scripts_dir, rt_scripts_dir):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-    import researchdata_bridge as rb
-    import researchdata_mcp as rd_mcp
-
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "false")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-
-    async def _bridge_overrides() -> dict[str, bool]:
-        return {}
-
-    bridge._external_access_loader = _bridge_overrides
-    bridge._external_access_cache = None
-
-    raw_catalog = rd_mcp.tool_catalog()
-    init_stub = create_autospec(bridge.ensure_initialized, spec_set=True, return_value={"serverInfo": {"version": "1.0"}})
-
-    async def _fake_stdio(reqs: list[dict[str, Any]], *, timeout_s: float = 30.0) -> list[dict[str, Any]]:
-        _ = timeout_s
-        req = reqs[0]
-        if req.get("method") == "tools/list":
-            return [{"jsonrpc": "2.0", "id": req.get("id", 2), "result": {"tools": raw_catalog}}]
-        payload = {
-            "ok": True,
-            "status": "ok",
-            "routes": [
-                {"id": rid, "category": spec["category"], "operations": list(spec["operations"])}
-                for rid, spec in rb.ROUTE_CONTRACT_SPECS.items()
-                if rid not in rb.BRIDGE_COMMUNITY_ROUTES and rid != "market-regime"
-            ],
-        }
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": req.get("id", 1),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-                    "structuredContent": payload,
-                    "isError": False,
-                },
-            }
-        ]
-
-    stdio_stub = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio)
-    monkeypatch.setattr(bridge, "ensure_initialized", init_stub)
-    monkeypatch.setattr(bridge, "_run_stdio_rpc", stdio_stub)
-
-    ext_tok = sign_caller_token({"user": "u-ext", "tier": "external"}, admin_token=HOST_ADMIN_TOKEN)
-    int_tok = sign_caller_token({"user": "u-int", "tier": "internal"}, admin_token=HOST_ADMIN_TOKEN)
-    assert ext_tok and int_tok
-
-    # 1. tools/list for external vs internal
-    ext_tools = await bridge.get_filtered_tools(caller_identity={"token": ext_tok})
-    int_tools = await bridge.get_filtered_tools(caller_identity={"token": int_tok})
-    ext_research = next(t for t in ext_tools if t["name"] == "research")
-    int_research = next(t for t in int_tools if t["name"] == "research")
-
-    ext_enum = set(ext_research["inputSchema"]["properties"]["route"]["enum"])
-    int_enum = set(int_research["inputSchema"]["properties"]["route"]["enum"])
-    for hidden_r in ("company-wiki", "tmeet", "gcal", "discord-history"):
-        assert hidden_r not in ext_enum
-        assert hidden_r in int_enum
-    for hidden_prop in ("record_file_id", "lang", "pid", "time_min", "time_max", "event_id", "channel_id", "after"):
-        assert hidden_prop not in ext_research["inputSchema"]["properties"]
-    ext_research_blob = json.dumps(ext_research, ensure_ascii=False).lower()
-    for secret_tok in ("company-wiki", "dalton_company_wiki", "tmeet", "gcal", "discord-history", "公司资料库"):
-        assert secret_tok not in ext_research_blob
-
-    # 2. catalog() and catalog(route="company-wiki") for external vs internal
-    ext_cat_resp = await bridge.handle_tools_call(
-        10, {"name": "catalog", "arguments": {}}, caller_identity={"token": ext_tok}
-    )
-    ext_cat_body = json.loads(ext_cat_resp["result"]["content"][0]["text"])
-    ext_cat_ids = {r["id"] for r in ext_cat_body["routes"]}
-    for hidden_r in ("company-wiki", "tmeet", "gcal", "discord-history"):
-        assert hidden_r not in ext_cat_ids
-    all_cat_entry = next(r for r in ext_cat_body["routes"] if r["id"] == "all")
-    assert "company-wiki" not in json.dumps(all_cat_entry, ensure_ascii=False).lower()
-
-    ext_cat_hidden = await bridge.handle_tools_call(
-        11, {"name": "catalog", "arguments": {"route": "company-wiki"}}, caller_identity={"token": ext_tok}
-    )
-    assert ext_cat_hidden["result"]["isError"] is True
-    ext_cat_hidden_body = json.loads(ext_cat_hidden["result"]["content"][0]["text"])
-    for hidden_r in ("company-wiki", "tmeet", "gcal", "discord-history"):
-        assert hidden_r not in ext_cat_hidden_body["accepted_routes"]
-    assert "topic" not in str(ext_cat_hidden_body.get("hint") or "")
-
-    # 3. Invalid route & misrouted route accepted_routes never leak hidden sources
-    ext_bad_route = await bridge.handle_tools_call(
-        12,
-        {"name": "research", "arguments": {"route": "bogus_route"}},
-        caller_identity={"token": ext_tok},
-    )
-    bad_body = json.loads(ext_bad_route["result"]["content"][0]["text"])
-    for hidden_r in ("company-wiki", "tmeet", "gcal", "discord-history"):
-        assert hidden_r not in bad_body["accepted_routes"]
-
-    ext_misrouted = await bridge.handle_tools_call(
-        13,
-        {"name": "finance", "arguments": {"route": "company-wiki"}},
-        caller_identity={"token": ext_tok},
-    )
-    mis_body = json.loads(ext_misrouted["result"]["content"][0]["text"])
-    assert "属于 research" not in str(mis_body.get("hint") or "")
-    assert "company-wiki" not in mis_body["accepted_routes"]
-
-    # 4. Web UI / per-turn filter_mcp_registry_for_caller reuses the exact same researchdata sanitization
-    from types import SimpleNamespace
-    from harness.core.mcp_schema import MCPToolInfo
-    from src.dalton import research_source_access as rsa
-
-    rd_tool_infos = [
-        MCPToolInfo(
-            name=t["name"],
-            description=t.get("description", ""),
-            input_schema=t.get("inputSchema", {}),
-            server_name="researchdata",
-        )
-        for t in int_tools
-    ]
-
-    class _FakeRegistry:
-        frozen = True
-        config = None
-        connectors = {"researchdata": SimpleNamespace(tools=rd_tool_infos)}
-
-        def get_all_tools(self) -> dict[str, list[Any]]:
-            return {"researchdata": list(rd_tool_infos)}
-
-        def get_tool_info(self, server_name: str, tool_name: str) -> Any:
-            for item in self.get_all_tools().get(server_name, ()):
-                if item.name == tool_name:
-                    return item
-            return None
-
-    monkeypatch.setattr(
-        rsa, "_load_backend_external_policy", create_autospec(rsa._load_backend_external_policy, return_value=({}, False))
-    )
-
-    filtered_reg, was_filtered = await rsa.filter_mcp_registry_for_caller(
-        _FakeRegistry(), caller_tier="external"
-    )
-    assert was_filtered is True
-    reg_research = filtered_reg.get_tool_info("researchdata", "research")
-    assert reg_research is not None
-    reg_enum = set(reg_research.input_schema["properties"]["route"]["enum"])
-    for hidden_r in ("company-wiki", "tmeet", "gcal", "discord-history"):
-        assert hidden_r not in reg_enum
-    for hidden_prop in ("record_file_id", "time_min", "channel_id"):
-        assert hidden_prop not in reg_research.input_schema["properties"]
-    assert "company-wiki" not in json.dumps(reg_research.to_dict(), ensure_ascii=False).lower()
 
 
 # ---------------------------------------------------------------------------
@@ -2469,8 +1937,6 @@ async def test_write_overrides_aborts_on_decrypt_failure_and_office_copy_mention
             environ={
                 "APP_ENV": "dalton",
                 "DALTON_PROFILE": "everflow",
-                "DALTON_BATCH4_CONNECTORS_ENABLED": "true",
-                "DALTON_BRIDGE_MCP_MODE": "forward_migrated",
             },
             fetch_live=False,
         )
@@ -2615,8 +2081,6 @@ async def test_r5_separation_core_empty_or_core_only_everflow_parity_and_live_fa
         "DALTON_PROFILE": "everflow",
         "DALTON_RESEARCH_HOST_URL": "http://127.0.0.1:8951",
         "DALTON_BATCH3_CONNECTORS_ENABLED": "true",
-        "DALTON_BATCH4_CONNECTORS_ENABLED": "true",
-        "DALTON_BRIDGE_MCP_MODE": "forward_migrated",
         "DALTON_EXTRA_PLUGINS_DIR": "",
     }
     _rev, ef_sources = await rsa.list_research_sources_with_overrides(
@@ -2914,8 +2378,6 @@ async def test_discord_history_hidden_for_external_users_without_changing_settin
             "DALTON_PROFILE": "everflow",
             "DALTON_HOST_PLATFORM": "macos",
             "DALTON_RESEARCH_HOST_URL": "http://127.0.0.1:8951",
-            "DALTON_BATCH4_CONNECTORS_ENABLED": "true",
-            "DALTON_BRIDGE_MCP_MODE": "forward_migrated",
             "DALTON_EXTRA_PLUGINS_DIR": "",
         },
         fetch_live=False,
@@ -3735,8 +3197,6 @@ async def test_demoted_member_old_internal_caller_token_blocked_across_all_three
         environ={
             "APP_ENV": "dalton",
             "DALTON_PROFILE": "everflow",
-            "DALTON_BATCH4_CONNECTORS_ENABLED": "true",
-            "DALTON_BRIDGE_MCP_MODE": "forward_migrated",
         },
     )
     rt = ResearchHostRuntime(

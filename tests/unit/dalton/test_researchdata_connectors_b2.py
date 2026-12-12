@@ -31,7 +31,6 @@ import importlib.util
 import json
 import plistlib
 import re
-import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
@@ -50,95 +49,16 @@ from src.dalton.profile import DeploymentProfile
 from src.dalton.services import transcriptions as svc_transcriptions
 from src.dalton.transcription_service import app as ts_app
 from src.dalton.transcription_service import jobs as ts_jobs
-from src.dalton.transcription_service import owner_lock as ts_lock
 from src.dalton.transcription_service import whisper_worker as ts_whisper
 from src.dalton.transcription_service import worker_base as ts_base
 from src.dalton.transcription_service import worker_registry as ts_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
-if str(BRIDGE_DIR) not in sys.path:
-    sys.path.insert(0, str(BRIDGE_DIR))
-
-import asr_jobs as legacy_asr_jobs  # noqa: E402
-import bridge_subprocess_env  # noqa: E402
-import researchdata_bridge as rb  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _make_bridge(
-    tmp_path: Path,
-    *,
-    jobs_dir: Path | None = None,
-    delay_s: float = 0.01,
-    fixed_text: str | None = None,
-    fail_category: str | None = None,
-    asr_disabled: bool = False,
-    lock_timeout_s: float = 0.15,
-) -> rb.ResearchDataBridge:
-    ocw_root = tmp_path / "ocw"
-    ocw_root.mkdir(parents=True, exist_ok=True)
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("GEMINI_API_KEY=test_key\n", encoding="utf-8")
-
-    cfg = rb.BridgeConfig()
-    cfg.env_path = env_file
-    cfg.token = "mcp-token-bridge"
-    cfg.admin_token = "admin-token-bridge"
-    cfg.research_code = ocw_root
-    cfg.research_home = ocw_root
-    cfg.wiki_ingest_audit_file = tmp_path / "var" / "dalton" / "wiki_ingest_audit.jsonl"
-    cfg.wiki_ingest_temp_dir = tmp_path / "var" / "dalton" / "tmp" / "wiki_ingest"
-    cfg.asr_jobs_dir = jobs_dir or (tmp_path / "var" / "dalton" / "asr_jobs")
-    cfg.asr_fake_delay_s = delay_s
-    cfg.asr_fake_text = fixed_text
-    cfg.asr_fake_fail_category = fail_category
-    cfg.asr_worker_mode = "fake"
-    cfg.asr_disabled = asr_disabled
-    cfg.asr_lock_timeout_s = lock_timeout_s
-    return rb.ResearchDataBridge(cfg)
-
-
-async def _send_bridge_http(
-    bridge: rb.ResearchDataBridge,
-    method: str,
-    path: str,
-    headers: dict[str, str],
-    body_obj: dict[str, Any] | None = None,
-) -> tuple[int, dict[str, Any]]:
-    body_bytes = (
-        json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
-        if body_obj is not None
-        else b""
-    )
-    lines = [f"{method} {path} HTTP/1.1"]
-    for k, v in headers.items():
-        lines.append(f"{k}: {v}")
-    if body_bytes:
-        lines.append(f"Content-Length: {len(body_bytes)}")
-    raw_req = ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8") + body_bytes
-
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw_req)
-    reader.feed_eof()
-
-    written = bytearray()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    writer.write.side_effect = lambda data: written.extend(data)
-    writer.drain.return_value = None
-    writer.wait_closed.return_value = None
-
-    await rb._handle_client(bridge, reader, writer)
-
-    resp_raw = bytes(written).decode("utf-8", errors="replace")
-    head, _, body_text = resp_raw.partition("\r\n\r\n")
-    status_code = int(head.splitlines()[0].split(" ")[1])
-    parsed = json.loads(body_text) if body_text.strip() else {}
-    return status_code, parsed
 
 
 def _sample_submit_payload(
@@ -165,51 +85,7 @@ def _sample_submit_payload(
 
 
 # ---------------------------------------------------------------------------
-# 1. Legacy bridge disable flag skips lock & manager and returns 503
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_bridge_asr_disabled_skips_lock_and_manager_and_returns_503(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    jobs_dir = tmp_path / "asr_jobs"
-    monkeypatch.setenv("DALTON_BRIDGE_ASR_DISABLED", "true")
-    legacy_mgr_spy = create_autospec(legacy_asr_jobs.AsrJobManager)
-    monkeypatch.setattr(legacy_asr_jobs, "AsrJobManager", legacy_mgr_spy)
-
-    bridge = _make_bridge(tmp_path, jobs_dir=jobs_dir, asr_disabled=True)
-    with pytest.raises(rb.BridgeAsrDisabledError):
-        bridge._asr_job_manager()
-    legacy_mgr_spy.assert_not_called()
-    assert not (jobs_dir / ".owner.lock").exists()
-
-    admin_hdr = {"Authorization": f"Bearer {bridge.cfg.admin_token}"}
-    for method, route, body in (
-        ("POST", "/transcriptions", _sample_submit_payload("job_dis_1")),
-        ("GET", "/transcriptions/job_dis_1", None),
-        ("GET", "/transcriptions/job_dis_1/result", None),
-        ("GET", "/transcriptions/job_dis_1/result/raw", None),
-        ("POST", "/transcriptions/job_dis_1/retry", {}),
-        ("POST", "/transcriptions/job_dis_1/cancel", {}),
-    ):
-        code, resp = await _send_bridge_http(bridge, method, route, admin_hdr, body)
-        assert code == 503, f"Expected 503 for {method} {route}, got {code}"
-        assert resp["error_code"] == "asr_disabled"
-
-    # Drain status endpoint remains readable for ops scripts
-    code_dr, resp_dr = await _send_bridge_http(bridge, "GET", "/transcriptions/drain", admin_hdr)
-    assert code_dr == 200
-    assert resp_dr["disabled"] is True
-    assert resp_dr["owner_lock_held"] is False
-    assert resp_dr["ready_for_handoff"] is True
-    legacy_mgr_spy.assert_not_called()
-    assert not (jobs_dir / ".owner.lock").exists()
-    await bridge.close()
-
-
-# ---------------------------------------------------------------------------
-# 3. Drain controls on standalone service and legacy bridge
+# 3. Drain controls on standalone service
 # ---------------------------------------------------------------------------
 
 
@@ -326,40 +202,6 @@ async def test_standalone_service_drain_blocks_new_intake_and_allows_inflight_co
             assert resumed.json()["draining"] is False
     finally:
         await app.state.runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_bridge_drain_blocks_new_intake_and_reports_ready_for_handoff(
-    tmp_path: Path,
-) -> None:
-    jobs_dir = tmp_path / "asr_jobs"
-    bridge = _make_bridge(tmp_path, jobs_dir=jobs_dir, delay_s=0.01)
-    admin_hdr = {"Authorization": f"Bearer {bridge.cfg.admin_token}"}
-    try:
-        code_dr, resp_dr = await _send_bridge_http(
-            bridge, "POST", "/transcriptions/drain", admin_hdr, {"drain": True}
-        )
-        assert code_dr == 200
-        assert resp_dr["draining"] is True
-        assert resp_dr["ready_for_handoff"] is True
-
-        code_sub, resp_sub = await _send_bridge_http(
-            bridge, "POST", "/transcriptions", admin_hdr, _sample_submit_payload("job_bdr_1")
-        )
-        assert code_sub == 503
-        assert resp_sub["error_code"] == "asr_draining"
-
-        code_ret, resp_ret = await _send_bridge_http(
-            bridge, "POST", "/transcriptions/job_bdr_1/retry", admin_hdr, {}
-        )
-        assert code_ret == 503
-        assert resp_ret["error_code"] == "asr_draining"
-
-        code_hz, resp_hz = await _send_bridge_http(bridge, "GET", "/healthz", {})
-        assert code_hz == 200
-        assert resp_hz["asr"]["draining"] is True
-    finally:
-        await bridge.close()
 
 
 @pytest.mark.asyncio
@@ -488,134 +330,6 @@ async def test_standalone_service_drain_during_body_read_rejects_submit_and_retr
         await app.state.runtime.shutdown()
 
 
-@pytest.mark.asyncio
-async def test_bridge_unlocked_after_startup_busy_or_during_drain_returns_503_without_acquiring_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Legacy bridge must not lazily acquire `.owner.lock` or construct AsrJobManager on query/download/cancel after startup lock busy or while draining."""
-    jobs_dir = tmp_path / "asr_jobs"
-
-    # Case 1: Bridge starts while standalone service holds lock -> startup fails to acquire lock.
-    # Even after the standalone service releases the lock (and even if drain is toggled),
-    # status/result/raw/cancel on the unlocked bridge return 503 and NEVER construct AsrJobManager.
-    holder = ts_lock.AsrOwnerLock(jobs_dir, service_name="dalton-transcription")
-    holder.acquire(timeout_s=0.1)
-    try:
-        legacy_mgr_spy = create_autospec(legacy_asr_jobs.AsrJobManager)
-        with monkeypatch.context() as mp:
-            mp.setattr(legacy_asr_jobs, "AsrJobManager", legacy_mgr_spy)
-            bridge_busy = _make_bridge(tmp_path, jobs_dir=jobs_dir, lock_timeout_s=0.05)
-            resumed = bridge_busy.initialize_asr_on_startup()
-            assert resumed == []
-            assert getattr(bridge_busy, "_asr_mgr_instance", None) is None
-            assert bridge_busy._asr_owner_lock is None
-            legacy_mgr_spy.assert_not_called()
-
-            # Drain reports ready_for_handoff=True (no active jobs)
-            admin_hdr = {"Authorization": f"Bearer {bridge_busy.cfg.admin_token}"}
-            dr_code, dr_resp = await _send_bridge_http(
-                bridge_busy, "POST", "/transcriptions/drain", admin_hdr, {"drain": True}
-            )
-            assert dr_code == 200
-            assert dr_resp["ready_for_handoff"] is True
-
-            # Original holder releases lock -> subsequent requests MUST STILL NOT acquire lock
-            holder.release()
-
-            for method, route, body in (
-                ("GET", "/transcriptions/job_any", None),
-                ("GET", "/transcriptions/job_any/result", None),
-                ("GET", "/transcriptions/job_any/result/raw", None),
-                ("POST", "/transcriptions/job_any/cancel", {}),
-            ):
-                code, resp = await _send_bridge_http(bridge_busy, method, route, admin_hdr, body)
-                assert code == 503, f"Expected 503 for {method} {route}, got {code}"
-                assert resp["error_code"] == "asr_owner_lock_busy"
-
-            # Even if drain is cleared without restarting bridge, startup-failed bridge stays unlocked
-            await _send_bridge_http(
-                bridge_busy, "POST", "/transcriptions/drain", admin_hdr, {"drain": False}
-            )
-            code_after, resp_after = await _send_bridge_http(
-                bridge_busy, "GET", "/transcriptions/job_any", admin_hdr
-            )
-            assert code_after == 503
-            assert resp_after["error_code"] == "asr_owner_lock_busy"
-            legacy_mgr_spy.assert_not_called()
-            assert bridge_busy._asr_owner_lock is None
-            await bridge_busy.close()
-    finally:
-        if holder.is_held:
-            holder.release()
-
-    # Case 2: Fresh bridge without a locked manager enters drain -> query/result/raw/cancel return 503 without acquiring lock
-    jobs_dir_2 = tmp_path / "asr_jobs_drain_unlocked"
-    legacy_mgr_spy_2 = create_autospec(legacy_asr_jobs.AsrJobManager)
-    with monkeypatch.context() as mp:
-        mp.setattr(legacy_asr_jobs, "AsrJobManager", legacy_mgr_spy_2)
-        bridge_drain = _make_bridge(tmp_path, jobs_dir=jobs_dir_2, lock_timeout_s=0.05)
-        admin_hdr_2 = {"Authorization": f"Bearer {bridge_drain.cfg.admin_token}"}
-        dr_code2, dr_resp2 = await _send_bridge_http(
-            bridge_drain, "POST", "/transcriptions/drain", admin_hdr_2, {"drain": True}
-        )
-        assert dr_code2 == 200
-        assert dr_resp2["draining"] is True
-        assert dr_resp2["owner_lock_held"] is False
-
-        for method, route, body in (
-            ("GET", "/transcriptions/job_x", None),
-            ("GET", "/transcriptions/job_x/result", None),
-            ("GET", "/transcriptions/job_x/result/raw", None),
-            ("POST", "/transcriptions/job_x/cancel", {}),
-        ):
-            code, resp = await _send_bridge_http(bridge_drain, method, route, admin_hdr_2, body)
-            assert code == 503, f"Expected 503 for {method} {route}, got {code}"
-            assert resp["error_code"] == "asr_not_ready"
-
-        legacy_mgr_spy_2.assert_not_called()
-        assert not (jobs_dir_2 / ".owner.lock").exists()
-        await bridge_drain.close()
-
-    # Case 3: Control — bridge that ALREADY holds lock and manager keeps serving status/result during drain
-    jobs_dir_3 = tmp_path / "asr_jobs_drain_locked"
-    bridge_locked = _make_bridge(
-        tmp_path, jobs_dir=jobs_dir_3, delay_s=0.0, fixed_text="已持锁排水可读。"
-    )
-    admin_hdr_3 = {"Authorization": f"Bearer {bridge_locked.cfg.admin_token}"}
-    try:
-        sub_code, _ = await _send_bridge_http(
-            bridge_locked,
-            "POST",
-            "/transcriptions",
-            admin_hdr_3,
-            _sample_submit_payload("job_locked_drain"),
-        )
-        assert sub_code == 200
-        for _ in range(50):
-            _, st = await _send_bridge_http(
-                bridge_locked, "GET", "/transcriptions/job_locked_drain", admin_hdr_3
-            )
-            if st["job"]["status"] == "succeeded":
-                break
-            await asyncio.sleep(0.01)
-
-        await _send_bridge_http(
-            bridge_locked, "POST", "/transcriptions/drain", admin_hdr_3, {"drain": True}
-        )
-        st_code, st_body = await _send_bridge_http(
-            bridge_locked, "GET", "/transcriptions/job_locked_drain", admin_hdr_3
-        )
-        assert st_code == 200
-        assert st_body["job"]["status"] == "succeeded"
-        res_code, res_body = await _send_bridge_http(
-            bridge_locked, "GET", "/transcriptions/job_locked_drain/result", admin_hdr_3
-        )
-        assert res_code == 200
-        assert res_body["result"]["text"] == "已持锁排水可读。"
-    finally:
-        await bridge_locked.close()
-
-
 # ---------------------------------------------------------------------------
 # 4. Authentication isolation & secret scrubbing
 # ---------------------------------------------------------------------------
@@ -626,7 +340,7 @@ async def test_standalone_service_auth_fail_closed_and_rejects_bridge_tokens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     jobs_dir = tmp_path / "asr_jobs"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "bridge-admin-only")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "research-admin-only")
     monkeypatch.setenv("DALTON_BRIDGE_TOKEN", "bridge-mcp-only")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TOKEN", raising=False)
 
@@ -856,7 +570,6 @@ async def test_backend_transcription_client_profile_and_explicit_url_matrix(
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_SERVICE_URL", raising=False)
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-admin-tok")
     captured.clear()
     with pytest.raises(HTTPException) as exc_ef_unset_url:
         await svc_transcriptions.call_bridge_get_transcription("j1")
@@ -869,7 +582,6 @@ async def test_backend_transcription_client_profile_and_explicit_url_matrix(
     assert captured == []
 
     # 2) EVERFLOW + explicit URL set -> uses standalone service URL + DALTON_TRANSCRIPTION_TOKEN (no bridge fallback)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-admin-tok")
     monkeypatch.setenv("DALTON_TRANSCRIPTION_SERVICE_URL", "http://host.docker.internal:8965")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TOKEN", raising=False)
     assert dalton_settings.get_dalton_transcription_service_url() == "http://host.docker.internal:8965"
@@ -896,7 +608,6 @@ async def test_backend_transcription_client_profile_and_explicit_url_matrix(
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_SERVICE_URL", raising=False)
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TOKEN", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-admin-tok")
     assert dalton_settings.get_dalton_transcription_service_url() == "http://transcription:8965"
     with pytest.raises(HTTPException) as exc_core_unset_missing:
         await svc_transcriptions.call_bridge_get_transcription("j1")
@@ -957,11 +668,10 @@ async def test_backend_client_calls_standalone_service_with_independent_token(
     )
     app.state.runtime.startup()
 
-    # Core profile, DALTON_BRIDGE_ADMIN_TOKEN unset
+    # Core profile
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("DALTON_RESEARCHDATA_URL", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_URL", raising=False)
     monkeypatch.setenv("DALTON_TRANSCRIPTION_SERVICE_URL", "http://transcription:8965")
@@ -1035,168 +745,6 @@ async def test_backend_client_calls_standalone_service_with_independent_token(
         assert all(u.startswith("http://transcription:8965/transcriptions") for u in seen_urls)
         assert all(a == f"Bearer {ts_token}" for a in seen_auth)
     finally:
-        await app.state.runtime.shutdown()
-
-
-# ---------------------------------------------------------------------------
-# 6. Cutover & rollback continuity over shared jobs_dir & asr_usage.jsonl
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_cutover_bridge_to_standalone_preserves_history_inflight_download_cancel_retry_and_usage(
-    tmp_path: Path,
-) -> None:
-    """Simulate full §6.3 cutover from legacy bridge to standalone service on the same temp directory."""
-    jobs_dir = tmp_path / "var" / "dalton" / "asr_jobs"
-    usage_file = jobs_dir / "asr_usage.jsonl"
-
-    # Phase 1: Legacy bridge creates historical succeeded job A, failed job B, interrupted job C, cancel-target job D
-    bridge_ok = _make_bridge(
-        tmp_path, jobs_dir=jobs_dir, delay_s=0.01, fixed_text="历史任务A的转写结果。"
-    )
-    code_a, _ = await bridge_ok.handle_transcription_submit(_sample_submit_payload("job_hist_a"))
-    assert code_a == 200
-    for _ in range(50):
-        _, st_a = await bridge_ok.handle_transcription_status("job_hist_a")
-        if st_a["job"]["status"] == "succeeded":
-            break
-        await asyncio.sleep(0.01)
-    else:
-        pytest.fail("Historical job A did not succeed on legacy bridge")
-    await bridge_ok.close()
-
-    # Failed job B on legacy bridge
-    bridge_fail = _make_bridge(
-        tmp_path, jobs_dir=jobs_dir, delay_s=0.01, fail_category="asr_upstream_timeout"
-    )
-    code_b, _ = await bridge_fail.handle_transcription_submit(_sample_submit_payload("job_fail_b"))
-    assert code_b == 200
-    for _ in range(50):
-        _, st_b = await bridge_fail.handle_transcription_status("job_fail_b")
-        if st_b["job"]["status"] == "failed":
-            break
-        await asyncio.sleep(0.01)
-    else:
-        pytest.fail("Failed job B did not fail on legacy bridge")
-    await bridge_fail.close()
-
-    # Interrupted in-flight job C + queued job D on legacy bridge, then drain + shutdown
-    bridge_slow = _make_bridge(tmp_path, jobs_dir=jobs_dir, delay_s=5.0)
-    await bridge_slow.handle_transcription_submit(_sample_submit_payload("job_inflight_c"))
-    await bridge_slow.handle_transcription_submit(_sample_submit_payload("job_cancel_d"))
-    mgr_slow = bridge_slow._asr_job_manager()
-    for _ in range(50):
-        sc = mgr_slow.read_state("job_inflight_c")
-        sd = mgr_slow.read_state("job_cancel_d")
-        if sc and sc.get("status") == "transcribing" and sd and sd.get("status") == "transcribing":
-            break
-        await asyncio.sleep(0.01)
-    else:
-        pytest.fail("In-flight jobs C/D did not enter transcribing on legacy bridge before drain")
-    assert sd is not None and sd.get("provider_request_ids")
-
-    # Drain legacy bridge and shut down cleanly -> marks C and D interrupted (not cancelled) and releases .owner.lock
-    bridge_slow.set_asr_draining(True)
-    await bridge_slow.close()
-    assert json.loads((jobs_dir / "job_inflight_c" / "state.json").read_text())["interrupted"] is True
-    assert usage_file.is_file()
-    pre_cutover_records = ts_jobs.read_usage_jsonl(usage_file)
-    assert {(r["job_id"], r["attempt"]) for r in pre_cutover_records} == {
-        ("job_hist_a", 1),
-        ("job_fail_b", 1),
-    }
-
-    # Phase 2: Standalone dalton-transcription starts on the SAME jobs_dir & usage_file
-    gate_d = asyncio.Event()
-
-    class _CutoverWorker:
-        worker_name = "cutover-test"
-
-        async def cleanup_job_resources(
-            self, job_id: str, segments: list[dict[str, Any]] | None = None
-        ) -> None:
-            return None
-
-        async def run_job(self, job_state: dict[str, Any], *, on_progress: Any) -> dict[str, Any]:
-            jid = str(job_state["job_id"])
-            if jid == "job_cancel_d":
-                await on_progress({"status": "transcribing", "stage": "transcribing"})
-                await gate_d.wait()
-            return await ts_jobs.FakeAsrWorker(
-                ts_jobs.FakeAsrWorkerConfig(
-                    delay_s=0.01, fixed_text=f"新服务完成:{jid}-a{job_state.get('attempt', 1)}"
-                )
-            ).run_job(job_state, on_progress=on_progress)
-
-    cfg = ts_app.TranscriptionServiceConfig(
-        jobs_dir=jobs_dir,
-        usage_ledger_path=usage_file,
-        token="cutover-ts-token",
-    )
-    app = ts_app.create_app(config=cfg, worker=_CutoverWorker())
-    resumed = app.state.runtime.startup()
-    assert set(resumed) == {"job_inflight_c", "job_cancel_d"}
-
-    try:
-        headers = {"Authorization": "Bearer cutover-ts-token"}
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            # 1) Historical completed job A: query + result + raw stream
-            r_a_st = await client.get("/transcriptions/job_hist_a", headers=headers)
-            assert r_a_st.status_code == 200
-            assert r_a_st.json()["job"]["status"] == "succeeded"
-
-            r_a_res = await client.get("/transcriptions/job_hist_a/result", headers=headers)
-            assert r_a_res.status_code == 200
-            assert r_a_res.json()["result"]["text"] == "历史任务A的转写结果。"
-
-            r_a_raw = await client.get("/transcriptions/job_hist_a/result/raw", headers=headers)
-            assert r_a_raw.status_code == 200
-            assert r_a_raw.json()["job_id"] == "job_hist_a"
-
-            # 2) Interrupted job C: automatically recovered to succeeded
-            for _ in range(50):
-                r_c = await client.get("/transcriptions/job_inflight_c", headers=headers)
-                if r_c.json()["job"]["status"] == "succeeded":
-                    break
-                await asyncio.sleep(0.01)
-            else:
-                pytest.fail("Interrupted job C did not finish after cutover")
-            r_c_res = await client.get("/transcriptions/job_inflight_c/result", headers=headers)
-            assert r_c_res.status_code == 200
-            assert r_c_res.json()["result"]["text"] == "新服务完成:job_inflight_c-a1"
-
-            # 3) Failed job B: retry on new service succeeds (attempt 2)
-            r_b_ret = await client.post("/transcriptions/job_fail_b/retry", headers=headers, json={})
-            assert r_b_ret.status_code == 200
-            assert r_b_ret.json()["job"]["attempt"] == 2
-            for _ in range(50):
-                r_b = await client.get("/transcriptions/job_fail_b", headers=headers)
-                if r_b.json()["job"]["status"] == "succeeded":
-                    break
-                await asyncio.sleep(0.01)
-            else:
-                pytest.fail("Retried job B did not succeed on new service")
-            r_b_res = await client.get("/transcriptions/job_fail_b/result", headers=headers)
-            assert r_b_res.json()["result"]["text"] == "新服务完成:job_fail_b-a2"
-
-            # 4) In-flight job D: cancel on new service succeeds
-            r_d_cancel = await client.post("/transcriptions/job_cancel_d/cancel", headers=headers, json={})
-            assert r_d_cancel.status_code == 200
-            assert r_d_cancel.json()["job"]["status"] == "cancelled"
-
-        # 5) Usage ledger contains deduplicated pre-cutover + post-cutover records
-        all_records = ts_jobs.read_usage_jsonl(usage_file)
-        keys = {(r["job_id"], r["attempt"], r["status"]) for r in all_records}
-        assert ("job_hist_a", 1, "succeeded") in keys
-        assert ("job_fail_b", 1, "failed") in keys
-        assert ("job_fail_b", 2, "succeeded") in keys
-        assert ("job_inflight_c", 1, "succeeded") in keys
-        assert ("job_cancel_d", 1, "cancelled") in keys
-    finally:
-        gate_d.set()
         await app.state.runtime.shutdown()
 
 
@@ -1723,33 +1271,17 @@ async def test_standalone_service_misconfigured_skips_lock_and_recovery_and_repo
 
 @pytest.mark.asyncio
 async def test_everflow_transcription_url_does_not_fall_back_to_legacy_bridge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Everflow fails closed when DALTON_TRANSCRIPTION_SERVICE_URL is unset, ignoring legacy bridge env vars."""
-    bridge_env_path = tmp_path / "researchdata-bridge.env"
-    repo_env_path = tmp_path / ".env"
-
-    meta = bridge_subprocess_env.merge_bridge_and_repo_env_files(
-        bridge_env_path=bridge_env_path,
-        repo_env_path=repo_env_path,
-        default_port="9123",
-        default_python_bin=sys.executable,
-    )
-    assert meta["port"] == 9123
-
-    _, repo_vals = bridge_subprocess_env.parse_env_file_strict(repo_env_path)
-    assert repo_vals["DALTON_RESEARCHDATA_URL"] == "http://host.docker.internal:9123/mcp"
-    assert "DALTON_BRIDGE_PORT" not in repo_vals
-
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
+    monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "http://host.docker.internal:9123/mcp")
     monkeypatch.delenv("DALTON_TRANSCRIPTION_SERVICE_URL", raising=False)
     monkeypatch.delenv("DALTON_TRANSCRIPTION_TOKEN", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_URL", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_PORT", raising=False)
-    for k, v in repo_vals.items():
-        monkeypatch.setenv(k, v)
     monkeypatch.setattr(dalton_settings, "HOST_IP", "")
     monkeypatch.setattr(
         svc_transcriptions,

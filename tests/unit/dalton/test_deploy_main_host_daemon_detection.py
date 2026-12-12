@@ -65,14 +65,13 @@ def _write_plist(path: Path, payload: dict[str, object]) -> None:
         plistlib.dump(payload, fh)
 
 
-def _eval_detectors(repo: Path, base: str, head: str) -> tuple[bool, bool, bool, bool]:
+def _eval_detectors(repo: Path, base: str, head: str) -> tuple[bool, bool, bool]:
     cmd = (
         f'source "{_DEPLOY_SCRIPT}"; '
         f'rh=0; _research_host_code_changed "{base}" "{head}" && rh=1; '
-        f'br=0; _bridge_code_changed "{base}" "{head}" && br=1; '
         f'htd=0; _host_task_daemon_code_changed "{base}" "{head}" && htd=1; '
         f'ae=0; _alphaengine_mcp_code_changed "{base}" "{head}" && ae=1; '
-        f'printf "%s %s %s %s\\n" "$rh" "$br" "$htd" "$ae"'
+        f'printf "%s %s %s\\n" "$rh" "$htd" "$ae"'
     )
     res = subprocess.run(
         ["bash", "-c", cmd],
@@ -83,8 +82,8 @@ def _eval_detectors(repo: Path, base: str, head: str) -> tuple[bool, bool, bool,
         check=True,
     )
     parts = res.stdout.strip().split()
-    assert len(parts) == 4, res.stdout + res.stderr
-    return parts[0] == "1", parts[1] == "1", parts[2] == "1", parts[3] == "1"
+    assert len(parts) == 3, res.stdout + res.stderr
+    return parts[0] == "1", parts[1] == "1", parts[2] == "1"
 
 
 def _init_git_commit_pair(tmp_path: Path, changed_files: dict[str, str]) -> tuple[Path, str, str]:
@@ -111,41 +110,41 @@ def _init_git_commit_pair(tmp_path: Path, changed_files: dict[str, str]) -> tupl
 @pytest.mark.parametrize(
     "changed_files,expected",
     [
-        # src/ or scripts/dalton/ non-doc files -> all 3 Python daemons affected
-        ({"src/dalton/capabilities.py": "x = 2\n"}, (True, True, True, False)),
-        ({"src/dalton/data_jobs/manifest.yaml": "jobs: []\n"}, (True, True, True, False)),
-        ({"plugins/dalton_data/data_jobs/manifest.yaml": "tasks: []\n"}, (True, True, True, False)),
-        ({"scripts/dalton/research_runtime/host_connectors/alphaengine.py": "# v2\n"}, (True, True, True, False)),
-        ({"scripts/dalton/researchdata_bridge.py": "# v2\n"}, (True, True, True, False)),
-        ({"scripts/dalton/ops/prod/host_task_daemon.py": "# v2\n"}, (True, True, True, False)),
+        # src/ or scripts/dalton/ non-doc files -> both Python daemons affected
+        ({"src/dalton/capabilities.py": "x = 2\n"}, (True, True, False)),
+        ({"src/dalton/data_jobs/manifest.yaml": "jobs: []\n"}, (True, True, False)),
+        ({"plugins/dalton_data/data_jobs/manifest.yaml": "tasks: []\n"}, (True, True, False)),
+        ({"scripts/dalton/research_runtime/host_connectors/alphaengine.py": "# v2\n"}, (True, True, False)),
+        ({"scripts/dalton/alphaengine_search_cache.py": "# v2\n"}, (True, True, False)),
+        ({"scripts/dalton/ops/prod/host_task_daemon.py": "# v2\n"}, (True, True, False)),
         # Non-ASCII filename under src/ -> still detected with NUL diff
-        ({"src/dalton/配置说明.json": '{"a": 1}\n'}, (True, True, True, False)),
+        ({"src/dalton/配置说明.json": '{"a": 1}\n'}, (True, True, False)),
         # alphaengine-mcp server change -> also triggers alphaengine-mcp
         (
             {"scripts/dalton/research_runtime/scripts/alphaengine-mcp/server.mjs": "console.log(2);\n"},
-            (True, True, True, True),
+            (True, True, True),
         ),
         # periodic desktop-watchdog.sh -> does NOT trigger alphaengine-mcp restart
         (
             {"scripts/dalton/research_runtime/scripts/alphaengine-mcp/desktop-watchdog.sh": "#!/bin/bash\n"},
-            (True, True, True, False),
+            (True, True, False),
         ),
-        # pyproject.toml / uv.lock -> all 3 Python daemons affected
-        ({"uv.lock": "version = 2\n"}, (True, True, True, False)),
-        ({"pyproject.toml": "[project]\nname='x'\n"}, (True, True, True, False)),
+        # pyproject.toml / uv.lock -> both Python daemons affected
+        ({"uv.lock": "version = 2\n"}, (True, True, False)),
+        ({"pyproject.toml": "[project]\nname='x'\n"}, (True, True, False)),
         # docs / web / *.md / test files -> none affected; migrations ARE affected
-        ({"web/src/App.tsx": "export const App = () => null;\n"}, (False, False, False, False)),
-        ({"docs/runbook.md": "updated\n"}, (False, False, False, False)),
-        ({"scripts/dalton/ops/prod/README.md": "updated\n"}, (False, False, False, False)),
-        ({"src/dalton/docs/notes.txt": "updated\n"}, (False, False, False, False)),
-        ({"src/dalton/test_helper.py": "def test_x(): pass\n"}, (False, False, False, False)),
-        ({"src/dalton/migrations/versions/d099_test.py": "revision = 'd099'\n"}, (True, True, True, False)),
+        ({"web/src/App.tsx": "export const App = () => null;\n"}, (False, False, False)),
+        ({"docs/runbook.md": "updated\n"}, (False, False, False)),
+        ({"scripts/dalton/ops/prod/README.md": "updated\n"}, (False, False, False)),
+        ({"src/dalton/docs/notes.txt": "updated\n"}, (False, False, False)),
+        ({"src/dalton/test_helper.py": "def test_x(): pass\n"}, (False, False, False)),
+        ({"src/dalton/migrations/versions/d099_test.py": "revision = 'd099'\n"}, (True, True, False)),
     ],
 )
 def test_deploy_main_host_daemon_path_detectors(
     tmp_path: Path,
     changed_files: dict[str, str],
-    expected: tuple[bool, bool, bool, bool],
+    expected: tuple[bool, bool, bool],
 ) -> None:
     repo, base, head = _init_git_commit_pair(tmp_path, changed_files)
     assert _eval_detectors(repo, base, head) == expected
@@ -190,7 +189,7 @@ def test_deploy_main_git_mv_out_of_scope_still_matches(tmp_path: Path) -> None:
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "mv out"], check=True)
     head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
 
-    assert _eval_detectors(repo, base, head) == (True, True, True, False)
+    assert _eval_detectors(repo, base, head) == (True, True, False)
 
 
 def _setup_auto_detect_deploy_env(
@@ -348,7 +347,7 @@ exit 0
     rh_env_file = cfg_dir / "research-host.env"
     rh_env_file.write_text(f'DALTON_RESEARCH_ADMIN_TOKEN="{_TEST_RH_ADMIN_TOKEN}"\n', encoding="utf-8")
     br_env_file = cfg_dir / "researchdata-bridge.env"
-    br_env_file.write_text(f'DALTON_BRIDGE_ADMIN_TOKEN="{_TEST_BR_ADMIN_TOKEN}"\n', encoding="utf-8")
+    br_env_file.write_text("# retired\n", encoding="utf-8")
     htd_env_file = cfg_dir / "host-task-daemon.env"
     htd_env_file.write_text(f'DALTON_HOST_TASK_ADMIN_TOKEN="{_TEST_HTD_ADMIN_TOKEN}"\n', encoding="utf-8")
 
@@ -710,9 +709,9 @@ def _run_auto_detect_deploy(
     )
 
 
-def test_deploy_main_only_src_dalton_py_restarts_all_three_host_daemons_with_bridge_drain(tmp_path: Path) -> None:
-    """Modifying only src/dalton/capabilities.py automatically drains and restarts all three
-    Python host daemons (research-host, researchdata-bridge, host-task-daemon)."""
+def test_deploy_main_only_src_dalton_py_restarts_python_host_daemons(tmp_path: Path) -> None:
+    """Modifying only src/dalton/capabilities.py automatically drains and restarts both live
+    Python host daemons (research-host, host-task-daemon)."""
     ctx = _setup_auto_detect_deploy_env(
         tmp_path,
         v2_files={"src/dalton/capabilities.py": "CAP = 2\n"},
@@ -721,14 +720,12 @@ def test_deploy_main_only_src_dalton_py_restarts_all_three_host_daemons_with_bri
     assert res.returncode == 0, res.stdout + res.stderr
     assert "research_host_touched=1" in res.stdout
     assert "research_host_restarted=1" in res.stdout
-    assert "bridge_touched=1" in res.stdout
     assert "host_task_daemon_touched=1" in res.stdout
     assert "pending_host_restarts=none" in res.stdout
-    assert _TEST_BR_ADMIN_TOKEN not in (res.stdout + res.stderr)
+    assert _TEST_RH_ADMIN_TOKEN not in (res.stdout + res.stderr)
 
     events = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert events.index("drain:research-host") < events.index("kickstart:research-host")
-    assert events.index("drain:bridge") < events.index("kickstart:bridge")
     assert events.index("drain:host-task-daemon") < events.index("kickstart:host-task-daemon")
     assert events.index("kickstart:host-task-daemon") < events.index("docker:restart:dalton-langalpha-backend-1")
 
@@ -746,7 +743,6 @@ def test_deploy_main_only_docs_and_web_does_not_restart_host_daemons(tmp_path: P
     res = _run_auto_detect_deploy(ctx, tmp_path, args=["--wait-full-idle"])
     assert res.returncode == 0, res.stdout + res.stderr
     assert "research_host_touched=0" in res.stdout
-    assert "bridge_touched=0" in res.stdout
     assert "host_task_daemon_touched=0" in res.stdout
     assert "alphaengine_mcp_touched=0" in res.stdout
     events = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
@@ -771,42 +767,35 @@ def test_deploy_main_alphaengine_mcp_change_auto_restarts_node_service(tmp_path:
 def test_deploy_main_drain_timeout_records_pending_does_not_revert_and_retries_next_deploy(
     tmp_path: Path,
 ) -> None:
-    """Drain timeout on research-host and bridge:
-    1) First deploy undrains them, skips kickstart, records pending_host_restarts without
+    """Drain timeout on research-host:
+    1) First deploy undrains it, skips kickstart, records pending_host_restarts without
        reverting the deploy (HEAD advances to v2);
     2) Second deploy (touching only web/src/App.tsx) reads the pending state file, retries
-       restarting both daemons, and clears the state file on success."""
+       restarting research-host, and clears the state file on success."""
     rh_to = tmp_path / "rh_drain_timeout.flag"
-    br_to = tmp_path / "br_drain_timeout.flag"
     rh_to.write_text("1", encoding="utf-8")
-    br_to.write_text("1", encoding="utf-8")
 
     ctx = _setup_auto_detect_deploy_env(
         tmp_path,
         v2_files={"src/dalton/capabilities.py": "CAP = 2\n"},
         rh_drain_timeout_file=rh_to,
-        br_drain_timeout_file=br_to,
     )
-    # Deploy 1: drain timeout on research-host & bridge -> skip, undrain, record pending, NO revert
+    # Deploy 1: drain timeout on research-host -> skip, undrain, record pending, NO revert
     res1 = _run_auto_detect_deploy(ctx, tmp_path, args=["--wait-full-idle"])
     assert res1.returncode == 0, res1.stdout + res1.stderr
     assert "research_host_skipped=1" in res1.stdout
-    assert "bridge_skipped=1" in res1.stdout
-    assert "pending_host_restarts=bridge,research_host" in res1.stdout
+    assert "pending_host_restarts=research_host" in res1.stdout
     assert subprocess.check_output(["git", "-C", str(ctx["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx["v2"]
     assert ctx["pending_file"].is_file()
-    assert sorted(ctx["pending_file"].read_text(encoding="utf-8").splitlines()) == ["bridge", "research_host"]
+    assert sorted(ctx["pending_file"].read_text(encoding="utf-8").splitlines()) == ["research_host"]
 
     events1 = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "undrain:research-host" in events1
-    assert "undrain:bridge" in events1
     assert "kickstart:research-host" not in events1
-    assert "kickstart:bridge" not in events1
     assert "kickstart:host-task-daemon" in events1
 
-    # Clear timeout flags & push a frontend-only v3 commit (no src/ or scripts/dalton/ changes)
+    # Clear timeout flag & push a frontend-only v3 commit (no src/ or scripts/dalton/ changes)
     rh_to.unlink()
-    br_to.unlink()
     Path(ctx["events_trace"]).write_text("", encoding="utf-8")
     seed = Path(ctx["seed"])
     (seed / "web/src/App.tsx").write_text("export const v = 3;\n", encoding="utf-8")
@@ -818,14 +807,12 @@ def test_deploy_main_drain_timeout_records_pending_does_not_revert_and_retries_n
     res2 = _run_auto_detect_deploy(ctx, tmp_path, args=["--wait-full-idle"])
     assert res2.returncode == 0, res2.stdout + res2.stderr
     assert "research_host_touched=1" in res2.stdout
-    assert "bridge_touched=1" in res2.stdout
     assert "host_task_daemon_touched=0" in res2.stdout
     assert "pending_host_restarts=none" in res2.stdout
     assert not ctx["pending_file"].exists()
 
     events2 = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "kickstart:research-host" in events2
-    assert "kickstart:bridge" in events2
     assert "kickstart:host-task-daemon" not in events2
 
 
@@ -855,8 +842,8 @@ def test_deploy_main_unconfirmed_undrain_records_pending_and_exits_nonzero_witho
     assert subprocess.check_output(["git", "-C", str(ctx["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx["v2"]
 
 
-def test_deploy_main_only_migration_file_restarts_all_three_host_daemons(tmp_path: Path) -> None:
-    """Modifying only src/dalton/migrations/versions/*.py still triggers all 3 Python host daemons."""
+def test_deploy_main_only_migration_file_restarts_python_host_daemons(tmp_path: Path) -> None:
+    """Modifying only src/dalton/migrations/versions/*.py still triggers both live Python host daemons."""
     ctx = _setup_auto_detect_deploy_env(
         tmp_path,
         v2_files={
@@ -866,11 +853,9 @@ def test_deploy_main_only_migration_file_restarts_all_three_host_daemons(tmp_pat
     res = _run_auto_detect_deploy(ctx, tmp_path, args=["--wait-full-idle"])
     assert res.returncode == 0, res.stdout + res.stderr
     assert "research_host_touched=1" in res.stdout
-    assert "bridge_touched=1" in res.stdout
     assert "host_task_daemon_touched=1" in res.stdout
     events = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "kickstart:research-host" in events
-    assert "kickstart:bridge" in events
     assert "kickstart:host-task-daemon" in events
 
 
@@ -914,29 +899,6 @@ def test_deploy_main_stale_pending_with_drain_401_succeeds_without_revert(tmp_pa
     assert "research_host" in ctx["pending_file"].read_text(encoding="utf-8").splitlines()
     events = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "kickstart:research-host" not in events
-
-
-def test_deploy_main_bridge_kickstart_failure_undrains_live_old_process_and_records_pending(
-    tmp_path: Path,
-) -> None:
-    """When researchdata-bridge kickstart fails while old pid is still running, deploy undrains
-    the bridge and records bridge in the pending restart state file."""
-    br_ks_fail = tmp_path / "br_ks_fail.flag"
-    br_ks_fail.write_text("1", encoding="utf-8")
-    ctx = _setup_auto_detect_deploy_env(
-        tmp_path,
-        v2_files={"src/dalton/capabilities.py": "CAP = 2\n"},
-        br_kickstart_fail_file=br_ks_fail,
-    )
-    res = _run_auto_detect_deploy(ctx, tmp_path, args=["--wait-full-idle"])
-    assert res.returncode != 0
-    assert "recorded bridge as pending restart" in res.stderr
-    assert ctx["pending_file"].is_file()
-    assert "bridge" in ctx["pending_file"].read_text(encoding="utf-8").splitlines()
-    events = Path(ctx["events_trace"]).read_text(encoding="utf-8").splitlines()
-    assert "drain:bridge" in events
-    assert "kickstart:bridge" in events
-    assert "undrain:bridge" in events
 
 
 def test_deploy_main_sigint_during_drain_undrains_and_records_pending(tmp_path: Path) -> None:
@@ -1087,7 +1049,7 @@ async def test_research_host_alphaengine_call_tool_error_logging_rules(
 
     # Case 3: alphaengine_search_cache._warn_degraded & AlphaEngineTeamQueryLogger.log_sync log sanitized paths
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="researchdata_bridge"):
+    with caplog.at_level(logging.WARNING, logger="alphaengine_search_cache"):
         cache_obj = _ae_cache.AlphaEngineSearchCache(tmp_path / f"{long_sha}.sqlite3")
         cache_obj._warn_degraded("open", FileNotFoundError(2, "No such file or directory", str(cache_obj.db_path)))
         assert any(

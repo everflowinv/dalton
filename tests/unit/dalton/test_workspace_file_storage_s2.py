@@ -1220,7 +1220,6 @@ class TestDownloadTicket:
     def test_no_secret_seeds_issues_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("JWT_SIGNING_SECRET", raising=False)
         monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
-        monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
         assert (
             download_ticket.issue_download_ticket(
                 user_id="u-1", workspace_id="ws-1", path="a.bin", backup_ok=True

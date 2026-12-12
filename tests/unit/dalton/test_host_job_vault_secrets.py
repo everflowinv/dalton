@@ -35,7 +35,11 @@ if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
 import bridge_subprocess_env as bse  # noqa: E402
-import researchdata_bridge as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_runner import helpers as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_runner.manager import (  # noqa: E402
+    HostRunnerConfig,
+    HostTaskManager,
+)
 
 PIPELINE_SECRETS = [
     "GEMINI_API_KEY",
@@ -207,7 +211,7 @@ async def test_post_bridge_host_run_forwards_secrets_and_strip_helper_removes_se
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DALTON_HOST_RUNNER_URL", "http://127.0.0.1:8952")
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "admin-tok-test")
+    monkeypatch.setenv("DALTON_HOST_TASK_ADMIN_TOKEN", "admin-tok-test")
     captured: list[dict[str, Any]] = []
 
     mock_resp = create_autospec(httpx.Response, instance=True)
@@ -287,8 +291,11 @@ async def test_bridge_host_run_enforces_manifest_vault_whitelist_and_masks_logs(
     monkeypatch.setenv("SEED_ASR_APP_ID", "bridge-asr-should-not-leak")
     monkeypatch.setenv("GEMINI_API_KEY", "bridge-gemini-stale-should-be-wiped")
 
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = data_root
+    cfg = HostRunnerConfig(
+        data_tasks_data_root=data_root,
+        research_home=tmp_path,
+        repo_python=Path(sys.executable),
+    )
     tracked_procs: dict[int, tuple[str, str]] = {}
 
     def _ps_for_bridge() -> list[tuple[int, int, str, str]]:
@@ -322,8 +329,7 @@ async def test_bridge_host_run_enforces_manifest_vault_whitelist_and_masks_logs(
         create_autospec(asyncio.create_subprocess_exec, side_effect=_wrapped_create_subproc),
     )
 
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(
         rb._list_host_processes_ps, side_effect=_ps_for_bridge
     )
@@ -333,7 +339,7 @@ async def test_bridge_host_run_enforces_manifest_vault_whitelist_and_masks_logs(
     vault_svc = "vault-internal-tok-67890"
     spoof_val = "spoof-undeclared-val-999"
 
-    with caplog.at_level(logging.WARNING, logger="researchdata_bridge"):
+    with caplog.at_level(logging.WARNING, logger="dalton.host_runner"):
         code, payload = await bridge.handle_data_task_host_run(
             {
                 "generation": 1,
@@ -398,13 +404,13 @@ def test_build_host_task_subprocess_env_blocks_bridge_secrets_and_smuggled_plain
             "OPENAI_API_KEY": "bridge-openai",
             "FEISHU_APP_SECRET": "bridge-feishu",
             "INTERNAL_SERVICE_TOKEN": "bridge-internal-svc-tok",
-            "DALTON_BRIDGE_ADMIN_TOKEN": "bridge-admin",
+            "DALTON_HOST_TASK_ADMIN_TOKEN": "host-task-admin",
             "BASH_ENV": "/tmp/evil.sh",
             "GEMINI_API_KEY": "bridge-stale-gemini",
         },
         allowed_secrets={
             "GEMINI_API_KEY": "vault-gemini",
-            "DALTON_BRIDGE_ADMIN_TOKEN": "cannot-reinject",
+            "DALTON_HOST_TASK_ADMIN_TOKEN": "cannot-reinject",
             "BASH_ENV": "cannot-reinject",
         },
         plain_env={
@@ -421,7 +427,7 @@ def test_build_host_task_subprocess_env_blocks_bridge_secrets_and_smuggled_plain
         "OPENAI_API_KEY",
         "FEISHU_APP_SECRET",
         "INTERNAL_SERVICE_TOKEN",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
+        "DALTON_HOST_TASK_ADMIN_TOKEN",
         "BASH_ENV",
         "SEED_ASR_ACCESS_KEY",
         "PYTHONSTARTUP",
@@ -455,8 +461,11 @@ async def test_undeclared_host_task_never_inherits_internal_service_token_or_mis
     monkeypatch.setenv("SEED_ASR_ACCESS_KEY", "bridge-host-asr-key-secret")
     monkeypatch.setenv("GEMINI_API_KEY", "bridge-host-gemini-secret")
 
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = data_root
+    cfg = HostRunnerConfig(
+        data_tasks_data_root=data_root,
+        research_home=tmp_path,
+        repo_python=Path(sys.executable),
+    )
     tracked: dict[int, tuple[str, str]] = {}
 
     def _ps_rows() -> list[tuple[int, int, str, str]]:
@@ -478,8 +487,7 @@ async def test_undeclared_host_task_never_inherits_internal_service_token_or_mis
         tracked[int(proc.pid)] = ("Sat Nov  7 10:00:00 2026", " ".join(str(a) for a in args))
         return proc
 
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(
         rb._list_host_processes_ps, side_effect=_ps_rows
     )
@@ -546,8 +554,11 @@ async def test_host_run_outbox_redaction_failure_blocks_delivery_and_hides_final
         encoding="utf-8",
     )
 
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = data_root
+    cfg = HostRunnerConfig(
+        data_tasks_data_root=data_root,
+        research_home=tmp_path,
+        repo_python=Path(sys.executable),
+    )
     tracked: dict[int, tuple[str, str]] = {}
 
     def _ps_rows() -> list[tuple[int, int, str, str]]:
@@ -569,8 +580,7 @@ async def test_host_run_outbox_redaction_failure_blocks_delivery_and_hides_final
         tracked[int(proc.pid)] = ("Sat Nov  7 10:00:00 2026", " ".join(str(a) for a in args))
         return proc
 
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(
         rb._list_host_processes_ps, side_effect=_ps_rows
     )
@@ -631,8 +641,11 @@ async def test_host_run_outbox_staging_allows_read_modify_write_append_and_clean
         encoding="utf-8",
     )
 
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = data_root
+    cfg = HostRunnerConfig(
+        data_tasks_data_root=data_root,
+        research_home=tmp_path,
+        repo_python=Path(sys.executable),
+    )
     tracked: dict[int, tuple[str, str]] = {}
 
     def _ps_rows() -> list[tuple[int, int, str, str]]:
@@ -654,8 +667,7 @@ async def test_host_run_outbox_staging_allows_read_modify_write_append_and_clean
         tracked[int(proc.pid)] = ("Sat Nov  7 10:00:00 2026", " ".join(str(a) for a in args))
         return proc
 
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    bridge = HostTaskManager(cfg)
     bridge._host_ps_list_fn = create_autospec(rb._list_host_processes_ps, side_effect=_ps_rows)
     bridge._host_task_command_override = [sys.executable, str(probe)]
 

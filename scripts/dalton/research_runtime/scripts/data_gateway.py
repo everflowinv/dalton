@@ -66,10 +66,10 @@ NATIVE_SOURCES = {
 }
 
 
-def _read_bridge_env_fallback(key: str) -> str:
+def _read_research_host_env_fallback(key: str) -> str:
     env_file = Path(
-        os.environ.get("DALTON_BRIDGE_ENV_FILE", "").strip()
-        or (Path.home() / ".config" / "dalton" / "researchdata-bridge.env")
+        os.environ.get("DALTON_RESEARCH_HOST_ENV_FILE", "").strip()
+        or (Path.home() / ".config" / "dalton" / "research-host.env")
     ).expanduser()
     if not env_file.is_file():
         return ""
@@ -94,7 +94,7 @@ def _read_bridge_env_fallback(key: str) -> str:
 def _resolve_guidepoint_mcp_url() -> str:
     return (
         os.environ.get("DALTON_GUIDEPOINT_MCP_URL", "").strip()
-        or _read_bridge_env_fallback("DALTON_GUIDEPOINT_MCP_URL")
+        or _read_research_host_env_fallback("DALTON_GUIDEPOINT_MCP_URL")
         or NATIVE_SOURCES["guidepoint"]
     )
 
@@ -102,7 +102,7 @@ def _resolve_guidepoint_mcp_url() -> str:
 def _resolve_research_host_token() -> str:
     return (
         os.environ.get("DALTON_RESEARCH_HOST_TOKEN", "").strip()
-        or _read_bridge_env_fallback("DALTON_RESEARCH_HOST_TOKEN")
+        or _read_research_host_env_fallback("DALTON_RESEARCH_HOST_TOKEN")
     )
 
 
@@ -120,7 +120,7 @@ def _is_host_direct_paused() -> bool:
         return False
     env_flag = (
         os.environ.get("DALTON_HOST_DIRECT_PAUSED", "").strip()
-        or _read_bridge_env_fallback("DALTON_HOST_DIRECT_PAUSED").strip()
+        or _read_research_host_env_fallback("DALTON_HOST_DIRECT_PAUSED").strip()
     )
     if env_flag.lower() in ("1", "true", "yes", "on"):
         return True

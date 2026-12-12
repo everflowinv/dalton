@@ -188,7 +188,7 @@ def test_native_endpoint_build_logs_remap_info_once(
 ) -> None:
     """First client build on a native endpoint logs one INFO naming both hosts — never credentials — and the cached second build logs nothing new."""
     client = sac.VolcTosClient(_test_credentials("tos-cn-beijing.volces.com"))
-    with caplog.at_level(logging.INFO, logger="researchdata-bridge"):
+    with caplog.at_level(logging.INFO, logger="seed_asr_client"):
         built = client._get_s3_client()
         assert built is not None
         # Second call returns the cached client; no additional remap record.
@@ -211,7 +211,7 @@ def test_s3_compatible_endpoint_build_has_no_remap_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An already S3-compatible endpoint builds a client with no remap INFO record."""
-    with caplog.at_level(logging.INFO, logger="researchdata-bridge"):
+    with caplog.at_level(logging.INFO, logger="seed_asr_client"):
         built = sac.VolcTosClient(
             _test_credentials("tos-s3-cn-beijing.volces.com")
         )._get_s3_client()

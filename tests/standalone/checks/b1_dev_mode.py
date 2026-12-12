@@ -71,7 +71,6 @@ FAKE_API_KEY = "sk-fake-standalone-ci-0001"
 CHAT_UPLOAD_PART_SIZE = 8 * 1024 * 1024
 
 BATCH1_FORBIDDEN_IMAGE_PATHS = (
-    "scripts/dalton/researchdata_bridge.py",
     "scripts/dalton/research_runtime/",
     "scripts/dalton/ops/",
     "integrations/dalton-channel-gateway/",

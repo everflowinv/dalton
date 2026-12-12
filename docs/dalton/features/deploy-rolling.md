@@ -17,7 +17,7 @@
 | **2. 后端镜像瘦身** | 保持 `backend` 与 `crawler` 共用同一镜像以复用磁盘层；第一阶段在 `scripts/dalton/Dockerfile.dalton` 中为 `uv`（Python 包管理器）启用 `--no-cache` 并清理 `apt`（Debian 软件包管理器）索引列表与 `uv` 缓存；因爬虫第 2、3 层经 Scrapling 0.4.7 传入 `channel: "chromium"`，默认继续安装完整 Chromium，`--only-shell` 保留为显式构建参数选项（`ARG INSTALL_FULL_CHROMIUM=true`，设为 `false` 才仅装 shell）。 | 第一阶段仅清缓存即可缩减约 **600 MB – 1.0 GB**，零行为风险；后续改造 Scrapling 通道后再切换 `--only-shell` 默认。 |
 | **3. 两份后端轮换** | 维护两个固定命名的后端容器槽位 `backend-blue`（`127.0.0.1:8001`）与 `backend-green`（`127.0.0.1:8002`），每个槽位挂载各自提交导出的只读源码版本目录（保障代码快进合并时旧后端文件维持原状）；让 `edge` 容器内的 Caddy（支持配置热重载的反向代理与静态网页服务器）同时监听 `:8088`（公网入口）与 `:8000`（本机内部入口，统一承接渠道网关、沙箱回调与看门狗巡检）；新后端以预热状态拉起并通过健康检查后，锁定旧后端停止领取后台任务、放开新后端并执行 `caddy reload` 毫秒级切流；旧后端仅保留存量流式对话与子代理自然跑完后停机回收内存。数据库迁移抽离为独立一次性 `migrate` 容器，常规轮换只执行向前兼容迁移。 | 部署期间 API（Application Programming Interface，应用编程接口）与流式对话**全程保持连通**；异常回退从重启等待 90 秒缩短为 **3 秒热切回旧容器**。 |
 | **4. 后端排空模式（开发分支 lane 142）去向** | **合入约 75% 的核心底座，精简移除约 25% 的过渡表与重放补丁**：保留 `dalton_backend_drain` 表（已内置 `target` 槽位主键）、`src.server.ops.drain` 命令行工具、各任务领取点的事务锁门禁及部署脚本有界排空；**移除 `dalton_drain_deferred_triggers` 延迟价格重放表及相关逻辑**（由此直接消除第 3 轮审查的前 2 个高优先级竞态问题），并用约 20 行代码修完其余 3 个高优先级边角（`REPEATABLE READ`〔可重复读事务隔离级别〕一致性状态快照、启动清理保留 `restarting` 重启中状态、`upgrade.sh` 校验容器查询退出码），在第一阶段一并上线。 | 第一阶段立刻将“苦等 159 分钟全空闲”缩短为“最多等 15 分钟有界排空”，且排空接口原样供第二阶段双后端轮换直接调用。 |
-| **5. 宿主机服务策略** | **研究宿主、研究数据桥、渠道网关均保持单实例原地切换**（三者分别受 Guidepoint〔专家访谈数据源〕排他文件锁、转写 `.owner.lock` 文件锁和渠道长连接单活租约约束，适合单实例运行）；在边缘 `:8000` 统一代理下，日常纯后端发布期间**渠道网关保持常驻运行**，仅在网关自身代码变更时重启；为研究数据桥补齐重启前排空，将启动就绪超时从 120 秒放宽至 180 秒，并将慢速远端转写对账移至端口监听后异步执行。 | 保持单实例独占锁语义与渠道长连接稳定，消除研究数据桥启动 125 秒触发整次部署回退的问题。 |
+| **5. 宿主机服务策略** | **研究宿主（`:8951`）、宿主任务守护进程（`:8952`）、独立转写服务（`:8965`）与渠道网关（`:8962`）均保持单实例原地切换**（分别受 Guidepoint〔专家访谈数据源〕排他文件锁、宿主任务互斥锁、转写 `.owner.lock` 文件锁和渠道长连接单活租约约束，适合单实例运行）；在边缘 `:8000` 统一代理下，日常纯后端发布期间**渠道网关保持常驻运行**，仅在网关自身代码变更时重启；研究宿主与宿主任务守护进程均已具备重启前 `/admin/drain` 有界排空与健康校验。 | 保持单实例独占锁语义与渠道长连接稳定，消除宿主机服务重启时的在途请求中断。 |
 
 ---
 
@@ -299,23 +299,15 @@ flowchart TB
 
 ## 5. 宿主机服务的重启与排空策略
 
-生产机宿主机上由 macOS `launchd`（系统服务守护管理器）托管的服务共涉及研究宿主、AlphaEngine MCP、研究数据桥与渠道网关（`scripts/dalton/ops/prod/deploy_main.sh:42-58`、`docs/dalton/OPERATIONS.md:168-179`）。逐项核查结论为：**全部采用单实例原地切换方案，并为研究数据桥补齐排空与启动异步化**。
+生产机宿主机上由 macOS `launchd`（系统服务守护管理器）托管的常驻服务包括研究宿主（`:8951`）、AlphaEngine MCP（`:8950`）、宿主任务守护进程（`:8952`）、独立转写服务（`:8965`）与渠道网关（`:8962`）（`scripts/dalton/ops/prod/deploy_main.sh`、`docs/dalton/OPERATIONS.md`）。逐项核查结论为：**全部采用单实例原地切换方案**。（原单进程旧数据桥已于 2026-12-12 退役，历史设计见 git 记录，原桥接职责已分别由 `:8951`、`:8952`、`:8965` 与 `:8962` 独立承接。）
 
 | 宿主机服务与监听地址 | 现有重启机制与代码位置 | 为何采用单实例方案 | 本方案改进点 |
 |---|---|---|---|
-| **研究宿主 `com.dalton.research-host`**（`127.0.0.1:8951`） | 仅在传 `--bridge` 或 `--research-host` 时重启；已具备 `POST :8951/admin/drain` 排空等待 `in_flight == 0`（30 秒预算）、新 PID（进程标识符）核对、`:8951/healthz` 校验及失败自动恢复接单（`deploy_main.sh:5363-5558, 8763-8828`）。 | 持有 Guidepoint 令牌刷新的排他归属锁（`owner_lock_held`），同机启动第二实例会因锁冲突进入 `standby` 待机态；日常常规发布保持该进程常驻运行。 | **保持现状**（现有排空与回退闭环已完备）。 |
-| **AlphaEngine MCP `com.dalton.alphaengine-mcp`**（`127.0.0.1:8950`） | 仅在传 `--bridge` 且已在 `launchd` 加载时重启并校验只读 `tools/list`（`deploy_main.sh:8830-8845`）。 | 绑定宿主机桌面会话与 macOS 钥匙串登录态，仅在桥接升级时偶发重启，耗时数秒。 | **保持现状**。 |
-| **研究数据桥 `com.dalton.researchdata-bridge`**（`127.0.0.1:8960`） | 仅在传 `--bridge` 时 `launchctl kickstart -k` 重启，以单次 35 秒、总计 120 秒预算轮询 `:8960/healthz` 要求 `ok: true` 且 `server_version != "unknown"`（`deploy_main.sh:47-48, 5560-5603, 8847-8861`）。 | 启动时需独占转写任务目录排他锁 `.owner.lock`（`scripts/dalton/researchdata_bridge.py:22246-22268`；若锁仍由旧进程持有，新进程会将 `_asr_startup_lock_failed` 置为 `True` 并对后续转写返回 HTTP 503〔服务暂时不可用〕），同时管理宿主机数据任务进程组账本（`:22717-22721`）。 | **单实例原地重启 + 3 项定向改进**（见下方说明），彻底解决启动 125 秒超过 120 秒预算回退的问题。 |
-| **渠道网关 `com.dalton.channel-gateway`**（`127.0.0.1:8962`） | 仅在网关代码树变更或传 `--gateway` 时，在 `.deploy-releases/<id>/` 预构建后原子切换 `.deploy-current` 符号链接并 `kickstart -k` 重启（`deploy_main.sh:3236-3430, 8973-9029`）。 | 维持飞书、Discord 长连接与微信会话，同时运行两份会导致同一机器人账号重复建连被平台断开及消息重复；代码已通过 `GatewayLeaseManager`（`integrations/dalton-channel-gateway/src/gateway-lease.ts:8-11`，45 秒租约）与数据库世代锁（`src/dalton/database/channel_gateway.py:9`）强制单活。 | **保持原子符号链接切换**：① 日常纯后端发布期间，依托第 3 节 `edge` `:8000` 内部代理，**渠道网关保持常驻连线**；② 网关代码变更时，编译移至远程构建机，本机切换重启仅需 2–5 秒并通过 `watch_reconnect` 自动恢复会话跟踪。 |
-
-### 研究数据桥“启动 125 秒超过 120 秒预算回退”的根因与改进
-
-核查 `scripts/dalton/researchdata_bridge.py:30510-30545` 与 `:29445-29456`：桥接进程在调用 `asyncio.start_server`（`:30541` 打开 `:8960` 端口）**之前**，在主协程中串行执行了 4 个重步骤：① 拉起 `researchdata_mcp.py` 子进程执行 `stdio`（标准输入输出管道）初始化获取 `server_version`（`:30512` → `:10282-10309`）；② **同步阻塞**获取 `.owner.lock` 并恢复所有未完成的录音转写任务 `initialize_asr_on_startup()`（`:30519` → `:22246-22272`）；③ 扫描宿主机进程表清理遗留数据任务进程组（`:30522`）；④ 初始化 AlphaEngine 状态（`:30526`）。当生产机刚跑完本地镜像/前端构建导致内存紧张与外置盘繁忙时，Python 模块冷导入叠加子进程初始化与转写恢复很容易超过 120 秒（如曾实测耗时 125 秒），触发整次部署回退。
-
-**三项改进措施（纳入第三阶段）**：
-1. **远程构建消除宿主机资源争抢**（第一阶段上线后即生效，冷启动耗时大幅回落）；
-2. **补齐桥接重启前有界排空**：在 `deploy_main.sh:8847` 重启 `researchdata-bridge` 前，复用 `wait_backend_idle.sh:306-330` 已有的 `:8960/admin/drain` 协议先发起有界排空（默认 30 秒），让在途的向量嵌入（`/embed`）或资料入库请求平稳完成；
-3. **启动非阻塞化与预算放宽**：在 `researchdata_bridge.py:30519` 监听前仅同步获取 `.owner.lock` 排他锁（保持单实例锁语义），将耗时的未完结转写任务远端恢复移至 `start_server` 之后的后台任务中执行；同时将 `deploy_main.sh:47` 的 `DALTON_BRIDGE_WAIT_TIMEOUT` 默认值从 `120` 秒调整为 `180` 秒。
+| **研究宿主 `com.dalton.research-host`**（`127.0.0.1:8951`） | 相关代码变更、传 `--bridge` 或 `--research-host` 时重启；已具备 `POST :8951/admin/drain` 排空等待 `in_flight == 0`（30 秒预算）、新 PID（进程标识符）核对、`:8951/healthz` 校验及失败自动恢复接单。 | 持有 Guidepoint 令牌刷新的排他归属锁（`owner_lock_held`），同机启动第二实例会因锁冲突进入 `standby` 待机态；日常纯后端发布保持该进程常驻运行。 | **保持现状**（现有排空与回退闭环已完备）。 |
+| **AlphaEngine MCP `com.dalton.alphaengine-mcp`**（`127.0.0.1:8950`） | 相关代码变更或传 `--bridge` 且已在 `launchd` 加载时重启并校验只读 `/mcp` `tools/list`。 | 绑定宿主机桌面会话与 macOS 钥匙串登录态，仅在对应服务升级时重启，耗时数秒。 | **保持现状**。 |
+| **宿主任务守护进程 `com.dalton.host-task-daemon`**（`127.0.0.1:8952`） | 相关代码变更或传 `--bridge` 且已在 `launchd` 加载时执行离线 `--self-test`、`:8952/admin/drain` 排空、`launchctl kickstart -k` 与 `:8952/healthz` 校验。 | 独占宿主机数据任务运行锁并管理任务进程组账本，适合单实例运行。 | **保持现状**（已具备排空与健康校验闭环）。 |
+| **独立转写服务 `com.dalton.transcription`**（`127.0.0.1:8965`） | 独立托管音频转写与 `.owner.lock` 排他锁，不随常规后端发布重启。 | 独占转写任务目录排他锁 `.owner.lock`，避免重复恢复或竞争同一任务状态。 | **保持现状**。 |
+| **渠道网关 `com.dalton.channel-gateway`**（`127.0.0.1:8962`） | 仅在网关代码树变更或传 `--gateway` 时，在 `.deploy-releases/<id>/` 预构建后原子切换 `.deploy-current` 符号链接并 `kickstart -k` 重启。 | 维持飞书、Discord 长连接与微信会话，同时运行两份会导致同一机器人账号重复建连被平台断开及消息重复；代码已通过 `GatewayLeaseManager`（`integrations/dalton-channel-gateway/src/gateway-lease.ts:8-11`，45 秒租约）与数据库世代锁（`src/dalton/database/channel_gateway.py:9`）强制单活。 | **保持原子符号链接切换**：① 日常纯后端发布期间，依托第 3 节 `edge` `:8000` 内部代理，**渠道网关保持常驻连线**；② 网关代码变更时，编译移至远程构建机，本机切换重启仅需 2–5 秒并通过 `watch_reconnect` 自动恢复会话跟踪。 |
 
 ---
 
@@ -358,15 +350,13 @@ flowchart TB
   - 单次部署异常：执行回退命令在 3 秒内将 `backend_upstream.caddy` 与 `web/releases/current` 指回仍在运行的旧后端槽位并 `caddy reload`；
   - 架构级回退：还原 `docker-compose.dalton.yml` 与 `Caddyfile` 为单 `backend` 直绑 `127.0.0.1:8000` 模式。
 
-### 第三阶段：宿主机研究数据桥排空与启动异步化 + 远程构建机磁盘自动清理
+### 第三阶段：远程构建机磁盘自动清理
 
-- **目标**：消除 `--bridge` 部署时研究数据桥启动慢引发的超时回退，实现远程构建机无人值守空间自洁。
+- **目标**：实现远程构建机无人值守空间自洁。（原计划中的旧数据桥排空与启动优化已随旧桥于 2026-12-12 退役而结束，见 git 记录。）
 - **改动文件范围**：
-  - `scripts/dalton/researchdata_bridge.py`：监听前仅同步获取 `.owner.lock`，将未完结转写任务远端恢复移入监听启动后的后台协程；
-  - `scripts/dalton/ops/prod/deploy_main.sh`：重启研究数据桥前增加 `:8960/admin/drain` 有界排空（30 秒），默认 `DALTON_BRIDGE_WAIT_TIMEOUT` 提升至 `180` 秒；
   - `scripts/dalton/ops/prod/remote_build.sh`：构建成功后自动保留构建机最近 3 个候选镜像并清理悬空层与旧压缩包。
-- **验收方法**：在存量未完成转写任务与模拟慢速子进程初始化下执行 `deploy_main.sh --bridge`，验证排空、重启与健康检查一次通过。
-- **回退办法**：回退桥接提交并通过 `launchctl kickstart -k gui/$(id -u)/com.dalton.researchdata-bridge` 恢复。
+- **验收方法**：在远程构建机连续执行多轮构建，验证仅保留最近 3 个候选镜像且悬空层与旧压缩包按预期清理。
+- **回退办法**：回退构建清理提交或设置 `DALTON_REMOTE_BUILD_KEEP_STAGING=1` 保留暂存产物。
 
 ---
 

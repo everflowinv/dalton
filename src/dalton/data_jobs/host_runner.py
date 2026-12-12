@@ -18,7 +18,6 @@ from src.dalton.data_jobs.runner_wrapper import (
     EXIT_CODE_TOTAL_TIMEOUT,
 )
 from src.dalton.settings import (
-    get_dalton_bridge_admin_token,
     get_dalton_host_runner_base_url,
     get_dalton_host_task_admin_token,
     has_explicit_host_runner_url,
@@ -131,11 +130,11 @@ async def _post_bridge_data_tasks(
             "host_runner_unconfigured",
             "host task runner URL is not configured",
         )
-    token = get_dalton_host_task_admin_token() or get_dalton_bridge_admin_token()
+    token = get_dalton_host_task_admin_token()
     if not token:
         raise HostBridgeError(
             "bridge_unauthorized",
-            "DALTON_HOST_TASK_ADMIN_TOKEN / DALTON_BRIDGE_ADMIN_TOKEN is not configured",
+            "DALTON_HOST_TASK_ADMIN_TOKEN is not configured",
         )
     headers: dict[str, str] = {
         "Content-Type": "application/json",

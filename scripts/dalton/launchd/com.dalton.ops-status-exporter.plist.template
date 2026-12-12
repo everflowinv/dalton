@@ -3,7 +3,7 @@
 <!--
   LaunchAgent template for Dalton host operational jobs status exporter (runs every 60s).
   Writes var/dalton/ops_jobs_status.json (freshness TTL 300s) consumed by the backend
-  system-jobs service without querying researchdata_bridge /jobs/ops.
+  system-jobs service.
   Install to ~/Library/LaunchAgents/com.dalton.ops-status-exporter.plist:
     1. Replace __PYTHON_BIN__, __REPO__, __HOME__, and __LOG_DIR__ with host paths.
     2. Load with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.ops-status-exporter.plist

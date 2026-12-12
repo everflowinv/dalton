@@ -13,8 +13,9 @@ Enforces four gates:
      (public host, 4 public plugins, `scripts/standalone/`, `deploy/standalone/`,
      `docker-compose.core.yml`, `.env.core.example`, `config.core.yaml`, `agent_config.core.yaml`),
      PLUS whole-export zero hits for newly migrated commercial host classes/domains.
-  4. Zero Everflow-only skill or report-profile names in Core source trees (`src/harness`,
-     `web/src`; test files and listed known exceptions skipped), in the repo and the export.
+  4. Zero Everflow-only skill, report-profile, or plugin backend module names in Core source
+     trees (`src/harness`, `src/dalton`, `web/src`; test files and listed known exceptions
+     skipped), in the repo and the export.
 """
 
 from __future__ import annotations
@@ -351,14 +352,22 @@ def _scan_export_for_forbidden_regex(
 
 
 def _scan_core_source_for_skill_names(
-    base_root: Path, skill_names: tuple[str, ...], declarations_root: Path | None = None
+    base_root: Path,
+    skill_names: tuple[str, ...],
+    declarations_root: Path | None = None,
+    *,
+    git_ref: str | None = None,
 ) -> list[dict[str, object]]:
-    """Everflow-only skill or report-profile names in Core source trees (tests and known exceptions skipped).
+    """Everflow-only skill, report-profile, or plugin backend module names in Core source trees
+    (tests and known exceptions skipped).
 
-    Report profiles are read from the skills under *declarations_root* (default: this checkout)."""
+    Declarations are read from *declarations_root* (default: this checkout), or from
+    *git_ref* inside it when given."""
     terms = tuple(
         t.casefold()
-        for t in _RELEASE_EXCLUSIONS.core_source_skill_name_terms(skill_names, declarations_root)
+        for t in _RELEASE_EXCLUSIONS.core_source_skill_name_terms(
+            skill_names, declarations_root, git_ref=git_ref
+        )
     )
     hits: list[dict[str, object]] = []
     for path in _iter_text_files(base_root, CORE_SOURCE_SCAN_DIRS):
@@ -394,6 +403,7 @@ def check_core_release_package(
     repo_root: Path | None = None,
     export_dir: Path | None = None,
     include_ci: bool = False,
+    git_ref: str | None = None,
 ) -> CheckReport:
     """Run all Standalone Core release isolation and zero-leak checks."""
     report = CheckReport()
@@ -452,7 +462,10 @@ def check_core_release_package(
             exempt_ci_test_paths=include_ci,
         )
         report.core_source_skill_name_hits += _scan_core_source_for_skill_names(
-            resolved_export, export_skills
+            resolved_export,
+            export_skills,
+            declarations_root=resolved_repo,
+            git_ref=git_ref,
         )
 
     return report
@@ -462,6 +475,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Out-of-package Standalone Core release verification gate")
     parser.add_argument("--repo-root", default=None, help="Repository root to check migrated public source dirs")
     parser.add_argument("--export-dir", default=None, help="Exported Standalone Core directory to check")
+    parser.add_argument(
+        "--ref",
+        default=None,
+        help="Git commit/ref being packaged (used to read plugin backend module names via git ls-tree)",
+    )
     parser.add_argument(
         "--include-ci",
         action="store_true",
@@ -480,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         repo_root=repo_root,
         export_dir=export_dir,
         include_ci=args.include_ci,
+        git_ref=args.ref,
     )
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

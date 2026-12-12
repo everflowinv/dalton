@@ -59,7 +59,7 @@ bash scripts/dalton/ops/prod/deploy_main.sh
 bash scripts/dalton/ops/prod/deploy_main.sh --local-build
 # 变更了 docker-compose*.yml 容器配置（如 mem_limit、环境变量注入或挂载）时：
 bash scripts/dalton/ops/prod/deploy_main.sh --recreate
-# 研究宿主、研究数据桥、宿主任务守护进程与 AlphaEngine MCP 在相关代码有改动时自动重启；--bridge 强制全部重启：
+# 研究宿主、宿主任务守护进程与 AlphaEngine MCP 在相关代码有改动时自动重启；--bridge 强制全部重启：
 bash scripts/dalton/ops/prod/deploy_main.sh --bridge
 # 只强制重启研究宿主（com.dalton.research-host）：
 bash scripts/dalton/ops/prod/deploy_main.sh --research-host
@@ -99,7 +99,7 @@ bash scripts/dalton/ops/prod/deploy_main.sh --no-wait-long-tasks
       --commit HEAD --backend-tag "dalton-langalpha-backend:candidate-test"
     ```
 
-- **发布流程**：脚本先在检出外的固定锁文件（默认 `~/Library/Logs/Dalton/deploy_main.lock`，可用 `DALTON_DEPLOY_LOCK_FILE` 覆盖）上获取排他 `flock`（并发启动的第二个部署会直接提示退出，父子接续全程共享同一把锁），核查是否存在未解决的 `deploy_pending_image.state`，再在触动任何服务、备份或 Git 前通过 Python dotenv 解析器校验生产 `.env` 语法（仅校验格式并在出错时报出行号，不执行 `source`、不打印变量值）；如传入 `--wait-full-idle` 则按旧流程调用 `wait_backend_idle.sh` 等待全系统空闲，默认发布直接继续前置准备（备份、快进、镜像构建、前端与网关构建及桥接切换均在排空**之前**完成）。随后按单次 10 秒超时（`perl` 进程超时与 PostgreSQL `statement_timeout`）读取并记录当前数据库三条 Alembic 迁移链版本（`alembic_version_dalton`、`alembic_version` 与 finance pack 的 `alembic_version_finance`；读取失败或超时时按有迁移处理并继续流程）。接着只执行一次 `git fetch origin` 并锁定目标提交 `TARGET=origin/dalton/main`，依次完成三项预检：（1）校验当前检出 `HEAD` 是 `TARGET` 的祖先（存在本地额外或分叉提交时直接报错退出）；（2）用 `git status --porcelain --untracked-files=all --ignored -- migrations/versions src/dalton/migrations/versions src/packs/finance/migrations/versions` 检查三个迁移目录保持干净（只排除 `__pycache__/` 与 `*.pyc`，存在未跟踪、被忽略、已修改或已暂存文件时列出文件并退出，先清理或提交后再部署）；（3）按 Alembic 规则（`versions` 目录下所有 `*.py`，排除 `__init__.py`）直接从 `TARGET` 的 Git 树解析 Dalton、上游与 finance pack 三条迁移链各自的唯一 head，校验每个迁移文件都显式赋值 `revision` 与 `down_revision`、全部父修订存在且从唯一 head 可遍历整条迁移链（发现缺字段、缺父修订、环或多余 head 时直接报错退出）。随后把部署前读取的数据库三链版本与 `TARGET` 的三链 head 比对：仅当传入 `--reuse-backup-minutes N`、部署前数据库三条迁移链版本均可读且**均已等于 `TARGET` 的头节点**（`no_pending_migrations`，无待执行迁移）时，脚本才会从物理备份日志中筛选 N 分钟内记录并核验物理备份链复用；只要存在待执行迁移、数据库版本不可读或无合格备份，一律调用 `scripts/dalton/ops/prod/pg_incremental_backup.sh --incremental --tag deploy` 执行一次快速的部署前增量物理备份（约十几秒，失败即发运维告警并中止部署，不回退到耗时较长的逻辑导出 `com.dalton.pg-backup`）。备份完成后记录 `PRE_FF`，快进到锁定的 `TARGET` 并断言 `HEAD` 等于 `TARGET`。
+- **发布流程**：脚本先在检出外的固定锁文件（默认 `~/Library/Logs/Dalton/deploy_main.lock`，可用 `DALTON_DEPLOY_LOCK_FILE` 覆盖）上获取排他 `flock`（并发启动的第二个部署会直接提示退出，父子接续全程共享同一把锁），核查是否存在未解决的 `deploy_pending_image.state`，再在触动任何服务、备份或 Git 前通过 Python dotenv 解析器校验生产 `.env` 语法（仅校验格式并在出错时报出行号，不执行 `source`、不打印变量值）；如传入 `--wait-full-idle` 则按旧流程调用 `wait_backend_idle.sh` 等待全系统空闲，默认发布直接继续前置准备（备份、快进、镜像构建、前端与网关构建及宿主机服务切换均在排空**之前**完成）。随后按单次 10 秒超时（`perl` 进程超时与 PostgreSQL `statement_timeout`）读取并记录当前数据库三条 Alembic 迁移链版本（`alembic_version_dalton`、`alembic_version` 与 finance pack 的 `alembic_version_finance`；读取失败或超时时按有迁移处理并继续流程）。接着只执行一次 `git fetch origin` 并锁定目标提交 `TARGET=origin/dalton/main`，依次完成三项预检：（1）校验当前检出 `HEAD` 是 `TARGET` 的祖先（存在本地额外或分叉提交时直接报错退出）；（2）用 `git status --porcelain --untracked-files=all --ignored -- migrations/versions src/dalton/migrations/versions src/packs/finance/migrations/versions` 检查三个迁移目录保持干净（只排除 `__pycache__/` 与 `*.pyc`，存在未跟踪、被忽略、已修改或已暂存文件时列出文件并退出，先清理或提交后再部署）；（3）按 Alembic 规则（`versions` 目录下所有 `*.py`，排除 `__init__.py`）直接从 `TARGET` 的 Git 树解析 Dalton、上游与 finance pack 三条迁移链各自的唯一 head，校验每个迁移文件都显式赋值 `revision` 与 `down_revision`、全部父修订存在且从唯一 head 可遍历整条迁移链（发现缺字段、缺父修订、环或多余 head 时直接报错退出）。随后把部署前读取的数据库三链版本与 `TARGET` 的三链 head 比对：仅当传入 `--reuse-backup-minutes N`、部署前数据库三条迁移链版本均可读且**均已等于 `TARGET` 的头节点**（`no_pending_migrations`，无待执行迁移）时，脚本才会从物理备份日志中筛选 N 分钟内记录并核验物理备份链复用；只要存在待执行迁移、数据库版本不可读或无合格备份，一律调用 `scripts/dalton/ops/prod/pg_incremental_backup.sh --incremental --tag deploy` 执行一次快速的部署前增量物理备份（约十几秒，失败即发运维告警并中止部署，不回退到耗时较长的逻辑导出 `com.dalton.pg-backup`）。备份完成后记录 `PRE_FF`，快进到锁定的 `TARGET` 并断言 `HEAD` 等于 `TARGET`。
   - **快进后协议握手与新版接续**：快进完成后，脚本对比当前执行中的脚本与目标提交里的 `scripts/dalton/ops/prod/deploy_main.sh` 和 `wait_backend_idle.sh`。任一文件有更新时，将新版脚本复制到新的临时目录并依次完成三项握手校验：（1）`bash -n` 语法检查；（2）调用新版 `--resume-protocol` 核对协议版本（当前为 `2`）一致；（3）写入包含协议版本、`PRE_FF`、`TARGET`、三链版本、备份结果与网关预检状态的临时状态文件，再调用新版 `--validate-resume <state-file> -- <原参数>` 核对状态格式与原参数全部兼容。任一握手项通过后，携带成对的 `DALTON_DEPLOY_REEXECED=<TARGET>` 与 `DALTON_DEPLOY_STATE_FILE`、沿用原排他锁文件描述符启动新版脚本，从快进之后直接继续，跳过重复备份与快进；握手未通过时停止并输出手工复位指引（保留服务与前端原样，不启动新版脚本）。`DALTON_DEPLOY_REEXECED` 与 `DALTON_DEPLOY_STATE_FILE` 必须成对出现，单独传入时脚本立即拒绝运行。
   - **首次从 `web/dist` 迁移到 `web/releases/`（专用入口）**：首次上线该变更由值班人员按专用入口执行：（1）在生产检出根目录先快进到包含标准 `web/releases` 配置的目标提交（此时运行中的 `edge` 仍挂载 `web/dist`）；（2）直接执行 `bash scripts/dalton/ops/prod/deploy_main.sh --first-releases-rollout`（必要时可附 `--pre-ff <旧提交>` 指定回退基线）。部署与首次入口仅接受两种标准 bind 挂载（旧 `./web/dist:/srv:ro` 或新 `./web/releases:/srv-releases:ro`，及 `./deploy/dalton/Caddyfile:/etc/caddy/Caddyfile:ro`，短/长语法均可），遇到覆盖文件指向外部目录、`tmpfs` 或非 bind 挂载时在重建前拒绝并提示支持的配置。脚本核对运行中的 `dalton-langalpha-edge-1` 处于运行态且实际 bind 挂载本检出 `web/dist -> /srv` 后，先在重建前准备、冻结并经 `docker compose config` 与旧 `edge` 镜像 `caddy validate` 校验 `PRE_FF` 的旧 Compose 与 Caddyfile 快照，再将现有 `web/dist` 复制成 `web/releases/legacy-<UTC时间戳>-<PID>`（保留兼容旧前端 JS 的 `build` 字段并写入 `entry` 与含 `legacy-<时间>` 的 `release` 标识）、原子设置 `web/releases/current` 并校验 `index.html`、`assets/`、`help/index.html` 与 `version.json` 齐全，随后使用显式 Compose 文件与项目名重建 `edge`、校验 `/__edge_health` 专用响应（`dalton-edge-ok releases-v1`）并执行公网检查；重建开始后遇到失败或 `SIGINT`/`SIGTERM` 中断时共用同一回退流程，回退开始到旧站点 HTTP 核验结束期间延迟处理后续信号，确认旧站点 HTTP 200 正常后再放锁退出（若回退本身失败则在 FD 9 锁文件与 `.rollback-failed` 中双写故障状态、保留快照目录并输出基于冻结 `compose.args` 的人工恢复命令；全程保留 `web/dist` 原样）。若运行中的 `edge` 仍挂载旧 `web/dist` 而目标提交需要 `/srv-releases`，常规 `deploy_main.sh` 会在 `git merge --ff-only` 之前直接以退出码 `3` 退出，`HEAD`、Compose、Caddyfile 与所有服务保持原样，并提示快进后运行 `--first-releases-rollout`（仅当当前 `HEAD` 确为旧 `web/dist` 提交时附带 `--pre-ff`）。每次首次迁移尝试均使用独立回退快照目录，仅在确认无容器继续绑定旧快照后才清理；首次重建与回退的 `docker compose up` 均在独立进程组内运行并设截止时间（`DALTON_EDGE_COMPOSE_TIMEOUT`，默认 120 秒），超时或中断先终止整组再回退或记录故障。
   - **依赖变化时自动重建后端镜像**：首次上线本版脚本时，目标提交不应同时改动镜像构建输入（待新脚本先单独上线后，后续所有部署均由新版脚本在快进前落盘状态文件）。脚本在快进代码前比对 `PRE_FF..TARGET` 中 `pyproject.toml`、`uv.lock`、`scripts/dalton/Dockerfile.dalton` 及该 Dockerfile 的非业务源码构建输入（`libs/market-protocol/pyproject.toml`、`libs/chartkit/pyproject.toml`、`libs/edgar-engine/pyproject.toml`、`web/package.json`、`web/pnpm-lock.yaml`、`web/pnpm-workspace.yaml`、`web/patches/`、`web/chart-render.html`、`web/vite.chart-render.config.js`、`web/postcss.config.js`、`web/tsconfig*.json`、`web/scripts/react-plugins.ts`；常规前端业务源码改动直接沿用现有镜像）。检测到任一变化时，脚本在前端构建、数据库迁移与重启服务之前按顺序独立执行重建（约需 3–10 分钟，取决于 Docker 层缓存命中情况），且构建、导入校验、正向重建与回退重建统一使用同一套 Compose 项目名与显式 `-f docker-compose.yml -f docker-compose.dalton.yml`：
@@ -108,23 +108,23 @@ bash scripts/dalton/ops/prod/deploy_main.sh --no-wait-long-tasks
     3. **候选镜像导入校验（2 分钟超时，具名容器清理）**：以同一 Compose 项目、候选覆盖文件和可追踪容器名（`dalton-import-check-<PID>`）在候选镜像内执行离线导入校验（核验 `uvloop`、爬虫 `src.dalton.crawl_service` 与后端 `src.server.app` 等入口模块），在独立进程组受 2 分钟超时保护（`DALTON_BACKEND_IMAGE_IMPORT_CHECK_TIMEOUT`）；清理仅在 Docker daemon 成功响应并确认该具名容器已不存在时才算完成，无法确认时保留状态文件与容器名并以非零退出；
     4. **安全切换 `:latest`、JSON 校验 Compose 配置并重建容器**：导入校验通过后，脚本先进入 `promoting` 阶段并在状态文件记录即将切换，再在延迟信号保护段内将 `dalton-langalpha-backend:candidate-<TARGET前12位>` 标为 `dalton-langalpha-backend:latest` 并更新已换镜像标记；完整部署路径上的镜像校验与 edge 预检均通过管道直接提取所需字段、不把展开后的 Compose 配置或 `launchctl print` 整段输出存入 Shell 变量；确认 `backend` 与 `crawler` 均解析到 `dalton-langalpha-backend:latest` 后执行 `docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --no-build --force-recreate backend crawler`；待 `backend` 与 `crawler` 健康检查及整次部署正常完成后删除 `deploy_pending_image.state` 并确认文件已消失（删除失败时明确报告「服务已发布、状态清理未完成」并以非零退出）。
     - **失败、中断与启动拦截**：仅当构建或导入校验失败、容器清理已由 Docker daemon 确认完成、实时核对 `:latest` 仍指向构建前的镜像 ID、且数据库三条迁移链均确认仍在 `PRE_FF` 版本、容器未触动时，才恢复旧代码、删除 `deploy_pending_image.state` 并以非零退出。进入 `promoting` 阶段之后的任何错误（包括写入 `promoting` 失败、标签切换返回错误或后续阶段失败）、收到 `SIGINT`/`SIGTERM` 中断、清理无法确认、数据库迁移已推进或版本无法确认时，均保留 `deploy_pending_image.state` 并以非零退出。`deploy_main.sh` 启动时只要检测到 `deploy_pending_image.state` 存在，就会立即拒绝部署，原样打印状态文件内容与人工恢复步骤（核对 `git rev-parse HEAD`、数据库三条迁移链版本（Dalton、上游、finance，三条查询命令与两条 head 命令见 §4「恢复后核查」第 1 项）及 `:latest`/`rollback-*`/`candidate-*` 镜像指向，按实际情况恢复标签并重建 `backend` 与 `crawler`，确认健康后删除状态文件再重新部署）。容器已重建后进入回退流程时，脚本将 `dalton-langalpha-backend:rollback-<PRE_FF前12位>` 重新标为 `dalton-langalpha-backend:latest` 并以同一 Compose 配置重建 `backend` 与 `crawler` 容器；未换镜像的 `--recreate` 回退在复位到旧提交后、动容器前也会对旧提交重新执行 Compose 镜像校验。每次部署均在 `部署记录:` 中记录 `image_rebuilt`。
-  - **前端版本目录构建与单步原子切换**：脚本拿快进后的 `HEAD` 三链 head 与部署前数据库版本比较得出 `MIGRATING_DEPLOY`，同步宿主机 `.venv`（`uv sync --frozen`）与前端依赖（`pnpm install --frozen-lockfile`），随后以独立进程组通过 `scripts/dalton/build_frontend_prod.sh --require-supabase --out-dir web/releases/<target短哈希>-<UTC时间戳>-<PID>`（构建前通过排他 `mkdir` 占用目标目录）将新版前端与帮助站构建到独立新版本目录，写入包含应用入口 `entry`、帮助站内容哈希 `help_hash` 与组合构建标识 `build` / `release` 的 `version.json`（从而在应用入口相同、仅帮助站变化时也会更新 `build`），记录本版自有资源清单 `.deploy-own-assets`，并从上一版本目录补拷（优先同盘硬链接）上一版自有带哈希 `assets/`、`help/_astro/` 与 Pagefind 内容寻址索引分片（`*.pf_meta`/`*.pf_index`/`*.pf_fragment`/`*.pf_filter`），确保切换瞬间仍在旧页或旧帮助页搜索的浏览器继续取得到旧资源且仅保留相邻一代。涉及渠道网关变更时同步在独立 release 目录构建网关。重启前先再次核对迁移目录与三条链 head 一致，并完成 `--bridge` / `--research-host` 与 Compose 校验，全部通过后才进入默认有界排空（传入 `--wait-full-idle` 时不走有界排空：在迁移复核之前先做全系统空闲等待，动过研究宿主或研究数据桥时在宿主服务重启后、Compose 校验前再等一次），排空结束后重建或重启 `backend`、`crawler`（以及存在配置差异或运行中容器实际挂载 `Type`/`Source`/`Destination` 与目标不一致时的 `edge`；重建 `edge` 前先核验 `web/releases/current` 存在且 `index.html`、`assets/`、`help/index.html`、`version.json` 齐全），校验后端 `/health`、Dalton 迁移版本、渠道网关切换与 `/health`、`crawler:8100/health` 及按当前生效 Caddyfile 匹配的 `edge` 就绪探测（新版要求 `GET /__edge_health` 返回 `200` 且正文为 `dalton-edge-ok releases-v1`，回退到旧 Caddyfile 时按旧文件匹配）。全部服务健康后，用临时符号链接加 `os.replace` 单步原子将相对符号链接 `web/releases/current` 指向新版本目录；随后运行 `scripts/dalton/check_public_edge.sh --expected-build <build> --expected-release <release> --dist-dir web/releases/current` 核对 HTTP 返回的 `/version.json` 与本次发布的 `build`、`help_hash`、`release` 完全一致（同时验证 Caddy 按新符号链接即时提供新版本；手工切换后亦可执行 `curl -fsS http://127.0.0.1:8088/version.json` 复核 `build` / `release` 字段），通过后在持有同一把 FD 9 部署锁的状态下清理旧版本目录（保留最近 3 个版本，始终保留当前版本与上一版本）。人工切换（`manual_switch_frontend_release`，补拷失败时中止切换）、人工构建发布（`manual_build_frontend_release`，与部署共用中断陷阱，先终止整组构建进程再清目录放锁）与自动清理（`prune_old_frontend_releases`）均复用同一把 FD 9 部署锁，从目录检查持续持锁到切换或删除结束。
+  - **前端版本目录构建与单步原子切换**：脚本拿快进后的 `HEAD` 三链 head 与部署前数据库版本比较得出 `MIGRATING_DEPLOY`，同步宿主机 `.venv`（`uv sync --frozen`）与前端依赖（`pnpm install --frozen-lockfile`），随后以独立进程组通过 `scripts/dalton/build_frontend_prod.sh --require-supabase --out-dir web/releases/<target短哈希>-<UTC时间戳>-<PID>`（构建前通过排他 `mkdir` 占用目标目录）将新版前端与帮助站构建到独立新版本目录，写入包含应用入口 `entry`、帮助站内容哈希 `help_hash` 与组合构建标识 `build` / `release` 的 `version.json`（从而在应用入口相同、仅帮助站变化时也会更新 `build`），记录本版自有资源清单 `.deploy-own-assets`，并从上一版本目录补拷（优先同盘硬链接）上一版自有带哈希 `assets/`、`help/_astro/` 与 Pagefind 内容寻址索引分片（`*.pf_meta`/`*.pf_index`/`*.pf_fragment`/`*.pf_filter`），确保切换瞬间仍在旧页或旧帮助页搜索的浏览器继续取得到旧资源且仅保留相邻一代。涉及渠道网关变更时同步在独立 release 目录构建网关。重启前先再次核对迁移目录与三条链 head 一致，并完成 `--bridge` / `--research-host` 与 Compose 校验，全部通过后才进入默认有界排空（传入 `--wait-full-idle` 时不走有界排空：在迁移复核之前先做全系统空闲等待，动过研究宿主或宿主任务守护进程时在宿主服务重启后、Compose 校验前再等一次），排空结束后重建或重启 `backend`、`crawler`（以及存在配置差异或运行中容器实际挂载 `Type`/`Source`/`Destination` 与目标不一致时的 `edge`；重建 `edge` 前先核验 `web/releases/current` 存在且 `index.html`、`assets/`、`help/index.html`、`version.json` 齐全），校验后端 `/health`、Dalton 迁移版本、渠道网关切换与 `/health`、`crawler:8100/health` 及按当前生效 Caddyfile 匹配的 `edge` 就绪探测（新版要求 `GET /__edge_health` 返回 `200` 且正文为 `dalton-edge-ok releases-v1`，回退到旧 Caddyfile 时按旧文件匹配）。全部服务健康后，用临时符号链接加 `os.replace` 单步原子将相对符号链接 `web/releases/current` 指向新版本目录；随后运行 `scripts/dalton/check_public_edge.sh --expected-build <build> --expected-release <release> --dist-dir web/releases/current` 核对 HTTP 返回的 `/version.json` 与本次发布的 `build`、`help_hash`、`release` 完全一致（同时验证 Caddy 按新符号链接即时提供新版本；手工切换后亦可执行 `curl -fsS http://127.0.0.1:8088/version.json` 复核 `build` / `release` 字段），通过后在持有同一把 FD 9 部署锁的状态下清理旧版本目录（保留最近 3 个版本，始终保留当前版本与上一版本）。人工切换（`manual_switch_frontend_release`，补拷失败时中止切换）、人工构建发布（`manual_build_frontend_release`，与部署共用中断陷阱，先终止整组构建进程再清目录放锁）与自动清理（`prune_old_frontend_releases`）均复用同一把 FD 9 部署锁，从目录检查持续持锁到切换或删除结束。
 - **常用参数**：
   - **后端有界排空与重启**：完成迁移目录/head 复核、`--bridge` 宿主机服务切换与 Compose 编排校验后、紧贴后端重启前，默认通过 `python -m src.server.ops.drain` 在 PostgreSQL 写入排空状态（等待截止时间 `DALTON_DRAIN_DEADLINE_MIN` 默认 `15` 分钟、轮询间隔 `DALTON_DRAIN_POLL_S` 默认 `30` 秒，并保留额外 30 分钟租约保护覆盖重启交接空档）：排空中停止领取新的定时任务、股价触发与唤醒/行情目标 outbox 通知（定时任务和已入队唤醒/行情目标通知在排空解除后继续领取，股价触发在排空结束后条件仍满足时照常触发；用户发起的新对话照常允许，已在运行的子代理继续执行，排空期间新派发或续跑的子代理由后端拒绝），所有进行中工作归零即刻继续重启，到达截止时间仍有工作时在日志中列出被中断项（类型、用户、标题、开始时间）并照常继续重启；重启前在剩余等待预算内标记 `phase='restarting'`，新后端通过 `/health` 后由部署脚本按本次 `drain_id` 经独立 Postgres 连接显式解除排空（回退、信号中断或异常退出时同样由脚本按 `drain_id` 清理；仅在租约过期或部署心跳超时后由后端启动钩子兜底清理）。传入 `--wait-full-idle` 时走原有的 `wait_backend_idle.sh` 全系统空闲等待。
   - `--wait-full-idle`：保留旧版全系统空闲等待逻辑，在开始部署前与重启后端前均调用 `wait_backend_idle.sh` 直到进行中对话与子代理全部归零。
   - `--recreate`：在 `docker-compose.yml` 或 `docker-compose.dalton.yml` 中调整了容器编排字段（如资源上限、环境变量、挂载路径）时传入，使用 `docker compose up -d --no-deps` 重建 `backend` 与 `crawler` 使配置生效；日常纯代码发布保持默认 `docker restart` 即可。每次部署开始时都会按文件名模式清理 `~/Library/Logs/Dalton/containers/<service>-<UTC时间戳>.log.gz` 中超过 14 天的旧归档；重建 `backend`、`crawler` 或 `edge` 容器前，脚本会自动将旧容器的 `docker logs --timestamps` 压缩保存至该目录（保存失败仅告警继续部署）。
   - **数据任务运行副本同步（ETF 月度资金流 / Token 用量周报 / Antigravity 系列快照）**：`scripts/dalton/data_assets/` 中的脚本与技能（含 `token_weekly_usage_tracker.py`、`cron_command_tasks.py`、`feishu_send_card.py` 等），以及 `src/dalton/llm/antigravity_series.py` 和导出的 `references/antigravity_series.json`，均由 `scripts/dalton/seed_openclaw_data.sh` 同步到运行目录（默认 `var/dalton/openclaw-data/`）。改过 `data_assets/` 或 Antigravity 模型系列配置后，需在常规 `deploy_main.sh` 之外单独执行：`bash scripts/dalton/seed_openclaw_data.sh --apply`（先可用 `--dry-run` 预览）。
-  - **宿主机常驻进程自动重启**：脚本比较 `PRE_FF..HEAD` 的代码改动，研究宿主、研究数据桥、宿主任务守护进程与 AlphaEngine MCP 各自相关的代码有改动时自动重启（上次未完成的重启会在下次部署补上）；`--bridge` 与 `--research-host` 用于在代码未改动时强制重启。
-  - `--no-wait-long-tasks`：跳过两段等待，用于紧急部署。默认流程在重启研究宿主或数据桥之前先等运行中的定时任务结束，在后端排空之前先等运行超过 `DALTON_DRAIN_LONG_TASK_MIN`（默认 30 分钟）且仍有活跃子代理的对话；每段按 `DALTON_DRAIN_POLL_S` 轮询，最长等 `DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 60 分钟），到时照常继续。
-  - `--bridge`：在常规完整生产发布中强制切换宿主机研究宿主（`com.dalton.research-host`，`:8951`）与研究数据桥（`com.dalton.researchdata-bridge`，`:8960`）。快进代码并完成宿主机 `.venv` 同步（`uv sync --frozen`）后，脚本按两个服务各自 LaunchAgent plist 中的解释器（附带 `-B` 跳过字节码写入）、`PYTHONPATH`、`HOME` 与 `WorkingDirectory` 解析相对路径和 `~` 路径（研究桥与部署脱敏共用 `resolve_bridge_env_file_path` 解析 `DALTON_BRIDGE_ENV_FILE`）并执行离线导入与配置自检（`--self-test`，研究宿主按生产 plist 参数一并加载 `host_connectors`；常规发布也会执行研究数据桥自检以保障后端 `/health` 依赖就绪；失败输出分别通过研究桥的 `KEY=VALUE` 解析器与研究宿主的 dotenv 加载器提取实际敏感值脱敏后再截取末 20 行）。重启阶段按「研究宿主（已加载时）→ `com.dalton.alphaengine-mcp`（已加载时）→ 研究数据桥（已加载时，未加载则提示后跳过）→ 宿主任务守护进程 `com.dalton.host-task-daemon`（`:8952`，已加载时：`--self-test`、`/admin/drain` 排空、`kickstart`、`/healthz`）→ 后端重启与健康检查」顺序执行（当同时传入 `--wait-full-idle` 时，宿主机服务就绪后额外按 `wait_backend_idle.sh` 再等一次全系统空闲；默认模式下通过有界排空协调重启）：当 `com.dalton.research-host` 已加载到 `launchd` 时，先按 plist 的工作目录、环境与归属日志确定并锁定预期 Guidepoint 归属（生产环境归属无法确认时在重启前报错退出），再以研究宿主一致的 dotenv 加载器与路径解析规则读取管理令牌并经 stdin 传入 `curl`，记录旧进程 PID 后向 `:8951/admin/drain` 发起排空并等待 `in_flight == 0`，随后执行 `launchctl kickstart -k` 并在有限预算内按截止时观测确认拿到非空且与旧值不同的新 PID（截止时查不到 PID 视为 `unknown`、仍为旧 PID 视为 `unchanged`，均不标记已替换），再等待 `:8951/healthz` 返回健康（对 `research_host_8951` 与 `legacy_proxy_8943` 两种生产归属均核对 `probes.guidepoint` 的 `target_owner`、`owner_lock_held` 与 `standby`，缺少 Guidepoint probe 视为未就绪）；在排空超时、`kickstart` 失败、PID 未变化或未知、迁移保护拦截或收到 `SIGINT`/`SIGTERM` 等任何失败或未知状态下，脚本按三态（排空中 / 已接单 / 查询未知）检查 `:8951/admin/drain`：确认排空中则发送 `drain:false` 并核验 `/healthz` 恢复接单，查询未知时限时重试，仍无法确认则在 `failed_steps` 记录 `research_host_undrain` 并给出人工恢复命令；如 `com.dalton.research-host` 处于未加载状态则打印说明并继续后续重启；若 `com.dalton.alphaengine-mcp` 已加载到 `launchd`，接着对其执行 `launchctl kickstart -k` 并做 `:8950` 健康检查（未加载时跳过）；随后重启 `com.dalton.researchdata-bridge` 并以单次 35 秒、总计 120 秒预算等待 `:8960/healthz` 返回 `ok: true` 且 `server_version` 已初始化（非 `unknown`）；宿主机服务就绪后再完成后端重启与 `:8000/health` 校验。回退路径沿用重启前锁定的预期 Guidepoint 归属，在恢复旧代码并确认旧 `.venv` 同步成功后按同样顺序重启已确认替换的宿主机研究服务，确认研究宿主 PID 已替换后再复核健康（未确认替换时记录 `research_host_revert_pid` 进 `failed_steps`）；旧 `.venv` 同步失败时跳过重启并在 `failed_steps` 与人工说明中列出已跳过服务及按序恢复步骤。
-  - `--research-host`：在常规完整生产发布（含后端、前端与网关流程）中强制切换宿主机研究宿主（`com.dalton.research-host`，`:8951`，包含离线自检、锁定 Guidepoint 归属、排空、重启与健康核验；若 `com.dalton.research-host` 未加载到 `launchd` 则中止发布）；旧研究数据桥仍按常规发布执行离线自检但不重启（需要同时重启 AlphaEngine MCP 与旧桥请使用 `--bridge`）。
+  - **宿主机常驻进程自动重启**：脚本比较 `PRE_FF..HEAD` 的代码改动，研究宿主、宿主任务守护进程与 AlphaEngine MCP 各自相关的代码有改动时自动重启（上次未完成的重启会在下次部署补上）；`--bridge` 与 `--research-host` 用于在代码未改动时强制重启。
+  - `--no-wait-long-tasks`：跳过两段等待，用于紧急部署。默认流程在重启宿主机服务之前先等运行中的定时任务结束，在后端排空之前先等运行超过 `DALTON_DRAIN_LONG_TASK_MIN`（默认 30 分钟）且仍有活跃子代理的对话；每段按 `DALTON_DRAIN_POLL_S` 轮询，最长等 `DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 60 分钟），到时照常继续。
+  - `--bridge`：在常规完整生产发布中强制切换三项宿主机服务：研究宿主（`com.dalton.research-host`，`:8951`）、AlphaEngine MCP（`com.dalton.alphaengine-mcp`，`:8950`）与宿主任务守护进程（`com.dalton.host-task-daemon`，`:8952`）。快进代码并完成宿主机 `.venv` 同步（`uv sync --frozen`）后，脚本按研究宿主与宿主任务守护进程各自 LaunchAgent plist 中的解释器（附带 `-B` 跳过字节码写入）、`PYTHONPATH`、`HOME` 与 `WorkingDirectory` 解析相对路径和 `~` 路径并执行离线导入与配置自检（`--self-test`，研究宿主按生产 plist 参数一并加载 `host_connectors`；失败输出通过 dotenv 加载器提取实际敏感值脱敏后再截取末 20 行）。重启阶段按「研究宿主（已加载时）→ `com.dalton.alphaengine-mcp`（已加载时）→ 宿主任务守护进程 `com.dalton.host-task-daemon`（`:8952`，已加载时：`--self-test`、`/admin/drain` 排空、`kickstart`、`/healthz`）→ 后端重启与健康检查」顺序执行（当同时传入 `--wait-full-idle` 时，宿主机服务就绪后额外按 `wait_backend_idle.sh` 再等一次全系统空闲；默认模式下通过有界排空协调重启）：当 `com.dalton.research-host` 已加载到 `launchd` 时，先按 plist 的工作目录、环境与归属日志确定并锁定预期 Guidepoint 归属（生产环境归属无法确认时在重启前报错退出），再以研究宿主一致的 dotenv 加载器与路径解析规则读取管理令牌并经 stdin 传入 `curl`，记录旧进程 PID 后向 `:8951/admin/drain` 发起排空并等待 `in_flight == 0`，随后执行 `launchctl kickstart -k` 并在有限预算内按截止时观测确认拿到非空且与旧值不同的新 PID（截止时查不到 PID 视为 `unknown`、仍为旧 PID 视为 `unchanged`，均不标记已替换），再等待 `:8951/healthz` 返回健康（对 `research_host_8951` 与 `legacy_proxy_8943` 两种生产归属均核对 `probes.guidepoint` 的 `target_owner`、`owner_lock_held` 与 `standby`，缺少 Guidepoint probe 视为未就绪）；在排空超时、`kickstart` 失败、PID 未变化或未知、迁移保护拦截或收到 `SIGINT`/`SIGTERM` 等任何失败或未知状态下，脚本按三态（排空中 / 已接单 / 查询未知）检查 `:8951/admin/drain`：确认排空中则发送 `drain:false` 并核验 `/healthz` 恢复接单，查询未知时限时重试，仍无法确认则在 `failed_steps` 记录 `research_host_undrain` 并给出人工恢复命令；如 `com.dalton.research-host` 处于未加载状态则打印说明并继续后续重启；若 `com.dalton.alphaengine-mcp` 已加载到 `launchd`，接着对其执行 `launchctl kickstart -k` 并做 `:8950` 只读 `/mcp` `tools/list` 健康检查（未加载时跳过）；随后对已加载的 `com.dalton.host-task-daemon` 完成排空、重启与 `:8952/healthz` 核验；宿主机服务就绪后再完成后端重启与 `:8000/health` 校验。回退路径沿用重启前锁定的预期 Guidepoint 归属，在恢复旧代码并确认旧 `.venv` 同步成功后按同样顺序重启已确认替换的宿主机服务，确认研究宿主 PID 已替换后再复核健康（未确认替换时记录 `research_host_revert_pid` 进 `failed_steps`）；旧 `.venv` 同步失败时跳过重启并在 `failed_steps` 与人工说明中列出已跳过服务及按序恢复步骤。
+  - `--research-host`：在常规完整生产发布（含后端、前端与网关流程）中仅强制切换宿主机研究宿主（`com.dalton.research-host`，`:8951`，包含离线自检、锁定 Guidepoint 归属、排空、重启与健康核验；若 `com.dalton.research-host` 未加载到 `launchd` 则中止发布）；需要同时强制重启 AlphaEngine MCP 与宿主任务守护进程请使用 `--bridge`。
   - `--gateway`：强制在独立发布目录重新构建并原子切换 `com.dalton.channel-gateway`（当 `PRE_FF..TARGET` 检测到 `integrations/dalton-channel-gateway/` 有变更时会自动触发，通过 `.deploy-releases/<id>/` 与 `.deploy-current` 完成原子切换与回滚）。
   - `--expect-migration dNNN`：本次发布附带 Dalton 数据库迁移时传入，解析参数时即校验 `dNNN` 格式（无效值以状态码 `2` 退出），并在后端就绪后核对 `alembic -c src/dalton/alembic.ini current` 输出的迁移版本前缀。
   - `--reuse-backup-minutes N`（正整数分钟）：仅当部署前数据库三条迁移链版本均可读且**均已等于目标提交 `TARGET` 的头节点**（`no_pending_migrations`，无待执行迁移）时，脚本才会从备份日志筛选 N 分钟内记录并核验物理备份链（增量或全量）予以复用；遇到待执行迁移、数据库版本不可读或无合格备份时，一律调用 `pg_incremental_backup.sh --incremental --tag deploy` 执行新的增量物理备份（脚本不按备份日志里的迁移版本复用于带迁移发布；失败时告警并中止部署，不回退 `com.dalton.pg-backup`）。
 - **失败回滚与迁移保护**：脚本在快进前记录 `PRE_FF`。若快进后的 `HEAD` 校验或迁移判定、`pnpm install`、前端版本目录构建、重启前二次空闲等待、容器重启/重建（`backend`、`crawler`、`edge`）、后端 `/health`、Dalton `crawler:8100/health`、`edge` 就绪探测、前端符号链接切换或 `check_public_edge.sh` 任一步失败，会调用 `revert_deploy`：
   - **前端独立回退与版本保留**：若失败发生在切换 `web/releases/current` 之前，脚本仅清理未切换的新版本目录，`current` 始终指向完整旧版本；若失败发生在切换之后（如 `check_public_edge.sh` 失败），脚本在迁移判定与 `git reset --keep` 之前先将新版自有带哈希 `assets/` 与 `help/_astro/` 补拷进旧版本目录（确保公网检查期间拿到新版 HTML 的浏览器在回退后仍可正常获取新版资源），再把 `web/releases/current` 单步原子指回上一版本目录，并保留上一版本目录（暂停自动复位代码时同时保留新旧版本目录供人工排查与切换）。收到 `SIGINT`/`SIGTERM` 时，脚本按进程组终止正在运行的构建或检查并等待整组退出后，再清理未切换的新目录并释放锁；已切换后的信号保留当前指向的完整版本与旧版本目录。
   - **自动回退代码**：同时满足本次部署无待执行迁移（`MIGRATING_DEPLOY=0`）且回退目标 `PRE_FF` 的三条迁移链 head 都等于部署前从数据库读到的版本时，按流程将代码复位到 `PRE_FF`、重新同步 `.venv` 与 `web/node_modules`（前端直接复用已保留的上一版本目录，跳过重建）。若已触动容器，同步重建/重启 `backend`、`crawler` 与 `edge`，并重跑健康检查与按旧版构建标识核对 `check_public_edge.sh`，最终以非零状态码退出。
-  - **保留现场并交由人工处理**：当 `MIGRATING_DEPLOY=1`、数据库版本未能读取，或 `PRE_FF` 的三链 head 与数据库版本不一致（例如上次构建失败后本地停在含新迁移的提交、远端随后撤销该迁移）时，脚本保持当前代码与各服务现状，按实际情况说明中止原因，并打印当前与部署前的数据库三链版本以及 `PRE_FF`、`TARGET` 各自的三链 head。脚本把三条链 head 均等于当前数据库版本的提交（`PRE_FF` 或 `TARGET`）标为推荐复位目标；当两者都与数据库不一致或版本读不到时，提示先保持后端停止，给出数据库版本查询与候选提交核对命令，由值班人员先确认要部署的提交。手工处理时在部署检出根目录按输出的 1–9 步顺序执行：先只读排查（`docker ps -a`、后端日志），选择手工恢复后按第 4 节停写并暂停看门狗（`launchctl bootout` 停掉 `com.dalton.backend-watchdog`、`com.dalton.monitor-feeds`、`com.dalton.researchdata-bridge`、`com.dalton.research-host`（已加载时先经 `:8951/admin/drain` 排空）、`com.dalton.channel-gateway`，并停止 `backend`、`crawler`、`edge`）、核对 `DB_(HOST|PORT|NAME)`、执行 `bash scripts/dalton/ops/prod/pg_incremental_backup.sh --incremental --tag pre-revert` 取停写后的当前库快照（以标准输出 `ok ... verified=true` 为准并记下 `id`）并在停写状态重读三链版本（**必须同时核对上游 `alembic_version`、Dalton `alembic_version_dalton` 与 finance pack `alembic_version_finance` 的实际执行结果**；finance 表尚未建立时按未建处理）：
+  - **保留现场并交由人工处理**：当 `MIGRATING_DEPLOY=1`、数据库版本未能读取，或 `PRE_FF` 的三链 head 与数据库版本不一致（例如上次构建失败后本地停在含新迁移的提交、远端随后撤销该迁移）时，脚本保持当前代码与各服务现状，按实际情况说明中止原因，并打印当前与部署前的数据库三链版本以及 `PRE_FF`、`TARGET` 各自的三链 head。脚本把三条链 head 均等于当前数据库版本的提交（`PRE_FF` 或 `TARGET`）标为推荐复位目标；当两者都与数据库不一致或版本读不到时，提示先保持后端停止，给出数据库版本查询与候选提交核对命令，由值班人员先确认要部署的提交。手工处理时在部署检出根目录按输出的 1–9 步顺序执行：先只读排查（`docker ps -a`、后端日志），选择手工恢复后按第 4 节停写并暂停看门狗（`launchctl bootout` 停掉 `com.dalton.backend-watchdog`、`com.dalton.monitor-feeds`、`com.dalton.research-host`（已加载时先经 `:8951/admin/drain` 排空）、`com.dalton.channel-gateway`，并停止 `backend`、`crawler`、`edge`）、核对 `DB_(HOST|PORT|NAME)`、执行 `bash scripts/dalton/ops/prod/pg_incremental_backup.sh --incremental --tag pre-revert` 取停写后的当前库快照（以标准输出 `ok ... verified=true` 为准并记下 `id`）并在停写状态重读三链版本（**必须同时核对上游 `alembic_version`、Dalton `alembic_version_dalton` 与 finance pack `alembic_version_finance` 的实际执行结果**；finance 表尚未建立时按未建处理）：
     - **三条路各自得到什么**：
       - 逐链降级：数据库结构回到部署前版本；保留下来的表里，部署后写入的数据仍在，降级删除的新表或新列连同其中的数据一起删除（需要的先导出）。
       - 第 4 节异地恢复：数据回到所选日期备份集的时间点，备份之后的写入随之舍弃。
@@ -146,7 +146,7 @@ bash scripts/dalton/ops/prod/deploy_main.sh --no-wait-long-tasks
       DALTON_DEPLOY_LIB_ONLY=1 RESET_SHA="$RESET_SHA" bash -c 'source scripts/dalton/ops/prod/deploy_main.sh && target_migration_heads "$RESET_SHA"'
       DALTON_DEPLOY_LIB_ONLY=1 RESET_SHA="$RESET_SHA" bash -c 'source scripts/dalton/ops/prod/deploy_main.sh && target_finance_migration_head "$RESET_SHA"'
       ```
-      随后通过 `manual_switch_frontend_release` 切回对应 `web/releases/` 版本（或用 `manual_build_frontend_release` 新建版本目录并原子切换；若目标提交为旧版 `web/dist` 挂载则跑 `build_frontend_prod.sh --require-supabase`）、强制重建容器、恢复宿主机服务（含 `--bridge` 桥接；宿主任务守护进程按第 4 节卸载过时，用已安装的 plist 重新加载：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.host-task-daemon.plist`，再用 `curl -fsS http://127.0.0.1:8952/healthz` 确认它在运行且 `draining` 为 `false`）与健康/公网验证，全部通过后用 `launchctl bootstrap` 恢复看门狗。脚本以非零状态码退出。
+      随后通过 `manual_switch_frontend_release` 切回对应 `web/releases/` 版本（或用 `manual_build_frontend_release` 新建版本目录并原子切换；若目标提交为旧版 `web/dist` 挂载则跑 `build_frontend_prod.sh --require-supabase`）、强制重建容器、恢复宿主机服务（研究宿主、宿主任务守护进程等；宿主任务守护进程按第 4 节卸载过时，用已安装的 plist 重新加载：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.host-task-daemon.plist`，再用 `curl -fsS http://127.0.0.1:8952/healthz` 确认它在运行且 `draining` 为 `false`）与健康/公网验证，全部通过后用 `launchctl bootstrap` 恢复看门狗。脚本以非零状态码退出。
   - **多账号微信迁移（`d049`）部署后外键校验**：`d049` 热表外键以 `NOT VALID` 建约束避免停机长锁；部署恢复服务后，执行 `bash scripts/dalton/ops/prod/validate_d049_fks.sh` 在独立短事务中逐条执行 `VALIDATE CONSTRAINT` 并验证 `pg_constraint.convalidated = true`。
 - **边缘代理（`edge`）重载**：快进合并后通过 `deploy/dalton/Caddyfile` 差异、`docker compose config` 解析后的 `edge` 服务配置对比以及 `docker inspect` 运行中容器实际挂载比对，检测到任一变化或挂载漂移时，先确认 `web/releases/current` 存在且可服务，再在健康检查前执行 `docker compose up -d --no-deps --force-recreate edge`，随后以 60 秒统一截止时间循环探测独立于前端静态文件的 `http://127.0.0.1:8088/__edge_health`（端口由 `DALTON_EDGE_PORT` 控制，校验 HTTP `200` 与专用响应正文 `dalton-edge-ok releases-v1`）；超时直接触发回滚并以非零退出，就绪并原子切换 `web/releases/current` 后再运行 `check_public_edge.sh` 核对 HTTP `/version.json` 的 `build`、`help_hash` 与 `release` 标识。
 - **启用渠道网关部署的同步发布（含研究总监归档确认卡片）**：本批归档与栅栏改动无新增数据库迁移；启用了 `channel_gateway` 能力的部署（如 Everflow）发布时，须通过 `scripts/dalton/ops/prod/deploy_main.sh` 同步更新后端、前端静态包与 `integrations/dalton-channel-gateway`（确保新增的 `archive_workspace` 仅网页确认文案与前后端快照协议一致）；后端启动钩子会在重启时自动将遗留在归档过渡态的电脑写回 `stopped`，待提供商确认终态后再清除 `config.archiving` 栅栏。独立核心安装（无渠道网关）按 [STANDALONE-DEPLOY.md](./dev-guide/STANDALONE-DEPLOY.md) 通过 `scripts/standalone/upgrade.sh` 同步更新 `backend` 与 `edge` 即可。
@@ -195,7 +195,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
   redis-cli TTL 'firecrawl:key_cooldown:<fp>'
 ```
 
-  也可以在后端日志中检索 `Firecrawl key fp=` 对照指纹定位是哪一个 Key 触发了 402 切换或冷却；宿主机 `researchdata_bridge.py` 面向 `employee-reviews` 子进程仍仅透传单个 `FIRECRAWL_API_KEY`。
+  也可以在后端日志中检索 `Firecrawl key fp=` 对照指纹定位是哪一个 Key 触发了 402 切换或冷却；宿主机研究宿主（`com.dalton.research-host`）的 `employee-reviews` 连接器子进程仅透传单个 `FIRECRAWL_API_KEY`。
 
 ### 2.2 内置浏览器功能（默认关闭与开启条件）
 
@@ -234,7 +234,6 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 | 服务 Label | 安装/模板来源 | 重启命令 | 日志 / 状态位置 |
 |---|---|---|---|
 | `com.dalton.research-host` | `scripts/dalton/launchd/com.dalton.research-host.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.research-host` | `127.0.0.1:8951`，`~/.config/dalton/research-host.env` 与研究宿主日志 |
-| `com.dalton.researchdata-bridge` | `bash scripts/dalton/install_bridge.sh` | `launchctl kickstart -k gui/$(id -u)/com.dalton.researchdata-bridge` | 模板内指定宿主机 Logs（见 `install_bridge.sh`） |
 | `com.dalton.transcription` | `scripts/dalton/launchd/com.dalton.transcription.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.transcription` | `127.0.0.1:8965`，独立转写服务日志与 `.owner.lock` |
 | `com.dalton.channel-gateway` | `scripts/dalton/launchd/com.dalton.channel-gateway.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway` | `~/.config/dalton/channel-gateway.env` (`0600`) 与 gateway 日志 |
 | `com.dalton.monitor-feeds` | `scripts/dalton/monitor_feeds/com.dalton.monitor-feeds.plist` | `launchctl kickstart -k gui/$(id -u)/com.dalton.monitor-feeds` | `var/dalton/monitor-feeds/` 状态文件与标准日志 |
@@ -258,7 +257,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 查看某项服务实时状态：
 
 ```bash
-launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
+launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 ```
 
 > 安全提醒：在网页 **「设置 → 团队管理 → 集成凭据」** 修改飞书应用凭据（`DALTON_FEISHU_APP_ID` / `DALTON_FEISHU_APP_SECRET`）、Discord 机器人凭据、渠道能力开关或渠道网关运行期开关后，当网关已采用新版启动配置（`DALTON_FEISHU_CREDENTIAL_SOURCE=deployment`）时，需在确认无进行中推送后执行 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway` 重启网关以拉取最新配置。
@@ -271,7 +270,7 @@ launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
 
 ### 3.2 研究数据常驻服务
 
-独立研究宿主接管宿主机研究连接器后，`com.dalton.research-host`（`127.0.0.1:8951`，通过 `~/.config/dalton/research-host.env` 与 `DALTON_EXTRA_PLUGINS_DIR` 托管全部宿主机连接器及扩展插件如 `dalton-wechat-mp`）持有 Guidepoint 与 AlphaEngine 排他锁；语音转写由独立服务 `com.dalton.transcription`（`127.0.0.1:8965`）承接；原 `com.dalton.researchdata-bridge`（`127.0.0.1:8960`）保留 `discord-history`、通知/飞书代理、市场摘要/AI Finance 与宿主数据任务入口。宿主机底层数据代理服务继续保持本机回环地址：
+宿主机研究服务按职责独立运行：`com.dalton.research-host`（`127.0.0.1:8951`，通过 `~/.config/dalton/research-host.env` 与 `DALTON_EXTRA_PLUGINS_DIR` 托管全部宿主机连接器、内部入库/摘要接口及扩展插件如 `dalton-wechat-mp`）持有 Guidepoint 与 AlphaEngine 排他锁；宿主数据任务由 `com.dalton.host-task-daemon`（`127.0.0.1:8952`）执行；语音转写由 `com.dalton.transcription`（`127.0.0.1:8965`）承接；消息与 `discord-history` 由 `com.dalton.channel-gateway`（`127.0.0.1:8962`）承接。宿主机底层数据代理服务保持本机回环地址：
 
 | 服务与作用 | launchd 标签 | 端口 / 周期 | 日志与状态位置 |
 |---|---|---|---|
@@ -279,7 +278,7 @@ launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
 | **AlphaEngine 桌面端看门狗**：运行 `desktop-watchdog.sh`，检测桌面端存活与 MCP 鉴权状态；应用未启动时拉起，登录失效或模块页未打开时通过频道网关 `/internal/ops-alerts`（失败时退回 macOS 通知）提醒 | `com.dalton.alphaengine-desktop-watchdog` | 每 `120` 秒（StartInterval） | `~/Library/Logs/dalton-alphaengine-desktop-watchdog.log`、`~/Library/Logs/dalton-alphaengine-desktop-watchdog.err.log`；状态位于 `$DALTON_RESEARCH_HOME/state/alphaengine-desktop-watchdog.json` |
 | **Guidepoint MCP 代理**：运行 `guidepoint_mcp_proxy.py`（`/opt/homebrew/bin/python3.12`），自动刷新短期 OAuth 访问令牌并转发 MCP 请求 | `com.dalton.guidepoint-mcp-proxy` | `127.0.0.1:8943`（KeepAlive） | `~/Library/Logs/dalton-guidepoint-mcp-proxy.log`、`~/Library/Logs/dalton-guidepoint-mcp-proxy.err.log` |
 
-- **唯一运行模式与配置同步**：`researchdata_bridge.py`、`install_bridge.sh` 与三项宿主机常驻服务统一采用 `DALTON_RESEARCH_CODE`（代码与虚拟环境目录）+ `DALTON_RESEARCH_HOME`（运行时数据与配置目录）双目录模式；`host_services_switch.sh` 渲染 plist 时统一注入 `DALTON_RESEARCH_CODE` 与 `DALTON_RESEARCH_HOME`：
+- **唯一运行模式与配置同步**：`com.dalton.research-host` 与三项宿主机常驻服务统一采用 `DALTON_RESEARCH_CODE`（代码与虚拟环境目录）+ `DALTON_RESEARCH_HOME`（运行时数据与配置目录）双目录模式；`host_services_switch.sh` 渲染 plist 时统一注入 `DALTON_RESEARCH_CODE` 与 `DALTON_RESEARCH_HOME`：
   ```bash
   # 1. 只读查看模式、服务数据路径与标签当前状态
   bash scripts/dalton/ops/host_services_switch.sh --plan
@@ -290,7 +289,7 @@ launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
   # 3. 仅重新渲染并重启已加载的 com.dalton.* 服务（适合切换目录后同步路径）
   bash scripts/dalton/ops/host_services_switch.sh --apply --rerender-only
   ```
-  也可执行 `.venv/bin/python scripts/dalton/researchdata_bridge.py --check-runtime`，在输出 JSON 的 `host_services` 字段中查看 `8950`、`8943` 端口连通性与当前生效标签。
+  可执行 `curl -fsS http://127.0.0.1:8951/healthz` 查看研究宿主各连接器探针与 Guidepoint / AlphaEngine 状态。
 
 - **Guidepoint 令牌失效后重新授权**：
   ```bash
@@ -451,8 +450,8 @@ launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
      也可以把远端流直接管道喂给 `openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass "file:${DALTON_BACKUP_KEY_FILE}"` 解包。用 `rclone` 拉取时，建议带上 `env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY` 绕开本地代理。
    - **恢复前先停所有写入**：
      1. 先暂停后端看门狗：`launchctl bootout gui/$(id -u)/com.dalton.backend-watchdog`（`scripts/dalton/ops/prod/watchdog.sh` 连续三次健康检查失败会重启后端，恢复期间保持停用，全部核查通过后再 `launchctl bootstrap` 加载）。
-     2. 排空并停止宿主任务守护进程（它启动的任务是宿主机子进程，会继续写 `var/dalton`）：带管理令牌请求 `POST http://127.0.0.1:8952/admin/drain`（请求头 `Authorization: Bearer <DALTON_HOST_TASK_ADMIN_TOKEN>`；未设置这个变量的部署用 `DALTON_BRIDGE_ADMIN_TOKEN`），等返回 `ready_to_release_lock: true`，再 `launchctl bootout gui/$(id -u)/com.dalton.host-task-daemon`。
-     3. 停掉其余会写 `var/dalton`、MinIO、Redis 和 Postgres 的宿主机 `launchd` 服务：`com.dalton.monitor-feeds`、`com.dalton.researchdata-bridge`、`com.dalton.research-host`（先经 `:8951/admin/drain` 排空）、`com.dalton.transcription`、`com.dalton.channel-gateway`，以及会冲突的备份 `launchd` 任务。
+     2. 排空并停止宿主任务守护进程（它启动的任务是宿主机子进程，会继续写 `var/dalton`）：带管理令牌请求 `POST http://127.0.0.1:8952/admin/drain`（请求头 `Authorization: Bearer <DALTON_HOST_TASK_ADMIN_TOKEN>`），等返回 `ready_to_release_lock: true`，再 `launchctl bootout gui/$(id -u)/com.dalton.host-task-daemon`。
+     3. 停掉其余会写 `var/dalton`、MinIO、Redis 和 Postgres 的宿主机 `launchd` 服务：`com.dalton.monitor-feeds`、`com.dalton.research-host`（先经 `:8951/admin/drain` 排空）、`com.dalton.transcription`、`com.dalton.channel-gateway`，以及会冲突的备份 `launchd` 任务。
      4. 停掉应用和边缘容器：`docker compose -f docker-compose.yml -f docker-compose.dalton.yml stop backend crawler edge frontend`。宿主机如果还有跑着的沙箱容器（`${DALTON_SANDBOX_CONTAINER_PREFIX}`，默认 `langalpha-sandbox-`），先停掉里面的写入进程或容器。
      5. 停掉数据任务容器：调度器跟着后端退出只会取消协程，已经拉起的 `dalton-dt-*` 容器还会继续写 `var/dalton/openclaw-data`。执行 `docker ps --filter name=dalton-dt- -q | xargs -r docker stop` 停掉。
      6. 确认写入已停再动手恢复数据：`docker ps --filter name=dalton-dt-` 输出为空；`docker inspect -f '{{.State.Running}}' dalton-langalpha-backend-1` 输出 `false`；`launchctl list | grep com.dalton` 里上述服务都已消失；`docker exec dalton-langalpha-postgres-1 psql -U postgres -d postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname='postgres' AND state <> 'idle' AND pid <> pg_backend_pid()"` 输出 `0`。
@@ -479,7 +478,7 @@ launchctl print gui/$(id -u)/com.dalton.researchdata-bridge | head -n 40
         ```
         两条命令都以退出码 0 为通过。
      9. **沙箱工作区（`gdrive:DaltonBackup/weekly/<baseline_dir>/sandbox-<容器名>-<YYYY-MM-DD>-<运行编号>.tar.gz.enc`，运行编号是周清单里的 `run_id`）**：如果目标 `langalpha-sandbox-*` 容器还在宿主机上且需要还原 `/home/workspace`，可以把对应 `.tar.gz.enc` 解密后在容器停机或无写入时 `docker cp` 解压回 `/home/workspace`。超过 `DALTON_SANDBOX_MAX_SIZE_GB`（默认 `5` GiB）的沙箱在备份时会被跳过；常规工作区和聊天附件也能靠恢复好的 Postgres 和 MinIO 重放冷重建。
-     10. **拉起应用与宿主机服务**：依次启动 `backend`、`crawler`、`edge`（`docker_entrypoint_dalton.sh` 启动时会把三条迁移链升到 head），再重新加载停写时停掉的宿主机 `launchd` 服务（宿主任务守护进程、研究宿主、转写服务、数据桥、渠道网关、看板采集），恢复后核查全部通过后最后加载 `com.dalton.backend-watchdog`。
+     10. **拉起应用与宿主机服务**：依次启动 `backend`、`crawler`、`edge`（`docker_entrypoint_dalton.sh` 启动时会把三条迁移链升到 head），再重新加载停写时停掉的宿主机 `launchd` 服务（宿主任务守护进程、研究宿主、转写服务、渠道网关、看板采集），恢复后核查全部通过后最后加载 `com.dalton.backend-watchdog`。
    - **恢复后核查**：
      1. 三条迁移链版本校验（Dalton、上游、finance）：数据库里的三个版本与当前检出 `HEAD` 的三条链 head 逐一相等。
      ```bash
@@ -534,7 +533,7 @@ curl -fsS http://127.0.0.1:8000/health
 curl -fsS -H "X-Service-Token: ${INTERNAL_SERVICE_TOKEN}" -H "X-User-Id: <user_id>" \
   http://127.0.0.1:8000/api/v1/dalton/openclaw/health
 
-# 2. 宿主机 researchdata 桥接与声明来源校验
+# 2. 宿主机研究宿主（:8951）与宿主任务守护进程（:8952）校验
 bash scripts/dalton/check_bridge.sh
 
 # 3. 公网入口与 Caddy 静态托管校验
@@ -581,8 +580,8 @@ python3 scripts/dalton/alphaengine_usage_report.py
    - 确认 Web OAuth 客户端已勾选 `is_agentic`（AI 智能体客户端），已获授权的重定向 URI 包含 `https://<部署域名>/api/v1/dalton/integrations/google/callback`。
 2. **部署凭据与环境变量**：
    - 确认「设置 → 团队管理 → 集成凭据」或 `.env` 中已就绪 Google OAuth `Client ID` / `Client Secret`，并核对以下变量已配置正确：
-     - 后端 `.env`：`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_GCAL_CALENDAR_ID`、`DALTON_BRIDGE_URL`、`DALTON_BRIDGE_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
-     - 宿主机 `~/.config/dalton/researchdata-bridge.env`：`DALTON_GCAL_CALENDAR_ID`、`DALTON_BACKEND_INTERNAL_URL`、`DALTON_BRIDGE_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
+     - 后端 `.env`：`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_GCAL_CALENDAR_ID`、`DALTON_RESEARCH_HOST_URL`、`DALTON_RESEARCH_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
+     - 宿主机 `~/.config/dalton/research-host.env`：`DALTON_GCAL_CALENDAR_ID`、`DALTON_BACKEND_INTERNAL_URL`、`DALTON_RESEARCH_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
 3. **属主增量写权限授权与目标子日历绑定**：
    - 财报日历属主（`DALTON_TRACKER_CALENDAR_OWNER_ID` 对应成员）登录生产站点，进入「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」。
    - 首次连接时勾选 **「额外授予财报日历写入权限」** 后点击 **「连接」**；若已处于只读连接状态，点击 **「额外授予财报日历写入权限」** 完成增量授权。授权成功后状态栏显示 **「已授财报写入权限」**。
@@ -606,7 +605,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
 ### 8.2 执行探针①
 
-所有宿主机探针命令先加载对应环境的 `.env`（确保 `DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_BRIDGE_URL`、`DALTON_BRIDGE_ADMIN_TOKEN` 等变量在 Python 读取 CLI 默认值前就绪）。本节在生产保持 `DALTON_GCAL_BACKEND=legacy_gws` 的前提下完成切流前验收：阶段 A 与阶段 B3 在隔离测试栈（配置为 `official_mcp`）验证断开清理闭环与官方通道全链路技能调用，阶段 B1 与阶段 B2 直接核验生产财报子日历的官方 MCP 读写能力。本节全部子项通过且命令退出码为 `0` 后进入 §8.3 切流；生产环境的 B3 通道核验在切换后按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行，恢复周扫后按同一手册 §3 第 5 步核对第一次周六正常运行。
+所有宿主机探针命令先加载对应环境的 `.env`（确保 `DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_RESEARCH_HOST_URL`、`DALTON_RESEARCH_ADMIN_TOKEN` 等变量在 Python 读取 CLI 默认值前就绪）。本节在生产保持 `DALTON_GCAL_BACKEND=legacy_gws` 的前提下完成切流前验收：阶段 A 与阶段 B3 在隔离测试栈（配置为 `official_mcp`）验证断开清理闭环与官方通道全链路技能调用，阶段 B1 与阶段 B2 直接核验生产财报子日历的官方 MCP 读写能力。本节全部子项通过且命令退出码为 `0` 后进入 §8.3 切流；生产环境的 B3 通道核验在切换后按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行，恢复周扫后按同一手册 §3 第 5 步核对第一次周六正常运行。
 
 1. **阶段 A（隔离测试栈断开与人工清理演练）**：
    - 阶段 A 由运维负责人（lead）在本机独立隔离测试栈上使用专用测试 Google 账号与专用测试子日历人工执行；个人连接令牌与受影响对话记录清除逻辑的自动化回归由单元测试与真实 PostgreSQL 集成测试（`tests/integration/dalton/test_user_integrations_purge_db.py`）覆盖。
@@ -629,7 +628,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
      - **判定标准**：受管测试日程已手工清理、普通个人日程保留、该笔已核对的工作区事件 ID 引用已移除、待清理账本已结案且重新连接后只读自检通过。
 2. **阶段 B1（生产核验——不增删日程）**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §1 第 1 步执行 `prod-readonly-check --require-write --check-legacy-health`，通过标准以手册为准。探针不增删日程；OAuth 刷新可能更新令牌与连接状态。
 3. **阶段 B2（生产限定 `[PROBE-<uuid>]` 写入往返——独立显式子命令；本节是该签核步骤的唯一说明，手册引用这里）**：
-   - 运维确认执行切流签核时，显式运行写入往返子命令。探针先固定预检通过的连接身份、授权代次与目标子日历并显式传入执行器（当前连接或子日历变更时立即拒绝执行）；新标记样本与 `"Scanned "`、`"扫描日期："` 两种历史标记样本均走同一个执行器创建与删除；三种样本在删除前均执行完整翻页找回并逐条经 `get_event` 核对完整标记；跨通道读回通过运行中的研究桥受限 `gws` 子进程（`POST /internal/tracker-calendar/legacy-gws` 的 `get_event`）完成；删除后仅将 `get_event` 返回的明确 HTTP `404` / `410` 搭配完整翻页 `list_events` 零命中视作已彻底删除（返回不同事件 ID 或其他状态均判异常）：
+   - 运维确认执行切流签核时，显式运行写入往返子命令。探针先固定预检通过的连接身份、授权代次与目标子日历并显式传入执行器（当前连接或子日历变更时立即拒绝执行）；新标记样本与 `"Scanned "`、`"扫描日期："` 两种历史标记样本均走同一个执行器创建与删除；三种样本在删除前均执行完整翻页找回并逐条经 `get_event` 核对完整标记；跨通道读回通过运行中的研究宿主受限 `gws` 子进程（`POST /internal/tracker-calendar/legacy-gws` 的 `get_event`）完成；删除后仅将 `get_event` 返回的明确 HTTP `404` / `410` 搭配完整翻页 `list_events` 零命中视作已彻底删除（返回不同事件 ID 或其他状态均判异常）：
 
    ```bash
    set -a && source .env && set +a
@@ -638,8 +637,8 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
    - 若任一步结果不确定或清理未确认彻底消失，命令以非零退出码终止并输出脱敏 `recovery_info`（仅含 `marker`、`event_ids` 与 `calendar_hint`）；按提示手工核对清理后再重试。
 4. **阶段 B3（切流前隔离测试栈官方通道技能自检与受控干跑）**：
-   - 切流前生产后端与研究桥仍运行 `DALTON_GCAL_BACKEND=legacy_gws`；先在**隔离测试栈**（后端与测试研究桥均配置为 `DALTON_GCAL_BACKEND=official_mcp`，绑定专用测试属主与测试子日历）验证沙箱技能全链路走通 `official_mcp`：
-   - 在隔离测试栈的财报周扫测试工作区运行只读自检 `self-test`（验证沙箱→研究桥→后端门控→`official_mcp`→`_gcal_finish` 的 `health_check` 链路；不传名单路径时只核日历通道，输出 `calendar_only: true`、`calendar_ok: true`、`backend: "official_mcp"`、`backend_matched: true`）：
+   - 切流前生产后端与研究宿主仍运行 `DALTON_GCAL_BACKEND=legacy_gws`；先在**隔离测试栈**（后端与测试研究宿主均配置为 `DALTON_GCAL_BACKEND=official_mcp`，绑定专用测试属主与测试子日历）验证沙箱技能全链路走通 `official_mcp`：
+   - 在隔离测试栈的财报周扫测试工作区运行只读自检 `self-test`（验证沙箱→研究宿主→后端门控→`official_mcp`→`_gcal_finish` 的 `health_check` 链路；不传名单路径时只核日历通道，输出 `calendar_only: true`、`calendar_ok: true`、`backend: "official_mcp"`、`backend_matched: true`）：
 
    ```bash
    python3 .agents/skills/dalton-richard-earnings/scripts/richard_earnings.py \
@@ -691,7 +690,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
    ```
 
 2. **第 2 步——排空并复查**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §2 第 2–4 步执行：排空后回到 §2 第 2、3 步复查那一轮周六执行的最终状态与对应 apply.json。手册 §2 全部通过才进入第 3 步。
-3. **第 3 步——按「先后端、后研究桥」顺序更新变量并重启生效**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 1、2 步执行。
+3. **第 3 步——按「先后端、后研究宿主」顺序更新变量并重启生效**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 1、2 步执行。
 4. **第 4 步——暂停窗口内执行生产 B3 通道冒烟核验**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行；任一项未通过，保持自动化暂停并按第 8.5 节回退。
 5. **第 5 步——恢复财报周扫自动化并核对第一次周六正常运行**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 5 步执行，不手动触发运行。
 
@@ -700,14 +699,14 @@ python3 scripts/dalton/alphaengine_usage_report.py
 切换生效次日起进入 **14 天生产观察期**（至少覆盖 2 次周六 07:00 ET 实跑，最晚窗口为 `2027-01-16` 至 `2027-01-30`），重点核查以下五项：
 
 1. **周六实跑与产出**：每周六 `richard-earnings` 自动化状态为 `completed`，推送卡片与工作区 `state/richard-earnings/watchlist.json`、`scans/*/apply.json` 正常落盘。
-2. **后端与研究桥日志**：确认 `POST /api/v1/dalton/mcp/tracker-calendar` 均走 `official_mcp` 成功返回，日志中无 `elicitation_required`、`tracker_calendar_write_scope_missing`、`needs_reauth` 或 `not_authorized` 报错。
+2. **后端与研究宿主日志**：确认 `POST /api/v1/dalton/mcp/tracker-calendar` 均走 `official_mcp` 成功返回，日志中无 `elicitation_required`、`tracker_calendar_write_scope_missing`、`needs_reauth` 或 `not_authorized` 报错。
 3. **日历增删一致性**：抽查 Google 财报子日历当周新增与改期删除的日程，确认事件标题、时间（EST/EDT）与 `Created by Dalton earnings tracker` 标记与 `apply.json` 一致。
 4. **属主令牌自动续期**：确认属主 Google 日历连接状态持续保持 `connected`，12 小时健康巡检与自动续期正常。
 5. **Google Cloud 配额水位**：在 `dalton-workspace` 控制台确认 Calendar MCP 每日请求量处于免费标准档低水位（5,000 次/天上限内）。
 
 ### 8.5 回退步骤（`official_mcp` → `legacy_gws`）
 
-观察期内如需切回 `legacy_gws`，按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §5 执行：先暂停并排空，按手册 §5 的顺序（先宿主：研究桥，以及配置了该变量的研究宿主；后后端）切回变量并重启，再用 `prod-readonly-check --legacy-only` 与技能 `self-test --expect-backend legacy_gws` 做独立回退自检，最后恢复自动化。若在 **2027-01-08** 后因预案 A 回退，`legacy_gws` 最长保留至 **2027-01-24**。
+观察期内如需切回 `legacy_gws`，按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §5 执行：先暂停并排空，按手册 §5 的顺序（先研究宿主、后后端）切回变量并重启，再用 `prod-readonly-check --legacy-only` 与技能 `self-test --expect-backend legacy_gws` 做独立回退自检，最后恢复自动化。若在 **2027-01-08** 后因预案 A 回退，`legacy_gws` 最长保留至 **2027-01-24**。
 
 ### 8.6 财报属主断开后的人工清理
 
@@ -724,7 +723,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
 1. **确认停用前置条件达标**：确认 `official_mcp` 已稳定观察满 14 天且至少 2 次周六实跑全部正常（若走预案 A，则确认替代执行器或飞书财报子日历已完成切换并通过实跑对账，且 `legacy_gws` 保留期限在 2027-01-24 前结束）。
 2. **清理财报 `legacy_gws` 代码分支**：
    - 在 `src/dalton/integrations/tracker_calendar.py` 与 `src/dalton/app/tracker_calendar_router.py` 中移除 `execute_tracker_calendar_legacy_gws` 及 `legacy_gws` 分支，将 `src/dalton/settings.py` 的 `get_dalton_gcal_backend()` 收敛为默认并仅接受目标通道。
-   - 在 `scripts/dalton/researchdata_bridge.py` 中移除 `gcal` 的本地 `_gcal_run` 与 `/internal/tracker-calendar/legacy-gws` 路由，保留薄转发层与 `_gcal_finish`。
+   - 在 `scripts/dalton/research_runtime/host_connectors/office.py` 中移除 `gcal` 的本地 `legacy_gws` 调用与 `/internal/tracker-calendar/legacy-gws` 路由，保留薄转发层。
    - 更新 `tests/unit/dalton/test_tracker_calendar_s4.py` 与相关单测，执行 `scripts/dalton/pr_baseline.sh` 通过后合并并按第 1.4 节发布（含 `--bridge`）。
 3. **宿主机 `~/.config/gws/` 归档条件**：
    - 宿主机 `~/.config/gws/` 由财报日历通道与晨晚报邮件通道共用。待财报日历通道与晨晚报飞书双邮箱通道均完成观察期并退出全部 `legacy_gws*` 模式，且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，再统一归档并移除宿主机 `~/.config/gws/`。

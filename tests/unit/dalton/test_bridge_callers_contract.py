@@ -11,14 +11,8 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from scripts.dalton.researchdata_bridge import (
-    PARAM_ALIAS_TABLE,
-    ROUTE_CONTRACT_SPECS,
-    _normalize_and_validate_call_args,
-)
 from src.dalton.autonomy.probes import COMPANY_PROBES
 from src.dalton.autonomy.probes.cnhk import build_cnhk_filings_request
-from src.dalton.data_map.health import build_route_probe_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 COLLECT_SCRIPT_PATH = (
@@ -54,17 +48,9 @@ DOCUMENTED_TOOLS_CALL_EXCEPTIONS: dict[str, str] = {
         "auth_status/search_library/get_document, without bridge route arguments. "
         "The scheduled automation injects the authenticated ResearchDataBridge adapter."
     ),
-    "scripts/dalton/researchdata_bridge.py": (
-        "Bridge server internal stdio transport forwarding (_call_alphaengine_stdio_direct, "
-        "_call_guidepoint_stdio_direct, _forward_stdio_rpc) to upstream MCP subprocesses, "
-        "not an external caller of the bridge route contract."
-    ),
     "scripts/dalton/realrun/check_env.py": (
         "Environment readiness check calling catalog(action='list'), which is the catalog "
         "listing tool rather than a route-dispatched research/finance tool."
-    ),
-    "scripts/dalton/realrun/g7_bridge.py": (
-        "One-off G7 live acceptance evidence script exercising sec:financials and company-wiki:search."
     ),
     "scripts/dalton/realrun/g4_autonomy.py": (
         "Historical G4 real-run evidence script (_check_live_internal_literature_today), not production runtime."
@@ -105,67 +91,6 @@ DOCUMENTED_TOOLS_CALL_EXCEPTIONS: dict[str, str] = {
 }
 
 
-def _accepted_param_and_alias_names(route: str, spec: dict[str, Any]) -> set[str]:
-    accepted = {"route", "operation"} | set(spec.get("accepted_params") or [])
-    nested_accepted = set(spec.get("accepted_nested_params") or [])
-    for scope in ("*", route):
-        alias_map = PARAM_ALIAS_TABLE.get(scope) or {}
-        for alias_name, target in alias_map.items():
-            if target.startswith("params."):
-                if target.split(".", 1)[1] in nested_accepted:
-                    accepted.add(alias_name)
-            elif target in accepted:
-                accepted.add(alias_name)
-    return accepted
-
-
-def assert_valid_bridge_call(tool_name: str, arguments: dict[str, Any]) -> None:
-    """Assert that a bridge tool call conforms to ROUTE_CONTRACT_SPECS and passes bridge validation."""
-    assert isinstance(arguments, dict), f"arguments must be a dict, got {type(arguments)}"
-    route = arguments.get("route")
-    assert isinstance(route, str) and route in ROUTE_CONTRACT_SPECS, (
-        f"Unknown or missing route {route!r}; must exist in ROUTE_CONTRACT_SPECS"
-    )
-    spec = ROUTE_CONTRACT_SPECS[route]
-
-    # 1. Tool name matches route spec
-    assert tool_name == spec["tool"], (
-        f"Route {route!r} expects tool {spec['tool']!r}, got {tool_name!r}"
-    )
-
-    # 2. Operation is supported by this route (canonical operations or operation_aliases)
-    op = arguments.get("operation") or arguments.get("action") or spec.get("default_operation")
-    supported_ops = set(spec.get("operations") or []) | set((spec.get("operation_aliases") or {}).keys())
-    assert op in supported_ops, (
-        f"Route {route!r} does not support operation {op!r}; supported={sorted(supported_ops)}"
-    )
-
-    # 3. Every top-level parameter is in accepted_params or a registered schema alias for this route
-    allowed_top = _accepted_param_and_alias_names(route, spec)
-    unknown_top = set(arguments.keys()) - allowed_top
-    assert not unknown_top, (
-        f"Route {route!r} received unsupported top-level params {sorted(unknown_top)}; "
-        f"allowed={sorted(allowed_top)}"
-    )
-
-    # 4. Every nested `params` key is in accepted_nested_params
-    nested = arguments.get("params")
-    if nested is not None:
-        assert isinstance(nested, dict), f"Route {route!r} nested 'params' must be a dict"
-        allowed_nested = set(spec.get("accepted_nested_params") or [])
-        unknown_nested = set(nested.keys()) - allowed_nested
-        assert not unknown_nested, (
-            f"Route {route!r} received unsupported nested params {sorted(unknown_nested)}; "
-            f"allowed={sorted(allowed_nested)}"
-        )
-
-    # 5. Bridge's own _normalize_and_validate_call_args accepts the call without error
-    _, _, validation_err = _normalize_and_validate_call_args(tool_name, dict(arguments))
-    assert validation_err is None, (
-        f"Bridge _normalize_and_validate_call_args rejected ({tool_name}, {arguments}): {validation_err}"
-    )
-
-
 def test_watch_probes_exclude_internal() -> None:
     """Verify watch COMPANY_PROBES does not contain 'internal' and internal.py is removed."""
     assert "internal" not in COMPANY_PROBES
@@ -200,8 +125,8 @@ def test_all_tools_call_sites_covered_or_explicitly_documented() -> None:
         assert reason.strip(), f"Exception {rel_path} must document a non-empty reason"
 
 
-def test_cnhk_probe_request_matches_bridge_route_contract() -> None:
-    """Verify probes/cnhk.py emits native `filings` args compatible with CN/HK schema."""
+def test_cnhk_probe_request_matches_cnhk_connector_contract() -> None:
+    """Verify probes/cnhk.py emits native `filings` args compatible with CN/HK connector schema."""
     tool_name, arguments = build_cnhk_filings_request(
         ticker="00700",
         start="2026-10-01",
@@ -209,7 +134,12 @@ def test_cnhk_probe_request_matches_bridge_route_contract() -> None:
         limit=50,
     )
     assert tool_name == "filings"
-    assert_valid_bridge_call("finance", {"route": "cn-hk", "operation": "filings", **arguments})
+    assert arguments == {
+        "ticker": "00700",
+        "start": "2026-10-01",
+        "end": "2026-10-24",
+        "limit": 50,
+    }
 
     tool_name_pag, arguments_pag = build_cnhk_filings_request(
         ticker="00700",
@@ -221,7 +151,6 @@ def test_cnhk_probe_request_matches_bridge_route_contract() -> None:
     )
     assert tool_name_pag == "filings"
     assert arguments_pag["params"] == {"start_page": 2, "max_pages": 3}
-    assert_valid_bridge_call("finance", {"route": "cn-hk", "operation": "filings", **arguments_pag})
 
     tool_name_da, arguments_da = build_cnhk_filings_request(
         ticker="00700",
@@ -232,7 +161,6 @@ def test_cnhk_probe_request_matches_bridge_route_contract() -> None:
     )
     assert tool_name_da == "filings"
     assert arguments_da["params"] == {"deadline_at": 1_795_000_008.0}
-    assert_valid_bridge_call("finance", {"route": "cn-hk", "operation": "filings", **arguments_da})
 
     tool_name_dl, arguments_dl = build_cnhk_filings_request(
         ticker="00700",
@@ -243,58 +171,6 @@ def test_cnhk_probe_request_matches_bridge_route_contract() -> None:
     )
     assert tool_name_dl == "filings"
     assert arguments_dl["params"] == {"deadline_s": 8.0}
-    assert_valid_bridge_call("finance", {"route": "cn-hk", "operation": "filings", **arguments_dl})
-
-    _, _, err_quote_params = _normalize_and_validate_call_args(
-        "finance",
-        {"route": "cn-hk", "operation": "quote", "ticker": "00700", "params": {"max_pages": 2}},
-    )
-    assert err_quote_params is not None
-    assert err_quote_params["error_code"] == "unsupported_parameters"
-
-    _, _, err_bad_pages = _normalize_and_validate_call_args(
-        "finance",
-        {
-            "route": "cn-hk",
-            "operation": "filings",
-            "ticker": "00700",
-            "start": "2026-10-22",
-            "end": "2026-10-22",
-            "params": {"max_pages": 0},
-        },
-    )
-    assert err_bad_pages is not None
-    assert err_bad_pages["error_code"] == "invalid_nested_param_value"
-
-    for bad_deadline_at in (0, -1, 1e12, True, "1795000008"):
-        _, _, err_bad_da = _normalize_and_validate_call_args(
-            "finance",
-            {
-                "route": "cn-hk",
-                "operation": "filings",
-                "ticker": "00700",
-                "start": "2026-10-22",
-                "end": "2026-10-22",
-                "params": {"deadline_at": bad_deadline_at},
-            },
-        )
-        assert err_bad_da is not None
-        assert err_bad_da["error_code"] == "invalid_nested_param_value"
-
-    for bad_deadline in (0, -1, 601, True, "8"):
-        _, _, err_bad_dl = _normalize_and_validate_call_args(
-            "finance",
-            {
-                "route": "cn-hk",
-                "operation": "filings",
-                "ticker": "00700",
-                "start": "2026-10-22",
-                "end": "2026-10-22",
-                "params": {"deadline_s": bad_deadline},
-            },
-        )
-        assert err_bad_dl is not None
-        assert err_bad_dl["error_code"] == "invalid_nested_param_value"
 
 
 def test_cn_price_fallback_quote_request_matches_bridge_route_contract() -> None:
@@ -357,8 +233,11 @@ def test_collect_six_internal_sources_and_sec_requests_match_bridge_route_contra
             assert "route" not in req_args
             assert "operation" not in req_args
         else:
+            assert tool_name == "research"
             assert req_args["route"] == route
-            assert_valid_bridge_call(tool_name, req_args)
+            assert req_args["operation"] == "search_library"
+            assert req_args["query"] == "Meta Platforms"
+            assert req_args["params"]["sort"] == "relevance"
 
     # Guidepoint specific contract checks: dedicated connector, company name + ticker in query, time window start/end
     gp_tool, gp_args = collect_mod.build_internal_route_request("guidepoint", meta, since, until)
@@ -371,35 +250,14 @@ def test_collect_six_internal_sources_and_sec_requests_match_bridge_route_contra
     # SEC filings requests
     for form in collect_mod.DEFAULT_SEC_FORMS:
         sec_tool, sec_args = collect_mod.build_sec_filing_request("META", form, limit=5)
-        assert_valid_bridge_call(sec_tool, sec_args)
-
-    # Data map health probe specs for all routes in ROUTE_CONTRACT_SPECS
-    for route_id, spec in ROUTE_CONTRACT_SPECS.items():
-        probe_tool, probe_args = build_route_probe_spec(route_id, spec["tool"])
-        assert_valid_bridge_call(probe_tool, probe_args)
-
-    # Positive check: document_categories is accepted on alphaengine search_library
-    assert_valid_bridge_call(
-        "research",
-        {
-            "route": "alphaengine",
-            "operation": "search_library",
-            "query": "Meta Platforms",
-            "params": {"sort": "relevance", "document_categories": ["sell_side_report"]},
-        },
-    )
-
-    # Guard verification: invalid parameter names or nested params fail immediately
-    with pytest.raises(AssertionError):
-        assert_valid_bridge_call(
-            "research",
-            {
-                "route": "alphaengine",
-                "operation": "search_library",
-                "query": "Meta Platforms",
-                "params": {"sort": "relevance", "nonexistent_nested_param": ["sell_side_report"]},
-            },
-        )
+        assert sec_tool == "finance"
+        assert sec_args == {
+            "route": "sec",
+            "operation": "list-filings",
+            "ticker": "META",
+            "form": form,
+            "limit": 5,
+        }
 
 
 def test_collect_scans_all_six_internal_sources_and_normalizes_guidepoint_ids(
@@ -422,7 +280,7 @@ def test_collect_scans_all_six_internal_sources_and_normalizes_guidepoint_ids(
         if tool_name in _DEDICATED_TOOL_TO_ROUTE:
             route = _DEDICATED_TOOL_TO_ROUTE[tool_name]
         else:
-            assert_valid_bridge_call(tool_name, arguments)
+            assert tool_name == "research"
             route = arguments["route"]
         called_routes.append(route)
         if route == "company-wiki":
@@ -757,8 +615,6 @@ async def test_model_audit_research_host_requests_match_bridge_route_contract(
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
 
     facts_us, _err_us = await model_audit_tools._fetch_default_research_host_facts("NVDA")
     assert facts_us == []

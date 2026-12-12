@@ -250,8 +250,6 @@ def _reset_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DALTON_EXTRA_PLUGINS_DIR",
         "DALTON_RESEARCH_HOST_URL",
         "DALTON_RESEARCH_HOST_BASE_URL",
-        "DALTON_BATCH4_CONNECTORS_ENABLED",
-        "DALTON_BRIDGE_MCP_MODE",
         "DALTON_PLUGIN_ACME_NOTES_ENABLED",
         "DALTON_PLUGIN_BETA_NOTES_ENABLED",
         "DALTON_CAP_COMPANY_WIKI",
@@ -347,14 +345,10 @@ class TestExtraPluginEnablementAndCapabilities:
         assert is_research_source_enabled("acme-notes") is False
         assert capabilities_fingerprint() == host_baseline_fp
 
-        # 4. Legacy cutover env vars no longer affect extra plugin gating (follows host URL + enabled_env).
+        # 4. Explicit re-enable in Everflow restores enabled state.
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
-        monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-        monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "full")
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
         assert is_mcp_server_enabled_by_capability("dalton_acme_notes") is True
-        monkeypatch.delenv("DALTON_BATCH4_CONNECTORS_ENABLED", raising=False)
-        monkeypatch.delenv("DALTON_BRIDGE_MCP_MODE", raising=False)
 
         # 5. Core profile: ignores core_default=True; stays off unless deployer sets enabled_env.
         monkeypatch.setenv("APP_ENV", "core")

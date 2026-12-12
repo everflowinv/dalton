@@ -223,7 +223,7 @@ async def test_research_host_request_carries_signed_caller_token_and_25s_timeout
     """Every research-host call signs X-Dalton-Caller-Token via sign_caller_token with 25s timeout."""
     admin_secret = "test-admin-secret-for-caller-token"
     host_token = "test-research-host-bearer-token"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", admin_secret)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_secret)
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", host_token)
     # The gateway signs the caller's tier so the research host can gate sources.
     monkeypatch.setattr(
@@ -306,7 +306,7 @@ async def test_research_host_timeout_returns_structured_timeout_error(
     patched_guards: tuple[_FakeRedisClient, list[dict[str, Any]]],
 ) -> None:
     """Upstream httpx.TimeoutException is converted to structured CallToolResult(isError=True)."""
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "test-admin-secret-timeout")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "test-admin-secret-timeout")
     fake_http = create_autospec(httpx.AsyncClient, instance=True)
     fake_http.post.side_effect = httpx.ReadTimeout("timed out")
 
@@ -340,7 +340,6 @@ async def test_research_host_refuses_anonymous_call_when_caller_token_unavailabl
     data_tools.register_data_tools(server, research_client=client, load_plugins=False)
 
     # 1. Missing admin signing secret -> sign_caller_token returns None -> service_unavailable, no request sent.
-    monkeypatch.delenv("DALTON_BRIDGE_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
     with _bind_principal(_make_principal(user_id="ext-user-no-secret")):
         is_err, res = await _call_tool(server, "research_search", {"query": "NVDA"})
@@ -350,7 +349,7 @@ async def test_research_host_refuses_anonymous_call_when_caller_token_unavailabl
     fake_http.post.assert_not_awaited()
 
     # 2. Empty user_id -> service_unavailable, no request sent.
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "test-admin-secret-auth")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "test-admin-secret-auth")
     with pytest.raises(guards.McpToolError) as exc_empty:
         await client.call_tool("federated", "search", {"query": "NVDA"}, user_id="   ")
     assert exc_empty.value.error == "service_unavailable"

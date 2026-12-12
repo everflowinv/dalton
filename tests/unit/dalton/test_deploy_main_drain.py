@@ -82,7 +82,6 @@ exit 0
         rh_env_dir = tmp_path / ".config/dalton"
         rh_env_dir.mkdir(parents=True, exist_ok=True)
         (rh_env_dir / "research-host.env").write_text("DALTON_RESEARCH_ADMIN_TOKEN=test-token\n")
-        (rh_env_dir / "researchdata-bridge.env").write_text("DALTON_BRIDGE_ADMIN_TOKEN=test-bridge-token\n")
         (tmp_path / "rh.pid").write_text("501\n")
     subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-q", "-m", "v1"], check=True)
@@ -586,14 +585,10 @@ def test_deploy_drain_runs_after_bridge_and_immediately_before_backend_restart(
 
     events = Path(ctx["events_trace"]).read_text().splitlines()
     idx_rh_health = events.index("curl:research_host_health")
-    idx_bridge_ks = next(
-        i for i, e in enumerate(events) if "researchdata-bridge" in e and e.startswith("launchctl:kickstart ")
-    )
-    idx_bridge_health = events.index("curl:bridge_health")
     idx_drain_start = next(i for i, e in enumerate(events) if e.startswith("drain:start:"))
     idx_restart = next(i for i, e in enumerate(events) if e.startswith("docker:restart:"))
 
-    assert idx_rh_health < idx_bridge_ks < idx_bridge_health < idx_drain_start < idx_restart
+    assert idx_rh_health < idx_drain_start < idx_restart
 
 
 def test_deploy_drain_start_failure_aborts_without_restarting_and_timeout_after_commit_recovers(

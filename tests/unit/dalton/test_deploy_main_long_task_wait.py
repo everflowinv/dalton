@@ -150,12 +150,10 @@ def test_no_wait_long_tasks_flag_parses(tmp_path: Path) -> None:
     assert "before=0" in res.stdout and "after=1" in res.stdout, res.stderr
 
 
-def test_host_restart_waits_run_in_every_mode_and_again_before_the_bridge() -> None:
-    """Only --no-wait-long-tasks skips the automation wait (not --wait-full-idle),
-    and the bridge restart checks again after research-host restarted."""
+def test_host_restart_waits_run_in_every_mode() -> None:
+    """Only --no-wait-long-tasks skips the automation wait before host service restarts (not --wait-full-idle)."""
     text = _DEPLOY_SCRIPT.read_text()
-    guard = 'if [ "$NO_WAIT_LONG_TASKS" != "1" ]; then\n        _wait_running_automations_before_host_restart'
-    assert text.count("_wait_running_automations_before_host_restart\n") == 2
+    guard = 'if [ "$NO_WAIT_LONG_TASKS" != "1" ]; then\n      _wait_running_automations_before_host_restart'
+    assert text.count("_wait_running_automations_before_host_restart\n") == 1
     assert 'WAIT_FULL_IDLE" != "1" ]; then\n      _wait_running_automations_before_host_restart' not in text
-    bridge = text.index('echo "$(date \'+%T\') draining and restarting researchdata-bridge"')
-    assert guard in text[bridge - 300 : bridge]
+    assert guard in text

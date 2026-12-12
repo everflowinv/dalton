@@ -2590,11 +2590,6 @@ exit 1
     ):
         monkeypatch.delenv(env_key, raising=False)
     monkeypatch.setenv("LAUNCHCTL_BIN", str(stub_launchctl))
-    monkeypatch.setattr(
-        ops_mod,
-        "sample_short_observation_metrics",
-        create_autospec(ops_mod.sample_short_observation_metrics),
-    )
     isolated_sender = create_autospec(_sample_sender_sig, return_value=(True, 200, None))
     orig_export_once = ops_mod.export_once
 
@@ -2626,10 +2621,6 @@ exit 1
             "",
             "--gateway-env-file",
             str(tmp_path / "nonexistent-gateway.env"),
-            "--short-obs-output",
-            str(tmp_path / "short_obs.json"),
-            "--public-stdio-metrics",
-            str(tmp_path / "stdio.json"),
         ]
     )
     assert rc == 0

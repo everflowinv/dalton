@@ -27,7 +27,6 @@ from fastapi import HTTPException
 
 from src.dalton import signed_ticket
 from src.dalton.settings import (
-    get_dalton_bridge_admin_token,
     get_internal_service_token,
     get_jwt_signing_secret,
 )
@@ -63,15 +62,13 @@ def _derive_ticket_hmac_key() -> bytes | None:
     Seed priority (first non-empty):
     1. ``JWT_SIGNING_SECRET`` (``get_jwt_signing_secret()``)
     2. ``INTERNAL_SERVICE_TOKEN`` (``get_internal_service_token()``)
-    3. ``DALTON_BRIDGE_ADMIN_TOKEN`` (``get_dalton_bridge_admin_token()``)
 
-    Returns ``None`` if all three are unset/empty (no new env var required;
+    Returns ``None`` if both are unset/empty (no new env var required;
     download tickets are simply not issued).
     """
     seed = (
         get_jwt_signing_secret()
         or get_internal_service_token()
-        or get_dalton_bridge_admin_token()
     )
     if not seed:
         return None

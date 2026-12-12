@@ -96,7 +96,6 @@ def secrets_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     for name in (
         "DALTON_CHAT_UPLOAD_SIGNING_SECRET",
         "BYOK_ENCRYPTION_KEY",
-        "DALTON_BRIDGE_ADMIN_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("JWT_SIGNING_SECRET", "j" * 40)

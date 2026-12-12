@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from scripts.dalton import researchdata_bridge as rb
+from scripts.dalton.research_runtime.host_runner import helpers as rb
 from scripts.dalton.ops import model_availability_watch as watch_cli
 from src.dalton.app.internal_model_availability_router import (
     internal_model_availability_router,

@@ -25,7 +25,7 @@ import pytest
 
 from scripts.dalton.ai_finance.prepare import prepare_batch
 from scripts.dalton import ai_finance_access as access
-from src.dalton.settings import get_ai_finance_owner_user_id
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 OWNER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -142,11 +142,11 @@ def test_research_envelope_and_single_submit() -> None:
         })))
     assert not_ready.value.code == "auth_not_ready"
     with pytest.raises(access.AeCallError) as rejected:
-        access.research_params("shell", {})
+        access.alphaengine_connector_params("shell", {})
     assert rejected.value.code == "operation_rejected"
-    params = access.research_params("auth_status", {})
-    assert params["arguments"]["route"] == "alphaengine"
-    assert params["arguments"]["operation"] == "auth_status"
+    params = access.alphaengine_connector_params("auth_status", {})
+    assert params["name"] == "auth_status"
+    assert params["arguments"] == {}
     assert "url" not in json.dumps(params)
 
     future = create_autospec(concurrent.futures.Future, instance=True)
@@ -166,7 +166,8 @@ def test_research_envelope_and_single_submit() -> None:
         )
     assert timed_out.value.code == "alphaengine_timeout"
     assert len(calls) == 1
-    assert calls[0]["arguments"]["operation"] == "get_document"
+    assert calls[0]["name"] == "get_document"
+    assert calls[0]["arguments"]["doc_id"] == "doc1"
     future.cancel.assert_called_once_with()
     future.result.side_effect = None
     future.result.return_value = _envelope(_business({"authenticated": True, "status": "ready"}))

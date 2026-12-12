@@ -1,13 +1,9 @@
-"""Hotfix A1 regression: the bridge must start on a Python without boto3.
+"""Hotfix A1 regression: ASR helper and worker modules must import on a Python without boto3.
 
-launchd runs ``researchdata_bridge.py`` with the system Homebrew Python
-(``/opt/homebrew/bin/python3``), whose third-party set is stdlib + httpx only.
-The A1 merge once made the bridge import ``boto3`` at module top level through
-``seed_asr_worker`` / ``seed_asr_client``, crashing startup with ``ModuleNotFoundError``
-and taking production down. These tests pin the contract that ``boto3`` /
-``botocore`` are imported lazily — only where an S3/TOS client is actually
-created — by replaying the import in a subprocess with boto3 blocked out of
-``sys.modules``, which is exactly what a Python without boto3 does.
+These tests pin the contract that ``boto3`` / ``botocore`` are imported lazily —
+only where an S3/TOS client is actually created — by replaying the import in a
+subprocess with boto3 blocked out of ``sys.modules``, which is exactly what a
+Python without boto3 does.
 """
 
 from __future__ import annotations
@@ -43,19 +39,15 @@ def _run_without_boto3(body: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_bridge_imports_without_boto3() -> None:
-    """With boto3 blocked, `import researchdata_bridge` succeeds and the always-on helpers still work."""
+def test_seed_asr_client_imports_without_boto3() -> None:
+    """With boto3 blocked, `import seed_asr_client` succeeds and the always-on helpers still work."""
     proc = _run_without_boto3(
         """\
-import researchdata_bridge
 import seed_asr_client
 
-# The bridge calls these on every subprocess spawn (~16 sites); they must not
-# need boto3.
 assert seed_asr_client.redact_asr_secrets("x") == "x"
 assert seed_asr_client.strip_asr_credentials_from_env({}) == {}
 
-# Nothing in the bridge's top-level import graph may have touched boto3.
 assert sys.modules.get("boto3") is None
 assert sys.modules.get("botocore") is None
 """

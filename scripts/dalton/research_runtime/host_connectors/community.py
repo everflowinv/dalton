@@ -153,7 +153,6 @@ class CommunityConnector:
         code_root: Path | str | None = None,
         environ: Mapping[str, str] | None = None,
         runner: ExecRunner | None = None,
-        env_file: Path | str | None = None,
     ) -> None:
         self.data_root = Path(data_root).expanduser().resolve()
         self.code_root = (
@@ -163,15 +162,6 @@ class CommunityConnector:
         )
         self._explicit_environ = dict(environ) if environ is not None else None
         env = os.environ if environ is None else environ
-        self._env_file: Path | None = (
-            Path(env_file).expanduser()
-            if env_file is not None
-            else (
-                Path(str(env.get("DALTON_BRIDGE_ENV_FILE"))).expanduser()
-                if str(env.get("DALTON_BRIDGE_ENV_FILE") or "").strip()
-                else None
-            )
-        )
         self.python_bin: str = str(env.get("DALTON_COMMUNITY_PYTHON") or sys.executable).strip() or sys.executable
         # Reuse legacy bridge's default script path (`<code_root>/scripts/xueqiu_posts.py`).
         self.xueqiu_script = Path(
@@ -223,22 +213,13 @@ class CommunityConnector:
     def _base_env_source(self) -> Mapping[str, str]:
         return self._explicit_environ if self._explicit_environ is not None else os.environ
 
-    def _private_cred_files(self, base_env: Mapping[str, str]) -> tuple[Path, ...]:
-        files: list[Path] = []
-        if isinstance(self._env_file, Path):
-            files.append(self._env_file)
-        for cand in _legacy_shared.default_private_cred_files(base_env):
-            if cand not in files:
-                files.append(cand)
-        return tuple(files)
-
     def _build_subprocess_env(self, route: str) -> dict[str, str]:
         """Reuse legacy bridge's env filtering, injecting only credentials required by `route`."""
         base_env = self._base_env_source()
         return _legacy_shared.build_community_subprocess_env(
             base_env,
             allow_firecrawl=(route == "employee"),
-            env_files=self._private_cred_files(base_env),
+            env_files=_legacy_shared.default_private_cred_files(base_env),
             extra_drop_keys=_EXTRA_STRIPPED_SECRET_KEYS,
             strip_host_prefixes=True,
         )

@@ -1,12 +1,7 @@
-"""Tool refusal and admin prepare/read wiring for one AI-finance batch.
-
-The token check drives the bridge client handler in process. It does not
-open a listening socket. AlphaEngine answers are the documented envelope.
-"""
+"""Tool refusal and admin prepare/read wiring for one AI-finance batch."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -30,16 +25,14 @@ if str(REPO_ROOT) not in sys.path:
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 from scripts.dalton import ai_finance_access as access  # noqa: E402
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
+from plugins.dalton_data.backend.tools import ai_finance_inputs_tools as tools  # noqa: E402
+from scripts.dalton.research_runtime.host_connectors import ai_finance_internal  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database import ai_finance as ai_finance_db  # noqa: E402
 from src.dalton.database.automation_reports import lock_report_execution  # noqa: E402
-from src.dalton.settings import (  # noqa: E402
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
-)
-from src.dalton.tools import ai_finance_inputs_tools as tools  # noqa: E402
+from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 BRIDGE_TOKEN = "bridge-mcp-token-secret"
@@ -264,64 +257,6 @@ def _host_prepare() -> dict[str, Any]:
     }
 
 
-def _bridge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: Path | None) -> rb.ResearchDataBridge:
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_AI_FINANCE_OWNER_USER_ID", OWNER)
-    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    if config is None:
-        monkeypatch.delenv("DALTON_AI_FINANCE_CONFIG", raising=False)
-    else:
-        monkeypatch.setenv("DALTON_AI_FINANCE_CONFIG", str(config))
-    return rb.ResearchDataBridge(rb.BridgeConfig())
-
-
-def _prepare_body(execution_id: str = EXECUTION, started_at: datetime = STARTED) -> dict[str, str]:
-    return {
-        "automation_execution_id": execution_id,
-        "scheduled_at": started_at.isoformat(),
-        "started_at": started_at.isoformat(),
-        "owner_user_id": OWNER,
-        "user_id": OWNER,
-        "workspace_id": WORKSPACE,
-        "thread_id": THREAD,
-        "profile": "ai-finance-daily",
-    }
-
-
-async def _drive(
-    bridge: rb.ResearchDataBridge,
-    *,
-    path: str,
-    body: dict[str, Any],
-    token: str | None,
-    method: str = "POST",
-) -> tuple[int, dict[str, Any]]:
-    raw_body = json.dumps(body).encode("utf-8")
-    header_lines = ["Host: 127.0.0.1"]
-    if token:
-        header_lines.append(f"Authorization: Bearer {token}")
-    raw = (
-        f"{method} {path} HTTP/1.1\r\n"
-        + "\r\n".join(header_lines)
-        + f"\r\nContent-Length: {len(raw_body)}\r\n\r\n"
-    ).encode("utf-8") + raw_body
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw)
-    reader.feed_eof()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    await rb._handle_client(bridge, reader, writer)
-    written = b"".join(call.args[0] for call in writer.write.call_args_list)
-    status = int(written.split(b"\r\n", 1)[0].decode("utf-8").split(" ")[1])
-    parsed = json.loads(written.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-    return status, parsed
-
-
 def test_tool_signatures_have_no_path_or_clock() -> None:
     prepare_tool, read_tool = tools.create_ai_finance_inputs_tools()
     prepare_signature = inspect.signature(prepare_tool.coroutine)
@@ -483,252 +418,8 @@ async def test_prepare_timeout_and_host_text_are_not_success(monkeypatch: pytest
     assert "/tmp/state" not in blob
 
 
-@pytest.mark.asyncio
-async def test_admin_token_gate_rejects_before_the_handler(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    called: list[dict[str, Any]] = []
-
-    async def _record(self: rb.ResearchDataBridge, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        del self
-        called.append(body)
-        return 200, {"ok": True}
-
-    monkeypatch.setattr(rb.ResearchDataBridge, "handle_ai_finance_prepare", _record)
-    monkeypatch.setattr(rb.ResearchDataBridge, "handle_ai_finance_read", _record)
-    bridge = _bridge(monkeypatch, tmp_path, None)
-    missing, missing_body = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body={"token": ADMIN_TOKEN},
-        token=None,
-    )
-    assert missing == 401
-    assert missing_body == {"ok": False, "error": "Unauthorized"}
-    forbidden, forbidden_body = await _drive(
-        bridge,
-        path="/internal/ai-finance/read",
-        body={"token": BRIDGE_TOKEN},
-        token=BRIDGE_TOKEN,
-    )
-    assert forbidden == 403
-    assert forbidden_body == {"ok": False, "error": "Forbidden"}
-    assert called == []
-    assert ADMIN_TOKEN not in json.dumps(missing_body)
-    assert BRIDGE_TOKEN not in json.dumps(forbidden_body)
-
-
-@pytest.mark.asyncio
-async def test_callback_envelope_reuses_completed_stage_without_another_document(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    state = tmp_path / "state"
-    state.mkdir()
-    config = tmp_path / "operator.json"
-    config.write_text(json.dumps({"state_root": str(state)}), encoding="utf-8")
-    bridge = _bridge(monkeypatch, tmp_path, config)
-    counts: dict[str, int] = {}
-    real_call = bridge.handle_tools_call
-    real_collect = access.collect_trending
-
-    async def _call(req_id: Any, params: dict[str, Any], *, caller_identity: dict[str, str] | None = None) -> dict[str, Any]:
-        assert caller_identity == {"user": OWNER, "workspace": WORKSPACE, "thread": THREAD}
-        assert params["name"] == "research"
-        arguments = params["arguments"]
-        assert arguments["route"] == "alphaengine"
-        assert "url" not in arguments
-        operation = arguments["operation"]
-        counts[operation] = counts.get(operation, 0) + 1
-        if operation == "auth_status":
-            assert arguments["params"] == {}
-            structured: dict[str, Any] = {"authenticated": True, "status": "ready"}
-        elif operation == "search_library":
-            structured = {
-                "results": [{
-                    "doc_id": "doc1",
-                    "title": "AI update",
-                    "rank_date": "2026-11-11T18:00:00+08:00",
-                    "publish_time": "2026-11-11T18:00:00+08:00",
-                    "snippet": "AI",
-                }],
-                "cursor": None,
-                "has_more": False,
-                "total_upstream": 1,
-                "filters": {},
-            }
-        elif operation == "get_document":
-            structured = {
-                "metadata": {},
-                "content_chars": len(DOCUMENT),
-                "content_sha256": DOCUMENT_SHA,
-                "offset": 0,
-                "returned_chars": len(DOCUMENT),
-                "text": DOCUMENT,
-                "next_offset": None,
-                "complete": True,
-            }
-        else:
-            raise AssertionError(operation)
-        business = {
-            "ok": True,
-            "status": "ok",
-            "executed": True,
-            "data": {"isError": False, "structuredContent": structured},
-        }
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps(business)}],
-                "isError": False,
-            },
-        }
-
-    def _collect(**_kwargs: Any) -> dict[str, Any]:
-        counts["github"] = counts.get("github", 0) + 1
-        return {"version": 3, "candidates": []}
-
-    monkeypatch.setattr(bridge, "handle_tools_call", create_autospec(real_call, side_effect=_call))
-    monkeypatch.setattr(access, "collect_trending", create_autospec(real_collect, side_effect=_collect))
-    status, payload = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body=_prepare_body(),
-        token=ADMIN_TOKEN,
-    )
-    assert status == 200
-    assert payload["ok"] is True
-    assert payload["batch_id"] == DATE
-    assert DOCUMENT not in json.dumps(payload)
-    assert str(state) not in json.dumps(payload)
-    assert counts["auth_status"] == 1
-    assert counts["get_document"] == 1
-    assert counts["github"] == 1
-    frozen = payload["started_at"]
-    again, recovered = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body=_prepare_body(EXECUTION_2, LATER),
-        token=ADMIN_TOKEN,
-    )
-    assert again == 200
-    assert recovered["ok"] is True
-    assert recovered["recovered"] is True
-    assert "earnings" in recovered["reused"]
-    assert recovered["started_at"] == frozen
-    assert counts["get_document"] == 1
-    assert counts["auth_status"] == 1
-    assert counts["github"] == 1
-    page_status, page = await _drive(
-        bridge,
-        path="/internal/ai-finance/read",
-        body={
-            "automation_execution_id": EXECUTION_2,
-            "owner_user_id": OWNER,
-            "profile": "ai-finance-daily",
-            "batch_id": DATE,
-            "resource": "github",
-            "offset": 0,
-            "max_chars": 2,
-        },
-        token=ADMIN_TOKEN,
-    )
-    assert page_status == 200
-    assert page["complete"] is False
-    assert page["next_offset"] == 2
-    full = (state / "batches" / DATE / "github_candidates.json").read_bytes()
-    assert page["content_sha256"] == hashlib.sha256(full).hexdigest()
-    assert page["text"] == full.decode("utf-8")[:2]
-    assert str(state) not in json.dumps(page)
-
-
-@pytest.mark.asyncio
-async def test_bridge_rejects_bad_config_clock_and_failed_prepare(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    state = tmp_path / "state"
-    state.mkdir()
-    config = tmp_path / "operator.json"
-    config.write_text(json.dumps({"state_root": str(state), "token": "secret-token"}), encoding="utf-8")
-    bridge = _bridge(monkeypatch, tmp_path, config)
-    status, payload = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body=_prepare_body(),
-        token=ADMIN_TOKEN,
-    )
-    assert status == 503
-    assert payload["code"] == "config_invalid"
-    assert "secret-token" not in json.dumps(payload)
-    assert str(state) not in json.dumps(payload)
-    config.write_text(json.dumps({"state_root": str(state)}), encoding="utf-8")
-    bridge = _bridge(monkeypatch, tmp_path, config)
-    real_collect = access.collect_trending
-    real_call = bridge.handle_tools_call
-
-    def _explode(**_kwargs: Any) -> dict[str, Any]:
-        raise RuntimeError("SECRET-PATH")
-
-    async def _quiet(req_id: Any, params: dict[str, Any], *, caller_identity: dict[str, str] | None = None) -> dict[str, Any]:
-        del caller_identity
-        operation = params["arguments"]["operation"]
-        structured = {"authenticated": True, "status": "ready"} if operation == "auth_status" else {
-            "results": [],
-            "cursor": None,
-            "has_more": False,
-            "total_upstream": 0,
-            "filters": {},
-        }
-        business = {
-            "ok": True,
-            "status": "ok",
-            "executed": True,
-            "data": {"isError": False, "structuredContent": structured},
-        }
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {"content": [{"type": "text", "text": json.dumps(business)}], "isError": False},
-        }
-
-    monkeypatch.setattr(access, "collect_trending", create_autospec(real_collect, side_effect=_explode))
-    monkeypatch.setattr(bridge, "handle_tools_call", create_autospec(real_call, side_effect=_quiet))
-    crossed = _prepare_body()
-    crossed["scheduled_at"] = datetime(2026, 11, 11, 23, 30, tzinfo=HKT).isoformat()
-    crossed["started_at"] = datetime(2026, 11, 12, 0, 30, tzinfo=HKT).isoformat()
-    status, payload = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body=crossed,
-        token=ADMIN_TOKEN,
-    )
-    assert status == 400
-    assert payload["code"] == "clock_disagreement"
-    assert not (state / "batches").exists()
-    failed_status, failed = await _drive(
-        bridge,
-        path="/internal/ai-finance/prepare",
-        body=_prepare_body(),
-        token=ADMIN_TOKEN,
-    )
-    blob = json.dumps(failed)
-    assert failed["ok"] is False
-    assert failed_status == 409
-    assert "github_failed:RuntimeError" in failed["errors"]
-    assert "SECRET-PATH" not in blob
-    method, method_body = await _drive(
-        bridge,
-        path="/internal/ai-finance/read",
-        body=_prepare_body(),
-        token=ADMIN_TOKEN,
-        method="GET",
-    )
-    assert method == 405
-    assert method_body == {"ok": False, "error": "Method Not Allowed"}
-    huge_status, huge = rb._ai_finance_response(
+def test_ai_finance_response_enforces_size_bound() -> None:
+    huge_status, huge = ai_finance_internal._ai_finance_response(
         {"ok": True, "text": "密" * 80000},
         failed_code="read_failed",
     )

@@ -1579,7 +1579,7 @@ async def test_data_job_finalize_redacts_secrets_in_data_gaps_json(
     vault_secret = "fmp-live-secret-987654"
     dir_secret = "bbg-dir-secret-246810"
     managed_token = "dalton-managed-tok-xyz987"
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", managed_token)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", managed_token)
 
     path_map = build_path_map(
         host_var_dir=tmp_path / "host_var",

@@ -5,7 +5,7 @@ Runs against the isolated `_test` Postgres database (migrated to Dalton Alembic 
 1. End-to-end `dalton_wiki_ingests` ledger idempotency paired with in-process `research-host`
    `/ingest/wiki` (via `httpx.ASGITransport`, zero external network calls).
 2. Capability-scoped `dalton_data_map_scoped_cache` isolation in Postgres across Core default,
-   Core + `company_wiki` (without `researchdata_bridge`), and Everflow profiles.
+   Core + `company_wiki`, and Everflow profiles.
 """
 
 from __future__ import annotations

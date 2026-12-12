@@ -20,14 +20,11 @@ real ``FeishuClient._request`` runs end to end and no real Feishu call is made.
 
 from __future__ import annotations
 
-import email.message
-import io
 import json
 import logging
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-import subprocess
 import sys
 from typing import Any
 from unittest.mock import create_autospec
@@ -40,7 +37,6 @@ SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 import src.dalton.access_tiers as access_tiers_mod  # noqa: E402
 from src.dalton.access_tiers import get_user_tier  # noqa: E402
 import src.dalton.llm.model_prefs as model_prefs_mod  # noqa: E402
@@ -735,74 +731,14 @@ async def test_retry_path_applies_the_same_route_rule(
 # ---------------------------------------------------------------------------
 
 
-class _FakeHTTPResponse(io.BytesIO):
-    def __init__(
-        self, body: bytes, status: int = 200, content_type: str = "application/json"
-    ) -> None:
-        super().__init__(body)
-        self.status = status
-        headers = email.message.Message()
-        headers["Content-Type"] = content_type
-        self.headers = headers
 
 
-class _FakeOpener:
-    """Stand-in for urllib's opener: every call answered by ``open_fn``."""
-
-    def __init__(self, open_fn: Any) -> None:
-        self._open_fn = open_fn
-
-    def open(self, req: Any, timeout: Any = None) -> Any:
-        return self._open_fn(req, timeout)
 
 
-def _install_fake_feishu_http(
-    monkeypatch: pytest.MonkeyPatch,
-    handler: Any,
-) -> list[dict[str, Any]]:
-    calls: list[dict[str, Any]] = []
-
-    def _open(req: Any, timeout: Any = None) -> _FakeHTTPResponse:
-        url = req.full_url
-        body = json.loads(req.data.decode("utf-8")) if req.data else {}
-        calls.append({"url": url, "body": body, "method": req.get_method()})
-        status, payload = handler(url, body)
-        data = json.dumps(payload).encode("utf-8")
-        if status >= 400:
-            err_headers = email.message.Message()
-            err_headers["Content-Type"] = "application/json"
-            raise rb.urllib.error.HTTPError(
-                url, status, "error", err_headers, io.BytesIO(data)
-            )
-        return _FakeHTTPResponse(data, status, "application/json")
-
-    monkeypatch.setattr(
-        rb.urllib.request, "build_opener", lambda *args: _FakeOpener(_open)
-    )
-    return calls
 
 
-def _auth_ok(url: str) -> bool:
-    return "tenant_access_token" in url
 
 
-def _make_bridge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, feishu_creds: bool = True
-) -> rb.ResearchDataBridge:
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
-    monkeypatch.setenv("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789")
-    monkeypatch.setenv("OPENCLAW_GATEWAY_TOKEN", "secret-gateway-token-xyz987")
-    if feishu_creds:
-        monkeypatch.setenv("FEISHU_APP_ID", "fake-app-id")
-        monkeypatch.setenv("FEISHU_APP_SECRET", "fake-app-secret-never-log")
-    else:
-        monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-        monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    return rb.ResearchDataBridge(rb.BridgeConfig())
 
 
 # ---------------------------------------------------------------------------
@@ -810,201 +746,14 @@ def _make_bridge(
 # ---------------------------------------------------------------------------
 
 
-def test_parse_notify_target_accepts_feishu_chat() -> None:
-    assert rb.parse_notify_target("feishu:chat:oc_group_1") == ("feishu", "chat:oc_group_1")
-    assert rb.parse_notify_target("feishu:user:ou_me_1") == ("feishu", "user:ou_me_1")
-    assert rb.parse_notify_target("discord:user:123") == ("discord", "user:123")
-    with pytest.raises(ValueError):
-        rb.parse_notify_target("feishu:group:oc_group_1")
-    with pytest.raises(ValueError):
-        rb.parse_notify_target("feishu:chat:ou_wrong_prefix")
 
 
-def test_build_feishu_send_card_cmd_receive_id_type() -> None:
-    user_cmd = rb.build_feishu_send_card_cmd(
-        script_path="/opt/send_card.py",
-        receive_id="ou_me_1",
-        card_json_file="/tmp/card.json",
-    )
-    assert user_cmd[user_cmd.index("--receive-id-type") + 1] == "open_id"
-    assert user_cmd[user_cmd.index("--chat-id") + 1] == "ou_me_1"
-
-    chat_cmd = rb.build_feishu_send_card_cmd(
-        script_path="/opt/send_card.py",
-        receive_id="oc_group_1",
-        card_json_file="/tmp/card.json",
-        receive_id_type="chat_id",
-    )
-    assert chat_cmd[chat_cmd.index("--receive-id-type") + 1] == "chat_id"
-    assert chat_cmd[chat_cmd.index("--chat-id") + 1] == "oc_group_1"
 
 
-@pytest.mark.asyncio
-async def test_handle_notify_chat_card_via_script_and_text_via_openclaw(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    bridge = _make_bridge(tmp_path, monkeypatch)
-    script_cmds: list[list[str]] = []
-
-    def _fake_subprocess_run(
-        cmd: list[str],
-        *,
-        env: Any = None,
-        capture_output: bool = True,
-        text: bool = True,
-        timeout: float = 15.0,
-        check: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        _ = (env, capture_output, text, timeout, check)
-        script_cmds.append(list(cmd))
-        receive_id = cmd[cmd.index("--chat-id") + 1]
-        if receive_id == "oc_fail_group":
-            return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr="")
-        return subprocess.CompletedProcess(cmd, returncode=0, stdout='{"status": "ok"}', stderr="")
-
-    run_spy = create_autospec(subprocess.run, side_effect=_fake_subprocess_run)
-    monkeypatch.setattr(rb.subprocess, "run", run_spy)
-
-    card = {
-        "schema": "2.0",
-        "header": {"title": {"tag": "plain_text", "content": "GOOGL · 财报 T0 快讯"}},
-        "body": {"elements": [{"tag": "markdown", "content": "**结论**\n超预期。"}]},
-    }
-    with caplog.at_level(logging.INFO, logger="researchdata_bridge"):
-        # Card push: user + chat both through the script; text-only push is rejected
-        # since the OpenClaw gateway fallback has been removed.
-        code, resp = await bridge.handle_notify(
-            {
-                "targets": [
-                    "feishu:chat:oc_ok_group",
-                    "feishu:chat:oc_fail_group",
-                    "feishu:user:ou_script_path",
-                ],
-                "text": "正文",
-                "card": card,
-            }
-        )
-        code_text, resp_text = await bridge.handle_notify(
-            {"targets": ["feishu:chat:oc_text_group"], "text": "纯文本"}
-        )
-
-    assert code == 200
-    results = {item["target"]: item for item in resp["results"]}
-    assert results["feishu:chat:oc_ok_group"]["ok"] is True
-    assert results["feishu:user:ou_script_path"]["ok"] is True
-    failed = results["feishu:chat:oc_fail_group"]
-    assert failed["ok"] is False
-    assert failed["error"] == "exit_code=1"
-
-    # Both card sends went through the script, with the right id namespaces.
-    assert len(script_cmds) == 3
-    ok_cmd = script_cmds[0]
-    assert ok_cmd[ok_cmd.index("--receive-id-type") + 1] == "chat_id"
-    assert ok_cmd[ok_cmd.index("--chat-id") + 1] == "oc_ok_group"
-    user_cmd = script_cmds[2]
-    assert user_cmd[user_cmd.index("--receive-id-type") + 1] == "open_id"
-    assert user_cmd[user_cmd.index("--chat-id") + 1] == "ou_script_path"
-
-    # Text-only Feishu push returns explicit card-required error without calling gateway.
-    assert code_text == 200
-    assert resp_text["results"][0]["ok"] is False
-    assert resp_text["results"][0]["error"] == "feishu_card_required"
-
-    # No Feishu id reaches a log line in raw form — user or chat.
-    assert "oc_ok_group" not in caplog.text
-    assert "oc_fail_group" not in caplog.text
-    assert "oc_text_group" not in caplog.text
-    assert "ou_script_path" not in caplog.text
-    assert "feishu:chat:<id>" in caplog.text
-    assert "feishu:user:<id>" in caplog.text
 
 
-def test_list_bot_chats_paginates_and_returns_only_id_and_name(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def handler(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if _auth_ok(url):
-            return 200, {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
-        assert url.startswith("https://open.feishu.cn/open-apis/im/v1/chats")
-        assert "page_size=100" in url
-        if "page_token=p2" in url:
-            return 200, {
-                "code": 0,
-                "data": {
-                    "items": [
-                        {
-                            "chat_id": "oc_g3_id",
-                            "name": "群三",
-                            "owner_id": "ou_owner_secret",
-                            "member_count": 42,
-                        }
-                    ],
-                    "has_more": False,
-                },
-            }
-        return 200, {
-            "code": 0,
-            "data": {
-                "items": [{"chat_id": "oc_g1_id", "name": "群一", "owner_id": "ou_x_id"}],
-                "has_more": True,
-                "page_token": "p2",
-            },
-        }
-
-    calls = _install_fake_feishu_http(monkeypatch, handler)
-    client = rb.FeishuClient("fake-app-id", "fake-app-secret", timeout_s=1.0)
-    chats = client.list_bot_chats()
-    assert chats == [
-        {"chat_id": "oc_g1_id", "name": "群一"},
-        {"chat_id": "oc_g3_id", "name": "群三"},
-    ]
-    assert len([c for c in calls if "im/v1/chats" in c["url"]]) == 2
 
 
-@pytest.mark.asyncio
-async def test_handle_feishu_chats_paths(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def handler(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if _auth_ok(url):
-            return 200, {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
-        return 200, {
-            "code": 0,
-            "data": {
-                "items": [
-                    {"chat_id": "oc_g1_id", "name": "投研群", "owner_id": "ou_owner"}
-                ]
-            },
-        }
-
-    _install_fake_feishu_http(monkeypatch, handler)
-    bridge = _make_bridge(tmp_path, monkeypatch)
-    code, resp = await bridge.handle_feishu_chats({})
-    assert code == 200
-    # Only chat_id and name leave the bridge — no owner ids or counts.
-    assert resp == {"ok": True, "chats": [{"chat_id": "oc_g1_id", "name": "投研群"}]}
-
-    # No credentials -> 503.
-    bridge_off = _make_bridge(tmp_path, monkeypatch, feishu_creds=False)
-    code_off, resp_off = await bridge_off.handle_feishu_chats({})
-    assert (code_off, resp_off) == (503, {"ok": False, "error": "feishu_not_configured"})
-
-    # A Feishu refusal -> 502 with the bridge error code.
-    def handler_fail(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if _auth_ok(url):
-            return 200, {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
-        return 400, {"code": 99991672, "msg": "no im scope", "log_id": "log-chats-1"}
-
-    _install_fake_feishu_http(monkeypatch, handler_fail)
-    bridge_fail = _make_bridge(tmp_path, monkeypatch)
-    code_fail, resp_fail = await bridge_fail.handle_feishu_chats({})
-    assert code_fail == 502
-    assert resp_fail["ok"] is False
-    assert resp_fail["error"].startswith("feishu_http_4")
-    assert "ou_" not in str(resp_fail)
 
 
 # ---------------------------------------------------------------------------
@@ -1012,44 +761,8 @@ async def test_handle_feishu_chats_paths(
 # ---------------------------------------------------------------------------
 
 
-def test_bot_info_request_shape_returns_app_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if _auth_ok(url):
-            return 200, {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
-        assert url == "https://open.feishu.cn/open-apis/bot/v3/info"
-        # The real shape: bot/v3/info nests its payload under a top-level
-        # `bot` key, not the usual `data` — no `data` exists to return.
-        return 200, {
-            "code": 0,
-            "bot": {"app_name": "Everflow 投研", "open_id": "ou_bot_secret"},
-        }
-
-    calls = _install_fake_feishu_http(monkeypatch, handler)
-    client = rb.FeishuClient("fake-app-id", "fake-app-secret", timeout_s=1.0)
-    # Only the display name comes back — the open_id in the payload does not.
-    assert client.bot_info() == "Everflow 投研"
-    assert len([c for c in calls if "bot/v3/info" in c["url"]]) == 1
 
 
-@pytest.mark.asyncio
-async def test_handle_feishu_bot_info_returns_only_app_name(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def handler(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if _auth_ok(url):
-            return 200, {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
-        return 200, {
-            "code": 0,
-            "bot": {"app_name": "Everflow 投研", "open_id": "ou_bot_secret"},
-        }
-
-    _install_fake_feishu_http(monkeypatch, handler)
-    bridge = _make_bridge(tmp_path, monkeypatch)
-    code, resp = await bridge.handle_feishu_bot_info({})
-    assert code == 200
-    # The bridge's answer carries the name only, straight from the real shape.
-    assert resp == {"ok": True, "app_name": "Everflow 投研"}
 
 
 # ---------------------------------------------------------------------------

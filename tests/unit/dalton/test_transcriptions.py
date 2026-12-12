@@ -7,7 +7,6 @@ import base64
 import hashlib
 import json
 import re
-import sys
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -31,13 +30,11 @@ from src.dalton.migrations.versions import d022_transcription_jobs
 from src.dalton.services import transcriptions as svc_transcriptions
 from src.dalton.tools import build_dalton_tools
 from src.dalton.tools import transcription_tools
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
-if str(BRIDGE_DIR) not in sys.path:
-    sys.path.insert(0, str(BRIDGE_DIR))
-
-import researchdata_bridge as rb  # noqa: E402
+from src.dalton.transcription_service.jobs import (
+    AsrJobManager,
+    FakeAsrWorker,
+    FakeAsrWorkerConfig,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -51,67 +48,17 @@ def _make_test_bridge(
     delay_s: float = 0.01,
     fixed_text: str | None = None,
     fail_category: str | None = None,
-) -> rb.ResearchDataBridge:
-    """Create an isolated `ResearchDataBridge` with ASR jobs under `tmp_path`."""
-    ocw_root = tmp_path / "openclaw_workspace"
-    ocw_root.mkdir(parents=True, exist_ok=True)
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("GEMINI_API_KEY=test_key\n", encoding="utf-8")
-
-    cfg = rb.BridgeConfig()
-    cfg.env_path = env_file
-    cfg.token = "mcp-secret-token"
-    cfg.admin_token = "admin-secret-token"
-    cfg.research_code = ocw_root
-    cfg.research_home = ocw_root
-    cfg.wiki_ingest_audit_file = tmp_path / "var" / "dalton" / "wiki_ingest_audit.jsonl"
-    cfg.wiki_ingest_temp_dir = tmp_path / "var" / "dalton" / "tmp" / "wiki_ingest"
-    cfg.asr_jobs_dir = tmp_path / "var" / "dalton" / "asr_jobs"
-    cfg.asr_fake_delay_s = delay_s
-    cfg.asr_fake_text = fixed_text
-    cfg.asr_fake_fail_category = fail_category
-    cfg.asr_worker_mode = "fake"
-    return rb.ResearchDataBridge(cfg)
-
-
-async def _send_raw_http_request(
-    bridge: rb.ResearchDataBridge,
-    method: str,
-    path: str,
-    headers: dict[str, str],
-    body_obj: dict[str, Any] | None = None,
-) -> tuple[int, dict[str, Any]]:
-    """Invoke `rb._handle_client` over an in-memory StreamReader/StreamWriter pair."""
-    body_bytes = (
-        json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
-        if body_obj is not None
-        else b""
+) -> AsrJobManager:
+    """Create an isolated `AsrJobManager` with fake worker under `tmp_path`."""
+    jobs_dir = tmp_path / "var" / "dalton" / "jobs"
+    worker = FakeAsrWorker(
+        FakeAsrWorkerConfig(
+            delay_s=delay_s,
+            fixed_text=fixed_text,
+            fail_category=fail_category,
+        )
     )
-    req_lines = [f"{method} {path} HTTP/1.1"]
-    for k, v in headers.items():
-        req_lines.append(f"{k}: {v}")
-    if body_bytes:
-        req_lines.append(f"Content-Length: {len(body_bytes)}")
-    raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("utf-8") + body_bytes
-
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw_req)
-    reader.feed_eof()
-
-    written = bytearray()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    writer.write.side_effect = lambda data: written.extend(data)
-    writer.drain.return_value = None
-    writer.wait_closed.return_value = None
-
-    await rb._handle_client(bridge, reader, writer)
-
-    resp_raw = bytes(written).decode("utf-8", errors="replace")
-    head, _, body_text = resp_raw.partition("\r\n\r\n")
-    status_line = head.splitlines()[0]
-    status_code = int(status_line.split(" ")[1])
-    parsed_body = json.loads(body_text) if body_text.strip() else {}
-    return status_code, parsed_body
+    return AsrJobManager(jobs_dir, worker=worker)
 
 
 class InMemoryTranscriptionLedger:
@@ -245,9 +192,9 @@ class InMemoryTranscriptionLedger:
 def _wire_ledger_and_bridge(
     monkeypatch: pytest.MonkeyPatch,
     ledger: InMemoryTranscriptionLedger,
-    bridge: rb.ResearchDataBridge,
+    mgr: AsrJobManager,
 ) -> None:
-    """Wire `db_transcriptions` and `svc_transcriptions` to the in-memory ledger and in-process `ResearchDataBridge` using `create_autospec`."""
+    """Wire `db_transcriptions` and `svc_transcriptions` to the in-memory ledger and in-process `AsrJobManager` using `create_autospec`."""
     monkeypatch.setenv(
         "DALTON_TRANSCRIPTION_TICKET_SECRET", "unit-test-ticket-hmac-secret-key-32b"
     )
@@ -281,7 +228,7 @@ def _wire_ledger_and_bridge(
         "call_bridge_submit_transcription",
         create_autospec(
             svc_transcriptions.call_bridge_submit_transcription,
-            side_effect=bridge.handle_transcription_submit,
+            side_effect=mgr.submit_job,
         ),
     )
     monkeypatch.setattr(
@@ -289,7 +236,7 @@ def _wire_ledger_and_bridge(
         "call_bridge_get_transcription",
         create_autospec(
             svc_transcriptions.call_bridge_get_transcription,
-            side_effect=bridge.handle_transcription_status,
+            side_effect=mgr.get_job,
         ),
     )
     monkeypatch.setattr(
@@ -297,7 +244,7 @@ def _wire_ledger_and_bridge(
         "call_bridge_get_transcription_result",
         create_autospec(
             svc_transcriptions.call_bridge_get_transcription_result,
-            side_effect=bridge.handle_transcription_result,
+            side_effect=mgr.get_job_result,
         ),
     )
 
@@ -305,9 +252,9 @@ def _wire_ledger_and_bridge(
         job_id: str, action: str, payload: dict[str, Any] | None = None
     ) -> tuple[int, dict[str, Any]]:
         if action == "retry":
-            return await bridge.handle_transcription_retry(job_id, payload)
+            return await mgr.retry_job(job_id, payload)
         if action == "cancel":
-            return await bridge.handle_transcription_cancel(job_id, payload)
+            return await mgr.cancel_job(job_id, payload)
         return 400, {"ok": False, "error": "invalid_action"}
 
     monkeypatch.setattr(
@@ -344,99 +291,16 @@ def _wire_ledger_and_bridge(
 
 
 # ---------------------------------------------------------------------------
-# 1. Bridge Controlled Routes: Admin Token vs Normal MCP Token
+# 2. Disk State Persistence & Restart Recovery + Fake Worker Modes
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_bridge_transcription_routes_reject_mcp_token_and_require_admin_token(
+async def test_asr_job_manager_disk_persistence_restart_recovery_and_failure_retry(
     tmp_path: Path,
 ) -> None:
-    """Normal MCP token (`DALTON_BRIDGE_TOKEN`) is rejected with 403 on `/transcriptions*`; missing token gets 401; admin token succeeds."""
-    bridge = _make_test_bridge(tmp_path, delay_s=0.01)
-    submit_payload = {
-        "job_id": "asr_bridgeauth01",
-        "caller": {
-            "user_id": "u-internal-1",
-            "workspace_id": "ws-1",
-            "thread_id": "th-1",
-        },
-        "source_object_key": "transcriptions/ws-1/asr_bridgeauth01/source/call.m4a",
-        "source_size_bytes": 120000,
-        "source_sha256": "a" * 64,
-        "language": "zh",
-        "hotwords": ["东方雨虹", "防水"],
-        "idempotency_key": "idemp-bridgeauth01",
-    }
-
-    # 1. Missing token -> 401 Unauthorized on POST /transcriptions, GET /{id}, GET /{id}/result, retry, cancel
-    for method, route, body in (
-        ("POST", "/transcriptions", submit_payload),
-        ("GET", "/transcriptions/asr_bridgeauth01", None),
-        ("GET", "/transcriptions/asr_bridgeauth01/result", None),
-        ("POST", "/transcriptions/asr_bridgeauth01/retry", {}),
-        ("POST", "/transcriptions/asr_bridgeauth01/cancel", {}),
-    ):
-        code, resp = await _send_raw_http_request(bridge, method, route, {}, body)
-        assert code == 401, f"Expected 401 for {method} {route} without token"
-        assert resp["ok"] is False
-
-    # 2. Normal MCP token (DALTON_BRIDGE_TOKEN) -> 403 Forbidden on all `/transcriptions*` routes
-    mcp_headers = {"Authorization": f"Bearer {bridge.cfg.token}"}
-    for method, route, body in (
-        ("POST", "/transcriptions", submit_payload),
-        ("GET", "/transcriptions/asr_bridgeauth01", None),
-        ("GET", "/transcriptions/asr_bridgeauth01/result", None),
-        ("POST", "/transcriptions/asr_bridgeauth01/retry", {}),
-        ("POST", "/transcriptions/asr_bridgeauth01/cancel", {}),
-    ):
-        code_mcp, resp_mcp = await _send_raw_http_request(
-            bridge, method, route, mcp_headers, body
-        )
-        assert code_mcp == 403, f"Expected 403 for {method} {route} with MCP token"
-        assert resp_mcp["ok"] is False
-        assert resp_mcp["error"] == "Forbidden"
-
-    # Also rejected when supplied via X-Dalton-Bridge-Token header
-    code_hdr, resp_hdr = await _send_raw_http_request(
-        bridge,
-        "POST",
-        "/transcriptions",
-        {"X-Dalton-Bridge-Token": bridge.cfg.token},
-        submit_payload,
-    )
-    assert code_hdr == 403
-    assert resp_hdr["ok"] is False
-
-    # 3. Admin token (`DALTON_BRIDGE_ADMIN_TOKEN`) -> 200 OK
-    # Even if sandbox-style forged X-Dalton-User header is attached, accounting uses `caller.user_id`
-    admin_headers = {
-        "Authorization": f"Bearer {bridge.cfg.admin_token}",
-        "X-Dalton-User": "forged-sandbox-user",
-        "X-Dalton-Workspace": "forged-sandbox-ws",
-    }
-    code_ok, resp_ok = await _send_raw_http_request(
-        bridge, "POST", "/transcriptions", admin_headers, submit_payload
-    )
-    assert code_ok == 200
-    assert resp_ok["ok"] is True
-    job_state = resp_ok["job"]
-    assert job_state["job_id"] == "asr_bridgeauth01"
-    assert job_state["caller"]["user_id"] == "u-internal-1"
-    assert job_state["caller"]["workspace_id"] == "ws-1"
-
-
-# ---------------------------------------------------------------------------
-# 2. Bridge Disk State Persistence & Restart Recovery + Fake Worker Modes
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_bridge_asr_jobs_disk_persistence_restart_recovery_and_failure_retry(
-    tmp_path: Path,
-) -> None:
-    """Bridge persists `var/dalton/asr_jobs/<job_id>/state.json` atomically; restarting the bridge recovers jobs and results."""
-    bridge1 = _make_test_bridge(
+    """AsrJobManager persists `<jobs_dir>/<job_id>/state.json` atomically; restarting recovers jobs and results."""
+    mgr1 = _make_test_bridge(
         tmp_path, delay_s=0.01, fixed_text="第一段纪要：管理层展望稳健。"
     )
     submit_payload = {
@@ -454,13 +318,12 @@ async def test_bridge_asr_jobs_disk_persistence_restart_recovery_and_failure_ret
         "idempotency_key": "idemp-persist0001",
     }
 
-    code_sub, body_sub = await bridge1.handle_transcription_submit(submit_payload)
+    code_sub, body_sub = await mgr1.submit_job(submit_payload)
     assert code_sub == 200
     assert body_sub["job"]["status"] in ("queued", "transcribing", "succeeded")
 
-    # Wait for fake worker to finish (`queued -> transcribing -> succeeded`)
     for _ in range(50):
-        code_st, body_st = await bridge1.handle_transcription_status("asr_persist0001")
+        code_st, body_st = await mgr1.get_job("asr_persist0001")
         assert code_st == 200
         if body_st["job"]["status"] == "succeeded":
             break
@@ -468,28 +331,26 @@ async def test_bridge_asr_jobs_disk_persistence_restart_recovery_and_failure_ret
     else:
         pytest.fail("Fake worker did not reach succeeded within timeout")
 
-    state_file = bridge1._asr_jobs_dir() / "asr_persist0001" / "state.json"
-    result_file = bridge1._asr_jobs_dir() / "asr_persist0001" / "result.json"
+    state_file = mgr1.state_path("asr_persist0001")
+    result_file = mgr1.result_path("asr_persist0001")
     assert state_file.is_file()
     assert result_file.is_file()
 
-    # Simulate bridge process restart: old process exits (releasing `.owner.lock`), then a brand-new `ResearchDataBridge` starts on the same `tmp_path`
-    await bridge1.close()
-    bridge2 = _make_test_bridge(tmp_path, delay_s=0.01)
-    code_st2, body_st2 = await bridge2.handle_transcription_status("asr_persist0001")
+    await mgr1.shutdown()
+    mgr2 = _make_test_bridge(tmp_path, delay_s=0.01)
+    code_st2, body_st2 = await mgr2.get_job("asr_persist0001")
     assert code_st2 == 200
     assert body_st2["job"]["status"] == "succeeded"
     assert body_st2["job"]["caller"]["user_id"] == "u-analyst-1"
     assert body_st2["job"]["usage"]["user_id"] == "u-analyst-1"
 
-    code_res2, body_res2 = await bridge2.handle_transcription_result("asr_persist0001")
+    code_res2, body_res2 = await mgr2.get_job_result("asr_persist0001")
     assert code_res2 == 200
     assert body_res2["result"]["text"] == "第一段纪要：管理层展望稳健。"
     assert body_res2["caller"]["user_id"] == "u-analyst-1"
 
-    # Configurable failure mode (`fail_category`) -> `queued -> transcribing -> failed`, then retry succeeds
-    await bridge2.close()
-    bridge_fail = _make_test_bridge(
+    await mgr2.shutdown()
+    mgr_fail = _make_test_bridge(
         tmp_path, delay_s=0.01, fail_category="asr_upstream_timeout"
     )
     fail_payload = {
@@ -497,10 +358,10 @@ async def test_bridge_asr_jobs_disk_persistence_restart_recovery_and_failure_ret
         "job_id": "asr_failretry01",
         "idempotency_key": "idemp-failretry01",
     }
-    code_fsub, _ = await bridge_fail.handle_transcription_submit(fail_payload)
+    code_fsub, _ = await mgr_fail.submit_job(fail_payload)
     assert code_fsub == 200
     for _ in range(50):
-        _, f_st = await bridge_fail.handle_transcription_status("asr_failretry01")
+        _, f_st = await mgr_fail.get_job("asr_failretry01")
         if f_st["job"]["status"] == "failed":
             break
         await asyncio.sleep(0.01)
@@ -508,26 +369,24 @@ async def test_bridge_asr_jobs_disk_persistence_restart_recovery_and_failure_ret
         pytest.fail("Fake worker in failure mode did not transition to failed")
 
     assert f_st["job"]["error_category"] == "asr_upstream_timeout"
-    # Result endpoint returns 409 while failed
-    code_fres, _ = await bridge_fail.handle_transcription_result("asr_failretry01")
+    code_fres, _ = await mgr_fail.get_job_result("asr_failretry01")
     assert code_fres == 409
 
-    # Retry on a healthy bridge instance (`fail_category=None`) recovers the failed job to `succeeded`
-    await bridge_fail.close()
-    bridge3 = _make_test_bridge(tmp_path, delay_s=0.01)
-    code_retry, _ = await bridge3.handle_transcription_retry(
+    await mgr_fail.shutdown()
+    mgr3 = _make_test_bridge(tmp_path, delay_s=0.01)
+    code_retry, _ = await mgr3.retry_job(
         "asr_failretry01",
         {"caller": {"user_id": "u-analyst-1", "workspace_id": "ws-alpha"}},
     )
     assert code_retry == 200
     for _ in range(50):
-        _, r_st = await bridge3.handle_transcription_status("asr_failretry01")
+        _, r_st = await mgr3.get_job("asr_failretry01")
         if r_st["job"]["status"] == "succeeded":
             break
         await asyncio.sleep(0.01)
     else:
         pytest.fail("Retried job did not reach succeeded")
-    await bridge3.close()
+    await mgr3.shutdown()
 
 
 # ---------------------------------------------------------------------------
@@ -1443,12 +1302,11 @@ async def test_fix3_stale_bridge_response_from_old_attempt_or_version_never_over
 
 
 @pytest.mark.asyncio
-async def test_fix4_bridge_process_exit_cancellation_marks_interrupted_and_resumes_on_restart(
+async def test_fix4_process_exit_cancellation_marks_interrupted_and_resumes_on_restart(
     tmp_path: Path,
 ) -> None:
-    """Fix 4: `CancelledError` from bridge shutdown (`asyncio.run` cleanup) keeps the job non-terminal (`interrupted=True`, not `cancelled`), and restarting the bridge resumes it to `succeeded`."""
-    # Start bridge1 with a longer fake worker delay so the job stays in `transcribing`
-    bridge1 = _make_test_bridge(
+    """Fix 4: `CancelledError` from process shutdown keeps the job non-terminal (`interrupted=True`, not `cancelled`), and restarting resumes it to `succeeded`."""
+    mgr1 = _make_test_bridge(
         tmp_path, delay_s=5.0, fixed_text="进程重启后自动恢复完成的转写文本。"
     )
     submit_payload = {
@@ -1465,10 +1323,9 @@ async def test_fix4_bridge_process_exit_cancellation_marks_interrupted_and_resum
         "hotwords": [],
         "idempotency_key": "idemp-shutdown01",
     }
-    code_sub, _ = await bridge1.handle_transcription_submit(submit_payload)
+    code_sub, _ = await mgr1.submit_job(submit_payload)
     assert code_sub == 200
 
-    mgr1 = bridge1._asr_job_manager()
     for _ in range(30):
         st = mgr1.read_state("asr_shutdown01")
         if st and st.get("status") == "transcribing":
@@ -1477,7 +1334,6 @@ async def test_fix4_bridge_process_exit_cancellation_marks_interrupted_and_resum
     else:
         pytest.fail("Worker did not enter transcribing state")
 
-    # Simulate bridge process exit (`asyncio.run` cancels all in-flight tasks without calling `cancel_job`)
     running_task = mgr1._tasks.get("asr_shutdown01")
     assert running_task is not None and not running_task.done()
     running_task.cancel()
@@ -1486,32 +1342,30 @@ async def test_fix4_bridge_process_exit_cancellation_marks_interrupted_and_resum
 
     interrupted_state = mgr1.read_state("asr_shutdown01")
     assert interrupted_state is not None
-    # Must NOT be marked `cancelled`!
     assert interrupted_state["status"] == "transcribing"
     assert interrupted_state["interrupted"] is True
     assert interrupted_state["completed_at"] is None
 
-    # Restart bridge: old bridge releases `.owner.lock` on exit, then new instance recovers job to `succeeded`
-    await bridge1.close()
-    bridge2 = _make_test_bridge(
+    await mgr1.shutdown()
+    mgr2 = _make_test_bridge(
         tmp_path, delay_s=0.01, fixed_text="进程重启后自动恢复完成的转写文本。"
     )
     for _ in range(50):
-        code_st, body_st = await bridge2.handle_transcription_status("asr_shutdown01")
+        code_st, body_st = await mgr2.get_job("asr_shutdown01")
         assert code_st == 200
         if body_st["job"]["status"] == "succeeded":
             break
         await asyncio.sleep(0.01)
     else:
-        pytest.fail("Interrupted job did not recover to succeeded after bridge restart")
+        pytest.fail("Interrupted job did not recover to succeeded after restart")
 
     final_job = body_st["job"]
     assert final_job["status"] == "succeeded"
     assert "interrupted" not in final_job
-    code_res, body_res = await bridge2.handle_transcription_result("asr_shutdown01")
+    code_res, body_res = await mgr2.get_job_result("asr_shutdown01")
     assert code_res == 200
     assert body_res["result"]["text"] == "进程重启后自动恢复完成的转写文本。"
-    await bridge2.close()
+    await mgr2.shutdown()
 
 
 @pytest.mark.asyncio
@@ -1578,9 +1432,9 @@ async def test_fix5_only_creator_can_retry_colleague_with_write_access_rejected_
     assert exc_b_retry.value.status_code == 404
     assert exc_b_retry.value.detail == "Transcription job not found"
 
-    # Switch bridge worker to healthy (`fail_category=None`) and verify Creator A retrying succeeds and bills to A
-    bridge_fail._asr_job_manager().worker.config.fail_category = None
-    bridge_fail._asr_job_manager().worker.config.fixed_text = "A自己重试成功的转写结果。"
+    # Switch worker to healthy (`fail_category=None`) and verify Creator A retrying succeeds and bills to A
+    bridge_fail.worker.config.fail_category = None
+    bridge_fail.worker.config.fixed_text = "A自己重试成功的转写结果。"
 
     retried = await svc_transcriptions.retry_transcription_job(
         job_id=job_id, caller_user_id="u-creator-a"

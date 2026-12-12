@@ -15,10 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.dalton.tools.ai_finance_inputs_tools import (  # noqa: E402
+from plugins.dalton_data.backend.tools.ai_finance_inputs_tools import (  # noqa: E402
     create_ai_finance_inputs_tools,
 )
-from src.dalton.tools.ai_finance_signals_tools import (  # noqa: E402
+from plugins.dalton_data.backend.tools.ai_finance_signals_tools import (  # noqa: E402
     create_ai_finance_signals_tools,
 )
 

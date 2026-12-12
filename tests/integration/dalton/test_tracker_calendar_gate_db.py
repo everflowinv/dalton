@@ -188,7 +188,7 @@ async def test_tracker_calendar_gate_real_pg_authorization_rejections_and_succes
 ) -> None:
     assert tc.get_db_connection is patched_get_db_connection
     ids = seeded_tracker_rows
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", BRIDGE_TOKEN)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", BRIDGE_TOKEN)
     monkeypatch.setenv("DALTON_TRACKER_CALENDAR_OWNER_ID", ids["owner_id"])
     monkeypatch.setenv("DALTON_TRACKER_CALENDAR_AUTOMATION_ID", ids["tracker_auto_id"])
     monkeypatch.setenv("DALTON_GCAL_BACKEND", "official_mcp")

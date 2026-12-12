@@ -5086,7 +5086,6 @@ def test_python_gateway_and_data_copy_table_limit_constants_and_gateway_rules() 
 
     for script_rel in (
         "scripts/dalton/data_assets/scripts/feishu_send_card.py",
-        "scripts/dalton/research_runtime/scripts/feishu_send_card.py",
     ):
         spec = importlib.util.spec_from_file_location("_feishu_card_lock", repo_root / script_rel)
         assert spec and spec.loader
@@ -5526,7 +5525,6 @@ def test_single_column_tables_and_feishu_send_card_long_table_rows() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     for script_rel in (
         "scripts/dalton/data_assets/scripts/feishu_send_card.py",
-        "scripts/dalton/research_runtime/scripts/feishu_send_card.py",
     ):
         spec = importlib.util.spec_from_file_location("_feishu_send_card_tbl", repo_root / script_rel)
         assert spec and spec.loader
