@@ -580,12 +580,12 @@ async def test_r4_item4_prepare_handoff_cancel_waits_for_receipt_write_thread_be
 
 
 # ---------------------------------------------------------------------------
-# Item 5: Backend passes through `503 cutover_mode_conflict` from callback side
+# Item 5: Backend maps remote HTTP 503 from legacy_gws callback to upstream_error
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_r4_item5_backend_tracker_calendar_passthrough_503_cutover_mode_conflict(
+async def test_r4_item5_backend_tracker_calendar_remote_503_maps_to_upstream_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
@@ -599,64 +599,56 @@ async def test_r4_item5_backend_tracker_calendar_passthrough_503_cutover_mode_co
     app = FastAPI()
     app.include_router(tracker_cal_router)
 
-    # The research admin token passes through the remote 503 cutover_mode_conflict.
-    cases = [
-        ("b3b_steady", "false", "full", "host-admin-tok"),
-        ("b4_forwarding", "true", "forward_migrated", "host-admin-tok"),
-    ]
-    for label, b4_flag, mcp_mode, admin_tok in cases:
-        monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", b4_flag)
-        monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", mcp_mode)
-
-        async def _remote_503_post(url: str, **kwargs: Any) -> Any:
-            return _make_httpx_response_double(
-                503,
-                {
-                    "ok": False,
-                    "status": "cutover_mode_conflict",
-                    "error_code": "cutover_mode_conflict",
-                    "error": f"Remote callback ({label}) cutover_mode_conflict",
-                },
-            )
-
-        fake_client = _make_httpx_async_client_double(_remote_503_post)
-        monkeypatch.setattr(tracker_cal_router_mod, "get_router_legacy_gws_http_client", lambda c=fake_client: c)
-
-        async def _allow_authz(**_kw: Any) -> dict[str, Any]:
-            return {"ok": True}
-
-        monkeypatch.setattr(tracker_cal_router_mod, "authorize_tracker_calendar_execution", _allow_authz)
-
-        caller_tok = sign_caller_token(
+    async def _remote_503_post(url: str, **kwargs: Any) -> Any:
+        return _make_httpx_response_double(
+            503,
             {
-                "user": "owner-cal",
-                "workspace": "ws-cal",
-                "thread": "th-cal",
-                "run_origin": "automation",
-                "run_id": "run-1",
-                "turn_origin_automation_id": "11111111-1111-4111-8111-111111111111",
-                "automation_execution_id": "exec-1",
+                "ok": False,
+                "status": "cutover_mode_conflict",
+                "error_code": "cutover_mode_conflict",
+                "error": "Remote callback cutover_mode_conflict",
             },
         )
-        assert caller_tok
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://backend.test",
-        ) as client:
-            resp = await client.post(
-                "/api/v1/dalton/mcp/tracker-calendar",
-                headers={
-                    "X-Dalton-Bridge-Token": admin_tok,
-                    "X-Dalton-Caller-Scope": "per-request",
-                    "X-Dalton-Caller-Token": caller_tok,
-                },
-                json={"operation": "list_events", "arguments": {}, "timeout_s": 10.0},
-            )
-        assert resp.status_code == 503, f"{label}: expected 503, got {resp.status_code} ({resp.text})"
-        body = resp.json()
-        detail = body.get("detail") or {}
-        assert detail.get("code") == "cutover_mode_conflict", f"{label}: {body}"
-        assert detail.get("error_code") == "cutover_mode_conflict", f"{label}: {body}"
+
+    fake_client = _make_httpx_async_client_double(_remote_503_post)
+    monkeypatch.setattr(tracker_cal_router_mod, "get_router_legacy_gws_http_client", lambda c=fake_client: c)
+
+    async def _allow_authz(**_kw: Any) -> dict[str, Any]:
+        return {"ok": True}
+
+    monkeypatch.setattr(tracker_cal_router_mod, "authorize_tracker_calendar_execution", _allow_authz)
+
+    caller_tok = sign_caller_token(
+        {
+            "user": "owner-cal",
+            "workspace": "ws-cal",
+            "thread": "th-cal",
+            "run_origin": "automation",
+            "run_id": "run-1",
+            "turn_origin_automation_id": "11111111-1111-4111-8111-111111111111",
+            "automation_execution_id": "exec-1",
+        },
+    )
+    assert caller_tok
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://backend.test",
+    ) as client:
+        resp = await client.post(
+            "/api/v1/dalton/mcp/tracker-calendar",
+            headers={
+                "X-Dalton-Bridge-Token": "host-admin-tok",
+                "X-Dalton-Caller-Scope": "per-request",
+                "X-Dalton-Caller-Token": caller_tok,
+            },
+            json={"operation": "list_events", "arguments": {}, "timeout_s": 10.0},
+        )
+    assert resp.status_code == 200, f"expected 200 error envelope, got {resp.status_code} ({resp.text})"
+    body = resp.json()
+    payload = body.get("payload") or {}
+    assert payload.get("ok") is False
+    assert payload.get("status") == "upstream_error"
+    assert payload.get("error_code") == "upstream_error"
 
 
 # ---------------------------------------------------------------------------

@@ -496,8 +496,6 @@ class TestSubagentOmitsTeamMemory:
         from src.dalton.content_assembly import resolve_discovered_servers_for_assembly
 
         monkeypatch.setenv("APP_ENV", "dalton")
-        monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-        monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "discord_only")
 
         wiki_tool = MCPToolInfo(
             name="search",

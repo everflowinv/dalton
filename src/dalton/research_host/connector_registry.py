@@ -483,7 +483,6 @@ def load_extra_plugin_connectors(
 ) -> list[str]:
     """Bind ``connector.py`` -> ``register(registry, config)`` for enabled extra research plugins."""
     from src.dalton.capabilities import (
-        BATCH4_HOST_CONNECTOR_ROUTES,
         BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES,
         clear_extra_plugin_registration_conflicts,
         extra_research_connector_specs,
@@ -492,7 +491,7 @@ def load_extra_plugin_connectors(
     from src.dalton.plugin_loader import iter_extra_plugin_dirs
 
     clear_extra_plugin_registration_conflicts(iter_extra_plugin_dirs(environ))
-    reserved_routes = BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES | BATCH4_HOST_CONNECTOR_ROUTES
+    reserved_routes = BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
     loaded: list[str] = []
     for spec in extra_research_connector_specs(profile=profile, environ=environ):
         rc = spec.research_connector

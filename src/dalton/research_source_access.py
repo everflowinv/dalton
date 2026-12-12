@@ -38,11 +38,9 @@ import httpx
 from psycopg.errors import ExternalRoutineInvocationException
 
 from src.dalton.capabilities import (
-    BATCH4_HOST_CONNECTOR_ROUTES,
     CapabilityId,
     effective_capabilities,
     extra_research_connector_specs,
-    is_research_host_connector_enabled_by_cutover,
 )
 from src.dalton.deployment_credentials.store import (
     DeploymentSettingConflictError,
@@ -1013,9 +1011,6 @@ def _build_source_info(
 def _is_declared_source_enabled_locally(
     decl: DeclaredSource,
     active_caps: frozenset[CapabilityId],
-    *,
-    profile: DeploymentProfile,
-    environ: Mapping[str, str] | None = None,
 ) -> bool:
     if decl.is_extra_plugin:
         return True
@@ -1026,12 +1021,6 @@ def _is_declared_source_enabled_locally(
         else:
             if not any(cap in active_caps for cap in decl.required_capabilities):
                 return False
-    if decl.source_id in BATCH4_HOST_CONNECTOR_ROUTES:
-        return is_research_host_connector_enabled_by_cutover(
-            decl.source_id,
-            profile=profile,
-            environ=environ,
-        )
     return True
 
 
@@ -1064,12 +1053,7 @@ async def list_research_sources_with_overrides(
     active_caps = effective_capabilities(profile=active_profile, environ=environ)
     items: list[ResearchSourceAccessInfo] = []
     for decl in catalog.sources:
-        if not _is_declared_source_enabled_locally(
-            decl,
-            active_caps,
-            profile=active_profile,
-            environ=environ,
-        ):
+        if not _is_declared_source_enabled_locally(decl, active_caps):
             continue
         items.append(_build_source_info(decl, overrides=overrides, enabled=True))
     return revision, items

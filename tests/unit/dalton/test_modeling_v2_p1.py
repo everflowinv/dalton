@@ -3302,8 +3302,6 @@ async def test_p1_r3_deleted_inference_rules_and_bridge_contract(
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_CN_HK", "true")
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
     captured_reqs: list[tuple[str, dict[str, Any]]] = []
     sec_calls: list[str] = []
 
@@ -4584,8 +4582,6 @@ async def test_p1_r4_formal_tool_url_fetcher_and_everflow_research_host_3tuple_a
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_CN_HK", "true")
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "forward_migrated")
     failing_resolver = create_autospec(
         dalton_settings_r4.get_dalton_research_host_base_url,
         side_effect=RuntimeError("boom-config-corrupt"),

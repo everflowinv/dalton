@@ -1214,35 +1214,6 @@ async def execute_tracker_calendar_legacy_gws(
             "",
         )
 
-    if resp.status_code == 503 and isinstance(parsed, Mapping):
-        detail_map = parsed.get("detail") if isinstance(parsed.get("detail"), Mapping) else {}
-        remote_code = str(
-            parsed.get("error_code")
-            or parsed.get("code")
-            or parsed.get("status")
-            or detail_map.get("error_code")
-            or detail_map.get("code")
-            or detail_map.get("status")
-            or ""
-        ).strip()
-        if remote_code == "cutover_mode_conflict":
-            err_msg = str(
-                parsed.get("error")
-                or parsed.get("message")
-                or detail_map.get("message")
-                or detail_map.get("error")
-                or "研究桥切换配置冲突（cutover_mode_conflict），拒绝执行日历回调。"
-            )
-            conflict_payload = _gcal_failure(
-                "cutover_mode_conflict",
-                "cutover_mode_conflict",
-                err_msg,
-                "上游不可用",
-                data={"calendar_ok": False} if operation == "health_check" else None,
-            )
-            conflict_payload["http_status"] = 503
-            return (conflict_payload, "")
-
     if resp.status_code >= 400 or not isinstance(parsed, Mapping):
         err_msg = (
             str(parsed.get("error") or "legacy_gws 桥接返回错误。")

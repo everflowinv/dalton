@@ -418,7 +418,7 @@ class ResearchHostClient:
             )
         if resp.status_code == 403:
             err_code = str(payload.get("error_code") or "").strip().lower()
-            if err_code in ("capability_disabled", "cutover_route_disabled"):
+            if err_code == "capability_disabled":
                 raise McpToolError(
                     "capability_disabled",
                     "请求的数据源当前未启用或不可用。",

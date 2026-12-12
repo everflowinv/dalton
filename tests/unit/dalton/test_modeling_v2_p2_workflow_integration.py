@@ -165,11 +165,9 @@ def test_actuals_source_hint_two_profiles_bridge_gate_and_proprietary_isolation(
     assert "dalton_cnhk" not in core_rollforward
     assert "researchdata" not in core_rollforward
 
-    # --- 2. Everflow profile (production Batch 4 connectors) ---
+    # --- 2. Everflow profile ---
     _clean_profile_env(monkeypatch, profile="everflow")
     monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
-    monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
-    monkeypatch.setenv("DALTON_BRIDGE_MCP_MODE", "discord_only")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_BASE_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "test-b4-token")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "test-admin-token")

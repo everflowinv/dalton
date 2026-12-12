@@ -42,11 +42,9 @@ from src.dalton.capability_expr import (
 from src.dalton.capabilities import (
     INTERNAL_RESEARCH_CAPABILITIES,
     CapabilityId,
-    ConnectorCutoverState,
     effective_capabilities,
     extra_internal_library_servers,
     is_research_source_enabled,
-    resolve_connector_cutover_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -983,18 +981,9 @@ def filter_capabilities_by_discovered_servers(
         if not gp_usable:
             filtered.discard(CapabilityId.GUIDEPOINT)
 
-    try:
-        cutover_state = resolve_connector_cutover_state()
-    except ValueError:
-        cutover_state = ConnectorCutoverState.CUTOVER_MODE_CONFLICT
-
-    if cutover_state in (
-        ConnectorCutoverState.B4_FORWARDING,
-        ConnectorCutoverState.B4_DISCORD_ONLY,
-    ):
-        for srv_name, cap in _BATCH4_COMMERCIAL_SERVER_CAPS.items():
-            if cap in active_caps and not _discovered_server_usable(discovered_servers, srv_name):
-                filtered.discard(cap)
+    for srv_name, cap in _BATCH4_COMMERCIAL_SERVER_CAPS.items():
+        if cap in active_caps and not _discovered_server_usable(discovered_servers, srv_name):
+            filtered.discard(cap)
 
     return frozenset(filtered)
 
