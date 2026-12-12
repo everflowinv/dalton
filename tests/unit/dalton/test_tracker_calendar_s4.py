@@ -51,8 +51,7 @@ SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
-import source_identity  # noqa: E402
+from scripts.dalton.research_runtime.host_connectors.office import OfficeConnector  # noqa: E402
 
 OWNER_ID = "991a99ad-8ff2-4bd8-bf08-e5963a248798"
 AUTO_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -200,18 +199,24 @@ def _configure_gate_env(
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
 
 
-def _build_local_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> rb.ResearchDataBridge:
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", BRIDGE_TOKEN)
+def _build_local_bridge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, gws_runner: Any = None
+) -> OfficeConnector:
+    import os
+
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", BRIDGE_TOKEN)
     monkeypatch.setenv("DALTON_GCAL_CALENDAR_ID", CALENDAR_ID)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
-    monkeypatch.setenv("DALTON_BRIDGE_TEST_MODE", "0")
-    empty_env = tmp_path / "bridge.env"
-    empty_env.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(empty_env))
     gws_bin = tmp_path / "gws"
     gws_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    gws_bin.chmod(0o755)
     monkeypatch.setenv("DALTON_GWS_BIN", str(gws_bin))
-    return rb.ResearchDataBridge(rb.BridgeConfig())
+    return OfficeConnector(
+        data_root=tmp_path,
+        gws_bin=gws_bin,
+        admin_token=BRIDGE_TOKEN,
+        environ=os.environ,
+        gws_runner=gws_runner,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -814,16 +819,14 @@ async def test_legacy_gws_branch_calls_bridge_and_converts_health_check(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setattr(tc, "has_capability", lambda cap: True)
 
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-
     gws_calls: list[list[str]] = []
 
     async def _fake_exec_gws(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
+        del timeout_s
         gws_calls.append(list(argv))
         return 0, json.dumps({"items": []}).encode("utf-8"), b""
 
-    exec_mock = create_autospec(bridge._exec_gws, side_effect=_fake_exec_gws)
-    monkeypatch.setattr(bridge, "_exec_gws", exec_mock)
+    bridge = _build_local_bridge(tmp_path, monkeypatch, gws_runner=_fake_exec_gws)
 
     http_client = create_autospec(httpx.AsyncClient, instance=True)
     captured_posts: list[dict[str, Any]] = []
@@ -867,224 +870,12 @@ async def test_legacy_gws_branch_calls_bridge_and_converts_health_check(
     assert params["maxResults"] == 1
     assert params["calendarId"] == CALENDAR_ID
 
-    assert (
-        source_identity.declare("research", {"route": "gcal", "operation": "health_check"}, body["payload"])
-        == []
-    )
 
 
-@pytest.mark.asyncio
-async def test_bridge_forwards_raw_caller_token_and_runs_gcal_finish(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BACKEND_INTERNAL_URL", "http://backend:8000")
-    monkeypatch.setenv("DALTON_GCAL_BACKEND", "official_mcp")
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-
-    raw_tok = sign_caller_token(
-        {
-            "user": OWNER_ID,
-            "workspace": WS_ID,
-            "thread": THREAD_ID,
-            "tier": "internal",
-            "run_origin": "automation",
-            "run_id": RUN_ID,
-            "turn_origin_automation_id": AUTO_ID,
-            "automation_execution_id": EXEC_ID,
-        },
-        admin_token=BRIDGE_TOKEN,
-    )
-    assert raw_tok is not None
-
-    forwarded: list[dict[str, Any]] = []
-    http_client = create_autospec(httpx.AsyncClient, instance=True)
-
-    async def _fake_post(
-        url: str,
-        *,
-        json: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: Any = None,
-    ) -> httpx.Response:
-        forwarded.append({"url": url, "json": json, "headers": headers})
-        return httpx.Response(
-            200,
-            json={
-                "payload": {
-                    "ok": True,
-                    "status": "ok",
-                    "data": {
-                        "events": [
-                            {
-                                "id": "evt-fwd-1",
-                                "summary": "Affirm (AFRM) Earnings — Q1 2027 [BMO]",
-                                "description": f"contains {CALENDAR_ID}",
-                                "start": {"date": "2026-11-20"},
-                                "end": {"date": "2026-11-21"},
-                            }
-                        ],
-                        "event_count": 1,
-                    },
-                },
-                "calendar_id": CALENDAR_ID,
-            },
-        )
-
-    http_client.post.side_effect = _fake_post
-    bridge._gcal_http = http_client
-
-    rpc_resp = await bridge.handle_tools_call(
-        7,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "gcal",
-                "operation": "list_events",
-                "time_min": "2026-11-14T00:00:00Z",
-                "time_max": "2026-11-15T00:00:00Z",
-            },
-        },
-        raw_caller_token=raw_tok,
-    )
-    assert len(forwarded) == 1
-    assert forwarded[0]["url"] == "http://backend:8000/api/v1/dalton/mcp/tracker-calendar"
-    assert forwarded[0]["headers"]["X-Dalton-Caller-Token"] == raw_tok
-    assert forwarded[0]["headers"]["X-Dalton-Caller-Scope"] == "per-request"
-    assert forwarded[0]["headers"]["X-Dalton-Bridge-Token"] == BRIDGE_TOKEN
-
-    finished = json.loads(rpc_resp["result"]["content"][0]["text"])
-    assert finished["ok"] is True
-    assert CALENDAR_ID not in json.dumps(finished)
-    assert "[calendar]" in finished["data"]["events"][0]["description"]
-    assert finished["_sources"][0]["document_id"] == "gcal:evt-fwd-1"
 
 
-@pytest.mark.asyncio
-async def test_legacy_gws_empty_token_runs_gcal_run_without_http(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DALTON_GCAL_BACKEND", "legacy_gws")
-    monkeypatch.delenv("DALTON_TRACKER_CALENDAR_OWNER_ID", raising=False)
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-
-    http_client = create_autospec(httpx.AsyncClient, instance=True)
-    bridge._gcal_http = http_client
-
-    gws_calls: list[list[str]] = []
-
-    async def _fake_exec_gws(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
-        gws_calls.append(list(argv))
-        return 0, json.dumps({"items": []}).encode("utf-8"), b""
-
-    monkeypatch.setattr(bridge, "_exec_gws", create_autospec(bridge._exec_gws, side_effect=_fake_exec_gws))
-
-    # Empty caller token at the bridge MCP boundary fails closed as external (office silent-empty).
-    anon_resp = await bridge.handle_tools_call(
-        10,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "gcal",
-                "operation": "list_events",
-                "time_min": "2026-11-14T00:00:00Z",
-                "time_max": "2026-11-15T00:00:00Z",
-            },
-        },
-        raw_caller_token="",
-    )
-    anon_finished = json.loads(anon_resp["result"]["content"][0]["text"])
-    assert anon_finished["ok"] is True
-    assert anon_finished["status"] == "empty"
-    assert http_client.post.call_count == 0
-    assert len(gws_calls) == 0
-
-    # Once past the caller-tier gate (e.g. verified internal caller with no forwarded token),
-    # legacy_gws runs _gcal_run directly without sending any HTTP request.
-    rpc_resp = await bridge.handle_tools_call(
-        11,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "gcal",
-                "operation": "list_events",
-                "time_min": "2026-11-14T00:00:00Z",
-                "time_max": "2026-11-15T00:00:00Z",
-            },
-        },
-        caller_identity={"user": OWNER_ID, "tier": "internal", "_caller_verified": True},
-        raw_caller_token="",
-    )
-    finished = json.loads(rpc_resp["result"]["content"][0]["text"])
-    assert finished["ok"] is True
-    assert http_client.post.call_count == 0
-    assert len(gws_calls) == 1
 
 
-@pytest.mark.asyncio
-async def test_legacy_gws_owner_unconfigured_insert_and_health_check_succeed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("DALTON_GCAL_BACKEND", raising=False)
-    monkeypatch.delenv("DALTON_TRACKER_CALENDAR_OWNER_ID", raising=False)
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-
-    http_client = create_autospec(httpx.AsyncClient, instance=True)
-    bridge._gcal_http = http_client
-
-    async def _fake_exec_gws(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
-        if "insert" in argv:
-            return (
-                0,
-                json.dumps(
-                    {
-                        "id": "evt-legacy-insert-1",
-                        "summary": "Affirm (AFRM) Earnings — Q1 2027 [BMO]",
-                        "description": "Scanned 2026-11-14\nCreated by Dalton earnings tracker",
-                        "start": {"date": "2026-11-20"},
-                        "end": {"date": "2026-11-21"},
-                    }
-                ).encode("utf-8"),
-                b"",
-            )
-        return 0, json.dumps({"items": []}).encode("utf-8"), b""
-
-    monkeypatch.setattr(bridge, "_exec_gws", create_autospec(bridge._exec_gws, side_effect=_fake_exec_gws))
-    internal_caller = {"user": OWNER_ID, "tier": "internal", "_caller_verified": True}
-
-    ins_resp = await bridge.handle_tools_call(
-        12,
-        {
-            "name": "research",
-            "arguments": {
-                "route": "gcal",
-                "operation": "insert_event",
-                "summary": "Affirm (AFRM) Earnings — Q1 2027 [BMO]",
-                "description": "Scanned 2026-11-14",
-                "start": {"date": "2026-11-20"},
-                "end": {"date": "2026-11-21"},
-            },
-        },
-        caller_identity=internal_caller,
-        raw_caller_token="",
-    )
-    ins_body = json.loads(ins_resp["result"]["content"][0]["text"])
-    assert ins_body["ok"] is True
-    assert ins_body["data"]["id"] == "evt-legacy-insert-1"
-
-    hc_resp = await bridge.handle_tools_call(
-        13,
-        {"name": "research", "arguments": {"route": "gcal", "operation": "health_check"}},
-        caller_identity=internal_caller,
-        raw_caller_token=None,
-    )
-    hc_body = json.loads(hc_resp["result"]["content"][0]["text"])
-    assert hc_body["ok"] is True
-    assert hc_body["data"] == {"calendar_ok": True, "backend": "legacy_gws"}
-    assert http_client.post.call_count == 0
 
 
 @pytest.mark.asyncio
@@ -1106,33 +897,7 @@ async def test_official_mcp_owner_unconfigured_returns_503_and_empty_token_never
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == "tracker_owner_not_configured"
 
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-    http_client = create_autospec(httpx.AsyncClient, instance=True)
-    bridge._gcal_http = http_client
 
-    # Unverified empty token is stopped at the bridge external-tier gate (silent empty, zero HTTP).
-    anon_resp = await bridge.handle_tools_call(
-        14,
-        {"name": "research", "arguments": {"route": "gcal", "operation": "health_check"}},
-        raw_caller_token="",
-    )
-    anon_body = json.loads(anon_resp["result"]["content"][0]["text"])
-    assert anon_body["ok"] is True
-    assert anon_body["status"] == "empty"
-    assert http_client.post.call_count == 0
-
-    # Defense-in-depth inside _handle_gcal_call: even for an internal caller, empty raw_caller_token
-    # is rejected with invalid_caller_token and never forwarded.
-    rpc_resp = await bridge.handle_tools_call(
-        15,
-        {"name": "research", "arguments": {"route": "gcal", "operation": "health_check"}},
-        caller_identity={"user": OWNER_ID, "tier": "internal", "_caller_verified": True},
-        raw_caller_token="",
-    )
-    body = json.loads(rpc_resp["result"]["content"][0]["text"])
-    assert body["ok"] is False
-    assert body["error_code"] == "invalid_caller_token"
-    assert http_client.post.call_count == 0
 
 
 @pytest.mark.asyncio
@@ -1440,17 +1205,17 @@ async def test_probe_prod_readonly_check_queries_running_bridge_runtime_info_bef
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     probe = _load_probe_module()
-    bridge = _build_local_bridge(tmp_path, monkeypatch)
-    monkeypatch.setenv("DALTON_GCAL_CALENDAR_ID", "bridge-actual-cal@group.calendar.google.com")
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", BRIDGE_TOKEN)
 
     async def _fake_exec_gws(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
+        del timeout_s
         if argv[1:3] == ["auth", "status"]:
             return 0, json.dumps({"email": "owner@example.test"}).encode("utf-8"), b""
         return 1, b"", b""
 
-    monkeypatch.setattr(bridge, "_exec_gws", create_autospec(bridge._exec_gws, side_effect=_fake_exec_gws))
+    bridge = _build_local_bridge(tmp_path, monkeypatch, gws_runner=_fake_exec_gws)
+    monkeypatch.setenv("DALTON_GCAL_CALENDAR_ID", "bridge-actual-cal@group.calendar.google.com")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", BRIDGE_TOKEN)
 
     code_rt, rt_payload = await bridge.handle_tracker_calendar_runtime_info()
     assert code_rt == 200

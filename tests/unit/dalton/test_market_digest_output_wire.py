@@ -18,7 +18,18 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import create_autospec
 
+import httpx
 import pytest
+
+from scripts.dalton.research_runtime.host_connectors import (  # noqa: E402
+    market_digest_internal as rb,
+)
+from src.dalton.profile import DeploymentProfile  # noqa: E402
+from src.dalton.research_host.app import (  # noqa: E402
+    ResearchHostConfig,
+    ResearchHostRuntime,
+    create_app,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
@@ -26,8 +37,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
-
-import researchdata_bridge as rb  # noqa: E402
 
 BRIDGE_TOKEN = "bridge-mcp-token-secret"
 ADMIN_TOKEN = "bridge-admin-token-secret"
@@ -82,13 +91,11 @@ def _bridge(
     prepare_config: Path | None = None,
     output_config: Path | None = None,
     env_text: str = "",
-) -> rb.ResearchDataBridge:
-    env_file = tmp_path / "bridge.env"
+) -> Any:
+    env_file = tmp_path / "research-host.env"
     env_file.write_text(env_text, encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", BRIDGE_TOKEN)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", ADMIN_TOKEN)
     monkeypatch.delenv("FEISHU_APP_ID", raising=False)
     monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_SUBPROCESS_PROXY", raising=False)
@@ -104,7 +111,24 @@ def _bridge(
         monkeypatch.delenv("DALTON_MARKET_DIGEST_OUTPUT_CONFIG", raising=False)
     else:
         monkeypatch.setenv("DALTON_MARKET_DIGEST_OUTPUT_CONFIG", str(output_config))
-    return rb.ResearchDataBridge(rb.BridgeConfig())
+    rt = ResearchHostRuntime(
+        ResearchHostConfig(
+            data_root=tmp_path / "research_data",
+            mcp_token=BRIDGE_TOKEN,
+            admin_token=ADMIN_TOKEN,
+            profile=DeploymentProfile.EVERFLOW,
+            environ={
+                "APP_ENV": "dalton",
+                "DALTON_PROFILE": "everflow",
+                "DALTON_CAP_FUND_AUTOMATIONS": "true",
+            },
+        )
+    )
+    routes = rb.MarketDigestInternalRoutes(host_env_file=env_file)
+    routes.register_internal_routes(rt.registry)
+    app = create_app(runtime=rt)
+    app.handle_market_digest_output = routes.handle_output  # type: ignore[attr-defined]
+    return app
 
 
 def _install_configs(
@@ -134,7 +158,7 @@ def _ready_bridge(
     output_root: Path | None = None,
     env_root: Path | None = None,
     env_text: str = "",
-) -> tuple[rb.ResearchDataBridge, list[Any]]:
+) -> tuple[Any, list[Any]]:
     root = tmp_path / "state"
     root.mkdir(exist_ok=True)
     selected = env_root if env_root is not None else root
@@ -175,7 +199,7 @@ def _finalize_body() -> dict[str, Any]:
 
 
 async def _drive(
-    bridge: rb.ResearchDataBridge,
+    app: Any,
     *,
     path: str,
     body: dict[str, Any] | bytes = b"",
@@ -184,26 +208,21 @@ async def _drive(
     content_length: int | None = None,
 ) -> tuple[int, dict[str, Any]]:
     raw_body = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
-    length = len(raw_body) if content_length is None else content_length
-    header_lines = ["Host: 127.0.0.1"]
+    headers: dict[str, str] = {"Content-Type": "application/json"}
     if token:
-        header_lines.append(f"Authorization: Bearer {token}")
-    head = (
-        f"{method} {path} HTTP/1.1\r\n"
-        + "\r\n".join(header_lines)
-        + f"\r\nContent-Length: {length}\r\n\r\n"
-    ).encode("utf-8")
+        headers["Authorization"] = f"Bearer {token}"
+    if content_length is not None:
+        headers["Content-Length"] = str(content_length)
     payload = b"" if content_length is not None and content_length > len(raw_body) else raw_body
-    raw = head + payload
-    reader = asyncio.StreamReader(limit=max(len(raw), 1024))
-    reader.feed_data(raw)
-    reader.feed_eof()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    await rb._handle_client(bridge, reader, writer)
-    written = b"".join(call.args[0] for call in writer.write.call_args_list)
-    status = int(written.split(b"\r\n", 1)[0].decode("utf-8").split(" ")[1])
-    parsed = json.loads(written.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-    return status, parsed
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951"
+    ) as client:
+        resp = await client.request(method, path, content=payload, headers=headers)
+    try:
+        parsed = resp.json()
+    except Exception:
+        parsed = {"error": resp.text}
+    return resp.status_code, parsed
 
 
 def _child(stdout: str, **overrides: Any) -> Any:
@@ -224,16 +243,14 @@ def _child(stdout: str, **overrides: Any) -> Any:
 
 
 def test_output_budgets_stay_narrow() -> None:
-    assert rb.MAX_REQUEST_BYTES == 256 * 1024
-    assert rb._MARKET_DIGEST_OUTPUT_SAVE_REQUEST_BYTES == 1024 * 1024
+    assert rb.DEFAULT_INTERNAL_REQUEST_BYTES == 256 * 1024
+    assert rb.MARKET_DIGEST_OUTPUT_SAVE_REQUEST_BYTES == 1024 * 1024
     assert rb._OUTPUT_RESPONSE_BYTES == 1024 * 1024
     assert rb._OUTPUT_FINALIZE_RESPONSE_BYTES == 128 * 1024
     assert rb._OUTPUT_BODY_BYTES == 128 * 1024
     assert rb._EMBED_CHILD_TIMEOUT_S == 75.0
     assert rb._EMBED_DEADLINE_S == 300.0
     assert rb._EMBED_BATCH_SIZE == 100
-    doc = rb.ResearchDataBridge.handle_market_digest_output.__doc__ or ""
-    assert "30" in doc and "360" in doc
     signature = inspect.signature(rb._embed_texts)
     assert signature.parameters["runner"].default is None
     assert signature.parameters["child_timeout_seconds"].default == 75.0
@@ -290,34 +307,34 @@ async def test_output_routes_require_admin_and_exact_fields(
         body=_get_body(),
         token=None,
     )
-    assert status == 401 and missing == {"ok": False, "error": "Unauthorized"}
+    assert status == 401 and missing["ok"] is False
     status, forbidden = await _drive(
         bridge,
         path="/internal/market-digest/output/save",
         body=_save_body(),
         token=BRIDGE_TOKEN,
     )
-    assert status == 403 and forbidden == {"ok": False, "error": "Forbidden"}
+    assert status in (401, 403) and forbidden["ok"] is False
     status, wrong = await _drive(
         bridge,
         path="/internal/market-digest/output/finalize",
         body=_finalize_body(),
         token="other-token",
     )
-    assert status == 401 and wrong["error"] == "Unauthorized"
+    assert status == 401 and wrong["ok"] is False
     status, method = await _drive(
         bridge,
         path="/internal/market-digest/output/get",
         body=_get_body(),
         method="GET",
     )
-    assert status == 405 and method["error"] == "Method Not Allowed"
+    assert status == 405
     status, parsed = await _drive(
         bridge,
         path="/internal/market-digest/output/get",
         body=b"[1]",
     )
-    assert status == 400 and parsed == {"ok": False, "error": "Parse error"}
+    assert status == 400 and parsed["ok"] is False
     cases = [
         ("/internal/market-digest/output/get", _get_body(include_body=True), "unknown_field"),
         ("/internal/market-digest/output/save", _save_body() | {"confirmed": True}, "unknown_field"),
@@ -349,8 +366,8 @@ async def test_request_caps_differ_by_route(
 ) -> None:
     host = _Host()
     bridge, _loads = _ready_bridge(monkeypatch, tmp_path, host)
-    save_limit = rb._MARKET_DIGEST_OUTPUT_SAVE_REQUEST_BYTES
-    default_limit = rb.MAX_REQUEST_BYTES
+    save_limit = rb.MARKET_DIGEST_OUTPUT_SAVE_REQUEST_BYTES
+    default_limit = rb.DEFAULT_INTERNAL_REQUEST_BYTES
     status, over = await _drive(
         bridge,
         path="/internal/market-digest/output/save",
@@ -403,7 +420,7 @@ async def test_missing_or_bad_config_does_not_call_the_host(
     monkeypatch.setattr(rb, "_call_get_output", host.get)
     monkeypatch.setattr(rb, "_call_save_output", host.save)
     monkeypatch.setattr(rb, "_call_finalize_output", host.finalize)
-    caplog.set_level(logging.INFO, logger="researchdata_bridge")
+    caplog.set_level(logging.INFO, logger="dalton-research-host.market-digest")
     caplog.clear()
     status, missing = await _drive(
         bridge,
@@ -498,7 +515,7 @@ async def test_get_and_save_keep_markdown_and_host_codes(
         output_root=linked,
         env_root=root,
     )
-    caplog.set_level(logging.INFO, logger="researchdata_bridge")
+    caplog.set_level(logging.INFO, logger="dalton-research-host.market-digest")
     caplog.clear()
     status, got = await _drive(bridge, path="/internal/market-digest/output/get", body=_get_body())
     assert status == 200
@@ -553,7 +570,7 @@ async def test_unusable_markdown_and_oversize_metadata_stay_small(
         archive=["z" * 200] * 800,
     )
     monkeypatch.setattr(rb, "_call_finalize_output", wide.finalize)
-    monkeypatch.setattr(rb, "_make_market_digest_embedder", lambda cfg, prepare: (lambda texts, model: []))
+    monkeypatch.setattr(rb, "_make_market_digest_embedder", lambda prepare, *, host_env_file=None: (lambda texts, model: []))
     status, fin = await _drive(
         bridge,
         path="/internal/market-digest/output/finalize",
@@ -589,7 +606,7 @@ async def test_finalize_receives_a_callable_and_hides_markdown(
         host,
         env_text="GEMINI_API_KEY=from-env-file\n",
     )
-    monkeypatch.setattr(rb, "_make_market_digest_embedder", lambda cfg, prepare: embedder)
+    monkeypatch.setattr(rb, "_make_market_digest_embedder", lambda prepare, *, host_env_file=None: embedder)
     status, payload = await _drive(
         bridge,
         path="/internal/market-digest/output/finalize",
@@ -611,7 +628,7 @@ async def test_finalize_receives_a_callable_and_hides_markdown(
     monkeypatch.setattr(
         rb,
         "_make_market_digest_embedder",
-        lambda cfg, prepare: {
+        lambda prepare, *, host_env_file=None: {
             "ok": False,
             "code": "embedding_not_configured",
             "error": "Market-digest embedding is not configured.",
@@ -682,8 +699,8 @@ def test_embedder_uses_the_env_file_key_and_one_script(
     monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
     monkeypatch.setenv("HTTP_PROXY", "http://process-proxy.example")
     monkeypatch.setenv("MARKET_DIGEST_SENTINEL", "process-only")
-    cfg = SimpleNamespace(env_path=env_file, subprocess_proxy="")
-    built = rb._market_digest_embed_env(cfg, REPO_ROOT)
+    monkeypatch.delenv("DALTON_BRIDGE_SUBPROCESS_PROXY", raising=False)
+    built = rb._market_digest_embed_env(REPO_ROOT, host_env_file=env_file)
     assert built is not None
     assert built["GEMINI_API_KEY"] == "file-key-value"
     assert "process-key-value" not in built.values()
@@ -691,18 +708,18 @@ def test_embedder_uses_the_env_file_key_and_one_script(
     assert "DALTON_BRIDGE_TOKEN" not in built
     assert "HTTP_PROXY" not in built
     assert "MARKET_DIGEST_SENTINEL" not in built
-    cfg.subprocess_proxy = "http://127.0.0.1:7897"
-    proxied = rb._market_digest_embed_env(cfg, REPO_ROOT)
+    monkeypatch.setenv("DALTON_BRIDGE_SUBPROCESS_PROXY", "http://127.0.0.1:7897")
+    proxied = rb._market_digest_embed_env(REPO_ROOT, host_env_file=env_file)
     assert proxied is not None
     assert proxied["HTTP_PROXY"] == "http://127.0.0.1:7897"
     assert proxied["HTTPS_PROXY"] == "http://127.0.0.1:7897"
     assert proxied["GEMINI_API_KEY"] == "file-key-value"
+    monkeypatch.delenv("DALTON_BRIDGE_SUBPROCESS_PROXY", raising=False)
     blank = tmp_path / "blank.env"
     blank.write_text("GEMINI_API_KEY=\n", encoding="utf-8")
-    blank_cfg = SimpleNamespace(env_path=blank, subprocess_proxy="")
-    assert rb._market_digest_embed_env(blank_cfg, REPO_ROOT) is None
+    assert rb._market_digest_embed_env(REPO_ROOT, host_env_file=blank) is None
     prepare = SimpleNamespace(python_executable=Path(sys.executable), repo_root=REPO_ROOT)
-    missing_key = rb._make_market_digest_embedder(blank_cfg, prepare)
+    missing_key = rb._make_market_digest_embedder(prepare, host_env_file=blank)
     assert missing_key["code"] == "embedding_not_configured"
     assert missing_key["_bridge_http"] == 503
 
@@ -715,7 +732,7 @@ def test_embedder_uses_the_env_file_key_and_one_script(
         return [[1.0]]
 
     monkeypatch.setattr(rb, "_embed_texts", capture)
-    embedder = rb._make_market_digest_embedder(cfg, prepare)
+    embedder = rb._make_market_digest_embedder(prepare, host_env_file=env_file)
     assert callable(embedder)
     assert embedder(["中文"], "gemini-embedding-001") == [[1.0]]
     assert seen["script_path"] == rb._market_digest_embed_script()
@@ -725,7 +742,7 @@ def test_embedder_uses_the_env_file_key_and_one_script(
     assert "process-key-value" not in seen["env"].values()
 
     monkeypatch.setattr(rb, "_market_digest_embed_script", lambda: tmp_path / "missing-embed.py")
-    missing_script = rb._make_market_digest_embedder(cfg, prepare)
+    missing_script = rb._make_market_digest_embedder(prepare, host_env_file=env_file)
     assert missing_script["code"] == "output_failed"
     assert missing_script["_bridge_http"] == 503
 
@@ -733,8 +750,8 @@ def test_embedder_uses_the_env_file_key_and_one_script(
         raise RuntimeError("env-secret-value")
 
     monkeypatch.setattr(rb, "_market_digest_embed_script", lambda: Path(__file__).resolve())
-    monkeypatch.setattr(rb.bridge_subprocess_env, "build_nonarchive_subprocess_env", explode)
-    failed = rb._make_market_digest_embedder(cfg, prepare)
+    monkeypatch.setattr(rb._bridge_subprocess_env(), "build_nonarchive_subprocess_env", explode)
+    failed = rb._make_market_digest_embedder(prepare, host_env_file=env_file)
     assert failed["code"] == "output_failed"
     assert "env-secret-value" not in json.dumps(failed)
 

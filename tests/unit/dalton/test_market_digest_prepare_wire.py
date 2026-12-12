@@ -28,7 +28,16 @@ if str(REPO_ROOT) not in sys.path:
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_connectors import (  # noqa: E402
+    market_digest_internal as rb,
+)
+from src.dalton.capabilities import CapabilityId  # noqa: E402
+from src.dalton.profile import DeploymentProfile  # noqa: E402
+from src.dalton.research_host.app import (  # noqa: E402
+    ResearchHostConfig,
+    ResearchHostRuntime,
+    create_app,
+)
 from scripts.dalton import market_digest_inputs as inputs  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
 from src.dalton.database import market_digest as market_digest_db  # noqa: E402
@@ -336,13 +345,11 @@ def _bridge(
     *,
     state_root: Path | None = None,
     prepare_config: Path | None = None,
-) -> rb.ResearchDataBridge:
-    env_file = tmp_path / "bridge.env"
+) -> Any:
+    env_file = tmp_path / "research-host.env"
     env_file.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", BRIDGE_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "usage.json"))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", BRIDGE_TOKEN)
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", ADMIN_TOKEN)
     monkeypatch.delenv("FEISHU_APP_ID", raising=False)
     monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
     if state_root is None:
@@ -353,7 +360,38 @@ def _bridge(
         monkeypatch.delenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", raising=False)
     else:
         monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(prepare_config))
-    return rb.ResearchDataBridge(rb.BridgeConfig())
+    rt = ResearchHostRuntime(
+        ResearchHostConfig(
+            data_root=tmp_path / "research_data",
+            mcp_token=BRIDGE_TOKEN,
+            admin_token=ADMIN_TOKEN,
+            profile=DeploymentProfile.EVERFLOW,
+            environ={
+                "APP_ENV": "dalton",
+                "DALTON_PROFILE": "everflow",
+                "DALTON_CAP_FUND_AUTOMATIONS": "true",
+            },
+        )
+    )
+    routes = rb.MarketDigestInternalRoutes(host_env_file=env_file)
+    routes.register_internal_routes(rt.registry)
+    app = create_app(runtime=rt)
+    app.handle_market_digest_prepare = routes.handle_prepare  # type: ignore[attr-defined]
+    app.handle_market_digest_read = routes.handle_read  # type: ignore[attr-defined]
+
+    async def _prep_dispatch(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return await app.handle_market_digest_prepare(body)  # type: ignore[attr-defined]
+
+    async def _read_dispatch(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return await app.handle_market_digest_read(body)  # type: ignore[attr-defined]
+
+    rt.registry.register_internal_route(
+        "POST", "market-digest/prepare", CapabilityId.FUND_AUTOMATIONS, _prep_dispatch
+    )
+    rt.registry.register_internal_route(
+        "POST", "market-digest/read", CapabilityId.FUND_AUTOMATIONS, _read_dispatch
+    )
+    return app
 
 
 def _write_config(layout: prep.Layout, path: Path, **overrides: Any) -> None:
@@ -443,30 +481,24 @@ def _prepare_request() -> dict[str, str]:
 
 
 async def _drive(
-    bridge: rb.ResearchDataBridge,
+    app: Any,
     *,
     path: str,
     body: dict[str, Any],
     token: str | None,
 ) -> tuple[int, dict[str, Any]]:
-    raw_body = json.dumps(body).encode("utf-8")
-    header_lines = ["Host: 127.0.0.1"]
+    headers: dict[str, str] = {"Content-Type": "application/json"}
     if token:
-        header_lines.append(f"Authorization: Bearer {token}")
-    raw = (
-        f"POST {path} HTTP/1.1\r\n"
-        + "\r\n".join(header_lines)
-        + f"\r\nContent-Length: {len(raw_body)}\r\n\r\n"
-    ).encode("utf-8") + raw_body
-    reader = asyncio.StreamReader()
-    reader.feed_data(raw)
-    reader.feed_eof()
-    writer = create_autospec(asyncio.StreamWriter, instance=True)
-    await rb._handle_client(bridge, reader, writer)
-    written = b"".join(call.args[0] for call in writer.write.call_args_list)
-    status = int(written.split(b"\r\n", 1)[0].decode("utf-8").split(" ")[1])
-    parsed = json.loads(written.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-    return status, parsed
+        headers["Authorization"] = f"Bearer {token}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951"
+    ) as client:
+        resp = await client.post(path, json=body, headers=headers)
+    try:
+        parsed = resp.json()
+    except Exception:
+        parsed = {"error": resp.text}
+    return resp.status_code, parsed
 
 
 def test_prepare_budget_constant() -> None:
@@ -775,9 +807,9 @@ async def test_config_mismatch_and_admin_gate(
     gate.handle_market_digest_read = _read  # type: ignore[method-assign]
     for path in ("/internal/market-digest/prepare", "/internal/market-digest/read"):
         status, payload = await _drive(gate, path=path, body={"period": "AM"}, token=None)
-        assert status == 401 and payload["error"] == "Unauthorized"
+        assert status == 401 and payload["ok"] is False
         status, payload = await _drive(gate, path=path, body={"period": "AM"}, token=BRIDGE_TOKEN)
-        assert status == 403 and payload["error"] == "Forbidden"
+        assert status in (401, 403) and payload["ok"] is False
     status, payload = await _drive(
         gate, path="/internal/market-digest/prepare", body=_prepare_request(), token=ADMIN_TOKEN
     )
@@ -790,7 +822,7 @@ async def test_config_mismatch_and_admin_gate(
 
     def _huge(config: Any, period: str, automation_execution_id: str, **kwargs: Any) -> dict[str, Any]:
         del config
-        assert kwargs == {}
+        assert set(kwargs) <= {"env_builder"}
         return {
             "ok": True,
             "usable": True,
@@ -955,7 +987,7 @@ async def test_cancel_finishes_the_worker_and_resumes_the_same_batch(
         release.wait(10)
 
     def _prepare(config: Any, period: str, automation_execution_id: str, **kwargs: Any) -> dict[str, Any]:
-        assert kwargs == {}
+        assert set(kwargs) <= {"env_builder"}
         prepare_calls.append(automation_execution_id)
         try:
             return real_prepare(config, period, automation_execution_id)

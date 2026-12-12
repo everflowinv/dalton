@@ -14,7 +14,6 @@ SCRIPTS_DALTON = Path(__file__).resolve().parents[3] / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 from log_redaction import (  # noqa: E402
     clean_log_field,
     format_docker_window,
@@ -207,15 +206,6 @@ def test_url_query_params_including_aws_sig_and_oauth_code_are_redacted() -> Non
         "code=",
     ):
         assert kept_param in redacted
-
-
-def test_shared_rules_match_bridge_failure_log_sanitizer() -> None:
-    sample = (
-        'upstream failed: {"api_key": "sekrit123"} '
-        "Cookie: a=1; b=2 https://example.com/p?code=oauth123&sig=abc "
-        "contact alice@example.com or 13800138000"
-    )
-    assert rb._sanitize_failure_log_excerpt(sample, max_len=500) == redact_text(sample)[:500]
 
 
 def test_clean_log_field_redacts_strips_control_chars_and_truncates() -> None:

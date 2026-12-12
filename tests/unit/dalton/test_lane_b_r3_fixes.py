@@ -8,7 +8,6 @@ Feishu/FMP/yfinance/OpenClaw calls.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -27,7 +26,6 @@ BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
-import researchdata_bridge as rb  # noqa: E402
 
 USER_ID = "u-1"
 WS_ID = "ws-1"
@@ -137,77 +135,8 @@ _BASE_MEMO = "专家表示公司三季度收入增长稳健，资本开支节奏
 _REVISED_MEMO = _BASE_MEMO + "毛利率环比改善约 1.2 个百分点。"
 
 
-def _wiki_bridge_with_similar_entry(tmp_path: Path) -> rb.ResearchDataBridge:
-    bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-    bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-    bridge.cfg.wiki_ingest_audit_file = tmp_path / "wiki_ingest_audit.jsonl"
-    bridge.cfg.research_code = tmp_path / "ocw"
-    bridge.cfg.research_home = tmp_path / "ocw"
-    (tmp_path / "wiki_ingest_idempotency.json").write_text(
-        json.dumps(
-            {
-                "req-1": {
-                    "request_id": "req-1",
-                    "status": "ingested",
-                    "sha256": "a" * 64,
-                    "target": "NVDA",
-                    "date": "2026-10-25",
-                    "content_type": "专家访谈",
-                    "doc_id": 2048,
-                    "filepath": "wiki/companies/NVDA/2026-10-25-专家访谈.md",
-                    "_norm_excerpt": _BASE_MEMO,
-                }
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    return bridge
 
 
-class TestWikiAllowSimilarBridge:
-    @pytest.mark.asyncio
-    async def test_similar_revision_is_flagged_without_the_flag(self, tmp_path: Path) -> None:
-        bridge = _wiki_bridge_with_similar_entry(tmp_path)
-        dup = await bridge._check_wiki_duplicate(
-            target_type="company",
-            resolved_slug="NVDA",
-            canonical_content_type="专家访谈",
-            date_str="2026-10-25",
-            content_sha256="b" * 64,
-            norm_text=_REVISED_MEMO,
-            wiki_cfg={},
-        )
-        assert dup is not None and dup["reason"] == "similar_content"
-
-    @pytest.mark.asyncio
-    async def test_allow_similar_skips_similarity_but_not_the_fingerprint(
-        self, tmp_path: Path
-    ) -> None:
-        bridge = _wiki_bridge_with_similar_entry(tmp_path)
-        dup = await bridge._check_wiki_duplicate(
-            target_type="company",
-            resolved_slug="NVDA",
-            canonical_content_type="专家访谈",
-            date_str="2026-10-25",
-            content_sha256="b" * 64,
-            norm_text=_REVISED_MEMO,
-            wiki_cfg={},
-            allow_similar=True,
-        )
-        assert dup is None  # a revision of a similar memo may land
-
-        exact = await bridge._check_wiki_duplicate(
-            target_type="company",
-            resolved_slug="NVDA",
-            canonical_content_type="专家访谈",
-            date_str="2026-10-25",
-            content_sha256="a" * 64,
-            norm_text=_BASE_MEMO,
-            wiki_cfg={},
-            allow_similar=True,
-        )
-        assert exact is not None and exact["reason"] == "sha256_match"
 
 
 class TestIngestResearchAllowSimilar:
@@ -394,81 +323,10 @@ class TestDuplicateQuestionMentionsOverride:
 # ---------------------------------------------------------------------------
 
 
-def _sn_bridge(tmp_path: Path) -> rb.ResearchDataBridge:
-    bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-    bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-    bridge.cfg.wiki_ingest_timeout_s = 10.0
-    bridge.cfg.wiki_ingest_temp_dir = Path("/tmp/unused-sn-r3")
-    bridge.cfg.env_path = Path("/nonexistent-bridge.env")
-    bridge.cfg.research_code = Path(rb.__file__).resolve().parent / "research_runtime"
-    bridge.cfg.research_home = Path("/tmp/unused-ocw-r3")
-    bridge.cfg.subprocess_proxy = ""
-    return bridge
 
 
-async def _run_sn_dry_run(monkeypatch: pytest.MonkeyPatch, cli_stdout: str) -> dict[str, Any]:
-    """Run a sales-notes dry run against a stubbed market-digest CLI."""
-    from unittest.mock import patch
-
-    bridge = _sn_bridge(Path("/tmp"))
-    proc = create_autospec(asyncio.subprocess.Process, instance=True)
-    proc.returncode = 0
-    proc.communicate.return_value = (cli_stdout.encode("utf-8"), b"")
-
-    async def fake_exec(*cmd, **kwargs):
-        return proc
-
-    with (
-        patch.object(
-            rb.ResearchDataBridge,
-            "_resolve_market_digest_run_sh",
-            new=create_autospec(
-                rb.ResearchDataBridge._resolve_market_digest_run_sh,
-                return_value=Path("/nonexistent/run.sh"),
-            ),
-        ),
-        patch.object(
-            rb.asyncio,
-            "create_subprocess_exec",
-            new=create_autospec(rb.asyncio.create_subprocess_exec, side_effect=fake_exec),
-        ),
-    ):
-        _code, payload = await bridge.handle_sales_notes_ingest(
-            {
-                "institution": "MS",
-                "title": "T",
-                "content": "正文",
-                "ingested_by": {"user_id": USER_ID},
-                "dry_run": True,
-            }
-        )
-    return payload
 
 
-class TestSalesNotesCanonicalDuplicate:
-    @pytest.mark.asyncio
-    async def test_cli_status_duplicate_sets_the_canonical_field(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        payload = await _run_sn_dry_run(
-            monkeypatch, '{"status": "duplicate", "doc_key": "abc123"}'
-        )
-        assert payload["status"] == "dry_run"
-        assert payload["duplicate"] is True
-
-    @pytest.mark.asyncio
-    async def test_cli_result_field_and_mixed_case_are_normalized(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        payload = await _run_sn_dry_run(monkeypatch, '{"result": "Duplicate", "doc_key": "abc"}')
-        assert payload["duplicate"] is True
-
-    @pytest.mark.asyncio
-    async def test_clean_preview_is_not_duplicate(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        payload = await _run_sn_dry_run(
-            monkeypatch, '{"status": "ok", "doc_key": "new456", "chunks": 3}'
-        )
-        assert payload["duplicate"] is False
 
 
 class TestSuspectedDuplicateField:
@@ -492,41 +350,3 @@ class TestSuspectedDuplicateField:
 # ---------------------------------------------------------------------------
 
 
-class TestPinnedConnections:
-    def test_http_dial_uses_the_checked_ip_and_keeps_the_host_name(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        dialed: list[tuple[str, int]] = []
-
-        def _create_connection(address, timeout=None, source_address=None):
-            dialed.append(address)
-            sock = create_autospec(rb.socket.socket, instance=True)
-            return sock
-
-        monkeypatch.setattr(rb.socket, "create_connection", _create_connection)
-        conn = rb._PinnedHTTPConnection("images.example.test", 80, pinned_ip="93.184.216.34")
-        assert conn.host == "images.example.test"  # the Host header's source
-        conn.connect()
-        assert dialed == [("93.184.216.34", 80)]
-
-    def test_https_tls_handshake_uses_the_original_hostname(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import ssl
-
-        sock = create_autospec(rb.socket.socket, instance=True)
-        monkeypatch.setattr(
-            rb.socket,
-            "create_connection",
-            lambda address, timeout=None, source_address=None: sock,
-        )
-        conn = rb._PinnedHTTPSConnection(
-            "images.example.test", 443, pinned_ip="93.184.216.34"
-        )
-        context = create_autospec(ssl.SSLContext, instance=True)
-        context.wrap_socket.return_value = sock
-        conn._context = context
-        conn.connect()
-        # SNI and certificate hostname validation run against the URL's name.
-        _args, kwargs = context.wrap_socket.call_args
-        assert kwargs.get("server_hostname") == "images.example.test"

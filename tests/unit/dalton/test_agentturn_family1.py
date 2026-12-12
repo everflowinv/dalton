@@ -1308,10 +1308,9 @@ def test_x_daily_has_more_checks_oldest_timestamp(tmp_path: Path) -> None:
 def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
     from datetime import datetime, timedelta, timezone
 
-    scripts_dalton = REPO_ROOT / "scripts" / "dalton"
-    if str(scripts_dalton) not in sys.path:
-        sys.path.insert(0, str(scripts_dalton))
-    import researchdata_bridge as rb
+    from scripts.dalton.research_runtime.legacy_shared import (
+        normalize_x_timeline_output,
+    )
 
     cli = _load(
         "x_daily_nested_utc_family1",
@@ -1343,7 +1342,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
                 "user": {"screenName": "aleabitoreddit", "name": "aleabitoreddit"},
             }
         )
-    bridge_data = rb._normalize_x_timeline_output(
+    bridge_data = normalize_x_timeline_output(
         {"items": raw_tweets, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1376,7 +1375,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
             "user": {"screenName": "citrini", "name": "citrini"},
         }
     )
-    bridge_51 = rb._normalize_x_timeline_output(
+    bridge_51 = normalize_x_timeline_output(
         {"items": raw_51, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1388,7 +1387,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
     assert bridge_51["oldest_returned_at"] == "2026-11-11T01:10:00+00:00"  # 09:10 HKT >= start
 
     # 1c. Codex middle-2: old pinned tweet at index 0 + in-window tweets with hasMore=True -> pinned excluded -> warns!
-    bridge_pinned = rb._normalize_x_timeline_output(
+    bridge_pinned = normalize_x_timeline_output(
         {
             "items": [
                 {
@@ -1515,7 +1514,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
             "user": {"screenName": "aleabitoreddit", "name": "aleabitoreddit"},
         }
     )
-    bridge_50_plus_1 = rb._normalize_x_timeline_output(
+    bridge_50_plus_1 = normalize_x_timeline_output(
         {"items": raw_50_plus_1, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1533,7 +1532,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
                 "user": {"screenName": "jukan05", "name": "jukan05"},
             }
         )
-    bridge_51_in_window = rb._normalize_x_timeline_output(
+    bridge_51_in_window = normalize_x_timeline_output(
         {"items": raw_51_in_window, "hasMore": False},
         operation="tweets",
         count=50,
@@ -1567,7 +1566,7 @@ def test_x_daily_nested_bridge_coverage_and_utc_window(tmp_path: Path) -> None:
     assert win_0730["start_date"] == "2026-11-10"
     assert win_0730["end_date"] == "2026-11-11"
     assert win_0730["summary_date"] == "2026-11-12"
-    bridge_0730 = rb._normalize_x_timeline_output(
+    bridge_0730 = normalize_x_timeline_output(
         {
             "items": [
                 {

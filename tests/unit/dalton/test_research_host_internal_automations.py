@@ -15,14 +15,12 @@ Covers:
      - re-signing automation caller identity when per-request signature is missing/invalid.
   7. Streaming request body cap (1 MiB / 256 KiB early 413 cutoff, incl. chunked stream) and read timeout (15s default).
   8. HTTP JSON parse error parity (`400 {"ok": False, "error": "Parse error"}`, `prepare-probe` blank body allowed).
-  9. Direct response parity against `researchdata_bridge.py` on identical Market Digest & AI Finance inputs.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -67,7 +65,6 @@ from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
 from host_connectors.market_digest_internal import (  # noqa: E402
     MARKET_DIGEST_OUTPUT_SAVE_REQUEST_BYTES,
 )
-import researchdata_bridge as rb  # noqa: E402
 
 MCP_TOKEN = "sandbox-mcp-token-secret"
 ADMIN_TOKEN = "research-host-admin-secret"
@@ -249,43 +246,6 @@ def _make_ae_stub(observed_calls: list[dict[str, Any]]) -> Any:
     return ae_stub
 
 
-def _make_bridge(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    state_root: Path | None = None,
-    prepare_config: Path | None = None,
-    output_config: Path | None = None,
-    ai_finance_config: Path | None = None,
-    ai_finance_owner: str | None = None,
-) -> rb.ResearchDataBridge:
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("", encoding="utf-8")
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_BRIDGE_TOKEN", MCP_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
-    if state_root is not None:
-        monkeypatch.setenv("DALTON_MARKET_DIGEST_STATE_ROOT", str(state_root))
-    else:
-        monkeypatch.delenv("DALTON_MARKET_DIGEST_STATE_ROOT", raising=False)
-    if prepare_config is not None:
-        monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(prepare_config))
-    else:
-        monkeypatch.delenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", raising=False)
-    if output_config is not None:
-        monkeypatch.setenv("DALTON_MARKET_DIGEST_OUTPUT_CONFIG", str(output_config))
-    else:
-        monkeypatch.delenv("DALTON_MARKET_DIGEST_OUTPUT_CONFIG", raising=False)
-    if ai_finance_config is not None:
-        monkeypatch.setenv("DALTON_AI_FINANCE_CONFIG", str(ai_finance_config))
-    else:
-        monkeypatch.delenv("DALTON_AI_FINANCE_CONFIG", raising=False)
-    if ai_finance_owner is not None:
-        monkeypatch.setenv("DALTON_AI_FINANCE_OWNER_USER_ID", ai_finance_owner)
-    else:
-        monkeypatch.delenv("DALTON_AI_FINANCE_OWNER_USER_ID", raising=False)
-    return rb.ResearchDataBridge(rb.BridgeConfig())
 
 
 def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_respects_allowlist(
@@ -1160,141 +1120,6 @@ def test_http_json_parse_errors_match_legacy_bridge_and_prepare_probe_allows_bla
         assert resp_bad.json() == {"ok": False, "error": "Parse error"}
 
 
-def test_parity_with_legacy_bridge_market_digest_and_ai_finance(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    md_root = tmp_path / "md-state"
-    md_root.mkdir(parents=True)
-    ai_root = tmp_path / "ai-state"
-    ai_root.mkdir(parents=True)
-    ai_cfg = tmp_path / "ai-config.json"
-    ai_cfg.write_text(json.dumps({"state_root": str(ai_root)}), encoding="utf-8")
-
-    batch_dir = md_root / "AM" / "2026-12-07"
-    batch_dir.mkdir(parents=True)
-    input_text = "# Market Digest AM 2026-12-07\nTest item line.\n"
-    (batch_dir / "input.md").write_text(input_text, encoding="utf-8")
-    input_sha = hashlib.sha256(input_text.encode("utf-8")).hexdigest()
-    (batch_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "schema": "market-digest-batch/v1",
-                "period": "AM",
-                "date": "2026-12-07",
-                "batch_id": "AM/2026-12-07",
-                "input_file": "input.md",
-                "hashes": {"input_sha256": input_sha},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    app = _make_host_app(
-        tmp_path,
-        monkeypatch,
-        extra_env={
-            "DALTON_MARKET_DIGEST_STATE_ROOT": str(md_root),
-            "DALTON_AI_FINANCE_CONFIG": str(ai_cfg),
-            "DALTON_AI_FINANCE_OWNER_USER_ID": OWNER_ID,
-        },
-    )
-    bridge = _make_bridge(
-        tmp_path,
-        monkeypatch,
-        state_root=md_root,
-        ai_finance_config=ai_cfg,
-        ai_finance_owner=OWNER_ID,
-    )
-    client = TestClient(app)
-
-    md_cases: list[tuple[str, dict[str, Any], Any]] = [
-        (
-            "/internal/market-digest/read",
-            {"period": "AM", "date": "2026-12-07", "offset": 0, "max_chars": 500},
-            bridge.handle_market_digest_read,
-        ),
-        (
-            "/internal/market-digest/read",
-            {"period": "INVALID", "date": "2026-12-07"},
-            bridge.handle_market_digest_read,
-        ),
-        (
-            "/internal/market-digest/prepare",
-            {"period": "AM", "automation_execution_id": "not-a-uuid"},
-            bridge.handle_market_digest_prepare,
-        ),
-        (
-            "/internal/market-digest/output/save",
-            {"period": "AM", "automation_execution_id": EXECUTION_ID, "markdown": "# hi"},
-            lambda body: bridge.handle_market_digest_output("save", body),
-        ),
-        (
-            "/internal/market-digest/output/finalize",
-            {"period": "AM", "automation_execution_id": EXECUTION_ID, "body_sha256": "bad-hash"},
-            lambda body: bridge.handle_market_digest_output("finalize", body),
-        ),
-    ]
-    for path, body, bridge_fn in md_cases:
-        bridge_status, bridge_payload = asyncio.run(bridge_fn(dict(body)))
-        host_resp = client.post(path, json=body, headers=_admin_headers())
-        assert host_resp.status_code == bridge_status, (path, body, host_resp.status_code, bridge_status)
-        assert host_resp.json() == bridge_payload, (path, body, host_resp.json(), bridge_payload)
-
-    ai_cases: list[tuple[str, dict[str, Any], Any]] = [
-        (
-            "/internal/ai-finance/prepare",
-            {
-                "profile": "ai-finance-daily",
-                "automation_execution_id": EXECUTION_ID,
-                "owner_user_id": OTHER_OWNER_ID,
-                "user_id": OTHER_OWNER_ID,
-                "workspace_id": WORKSPACE_ID,
-                "thread_id": THREAD_ID,
-                "scheduled_at": "2026-12-07T07:30:00+08:00",
-                "started_at": "2026-12-07T07:31:00+08:00",
-            },
-            bridge.handle_ai_finance_prepare,
-        ),
-        (
-            "/internal/ai-finance/read",
-            {
-                "automation_execution_id": EXECUTION_ID,
-                "profile": "ai-finance-daily",
-                "owner_user_id": OWNER_ID,
-                "batch_id": "2026-12-07",
-                "resource": "manifest",
-            },
-            bridge.handle_ai_finance_read,
-        ),
-        (
-            "/internal/ai-finance/read",
-            {"profile": "wrong-profile", "owner_user_id": OWNER_ID},
-            bridge.handle_ai_finance_read,
-        ),
-        (
-            "/internal/ai-finance/signals",
-            {"action": "unknown_action"},
-            bridge.handle_ai_finance_signals,
-        ),
-        (
-            "/internal/ai-finance/report",
-            {
-                "action": "get",
-                "profile": "ai-finance-daily",
-                "automation_execution_id": EXECUTION_ID,
-                "owner_user_id": OTHER_OWNER_ID,
-                "user_id": OTHER_OWNER_ID,
-                "date": "2026-12-07",
-            },
-            bridge.handle_ai_finance_report,
-        ),
-    ]
-    for path, body, bridge_fn in ai_cases:
-        bridge_status, bridge_payload = asyncio.run(bridge_fn(dict(body)))
-        host_resp = client.post(path, json=body, headers=_admin_headers())
-        assert host_resp.status_code == bridge_status, (path, body, host_resp.status_code, bridge_status)
-        assert host_resp.json() == bridge_payload, (path, body, host_resp.json(), bridge_payload)
 
 
 def test_digest_child_env_gets_gemini_key_from_host_file_only(

@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import AsyncConnection, AsyncCursor
 
-from scripts.dalton.researchdata_bridge import resolve_host_run_command_spec
+from scripts.dalton.research_runtime.host_runner.helpers import resolve_host_run_command_spec
 from src.dalton.app.internal_usage_router import (
     BY_MODEL_AGGREGATION_SQL,
     BY_MODEL_DAILY_AGGREGATION_SQL,

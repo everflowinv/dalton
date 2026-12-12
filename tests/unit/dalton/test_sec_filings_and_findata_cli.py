@@ -1,12 +1,11 @@
-"""Regression tests for Item 1: SEC financials Timestamp JSON keys, serialization vs argument errors, and non-SEC HK/KR list-filings."""
+"""Regression tests for SEC financials Timestamp JSON keys, non-SEC HK/KR list-filings, and sandbox sec_issuer_map sync."""
 
 from __future__ import annotations
 
 import argparse
-import asyncio
-import subprocess
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,6 @@ import pandas as pd
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 FINDATA_SCRIPTS = (
     REPO_ROOT
     / "scripts"
@@ -27,22 +25,6 @@ FINDATA_SCRIPTS = (
     / "scripts"
 )
 DALTON_SEC_DIR = REPO_ROOT / "plugins" / "dalton_sec"
-
-
-def _load_bridge():
-    mod_name = "researchdata_bridge_item1_test"
-    if mod_name in sys.modules:
-        return sys.modules[mod_name]
-    if str(SCRIPTS_DALTON) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS_DALTON))
-    spec = importlib.util.spec_from_file_location(
-        mod_name, SCRIPTS_DALTON / "researchdata_bridge.py"
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _load_findata_cli():
@@ -166,7 +148,6 @@ def test_yf_financials_converts_timestamp_columns_and_index_to_iso_strings(
 
     res = cli._yf_financials("SPOT", "10-K")
     assert res["ok"] is True
-    # Must serialize with standard json.dumps (no default=str needed for keys!)
     dumped = json.dumps(res, ensure_ascii=False)
     parsed = json.loads(dumped)
     income = parsed["rows"][0]["statements"]["income"]
@@ -207,60 +188,6 @@ def test_cmd_financials_converts_edgar_dataframe_timestamp_keys_to_iso(
     assert rec["2025-12-31"] == 100.0
 
 
-def test_bridge_separates_internal_serialization_error_from_argument_error() -> None:
-    """Internal JSON Timestamp-key error must NOT be misclassified as 参数错误 (different error_code and copy)."""
-    rb = _load_bridge()
-    ser_payload: dict[str, Any] = {
-        "ok": False,
-        "status": "error",
-        "error": "keys must be str, int, float, bool or None, not Timestamp",
-    }
-    rb._apply_error_and_empty_contract(
-        "finance",
-        "sec",
-        "financials",
-        ser_payload,
-        {"route": "sec", "operation": "financials", "ticker": "SPOT"},
-    )
-    arg_payload: dict[str, Any] = {
-        "ok": False,
-        "status": "invalid_arguments",
-        "error_code": "invalid_param_value",
-        "error": "statement 须为 all|income|balance|cash",
-    }
-    rb._apply_error_and_empty_contract(
-        "finance",
-        "sec",
-        "financials",
-        arg_payload,
-        {"route": "sec", "operation": "financials", "ticker": "SPOT"},
-    )
-
-    assert arg_payload["error_category"] == "参数错误"
-    assert ser_payload["error_category"] != "参数错误"
-    assert ser_payload.get("error_code") == "internal_serialization_error"
-    assert ser_payload["error_code"] != arg_payload.get("error_code")
-    assert ser_payload["hint"] != arg_payload["hint"]
-    assert "序列化" in ser_payload["error"] or "序列化" in ser_payload["hint"]
-
-    # Even if an upstream caller pre-labeled error_category="参数错误", serialization signal overrides to "内部错误".
-    prelabeled_ser: dict[str, Any] = {
-        "ok": False,
-        "status": "error",
-        "error_category": "参数错误",
-        "error": "keys must be str, int, float, bool or None, not Timestamp",
-    }
-    rb._apply_error_and_empty_contract(
-        "finance",
-        "sec",
-        "financials",
-        prelabeled_ser,
-        {"route": "sec", "operation": "financials", "ticker": "SPOT"},
-    )
-    assert prelabeled_ser["error_category"] == "内部错误"
-    assert prelabeled_ser["error_code"] == "internal_serialization_error"
-
-
 def test_findata_cli_error_json_separates_serialization_error_from_argument_error() -> None:
     cli = _load_findata_cli()
     ser_err = cli._error_json(TypeError("keys must be str, int, float, bool or None, not Timestamp"))
@@ -268,42 +195,6 @@ def test_findata_cli_error_json_separates_serialization_error_from_argument_erro
     assert ser_err["error_code"] == "internal_serialization_error"
     assert ser_err["error_code"] != arg_err.get("error_code")
     assert ser_err["hint"] != arg_err["hint"]
-
-
-@pytest.mark.parametrize("ticker", ["0700.HK", "00700", "005930.KS", "035420.KQ"])
-def test_bridge_sec_list_filings_rejects_non_sec_hk_kr_without_calling_sec(
-    ticker: str,
-) -> None:
-    """HK / KR tickers without SEC CIK return an explicit '该证券不在 SEC 申报' result and never call stdio/SEC."""
-    rb = _load_bridge()
-    cfg = rb.BridgeConfig()
-    bridge = rb.ResearchDataBridge(cfg)
-    stdio_spy = create_autospec(
-        bridge._run_stdio_rpc,
-        side_effect=AssertionError("SEC stdio must not be called"),
-    )
-    bridge._run_stdio_rpc = stdio_spy
-
-    rpc_resp = asyncio.run(
-        bridge.handle_tools_call(
-            req_id=1,
-            params={
-                "name": "finance",
-                "arguments": {
-                    "route": "sec",
-                    "operation": "list-filings",
-                    "ticker": ticker,
-                    "limit": 5,
-                },
-            },
-        )
-    )
-    assert stdio_spy.call_count == 0, f"SEC stdio should not be called for non-SEC ticker {ticker}"
-    text = rpc_resp["result"]["content"][0]["text"]
-    payload = json.loads(text)
-    assert payload.get("error_code") == "not_sec_filer" or payload.get("status") == "not_sec_filer"
-    assert "不在 SEC 申报" in str(payload.get("error") or payload.get("message") or "")
-    assert payload.get("sec_filer") is False
 
 
 @pytest.mark.parametrize("ticker", ["0700.HK", "00700", "005930.KS", "035420.KQ"])
@@ -376,75 +267,12 @@ def test_dalton_sec_mcp_list_filings_resolves_dual_listed_9988_hk_via_baba_cik(
     assert rows[0]["form"] == "20-F"
 
 
-def test_bridge_sec_list_filings_maps_dual_listed_9988_hk_to_baba_before_short_circuit() -> None:
-    """Bridge finance(route='sec', operation='list-filings', ticker='9988.HK') resolves 9988.HK -> BABA
-    and forwards to SEC stdio instead of rejecting as not_sec_filer."""
-    rb = _load_bridge()
-    cfg = rb.BridgeConfig()
-    bridge = rb.ResearchDataBridge(cfg)
-    captured: list[dict[str, Any]] = []
-
-    async def _fake_stdio(
-        requests: list[dict[str, Any]],
-        timeout_s: float,
-    ) -> list[dict[str, Any]]:
-        captured.extend(requests)
-        req_id = requests[0].get("id") if requests else 2
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {
-                                    "ok": True,
-                                    "ticker": "BABA",
-                                    "rows": [{"form": "20-F", "filing_date": "2026-06-20"}],
-                                }
-                            ),
-                        }
-                    ],
-                    "isError": False,
-                },
-            }
-        ]
-
-    stdio_spy = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio)
-    bridge._run_stdio_rpc = stdio_spy
-
-    rpc_resp = asyncio.run(
-        bridge.handle_tools_call(
-            req_id=2,
-            params={
-                "name": "finance",
-                "arguments": {
-                    "route": "sec",
-                    "operation": "list-filings",
-                    "ticker": "9988.HK",
-                    "limit": 5,
-                },
-            },
-        )
-    )
-    assert stdio_spy.call_count == 1
-    forwarded_args = ((captured[0].get("params") or {}).get("arguments")) or {}
-    assert forwarded_args.get("ticker") == "BABA"
-    text = rpc_resp["result"]["content"][0]["text"]
-    payload = json.loads(text)
-    assert payload.get("error_code") != "not_sec_filer"
-    assert payload.get("sec_filer") is not False
-
-
 def test_sec_shared_issuer_map_resolves_toyota_7203_t_and_distinguishes_unmapped_from_non_sec(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """r4 Med #4: the SEC entrypoints read the shared sec_issuer_map.json:
+    """SEC entrypoints read the shared sec_issuer_map.json:
     - 7203.T maps to TM (CIK 0001094517) instead of being rejected as non-SEC
-    - Unmapped non-US ticker (e.g. 9432.T) returns sec_issuer_mapping_not_found with sec_filer=None (NOT sec_filer=False)."""
-    # 2. dalton_sec_mcp_server: 7203.T queries TM (0001094517); unmapped 9432.T returns sec_issuer_mapping_not_found
+    - Unmapped non-US ticker (e.g. 9432.T) returns sec_issuer_mapping_not_found with sec_filer=None."""
     sec_mod = _load_dalton_sec()
     fake_tm_sub = {
         "name": "TOYOTA MOTOR CORP",
@@ -469,44 +297,6 @@ def test_sec_shared_issuer_map_resolves_toyota_7203_t_and_distinguishes_unmapped
     assert unmapped_sec.get("error_code") == "sec_issuer_mapping_not_found"
     assert unmapped_sec.get("sec_filer") is None
 
-    # 3. researchdata_bridge: 7203.T forwards ticker="TM"; unmapped 9432.T returns sec_issuer_mapping_not_found
-    rb = _load_bridge()
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    captured: list[dict[str, Any]] = []
-
-    async def _fake_stdio(requests: list[dict[str, Any]], timeout_s: float) -> list[dict[str, Any]]:
-        captured.extend(requests)
-        return [
-            {
-                "jsonrpc": "2.0",
-                "id": requests[0]["id"],
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps({"ok": True, "ticker": "TM", "rows": []})}],
-                    "isError": False,
-                },
-            }
-        ]
-
-    bridge._run_stdio_rpc = create_autospec(bridge._run_stdio_rpc, side_effect=_fake_stdio)
-    asyncio.run(
-        bridge.handle_tools_call(
-            req_id=3,
-            params={"name": "finance", "arguments": {"route": "sec", "operation": "list-filings", "ticker": "7203.T"}},
-        )
-    )
-    assert captured[0]["params"]["arguments"]["ticker"] == "TM"
-
-    unmapped_bridge_resp = asyncio.run(
-        bridge.handle_tools_call(
-            req_id=4,
-            params={"name": "finance", "arguments": {"route": "sec", "operation": "list-filings", "ticker": "9432.T"}},
-        )
-    )
-    unmapped_bridge_payload = json.loads(unmapped_bridge_resp["result"]["content"][0]["text"])
-    assert unmapped_bridge_payload["error_code"] == "sec_issuer_mapping_not_found"
-    assert unmapped_bridge_payload["sec_filer"] is None
-
-    # 4. findata_cli: 7203.T calls Company("TM"); unmapped 9432.T returns sec_issuer_mapping_not_found
     cli = _load_findata_cli()
     seen_companies: list[str] = []
 
@@ -526,7 +316,7 @@ def test_sec_shared_issuer_map_resolves_toyota_7203_t_and_distinguishes_unmapped
 
 @pytest.mark.asyncio
 async def test_sandbox_assets_syncs_and_hashes_sec_issuer_map_json(tmp_path: Path) -> None:
-    """r6 B-1: core sandbox asset sync hashes, uploads, and keeps sec_issuer_map.json beside dalton_sec_mcp_server.py."""
+    """Core sandbox asset sync hashes, uploads, and keeps sec_issuer_map.json beside dalton_sec_mcp_server.py."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
@@ -570,13 +360,11 @@ async def test_sandbox_assets_syncs_and_hashes_sec_issuer_map_json(tmp_path: Pat
         _compute_user_mcp_config_hash=MagicMock(return_value=""),
     )
 
-    # 1. Manifest includes sec_issuer_map.json alongside dalton_sec_mcp_server.py
     manifest = await assets._compute_sandbox_manifest(sandbox)
     mcp_files = manifest["modules"]["mcp_servers"]["files"]
     assert "dalton_sec_mcp_server.py" in mcp_files
     assert "sec_issuer_map.json" in mcp_files
 
-    # 2. Upload batch ships sec_issuer_map.json to /work/mcp_servers/sec_issuer_map.json and shields it from prune
     expected = await assets._upload_mcp_server_files_impl(sandbox)
     assert "dalton_sec_mcp_server.py" in expected
     assert "sec_issuer_map.json" in expected
@@ -587,7 +375,6 @@ async def test_sandbox_assets_syncs_and_hashes_sec_issuer_map_json(tmp_path: Pat
     assert "/work/mcp_servers/dalton_sec_issuer_map.py" in uploaded_map
     assert Path(uploaded_map["/work/mcp_servers/sec_issuer_map.json"]).is_file()
 
-    # 3. Loading dalton_sec_mcp_server.py from the synced flat directory (without src/) resolves 9988.HK -> BABA and 7203.T -> TM
     sandbox_mcp_dir = tmp_path / "mcp_servers"
     sandbox_mcp_dir.mkdir()
     for remote, local in uploaded_map.items():
@@ -602,13 +389,20 @@ async def test_sandbox_assets_syncs_and_hashes_sec_issuer_map_json(tmp_path: Pat
     assert sandbox_sec_mod.DUAL_LISTED_SEC_ALIASES.get("9988.HK") == "BABA"
     assert sandbox_sec_mod.DUAL_LISTED_SEC_ALIASES.get("7203.T") == "TM"
 
-    # The flat directory alone must be enough: a fresh interpreter without the repo on sys.path.
     probe = subprocess.run(
-        [sys.executable, "-I", "-c",
-         "import sys; sys.path.insert(0, sys.argv[1]); import dalton_sec_mcp_server as m; "
-         "print(m.DUAL_LISTED_SEC_ALIASES.get('9988.HK'))",
-         str(sandbox_mcp_dir)],
-        cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False,
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import dalton_sec_mcp_server as m; "
+            "print(m.DUAL_LISTED_SEC_ALIASES.get('9988.HK'))",
+            str(sandbox_mcp_dir),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     assert probe.returncode == 0, probe.stderr
     assert probe.stdout.strip() == "BABA"

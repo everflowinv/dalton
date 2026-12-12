@@ -7,14 +7,10 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
-import socket
 import subprocess
-import sys
 import time
 from typing import Any
-from unittest.mock import create_autospec
 
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
@@ -23,11 +19,6 @@ WATCHDOG_SH = (
 )
 PROD_WATCHDOG_SH = SCRIPTS_DALTON / "ops" / "prod" / "watchdog.sh"
 SWITCH_SH = SCRIPTS_DALTON / "ops" / "host_services_switch.sh"
-
-if str(SCRIPTS_DALTON) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DALTON))
-
-import researchdata_bridge as rb  # noqa: E402
 
 
 def _make_stub(path: Path, body: str) -> Path:
@@ -817,52 +808,6 @@ exit 7
     assert "alphaengine-desktop-watchdog:com.dalton.alphaengine-desktop-watchdog" in fail_res.stderr
     assert "guidepoint-mcp-proxy:com.dalton.guidepoint-mcp-proxy" in fail_res.stderr
     assert not list(launch_agents.glob("*.tmp.*"))
-
-
-def test_check_runtime_host_services_reports_ports_and_launchd_labels(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    launchctl_mixed = _make_stub(
-        tmp_path / "launchctl_mixed",
-        """
-target="${2:-}"
-case "$target" in
-  */com.dalton.alphaengine-mcp|*/com.dalton.alphaengine-desktop-watchdog)
-    exit 0
-    ;;
-  *)
-    exit 113
-    ;;
-esac
-""",
-    )
-    monkeypatch.setenv("LAUNCHCTL_BIN", str(launchctl_mixed))
-
-    def _fake_create_connection(addr: tuple[str, int], timeout: float = 0.5) -> Any:
-        assert timeout == 0.5
-        if addr == ("127.0.0.1", 8950):
-            sock = create_autospec(socket.socket, instance=True)
-            sock.__enter__.return_value = sock
-            sock.__exit__.return_value = False
-            return sock
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(rb.socket, "create_connection", _fake_create_connection)
-    hs = rb._check_host_services_status()
-    assert hs["alphaengine_mcp"]["reachable"] is True
-    assert hs["alphaengine_mcp"]["label_kind"] == "new"
-    assert hs["alphaengine_mcp"]["active_label"] == "com.dalton.alphaengine-mcp"
-    assert hs["alphaengine_desktop_watchdog"]["label_kind"] == "new"
-    assert hs["guidepoint_mcp_proxy"]["reachable"] is False
-    assert hs["guidepoint_mcp_proxy"]["label_kind"] == "unknown"
-    assert hs["guidepoint_mcp_proxy"]["active_label"] == "unknown"
-
-    monkeypatch.setenv("LAUNCHCTL_BIN", str(tmp_path / "nonexistent_launchctl"))
-    hs_unknown = rb._check_host_services_status()
-    assert hs_unknown["alphaengine_mcp"]["label_kind"] == "unknown"
-    assert hs_unknown["alphaengine_mcp"]["active_label"] == "unknown"
-    assert hs_unknown["guidepoint_mcp_proxy"]["label_kind"] == "unknown"
 
 
 def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Path) -> None:

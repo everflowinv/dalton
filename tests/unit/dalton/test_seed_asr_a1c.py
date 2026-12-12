@@ -31,7 +31,6 @@ BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
-import researchdata_bridge as rb  # noqa: E402
 import seed_asr_client as sac  # noqa: E402
 import seed_asr_worker  # noqa: E402
 from src.dalton.transcription_service import jobs as ts_jobs  # noqa: E402
@@ -655,7 +654,7 @@ async def test_lost_submit_and_unreachable_query_stays_indeterminate_until_retry
         max_retries=1,
     )
 
-    jobs_dir = tmp_path / "asr_jobs"
+    jobs_dir = tmp_path / "jobs"
     worker = seed_asr_worker.RealAsrWorker(
         jobs_dir,
         source_store=source_store,
@@ -1353,19 +1352,15 @@ async def test_credentials_never_in_logs_or_subprocess_environments(
         ):
             assert secret_val not in v
 
-    # 2. Bridge child CLI environment builders (`_build_community_subprocess_env`, `strip_asr_credentials_from_env`)
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    comm_env = bridge._build_community_subprocess_env()
-    wiki_env = bridge._build_wiki_subprocess_env()
+    # 2. `strip_asr_credentials_from_env` strips all ASR/TOS credentials
     stripped_env = sac.strip_asr_credentials_from_env(os.environ)
-    for env_dict in (comm_env, wiki_env, stripped_env):
-        for key in sac.ASR_CREDENTIAL_ENV_KEYS | sac.ASR_STORAGE_ENV_KEYS:
-            assert key not in env_dict
-        for val in env_dict.values():
-            assert "SECRET_APP_ID_112233" not in val
-            assert "SECRET_ACCESS_KEY_445566" not in val
-            assert "SECRET_TOS_AK_778899" not in val
-            assert "SECRET_TOS_SK_001122" not in val
+    for key in sac.ASR_CREDENTIAL_ENV_KEYS | sac.ASR_STORAGE_ENV_KEYS:
+        assert key not in stripped_env
+    for val in stripped_env.values():
+        assert "SECRET_APP_ID_112233" not in val
+        assert "SECRET_ACCESS_KEY_445566" not in val
+        assert "SECRET_TOS_AK_778899" not in val
+        assert "SECRET_TOS_SK_001122" not in val
 
     # 3. Error messages and logs redact secrets and presigned URL query strings
     caplog.set_level(logging.WARNING)
@@ -1530,12 +1525,8 @@ async def test_retry_policy_429_5xx_backoff_vs_immediate_auth_param_failure() ->
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_fix1_item1_xreach_version_strips_credentials_and_all_bridge_subprocesses_pass_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Item 1: `/healthz` `xreach --version` strips ASR/TOS credentials, and AST scan confirms every subprocess call in bridge modules explicitly passes `env=`."""
-    # 1. AST audit of bridge modules (`researchdata_bridge.py`, `asr_jobs.py`, and `research_runtime/host_runner/*.py`)
+def test_fix1_item1_host_runner_subprocesses_explicitly_pass_env() -> None:
+    """AST scan confirms every subprocess call in `research_runtime/host_runner/*.py` explicitly passes `env=`."""
     subproc_funcs = {
         "create_subprocess_exec",
         "create_subprocess_shell",
@@ -1546,12 +1537,8 @@ async def test_fix1_item1_xreach_version_strips_credentials_and_all_bridge_subpr
         "call",
     }
     scan_modules: list[tuple[str, Path]] = [
-        ("researchdata_bridge.py", BRIDGE_DIR / "researchdata_bridge.py"),
-        ("asr_jobs.py", BRIDGE_DIR / "asr_jobs.py"),
-        *(
-            (str(p.relative_to(BRIDGE_DIR)), p)
-            for p in sorted((BRIDGE_DIR / "research_runtime" / "host_runner").glob("*.py"))
-        ),
+        (str(p.relative_to(BRIDGE_DIR)), p)
+        for p in sorted((BRIDGE_DIR / "research_runtime" / "host_runner").glob("*.py"))
     ]
     found_sites: list[tuple[str, int, str]] = []
     for mod_name, mod_path in scan_modules:
@@ -1586,59 +1573,7 @@ async def test_fix1_item1_xreach_version_strips_credentials_and_all_bridge_subpr
                 f"{mod_name}:{node.lineno} ({call_name}) must explicitly pass `env=` keyword argument"
             )
 
-    # DALTON-HOOK(data-jobs): 10 sites in researchdata_bridge.py + 2 sites in asr_jobs.py + 3 sites in research_runtime/host_runner/ = 15 sites total
-    assert len(found_sites) == 15
-
-    # 2. Verify `probe_xreach_version` (`/healthz` xreach --version) strips all 7 ASR/TOS credentials
-    creds = _test_credentials()
-    for k, v in {
-        "SEED_ASR_APP_ID": creds.app_id,
-        "SEED_ASR_ACCESS_KEY": creds.access_key,
-        "VOLC_TOS_AK": creds.tos_ak,
-        "VOLC_TOS_SK": creds.tos_sk,
-        "VOLC_TOS_BUCKET": creds.tos_bucket,
-        "VOLC_TOS_REGION": creds.tos_region,
-        "VOLC_TOS_ENDPOINT": creds.tos_endpoint,
-    }.items():
-        monkeypatch.setenv(k, v)
-
-    fake_xreach = tmp_path / "xreach"
-    fake_xreach.write_text("#!/bin/sh\necho 'xreach 1.0.0'\n", encoding="utf-8")
-    fake_xreach.chmod(0o755)
-
-    captured_envs: list[dict[str, str]] = []
-
-    async def _fake_exec(*cmd: Any, **kwargs: Any) -> asyncio.subprocess.Process:
-        assert "env" in kwargs and isinstance(kwargs["env"], dict)
-        captured_envs.append(dict(kwargs["env"]))
-        proc = create_autospec(asyncio.subprocess.Process, instance=True)
-        proc.returncode = 0
-        proc.communicate.return_value = (b"xreach 1.0.0\n", b"")
-        return proc
-
-    monkeypatch.setattr(
-        rb.asyncio,
-        "create_subprocess_exec",
-        create_autospec(rb.asyncio.create_subprocess_exec, side_effect=_fake_exec),
-    )
-    cfg = rb.BridgeConfig()
-    cfg.xreach_bin = fake_xreach
-    bridge = rb.ResearchDataBridge(cfg)
-    res = await bridge.probe_xreach_version()
-    assert res["ok"] is True
-    assert len(captured_envs) == 1
-    for secret_key in sac.ASR_CREDENTIAL_ENV_KEYS:
-        assert secret_key not in captured_envs[0]
-    for secret_val in (
-        creds.app_id,
-        creds.access_key,
-        creds.tos_ak,
-        creds.tos_sk,
-        creds.tos_bucket,
-        creds.tos_region,
-        creds.tos_endpoint,
-    ):
-        assert secret_val not in str(captured_envs[0])
+    assert len(found_sites) == 3
 
 
 @pytest.mark.asyncio
@@ -2988,14 +2923,8 @@ def test_worker_registry_loads_standalone_seed_asr_worker(tmp_path: Path) -> Non
     assert getattr(worker, "worker_name", None) == "seed_asr"
 
 
-def test_seed_asr_merge_segment_transcriptions_matches_legacy_asr_jobs_output() -> None:
-    """Seed-ASR merge output matches `asr_jobs.merge_segment_transcriptions` field-for-field.
-
-    When `scripts/dalton/asr_jobs.py` is deleted in a later step, replace the legacy
-    comparison with the fixed expected text and utterance dicts asserted below.
-    """
-    import asr_jobs as legacy_asr_jobs
-
+def test_seed_asr_merge_segment_transcriptions_fixed_expected_output() -> None:
+    """Seed-ASR merge output matches fixed expected speaker-grouped text and utterance dicts."""
     segments_meta = [
         {"index": 0, "start_s": 0.0, "end_s": 600.0},
         {"index": 1, "start_s": 600.0, "end_s": 1200.0},
@@ -3056,14 +2985,7 @@ def test_seed_asr_merge_segment_transcriptions_matches_legacy_asr_jobs_output() 
     actual_text, actual_utterances = seed_asr_worker.merge_segment_transcriptions(
         segments_meta, raw_responses
     )
-    legacy_text, legacy_utterances = legacy_asr_jobs.merge_segment_transcriptions(
-        segments_meta, raw_responses
-    )
 
-    assert actual_text == legacy_text
-    assert actual_utterances == legacy_utterances
-
-    # Pin key Seed-ASR formatting invariants (blank line between speaker blocks, fallback fields)
     assert (
         actual_text
         == "[S1-Speaker 1]\n欢迎参加业绩会。\n下面由 CFO 介绍财务数据。\n\n"
@@ -3071,18 +2993,63 @@ def test_seed_asr_merge_segment_transcriptions_matches_legacy_asr_jobs_output() 
         "[S3-Speaker 1]\n第三段无 utterances 回退纯文本。\n\n"
         "[S4-Speaker 1]\n请问全年指引如何？"
     )
-    fallback_utt = actual_utterances[3]
-    assert fallback_utt == {
-        "segment_index": 2,
-        "segment_label": "S3",
-        "speaker": "S3-Speaker 1",
-        "raw_speaker": "1",
-        "raw_start_ms": 0,
-        "raw_end_ms": 300250,
-        "start_ms": 1200000,
-        "end_ms": 1500250,
-        "text": "第三段无 utterances 回退纯文本。",
-    }
+    assert actual_utterances == [
+        {
+            "segment_index": 0,
+            "segment_label": "S1",
+            "speaker": "S1-Speaker 1",
+            "raw_speaker": "1",
+            "raw_start_ms": 1200,
+            "raw_end_ms": 4500,
+            "start_ms": 1200,
+            "end_ms": 4500,
+            "text": "欢迎参加业绩会。",
+        },
+        {
+            "segment_index": 0,
+            "segment_label": "S1",
+            "speaker": "S1-Speaker 1",
+            "raw_speaker": "1",
+            "raw_start_ms": 4600,
+            "raw_end_ms": 8000,
+            "start_ms": 4600,
+            "end_ms": 8000,
+            "text": "下面由 CFO 介绍财务数据。",
+        },
+        {
+            "segment_index": 0,
+            "segment_label": "S1",
+            "speaker": "S1-Speaker 2",
+            "raw_speaker": "2",
+            "raw_start_ms": 8500,
+            "raw_end_ms": 12300,
+            "start_ms": 8500,
+            "end_ms": 12300,
+            "text": "本季度毛利率环比提升。",
+        },
+        {
+            "segment_index": 2,
+            "segment_label": "S3",
+            "speaker": "S3-Speaker 1",
+            "raw_speaker": "1",
+            "raw_start_ms": 0,
+            "raw_end_ms": 300250,
+            "start_ms": 1200000,
+            "end_ms": 1500250,
+            "text": "第三段无 utterances 回退纯文本。",
+        },
+        {
+            "segment_index": 3,
+            "segment_label": "S4",
+            "speaker": "S4-Speaker 1",
+            "raw_speaker": "1",
+            "raw_start_ms": 500,
+            "raw_end_ms": 2500,
+            "start_ms": 1500750,
+            "end_ms": 1502750,
+            "text": "请问全年指引如何？",
+        },
+    ]
 
 
 def test_shared_redaction_masks_fallback_storage_credentials():

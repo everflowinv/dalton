@@ -714,12 +714,11 @@ def test_x_same_day_until_dedupe_and_null_cache(monkeypatch: pytest.MonkeyPatch,
 
 
 def _normalize_x_timeline():
-    scripts = REPO_ROOT / "scripts" / "dalton"
-    if str(scripts) not in sys.path:
-        sys.path.insert(0, str(scripts))
-    import researchdata_bridge as bridge
+    from scripts.dalton.research_runtime.legacy_shared import (
+        normalize_x_timeline_output,
+    )
 
-    return bridge._normalize_x_timeline_output
+    return normalize_x_timeline_output
 
 
 def _xreach(post_id: str, created_at: str, text: str) -> dict[str, Any]:

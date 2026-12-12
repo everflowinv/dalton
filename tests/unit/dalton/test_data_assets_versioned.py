@@ -572,7 +572,7 @@ def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fail
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R5 #1: with the deployment defaults file and ZERO new env vars, T2/T38/T58/T73/T83 match pre-AT3 defaults; env overrides; without the file they fail."""
-    import scripts.dalton.researchdata_bridge as rb
+    from scripts.dalton.research_runtime.host_runner import helpers as rb
 
     for key in (
         "APP_ENV",
@@ -1536,18 +1536,27 @@ async def test_host_bridge_t58_missing_key_preserves_diagnostic_detail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R3 Codex 高2 + R5 #1: without the deployment defaults file, T58 missing DALTON_DATA_TASK_GS_PB_PYTHON returns diagnostic detail."""
-    import scripts.dalton.researchdata_bridge as rb
+    from scripts.dalton.research_runtime.host_runner import helpers as rb
 
     task_cfg = rb._load_host_task_config_module()
     assert task_cfg is not None
     monkeypatch.setattr(task_cfg, "_EVERFLOW_DEFAULTS_FILE", tmp_path / "absent" / "everflow_defaults.yaml")
     monkeypatch.delenv("DALTON_DATA_TASK_GS_PB_PYTHON", raising=False)
     monkeypatch.delenv("DALTON_DATA_TASKS_CONFIG", raising=False)
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
-    cfg.data_tasks_data_root.mkdir(parents=True)
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    from scripts.dalton.research_runtime.host_runner.manager import (
+        HostRunnerConfig,
+        HostTaskManager,
+    )
+
+    data_root = tmp_path / "openclaw-data"
+    data_root.mkdir(parents=True)
+    bridge = HostTaskManager(
+        HostRunnerConfig(
+            data_tasks_data_root=data_root,
+            research_home=tmp_path,
+            repo_python=Path(sys.executable),
+        )
+    )
 
     manifest_entry = rb._load_host_job_manifest().by_job_key()["gs-pb-weekly-rundown"]
     status, body = await bridge.handle_data_task_host_run(
@@ -1573,7 +1582,7 @@ async def test_runtime_executes_workspace_scripts_without_repo_switch_or_overrid
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R4 #1: container & host runtime continue executing <workspace>/scripts/ directly; no repo switch or overrides/scripts/."""
-    import scripts.dalton.researchdata_bridge as rb
+    from scripts.dalton.research_runtime.host_runner import helpers as rb
     from src.dalton.data_jobs import batch3_messages
 
     ws = tmp_path / "var_ws"

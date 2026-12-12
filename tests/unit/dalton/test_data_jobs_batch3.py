@@ -68,7 +68,11 @@ SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
+from scripts.dalton.research_runtime.host_runner import helpers as host_helpers  # noqa: E402
+from scripts.dalton.research_runtime.host_runner.manager import (  # noqa: E402
+    HostRunnerConfig,
+    HostTaskManager,
+)
 
 DEV = "channel:1481256083589697566"
 TRACKING = "oc_397207208fb52a0b09969794ef3cd421"
@@ -999,10 +1003,6 @@ def test_discord_channel_route_is_not_a_personal_or_feishu_target() -> None:
     assert is_dalton_chat_target(channel) is False
     assert is_dalton_discord_channel_target(channel) is True
     assert is_valid_dalton_notify_target("discord:channel:1234") is False
-    assert rb.parse_notify_target(channel) == ("discord", "channel:1481256083589697566")
-    assert rb.parse_notify_target("discord:user:123") == ("discord", "user:123")
-    with pytest.raises(ValueError):
-        rb.parse_notify_target("discord:channel:1234")
 
     bag = {
         DALTON_NOTIFY_TARGETS_KEY: ["feishu:user:ou_me_1"],
@@ -1050,7 +1050,7 @@ def test_host_command_spec_accepts_only_manifest_host_entries(
     data_copy = "var/dalton/openclaw-data"
     bbg = ["bash", str(data / "scripts" / "bbg_remote_refresh.sh")]
     for job_key in ("bbg-data-pull-asia", "bbg-data-pull-us"):
-        spec = rb.resolve_host_run_command_spec(
+        spec = host_helpers.resolve_host_run_command_spec(
             job_key=job_key,
             command_argv=manifest_argv,
             cwd=data_copy,
@@ -1061,7 +1061,7 @@ def test_host_command_spec_accepts_only_manifest_host_entries(
         assert spec["cwd"] == str(data)
         assert spec["workspace_env"] == str(data)
 
-    accepted = rb.resolve_host_run_command_spec(
+    accepted = host_helpers.resolve_host_run_command_spec(
         job_key="gs-pb-weekly-rundown",
         command_argv=manifest_argv,
         cwd=data_copy,
@@ -1086,8 +1086,8 @@ def test_host_command_spec_accepts_only_manifest_host_entries(
         ("gs-pb-weekly-rundown", manifest_argv, data_copy + "/"),
     )
     for job_key, argv, cwd in rejected:
-        with pytest.raises(rb.HostCommandRejected):
-            rb.resolve_host_run_command_spec(
+        with pytest.raises(host_helpers.HostCommandRejected):
+            host_helpers.resolve_host_run_command_spec(
                 job_key=job_key,
                 command_argv=argv,
                 cwd=cwd,
@@ -1101,11 +1101,15 @@ async def test_host_run_rejects_non_manifest_command_before_launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg = rb.BridgeConfig()
-    cfg.data_tasks_data_root = tmp_path / "openclaw-data"
-    cfg.data_tasks_data_root.mkdir()
-    bridge = rb.ResearchDataBridge(cfg)
-    assert bridge.acquire_host_runner_owner_lock()[0]
+    data_root = tmp_path / "openclaw-data"
+    data_root.mkdir()
+    bridge = HostTaskManager(
+        HostRunnerConfig(
+            data_tasks_data_root=data_root,
+            research_home=tmp_path,
+            repo_python=Path(sys.executable),
+        )
+    )
     launched: list[object] = []
 
     async def _boom(*args, **kwargs):
@@ -1147,15 +1151,15 @@ async def test_host_mirror_is_limited_to_bbg_jobs(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _boom)
 
     async def _call(root: Path, body: dict) -> tuple[int, dict]:
-        cfg = rb.BridgeConfig()
-        cfg.data_tasks_data_root = root
         root.mkdir()
-        bridge = rb.ResearchDataBridge(cfg)
-        assert bridge.acquire_host_runner_owner_lock()[0]
-        try:
-            return await bridge.handle_data_task_host_run(body)
-        finally:
-            bridge.release_host_runner_owner_lock()
+        bridge = HostTaskManager(
+            HostRunnerConfig(
+                data_tasks_data_root=root,
+                research_home=tmp_path,
+                repo_python=Path(sys.executable),
+            )
+        )
+        return await bridge.handle_data_task_host_run(body)
 
     rejected = (
         ("gs-pb-weekly-rundown", {"host_mode": "mirror"}),

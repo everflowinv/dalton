@@ -4,7 +4,6 @@ and auto-ingest flag (D1), and `report_issue` (E3)."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from datetime import datetime
@@ -17,7 +16,6 @@ SCRIPTS_DALTON = Path(__file__).resolve().parents[3] / "scripts" / "dalton"
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-import researchdata_bridge as rb  # noqa: E402
 
 _MKT_MOD = "src.tools.market_data.market_overview"
 
@@ -140,135 +138,14 @@ class TestSectorPerformanceQuota:
 
 # ---------------------------------------------------------------------- D1
 
-def _sn_bridge() -> rb.ResearchDataBridge:
-    bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-    bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-    bridge.cfg.wiki_ingest_timeout_s = 10.0
-    bridge.cfg.wiki_ingest_temp_dir = Path("/tmp/unused-sn")
-    bridge.cfg.env_path = Path("/nonexistent-bridge.env")
-    bridge.cfg.research_code = Path(rb.__file__).resolve().parent / "research_runtime"
-    bridge.cfg.research_home = Path("/tmp/unused-ocw")
-    bridge.cfg.subprocess_proxy = ""
-    return bridge
 
 
-@pytest.mark.asyncio
-async def test_sales_notes_ingest_requires_institution_and_title():
-    bridge = _sn_bridge()
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {"title": "T", "content": "x", "ingested_by": {"user_id": "u1"}}
-    )
-    assert code == 400 and payload["error_code"] == "missing_institution"
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {"institution": "MS", "content": "x", "ingested_by": {"user_id": "u1"}}
-    )
-    assert code == 400 and payload["error_code"] == "missing_title"
 
 
-@pytest.mark.asyncio
-async def test_sales_notes_ingest_validates_kind_and_content_xor_file():
-    bridge = _sn_bridge()
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {
-            "institution": "MS",
-            "title": "T",
-            "kind": "随便",
-            "content": "x",
-            "ingested_by": {"user_id": "u1"},
-        }
-    )
-    assert code == 400 and payload["error_code"] == "invalid_kind"
-
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {"institution": "MS", "title": "T", "ingested_by": {"user_id": "u1"}}
-    )
-    assert code == 400 and payload["error_code"] == "content_or_file_required"
-
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {
-            "institution": "MS",
-            "title": "T",
-            "content": "x",
-            "file": {"filename": "a.md", "content_b64": "eA=="},
-            "ingested_by": {"user_id": "u1"},
-        }
-    )
-    assert code == 400 and payload["error_code"] == "content_or_file_required"
 
 
-@pytest.mark.asyncio
-async def test_sales_notes_ingest_rejects_secret_payload():
-    bridge = _sn_bridge()
-    code, payload = await bridge.handle_sales_notes_ingest(
-        {
-            "institution": "MS",
-            "title": "T",
-            "content": "sk-proj-0123456789abcdef0123 notes here",
-            "ingested_by": {"user_id": "u1"},
-        }
-    )
-    assert code == 400 and payload["error_code"] == "secret_detected"
 
 
-@pytest.mark.asyncio
-async def test_sales_notes_ingest_dry_run_returns_preview():
-    bridge = _sn_bridge()
-    captured: dict = {}
-    proc = create_autospec(asyncio.subprocess.Process, instance=True)
-    proc.returncode = 0
-    proc.communicate.return_value = (
-        b'{"status": "ok", "doc_key": "abc123", "chunks": 3}\n',
-        b"",
-    )
-
-    async def fake_exec(*cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return proc
-
-    with (
-        patch.object(
-            rb.ResearchDataBridge,
-            "_resolve_market_digest_run_sh",
-            new=create_autospec(
-                rb.ResearchDataBridge._resolve_market_digest_run_sh,
-                return_value=Path("/nonexistent/run.sh"),
-            ),
-        ),
-        patch.object(
-            rb.asyncio,
-            "create_subprocess_exec",
-            new=create_autospec(rb.asyncio.create_subprocess_exec, side_effect=fake_exec),
-        ),
-    ):
-        code, payload = await bridge.handle_sales_notes_ingest(
-            {
-                "institution": "MS",
-                "title": "T",
-                "content": "正文",
-                "ingested_by": {"user_id": "u1"},
-                "dry_run": True,
-            }
-        )
-    assert code == 200 and payload["status"] == "dry_run"
-    assert payload["dry_run"] is True
-    # The argv launches run.sh via /bin/bash and rides the add-note subcommand
-    # with --dry-run, institution, title, and a temp-file --content, never the
-    # text on the command line.
-    cmd = captured["cmd"]
-    assert cmd[:9] == [
-        "/bin/bash",
-        "/nonexistent/run.sh",
-        "--json",
-        "add-note",
-        "--institution",
-        "MS",
-        "--title",
-        "T",
-        "--dry-run",
-    ]
-    assert len(cmd) == 11
-    assert cmd[9] == "--content"
-    assert cmd[10].startswith("@")
 
 
 class TestIngestRouter:

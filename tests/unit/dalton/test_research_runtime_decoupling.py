@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import http.client
 import importlib.util
 import json
@@ -22,7 +21,6 @@ if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
 import bridge_subprocess_env as bse  # noqa: E402
-import researchdata_bridge as rb  # noqa: E402
 
 
 def _load_module(name: str, path: Path) -> Any:
@@ -33,88 +31,8 @@ def _load_module(name: str, path: Path) -> Any:
     return mod
 
 
-def test_bridge_config_resolves_research_code_and_home_and_ocw_compat(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    env_file = tmp_path / "empty.env"
-    env_file.write_text("", encoding="utf-8")
-    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-
-    # 1. Default decoupled mode (DALTON_RESEARCH_CODE / DALTON_RESEARCH_HOME)
-    for k in ("DALTON_RESEARCH_CODE", "DALTON_RESEARCH_HOME", "DALTON_OCW_ROOT", "DALTON_EMBED_PYTHON"):
-        monkeypatch.delenv(k, raising=False)
-    cfg_default = rb.BridgeConfig()
-    assert cfg_default.research_code == RESEARCH_RUNTIME.resolve()
-    assert cfg_default.research_home == Path.home() / "Library" / "Application Support" / "Everflow" / "research"
-    assert cfg_default.mcp_script == (RESEARCH_RUNTIME / "scripts" / "researchdata_mcp.py").resolve()
-    assert cfg_default.xueqiu_script == (RESEARCH_RUNTIME / "scripts" / "xueqiu_posts.py").resolve()
-    assert cfg_default.feishu_send_card_script == RESEARCH_RUNTIME / "scripts" / "feishu_send_card.py"
-    assert cfg_default.data_sources_json == RESEARCH_RUNTIME / "config" / "data_sources.json"
-    assert cfg_default.employee_python == (
-        cfg_default.research_home / "venvs" / "employee-reviews" / "bin" / "python"
-    )
-
-    # 2. Explicit DALTON_RESEARCH_CODE / DALTON_RESEARCH_HOME
-    custom_code = tmp_path / "code"
-    custom_home = tmp_path / "home"
-    custom_embed = tmp_path / "custom_embed_py"
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(custom_code))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(custom_home))
-    monkeypatch.setenv("DALTON_EMBED_PYTHON", str(custom_embed))
-    cfg_custom = rb.BridgeConfig()
-    assert cfg_custom.research_code == custom_code.resolve()
-    assert cfg_custom.research_home == custom_home.resolve()
-    assert cfg_custom.embed_python == custom_embed
-    assert cfg_custom.employee_python == custom_home.resolve() / "venvs" / "employee-reviews" / "bin" / "python"
-
-    # 3. DALTON_OCW_ROOT alone is ignored now that legacy single-root mode is retired
-    legacy_ws = tmp_path / "legacy_ocw"
-    monkeypatch.delenv("DALTON_RESEARCH_CODE", raising=False)
-    monkeypatch.delenv("DALTON_RESEARCH_HOME", raising=False)
-    monkeypatch.delenv("DALTON_EMBED_PYTHON", raising=False)
-    monkeypatch.setenv("DALTON_OCW_ROOT", str(legacy_ws))
-    cfg_ignored = rb.BridgeConfig()
-    assert cfg_ignored.research_code == RESEARCH_RUNTIME.resolve()
-    assert cfg_ignored.research_home == Path.home() / "Library" / "Application Support" / "Everflow" / "research"
 
 
-def test_resolve_company_wiki_python_supports_embed_override_and_research_home(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text("DALTON_BRIDGE_TOKEN=tok\n", encoding="utf-8")
-    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-
-    code_dir = tmp_path / "code"
-    home_dir = tmp_path / "home"
-    wiki_py = home_dir / "venvs" / "company-wiki" / "bin" / "python"
-    wiki_py.parent.mkdir(parents=True, exist_ok=True)
-    wiki_py.write_text("#!/bin/sh\n", encoding="utf-8")
-    wiki_py.chmod(0o755)
-
-    override_py = tmp_path / "override_python"
-    override_py.write_text("#!/bin/sh\n", encoding="utf-8")
-    override_py.chmod(0o755)
-
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(code_dir))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(home_dir))
-    monkeypatch.delenv("DALTON_EMBED_PYTHON", raising=False)
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    resolved_py, resolved_cli = bridge._resolve_company_wiki_python_and_cli()
-    assert resolved_py == str(wiki_py)
-    assert resolved_cli == code_dir.resolve() / "skills" / "company-wiki" / "scripts" / "company_wiki_cli.py"
-
-    monkeypatch.setenv("DALTON_EMBED_PYTHON", str(override_py))
-    bridge_override = rb.ResearchDataBridge(rb.BridgeConfig())
-    resolved_override_py, _ = bridge_override._resolve_company_wiki_python_and_cli()
-    assert resolved_override_py == str(override_py)
 
 
 def test_feishu_send_card_prefers_env_and_falls_back_to_openclaw_json_without_printing_secrets(
@@ -207,93 +125,6 @@ def test_plist_template_and_render_plist_use_research_code_and_home(
     assert ".openclaw" not in plist_text
 
 
-def test_check_runtime_status_and_cli_json_offline(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text(
-        "DALTON_BRIDGE_TOKEN=tok_synth\nGEMINI_API_KEY=gem_synth\nEDGAR_IDENTITY=Test <t@example.com>\n",
-        encoding="utf-8",
-    )
-    research_home = tmp_path / "research_home"
-
-    # Populate synthetic venvs & local stores
-    for skill, expected_ver in (
-        ("findata-analyst", "3.12.9"),
-        ("cn-hk-findata", "3.12.9"),
-        ("company-wiki", "3.14.6"),
-        ("market-digest", "3.13.5"),
-        ("employee-reviews", "3.14.6"),
-        ("consensus-estimates", "3.14.6"),
-    ):
-        venv_dir = research_home / "venvs" / skill
-        py_bin = venv_dir / "bin" / "python"
-        py_bin.parent.mkdir(parents=True, exist_ok=True)
-        py_bin.symlink_to(sys.executable)
-        (venv_dir / "pyvenv.cfg").write_text(f"version = {expected_ver}\n", encoding="utf-8")
-
-    for rel_file in (
-        "wiki/vectors.db",
-        "skills/market-digest/vectors.db",
-        "state/sales-notes/manifest.jsonl",
-        "state/funda-ai/index.sqlite",
-        "state/research-images/index.sqlite",
-    ):
-        p = research_home / rel_file
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(b"stub")
-
-    for rel_dir in (
-        "wiki/companies",
-        "wiki/sectors",
-        "skills/market-digest/output",
-        "state/tmtb-alphaengine",
-        "market-memory",
-    ):
-        (research_home / rel_dir).mkdir(parents=True, exist_ok=True)
-
-    (research_home / "config").mkdir(parents=True, exist_ok=True)
-    (research_home / "config" / "config.json").write_text('{"newsletter_email": "n@example.invalid"}\n', encoding="utf-8")
-    (research_home / "config" / "eve_tracking_mirror.json").write_text(
-        '{"enabled": false, "source_chat_id": "oc_test_chat", "target": "user:123"}\n',
-        encoding="utf-8",
-    )
-
-    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(RESEARCH_RUNTIME))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(research_home))
-
-    status = rb.check_runtime_status(rb.BridgeConfig())
-    assert status["ok"] is True
-    assert status["code_ok"] is True
-    assert status["configs_ok"] is True
-    assert status["venvs_ok"] is True
-    assert status["stores_ok"] is True
-    assert status["configs"]["bridge_env_file"]["present_keys"]["GEMINI_API_KEY"] is True
-    assert "gem_synth" not in json.dumps(status)
-    assert "tok_synth" not in json.dumps(status)
-
-    # Also invoke CLI --check-runtime in subprocess (offline)
-    cli_res = subprocess.run(
-        [sys.executable, str(SCRIPTS_DALTON / "researchdata_bridge.py"), "--check-runtime"],
-        env={
-            **os.environ,
-            "DALTON_BRIDGE_ENV_FILE": str(env_file),
-            "DALTON_RESEARCH_CODE": str(RESEARCH_RUNTIME),
-            "DALTON_RESEARCH_HOME": str(research_home),
-        },
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    parsed = json.loads(cli_res.stdout)
-    assert parsed["code_ok"] is True
-    assert parsed["configs_ok"] is True
-    assert parsed["stores_ok"] is True
 
 
 def test_run_sh_scripts_do_not_source_shell_profiles_and_pin_python_versions() -> None:
@@ -320,59 +151,6 @@ def test_run_sh_scripts_do_not_source_shell_profiles_and_pin_python_versions() -
     assert "python3.14 is required" not in ce_text
 
 
-@pytest.mark.asyncio
-async def test_stdio_rpc_passes_gemini_only_for_library_routes_and_preserves_edgar_identity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    env_file = tmp_path / "bridge.env"
-    env_file.write_text(
-        "DALTON_BRIDGE_TOKEN=tok\n"
-        "GEMINI_API_KEY=gem_test_key\n"
-        "EDGAR_IDENTITY=Dalton Test <edgar@example.com>\n",
-        encoding="utf-8",
-    )
-    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("DALTON_BRIDGE_ENV_FILE", str(env_file))
-    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(RESEARCH_RUNTIME))
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path / "home"))
-
-    bridge = rb.ResearchDataBridge(rb.BridgeConfig())
-    captured_envs: list[dict[str, str]] = []
-    kill_pg_mock = create_autospec(rb._kill_process_group)
-    monkeypatch.setattr(rb, "_kill_process_group", kill_pg_mock)
-
-    async def _fake_exec(*cmd: Any, **kwargs: Any) -> Any:
-        captured_envs.append(dict(kwargs.get("env") or {}))
-        proc = create_autospec(asyncio.subprocess.Process, instance=True)
-        proc.pid = 424250
-        proc.returncode = 0
-        proc.communicate.return_value = (
-            json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode("utf-8") + b"\n",
-            b"",
-        )
-        return proc
-
-    monkeypatch.setattr(rb.asyncio, "create_subprocess_exec", _fake_exec)
-
-    await bridge._run_stdio_rpc([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}], 5.0)
-    assert "GEMINI_API_KEY" not in captured_envs[-1]
-    assert captured_envs[-1].get("EDGAR_IDENTITY") == "Dalton Test <edgar@example.com>"
-    assert captured_envs[-1].get("DALTON_RESEARCH_CODE") == str(RESEARCH_RUNTIME.resolve())
-
-    await bridge._run_stdio_rpc(
-        [
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {"name": "research", "arguments": {"route": "company-wiki", "query": "NVDA"}},
-            }
-        ],
-        5.0,
-    )
-    assert captured_envs[-1].get("GEMINI_API_KEY") == "gem_test_key"
 
 
 def _make_installer_stubs(tmp_path: Path) -> tuple[Path, Path]:
@@ -536,79 +314,6 @@ def test_research_image_ingest_tmtb_no_unbound_local_and_download_dir_compat(
         ingest_mod.discover({"key": "k_tmtb_2", "kind": "tmtb", "doc_key": "alphaengine:doc456"}, store)
 
 
-def test_eve_tracking_mirror_and_feishu_import_error_reporting(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for k in ("DALTON_OCW_ROOT", "DALTON_RESEARCH_CODE", "DALTON_RESEARCH_HOME"):
-        monkeypatch.delenv(k, raising=False)
-    mirror_home = tmp_path / "mirror_home"
-    (mirror_home / "config").mkdir(parents=True, exist_ok=True)
-    mirror_cfg_path = mirror_home / "config" / "eve_tracking_mirror.json"
-    mirror_cfg_path.write_text(
-        json.dumps(
-            {
-                "enabled": True,
-                "source_chat_id": "oc_test_chat_01",
-                "target": "user:000111222",
-                "discord_account": "default",
-                "source_label": "test-mirror",
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(mirror_home))
-    # 1. Runtime eve_tracking_mirror reads $DALTON_RESEARCH_HOME/config/eve_tracking_mirror.json & passes offline self-test
-    mirror_mod = _load_module(
-        "test_eve_mirror_mod",
-        RESEARCH_RUNTIME / "scripts" / "eve_tracking_mirror.py",
-    )
-    assert mirror_mod.CONFIG == mirror_cfg_path
-    cfg = mirror_mod.load_config()
-    assert cfg.get("enabled") is True
-    assert mirror_mod.should_mirror(cfg["source_chat_id"], "chat_id", cfg) is True
-    assert mirror_mod.self_test() == 0
-
-    # 2. When eve_tracking_mirror fails to import, feishu_send_card & bridge report error honestly
-    broken_dir = tmp_path / "broken_scripts"
-    broken_dir.mkdir(parents=True, exist_ok=True)
-    card_copy = broken_dir / "feishu_send_card.py"
-    card_copy.write_bytes((RESEARCH_RUNTIME / "scripts" / "feishu_send_card.py").read_bytes())
-    (broken_dir / "eve_tracking_mirror.py").write_text("raise ImportError('broken mirror')\n", encoding="utf-8")
-
-    # Test feishu_send_card._mirror_to_discord directly + full subprocess via _run_feishu_send_card
-    broken_card_mod = _load_module("test_broken_feishu_card_mod", card_copy)
-    mirror_res = broken_card_mod._mirror_to_discord("oc_x", "chat_id", {}, "lbl")
-    assert isinstance(mirror_res, dict)
-    assert mirror_res["status"] == "import_error"
-
-    # Simulate _run_feishu_send_card receiving feishu_send_card JSON with import_error
-    def _fake_subproc_run(*args: Any, **kwargs: Any) -> Any:
-        proc = create_autospec(subprocess.CompletedProcess, instance=True)
-        proc.returncode = 1
-        proc.stdout = json.dumps(
-            {
-                "status": "error",
-                "feishu_sent": True,
-                "error": "eve_tracking_mirror_import_failed",
-                "discord_mirror": {"status": "import_error", "error": "ImportError: broken mirror"},
-            }
-        )
-        proc.stderr = ""
-        return proc
-
-    monkeypatch.setattr(rb.subprocess, "run", _fake_subproc_run)
-    bridge_res = rb._run_feishu_send_card(
-        script_path=card_copy,
-        receive_id="oc_x",
-        card={"schema": "2.0", "header": {"title": {"tag": "plain_text", "content": "t"}}, "body": {"elements": []}},
-        receive_id_type="chat_id",
-        feishu_app_id="app",
-        feishu_app_secret="sec",
-    )
-    assert bridge_res["ok"] is False
-    assert bridge_res["feishu_sent"] is True
-    assert bridge_res["error"] == "discord_mirror_import_failed"
 
 
 def test_consensus_estimates_reads_legacy_pyvenv_cfg_and_falls_back_to_python3(
@@ -632,12 +337,6 @@ def test_consensus_estimates_reads_legacy_pyvenv_cfg_and_falls_back_to_python3(
     fake_py.symlink_to(sys.executable)
     (venv_dir / ".deps_ok").write_text("", encoding="utf-8")
 
-    # Case 1: legacy pyvenv.cfg present -> check_runtime_status reads it dynamically
-    legacy_cfg = tmp_path / "legacy_pyvenv.cfg"
-    legacy_cfg.write_text(
-        f"version = {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\n",
-        encoding="utf-8",
-    )
     (research_home / "state" / "venvs").mkdir(parents=True, exist_ok=True)
     (research_home / "state" / "venvs" / "consensus-estimates.python_version").write_text(
         f"{sys.version_info.major}.{sys.version_info.minor}\n",
@@ -647,11 +346,8 @@ def test_consensus_estimates_reads_legacy_pyvenv_cfg_and_falls_back_to_python3(
         f"version = {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\n",
         encoding="utf-8",
     )
-    assert rb._resolve_consensus_expected_mm(research_home) == (
-        f"{sys.version_info.major}.{sys.version_info.minor}"
-    )
 
-    # Case 2: missing legacy pyvenv.cfg -> consensus_estimates.sh runs via python3 fallback cleanly
+    # Missing legacy pyvenv.cfg -> consensus_estimates.sh runs via python3 fallback cleanly
     res = subprocess.run(
         ["/bin/bash", str(ce_sh), "--ticker", "NVDA"],
         env={

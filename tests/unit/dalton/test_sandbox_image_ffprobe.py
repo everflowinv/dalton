@@ -1,6 +1,6 @@
 """The sandbox image ships ffprobe (48h review item 12, 2026-10-28).
 
-Recording-duration probes (``scripts/dalton/asr_jobs.py``) shell out to
+Recording-duration probes (``src/dalton/transcription_service/worker_base.py``) shell out to
 ``ffprobe``, which upstream's sandbox image never installs, so every audio
 probe on the image died at exec — not a code failure, a missing system
 binary. Pinned here at the image manifest level, the same way

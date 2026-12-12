@@ -20,6 +20,33 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts" / "dalton"
+
+from scripts.dalton.research_runtime.host_connectors import (
+    market_digest_internal as _mdi_routes_mod,
+)
+
+
+class _TestMarketDigestRoutes(_mdi_routes_mod.MarketDigestInternalRoutes):
+    def __init__(self, cfg: Any = None) -> None:
+        super().__init__()
+        self.cfg = cfg
+
+    def _state_root(self) -> Path | None:
+        return getattr(self.cfg, "market_digest_state_root", None)
+
+    def _prepare_config(self) -> Path | None:
+        return getattr(self.cfg, "market_digest_prepare_config", None)
+
+    def _backend_internal_url(self) -> str:
+        return str(getattr(self.cfg, "backend_internal_url", "") or "")
+
+    def _mail_callback_admin_token(self) -> str:
+        return str(getattr(self.cfg, "admin_token", "") or "")
+
+    handle_market_digest_prepare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_prepare
+    handle_market_digest_shadow_compare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_shadow_compare
+    handle_market_digest_read = _mdi_routes_mod.MarketDigestInternalRoutes.handle_read
+
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 CLI_SCRIPT = SCRIPTS_DIR / "research_runtime" / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
 
@@ -1427,7 +1454,7 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(root))
 
     mdi = _load_module(f"test_mdi_l513_{shadow_backend}", SCRIPTS_DIR / "market_digest_inputs.py")
-    bridge_mod = _load_module(f"test_bridge_l513_{shadow_backend}", SCRIPTS_DIR / "researchdata_bridge.py")
+    bridge_mod = _mdi_routes_mod
     proxy_mod = _load_module(f"test_proxy_l513_{shadow_backend}", SCRIPTS_DIR / "feishu_mail_uds_proxy.py")
     cli = _setup_cli(root, monkeypatch, f"test_cli_l513_{shadow_backend}")
     fmi = cli.feishu_ingest_helpers()
@@ -1684,15 +1711,19 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
         backend_internal_url="http://backend.local",
         admin_token="adm-513-secret",
     )
-    server_obj = object.__new__(bridge_mod.ResearchDataBridge)
+    server_obj = _TestMarketDigestRoutes()
     server_obj.cfg = cfg_stub
 
     def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+        kw.pop("host_env_file", None)
         return mdi.prepare_execution_inputs(
             loaded_cfg, per, eid, now=now_hkt, runner=runner_mock, env_builder=env_builder_mock, **kw
         )
 
     def _bridge_shadow(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
+
+        kw.pop("host_env_file", None)
         with patch.object(
             mdi,
             "_start_mail_uds_proxy",

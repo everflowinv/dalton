@@ -12,7 +12,6 @@ no network, no real Feishu/FMP calls.
 from __future__ import annotations
 
 import base64
-import io
 import json
 import sys
 from datetime import datetime, timezone
@@ -36,7 +35,6 @@ BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
-import researchdata_bridge as rb  # noqa: E402
 
 USER_ID = "u-1"
 WS_ID = "ws-1"
@@ -406,78 +404,10 @@ class TestAutoIngestDuplicateAsk:
 # ---------------------------------------------------------------------------
 
 
-def _grant_bridge(tmp_path: Path) -> rb.ResearchDataBridge:
-    bridge = rb.ResearchDataBridge.__new__(rb.ResearchDataBridge)
-    bridge.cfg = create_autospec(rb.BridgeConfig, instance=True)
-    bridge.cfg.wiki_ingest_audit_file = tmp_path / "wiki_ingest_audit.jsonl"
-    bridge._feishu_client_instance = create_autospec(rb.FeishuClient, instance=True)
-    bridge._feishu_client_instance.grant_full_access_with_phases.return_value = (
-        "openid",
-        [],
-    )
-    return bridge
 
 
-@pytest.fixture
-def resolved_docx(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        rb,
-        "resolve_feishu_document",
-        create_autospec(rb.resolve_feishu_document, return_value=("docx-g1", {})),
-    )
 
 
-class TestGrantScopeBridge:
-    @pytest.mark.asyncio
-    async def test_unregistered_document_is_refused_403(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved_docx: None
-    ) -> None:
-        bridge = _grant_bridge(tmp_path)
-        code, payload = await bridge.handle_feishu_doc_grant(
-            {"token": "docx-g1", "email": "u@corp.com"}
-        )
-        assert code == 403
-        assert payload["error"] == "grant_scope_denied"
-        assert "不是通过 Dalton 创建" in payload["message"]
-        bridge._feishu_client_instance.grant_full_access.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_registered_document_grants_creator_email(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved_docx: None
-    ) -> None:
-        bridge = _grant_bridge(tmp_path)
-        bridge._register_feishu_created_doc(
-            "docx-g1", creator_email="U@Corp.com", title="T"
-        )
-        code, payload = await bridge.handle_feishu_doc_grant(
-            {"token": "docx-g1", "email": "u@corp.com"}
-        )
-        assert code == 200
-        assert payload["ok"] is True
-        assert payload["granted"] == "u@corp.com"
-        assert payload["url"]
-        bridge._feishu_client_instance.grant_full_access_with_phases.assert_called_once_with(
-            "docx-g1", "u@corp.com"
-        )
-        # The registration itself persisted with the normalized email.
-        registry = json.loads(
-            (tmp_path / "feishu_doc_registry.json").read_text(encoding="utf-8")
-        )
-        assert registry["docx-g1"]["creator_email"] == "u@corp.com"
-
-    @pytest.mark.asyncio
-    async def test_someone_elses_email_is_refused_403(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved_docx: None
-    ) -> None:
-        bridge = _grant_bridge(tmp_path)
-        bridge._register_feishu_created_doc("docx-g1", creator_email="u@corp.com")
-        code, payload = await bridge.handle_feishu_doc_grant(
-            {"token": "docx-g1", "email": "other@corp.com"}
-        )
-        assert code == 403
-        assert payload["error"] == "grant_scope_denied"
-        assert "创建者" in payload["message"]
-        bridge._feishu_client_instance.grant_full_access.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -578,133 +508,16 @@ class TestGrantAccessTool:
 # ---------------------------------------------------------------------------
 
 
-class _FakeHTTPResponse:
-    """A stdlib response stand-in (a value, not a patched project seam)."""
-
-    def __init__(self, status: int, body: bytes = b"", location: str | None = None) -> None:
-        self.status = status
-        self._body = body
-        self._location = location
-
-    def getheader(self, name: str, default: Any = None) -> Any:
-        return self._location if name.lower() == "location" else default
-
-    def read(self, n: int = -1) -> bytes:
-        return self._body
-
-    def close(self) -> None:
-        pass
 
 
-def _dns_answers(monkeypatch: pytest.MonkeyPatch, *answers: list[str]) -> Any:
-    """Patch getaddrinfo to hand out `answers` per call (the rebinding double
-    returns a public address first and a loopback one on the next call)."""
-    getaddrinfo = create_autospec(
-        rb.socket.getaddrinfo,
-        side_effect=[[(2, 1, 6, "", (ip, 443)) for ip in ips] for ips in answers],
-    )
-    monkeypatch.setattr(rb.socket, "getaddrinfo", getaddrinfo)
-    return getaddrinfo
 
 
-def _public_dns(monkeypatch: pytest.MonkeyPatch, *ips: str) -> Any:
-    return _dns_answers(monkeypatch, list(ips))
 
 
-def _install_conn_factory(monkeypatch: pytest.MonkeyPatch, *conns: Any) -> Any:
-    pool = list(conns)
-
-    def _next_conn(parsed: Any, **kwargs: Any) -> Any:
-        return pool.pop(0)
-
-    factory = create_autospec(rb._feishu_image_open_connection, side_effect=_next_conn)
-    monkeypatch.setattr(rb, "_feishu_image_open_connection", factory)
-    return factory
 
 
-def _conn_with_response(status: int, body: bytes = b"", location: str | None = None) -> Any:
-    conn = create_autospec(rb._PinnedHTTPConnection, instance=True)
-    conn.getresponse.return_value = _FakeHTTPResponse(status, body, location)
-    return conn
 
 
-class TestImageFetchSSRF:
-    def test_hostname_resolving_to_loopback_is_refused_before_fetch(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _public_dns(monkeypatch, "127.0.0.1")
-        factory = _install_conn_factory(monkeypatch)
-        factory.side_effect = AssertionError("must not dial a blocked host")
-        with pytest.raises(rb.FeishuApiError) as excinfo:
-            rb._feishu_image_fetch("http://images.example.test/a.png")
-        assert excinfo.value.error_code == "image_url_blocked"
-        assert "127.0.0.1" in str(excinfo.value)
-
-    def test_rebinding_answer_cannot_move_the_dial(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The address that passed the check is the address the socket dials:
-        a second DNS answer flipping to loopback never reaches the connect."""
-        getaddrinfo = _dns_answers(monkeypatch, ["93.184.216.34"], ["127.0.0.1"])
-        conn = _conn_with_response(200, body=b"\x89PNG fake bytes")
-        factory = _install_conn_factory(monkeypatch, conn)
-
-        data, final_url = rb._feishu_image_fetch("https://images.example.test/a.png")
-
-        assert data == b"\x89PNG fake bytes"
-        assert final_url == "https://images.example.test/a.png"
-        # Exactly one resolution, and the dial was pinned to its answer.
-        assert getaddrinfo.call_count == 1
-        assert factory.call_count == 1
-        assert factory.call_args.kwargs["pinned_ip"] == "93.184.216.34"
-        conn.request.assert_called_once()
-
-    def test_redirect_into_metadata_endpoint_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _public_dns(monkeypatch, "93.184.216.34")
-        conn = _conn_with_response(302, location="http://169.254.169.254/latest/meta-data/")
-        factory = _install_conn_factory(monkeypatch, conn)
-        with pytest.raises(rb.FeishuApiError) as excinfo:
-            rb._feishu_image_fetch("https://images.example.test/a.png")
-        assert excinfo.value.error_code == "image_url_blocked"
-        assert "169.254.169.254" in str(excinfo.value)
-        # The first hop was dialed once, then the redirect target was refused
-        # before any second connection existed.
-        assert factory.call_count == 1
-
-    def test_public_redirect_is_followed_with_a_fresh_check(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Redirects are followed by hand, never by the HTTP layer: the second
-        hop resolves and checks its own host and dials its own pinned address."""
-        _dns_answers(monkeypatch, ["93.184.216.34"], ["1.2.3.4"])
-        first = _conn_with_response(302, location="https://cdn.example.test/b.png")
-        second = _conn_with_response(200, body=b"\x89PNG cdn bytes")
-        factory = _install_conn_factory(monkeypatch, first, second)
-
-        data, final_url = rb._feishu_image_fetch("https://images.example.test/a.png")
-
-        assert data == b"\x89PNG cdn bytes"
-        assert final_url == "https://cdn.example.test/b.png"
-        assert factory.call_count == 2
-        second_call = factory.call_args_list[1]
-        assert second_call.args[0].hostname == "cdn.example.test"
-        assert second_call.kwargs["pinned_ip"] == "1.2.3.4"
-
-    def test_normal_public_image_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        _public_dns(monkeypatch, "93.184.216.34")
-        conn = _conn_with_response(200, body=b"\x89PNG fake bytes")
-        factory = _install_conn_factory(monkeypatch, conn)
-        data, final_url = rb._feishu_image_fetch("https://images.example.test/a.png")
-        assert data == b"\x89PNG fake bytes"
-        assert final_url == "https://images.example.test/a.png"
-        assert factory.call_args.kwargs["pinned_ip"] == "93.184.216.34"
-
-    def test_non_http_scheme_is_refused(self) -> None:
-        with pytest.raises(rb.FeishuApiError) as excinfo:
-            rb._feishu_image_fetch("ftp://images.example.test/a.png")
-        assert excinfo.value.error_code == "image_url_blocked"
 
 
 # ---------------------------------------------------------------------------
@@ -935,43 +748,6 @@ class TestImageBindFailedDetail:
 # ---------------------------------------------------------------------------
 
 
-class TestOpenIdLookup:
-    def test_posts_emails_body_and_reads_user_list(self) -> None:
-        client = create_autospec(rb.FeishuClient, instance=True)
-        client._request.return_value = {
-            "user_list": [
-                {"email": "a@corp.com", "user_id": "ou_123"},
-                {"email": "b@corp.com", "user_id": ""},
-            ]
-        }
-        open_id = rb.FeishuClient.user_open_id_by_email(client, "a@corp.com")
-        assert open_id == "ou_123"
-        client._request.assert_called_once_with(
-            "POST",
-            "/open-apis/contact/v3/users/batch_get_id",
-            query={"user_id_type": "open_id"},
-            json_body={"emails": ["a@corp.com"]},
-        )
-
-    def test_unmatched_email_returns_empty_and_grant_falls_back(self) -> None:
-        client = create_autospec(rb.FeishuClient, instance=True)
-        client._request.return_value = {"user_list": [{"email": "b@corp.com", "user_id": ""}]}
-        assert rb.FeishuClient.user_open_id_by_email(client, "a@corp.com") == ""
-        # The grant keeps the email spelling as the fallback spelling, and
-        # answers with the per-stage phase list (R7 r2).
-        client.user_open_id_by_email.return_value = ""
-        client._request.side_effect = [
-            {"code": 0},  # email-form permission grant
-        ]
-        spelling, phases = rb.FeishuClient.grant_full_access_with_phases(
-            client, "docx-1", "a@corp.com"
-        )
-        assert spelling == "email:a@corp.com"
-        # lookup → skipped openid → email grant: the fallback path shape. The
-        # phase dicts themselves are Mocks here (autospec self); the per-stage
-        # field contract is locked by the fake-HTTP tests in
-        # test_feishu_grant_r7.py.
-        assert len(phases) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -979,36 +755,3 @@ class TestOpenIdLookup:
 # ---------------------------------------------------------------------------
 
 
-def test_upload_docx_image_sends_extra_drive_route_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _FakeHTTPResponse(io.BytesIO):
-        status = 200
-
-    captured: dict[str, Any] = {}
-    opener_cls = create_autospec(rb.urllib.request.build_opener)
-    opener = opener_cls.return_value
-
-    def _open(req: Any, timeout: Any = None) -> _FakeHTTPResponse:
-        captured["data"] = req.data
-        captured["headers"] = dict(req.header_items())
-        return _FakeHTTPResponse(
-            json.dumps({"code": 0, "data": {"file_token": "tok_x"}}).encode()
-        )
-
-    opener.open.side_effect = _open
-    monkeypatch.setattr(rb.urllib.request, "build_opener", opener_cls)
-
-    client = create_autospec(rb.FeishuClient, instance=True)
-    client.timeout_s = 30.0
-    client._tenant_access_token.return_value = "tenant-token"
-    token = rb.FeishuClient.upload_docx_image(
-        client,
-        document_id="docxRoute1",
-        image_block_id="blk1",
-        filename="a.png",
-        data=b"\x89PNG",
-    )
-    assert token == "tok_x"
-    body: bytes = captured["data"]
-    assert b'name="extra"' in body
-    assert b'"drive_route_token": "docxRoute1"' in body
-    assert b'name="parent_type"\r\n\r\ndocx_image' in body
