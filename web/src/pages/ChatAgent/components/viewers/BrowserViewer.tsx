@@ -7,9 +7,11 @@ import { isTransient, startStateOf, type BrowserPhase, type BrowserStartState } 
 import { cardOf } from './browserPhaseCards';
 import type { BrowserViewSession } from '../filePanel/browserStream';
 import { useBrowserViewState } from '../filePanel/useBrowserView';
+import { useNewTabKey } from '../filePanel/useNewTabKey';
 import { BrowserNativeStage } from './BrowserNativeStage';
 import { BrowserStartPage } from './BrowserStartPage';
 import { BrowserStreamStage } from './BrowserStreamStage';
+import { XvfbStrip } from './XvfbStrip';
 import { StatusCard } from './StatusCard';
 import './BrowserViewer.css';
 
@@ -24,7 +26,10 @@ export function BrowserViewer({
   computerName: string | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, control, pageUrl, visiting, native } = useBrowserViewState(view);
+  const { phase, control, pageUrl, visiting, native, noXvfb } = useBrowserViewState(view);
+  const { onKeyDownCapture, onKeyUpCapture } = useNewTabKey(view, { native: true });
+  // The note goes for the rest of this view once the person has seen it.
+  const [xvfbDismissed, setXvfbDismissed] = useState(false);
   const pageHidden = useSyncExternalStore(onPageUnseenChange, isPageUnseen);
   // DALTON-HOOK(mobile-web): track hidden keyboard field ref and focus state for on-demand toggle button on touch devices
   const keysRef = useRef<HTMLTextAreaElement>(null);
@@ -44,7 +49,7 @@ export function BrowserViewer({
     ? <BrowserStartPage view={view} state={start} computerName={computerName} />
     : <BrowserNotice view={view} phase={phase} />;
   return (
-    <div className="browser-viewer">
+    <div className="browser-viewer" onKeyDownCapture={onKeyDownCapture} onKeyUpCapture={onKeyUpCapture}>
       {control === 'held' && (
         <div className="browser-viewer-strip" role="status">
           <Hand className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -72,6 +77,7 @@ export function BrowserViewer({
           )}
         </div>
       )}
+      {noXvfb && !xvfbDismissed && <XvfbStrip installer={noXvfb} onDismiss={() => setXvfbDismissed(true)} />}
       {native
         ? <BrowserNativeStage view={view} native={native} shown={showing && !pageHidden}>{over}</BrowserNativeStage>
         : (

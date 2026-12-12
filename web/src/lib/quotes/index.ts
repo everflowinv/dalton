@@ -6,7 +6,7 @@ export type { UseQuoteOptions, UseQuoteResult, UseQuotesOptions, UseQuotesResult
 export { getQuoteBatcher, QuoteBatcher, quoteKey, stockKey, indexKey, BATCH_WINDOW_MS } from './quoteBatcher';
 export type { QuoteRow } from './quoteBatcher';
 export { snapshotToStockPrice } from './quoteAdapters';
-export { writeQuoteFromWs } from './quoteWriteThrough';
+export { regularOnlyClose, writeQuoteFromWs } from './quoteWriteThrough';
 export type { WsQuoteFields } from './quoteWriteThrough';
 // DALTON-HOOK(extended-hours-quotes): Export shared deriveQuoteDisplay helper, formatters, and types from dalton quotes dir.
 export { deriveQuoteDisplay, roundQuote2, formatSignedPct2 } from '@/lib/dalton/quotes/deriveQuoteDisplay';

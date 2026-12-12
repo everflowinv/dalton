@@ -15,7 +15,7 @@ import asyncio
 
 from langchain_core.runnables import RunnableConfig
 
-from .currency import DisplaySpec, fmt_count, fmt_money, fmt_price, fmt_quote, quote_spec
+from .currency import DisplaySpec, fmt_count, fmt_money, fmt_price, fmt_quote
 from .earnings import (
     EarningsReport,
     diluted_eps,
@@ -26,33 +26,29 @@ from .earnings import (
 )
 from .fiscal_periods import fiscal_period_lookup, period_name
 from .display import (
-    _is_us_clock,
-    _market_status_line,
     _symbol_currency,
     resolve_listing,
-    venue_phase,
 )
+from .company_quote import kv_table, plus, price_note, quote_lines, quote_precision
 from .index_overview import fetch_index_overview, index_overview_text
 from .quote_format import (
-    FRESHNESS_WORDS,
     build_live_stamp,
     current_price,
-    close_settled,
-    holds_close,
-    price_clock,
-    print_time,
     stamp_provider_quote,
     stamp_quote,
 )
 from .sec_filings import PeriodicFiling, fetch_periodic_filings
 from .segments import SegmentBreakdown, fetch_segments, segment_lines
+<<<<<<< HEAD
 from .utils import finite_or_none, format_percentage, get_market_session
 from src.dalton.extended_hours import snapshot_quote_time_labels  # DALTON-HOOK(extended-hours-quotes)
+=======
+from .utils import finite_or_none, format_percentage
+>>>>>>> 3e368bc8c
 from src.data_client import get_financial_data_provider, get_market_data_provider
 from src.data_client.fmp.analyst import price_targets
 from src.data_client.langalpha_data.directory import display_names, profile_name
-from src.data_client.normalize import change_from, minor_unit_places
-from src.packs.finance.market_hours import ET
+from src.data_client.normalize import minor_unit_places
 from market_protocol import AssetClass, InstrumentRef
 
 from ._shared import _fmp_request, _get_user_id, _mark_failure, _mark_no_data, _safe_result
@@ -71,13 +67,6 @@ _RATINGS = (
     ("sell", "Sell"), ("strongSell", "Strong Sell"),
 )
 _FORM_LABELS = {"10-K": "**10-K** (Annual)", "10-Q": "**10-Q** (Quarterly)"}
-# A snapshot's market_status -> the "Market Status:" label.
-_STATUS_LABELS = {
-    "early_trading": "Pre-Market",
-    "open": "Regular Hours",
-    "late_trading": "After-Hours",
-    "closed": "Market Closed",
-}
 
 
 def _reported_currency(rows: List[Dict], fallback: Optional[str]) -> Optional[str]:
@@ -115,24 +104,8 @@ def _first(rows: Any) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
-def _quote_precision(cur: DisplaySpec, symbol: str) -> DisplaySpec:
-    """`cur` widened by the places a minor-unit listing needs in its major unit.
-
-    A 0.35p move is £0.0035: at the currency's own two places it would read +0.00.
-    """
-    return cur._replace(decimals=cur.decimals + minor_unit_places(symbol))
-
-
-def _plus(value: float) -> str:
-    return "+" if value >= 0 else ""
-
-
 def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def _kv_table(rows: List[Tuple[str, str]]) -> List[str]:
-    return ["| Metric | Value |", "|--------|-------|", *(f"| {m} | {v} |" for m, v in rows)]
 
 
 @dataclass
@@ -338,6 +311,10 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
             "price": current_price(snap),
             "regularClose": snap.get("price"),
             "lastTradePrice": snap.get("last_trade_price"),
+            # When the last trade printed and when the block was read: a
+            # reader tells tonight's print from an earlier session's by them.
+            "lastTradeAt": snap.get("last_trade_at"),
+            "asOfTs": int(datetime.now(timezone.utc).timestamp() * 1000),
             "marketStatus": snap.get("market_status"),
             "change": snap.get("change"),
             "changePct": snap.get("change_percent"),
@@ -345,6 +322,8 @@ def _artifact_quote(inp: CompanyInputs) -> Optional[Dict[str, Any]]:
             "regularChangePct": snap.get("regular_trading_change_percent"),
             "earlyTradingChangePct": snap.get("early_trading_change_percent"),
             "lateTradingChangePct": snap.get("late_trading_change_percent"),
+            "overnightTradingChange": snap.get("overnight_trading_change"),
+            "overnightTradingChangePct": snap.get("overnight_trading_change_percent"),
             "dayHigh": snap.get("high"),
             "dayLow": snap.get("low"),
             "yearHigh": fmp.get("yearHigh"),
@@ -452,6 +431,7 @@ def _company_artifact(inp: CompanyInputs) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+<<<<<<< HEAD
 def _quote_detail_rows(
     cur: DisplaySpec, open_: Any, prev_close: Any, low: Any, high: Any,
     year_low: Any, year_high: Any, volume: Any, avg_volume: Any,
@@ -677,6 +657,8 @@ def _quote_lines(inp: CompanyInputs) -> List[str]:
     return out
 
 
+=======
+>>>>>>> 3e368bc8c
 def _share_structure_lines(inp: CompanyInputs) -> List[str]:
     share_float, si, sv = inp.share_float, inp.short_interest, inp.short_volume
     if share_float is None and si is None and sv is None:
@@ -705,7 +687,7 @@ def _share_structure_lines(inp: CompanyInputs) -> List[str]:
         rows.append(("Short Volume Ratio", f"{sv_ratio:.1f}% (as of {sv_date})" if sv_date else f"{sv_ratio:.1f}%"))
     out = ["### Share Structure", ""]
     if rows:
-        out += _kv_table(rows) + [""]
+        out += kv_table(rows) + [""]
     return out
 
 
@@ -766,7 +748,7 @@ def _metrics_lines(inp: CompanyInputs) -> List[str]:
     row("Interest Coverage", ratios.get("interestCoverageRatioTTM"), "{:.2f}x")
 
     out = ["### Key Financial Metrics (TTM)", "*Data based on Trailing Twelve Months*", ""]
-    out += _kv_table(rows) if rows else ["*No financial metrics available*"]
+    out += kv_table(rows) if rows else ["*No financial metrics available*"]
     return out + [""]
 
 
@@ -826,7 +808,7 @@ def _analyst_lines(inp: CompanyInputs) -> List[str]:
         if median and price:
             upside = (median - price) / price * 100
             pt_rows.append(
-                ("Consensus Target", f"{fmt_price(median, cur)} ({_plus(upside)}{upside:.1f}% from current)")
+                ("Consensus Target", f"{fmt_price(median, cur)} ({plus(upside)}{upside:.1f}% from current)")
             )
         if low and high:
             pt_rows.append(("Target Range", f"{fmt_price(low, cur)} - {fmt_price(high, cur)}"))
@@ -885,8 +867,7 @@ def _company_text(inp: CompanyInputs) -> str:
     """The agent's markdown overview, led by a live stamp while the venue is open."""
     cur, price = inp.cur, inp.price
     profile = inp.profile
-    extended = inp.has_snapshot and _extended_session(inp.snapshot) is not None
-    price_note = " (extended-hours trade; see Quote)" if extended else ""
+    note = price_note(inp.snapshot, inp.ref) if inp.has_snapshot else ""
     market_cap = fmt_money(profile.get("marketCap"), cur)
     out = [
         f"## Company Overview: {inp.symbol}",
@@ -896,11 +877,11 @@ def _company_text(inp: CompanyInputs) -> str:
         "",
         f"Company: {inp.name} ({inp.symbol})",
         f"Sector: {profile.get('sector') or 'N/A'} | Industry: {profile.get('industry') or 'N/A'}",
-        f"Market Cap: {market_cap} | Current Price: {fmt_quote(price, _quote_precision(cur, inp.symbol))}{price_note}"
+        f"Market Cap: {market_cap} | Current Price: {fmt_quote(price, quote_precision(cur, inp.symbol))}{note}"
         if price
         else f"Market Cap: {market_cap}",
         "",
-        *_quote_lines(inp),
+        *quote_lines(inp),
         *_share_structure_lines(inp),
         *_performance_lines(inp),
         *_metrics_lines(inp),

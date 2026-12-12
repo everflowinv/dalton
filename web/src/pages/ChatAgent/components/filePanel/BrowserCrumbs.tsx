@@ -143,8 +143,9 @@ export function BrowserCrumbs({
         onClose={phase === 'live' || phase === 'reconnecting' ? () => void close() : null}
       />
     </div>
-    {phase === 'live' && !native && (
+    {phase === 'live' && (
       <BrowserTabStrip
+        view={view}
         tabs={tabs}
         pending={pending}
         held={holding}

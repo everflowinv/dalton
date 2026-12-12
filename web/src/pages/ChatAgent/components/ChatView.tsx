@@ -120,7 +120,8 @@ import { useFocusTurn } from './chatView/useFocusTurn';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { OlderHistorySkeleton } from './chatView/OlderHistorySkeleton';
 import { useThreadCommands } from '../hooks/useCommands';
-import { ThreadCommandsContext } from './commands/threadCommandsContext';
+import { useThreadProgress } from '@/lib/jobProgress/threadProgress';
+import { AgentLaneContext, ThreadCommandsContext } from './commands/threadCommandsContext';
 import { ChatCommentSendsProvider, useChatCommentSends, whenTaken } from './artifactComments/useChatCommentSends';
 import { DockableComposer } from './chatView/composerDock';
 import { ComposerDockContext } from './chatView/useComposerDock';
@@ -189,6 +190,7 @@ import { useChannelDeepLinks } from './chatView/useChannelDeepLinks';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
+<<<<<<< HEAD
 // DALTON-HOOK(team-sharing): read-only state, banner, and disabled composer for colleague threads
 import {
   TeamReadOnlyBanner,
@@ -198,6 +200,9 @@ import {
 import { useUser } from '@/hooks/useUser';
 // DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle in thread top bar
 import { WorkspaceTrackingToggle } from './dalton/WorkspaceTrackingToggle';
+=======
+import { usePickThenRetry } from './chatView/usePickThenRetry';
+>>>>>>> 3e368bc8c
 import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
 import type { SubagentInfo } from './messageList/types';
@@ -333,9 +338,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   } = useCardState();
 
   // Every subagent's own messages, so a tool row clicked in one of their
-  // transcripts resolves to its live record the way a main-thread row does.
+  // transcripts resolves to its live record the way a main-thread row does,
+  // with the subagent's lane (its card is `subagent-<lane>`), which finds the
+  // call's job.
   const subagentTranscripts = useMemo(
-    () => Object.values(cards).flatMap((card) => (card.subagentData?.messages ? [card.subagentData.messages] : [])),
+    () => Object.entries(cards).flatMap(([cardId, card]) => (
+      card.subagentData?.messages ? [{ agent: cardId.replace('subagent-', ''), messages: card.subagentData.messages }] : []
+    )),
     [cards],
   );
 
@@ -520,6 +529,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     createdTuning: chat.createdThreadTuning,
     ...(isDaltonBuild ? { createdThreadId: chat.createdThreadId } : {}),
   });
+<<<<<<< HEAD
   threadModelSeqRef.current = threadModel;
   const { pickModel: pickThreadModel, thread: threadRecord } = threadModel;
   // DALTON-HOOK(colleague-dispatch): determine whether the active thread is read-only for the caller
@@ -595,6 +605,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const dispatchedByName = isForeignThreadOwner
     ? dispatchedBy?.name || dispatchedBy?.user_id || teamReadOnly.ownerName || '同事'
     : null;
+=======
+  const newestReply = useCallback(
+    () => liveMessages.get().findLast((m) => m.role === 'assistant')?.id,
+    [liveMessages],
+  );
+  const { onPickModel: pickThreadModel, pickThenRetry } = usePickThenRetry(threadModel.pickModel, newestReply);
+>>>>>>> 3e368bc8c
   const threadSubagents = useThreadSubagents({
     threadId: currentThreadId,
     landing: subagentsLanding,
@@ -1379,6 +1396,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The thread's background commands, read once here for the tray and the
   // tool cards, which watch this read in the cache.
   const commands = useThreadCommands(panelThreadId, isActive);
+  useThreadProgress(panelThreadId, { active: isActive, turnRunning: isLoading, subagentsRunning: hasActiveSubagents, commands });
   // On a phone the file panel covers the chat, so it gives way to the end of
   // the chat it would otherwise scroll out of sight.
   const jumpToLatest = () => {
@@ -1614,6 +1632,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onEditMessage: stableEditMessage,
     onRegenerate: stableRegenerate,
     onRetry: stableRetry,
+    pickThenRetry,
     onForkFromTurn: handleForkFromTurn,
     onSendSteerNow: sendSteerNowHere,
     onSendTaskMessageNow: sendTaskMessageNowHere,
@@ -2288,7 +2307,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                             {/* Keyed per agent: which folds are open is one
                                 transcript's state, and every subagent numbers
                                 its turns from 0. */}
-                            <DispatchStatusProvider key={activeAgentId}>
+                            <DispatchStatusProvider key={activeAgentId}><AgentLaneContext value={activeAgentId}>
                               <MessageList
                                 messages={activeAgent.messages as MessageRecord[]}
                                 isSubagentView={true}
@@ -2298,7 +2317,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                                 readOnly={isThreadReadOnly}
                                 allowFiles={isThreadReadOnly}
                               />
-                            </DispatchStatusProvider>
+                            </AgentLaneContext></DispatchStatusProvider>
                           </MessageActionsProvider>
                         </div>
                       )}

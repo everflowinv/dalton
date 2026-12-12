@@ -86,7 +86,8 @@ _REALTIME_ON_US_TAPE_ONLY = frozenset({"fmp"})
 
 # Publishers whose intraday bars cover only the regular session: FMP's
 # ``historical-chart`` without ``extended`` and yfinance's history without
-# ``prepost``. LangAlpha Data's aggregates carry pre-market and after-hours bars.
+# ``prepost``. LangAlpha Data's aggregates carry overnight, pre-market and
+# after-hours bars.
 _REGULAR_SESSION_BARS = frozenset({"fmp", "yfinance"})
 
 # Venues are keyed by :func:`declared_venue`: XNYS for the US tape, XSHG for
@@ -515,6 +516,7 @@ def symbol_timezone(symbol: str) -> ZoneInfo:
         return ZoneInfo("America/New_York")
 
 
+<<<<<<< HEAD
 def restamp_daily_index(index: Any, day_tz: ZoneInfo | None) -> Any:  # DALTON-HOOK(market-data-fallback)
     """Restamp each daily bar's index entry at midnight in *day_tz*.
 
@@ -524,6 +526,34 @@ def restamp_daily_index(index: Any, day_tz: ZoneInfo | None) -> Any:  # DALTON-H
     if day_tz is None:
         return index
     return [datetime.combine(i.date(), time(), day_tz) for i in index]
+=======
+def symbol_trade_date(symbol: str, ms: int) -> date:
+    """The trade date *ms* belongs to on *symbol*'s venue calendar
+    (``MarketCalendar.trade_date_of``); the exchange-local date when the
+    symbol resolves to none."""
+    try:
+        cal = get_calendar(to_canonical(symbol).calendar_id)
+    except Exception:
+        return datetime.fromtimestamp(ms / 1000, tz=symbol_timezone(symbol)).date()
+    return cal.trade_date_of(ms)
+
+
+def bar_date_labeler(symbol: str, *, intraday: bool) -> Callable[[float], str]:
+    """How *symbol*'s bar stamps (Unix ms) are labelled, resolved once per series.
+
+    An intraday bar reads as exchange-local time; a daily bar as its trade
+    date, which a US bar stamped at the overnight open the evening before is
+    not by its local date.
+    """
+    tz = symbol_timezone(symbol)
+    if intraday:
+        return lambda ms: datetime.fromtimestamp(ms / 1000, tz=tz).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        cal = get_calendar(to_canonical(symbol).calendar_id)
+    except Exception:
+        return lambda ms: datetime.fromtimestamp(ms / 1000, tz=tz).strftime("%Y-%m-%d")
+    return lambda ms: cal.trade_date_of(int(ms)).isoformat()
+>>>>>>> 3e368bc8c
 
 
 def normalize_bars(
@@ -534,17 +564,15 @@ def normalize_bars(
 ) -> list[dict]:
     """Convert bars from internal format (Unix ms) to display format.
 
-    Timestamps are converted to exchange-local time for the given symbol.
+    Stamps are labelled by :func:`bar_date_labeler`.
     Output: ``{date, open, high, low, close, volume}``, descending by date.
     """
-    tz = symbol_timezone(symbol)
+    label = bar_date_labeler(symbol, intraday=intraday)
     normalized = []
     for bar in bars:
         ts = bar.get("time") or bar.get("t")
         if ts is not None:
-            dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc).astimezone(tz)
-            fmt = "%Y-%m-%d %H:%M:%S" if intraday else "%Y-%m-%d"
-            date_str = dt.strftime(fmt)
+            date_str = label(ts)
         else:
             date_str = bar.get("date", "")
         normalized.append({

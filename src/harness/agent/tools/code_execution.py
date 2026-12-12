@@ -90,6 +90,11 @@ Do not use for iterative or reusable code - write to a file and run via Bash ins
 Each call is a fresh process: re-import modules and reload data from files; nothing from an earlier call survives.
 Import MCP tools: from tools.{server} import {tool}
 
+When the code will take more than about half a minute, make it report
+progress so the user sees a bar: import job_progress, then for item in
+job_progress.track(items, label="Download"): ... For several bars, read
+.agents/skills/langalpha-doc/references/progress.md
+
 Args:
     code: Python code to execute. Print a summary to stdout. It runs in
         your workspace folder, so use RELATIVE paths (<task>/,
@@ -165,8 +170,9 @@ def create_execute_code_tool(
         description: str | None = None,
         *,
         config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
-        call = CommandCall("ExecuteCode", code, description, config, None, session)
+        call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
         return await _guarded(code, config, lambda call_id: _run(call, call_id))
 
     async def _guarded(code: str, config: RunnableConfig, run: Any) -> tuple[str, dict[str, Any]]:
@@ -210,6 +216,7 @@ def create_execute_code_tool(
                     call_id=call_id,
                     allowed_servers=allowed_servers,
                     env=command_handoff.turn_job_env(call.config),
+                    on_launch=call.progress.launched,
                 ),
                 until=until,
             )

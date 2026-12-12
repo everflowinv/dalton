@@ -67,6 +67,9 @@ export interface MessageActionSources {
   onEditMessage: (messageId: string, content: string, modelOptions?: ModelOptions) => unknown;
   onRegenerate: (messageId: string, modelOptions?: ModelOptions) => unknown;
   onRetry: (modelOptions?: ModelOptions) => unknown;
+  /** Opens the composer's model picker and runs the retry it is given once
+   *  a pick there has saved (`usePickThenRetry`). */
+  pickThenRetry?: (retry: () => void) => void;
   onForkFromTurn?: Action<'onForkFromTurn'>;
   /** Send now for a steer of the main transcript, by its request key. */
   onSendSteerNow?: Action<'onSendNow'>;
@@ -96,8 +99,12 @@ export function useMessageActionBundles(src: MessageActionSources): {
 } {
   const {
     reportThreadId, feedbackLoading, editDrafts, widgetPrompts, chatInputRef,
+<<<<<<< HEAD
     readOnly: readOnlyProp, publishAllowed: publishAllowedProp, // DALTON-HOOK(team-sharing) DALTON-HOOK(external-share-guard)
     onOpenArtifactComment, onEditMessage, onRegenerate, onRetry,
+=======
+    onOpenArtifactComment, onEditMessage, onRegenerate, onRetry, pickThenRetry,
+>>>>>>> 3e368bc8c
     onSendSteerNow, onSendTaskMessageNow, ...handlers
   } = src;
   const modelOptions = () => chatInputRef.current?.getModelOptions?.();
@@ -106,10 +113,16 @@ export function useMessageActionBundles(src: MessageActionSources): {
     onOpenArtifactComment: typeof onOpenArtifactComment === 'function' ? onOpenArtifactComment : undefined,
     onEditMessage: (id: string, content: string) => { onEditMessage(id, content, modelOptions()); },
     onRegenerate: (id: string) => { onRegenerate(id, modelOptions()); },
+<<<<<<< HEAD
     // DALTON-HOOK(automation-effort): read retry options without auto-sending saved composer reasoningEffort
     onRetry: () => {
       onRetry(chatInputRef.current?.getRetryModelOptions?.() ?? modelOptions());
     },
+=======
+    onRetry: () => { onRetry(modelOptions()); },
+    // The options are read once the pick has saved, so the retry runs on it.
+    onRetryOnPickedModel: pickThenRetry ? () => { pickThenRetry(() => onRetry(modelOptions())); } : undefined,
+>>>>>>> 3e368bc8c
     onSendNow: onSendSteerNow,
   });
   const task = useStableActions({ onSendNow: onSendTaskMessageNow });

@@ -22,8 +22,36 @@ export interface WsQuoteFields {
   price: number;
   change: number | null;
   changePercent: number | null;
+<<<<<<< HEAD
   // DALTON-HOOK(extended-hours-quotes): Optional WS frame timestamp so live_tick_at reflects the tick time.
   timestamp?: number;
+=======
+  /** The frame printed outside the regular session (overnight, pre-market or after-hours). */
+  extended?: boolean;
+}
+
+/**
+ * The regular close of a row that quotes the regular session alone
+ * (`regular_only`): its own `regular_close`, else its price, which such a row
+ * prints at the close until an extended-hours tick replaces it.
+ */
+export function regularOnlyClose(row: QuoteRow | null | undefined): number | null {
+  if (row?.regular_only !== true) return null;
+  return row.regular_close ?? row.price ?? null;
+}
+
+/**
+ * A `regular_only` row keeps its price as its regular close (`sessionSplit`
+ * reads it so), so an extended tick that replaces the price pins the close
+ * first. A regular-session tick is the session's price itself and drops the
+ * pin, so the next close is pinned from the last regular print.
+ */
+function pinRegularClose(row: QuoteRow, extended: boolean): QuoteRow {
+  if (row.regular_only !== true) return row;
+  if (extended) return { ...row, regular_close: regularOnlyClose(row) };
+  const { regular_close: _pinned, ...rest } = row;
+  return rest;
+>>>>>>> 3e368bc8c
 }
 
 /**
@@ -42,7 +70,22 @@ export function writeQuoteFromWs(
     // undefined = nobody watching; null = REST resolved "unknown symbol".
     // Neither may be seeded into a partial, previous_close-less row.
     if (prev == null) return prev;
+<<<<<<< HEAD
     // DALTON-HOOK(watchlist): unify WS write-through with shared trade-timestamp merge rule
     return mergeWsQuoteRow(prev, key, fields);
+=======
+    const base: QuoteRow = pinRegularClose(prev, fields.extended === true);
+    return {
+      ...base,
+      symbol: base.symbol ?? key,
+      price: fields.price,
+      // A frame is a minute aggregate: its close is the row's last minute close,
+      // which an extended-hours row prints as its session price.
+      last_minute_close: fields.price,
+      ...(fields.change != null && fields.changePercent != null
+        ? { change: fields.change, change_percent: fields.changePercent }
+        : {}),
+    };
+>>>>>>> 3e368bc8c
   });
 }

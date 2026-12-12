@@ -9,9 +9,15 @@
 import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { DASH } from '@/lib/format';
+<<<<<<< HEAD
 import { deriveQuoteDisplay } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
 import type { SessionQuote } from '@/lib/marketUtils';
 import { fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
+=======
+import { sessionQuote, type SessionQuote } from '@/lib/marketUtils';
+import { effectivePhase, fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
+import { sessionFields } from '@/lib/quotes/quoteAdapters';
+>>>>>>> 3e368bc8c
 import { resolveDualName, type SymbolDisplayOverride } from '@/lib/displayName';
 import { providerLabel } from '@/lib/providerLabels';
 import { FRESHNESS_TONE, freshnessSpecText, isLiveRow, resolveFreshnessBadge, type FreshnessSpec } from '@/lib/freshness';
@@ -29,7 +35,7 @@ export interface StockQuoteInputs {
   marketStatus: Record<string, unknown> | null;
   wsStatus: ConnectionStatus;
   wsHasData?: boolean;
-  /** Venue market phase (`pre|open|post|closed`) from the chart's bars responses; null until known. */
+  /** Venue market phase (`overnight|pre|open|post|closed`) from the chart's bars responses; null until known. */
   marketPhase?: string | null;
   /** A clicked search hit: a complete name source, never mixed with a stockInfo that may still hold the previous symbol. */
   displayOverride?: SymbolDisplayOverride | null;
@@ -60,7 +66,7 @@ export interface StockQuoteModel {
   places: number;
   /** Feed freshness for the dot: a closed venue wins over the live feed; an unknown phase reads as delayed. */
   status: QuoteStatus;
-  /** Venue calendar phase (`pre|open|post|closed`), which names the session label; null until known. */
+  /** Venue calendar phase (`overnight|pre|open|post|closed`), which names the session label; null until known. */
   phase: string | null;
   /** When the live tick arrived, for the time beside the Live badge. */
   tickAt: number | null;
@@ -122,6 +128,7 @@ export function deriveStockQuote({
   // timestamp; quote rows don't) overrides the derived ext price.
   // DALTON-HOOK(extended-hours-quotes): Delegate headline and extended-hours derivation to shared deriveQuoteDisplay; company page only treats realTimePrice.timestamp as a live tick.
   const tickAt = (realTimePrice as PriceUpdate | null)?.timestamp ?? null;
+<<<<<<< HEAD
   const quoteRow = snapshot
     ? {
         ...snapshot,
@@ -155,9 +162,17 @@ export function deriveStockQuote({
   const headline = ext
     ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
     : { price, change, pct: changePercent, tone };
+=======
+  const { headline: split, ext } = sessionQuote(marketStatus, { symbol, price, change, changePercent, session: snapshot ? sessionFields(snapshot) : null }, {
+    previousClose,
+    livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
+  });
+  const headline = { ...split, tone: toneOf(split.change) };
+>>>>>>> 3e368bc8c
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
-  const status: QuoteStatus = marketPhase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
+  const phase = effectivePhase(marketPhase, symbol);
+  const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
   const providers = (marketStatus?.providers ?? []) as string[];
   const activeSource = isLive ? 'langalpha-data' : (snapshot?.source ?? null);
   const dataSources = activeSource ? [activeSource] : providers;
@@ -178,7 +193,7 @@ export function deriveStockQuote({
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,
-    phase: marketPhase,
+    phase,
     tickAt,
     previousClose,
     open: realTimePrice?.open ?? stockInfo?.Open ?? null,
@@ -212,6 +227,7 @@ export function deriveStockQuote({
  */
 export function quoteSessionText(t: TFunction, q: StockQuoteModel): string {
   if (q.status === 'closed') return t('marketView:quote.closed');
+  if (q.phase === 'overnight') return t('marketView:quote.overnight');
   if (q.phase === 'pre') return t('marketView:quote.preMarket');
   if (q.phase === 'post') return t('marketView:quote.afterHours');
   if (q.status === 'live') return t('marketView:quote.live');
