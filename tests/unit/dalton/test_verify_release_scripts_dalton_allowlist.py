@@ -112,16 +112,19 @@ def test_release_gates_share_one_exclusion_list() -> None:
 
 
 def test_trimmed_skills_come_from_skill_declarations() -> None:
-    """Skills declaring `release: everflow_only` are the ones the Core package trims:
-    the six previously declared plus the four Everflow-only industry-weekly report skills."""
+    """Skills declaring `release: everflow_only` are the ones the Core package trims."""
     exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
     expected = (
         "dalton-ai-app-weekly-monitor",
         "dalton-ai-chain-daily",
+        "dalton-ai-finance-daily",
+        "dalton-bullbear-tracker",
         "dalton-china-consumer-weekly",
         "dalton-global-consumer-weekly",
         "dalton-humanoid-robot-weekly",
         "dalton-mark-weekly-newenergy",
+        "dalton-market-digest",
+        "dalton-podcast-weekly",
         "dalton-richard-coverage-weekly",
         "dalton-richard-earnings",
         "dalton-tmeet-weekly-minutes",
@@ -211,3 +214,176 @@ def test_core_dalton_code_names_no_person_named_task() -> None:
         REPO_ROOT, checker._iter_text_files(REPO_ROOT, ("src/dalton",)), terms
     )
     assert hits == []
+
+
+def test_core_kept_skills_have_no_trimmed_depends_on_skills() -> None:
+    """Every skill kept in Core must only depend on skills also kept in Core (single exclusion source)."""
+    from harness.agent.middleware.skills.dalton_registry import (
+        DALTON_SKILLS_DIR,
+        loaded_dalton_skill_frontmatter,
+    )
+
+    exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
+    trimmed = set(exclusions.trimmed_skill_names(REPO_ROOT))
+    assert trimmed
+
+    declared = loaded_dalton_skill_frontmatter(DALTON_SKILLS_DIR)
+    bad: list[tuple[str, list[str]]] = []
+    for name, meta in sorted(declared.items()):
+        if name in trimmed:
+            continue
+        raw_deps = meta.get("depends_on_skills") or ()
+        deps = [str(d).strip() for d in raw_deps if str(d).strip()]
+        trimmed_deps = [d for d in deps if d in trimmed]
+        if trimmed_deps:
+            bad.append((name, trimmed_deps))
+    assert bad == [], f"Core-kept skills depend on everflow_only skills: {bad}"
+
+
+def test_core_kept_skill_files_auto_traverse_zero_leak() -> None:
+    """Auto-traverse every Core-kept skill file using single-source exclusions and capability maps."""
+    from harness.agent.middleware.skills.dalton_registry import loaded_dalton_skill_frontmatter
+    from src.dalton import content_assembly as ca_mod
+    from src.dalton.capabilities import (
+        CapabilityId,
+        MCP_SERVER_CAPABILITY_MAP,
+        effective_capabilities,
+        is_capability_requirement_satisfied,
+    )
+    from src.dalton.profile import DeploymentProfile
+
+    exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
+    trimmed = exclusions.trimmed_skill_names(REPO_ROOT)
+    trimmed_set = set(trimmed)
+    skill_name_terms = tuple(
+        t.casefold() for t in exclusions.core_source_skill_name_terms(trimmed, REPO_ROOT)
+    )
+    core_caps = effective_capabilities(profile=DeploymentProfile.CORE)
+    doc_suffixes = {".md", ".mdx", ".txt", ".yaml", ".yml", ".json"}
+
+    proprietary_terms = tuple(
+        dict.fromkeys(
+            (*exclusions.PROPRIETARY_SCAN_TERMS, *exclusions.WHOLE_PACKAGE_FORBIDDEN_COMMERCIAL_TERMS)
+        )
+    )
+
+    skills_root = REPO_ROOT / exclusions.SKILLS_DIR
+    declared_frontmatter = loaded_dalton_skill_frontmatter(skills_root)
+    kept_dirs = sorted(
+        p
+        for p in skills_root.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and p.name not in trimmed_set
+    )
+    assert kept_dirs
+
+    skill_name_hits: list[str] = []
+    regex_hits: list[str] = []
+    assembled_hits: list[str] = []
+
+    for skill_dir in kept_dirs:
+        req_caps = frozenset(
+            CapabilityId(c)
+            for c in (declared_frontmatter.get(skill_dir.name, {}).get("requires_capabilities") or ())
+        )
+        effective_skill_caps = core_caps | req_caps
+        skill_disabled_connectors = tuple(
+            sorted(
+                server
+                for server, req in MCP_SERVER_CAPABILITY_MAP.items()
+                if not is_capability_requirement_satisfied(req, effective_skill_caps)
+            )
+        )
+        for file_path in sorted(skill_dir.rglob("*")):
+            if not file_path.is_file() or file_path.suffix.lower() in exclusions.BINARY_SUFFIXES:
+                continue
+            rel = file_path.relative_to(REPO_ROOT).as_posix()
+            raw = file_path.read_text(encoding="utf-8", errors="replace")
+
+            for lineno, line in enumerate(raw.splitlines(), 1):
+                line_cf = line.casefold()
+                for term in skill_name_terms:
+                    if term in line_cf:
+                        skill_name_hits.append(f"{rel}:{lineno} ({term})")
+                for rule_name, pattern in exclusions.LEAK_REGEX_PATTERNS:
+                    if pattern.search(line):
+                        regex_hits.append(f"{rel}:{lineno} ({rule_name})")
+
+            if file_path.suffix.lower() in doc_suffixes:
+                rendered = ca_mod.assemble_text(
+                    raw,
+                    path=file_path,
+                    capabilities=core_caps,
+                    discovered_servers={},
+                )
+                assert "DALTON_CAP" not in rendered, f"{rel} left raw DALTON_CAP marker in Core"
+                rendered_cf = rendered.casefold()
+                for tok in (*proprietary_terms, *skill_disabled_connectors):
+                    matched = (tok in rendered) if tok == "Proprietary" else (tok.casefold() in rendered_cf)
+                    if matched:
+                        assembled_hits.append(f"{rel} ({tok})")
+                if CapabilityId.FEISHU_DOCS not in effective_skill_caps and "feishu_create_doc" in rendered_cf:
+                    assembled_hits.append(f"{rel} (feishu_create_doc)")
+
+    assert skill_name_hits == [], f"Core-kept skills leaked trimmed skill/profile names: {skill_name_hits}"
+    assert regex_hits == [], f"Core-kept skills leaked forbidden regex patterns: {regex_hits}"
+    assert assembled_hits == [], f"Core-assembled skill docs leaked Everflow tokens: {assembled_hits}"
+
+    # `src/dalton/content_assembly.py` must not branch on any trimmed skill name.
+    ca_text = (REPO_ROOT / "src/dalton/content_assembly.py").read_text(encoding="utf-8").casefold()
+    ca_hits = [term for term in skill_name_terms if term in ca_text]
+    assert ca_hits == [], f"src/dalton/content_assembly.py still mentions trimmed skill(s): {ca_hits}"
+
+    # Core fallback for the 3 alert skills matches `x_search` return shape (no timeline-only coverage fields).
+    for alert_skill in ("dalton-ct-semi-sentiment", "dalton-vip-news-alert", "dalton-x-accounts-daily"):
+        md_path = skills_root / alert_skill / "SKILL.md"
+        core_md = ca_mod.assemble_text(
+            md_path.read_text(encoding="utf-8"),
+            path=md_path,
+            capabilities=core_caps,
+            discovered_servers={},
+        )
+        assert '"type": "x_post"' in core_md
+        assert '"source": "x_search"' in core_md
+        assert "no_evidence" in core_md
+        assert "X 搜索返回空结果" in core_md
+        assert '"has_more": true' in core_md
+        assert '{"ok": true, "has_more": true, "items": []}' not in core_md
+        for timeline_only in (
+            "oldest_fetched_at",
+            "oldest_returned_at",
+            "`tweets` 不要带",
+            "不要传嵌套的 `params`",
+            "`x-timeline`",
+            "继续用时间线",
+            "timeline+x_search",
+            "日报采用时间线",
+            "八个时间线",
+            "时间线没有返回",
+        ):
+            assert timeline_only not in core_md, f"{alert_skill} Core leaked timeline text: {timeline_only}"
+
+    semi_core = ca_mod.assemble_text(
+        (skills_root / "dalton-ct-semi-sentiment" / "SKILL.md").read_text(encoding="utf-8"),
+        path=skills_root / "dalton-ct-semi-sentiment" / "SKILL.md",
+        capabilities=core_caps,
+        discovered_servers={},
+    )
+    assert "十个时间线都处理完之后，只调用一次 `x_search`" not in semi_core
+
+    x_daily_core = ca_mod.assemble_text(
+        (skills_root / "dalton-x-accounts-daily" / "SKILL.md").read_text(encoding="utf-8"),
+        path=skills_root / "dalton-x-accounts-daily" / "SKILL.md",
+        capabilities=core_caps,
+        discovered_servers={},
+    )
+    assert "四个账号均抓取成功" not in x_daily_core
+
+    vip_core = ca_mod.assemble_text(
+        (skills_root / "dalton-vip-news-alert" / "SKILL.md").read_text(encoding="utf-8"),
+        path=skills_root / "dalton-vip-news-alert" / "SKILL.md",
+        capabilities=core_caps,
+        discovered_servers={},
+    )
+    assert "只调用一次 `x_search`。" not in vip_core
+    assert "`x_search`：只有一条。" not in vip_core
+    assert "本步只调用一次 `x_search` 做跨人物补充" in vip_core

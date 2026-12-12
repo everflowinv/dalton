@@ -51,9 +51,9 @@ python3 .agents/skills/dalton-ct-semi-sentiment/scripts/sentiment_log.py \
 
 ## 2. 十个账号的时间线
 
-按 `handles` 的顺序逐个调用，不要并行。每个账号失败后重试一次。仍然失败就记下来，继续下一个，不要让整份日报停住。不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id`、`query` 或 `include_replies`。`since` 和 `until` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`）。时间线工具在取回之后按 UTC 日历日过滤再截到 `count`，第 4 步还会按精确 24 小时再滤一次。`count` 用 50。
+按 `handles` 的顺序逐个调用，不要并行。每个账号失败后重试一次。仍然失败就记下来，继续下一个，不要让整份日报停住。<!-- DALTON_CAP:community_sources -->不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id`、`query` 或 `include_replies`。`since` 和 `until` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`）。时间线工具在取回之后按 UTC 日历日过滤再截到 `count`，第 4 步还会按精确 24 小时再滤一次。`count` 用 50。
 
-<!-- DALTON_CAP:community_sources -->```python
+```python
 dalton_community.x_timeline(
     operation="tweets",
     handle="xiaomustock",
@@ -61,14 +61,7 @@ dalton_community.x_timeline(
     until=END_DATE,
     count=50,
 )
-```<!-- DALTON_CAP_ELSE -->```python
-x_search(
-    query="from:xiaomustock",
-    from_date=START_DATE,
-    to_date=END_DATE,
-    handles=["xiaomustock"],
-)
-```<!-- /DALTON_CAP -->
+```
 
 其余九个账号同样调用。这十次时间线是完整名单，接口不支持翻页，不要尝试翻页、不要编造未返回的帖，也不要用别的搜索代替某一次失败的时间线。把工具返回的 `items`（帖子列表）以及 4 个覆盖度字段原样写入 `raw.json`（直接保留整段返回结构也可以）：`has_more`（是否还有更早的未取回帖子）、`truncated`（是否因达到 `count` 上限被截断）、`oldest_fetched_at`（过滤和截断前抓到的非置顶原始帖最早时间）和 `oldest_returned_at`（过滤和截断后最终返回帖的最早时间）。第 4 步脚本会据此判断：未截断且 `oldest_fetched_at` 早于窗口起点，或已截断且 `oldest_returned_at` 早于窗口起点时视为取全；其余只要 `has_more` 或 `truncated` 为 true，脚本会在 `incomplete_notes` 中自动标出「窗口内可能还有未取回的帖子，最早只取到 <时间>（纽约时间）」（因为有些情况下无法确认被截掉的帖子是否在窗口内）。时间优先使用 `oldest_returned_at`，缺失时回退到 `oldest_fetched_at`；两者均缺失时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略「，最早只取到……」后半句。
 
@@ -81,13 +74,41 @@ x_search(
   },
   "x_search": {"ok": false, "items": []}
 }
+```<!-- DALTON_CAP_ELSE -->`from_date` 和 `to_date` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`），`handles` 传该账号（不带 `@`），第 4 步还会按精确 24 小时再滤一次。
+
+```python
+x_search(
+    query="from:xiaomustock",
+    from_date=START_DATE,
+    to_date=END_DATE,
+    handles=["xiaomustock"],
+)
 ```
 
-十个账号都要有键。失败的写成 `{"ok": false, "items": []}`。
+其余九个账号同样调用。`x_search` 返回综合摘要（`answer_box`）和可引用帖子条目（`type: "x_post"`，含 `author`、`date`、`url`、`summary_excerpt`），不提供完整时间线和覆盖度字段。把十次结果写成 `temp/ct-semi-sentiment/<summary_date>/raw.json`：每个账号的 `items` 只写入作者、原帖 URL 和时间齐全的 `x_post` 条目（保留上述五个字段，跳过 `answer_box` 摘要正文），并标 `"source": "x_search"` 与 `"has_more": true`。`x_search` 的窗口覆盖范围未知，第 4 步脚本会据此把覆盖状态保持为未知并在 `incomplete_notes` 中标注。若只返回无来源摘要（标有 `no_evidence`）或纯文本「X 搜索返回空结果」、没有任何可引用帖子，一律记为 `{"ok": false, "source": "x_search", "items": []}`，以便脚本按覆盖未知处理。
+
+```json
+{
+  "accounts": {
+    "xiaomustock": {
+      "ok": true,
+      "source": "x_search",
+      "has_more": true,
+      "items": [
+        {"type": "x_post", "author": "@xiaomustock", "date": "2026-04-14", "url": "https://x.com/xiaomustock/status/1", "summary_excerpt": "示例摘录"}
+      ]
+    },
+    "nft_hu": {"ok": false, "source": "x_search", "items": []}
+  },
+  "x_search": {"ok": false, "items": []}
+}
+```<!-- /DALTON_CAP -->
+
+十个账号都要有键。失败的写成 <!-- DALTON_CAP:community_sources -->`{"ok": false, "items": []}`<!-- DALTON_CAP_ELSE -->`{"ok": false, "source": "x_search", "items": []}`<!-- /DALTON_CAP -->。
 
 ## 3. 一次补充检索
 
-十个时间线都处理完之后，只调用一次 `x_search`。它只补充时间线，不证明名单完整。query 用窗口返回的 `x_query`，不要加宽，也不要换成全市场搜索。`x_search` 的 `handles` 要字符串数组，用窗口里的 `x_handles`，也就是 `[item["handle"] for item in window["handles"]]`，不带 `@`。不要把对象数组直接传进去。不要传 `allowed_x_handles`。
+<!-- DALTON_CAP:community_sources -->十个时间线都处理完之后，只调用一次 `x_search`。它只补充时间线，不证明名单完整。<!-- DALTON_CAP_ELSE -->十个账号逐个检索完之后，本步再调用一次 `x_search` 做跨账号和图、视频补充；结果仅作补充，不代表已覆盖窗口内全部帖子。<!-- /DALTON_CAP -->query 用窗口返回的 `x_query`，不要加宽，也不要换成全市场搜索。`x_search` 的 `handles` 要字符串数组，用窗口里的 `x_handles`，也就是 `[item["handle"] for item in window["handles"]]`，不带 `@`。不要把对象数组直接传进去。不要传 `allowed_x_handles`。
 
 ```python
 x_search(
@@ -102,7 +123,7 @@ x_search(
 
 `from_date` 和 `to_date` 用窗口返回的 `start_date` 和 `end_date`（窗口覆盖到的 UTC 日历日）。返回的帖子是摘录，不是保证完整的原文。图或视频若有文字说明，放进该帖的 `image_understanding` 或 `video_understanding`。没有这些字段就不要描述图片或视频里的内容。
 
-补充失败，包括工具不接受这两个媒体开关时，继续用时间线。把 `x_search.ok` 设为 false。不要再做一次更宽的 X 搜索，也不要逐帖重复查询。
+<!-- DALTON_CAP:community_sources -->补充失败，包括工具不接受这两个媒体开关时，继续用时间线。<!-- DALTON_CAP_ELSE -->补充失败（包括工具不接受这两个媒体开关）时，保留第 2 步结果继续。<!-- /DALTON_CAP -->把 `x_search.ok` 设为 false。不要再做一次更宽的 X 搜索，也不要逐帖重复查询。
 
 成功时，`x_search.items` 保留 `author`、`date`、`url`、`summary_excerpt`，以及实际返回的图或视频说明。
 
@@ -116,9 +137,9 @@ python3 .agents/skills/dalton-ct-semi-sentiment/scripts/sentiment_log.py \
   --output temp/ct-semi-sentiment/<summary_date>/selected.json
 ```
 
-`--as-of` 用第 1 步的 `end_iso`。脚本丢掉窗口外的帖和纯转推，保留带观点的 quote。同一 status id 或同一原帖 URL 只留一条：补充检索里新出现的图、视频说明和正文上下文并进这条记录，来源写成 `timeline+x_search`。时间线里没有的帖才另加一条，来源是 `x_search`。置顶旧帖按时间排除。补充帖必须带有核验过的原帖 URL、作者和时间，作者还必须是这十个账号之一。
+`--as-of` 用第 1 步的 `end_iso`。脚本丢掉窗口外的帖和纯转推，保留带观点的 quote。同一 status id 或同一原帖 URL 只留一条：补充检索里新出现的图、视频说明和正文上下文并进这条记录，<!-- DALTON_CAP:community_sources -->来源写成 `timeline+x_search`。时间线里没有的帖才另加一条，来源是 `x_search`。<!-- DALTON_CAP_ELSE -->第 2 步未取回的帖才另加一条，来源均是 `x_search`。<!-- /DALTON_CAP -->置顶旧帖按时间排除。补充帖必须带有核验过的原帖 URL、作者和时间，作者还必须是这十个账号之一。
 
-`failed` 是时间线没有取到的账号。`no_posts` 是时间线成功但过去 24 小时没有新帖的账号。`with_posts` 是窗口内有帖的账号。时间线失败但补充检索补到帖时，该账号会同时出现在 `failed` 和 `with_posts`。`incomplete`（兼容旧字段名 `has_more`）列出时间线未能确认取全的账号，`incomplete_notes` 已为这些账号生成现成提示语（格式为「@账号 窗口内可能还有未取回的帖子，最早只取到 <时间>（纽约时间）」；时间线工具未返回 `oldest_returned_at` 和 `oldest_fetched_at` 时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则自动省略「，最早只取到……」后半句）。`incomplete_notes` 非空时，成稿时逐条原样写入【数据备注】。
+<!-- DALTON_CAP:community_sources -->`failed` 是时间线没有取到的账号。`no_posts` 是时间线成功但过去 24 小时没有新帖的账号。`with_posts` 是窗口内有帖的账号。时间线失败但补充检索补到帖时，该账号会同时出现在 `failed` 和 `with_posts`。`incomplete`（兼容旧字段名 `has_more`）列出时间线未能确认取全的账号，`incomplete_notes` 已为这些账号生成现成提示语（格式为「@账号 窗口内可能还有未取回的帖子，最早只取到 <时间>（纽约时间）」；时间线工具未返回 `oldest_returned_at` 和 `oldest_fetched_at` 时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则自动省略「，最早只取到……」后半句）。<!-- DALTON_CAP_ELSE -->`with_posts` 是窗口内有可引用帖子的账号。带 `"source": "x_search"` 的账号覆盖范围未知，不归入 `no_posts`（无新帖列表），均由脚本在 `incomplete_notes` 中生成现成提示语（无可引用帖子时为「@账号 未找到可引用帖子（覆盖未知）」，有可引用帖子时为「@账号 公开搜索覆盖未知，窗口内可能还有未取回的帖子」）。<!-- /DALTON_CAP -->`incomplete_notes` 非空时，成稿时逐条原样写入【数据备注】。
 
 ## 5. 成稿
 
@@ -143,9 +164,9 @@ SuperGrok X Search 补充状态
 （`incomplete_notes` 非空时，在此逐条原样附入）
 ```
 
-标题日期用 `summary_date`。温度用半角 `N/10`。四类备注都要出现；第 4 步 `incomplete_notes` 非空时，还必须逐条原样写入【数据备注】（`check` 会逐句核对，缺了就报错）。补充检索成功，且没有新帖、也没有把图、视频或上下文并进已有帖时，写「补充成功，没有新增」。并进已有帖的说明要写进对应的个股或数据备注。补充失败写「补充未完成，日报采用时间线」。
+标题日期用 `summary_date`。温度用半角 `N/10`。四类备注都要出现；第 4 步 `incomplete_notes` 非空时，还必须逐条原样写入【数据备注】（`check` 会逐句核对，缺了就报错）。补充检索成功，且没有新帖、也没有把图、视频或上下文并进已有帖时，写「补充成功，没有新增」。并进已有帖的说明要写进对应的个股或数据备注。补充失败写「<!-- DALTON_CAP:community_sources -->补充未完成，日报采用时间线<!-- DALTON_CAP_ELSE -->补充未完成，日报采用第 2 步逐账号检索结果<!-- /DALTON_CAP -->」。
 
-十个时间线都失败时，【共识主线】写「本轮没有取到时间线」，【情绪温度】写「本轮无法评分」。这种日报仍要提交，不要改成静默，也不要追加日志。
+<!-- DALTON_CAP:community_sources -->十个时间线都失败时，【共识主线】写「本轮没有取到时间线」，<!-- DALTON_CAP_ELSE -->十个账号都未取回任何可引用帖子时，【共识主线】写「本轮未取回可引用帖子」，<!-- /DALTON_CAP -->【情绪温度】写「本轮无法评分」。这种日报仍要提交，不要改成静默，也不要追加日志。
 
 有帖但没有共同主题时，写「无明显共识」加一句话，不要为了有共识把不同话题并成一条。
 

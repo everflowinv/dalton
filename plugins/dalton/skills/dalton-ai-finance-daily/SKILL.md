@@ -4,6 +4,7 @@ description: "为已运行的 AI 金融日报读完本批输入并写固定栏�
 report_profiles: [ai-finance-daily]
 report_profile_labels: {ai-finance-daily: {zh-CN: "AI + 金融日报", en-US: "AI + Finance Daily"}}
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # AI 金融日报

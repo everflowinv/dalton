@@ -653,6 +653,43 @@ def assemble_js_text(
     )
 
 
+def _skill_config_pruning_rule(path: Path | str | None) -> Mapping[str, Any] | None:
+    """Return the declared ``config_source_pruning`` rule for a skill's direct ``config/*.json``."""
+    if path is None:
+        return None
+    p = Path(path)
+    if p.suffix.lower() != ".json":
+        return None
+    from harness.agent.middleware.skills.dalton_registry import (
+        DALTON_SKILLS_DIR,
+        _DECLARED,
+    )
+
+    try:
+        rel_parts = p.resolve().relative_to(DALTON_SKILLS_DIR.resolve()).parts
+    except ValueError:
+        return None
+
+    if len(rel_parts) != 3 or rel_parts[1] != "config":
+        return None
+    meta = _DECLARED.get(rel_parts[0])
+    if not isinstance(meta, Mapping):
+        return None
+    raw = meta.get("config_source_pruning")
+    if not isinstance(raw, Mapping):
+        return None
+    cap_flags = raw.get("capability_flags")
+    if isinstance(cap_flags, Mapping):
+        for cap_name in cap_flags:
+            try:
+                CapabilityId(str(cap_name))
+            except ValueError as exc:
+                raise ContentAssemblyError(
+                    f"{p.as_posix()}: unknown capability {cap_name!r} in config_source_pruning"
+                ) from exc
+    return raw
+
+
 def assemble_json_text(
     text: str,
     *,
@@ -771,84 +808,98 @@ def assemble_json_text(
         json.loads(updated)
         return updated
 
-    if path_str.endswith(".json") and (
-        "/dalton-bullbear-tracker/config/" in path_str
-        or path_str.startswith("dalton-bullbear-tracker/config/")
-    ):
-        ae_on = CapabilityId.ALPHAENGINE in active_caps
-        community_on = CapabilityId.COMMUNITY_SOURCES in active_caps
+    pruning_rule = _skill_config_pruning_rule(path)
+    if pruning_rule is not None:
         doc = json.loads(text)
         if isinstance(doc, dict):
             sources = doc.get("sources")
             sources_copy = dict(sources) if isinstance(sources, dict) else {}
             changed = False
-            if not ae_on:
-                sources_copy["alphaengine"] = False
-                doc["_dalton_cap_alphaengine"] = False
-                changed = True
-            if not community_on:
-                sources_copy["x"] = False
-                changed = True
-            if discovered_servers is not None and not _discovered_server_usable(discovered_servers, "dalton_sec"):
-                sources_copy["sec"] = False
-                changed = True
 
-            # Internal library routes (`company-wiki`, `sales-notes`, `tmtb`, `funda-ai`)
-            # run on dedicated split connectors.
-            disabled_internal_routes: list[str] = []
-            effective_routes_count: int | None = None
-            raw_routes = sources_copy.get("internal_routes")
-            if isinstance(raw_routes, list):
-                filtered_routes = [
-                    r
-                    for r in raw_routes
-                    if is_research_source_enabled(str(r), capabilities=active_caps)
-                ]
-                effective_routes_count = len(filtered_routes)
-                if len(filtered_routes) != len(raw_routes):
-                    for r in raw_routes:
-                        rs = str(r)
-                        if (
-                            not is_research_source_enabled(rs, capabilities=active_caps)
-                            and rs not in disabled_internal_routes
-                        ):
-                            disabled_internal_routes.append(rs)
-                    sources_copy["internal_routes"] = filtered_routes
-                    changed = True
-            top_routes = doc.get("internal_routes")
-            if isinstance(top_routes, list):
-                filtered_top = [
-                    r
-                    for r in top_routes
-                    if is_research_source_enabled(str(r), capabilities=active_caps)
-                ]
-                if effective_routes_count is None:
-                    effective_routes_count = len(filtered_top)
-                if len(filtered_top) != len(top_routes):
-                    for r in top_routes:
-                        rs = str(r)
-                        if (
-                            not is_research_source_enabled(rs, capabilities=active_caps)
-                            and rs not in disabled_internal_routes
-                        ):
-                            disabled_internal_routes.append(rs)
-                    doc["internal_routes"] = filtered_top
-                    changed = True
-            has_any_internal_cap = any(
-                cap in active_caps
-                for cap in (
-                    CapabilityId.COMPANY_WIKI,
-                    CapabilityId.SALES_NOTES,
-                    CapabilityId.TMTB,
-                    CapabilityId.FUNDA_AI,
+            cap_flags = pruning_rule.get("capability_flags")
+            if isinstance(cap_flags, Mapping):
+                for cap_name, spec in cap_flags.items():
+                    if not isinstance(spec, Mapping):
+                        continue
+                    if CapabilityId(str(cap_name)) not in active_caps:
+                        source_key = spec.get("source_key")
+                        if isinstance(source_key, str) and source_key:
+                            sources_copy[source_key] = False
+                            changed = True
+                        flag_key = spec.get("flag_key")
+                        if not isinstance(flag_key, str) or not flag_key:
+                            flag_key = f"_dalton_cap_{cap_name}" if spec.get("disabled_flag") else ""
+                        if flag_key:
+                            doc[flag_key] = False
+                            changed = True
+
+            server_flags = pruning_rule.get("server_flags")
+            if isinstance(server_flags, Mapping) and discovered_servers is not None:
+                for server_name, source_key in server_flags.items():
+                    if (
+                        isinstance(source_key, str)
+                        and source_key
+                        and not _discovered_server_usable(discovered_servers, str(server_name))
+                    ):
+                        sources_copy[source_key] = False
+                        changed = True
+
+            if pruning_rule.get("internal_routes"):
+                disabled_internal_routes: list[str] = []
+                effective_routes_count: int | None = None
+                raw_routes = sources_copy.get("internal_routes")
+                if isinstance(raw_routes, list):
+                    filtered_routes = [
+                        r
+                        for r in raw_routes
+                        if is_research_source_enabled(str(r), capabilities=active_caps)
+                    ]
+                    effective_routes_count = len(filtered_routes)
+                    if len(filtered_routes) != len(raw_routes):
+                        for r in raw_routes:
+                            rs = str(r)
+                            if (
+                                not is_research_source_enabled(rs, capabilities=active_caps)
+                                and rs not in disabled_internal_routes
+                            ):
+                                disabled_internal_routes.append(rs)
+                        sources_copy["internal_routes"] = filtered_routes
+                        changed = True
+                top_routes = doc.get("internal_routes")
+                if isinstance(top_routes, list):
+                    filtered_top = [
+                        r
+                        for r in top_routes
+                        if is_research_source_enabled(str(r), capabilities=active_caps)
+                    ]
+                    if effective_routes_count is None:
+                        effective_routes_count = len(filtered_top)
+                    if len(filtered_top) != len(top_routes):
+                        for r in top_routes:
+                            rs = str(r)
+                            if (
+                                not is_research_source_enabled(rs, capabilities=active_caps)
+                                and rs not in disabled_internal_routes
+                            ):
+                                disabled_internal_routes.append(rs)
+                        doc["internal_routes"] = filtered_top
+                        changed = True
+                has_any_internal_cap = any(
+                    cap in active_caps
+                    for cap in (
+                        CapabilityId.COMPANY_WIKI,
+                        CapabilityId.SALES_NOTES,
+                        CapabilityId.TMTB,
+                        CapabilityId.FUNDA_AI,
+                    )
                 )
-            )
-            if not has_any_internal_cap or effective_routes_count == 0:
-                if sources_copy.get("internal") is not False:
-                    sources_copy["internal"] = False
-                    changed = True
-            if disabled_internal_routes:
-                doc["_dalton_cap_disabled_internal_routes"] = disabled_internal_routes
+                if not has_any_internal_cap or effective_routes_count == 0:
+                    if sources_copy.get("internal") is not False:
+                        sources_copy["internal"] = False
+                        changed = True
+                if disabled_internal_routes:
+                    doc["_dalton_cap_disabled_internal_routes"] = disabled_internal_routes
+
             if not changed:
                 return text
             doc["sources"] = sources_copy

@@ -248,12 +248,20 @@ async def test_feishu_sender_group_checks(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_precheck_clearing_dynamic_profile_with_failing_provider_is_retryable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from src.dalton.report_skills import load_skill_module, report_skills
 
-    def boom(*_args: object, **_kwargs: object) -> tuple[str, ...]:
-        raise RuntimeError("tracker config unreadable")
-
-    monkeypatch.setattr(bullbear_tickers, "bullbear_report_profiles", boom)
+    tracker_cfg = load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
+    monkeypatch.setattr(
+        tracker_cfg,
+        "bullbear_report_profiles",
+        create_autospec(
+            tracker_cfg.bullbear_report_profiles,
+            side_effect=RuntimeError("tracker config unreadable"),
+        ),
+    )
     auto = {
         **_auto(),
         "instruction": "完整读取并执行 dalton-bullbear-tracker/SKILL.md（跟踪 MSFT）",

@@ -4,7 +4,7 @@ description: "无人值守的中美 ToB 软件与信息服务周报：按 120 �
 report_profiles: [tob-industry-weekly]
 report_profile_labels: {tob-industry-weekly: {zh-CN: "ToB 行业周报", en-US: "ToB Industry Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---

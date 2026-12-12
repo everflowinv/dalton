@@ -67,8 +67,17 @@ def _fresh_declarations():
     clear_report_skills_cache()
 
 
+def _tracker_config():
+    from src.dalton.report_skills import load_skill_module
+
+    return load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
+
+
 def test_declared_mapping_matches_former_hard_coded_tables() -> None:
-    from src.dalton.bullbear_tickers import bullbear_report_profiles
+    bullbear_report_profiles = _tracker_config().bullbear_report_profiles
 
     declared = report_skills()
     multi = {
@@ -89,7 +98,7 @@ def test_declared_mapping_matches_former_hard_coded_tables() -> None:
 
 
 def test_report_profiles_match_former_list_in_everflow() -> None:
-    from src.dalton.bullbear_tickers import bullbear_report_profiles
+    bullbear_report_profiles = _tracker_config().bullbear_report_profiles
 
     assert set(REPORT_PROFILES) == (
         _FORMER_STATIC_REPORT_PROFILES
@@ -101,10 +110,17 @@ def test_report_profiles_match_former_list_in_everflow() -> None:
 def test_ticker_inference_stays_within_declared_candidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from unittest.mock import create_autospec
+
+    tracker_cfg = _tracker_config()
 
     monkeypatch.setattr(
-        bullbear_tickers, "bullbear_report_profiles", lambda: ("msft-tracker", "amzn-tracker")
+        tracker_cfg,
+        "bullbear_report_profiles",
+        create_autospec(
+            tracker_cfg.bullbear_report_profiles,
+            return_value=("msft-tracker", "amzn-tracker"),
+        ),
     )
     inst = "完整读取并执行 dalton-bullbear-tracker/SKILL.md"
     assert rd.infer_report_profile(inst, metadata={"ticker": "META"})[0] is None
@@ -118,9 +134,18 @@ def test_ticker_inference_stays_within_declared_candidates(
 def test_single_candidate_still_checks_explicit_ticker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from unittest.mock import create_autospec
 
-    monkeypatch.setattr(bullbear_tickers, "bullbear_report_profiles", lambda: ("msft-tracker",))
+    tracker_cfg = _tracker_config()
+
+    monkeypatch.setattr(
+        tracker_cfg,
+        "bullbear_report_profiles",
+        create_autospec(
+            tracker_cfg.bullbear_report_profiles,
+            return_value=("msft-tracker",),
+        ),
+    )
     inst = "完整读取并执行 dalton-bullbear-tracker/SKILL.md"
     assert rd.infer_report_profile(inst, metadata={"ticker": "META"})[0] is None
     with pytest.raises(rd.ReportDeliveryError) as exc_info:
@@ -433,12 +458,17 @@ def test_catalog_lists_provider_profiles_and_skips_a_failing_provider(
 
 
 def _failing_bullbear_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.dalton import bullbear_tickers
+    from unittest.mock import create_autospec
 
-    def boom(*_args: object, **_kwargs: object) -> tuple[str, ...]:
-        raise RuntimeError("tracker config unreadable")
-
-    monkeypatch.setattr(bullbear_tickers, "bullbear_report_profiles", boom)
+    tracker_cfg = _tracker_config()
+    monkeypatch.setattr(
+        tracker_cfg,
+        "bullbear_report_profiles",
+        create_autospec(
+            tracker_cfg.bullbear_report_profiles,
+            side_effect=RuntimeError("tracker config unreadable"),
+        ),
+    )
 
 
 def test_failing_provider_is_unavailable_not_empty(
@@ -485,15 +515,25 @@ def test_failing_provider_never_switches_the_inferred_profile(
 def test_failing_ticker_explainer_falls_back_to_generic_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from unittest.mock import create_autospec
 
-    def boom(*_args: object, **_kwargs: object) -> str:
-        raise RuntimeError("tracker config unreadable")
-
+    tracker_cfg = _tracker_config()
     monkeypatch.setattr(
-        bullbear_tickers, "bullbear_report_profiles", lambda *_a, **_k: ("msft-tracker",)
+        tracker_cfg,
+        "bullbear_report_profiles",
+        create_autospec(
+            tracker_cfg.bullbear_report_profiles,
+            return_value=("msft-tracker",),
+        ),
     )
-    monkeypatch.setattr(bullbear_tickers, "explain_unsupported_bullbear_ticker", boom)
+    monkeypatch.setattr(
+        tracker_cfg,
+        "explain_unsupported_ticker",
+        create_autospec(
+            tracker_cfg.explain_unsupported_ticker,
+            side_effect=RuntimeError("tracker config unreadable"),
+        ),
+    )
     inst = "完整读取并执行 dalton-bullbear-tracker/SKILL.md"
     with pytest.raises(rd.ReportDeliveryError) as exc_info:
         rd.resolve_report_profile_id(inst, metadata={"ticker": "META"})
@@ -502,15 +542,30 @@ def test_failing_ticker_explainer_falls_back_to_generic_message(
 
 
 def test_real_provider_raises_when_config_is_unreadable(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from harness.agent.middleware.skills import dalton_registry
 
-    monkeypatch.setattr(bullbear_tickers, "_load_tracker_config", lambda: None)
-    with pytest.raises(RuntimeError):
-        bullbear_tickers.bullbear_report_profiles()
+    orig_skills_dir = dalton_registry.DALTON_SKILLS_DIR
+    fake_skills = tmp_path / "skills"
+    fake_bb = fake_skills / "dalton-bullbear-tracker"
+    fake_bb.mkdir(parents=True)
+    real_bb = orig_skills_dir / "dalton-bullbear-tracker" / "SKILL.md"
+    (fake_bb / "SKILL.md").write_text(real_bb.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", fake_skills)
+    clear_report_skills_cache()
+
+    with pytest.raises(Exception):
+        report_skills()["dalton-bullbear-tracker"].profiles()
 
     # Tracker + one static report skill: the static profile must not be picked instead.
+    fake_daily = fake_skills / "dalton-daily-filing-alert"
+    fake_daily.mkdir(parents=True)
+    real_daily = orig_skills_dir / "dalton-daily-filing-alert" / "SKILL.md"
+    (fake_daily / "SKILL.md").write_text(real_daily.read_text(encoding="utf-8"), encoding="utf-8")
+    clear_report_skills_cache()
+
     mixed = (
         "完整读取并执行 dalton-bullbear-tracker/SKILL.md（跟踪 MSFT），"
         "再按 dalton-daily-filing-alert/SKILL.md 运行。"
@@ -558,3 +613,18 @@ def test_read_path_warnings_survive_a_failing_provider(
     asyncio.run(populate_report_and_route_warnings([dynamic, static]))
     assert dynamic.report_delivery_warning is None
     assert static.report_delivery_warning == rd.MISSING_REPORT_PROFILE_WARNING
+
+
+def test_load_skill_module_evicts_failed_module_from_sys_modules(tmp_path: Path) -> None:
+    import sys
+
+    from src.dalton.report_skills import load_skill_module
+
+    skill_dir = tmp_path / "broken-skill"
+    (skill_dir / "scripts").mkdir(parents=True)
+    (skill_dir / "scripts" / "boom.py").write_text("raise RuntimeError('import boom')\n", encoding="utf-8")
+    mod_name = "_dalton_skill_script_broken_skill_boom"
+
+    with pytest.raises(RuntimeError, match="import boom"):
+        load_skill_module("scripts/boom.py", skill_dir=skill_dir)
+    assert mod_name not in sys.modules

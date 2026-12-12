@@ -40,7 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BULLBEAR_SKILL_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
 CONVENTIONS_SKILL_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-conventions"
 SCRIPT_PATH = BULLBEAR_SKILL_DIR / "scripts" / "md_to_report_cards.py"
-RENDERER_PATH = BULLBEAR_SKILL_DIR / "scripts" / "render_card.py"
+RENDERER_PATH = CONVENTIONS_SKILL_DIR / "scripts" / "render_card.py"
 
 _AUTO_UUID = "11111111-1111-1111-1111-111111111111"
 _OWNER = "user-ta-owner"
@@ -368,7 +368,7 @@ def test_bullbear_skill_references_still_enforce_tracker_profiles_except_shared_
     # Genuine bullbear skill references must still bind to dalton-bullbear-tracker
     for bullbear_inst in (
         "按 .agents/skills/dalton-bullbear-tracker/SKILL.md 运行 MSFT 日跟踪。",
-        "运行 .agents/skills/dalton-bullbear-tracker/scripts/render_card.py 生成卡片。",
+        "运行 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py 生成卡片。",
         "运行 .agents/skills/dalton-bullbear-tracker/scripts/collect.py 采集并按 dalton-bullbear-tracker 提交。",
     ):
         assert rd_svc.extract_report_skills(bullbear_inst) == ["dalton-bullbear-tracker"]
@@ -409,10 +409,10 @@ def test_bullbear_skill_references_still_enforce_tracker_profiles_except_shared_
 def test_core_profile_and_release_bundle_keep_script_co_located_under_fund_automations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Tool lives alongside render_card.py in dalton-bullbear-tracker, never in dalton-conventions
+    # Shared renderer lives once in dalton-conventions; md_to_report_cards stays in dalton-bullbear-tracker
     assert SCRIPT_PATH.is_file()
     assert RENDERER_PATH.is_file()
-    assert SCRIPT_PATH.parent == RENDERER_PATH.parent
+    assert not (BULLBEAR_SKILL_DIR / "scripts" / "render_card.py").exists()
     assert not (CONVENTIONS_SKILL_DIR / "scripts" / "md_to_report_cards.py").exists()
     assert "md_to_report_cards.py" not in (CONVENTIONS_SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "md_to_report_cards.py" in (BULLBEAR_SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
@@ -429,7 +429,7 @@ def test_core_profile_and_release_bundle_keep_script_co_located_under_fund_autom
     assert "dalton-bullbear-tracker" in dr_mod.disabled_dalton_skills()
     assert "dalton-bullbear-tracker" in skill_reg_mod.skills_outside_sandbox()
 
-    # Enabled Core skills must not ship md_to_report_cards.py or any script depending on render_card.py
+    # Enabled Core skills must not ship md_to_report_cards.py or depend on dalton-bullbear-tracker
     enabled_core_skills = [
         name for name in dr_mod.DALTON_SKILL_DEFINITIONS if dr_mod.is_dalton_skill_enabled(name)
     ]
@@ -442,11 +442,11 @@ def test_core_profile_and_release_bundle_keep_script_co_located_under_fund_autom
         for script_file in scripts_dir.rglob("*.py"):
             assert script_file.name != "md_to_report_cards.py"
             content = script_file.read_text(encoding="utf-8")
-            assert "render_card.py" not in content, (
-                f"Core skill script {script_file} must not depend on disabled skill renderer render_card.py"
+            assert "dalton-bullbear-tracker" not in content, (
+                f"Core skill script {script_file} must not depend on everflow_only skill dalton-bullbear-tracker"
             )
 
-    # Confirm scripts/standalone/package_release.sh does not split md_to_report_cards.py from render_card.py
+    # Confirm scripts/standalone/package_release.sh ships plugins/dalton (and trims everflow_only via declarations)
     pkg_text = (REPO_ROOT / "scripts" / "standalone" / "package_release.sh").read_text(encoding="utf-8")
     assert '"plugins/dalton"' in pkg_text
     assert "md_to_report_cards.py" not in pkg_text

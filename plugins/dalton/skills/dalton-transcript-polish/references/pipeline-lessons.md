@@ -1,6 +1,6 @@
 # 管线细节与踩坑记录
 
-ASR 转写、飞书文档写入或 `ingest_research` 入库遇到边界问题时读这份。
+ASR 转写<!-- DALTON_CAP:feishu_docs -->、飞书文档写入<!-- /DALTON_CAP -->或 `ingest_research` 入库遇到边界问题时读这份。
 
 ## 1. ASR 转写（`prepare_transcription` + `dalton_asr.py`）
 
@@ -11,7 +11,7 @@ ASR 转写、飞书文档写入或 `ingest_research` 入库遇到边界问题时
 - **不要从 `stdout` 截取逐字稿**：`dalton_asr.py` 的标准输出只打印阶段状态（`stage`）、进度计数与文件路径，不会打印逐字稿全文。转写完成后直接读取 `--output-dir`（`transcriptions/<job_id>/`）下的 `transcript.txt` 与 `raw_response.json`，保留原文件不覆盖，成稿另存为 `polished_transcript.md`。
 - **轮询停止不等于任务取消**：主代理回合结束满 1 小时后台命令停止或收到 `SIGTERM` 时，桥接层上的转写任务仍在继续。用 `dalton_asr.py status` 或 `dalton_asr.py result` 取回结果；任务处于 `failed` 或 `indeterminate` 时用 `dalton_asr.py retry` 复用已成功分片重试；只有用户明确要求放弃时才跑 `dalton_asr.py cancel`。
 
-## 2. 飞书文档（仅当用户明确要求时）
+<!-- DALTON_CAP:feishu_docs -->## 2. 飞书文档（仅当用户明确要求时）
 
 - **默认不写飞书**：成稿默认保存在工作区（音频转写写 `transcriptions/<job_id>/polished_transcript.md`，非音频文本整理写 `published/`），只有用户在本次对话中明确要求写飞书时才调用 `feishu_create_doc`。
 - **创建前完成公司名 P0 核对**：`feishu_create_doc` 的 `title` 在创建时定死，无法事后修改标题。创建前必须先用 `WebSearch` 核实公司标准中文名、英文名与股票代码（标题格式：`{公司名} — {会议类型} ({日期})`）。
@@ -19,7 +19,7 @@ ASR 转写、飞书文档写入或 `ingest_research` 入库遇到边界问题时
 - **不调用任何改权限脚本**：`feishu_create_doc` 已在服务端按调用者身份自动处理文档访问权限，新建文档只做新建与追加，本技能不改任何飞书权限。返回里出现 `warning` 字段（自动分享失败）时，把告警原样转述给用户，由用户自行在飞书里处理。
 - **入库前同步飞书修改**：若本次已按用户要求创建了飞书文档，用户在确认入库前可能直接在飞书里改过正文；入库前先用 `feishu_read` 读取最新内容，再传给 `ingest_research`。
 
-## 3. 研究库入库（`ingest_research`）
+<!-- /DALTON_CAP -->## 3. 研究库入库（`ingest_research`）
 
 - **按"谁在说"分流**：
   - 发言主体是券商分析师、策略师或销售自己的观点（无外部专家、非公司管理层答问）→ `speaker="sell_side"`，必填 `institution` 与 `title`，电话会传 `kind="卖方电话会"`，可选 `analyst`、`doc_date`、`tickers`。

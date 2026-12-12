@@ -35,8 +35,12 @@ def _load(name: str, relative: str):
 
 
 RENDER = _load(
-    "msft_render_card",
-    "plugins/dalton/skills/dalton-bullbear-tracker/scripts/render_card.py",
+    "msft_tracker_card",
+    "plugins/dalton/skills/dalton-bullbear-tracker/scripts/tracker_card.py",
+)
+SHARED_RENDER = _load(
+    "conventions_render_card",
+    "plugins/dalton/skills/dalton-conventions/scripts/render_card.py",
 )
 STATE = _load(
     "msft_tracker_state",
@@ -129,7 +133,7 @@ def test_skill_matches_report_tool_and_keeps_targets_out() -> None:
         "3,000",
     ):
         assert anchor in rules
-    render_src = (SKILL / "scripts/render_card.py").read_text(encoding="utf-8")
+    render_src = (SKILL / "scripts/tracker_card.py").read_text(encoding="utf-8")
     state_src = (SKILL / "scripts/state.py").read_text(encoding="utf-8")
     assert "feishu_send_card" not in render_src
     assert "urllib" not in render_src
@@ -396,7 +400,7 @@ def test_fixture_card_gloss_cap_and_reuse(tmp_path: Path) -> None:
             raise AssertionError(name)
         assert not (root / target).exists()
 
-    placeholder = RENDER.content_to_elements("IMG:/tmp/a.png\nhello")
+    placeholder = SHARED_RENDER.content_to_elements("IMG:/tmp/a.png\nhello")
     assert placeholder[0]["tag"] == "__img__"
     assert "path" in placeholder[0]
 
@@ -1220,11 +1224,15 @@ def test_config_driven_supported_tickers_and_workspace_rules_priority(
         collect_mod._use_ticker("WSCO")
     assert wsco_collect_exc.value.status == "unsupported_ticker"
 
-    from src.dalton import bullbear_tickers
     from src.dalton.database.automation_reports import REPORT_PROFILES
+    from src.dalton.report_skills import load_skill_module, report_skills
 
-    monkeypatch.setattr(bullbear_tickers, "BULLBEAR_SKILL_DIR", fake_skill)
-    assert bullbear_tickers.supported_bullbear_tickers() == ("ACME",)
+    tracker_cfg = load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
+    monkeypatch.setattr(tracker_cfg, "SKILL_DIR", fake_skill)
+    assert tracker_cfg.supported_tickers() == ("ACME",)
     assert "wsco-tracker" not in REPORT_PROFILES
 
     buf = StringIO()
@@ -2835,14 +2843,14 @@ def test_split_collapsible_section_keeps_continuations_collapsed() -> None:
     def fits(sections: list[dict]) -> bool:
         return sum(len("\n".join(sec["content"])) for sec in sections) <= 400
 
-    parts = RENDER._split_oversized_section("长期风险（折叠）", body, fits_fn=fits)
+    parts = SHARED_RENDER._split_oversized_section("长期风险（折叠）", body, fits_fn=fits)
     assert len(parts) > 1
     assert parts[0]["title"] == "长期风险（折叠）"
     for part in parts[1:]:
         assert part["title"] == "长期风险（续）（折叠）"
-        assert RENDER.COLLAPSIBLE_SUFFIX_RE.search(part["title"])
+        assert SHARED_RENDER.COLLAPSIBLE_SUFFIX_RE.search(part["title"])
 
-    plain = RENDER._split_oversized_section("核心结论", body, fits_fn=fits)
+    plain = SHARED_RENDER._split_oversized_section("核心结论", body, fits_fn=fits)
     assert [p["title"] for p in plain[1:]] == ["核心结论（续）"] * (len(plain) - 1)
 
 

@@ -2361,33 +2361,71 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
         f"{ev_core_defn.preferred_connectors}"
     )
 
-    everflow_export_tokens = everflow_b4_tokens + (
-        "dalton_sales_notes",
-        "dalton_tmtb",
-        "dalton_funda_ai",
+    exclusions = _load_module(
+        "_r3_release_exclusions",
+        REPO_ROOT / "scripts/standalone/release_exclusions.py",
     )
-    for rel in (
-        "plugins/dalton/skills/dalton-bullbear-tracker/SKILL.md",
-        "plugins/dalton/skills/dalton-bullbear-tracker/references/common-rules.md",
-        "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md",
-        "plugins/dalton/skills/dalton-ct-semi-sentiment/SKILL.md",
-        "plugins/dalton/skills/dalton-vip-news-alert/SKILL.md",
-        "plugins/dalton/skills/dalton-x-accounts-daily/SKILL.md",
-        "plugins/dalton/skills/dalton-stock-move/SKILL.md",
-        "plugins/dalton/skills/dalton-short-screen/references/four-dimensions.md",
-        "plugins/dalton/skills/dalton-weekly-review/SKILL.md",
-    ):
-        p = REPO_ROOT / rel
-        rendered = ca_mod.assemble_text(
-            p.read_text(encoding="utf-8"),
-            path=p,
-            capabilities=core_caps,
-            discovered_servers=disc_only,
+    trimmed_skills = set(exclusions.trimmed_skill_names(REPO_ROOT))
+    skills_root = REPO_ROOT / exclusions.SKILLS_DIR
+    kept_skill_dirs = sorted(
+        p
+        for p in skills_root.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and p.name not in trimmed_skills
+    )
+    assert kept_skill_dirs
+
+    from harness.agent.middleware.skills.dalton_registry import loaded_dalton_skill_frontmatter
+    from src.dalton.capabilities import (
+        MCP_SERVER_CAPABILITY_MAP,
+        is_capability_requirement_satisfied,
+    )
+
+    non_everflow_caps = frozenset(
+        cap for cap in CapabilityId if cap.value not in exclusions.EVERFLOW_ONLY_CAPABILITIES
+    )
+    everflow_only_connectors = tuple(
+        sorted(
+            server
+            for server, req in MCP_SERVER_CAPABILITY_MAP.items()
+            if not is_capability_requirement_satisfied(req, non_everflow_caps)
         )
-        leaked = [tok for tok in everflow_export_tokens if tok in rendered]
-        assert not leaked, f"Core + discord_history leaked Everflow connector(s) in {rel}: {leaked}"
-        if rel == "plugins/dalton/skills/dalton-x-accounts-daily/SKILL.md":
-            assert "`x-timeline`" not in rendered
+    )
+    discord_history_cap = MCP_SERVER_CAPABILITY_MAP["dalton_discord_history"]
+    base_core_caps = (
+        core_caps - {discord_history_cap}
+        if isinstance(discord_history_cap, CapabilityId)
+        else core_caps
+    )
+
+    declared_frontmatter = loaded_dalton_skill_frontmatter(skills_root)
+    doc_suffixes = {".md", ".mdx", ".txt", ".yaml", ".yml", ".json"}
+    for skill_dir in kept_skill_dirs:
+        req_caps = frozenset(
+            CapabilityId(c)
+            for c in (declared_frontmatter.get(skill_dir.name, {}).get("requires_capabilities") or ())
+        )
+        skill_allowed_caps = base_core_caps | (req_caps & core_caps)
+        forbidden_tokens = tuple(
+            sorted(
+                server
+                for server, req in MCP_SERVER_CAPABILITY_MAP.items()
+                if not is_capability_requirement_satisfied(req, skill_allowed_caps)
+            )
+        )
+        for p in sorted(skill_dir.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in doc_suffixes:
+                continue
+            rel = p.relative_to(REPO_ROOT).as_posix()
+            rendered = ca_mod.assemble_text(
+                p.read_text(encoding="utf-8"),
+                path=p,
+                capabilities=core_caps,
+                discovered_servers=disc_only,
+            )
+            leaked = [tok for tok in forbidden_tokens if tok in rendered]
+            assert not leaked, f"Core + discord_history leaked Everflow connector(s) in {rel}: {leaked}"
+            assert "`x-timeline`" not in rendered, f"Core + discord_history leaked `x-timeline` in {rel}"
+            assert "feishu_create_doc" not in rendered, f"Core + discord_history leaked feishu_create_doc in {rel}"
 
     # 2. Everflow B4 partial discovery (alphaengine mounted, cnhk NOT mounted) -> trims `cn_hk` per connector
     _set_state_env(monkeypatch, "b4_forwarding")
@@ -2402,22 +2440,19 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
     assert "dalton_cnhk" not in dfa_partial
     assert "cninfo.com.cn" in dfa_partial
 
-    # 3. package_release.sh embedded stripper removes Everflow-only capability blocks across Core-shipped plugins & workflows
+    # 3. package_release.sh embedded stripper removes Everflow-only capability blocks across ALL Core-kept skills & workflows
     pkg_sh = (REPO_ROOT / "scripts/standalone/package_release.sh").read_text(encoding="utf-8")
     m = re.search(r'python3 - "\$\{EXPORT_ROOT\}/plugins" <<\'PY\'\n(.*?)\nPY', pkg_sh, re.DOTALL)
     assert m is not None
     stage = tmp_path / "export_stage"
-    core_export_rels = (
-        "plugins/dalton/skills/dalton-bullbear-tracker/SKILL.md",
-        "plugins/dalton/skills/dalton-bullbear-tracker/references/common-rules.md",
-        "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md",
-        "plugins/dalton/skills/dalton-ct-semi-sentiment/SKILL.md",
-        "plugins/dalton/skills/dalton-vip-news-alert/SKILL.md",
-        "plugins/dalton/skills/dalton-x-accounts-daily/SKILL.md",
-        "plugins/dalton/skills/dalton-stock-move/SKILL.md",
-        "plugins/dalton/skills/dalton-short-screen/references/four-dimensions.md",
-        "workflows/topic-research/workflow.js",
-    )
+    core_export_rels: list[str] = []
+    for skill_dir in kept_skill_dirs:
+        for p in sorted(skill_dir.rglob("*")):
+            if p.is_file() and p.suffix.lower() in (".md", ".yaml", ".yml"):
+                core_export_rels.append(p.relative_to(REPO_ROOT).as_posix())
+    for wf_js in sorted((REPO_ROOT / "workflows").rglob("*.js")):
+        if wf_js.is_file():
+            core_export_rels.append(wf_js.relative_to(REPO_ROOT).as_posix())
     for rel in core_export_rels:
         dst = stage / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -2432,10 +2467,9 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
     for rel in core_export_rels:
         txt = (stage / rel).read_text(encoding="utf-8")
         assert "DALTON_CAP:batch4_connectors" not in txt, f"{rel} still has batch4_connectors marker"
-        for tok in everflow_export_tokens:
+        for tok in everflow_only_connectors:
             assert tok not in txt, f"Core export {rel} still mentions {tok}"
-        if rel == "plugins/dalton/skills/dalton-x-accounts-daily/SKILL.md":
-            assert "`x-timeline`" not in txt
+        assert "`x-timeline`" not in txt, f"Core export {rel} still mentions `x-timeline`"
 
 
 def test_r3_weekly_plan_cutover_config_precedence_sec_independent_and_both_unavailable(

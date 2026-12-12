@@ -221,6 +221,9 @@ def _account_payload(
     )
 
 
+UNKNOWN_COVERAGE_EMPTY_LINE = "未找到可引用帖子（覆盖未知）"
+
+
 def _oldest_timeline_item(items: list[Any], handle: str) -> datetime | None:
     oldest_item: datetime | None = None
     for item in items:
@@ -310,6 +313,7 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
     for handle in HANDLES:
         names.setdefault(handle, handle)
         present = handle in accounts_in
+        raw_account = accounts_in.get(handle)
         (
             ok,
             items,
@@ -319,9 +323,10 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
             oldest_returned,
             has_fetched_key,
             has_returned_key,
-        ) = _account_payload(accounts_in.get(handle))
+        ) = _account_payload(raw_account)
         if not present:
             ok = False
+        public_search = isinstance(raw_account, dict) and raw_account.get("source") == "x_search"
         kept: list[dict[str, Any]] = []
         if ok:
             for item in items:
@@ -337,7 +342,10 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
                     seen_urls.add(norm["url"])
                 _remember_name(names, handle, norm["handle"])
                 kept.append(norm)
-        if ok:
+        if public_search:
+            incomplete, display_oldest = True, None
+            coverage = "unknown"
+        elif ok:
             incomplete, display_oldest = _evaluate_timeline_coverage(
                 has_more=has_more,
                 truncated=truncated,
@@ -349,11 +357,15 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
                 handle=handle,
                 window_start=start,
             )
+            coverage = "incomplete" if incomplete else "complete"
         else:
             incomplete, display_oldest = False, None
+            coverage = "failed"
         accounts[handle] = {
             "ok": ok,
-            "has_more": has_more if ok else False,
+            "source_kind": "x_search" if public_search else "timeline",
+            "coverage": coverage,
+            "has_more": True if public_search else (has_more if ok else False),
             "truncated": truncated if ok else False,
             "incomplete": incomplete,
             "oldest_fetched_at": (
@@ -419,10 +431,16 @@ def _summary_map(payload: Any) -> dict[str, str]:
     return out
 
 
+def _is_unknown_coverage_account(account: dict[str, Any]) -> bool:
+    return account.get("source_kind") == "x_search" or account.get("coverage") == "unknown"
+
+
 def _account_coverage(
     account: dict[str, Any],
     window_start: datetime | None,
 ) -> tuple[bool, datetime | None]:
+    if _is_unknown_coverage_account(account):
+        return True, None
     if not account.get("ok"):
         return False, None
     oldest_returned = _parse_time(account.get("oldest_returned_at"), default_tz=timezone.utc)
@@ -475,10 +493,14 @@ def compose_markdown(selected: dict[str, Any], summaries: dict[str, str]) -> dic
     lines = [f"# {title}", ""]
     all_ok = True
     any_incomplete = False
+    any_public_search = False
     coverage: dict[str, tuple[bool, datetime | None]] = {}
     for handle in HANDLES:
         account = accounts.get(handle) or {}
         ok = bool(account.get("ok"))
+        is_public_search = _is_unknown_coverage_account(account)
+        if is_public_search:
+            any_public_search = True
         all_ok = all_ok and ok
         incomplete, oldest = _account_coverage(account, window_start)
         coverage[handle] = (incomplete, oldest)
@@ -486,6 +508,9 @@ def compose_markdown(selected: dict[str, Any], summaries: dict[str, str]) -> dic
         shown = str(account.get("display_handle") or handle)
         lines.extend(["", f"## @{shown}", ""])
         items = account.get("items") or []
+        if is_public_search and not items:
+            lines.append(UNKNOWN_COVERAGE_EMPTY_LINE)
+            continue
         if not ok and not items:
             lines.append(FAILURE_LINE)
             continue
@@ -503,19 +528,30 @@ def compose_markdown(selected: dict[str, Any], summaries: dict[str, str]) -> dic
             else:
                 lines.append(f"{index}. {summary}")
     notes = [f"- 严格 24 小时窗口：{window.get('start_iso')} 至 {window.get('end_iso')}（Asia/Hong_Kong）"]
-    if all_ok and search_ok and not any_incomplete:
+    if all_ok and search_ok and not any_incomplete and not any_public_search:
         notes.append(f"- {SUCCESS_NOTE}")
     else:
         for handle in HANDLES:
             account = accounts.get(handle) or {}
             incomplete, oldest = coverage[handle]
-            if account.get("ok") and incomplete:
+            is_public_search = _is_unknown_coverage_account(account)
+            if is_public_search:
+                if account.get("items"):
+                    notes.append(f"- @{handle} 公开搜索覆盖未知，窗口内可能还有未取回的帖子")
+                else:
+                    notes.append(f"- @{handle} {UNKNOWN_COVERAGE_EMPTY_LINE}")
+            elif account.get("ok") and incomplete:
                 notes.append(_incomplete_note(handle, oldest))
             elif account.get("ok"):
                 notes.append(f"- @{handle} 时间线抓取成功")
             else:
                 notes.append(f"- @{handle} 抓取失败")
-        notes.append("- 补充检索成功" if search_ok else "- 补充检索失败，日报采用四个账号的时间线")
+        if search_ok:
+            notes.append("- 补充检索成功")
+        elif any_public_search:
+            notes.append("- 补充检索失败")
+        else:
+            notes.append("- 补充检索失败，日报采用四个账号的时间线")
     lines.extend(["", "## 数据备注", "", *notes, ""])
     return {"title": title, "markdown": "\n".join(lines).rstrip() + "\n"}
 

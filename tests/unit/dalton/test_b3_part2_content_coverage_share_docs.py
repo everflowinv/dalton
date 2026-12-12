@@ -1193,3 +1193,57 @@ class TestB3StandaloneCheckScript:
         monkeypatch.setattr(shutil, "which", lambda _name: None)
         with pytest.raises(RuntimeError, match="node executable not found"):
             mod._check_docs_site_core_surface(REPO_ROOT, packaged=False)
+
+
+def test_skill_config_pruning_unknown_capability_raises_content_assembly_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.agent.middleware.skills import dalton_registry
+    from src.dalton.content_assembly import ContentAssemblyError, assemble_json_text
+
+    fake_declared = {
+        **dalton_registry._DECLARED,
+        "dummy-prune-skill": {
+            "config_source_pruning": {
+                "capability_flags": {"nonexistent_cap": {"source_key": "foo"}},
+            }
+        },
+        "dummy-null-cap-skill": {
+            "config_source_pruning": {
+                "capability_flags": {"nonexistent_null_cap": None},
+            }
+        },
+    }
+    monkeypatch.setattr(dalton_registry, "_DECLARED", fake_declared)
+
+    payload = '{"sources": {"foo": true}}\n'
+    with pytest.raises(ContentAssemblyError, match="unknown capability"):
+        assemble_json_text(
+            payload,
+            path=dalton_registry.DALTON_SKILLS_DIR / "dummy-prune-skill" / "config" / "A.json",
+            capabilities=frozenset(),
+        )
+    with pytest.raises(ContentAssemblyError, match="unknown capability"):
+        assemble_json_text(
+            payload,
+            path=dalton_registry.DALTON_SKILLS_DIR / "dummy-null-cap-skill" / "config" / "A.json",
+            capabilities=frozenset(),
+        )
+
+    # Nested subdirs under config/ and paths outside DALTON_SKILLS_DIR are untouched.
+    assert (
+        assemble_json_text(
+            payload,
+            path=dalton_registry.DALTON_SKILLS_DIR / "dummy-prune-skill" / "config" / "nested" / "A.json",
+            capabilities=frozenset(),
+        )
+        == payload
+    )
+    assert (
+        assemble_json_text(
+            payload,
+            path=Path("/tmp/elsewhere/dummy-prune-skill/config/A.json"),
+            capabilities=frozenset(),
+        )
+        == payload
+    )

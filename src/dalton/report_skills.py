@@ -3,8 +3,8 @@
 A report skill declares, in its frontmatter:
 
 - ``report_profiles: [<profile>, ...]`` — the report profiles it delivers; or
-- ``report_profiles_provider: "<module>:<function>"`` — a zero-argument
-  function returning the profiles when the set is data-driven;
+- ``report_profiles_provider: "<module>:<function>"`` or ``"<rel/script.py>:<function>"`` —
+  a zero-argument function returning the profiles when the set is data-driven;
 - ``report_profile_inference: ticker | am_pm`` (optional) — how to pick one
   profile from the task text when the skill has several;
 - ``reads_owner_watchlist: true`` (optional) — company tasks running this skill
@@ -14,9 +14,9 @@ A report skill declares, in its frontmatter:
   mean the task runs this skill;
 - ``helper_report_profiles: [<profile>, ...]`` (optional) — report profiles of
   tasks that only use this skill's shared helper scripts;
-- ``unsupported_ticker_explainer: "<module>:<function>"`` (optional, ``ticker``
-  skills) — returns the reason a ticker outside the skill's profiles is not
-  supported. Whether a ticker is supported is decided by the profiles alone.
+- ``unsupported_ticker_explainer: "<module>:<function>"`` or ``"<rel/script.py>:<function>"``
+  (optional, ``ticker`` skills) — returns the reason a ticker outside the skill's
+  profiles is not supported. Whether a ticker is supported is decided by the profiles alone.
 - ``report_profile_labels: {<profile>: {zh-CN: ..., en-US: ...}}`` (optional) —
   display names of the listed profiles (``report_profiles`` and
   ``helper_report_profiles``) for the app's report-type picker;
@@ -35,12 +35,15 @@ release package, or whose capability is off, is absent here.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import logging
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,52 @@ class ReportProfilesUnavailable(RuntimeError):
     def __init__(self, skill: str) -> None:
         super().__init__(f"report profiles of skill {skill!r} are unavailable")
         self.skill = skill
+
+
+def load_skill_module(target: str, *, skill_dir: Path | None = None) -> ModuleType:
+    """Load a dotted module name or a skill-relative Python script inside *skill_dir*."""
+    if not target:
+        raise ValueError("empty skill module target")
+    if target.endswith(".py") or "/" in target or "\\" in target:
+        if skill_dir is None:
+            raise ValueError(f"skill_dir is required for relative script target: {target!r}")
+        rel = Path(target)
+        if rel.is_absolute() or ".." in rel.parts or "\\" in target:
+            raise ValueError(f"skill script target escapes skill directory: {target!r}")
+        root = skill_dir.resolve()
+        script_path = (skill_dir / rel).resolve()
+        if not script_path.is_relative_to(root) or not script_path.is_file():
+            raise FileNotFoundError(f"skill script not found inside {root}: {target!r}")
+        safe_skill = skill_dir.name.replace("-", "_")
+        safe_stem = script_path.stem.replace("-", "_")
+        mod_name = f"_dalton_skill_script_{safe_skill}_{safe_stem}"
+        cached = sys.modules.get(mod_name)
+        if cached is not None and getattr(cached, "__file__", None) == str(script_path):
+            return cached
+        mod_spec = importlib.util.spec_from_file_location(mod_name, script_path)
+        if mod_spec is None or mod_spec.loader is None:
+            raise ImportError(f"cannot load skill script {script_path}")
+        module = importlib.util.module_from_spec(mod_spec)
+        sys.modules[mod_name] = module
+        try:
+            mod_spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(mod_name, None)
+            raise
+        return module
+    return importlib.import_module(target)
+
+
+def load_skill_callable(spec: str, *, skill_dir: Path | None = None) -> Callable[..., Any]:
+    """Load ``<module>:<attr>`` or skill-relative ``<path/to/script.py>:<attr>``."""
+    target, sep, attr = spec.partition(":")
+    if not sep or not target or not attr:
+        raise ValueError(f"invalid skill callable spec: {spec!r}")
+    module = load_skill_module(target, skill_dir=skill_dir)
+    fn = getattr(module, attr)
+    if not callable(fn):
+        raise TypeError(f"attribute {attr!r} in {target!r} is not callable")
+    return fn
 
 
 @dataclass(frozen=True)
@@ -66,6 +115,7 @@ class ReportSkill:
     profile_labels: Mapping[str, Mapping[str, str]] = MappingProxyType({})
     radar: str | None = None
     journal_cross_workspace: bool = False
+    skill_dir: Path | None = None
 
     @property
     def declares_profiles(self) -> bool:
@@ -74,9 +124,10 @@ class ReportSkill:
     def profiles(self) -> tuple[str, ...]:
         """The declared profiles. Raises ``ReportProfilesUnavailable`` when the provider fails."""
         if self.profiles_provider:
-            module_name, _, attr = self.profiles_provider.partition(":")
             try:
-                return tuple(getattr(importlib.import_module(module_name), attr)())
+                return tuple(
+                    load_skill_callable(self.profiles_provider, skill_dir=self.skill_dir)()
+                )
             except Exception as exc:
                 logger.warning("report profiles provider failed for %s", self.name, exc_info=True)
                 raise ReportProfilesUnavailable(self.name) from exc
@@ -122,6 +173,7 @@ def _build(skills_dir: Path) -> Mapping[str, ReportSkill]:
             radar=str(meta.get("report_radar") or "").strip()
             or ("owner_watchlist" if meta.get("reads_owner_watchlist") is True else None),
             journal_cross_workspace=meta.get("journal_cross_workspace") is True,
+            skill_dir=skills_dir / name,
         )
         if (
             skill.declares_profiles

@@ -144,7 +144,12 @@ def test_profile_accepts_only_named_profiles() -> None:
 def test_report_profiles_accepts_dynamic_bullbear_config_without_code_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from src.dalton.report_skills import load_skill_module, report_skills
+
+    tracker_cfg = load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
 
     skill_dir = tmp_path / "dalton-bullbear-tracker"
     (skill_dir / "config").mkdir(parents=True)
@@ -191,7 +196,7 @@ def test_report_profiles_accepts_dynamic_bullbear_config_without_code_change(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(bullbear_tickers, "BULLBEAR_SKILL_DIR", skill_dir)
+    monkeypatch.setattr(tracker_cfg, "SKILL_DIR", skill_dir)
 
     assert "newco-tracker" in REPORT_PROFILES
     assert "nocard-tracker" not in REPORT_PROFILES
@@ -208,14 +213,25 @@ def test_report_profiles_accepts_dynamic_bullbear_config_without_code_change(
 def test_parse_report_profile_logs_and_is_unavailable_when_tracker_config_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from src.dalton import bullbear_tickers
-    from src.dalton.report_skills import ReportProfilesUnavailable
+    from harness.agent.middleware.skills import dalton_registry
+    from src.dalton.report_skills import (
+        ReportProfilesUnavailable,
+        clear_report_skills_cache,
+    )
 
-    missing_cfg = tmp_path / "does_not_exist" / "tracker_config.py"
-    monkeypatch.setattr(bullbear_tickers, "_TRACKER_CONFIG_PATH", missing_cfg)
-    with caplog.at_level("WARNING"), pytest.raises(ReportProfilesUnavailable):
-        parse_report_profile(_profile("msft-tracker"))
-    assert any("missing" in rec.message.lower() for rec in caplog.records)
+    fake_skills = tmp_path / "skills"
+    fake_bb = fake_skills / "dalton-bullbear-tracker"
+    fake_bb.mkdir(parents=True)
+    real_skill_md = dalton_registry.DALTON_SKILLS_DIR / "dalton-bullbear-tracker" / "SKILL.md"
+    (fake_bb / "SKILL.md").write_text(real_skill_md.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", fake_skills)
+    clear_report_skills_cache()
+    try:
+        with caplog.at_level("WARNING"), pytest.raises(ReportProfilesUnavailable):
+            parse_report_profile(_profile("msft-tracker"))
+    finally:
+        clear_report_skills_cache()
+    assert "dalton-bullbear-tracker" in caplog.text
 
 
 def test_profile_absent_is_not_invalid_and_malformed_is() -> None:

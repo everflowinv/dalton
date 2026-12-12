@@ -271,7 +271,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-company-background": {
@@ -337,7 +337,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-earnings-calendar": {
@@ -424,7 +424,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-humanoid-robot-weekly": {
@@ -434,7 +434,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-idea-generation": {
@@ -683,7 +683,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-topic-research": {
@@ -714,7 +714,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-vip-news-alert": {
@@ -724,7 +724,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     },
     "dalton-weekly-review": {
@@ -764,7 +764,7 @@
       "in_list_skills": true,
       "in_sandbox": true,
       "requires": [
-        "dalton-bullbear-tracker"
+        "dalton-conventions"
       ]
     }
   },

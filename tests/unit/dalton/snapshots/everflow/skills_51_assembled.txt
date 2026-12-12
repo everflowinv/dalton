@@ -9748,6 +9748,7 @@ description: "为已运行的 AI 金融日报读完本批输入并写固定栏�
 report_profiles: [ai-finance-daily]
 report_profile_labels: {ai-finance-daily: {zh-CN: "AI + 金融日报", en-US: "AI + Finance Daily"}}
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # AI 金融日报
@@ -10956,14 +10957,22 @@ python .agents/skills/dalton-bullbear/scripts/bb_check.py <draft_or_main.md>
 ---
 name: dalton-bullbear-tracker
 description: "无人值守的公司日常多空跟踪（按 config/<TICKER>.json 支持任意已配置公司）：读工作底稿和本轮材料，判断重要变化；有重要变化时生成卡片，并在接收方确认发送后本地提交（commit）；无重要变化时本地提交并静默。"
-report_profiles_provider: "src.dalton.bullbear_tickers:bullbear_report_profiles"
+report_profiles_provider: "scripts/tracker_config.py:bullbear_report_profiles"
 report_profile_inference: ticker
-unsupported_ticker_explainer: "src.dalton.bullbear_tickers:explain_unsupported_bullbear_ticker"
+unsupported_ticker_explainer: "scripts/tracker_config.py:explain_unsupported_ticker"
 shared_helper_scripts: [scripts/md_to_report_cards.py]
 helper_report_profiles: [market-alert-ta-screen]
 report_profile_labels: {market-alert-ta-screen: {zh-CN: "技术面异动筛选", en-US: "Technical Alert Screen"}}
 depends_on_skills: [dalton-thesis-delta, dalton-conventions, dalton-model]
 requires_capabilities: [fund_automations]
+release: everflow_only
+config_source_pruning:
+  capability_flags:
+    alphaengine: {source_key: alphaengine, disabled_flag: true}
+    community_sources: {source_key: x}
+  server_flags:
+    dalton_sec: sec
+  internal_routes: true
 ---
 
 # 公司日常多空跟踪（`dalton-bullbear-tracker`）
@@ -11050,7 +11059,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
 
 1. 若尚未重生成过卡片（`review.json` 里没有 `rebuild_report_run_id`）：用当前渲染器从本轮已保存的 `research/tracker/<run_id>/card.md` 重新生成一份卡片到新文件 `research/tracker/<run_id>/card-rebuild.json`（保留原 `card.json` 字节），并以新报告标识 `<原report_run_id>-rebuild` 登记：
    ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/render_card.py \
+   python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
      --ticker <TICKER> \
      --workspace-dir <workspace> \
      --run-id <run_id> \
@@ -11163,7 +11172,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py x-pool remove \
 按研究规则写 `research/tracker/<run_id>/card.md`。构造卡片：
 
 ```bash
-python3 .agents/skills/dalton-bullbear-tracker/scripts/render_card.py \
+python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
   --ticker <TICKER> \
   --workspace-dir <workspace> \
   --run-id <run_id> \
@@ -11242,7 +11251,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/md_to_report_cards.py \
   <报告.md> --title-from-first-line --out <cards.json>
 ```
 
-脚本复用本目录 `render_card.py` 的共享分卡渲染器，按飞书硬上限（每卡 30,720 字节、200 元素、5 个表格）自动分卡，移除本地图片路径与 `IMG:` 标记并在末卡末尾注明「图表见 Dalton」。传 `--title "<标题>"` 可覆盖首行标题，省略 `--out` 时直接向标准输出打印卡片数组；使用 `--out` 时读取输出文件并把解析后的数组直接传给 `automation_report(action="submit", ..., cards=<数组>)`。
+脚本复用共享分卡渲染器（`dalton-conventions/scripts/render_card.py`），按飞书硬上限（每卡 30,720 字节、200 元素、5 个表格）自动分卡，移除本地图片路径与 `IMG:` 标记并在末卡末尾注明「图表见 Dalton」。传 `--title "<标题>"` 可覆盖首行标题，省略 `--out` 时直接向标准输出打印卡片数组；使用 `--out` 时读取输出文件并把解析后的数组直接传给 `automation_report(action="submit", ..., cards=<数组>)`。
 
 --- FILE: dalton-bullbear-tracker/references/amzn-rules.md ---
 # AMZN 跟踪研究与写作规则
@@ -11383,7 +11392,7 @@ X 重点跟踪 Anthropic 官方账号（如 `@AnthropicAI`）及管理层账号�
 
 日常跟踪只改工作区 `research/tracker/thesis.md`。导入档案 `research/tracker/imported-<ticker小写>/thesis.md` 保持原字节。工作区根目录的财报 `thesis.md` 和 `data/thesis.json` 不是这份工作底稿，不覆盖，也不把工作底稿写进通用知识 JSON。
 
-网页检索与抓取用 WebSearch 与 WebFetch。内部研究（`dalton_company_wiki`、`dalton_sales_notes`、`dalton_tmtb`、`dalton_funda_ai`、`dalton_research_all`）、AlphaEngine（`dalton_alphaengine`）和 SEC 公告（`dalton_sec`）调用对应的独立连接器。卡片文件由 `scripts/render_card.py` 构造，发送由 `automation_report` 完成。
+网页检索与抓取用 WebSearch 与 WebFetch。内部研究（`dalton_company_wiki`、`dalton_sales_notes`、`dalton_tmtb`、`dalton_funda_ai`、`dalton_research_all`）、AlphaEngine（`dalton_alphaengine`）和 SEC 公告（`dalton_sec`）调用对应的独立连接器。卡片文件由 `scripts/tracker_card.py` 构造，发送由 `automation_report` 完成。
 
 ## 工作底稿要保住的内容
 
@@ -12777,7 +12786,7 @@ description: "无人值守的中国消费周报：按超额中位数与证据门
 report_profiles: [china-consumer-weekly]
 report_profile_labels: {china-consumer-weekly: {zh-CN: "中国消费周报", en-US: "China Consumer Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---
@@ -17939,7 +17948,7 @@ name: dalton-daily-filing-alert
 description: "无人值守的覆盖池公告日报：扫描美股 SEC 与中港公告，分层摘要，并用 automation_report 提交卡片。"
 report_profiles: [daily-filing-alert]
 report_profile_labels: {daily-filing-alert: {zh-CN: "每日公告提醒", en-US: "Daily Filing Alert"}}
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 
@@ -21727,7 +21736,7 @@ description: "无人值守的美国与日本消费周报：按本币超额、跨
 report_profiles: [global-consumer-weekly]
 report_profile_labels: {global-consumer-weekly: {zh-CN: "全球消费周报", en-US: "Global Consumer Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---
@@ -24122,7 +24131,7 @@ description: "无人值守的人形机器人行业周报：按证据门槛扫描
 report_profiles: [humanoid-robot-weekly]
 report_profile_labels: {humanoid-robot-weekly: {zh-CN: "人形机器人周报", en-US: "Humanoid Robotics Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---
@@ -27385,6 +27394,7 @@ report_profiles: [market-digest-am, market-digest-pm]
 report_profile_labels: {market-digest-am: {zh-CN: "盘前市场摘要", en-US: "Pre-Market Digest"}, market-digest-pm: {zh-CN: "盘后市场摘要", en-US: "Post-Market Digest"}}
 report_profile_inference: am_pm
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # 市场晨报 / 晚报
@@ -28649,6 +28659,7 @@ description: Execute podcast weekly secondary proofreading, Feishu doc publishin
 report_profiles: [podcast-weekly]
 report_profile_labels: {podcast-weekly: {zh-CN: "播客周报", en-US: "Podcast Weekly"}}
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # dalton-podcast-weekly
@@ -32590,7 +32601,7 @@ description: "无人值守的中美 ToB 软件与信息服务周报：按 120 �
 report_profiles: [tob-industry-weekly]
 report_profile_labels: {tob-industry-weekly: {zh-CN: "ToB 行业周报", en-US: "ToB Industry Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---
@@ -34245,7 +34256,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 --- FILE: dalton-transcript-polish/SKILL.md ---
 ---
 name: dalton-transcript-polish
-description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区（或按要求写飞书）并由 ingest_research 分流入库。"
+description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区并由 ingest_research 分流入库。"
 command: transcribe
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [transcription]
@@ -34783,7 +34794,7 @@ description: "无人值守的美股周涨跌幅共性周报：按脚本榜单合
 report_profiles: [us-weekly-movers]
 report_profile_labels: {us-weekly-movers: {zh-CN: "美股周度异动", en-US: "US Weekly Movers"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 
@@ -34964,7 +34975,7 @@ name: dalton-vip-news-alert
 description: "无人值守的 VIP 动态速递：汇总七位人物过去 24 小时的采访、新闻与社交动态，并用 automation_report 提交卡片。"
 report_profiles: [vip-news-alert]
 report_profile_labels: {vip-news-alert: {zh-CN: "重要资讯快讯", en-US: "VIP News Alert"}}
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 
@@ -35937,7 +35948,7 @@ name: dalton-x-accounts-daily
 description: "无人值守的 X 账号日报：读取四个固定账号过去 24 小时推文，逐条中文摘要，并用 automation_report 提交卡片。"
 report_profiles: [x-accounts-daily]
 report_profile_labels: {x-accounts-daily: {zh-CN: "X 账号日报", en-US: "X Accounts Daily"}}
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 

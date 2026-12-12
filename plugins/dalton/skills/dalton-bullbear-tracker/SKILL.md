@@ -1,14 +1,22 @@
 ---
 name: dalton-bullbear-tracker
 description: "无人值守的公司日常多空跟踪（按 config/<TICKER>.json 支持任意已配置公司）：读工作底稿和本轮材料，判断重要变化；有重要变化时生成卡片，并在接收方确认发送后本地提交（commit）；无重要变化时本地提交并静默。"
-report_profiles_provider: "src.dalton.bullbear_tickers:bullbear_report_profiles"
+report_profiles_provider: "scripts/tracker_config.py:bullbear_report_profiles"
 report_profile_inference: ticker
-unsupported_ticker_explainer: "src.dalton.bullbear_tickers:explain_unsupported_bullbear_ticker"
+unsupported_ticker_explainer: "scripts/tracker_config.py:explain_unsupported_ticker"
 shared_helper_scripts: [scripts/md_to_report_cards.py]
 helper_report_profiles: [market-alert-ta-screen]
 report_profile_labels: {market-alert-ta-screen: {zh-CN: "技术面异动筛选", en-US: "Technical Alert Screen"}}
 depends_on_skills: [dalton-thesis-delta, dalton-conventions, dalton-model]
 requires_capabilities: [fund_automations]
+release: everflow_only
+config_source_pruning:
+  capability_flags:
+    alphaengine: {source_key: alphaengine, disabled_flag: true}
+    community_sources: {source_key: x}
+  server_flags:
+    dalton_sec: sec
+  internal_routes: true
 ---
 
 # 公司日常多空跟踪（`dalton-bullbear-tracker`）
@@ -95,7 +103,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
 
 1. 若尚未重生成过卡片（`review.json` 里没有 `rebuild_report_run_id`）：用当前渲染器从本轮已保存的 `research/tracker/<run_id>/card.md` 重新生成一份卡片到新文件 `research/tracker/<run_id>/card-rebuild.json`（保留原 `card.json` 字节），并以新报告标识 `<原report_run_id>-rebuild` 登记：
    ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/render_card.py \
+   python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
      --ticker <TICKER> \
      --workspace-dir <workspace> \
      --run-id <run_id> \
@@ -208,7 +216,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py x-pool remove \
 按研究规则写 `research/tracker/<run_id>/card.md`。构造卡片：
 
 ```bash
-python3 .agents/skills/dalton-bullbear-tracker/scripts/render_card.py \
+python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
   --ticker <TICKER> \
   --workspace-dir <workspace> \
   --run-id <run_id> \
@@ -287,4 +295,4 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/md_to_report_cards.py \
   <报告.md> --title-from-first-line --out <cards.json>
 ```
 
-脚本复用本目录 `render_card.py` 的共享分卡渲染器，按飞书硬上限（每卡 30,720 字节、200 元素、5 个表格）自动分卡，移除本地图片路径与 `IMG:` 标记并在末卡末尾注明「图表见 Dalton」。传 `--title "<标题>"` 可覆盖首行标题，省略 `--out` 时直接向标准输出打印卡片数组；使用 `--out` 时读取输出文件并把解析后的数组直接传给 `automation_report(action="submit", ..., cards=<数组>)`。
+脚本复用共享分卡渲染器（`dalton-conventions/scripts/render_card.py`），按飞书硬上限（每卡 30,720 字节、200 元素、5 个表格）自动分卡，移除本地图片路径与 `IMG:` 标记并在末卡末尾注明「图表见 Dalton」。传 `--title "<标题>"` 可覆盖首行标题，省略 `--out` 时直接向标准输出打印卡片数组；使用 `--out` 时读取输出文件并把解析后的数组直接传给 `automation_report(action="submit", ..., cards=<数组>)`。

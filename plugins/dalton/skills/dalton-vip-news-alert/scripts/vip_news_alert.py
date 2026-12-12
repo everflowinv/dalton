@@ -894,6 +894,7 @@ def filter_raw(
     wire_ok = 0
     wires = _index_accounts(raw.get("wires") or raw.get("accounts"), WIRE_ACCOUNTS)
     for account in WIRE_ACCOUNTS:
+        raw_wire = wires.get(account)
         (
             ok,
             items,
@@ -903,35 +904,47 @@ def filter_raw(
             oldest_returned,
             has_fetched_key,
             has_returned_key,
-        ) = _wire_bucket(wires.get(account))
+        ) = _wire_bucket(raw_wire)
         if account not in wires:
             ok = False
+        public_search = isinstance(raw_wire, dict) and raw_wire.get("source") == "x_search"
         if not ok:
-            notes.append(f"{account} 时间线没有返回")
+            if public_search:
+                notes.append(f"{account} 未找到可引用帖子（覆盖未知）")
+            else:
+                notes.append(f"{account} 时间线没有返回")
             continue
         wire_ok += 1
-        incomplete, display_oldest = _evaluate_wire_coverage(
-            has_more=has_more,
-            truncated=truncated,
-            oldest_fetched=oldest_fetched,
-            oldest_returned=oldest_returned,
-            has_fetched_key=has_fetched_key,
-            has_returned_key=has_returned_key,
-            items=items,
-            window_start=start,
-        )
-        if incomplete:
-            notes.append(_incomplete_wire_note(account, display_oldest))
+        in_window_count = 0
         for item in items:
             norm = _normalize_wire(item, account)
             if norm is None or not in_window(norm["moment"], start, end):
                 continue
+            in_window_count += 1
             matched = match_person(norm["text"], selected)
             if matched is None:
                 continue
             if not dedupe.keep(url=norm["url"], title=norm["title"], status_id=norm["status_id"]):
                 continue
             buckets[matched]["wire"].append(_public_wire(norm))
+        if public_search:
+            if in_window_count == 0:
+                notes.append(f"{account} 未找到可引用帖子（覆盖未知）")
+            else:
+                notes.append(f"{account} 公开搜索覆盖未知，窗口内可能还有未取回的帖子")
+        else:
+            incomplete, display_oldest = _evaluate_wire_coverage(
+                has_more=has_more,
+                truncated=truncated,
+                oldest_fetched=oldest_fetched,
+                oldest_returned=oldest_returned,
+                has_fetched_key=has_fetched_key,
+                has_returned_key=has_returned_key,
+                items=items,
+                window_start=start,
+            )
+            if incomplete:
+                notes.append(_incomplete_wire_note(account, display_oldest))
 
     video_ok = 0
     video_in = _index_accounts(raw.get("videos"), tuple(selected_keys))

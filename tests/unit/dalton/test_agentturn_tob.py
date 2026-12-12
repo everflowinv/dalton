@@ -207,8 +207,8 @@ def test_skill_frontmatter_and_registry() -> None:
     assert meta["name"] == SKILL_NAME
     assert "触发词" not in meta["description"]
     assert len(meta["description"]) <= 120
-    assert (SKILL_NAME, None, ("dalton-bullbear-tracker",)) in _DALTON_SKILL_SPECS
-    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-bullbear-tracker",)
+    assert (SKILL_NAME, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
+    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-conventions",)
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].command is None
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].description == meta["description"].strip()
     assert PROFILE in REPORT_PROFILES
@@ -761,7 +761,7 @@ def test_call_rows_read_the_probe_envelopes() -> None:
 
 def test_tob_render_card_schema_2_shared_builder(tmp_path: Path) -> None:
     cli = _cli()
-    shared_renderer = (SKILLS / "dalton-bullbear-tracker" / "scripts" / "render_card.py").resolve()
+    shared_renderer = (SKILLS / "dalton-conventions" / "scripts" / "render_card.py").resolve()
     io_mod = cli._card_io()
     assert io_mod.find_renderer().resolve() == shared_renderer
     loaded_renderer = io_mod.load_renderer_module()
