@@ -22,10 +22,12 @@ from src.dalton.capabilities import (
     has_any_research_connector_capability,
 )
 from src.dalton.integrations import market_digest_mail as md_mail
-from src.dalton.tools import (
+from plugins.dalton_data.backend.tools import (
     ai_finance_inputs_tools,
     ai_finance_report_tools,
     ai_finance_signals_tools,
+)
+from src.dalton.tools import (
     market_digest_output_tools,
     market_digest_tools,
 )

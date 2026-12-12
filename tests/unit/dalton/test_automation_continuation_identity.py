@@ -13,7 +13,7 @@ import pytest
 from psycopg._queries import PostgresQuery
 from psycopg.adapt import Transformer
 
-from src.dalton.database import ai_finance as ai_finance_db
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db
 from src.dalton.database import automation_reports as reports_db
 from src.dalton.automations.report_continuation import extract_automation_turn_identity
 from src.server.database import automation_executions as exec_db
@@ -442,7 +442,10 @@ async def test_continuation_turn_inherits_identity_and_passes_delivery_tool_chec
     assert reports_db.check_execution_identity(locked_exec_row, db_ident) is None
 
     cur = _CapturingCursor(fetchone_value=locked_exec_row)
-    with patch("src.dalton.database.ai_finance.lock_report_execution", AsyncMock(return_value=locked_exec_row)):
+    with patch(
+        "plugins.dalton_data.backend.database.ai_finance.lock_report_execution",
+        create_autospec(ai_finance_db.lock_report_execution, return_value=locked_exec_row),
+    ):
         auth_res = await ai_finance_db.authorize_ai_finance_execution(
             user_id=db_ident["user_id"],
             workspace_id=db_ident["workspace_id"],

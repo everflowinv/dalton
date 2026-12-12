@@ -502,7 +502,7 @@
 | `SUPABASE_PUBLISHABLE_KEY` | `src/dalton/settings.py` | Supabase 客户端公开匿名密钥 | `src/dalton/settings.py`, `src/dalton/invites.py` | 启动 / 请求读取 | 重建 `backend` 容器 | 否 |
 | `SUPABASE_SECRET_KEY` | `src/dalton/settings.py` | Supabase 服务端管理私钥（创建受邀账号等使用） | `src/dalton/settings.py`, `src/dalton/invites.py` | 每次调用管理接口时读取 | 重建 `backend` 容器 | 否 |
 | `DALTON_MARKET_DIGEST_OWNER_ID` | `src/dalton/settings.py` | 内部每日市场晨报任务归属用户 ID | `src/dalton/settings.py` | 任务执行时读取 | 重建 `backend` 容器 | 否 |
-| `DALTON_AI_FINANCE_OWNER_USER_ID` | `src/dalton/settings.py` | 内部 AI 金融专题跟踪任务归属用户 ID | `src/dalton/settings.py` | 任务执行时读取 | 重建 `backend` 容器 | 否 |
+| `DALTON_AI_FINANCE_OWNER_USER_ID` | `plugins/dalton_data/backend/settings.py` | 内部 AI 金融专题跟踪任务归属用户 ID | `plugins/dalton_data/backend/settings.py` | 任务执行时读取 | 重建 `backend` 容器 | 否 |
 | `DALTON_TRACKING_CARD_CHAT_ID` | `plugins/dalton_data/data_jobs/manifest.yaml`（`automation_skip_chat_env`） | 追踪卡片飞书群 ID（填写裸 `oc_...` 或 `feishu:chat:<id>`；同时兼容旧名 `DALTON_EVE_TRACKING_CHAT_ID`）；发往这个群的自动化完成通知会跳过 | `src/dalton/data_jobs/manifest.py` | 任务投递时读取 | 重建 `backend` 容器 | 否 |
 | `DALTON_XAI_OAUTH_CLIENT_ID` | `src/dalton/llm/providers/xai_grok/oauth.py` | 内部原生订阅模型 xAI OAuth 客户端 ID | `src/dalton/llm/providers/xai_grok/oauth.py` | 发起内部订阅授权时 | 重建 `backend` 容器 | 否 |
 | `DALTON_CODEX_CLIENT_VERSION` | `src/dalton/settings.py` | 内部 Codex 订阅通道协议客户端版本号 | `src/dalton/settings.py` | 构造请求头时读取 | 重建 `backend` 容器 | 否 |

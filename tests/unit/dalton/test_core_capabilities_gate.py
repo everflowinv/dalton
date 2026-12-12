@@ -64,7 +64,11 @@ from src.dalton.settings import (
     get_dalton_channel_gateway_url,
     get_dalton_config,
 )
-from src.dalton.tools import DALTON_TOOL_REGISTRY, build_dalton_tools
+from src.dalton.tools import (
+    _invoke_tool_builder,
+    build_dalton_tools,
+    effective_dalton_tool_registry,
+)
 from src.dalton.tools import conversation_tools as conversation_tools_mod
 from src.dalton.tools import ingest_tools as ingest_tools_mod
 from src.dalton.tools import wiki_tools as wiki_tools_mod
@@ -600,7 +604,7 @@ class TestDaltonToolsRegistrationGate:
         assert discovered, "Expected to construct BaseTool instances from src/dalton/tools/"
 
         registered_by_module: dict[str, set[str]] = {}
-        for entry in DALTON_TOOL_REGISTRY:
+        for entry in effective_dalton_tool_registry():
             valid_cap = (
                 entry.capability is CORE_CAPABILITY
                 or isinstance(entry.capability, CapabilityId)
@@ -613,8 +617,23 @@ class TestDaltonToolsRegistrationGate:
             assert valid_cap, (
                 f"Tool registration {entry.id!r} has invalid capability={entry.capability!r}"
             )
-            mod_file = entry.module.rsplit(".", 1)[-1] + ".py"
-            registered_by_module.setdefault(mod_file, set()).update(entry.tool_names)
+            if entry.module.startswith("src.dalton.tools."):
+                mod_file = entry.module.rsplit(".", 1)[-1] + ".py"
+                registered_by_module.setdefault(mod_file, set()).update(entry.tool_names)
+            else:
+                built_names: set[str] = set()
+                for role in sorted(entry.roles):
+                    built_names.update(
+                        t.name
+                        for t in _invoke_tool_builder(
+                            entry,
+                            role=role,
+                            filesystem_backend=None,
+                        )
+                    )
+                assert built_names == set(entry.tool_names), (
+                    f"Extension tool registration {entry.id!r} tool_names mismatch"
+                )
 
         unregistered: list[str] = []
         for fname, names in sorted(discovered.items()):
@@ -637,7 +656,7 @@ class TestDaltonToolsRegistrationGate:
     def test_no_explicit_proprietary_tool_is_marked_core(self) -> None:
         """Item 11 (grok 2): independent check that proprietary tools are never tagged CORE_CAPABILITY."""
         wrongly_core: list[str] = []
-        for entry in DALTON_TOOL_REGISTRY:
+        for entry in effective_dalton_tool_registry():
             if entry.capability is CORE_CAPABILITY:
                 for tname in entry.tool_names:
                     if tname in EXPLICIT_PROPRIETARY_TOOLS:
@@ -649,7 +668,7 @@ class TestDaltonToolsRegistrationGate:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Item 11: individually disable each registered capability and verify its tools actually vanish."""
-        for entry in DALTON_TOOL_REGISTRY:
+        for entry in effective_dalton_tool_registry():
             if entry.capability is CORE_CAPABILITY and not entry.any_capabilities:
                 continue
             _enable_all_capabilities(monkeypatch)
@@ -744,7 +763,7 @@ class TestDaltonToolsRegistrationGate:
         _clean_cap_env(monkeypatch, app_env=app_env)
         manifest = json.loads(EVERFLOW_MANIFEST_PATH.read_text(encoding="utf-8"))
         all_known_dalton_tools = {
-            tname for entry in DALTON_TOOL_REGISTRY for tname in entry.tool_names
+            tname for entry in effective_dalton_tool_registry() for tname in entry.tool_names
         }
 
         for role, key in (

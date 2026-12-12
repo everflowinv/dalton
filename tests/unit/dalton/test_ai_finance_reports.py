@@ -35,17 +35,15 @@ if str(SCRIPTS_DALTON) not in sys.path:
 import researchdata_bridge as rb  # noqa: E402
 from scripts.dalton import ai_finance_reports as reports  # noqa: E402
 from scripts.dalton import ai_finance_signals as signals  # noqa: E402
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
+from plugins.dalton_data.backend.tools import ai_finance_report_tools as report_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database import ai_finance as ai_finance_db  # noqa: E402
 from src.dalton.database.automation_reports import (  # noqa: E402
     automation_report_content_sha256,
     lock_report_execution,
 )
-from src.dalton.settings import (  # noqa: E402
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
-)
-from src.dalton.tools import ai_finance_report_tools as report_tools  # noqa: E402
+from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 from src.dalton.tools import build_dalton_tools  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -578,7 +576,7 @@ def test_product_sources_do_not_name_the_closed_calendar_day() -> None:
     for relative in (
         "scripts/dalton/ai_finance_reports.py",
         "scripts/dalton/ai_finance_signals.py",
-        "src/dalton/tools/ai_finance_report_tools.py",
+        "plugins/dalton_data/backend/tools/ai_finance_report_tools.py",
     ):
         assert "2026-11-11" not in (REPO_ROOT / relative).read_text(encoding="utf-8")
 
@@ -1291,7 +1289,7 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
         submit_automation_report,
     )
     from src.dalton.notify.dispatch import dispatch_automation_report
-    from src.dalton.tools import ai_finance_report_tools as af_tools
+    from plugins.dalton_data.backend.tools import ai_finance_report_tools as af_tools
     from src.dalton.tools import automation_report_tools as auto_tools
 
     md = MARKDOWN.replace("### 来源说明", "核心指标 `16,956.0`（`+46.7%`）。\n\n### 来源说明")

@@ -16,7 +16,7 @@ from langchain_core.tools import BaseTool, tool
 
 from src.dalton.access_tiers import is_internal_or_admin
 from src.dalton.feishu import is_uncertain_bridge_error
-from src.dalton.podcast_weekly_store import (
+from plugins.dalton_data.backend.podcast_weekly_store import (
     DEFAULT_COLLECT_ARTIFACTS,
     PodcastStoreSecurityError,
     PublishInProgressError,

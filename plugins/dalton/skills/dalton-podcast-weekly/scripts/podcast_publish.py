@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish helper for `dalton-podcast-weekly`, delegating state & path guards to `src.dalton.podcast_weekly_store`."""
+"""Publish helper for `dalton-podcast-weekly`, delegating state & path guards to `plugins.dalton_data.backend.podcast_weekly_store`."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any
 def _find_repo_root(start: Path) -> Path:
     resolved = start.resolve()
     for parent in resolved.parents:
-        if (parent / "src" / "dalton" / "podcast_weekly_store.py").is_file():
+        if (parent / "plugins" / "dalton_data" / "backend" / "podcast_weekly_store.py").is_file():
             return parent
     return resolved.parents[5]
 
@@ -23,7 +23,7 @@ _REPO_ROOT = _find_repo_root(Path(__file__))
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from src.dalton.podcast_weekly_store import (  # noqa: E402
+from plugins.dalton_data.backend.podcast_weekly_store import (  # noqa: E402
     PodcastStoreSecurityError,
     RecordUnreadableError,
     abandon_pending_report,

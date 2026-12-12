@@ -78,13 +78,15 @@ from src.dalton.settings import (
     is_dalton_multiuser_auth_enabled,
     is_dalton_sharing_auth_enabled,
 )
+from plugins.dalton_data.backend.tools import (
+    podcast_weekly_tools as podcast_tools_mod,
+)
 from src.dalton.tools import (
     automation_report_tools as auto_report_mod,
     colleague_workspace_tools as cw_mod,
     feishu_tools as feishu_tools_mod,
     knowledge_tools as kt_mod,
     monitor_tools as monitor_tools_mod,
-    podcast_weekly_tools as podcast_tools_mod,
     report_delivery_tools as report_delivery_mod,
 )
 from src.dalton.web_search.formatting import _UNTRUSTED_WRAPPER_RE

@@ -25,7 +25,7 @@ import pytest
 
 from scripts.dalton.ai_finance.prepare import prepare_batch
 from scripts.dalton import ai_finance_access as access
-from src.dalton.settings import get_ai_finance_owner_user_id
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 OWNER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

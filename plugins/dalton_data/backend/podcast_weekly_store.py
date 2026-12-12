@@ -19,7 +19,7 @@ from typing import Any
 from src.dalton.settings import get_dalton_host_var_dir
 
 HK_TZ = timezone(timedelta(hours=8))
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CHANNELS_PATH = (
     REPO_ROOT
     / "plugins"

@@ -19,12 +19,13 @@ import httpx
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, tool
 
-from src.dalton.access_tiers import is_internal_or_admin
-from src.dalton.database.ai_finance import PROFILE, authorize_ai_finance_execution
-from src.dalton.settings import (
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
+from plugins.dalton_data.backend.database.ai_finance import (
+    PROFILE,
+    authorize_ai_finance_execution,
 )
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
+from src.dalton.access_tiers import is_internal_or_admin
+from src.dalton.settings import resolve_fund_automation_internal_target
 from src.dalton.automations.report_continuation import (
     extract_automation_turn_identity,
 )

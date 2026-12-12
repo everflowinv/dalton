@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import importlib
 import json
 import logging
 import os
@@ -580,3 +581,35 @@ def should_skip_unmounted_partial_override(fields: Mapping[str, Any]) -> bool:
         logger.debug("Skipping partial MCP override for unmounted server %r", fields.get("name"))
         return True
     return False
+
+
+@dataclass(frozen=True)
+class BackendExtensions:
+    """Backend tool registrations and FastAPI routers exported by ``plugins/*/backend/extensions.py``."""
+
+    tools: tuple[Any, ...] = ()
+    routers: tuple[Any, ...] = ()
+
+
+@lru_cache(maxsize=1)
+def _load_backend_extensions_cached(plugins_root: Path) -> BackendExtensions:
+    tools: list[Any] = []
+    routers: list[Any] = []
+    for ext_path in sorted(plugins_root.glob("*/backend/extensions.py")):
+        mod = importlib.import_module(f"plugins.{ext_path.parents[1].name}.backend.extensions")
+        tools.extend(mod.TOOL_REGISTRATIONS)
+        routers.extend(mod.ROUTERS)
+    return BackendExtensions(tools=tuple(tools), routers=tuple(routers))
+
+
+def load_backend_extensions() -> BackendExtensions:
+    """Discover ``*/backend/extensions.py`` under the repo ``plugins/`` root.
+
+    Returns empty ``BackendExtensions`` in core profile (``src.dalton.profile.is_core_profile``).
+    Any import or missing-export error in an existing file propagates directly.
+    """
+    from src.dalton.profile import is_core_profile
+
+    if is_core_profile():
+        return BackendExtensions()
+    return _load_backend_extensions_cached(_BUILTIN_PLUGINS_DIR)

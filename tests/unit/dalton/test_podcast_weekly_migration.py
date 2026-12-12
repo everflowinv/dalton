@@ -30,7 +30,7 @@ def frozen_hk_now(monkeypatch: pytest.MonkeyPatch):
     """
     from datetime import datetime as _dt
 
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     class _Frozen(_dt):
         @classmethod
@@ -987,9 +987,9 @@ async def test_backend_podcast_weekly_tools_auth_path_guard_and_resumable_docs(
     monkeypatch: pytest.MonkeyPatch,
     frozen_hk_now,
 ) -> None:
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
     from src.dalton.tools import build_dalton_tools
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     assert "podcast_weekly_read" not in {t.name for t in build_dalton_tools("analyst", user_tier="external")}
     assert "podcast_weekly_write" not in {t.name for t in build_dalton_tools("chief_of_staff", user_tier="external")}
@@ -1249,7 +1249,7 @@ def test_cross_process_flock_preserves_interleaved_state_updates(tmp_path: Path)
         (
             "import importlib.util, pathlib, sys, time\n"
             f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
-            "from src.dalton import podcast_weekly_store as store\n"
+            "from plugins.dalton_data.backend import podcast_weekly_store as store\n"
             f"spec = importlib.util.spec_from_file_location('pwc', {str(OVERLAY_CLI_PATH)!r})\n"
             "pwc = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(pwc)\n"
@@ -1288,7 +1288,7 @@ def test_cross_process_flock_preserves_interleaved_state_updates(tmp_path: Path)
 
 def test_persisted_chunks_freeze_total_parts_and_content_on_resume(tmp_path: Path) -> None:
     """First prepare_doc freezes chunks + SHA-256 + total_parts; resume ignores source edits/max_chars and >2-part docs cannot complete at part 2."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     out_dir = data_root / "research-outputs" / "podcast-weekly"
@@ -1389,7 +1389,7 @@ def test_stateless_status_hash_determinism_and_cross_day_unreported_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """get_status writes no files, builds deterministic report_run_id hashes, and recovers unreported Day 1 episodes on Day 2."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     # mark_reported stamps reported_at with the real clock, and "already reported today"
     # compares that stamp's Hong Kong date with the queried day. Pin the clock to Day 1 so
@@ -1494,8 +1494,8 @@ async def test_symlinked_podcast_root_dir_rejected_before_resolve(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Symlinked research-outputs/podcast-weekly or state/podcast-weekly inside data_root is rejected pre-resolve."""
-    from src.dalton import podcast_weekly_store as store
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend import podcast_weekly_store as store
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     data_root = tmp_path / "openclaw-data"
     alt_dir = data_root / "research-outputs" / "redirected"
@@ -1597,7 +1597,7 @@ def test_persisted_manifest_overrides_stale_doc_total_parts_and_drops_extra_part
     tmp_path: Path,
 ) -> None:
     """When persisted chunks manifest has 1 part, stale doc total_parts=2 + part=2 are overridden and completing part 1 finishes doc."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     _seed_ready_episode(data_root, vid="ep_shrink")
@@ -1644,7 +1644,7 @@ def test_recovery_from_prior_failure_sets_recovered_flag_and_never_overwrites_ti
     frozen_hk_now,
 ) -> None:
     """Failed episodes recorded via mark_reported trigger recovered=True once published and preserve prior timestamps."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -1756,8 +1756,8 @@ async def test_mark_reported_ignores_unready_unpublished_or_unknown_ids_and_reco
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """mark_reported ignores ready/unknown/already-reported IDs in `ignored` and accepts doc_create_failed_twice."""
-    from src.dalton import podcast_weekly_store as store
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend import podcast_weekly_store as store
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     var_dir = tmp_path / "var_dalton"
     data_root = var_dir / "openclaw-data"
@@ -1818,7 +1818,7 @@ async def test_mark_reported_ignores_unready_unpublished_or_unknown_ids_and_reco
 
 def test_prepare_doc_missing_ledger_returns_ledger_missing(tmp_path: Path) -> None:
     """prepare_doc distinguishes missing episodes.json (ledger_missing) from absent episode entry (episode_not_in_ledger)."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -1840,7 +1840,7 @@ def test_skipped_episode_in_step3_allows_submitting_published_and_retries_next_r
 ) -> None:
     """When one episode completes save_doc and a sibling stays skipped/ready, refreshed status puts the done episode in
     report_success (without the skipped one) so Step 4 submits it and marks it reported without looping back to Step 2."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -1886,7 +1886,7 @@ def test_skipped_episode_in_step3_allows_submitting_published_and_retries_next_r
 
 def test_podcast_publish_cli_mark_reported_and_empty_week_subcommands(tmp_path: Path, frozen_hk_now) -> None:
     """podcast_publish.py mark-reported handles both episode IDs and --empty-date cleanly end-to-end."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     pub = _load_module("podcast_publish_cli_r9", PUBLISH_CLI_PATH)
     ws_root = tmp_path / "ws"
@@ -1980,7 +1980,7 @@ def test_save_pending_report_validation_rejects_mismatch_non_subset_and_duplicat
     tmp_path: Path,
 ) -> None:
     """save_pending_report rejects non-matching run_id, non-subset video IDs, bad empty_week args, and duplicates."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -2078,7 +2078,7 @@ def test_pending_report_resubmit_deletion_guard_and_same_day_new_episode_isolati
 ) -> None:
     """resubmit_pending stays immutable across days, mark_reported deletes pending only on matching run_id,
     allows already-reported IDs without overwriting, and isolates newly added same-day episodes into a fresh report."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -2175,8 +2175,8 @@ async def test_backend_tools_save_pending_report_and_mark_reported_with_autospec
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Backend tools and CLI cleanly support save_pending_report -> mark_reported with create_autospec spies."""
-    from src.dalton import podcast_weekly_store as store
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend import podcast_weekly_store as store
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     var_dir = tmp_path / "var_dalton"
     data_root = var_dir / "openclaw-data"
@@ -2280,9 +2280,9 @@ async def test_abandon_pending_report_guards_and_r2_r3_revision_progression(
 ) -> None:
     """abandon_pending_report rejects same-day and mismatching run_id, moves expired pending_report to
     reported.json['abandoned'] without marking episodes, advances hash run_id to -r2/-r3, and works via tool & CLI."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
     from src.dalton.database import automation_reports
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     var_dir = tmp_path / "var_dalton"
     data_root = var_dir / "openclaw-data"
@@ -2425,7 +2425,7 @@ def test_empty_week_cross_day_reported_at_prevents_same_day_duplicate_empty_week
 ) -> None:
     """When yesterday's empty_week confirms delivery today, _has_report_on_date matches reported_at HK date
     so same-day status returns nothing_to_report instead of firing a duplicate empty_week message."""
-    from src.dalton import podcast_weekly_store as store
+    from plugins.dalton_data.backend import podcast_weekly_store as store
 
     data_root = tmp_path / "openclaw-data"
     (data_root / "state" / "podcast-weekly").mkdir(parents=True)
@@ -2462,8 +2462,8 @@ def _setup_podcast_tool_env(
     *,
     internal_user: str = "usr_internal",
 ):
-    from src.dalton import podcast_weekly_store as store
-    from src.dalton.tools import podcast_weekly_tools as pwt
+    from plugins.dalton_data.backend import podcast_weekly_store as store
+    from plugins.dalton_data.backend.tools import podcast_weekly_tools as pwt
 
     var_dir = tmp_path / "var_dalton"
     data_root = var_dir / "openclaw-data"
@@ -4095,7 +4095,7 @@ async def test_stage_guard_tolerates_parallel_stage_creating_shared_dir(tmp_path
     import subprocess
     from types import SimpleNamespace
 
-    from src.dalton.tools.podcast_weekly_tools import _run_sandbox_guard
+    from plugins.dalton_data.backend.tools.podcast_weekly_tools import _run_sandbox_guard
     from harness.agent.backends.sandbox import SandboxBackend
 
     ws = tmp_path / "ws"
@@ -4267,3 +4267,82 @@ def test_podcast_weekly_config_json_is_included_in_data_assets_drift_sync(tmp_pa
     )
     assert proc.returncode == 0, proc.stderr
     assert cfg_rel in proc.stdout
+
+
+@pytest.mark.asyncio
+async def test_publish_doc_create_and_resume_use_real_default_channels_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After moving podcast_weekly_store to plugins/dalton_data/backend/, default channels.json resolves to the real skill file for both create and resume_append."""
+    from src.dalton.tools import feishu_tools as ft
+
+    store, pwt, data_root = _setup_podcast_tool_env(tmp_path, monkeypatch)
+
+    expected_channels_path = (
+        REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-podcast-weekly" / "references" / "channels.json"
+    )
+    assert store.DEFAULT_CHANNELS_PATH == expected_channels_path
+    assert store.DEFAULT_CHANNELS_PATH.is_file()
+    expected_token = str(json.loads(expected_channels_path.read_text(encoding="utf-8")).get("feishu_folder_token") or "").strip()
+    assert expected_token
+    assert store.channels_folder_token() == expected_token
+
+    long_zh = "\n\n".join(
+        f"第 {i} 段：" + ("默认通道配置建档与续写测试段落。" * 90)
+        for i in range(1, 22)
+    ) + "\n"
+    _write_host_episode(store, data_root, "vid_default_ch_create", include_summary=True, zh_body=long_zh)
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def _bridge_create_and_append(
+        route: str, payload: dict[str, Any], user_id: str | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        calls.append((route, dict(payload)))
+        if route == "doc/create":
+            return {"ok": True, "document_id": "dox_def_ch_1"}
+        if route == "doc/append":
+            return {"ok": True}
+        raise AssertionError(f"Unexpected route: {route}")
+
+    fake_bridge = create_autospec(ft.post_bridge_feishu, spec_set=True, side_effect=_bridge_create_and_append)
+    monkeypatch.setattr(ft, "post_bridge_feishu", fake_bridge)
+    _, write_tool = pwt.create_podcast_weekly_tools()
+
+    # 1) Create path via default channels.json
+    created = json.loads(
+        await write_tool.ainvoke(
+            {"action": "publish_doc", "video_id": "vid_default_ch_create"},
+            config=_tool_config("usr_internal"),
+        )
+    )
+    assert created["ok"] is True
+    assert created["total_parts"] >= 2
+    assert calls[0][0] == "doc/create"
+    assert calls[0][1]["folder_token"] == expected_token
+
+    # 2) Resume-append path via default channels.json (prepare_doc with no channels_path override)
+    _write_host_episode(store, data_root, "vid_default_ch_resume", include_summary=True, zh_body=long_zh)
+    prep = store.prepare_doc(data_root, "vid_default_ch_resume", max_chars=25000)
+    assert prep["ok"] is True and prep["folder_token"] == expected_token and prep["total_parts"] >= 2
+    store.save_doc(
+        data_root,
+        "vid_default_ch_resume",
+        doc_url="https://feishu.cn/docx/dox_def_ch_res",
+        document_id="dox_def_ch_res",
+        zh_title="默认路径续写测试",
+        total_parts=prep["total_parts"],
+        completed_parts=[1],
+        body_complete=False,
+    )
+    calls.clear()
+    resumed = json.loads(
+        await write_tool.ainvoke(
+            {"action": "publish_doc", "video_id": "vid_default_ch_resume"},
+            config=_tool_config("usr_internal"),
+        )
+    )
+    assert resumed["ok"] is True
+    assert resumed["appended_parts"] == list(range(2, prep["total_parts"] + 1))
+    assert [route for route, _ in calls] == ["doc/append"] * (prep["total_parts"] - 1)

@@ -50,15 +50,13 @@ from scripts.dalton.ai_finance.ai_finance_signal_memory import (  # noqa: E402
 )
 from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env  # noqa: E402
 from scripts.dalton.market_digest_inputs import ChildResult, run_json_command  # noqa: E402
+from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
+from plugins.dalton_data.backend.database.ai_finance import authorize_ai_finance_execution  # noqa: E402
+from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
+from plugins.dalton_data.backend.tools import ai_finance_signals_tools as signal_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database import ai_finance as ai_finance_db  # noqa: E402
-from src.dalton.database.ai_finance import authorize_ai_finance_execution  # noqa: E402
 from src.dalton.database.automation_reports import lock_report_execution  # noqa: E402
-from src.dalton.settings import (  # noqa: E402
-    get_ai_finance_owner_user_id,
-    resolve_fund_automation_internal_target,
-)
-from src.dalton.tools import ai_finance_signals_tools as signal_tools  # noqa: E402
+from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 BRIDGE_TOKEN = "bridge-mcp-token-secret"
