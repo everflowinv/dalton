@@ -306,14 +306,11 @@ class LangAlphaDataSource:
             "early_trading_change_percent": session.get("early_trading_change_percent"),
             "late_trading_change": session.get("late_trading_change"),
             "late_trading_change_percent": session.get("late_trading_change_percent"),
-<<<<<<< HEAD
-            # DALTON-HOOK(extended-hours-quotes): Preserve last_trade.last_updated separately
-            # from the composite feed as_of so extended-hours quotes only stamp the trade print time.
-=======
             # Absent for a listing that has not traded in the overnight session.
             "overnight_trading_change": session.get("overnight_trading_change"),
             "overnight_trading_change_percent": session.get("overnight_trading_change_percent"),
->>>>>>> 3e368bc8c
+            # DALTON-HOOK(extended-hours-quotes): Preserve last_trade.last_updated separately
+            # from the composite feed as_of so extended-hours quotes only stamp the trade print time.
             # When the last trade printed: the shown price's own time, which a
             # thin name's newer quote stamp in ``as_of`` does not share.
             "last_trade_at": vendor_epoch_ms((last_trade or {}).get("last_updated")),

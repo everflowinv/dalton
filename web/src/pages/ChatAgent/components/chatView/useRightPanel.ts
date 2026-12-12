@@ -17,12 +17,8 @@ import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
-<<<<<<< HEAD
-import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
-import type { RunModel } from '@/types/chat'; // DALTON-HOOK(subagent-actual-model)
-=======
 import { NO_TRANSCRIPTS, useToolCallLookup, type LaneTranscript, type TranscriptMessage } from './toolCallLookup';
->>>>>>> 3e368bc8c
+import type { RunModel } from '@/types/chat'; // DALTON-HOOK(subagent-actual-model)
 import { useTranscriptReader } from '../filePanel/transcriptStore';
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';

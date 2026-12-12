@@ -266,9 +266,9 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
     assert await browser_view_module.browser_control(sandbox, holder="view-1", action="take") is False
     assert (
         await browser_view_module.browser_navigate(
-            sandbox, holder="view-1", action="open", address="https://example.com"
+            sandbox, holder="view-1", action="open", argument="https://example.com"
         )
-        == "not_running"
+        == browser_view_module.Navigation(False, "not_running")
     )
     browser_view_module.install_soon(sandbox)
     assert not getattr(sandbox, browser_view_module._INSTALL_STARTED, False)

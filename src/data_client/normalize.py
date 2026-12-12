@@ -516,7 +516,6 @@ def symbol_timezone(symbol: str) -> ZoneInfo:
         return ZoneInfo("America/New_York")
 
 
-<<<<<<< HEAD
 def restamp_daily_index(index: Any, day_tz: ZoneInfo | None) -> Any:  # DALTON-HOOK(market-data-fallback)
     """Restamp each daily bar's index entry at midnight in *day_tz*.
 
@@ -526,7 +525,8 @@ def restamp_daily_index(index: Any, day_tz: ZoneInfo | None) -> Any:  # DALTON-H
     if day_tz is None:
         return index
     return [datetime.combine(i.date(), time(), day_tz) for i in index]
-=======
+
+
 def symbol_trade_date(symbol: str, ms: int) -> date:
     """The trade date *ms* belongs to on *symbol*'s venue calendar
     (``MarketCalendar.trade_date_of``); the exchange-local date when the
@@ -553,7 +553,6 @@ def bar_date_labeler(symbol: str, *, intraday: bool) -> Callable[[float], str]:
     except Exception:
         return lambda ms: datetime.fromtimestamp(ms / 1000, tz=tz).strftime("%Y-%m-%d")
     return lambda ms: cal.trade_date_of(int(ms)).isoformat()
->>>>>>> 3e368bc8c
 
 
 def normalize_bars(

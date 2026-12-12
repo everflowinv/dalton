@@ -13,12 +13,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getMarketDataWSUrl } from '../utils/api';
 import { isDaltonLocalAuth } from '@/config/daltonAuth'; // DALTON-HOOK(standalone-core): use short-lived WS tickets in local auth mode
 import { getAccessToken } from '@/lib/authToken';
-<<<<<<< HEAD
 import { fetchLocalWsTicket } from '@/lib/dalton/localAuth'; // DALTON-HOOK(standalone-core): mint 60s WS ticket for local auth
-import { writeQuoteFromWs } from '@/lib/quotes';
-=======
 import { regularOnlyClose, writeQuoteFromWs } from '@/lib/quotes';
->>>>>>> 3e368bc8c
 import { stockKey, type QuoteRow } from '@/lib/quotes/quoteBatcher';
 import { queryKeys } from '@/lib/queryKeys';
 import { timezoneForSymbol, usClassShare } from '@/lib/bars/exchanges';
@@ -256,19 +252,16 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     // Write-through into the shared quote cache so REST and WS agree. Only the
     // live fields (price/change) are merged; name/previous_close/day-OHLC from
     // the REST snapshot are preserved, and an unwatched symbol is never seeded.
-<<<<<<< HEAD
     // DALTON-HOOK(extended-hours-quotes): Include tick timestamp when writing through to quote cache.
     spellings.forEach((s) =>
       writeQuoteFromWs(queryClient, s, {
         price: close,
         change,
         changePercent,
+        extended,
         timestamp: priceUpdate.timestamp,
       }),
     );
-=======
-    spellings.forEach((s) => writeQuoteFromWs(queryClient, s, { price: close, change, changePercent, extended }));
->>>>>>> 3e368bc8c
   }, [resetStaleTimer, queryClient]);
 
   /**

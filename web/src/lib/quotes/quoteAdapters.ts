@@ -38,17 +38,7 @@ export function snapshotToStockPrice(symbol: string, snap: QuoteRow | undefined 
       isPositive: change >= 0,
       quoteAvailable: true,
       places: quotePlaces(symbol, { currency: snap.currency, assetClass: snap.asset_class, price: snap.previous_close ?? price }),
-<<<<<<< HEAD
-      session: {
-        previousClose: snap.previous_close ?? null,
-        regularClose: snap.regular_close ?? null,
-        regularTradingChange: snap.regular_trading_change ?? null,
-        lastMinuteClose: snap.last_minute_close ?? null,
-        earlyTradingChange: snap.early_trading_change ?? null,
-        lateTradingChange: snap.late_trading_change ?? null,
-        earlyTradingChangePercent: snap.early_trading_change_percent ?? null,
-        lateTradingChangePercent: snap.late_trading_change_percent ?? null,
-      },
+      session: sessionFields(snap),
       previousClose: snap.previous_close ?? null,
       regularClose: snap.regular_close ?? null,
       regularTradingChange: snap.regular_trading_change ?? null,
@@ -61,9 +51,6 @@ export function snapshotToStockPrice(symbol: string, snap: QuoteRow | undefined 
       lastTradePrice: snap.last_trade_price ?? null,
       liveTickAt: snap.live_tick_at ?? null,
       regularOnly: snap.regular_only ?? null, // DALTON-HOOK(watchlist)
-=======
-      session: sessionFields(snap),
->>>>>>> 3e368bc8c
     };
   }
   return { symbol, price: 0, change: 0, changePercent: 0, isPositive: true, quoteAvailable: false, places: quotePlaces(symbol, {}) };

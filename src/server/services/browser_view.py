@@ -399,35 +399,18 @@ async def browser_navigate(
     *,
     holder: str,
     action: NavigateAction,
-<<<<<<< HEAD
-    address: str | None,
-    tab: str | None = None,
-) -> NavigateRefusal | None:
-    """Take the page where *holder*, who holds it, asked; why nothing was done,
-    or None once it was."""
-    # DALTON-HOOK(browser-kill-switch): skip browser navigation calls when features.browser is off.
-    if not is_feature_enabled_system("browser"):
-        return "not_running"
-    if action == "open":
-        typed = protocol.typed_address(address or "")
-        if typed is None:
-            return "bad_address"
-        named = [typed]
-    elif action in protocol.TAB_ACTIONS:
-        if not protocol.valid_tab(tab):
-            return "failed"
-        named = [tab]
-=======
     argument: str | None = None,
 ) -> Navigation:
     """Take the page where *holder*, who holds it, asked, with *argument*
     what the action names (``protocol.NAVIGATE_ARGUMENT``)."""
+    # DALTON-HOOK(browser-kill-switch): skip browser navigation calls when features.browser is off.
+    if not is_feature_enabled_system("browser"):
+        return Navigation(False, "not_running")
     takes = protocol.NAVIGATE_ARGUMENT[action]
     if takes is None:
         if argument is not None:
             return Navigation(False, "failed")
         named: tuple[str, ...] = ()
->>>>>>> 3e368bc8c
     else:
         read, refusal = _ARGUMENT_READS[takes]
         value = read(argument or "")

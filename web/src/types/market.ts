@@ -86,11 +86,7 @@ export interface SnapshotData {
   last_trade_price?: number | null; // DALTON-HOOK(extended-hours-quotes)
   regular_close?: number | null;
   regular_trading_change?: number | null;
-<<<<<<< HEAD
   regular_trading_change_percent?: number | null; // DALTON-HOOK(extended-hours-quotes)
-=======
-  regular_trading_change_percent?: number | null;
->>>>>>> 3e368bc8c
   early_trading_change?: number | null;
   early_trading_change_percent?: number | null;
   late_trading_change?: number | null;
@@ -103,21 +99,14 @@ export interface SnapshotData {
   tier?: QuoteTier | null;
   /** Time of the quoted print (Unix ms) when the provider reports one: the latest of the trade, quote and update stamps. */
   as_of?: number | null;
-<<<<<<< HEAD
-  /** Last trade print timestamp (Unix ms), separate from composite bid/ask as_of. */
+  /** When the last trade printed (Unix ms); null when unknown. */
   last_trade_at?: number | null; // DALTON-HOOK(watchlist)
   /** Regular-session close print timestamp (Unix ms). */
   regular_as_of?: number | null; // DALTON-HOOK(watchlist)
-  /** True when snapshot carries only regular-session prices; false when extended-hours enriched. */
+  /** The row quotes the regular session alone and does not roll overnight (FMP, yfinance, a daily bar). */
   regular_only?: boolean | null; // DALTON-HOOK(watchlist)
   /** Timestamp (Unix ms) stamped by writeQuoteFromWs when a live WS tick merges into this row. */
   live_tick_at?: number | null; // DALTON-HOOK(extended-hours-quotes)
-=======
-  /** When the last trade printed (Unix ms); null when unknown. */
-  last_trade_at?: number | null;
-  /** The row quotes the regular session alone and does not roll overnight (FMP, yfinance, a daily bar). */
-  regular_only?: boolean | null;
->>>>>>> 3e368bc8c
   /** Freshness measured for this quote at response time. */
   freshness?: Freshness | null;
   [key: string]: unknown;

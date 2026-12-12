@@ -65,17 +65,12 @@ _NO_DATA = {"__no_data__": True}
 # instrument_key (0700.HK) cannot negative-cache the equity read.
 # v10: LangAlpha Data rows carry ``last_trade_at``, and an index row the feed
 # rolled past its stamp carries no stale stamp or move.
-<<<<<<< HEAD
 # v11: DALTON-HOOK(extended-hours-quotes) yfinance snapshots carry extended-hours fields.
 # v12: DALTON-HOOK(extended-hours-quotes) yfinance rows fetched once Yahoo marks
 # the market CLOSED keep the session's after-hours print.
 # v13: LangAlpha Data rows carry ``source`` ``langalpha-data`` (upstream v11).
-_QUOTE_SCHEMA_VERSION = 13  # DALTON-HOOK(extended-hours-quotes)
-=======
-# v11: LangAlpha Data rows carry ``source`` ``langalpha-data``.
-# v12: rows carry ``overnight_trading_change`` / ``_percent``.
-_QUOTE_SCHEMA_VERSION = 12
->>>>>>> 3e368bc8c
+# v14: rows carry ``overnight_trading_change`` / ``_percent`` (upstream v12).
+_QUOTE_SCHEMA_VERSION = 14  # DALTON-HOOK(extended-hours-quotes)
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:

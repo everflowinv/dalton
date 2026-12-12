@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest';
-<<<<<<< HEAD
+import type { TFunction } from 'i18next';
+import { QueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
+import { writeQuoteFromWs } from '@/lib/quotes/quoteWriteThrough';
+import type { SnapshotData } from '@/types/market';
 import { getExtendedHoursInfo } from '@/lib/marketUtils';
 import { quoteCurrency, quotePlaces } from '@/lib/bars';
 import { resolveDualName } from '@/lib/displayName';
 import { isLiveRow, resolveFreshnessBadge } from '@/lib/freshness';
 import { isUSEquity } from '../../utils/chartConstants';
 import type { PriceUpdate } from '../useMarketDataWS';
-import { deriveStockQuote, quoteDotState, type ChangeTone, type QuoteStatus, type StockQuoteInputs, type StockQuoteModel } from '../useStockQuoteModel';
+import { deriveStockQuote, quoteDotState, quoteSessionText, type ChangeTone, type QuoteStatus, type StockQuoteInputs, type StockQuoteModel } from '../useStockQuoteModel';
 
 // DALTON-HOOK(extended-hours-quotes): Verbatim pre-refactor deriveStockQuote from .agy/legacy_useStockQuoteModel.ts (only function name changed).
 function toneOf(n: number | null | undefined): ChangeTone {
@@ -103,14 +107,6 @@ function legacyDeriveStockQuote({
     ext,
   };
 }
-=======
-import type { TFunction } from 'i18next';
-import { QueryClient } from '@tanstack/react-query';
-import { queryKeys } from '@/lib/queryKeys';
-import { writeQuoteFromWs } from '@/lib/quotes/quoteWriteThrough';
-import type { SnapshotData } from '@/types/market';
-import { deriveStockQuote, quoteDotState, quoteSessionText, type StockQuoteInputs } from '../useStockQuoteModel';
->>>>>>> 3e368bc8c
 
 const base: StockQuoteInputs = {
   symbol: 'AMD',

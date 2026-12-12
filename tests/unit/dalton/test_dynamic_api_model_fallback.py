@@ -507,14 +507,14 @@ def test_user_preference_and_request_model_take_priority_over_dynamic_fallback(
     # User saved preference overrides empty deployment default
     cfg_saved = _make_agent_config(None)
     sel_saved = llm_config.select_model(
-        cfg_saved, {"preferred_model": "gpt-6.2-astra"}, "primary", None
+        cfg_saved, {"preferred_model": "gpt-6.3-astra"}, "primary", None
     )
-    assert sel_saved.effective_model == "gpt-6.2-astra"
+    assert sel_saved.effective_model == "gpt-6.3-astra"
 
     # Per-request model overrides both saved preference and deployment default
     cfg_req = _make_agent_config(LLMConfig(name="claude-opus-5-5"))
     sel_req = llm_config.select_model(
-        cfg_req, {"preferred_model": "gpt-6.2-astra"}, "primary", "gemini-4-neon"
+        cfg_req, {"preferred_model": "gpt-6.3-astra"}, "primary", "gemini-4-neon"
     )
     assert sel_req.effective_model == "gemini-4-neon"
 
@@ -522,7 +522,7 @@ def test_user_preference_and_request_model_take_priority_over_dynamic_fallback(
     cfg_bg = _make_agent_config(None)
     sel_bg = llm_config.select_model(
         cfg_bg,
-        {"preferred_model": "gpt-6.2-astra", "preferred_background_model": "gpt-6-luna"},
+        {"preferred_model": "gpt-6.3-astra", "preferred_background_model": "gpt-6-luna"},
         "background",
         None,
     )

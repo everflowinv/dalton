@@ -1370,3 +1370,31 @@ def test_r7_snapshot_data_preserves_regular_only_for_yahoo_premarket_and_fallbac
     assert serialized_fb["regular_trading_change_percent"] == 2.0408
     assert serialized_fb["early_trading_change_percent"] is None
     assert serialized_fb["regular_as_of"] == reg_close_sec * 1000
+
+
+def test_overnight_print_does_not_overwrite_prior_trading_day_close() -> None:
+    """An overnight print after 21:00 ET belongs to the next trading day (via
+    upstream symbol_trade_date) and must not overwrite the prior session's close.
+    """
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    # Daily bars end on Monday 2026-12-07 (close 110.0), after Friday 2026-12-04 (close 100.0).
+    us_bars = [
+        {"date": "2026-12-04", "close": 100.0, "high": 101.0, "low": 99.0, "volume": 1_000},
+        {"date": "2026-12-07", "close": 110.0, "high": 111.0, "low": 109.0, "volume": 1_000},
+    ]
+    # Monday 2026-12-07 22:00 ET is local date 2026-12-07, but trade date 2026-12-08 (Tuesday).
+    overnight_dt = datetime(2026, 12, 7, 22, 0, tzinfo=et)
+    overnight_ms = int(overnight_dt.timestamp() * 1000)
+    out = ind_mod.compute_symbol_metrics(
+        us_bars,
+        symbol="NVDA",
+        latest_price=121.0,
+        quote_timestamp=overnight_ms,
+        now_utc=overnight_dt.astimezone(timezone.utc),
+    )
+    # Must append as Tuesday 2026-12-08 rather than overwriting Monday's 110.0 close:
+    # 1D change against Monday's 110.0 close is (121 - 110) / 110 = +10.0%, NOT +21.0% vs Friday's 100.0.
+    assert out["price"] == 121.0
+    assert out["chg_1d"] == 10.0

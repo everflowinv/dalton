@@ -190,7 +190,6 @@ import { useChannelDeepLinks } from './chatView/useChannelDeepLinks';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
-<<<<<<< HEAD
 // DALTON-HOOK(team-sharing): read-only state, banner, and disabled composer for colleague threads
 import {
   TeamReadOnlyBanner,
@@ -200,9 +199,7 @@ import {
 import { useUser } from '@/hooks/useUser';
 // DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle in thread top bar
 import { WorkspaceTrackingToggle } from './dalton/WorkspaceTrackingToggle';
-=======
 import { usePickThenRetry } from './chatView/usePickThenRetry';
->>>>>>> 3e368bc8c
 import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
 import type { SubagentInfo } from './messageList/types';
@@ -529,7 +526,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     createdTuning: chat.createdThreadTuning,
     ...(isDaltonBuild ? { createdThreadId: chat.createdThreadId } : {}),
   });
-<<<<<<< HEAD
   threadModelSeqRef.current = threadModel;
   const { pickModel: pickThreadModel, thread: threadRecord } = threadModel;
   // DALTON-HOOK(colleague-dispatch): determine whether the active thread is read-only for the caller
@@ -605,13 +601,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const dispatchedByName = isForeignThreadOwner
     ? dispatchedBy?.name || dispatchedBy?.user_id || teamReadOnly.ownerName || '同事'
     : null;
-=======
   const newestReply = useCallback(
     () => liveMessages.get().findLast((m) => m.role === 'assistant')?.id,
     [liveMessages],
   );
-  const { onPickModel: pickThreadModel, pickThenRetry } = usePickThenRetry(threadModel.pickModel, newestReply);
->>>>>>> 3e368bc8c
   const threadSubagents = useThreadSubagents({
     threadId: currentThreadId,
     landing: subagentsLanding,
@@ -629,7 +622,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { toSend: tuningToSend, clearLocalEffort } = threadTuning;
   const { seriesCatalog, customModels, metadata: modelMetadata, rawApiResponse } = useAllModels();
   // DALTON-HOOK(antigravity-series): clear local effort on Antigravity pick, confirming on success and restoring to pre-save value on immediate or deferred failure in Dalton builds
-  const handlePickThreadModel = useCallback((nextModel: string) => {
+  const saveThreadModel = useCallback((nextModel: string) => {
     const rawMeta = rawApiResponse?.model_metadata ?? modelMetadata;
     const isAntigravity = Boolean(inspectSavedAntigravityModel(nextModel, { seriesCatalog, rawMetadata: rawMeta, customModels }));
     if (!isDaltonBuild) {
@@ -647,6 +640,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       throw err;
     });
   }, [clearLocalEffort, customModels, modelMetadata, pickThreadModel, rawApiResponse, seriesCatalog]);
+  const { onPickModel: handlePickThreadModel, pickThenRetry } = usePickThenRetry(saveThreadModel, newestReply);
 
   // The route's `__default__` stands for a chat with no thread yet; handing it
   // to the panel would give every unsent chat in a workspace one shared strip.

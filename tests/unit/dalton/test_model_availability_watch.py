@@ -99,7 +99,7 @@ async def test_check_flags_missing_visible_model_and_dedups_24h(
                 "provider": "codex-oauth",
                 "status": "ok",
                 "fetched_at": "2026-11-18T01:15:00Z",
-                "ready": ["gpt-6.2-astra-oauth"],
+                "ready": ["gpt-6.3-astra-oauth"],
                 "missing": ["gpt-6.2-sol-oauth"],
                 "context_windows": {},
                 "others": [],
@@ -199,7 +199,7 @@ async def test_check_flags_missing_visible_model_and_dedups_24h(
     # Different missing set within 24h: alerts immediately.
     changed_report = {
         **report,
-        "missing_by_provider": {"codex-oauth": ["gpt-6.2-astra-oauth", "gpt-6.2-sol-oauth"]},
+        "missing_by_provider": {"codex-oauth": ["gpt-6.3-astra-oauth", "gpt-6.2-sol-oauth"]},
     }
     s4, rc4 = watch_cli.run_watch(
         state_dir=state_dir,
@@ -355,7 +355,7 @@ async def test_npm_version_unavailable_skips_probe_without_error(
                 "provider": "codex-oauth",
                 "status": "ok",
                 "fetched_at": "2026-11-18T01:15:00Z",
-                "ready": ["gpt-6.2-astra-oauth", "gpt-6.2-sol-oauth"],
+                "ready": ["gpt-6.3-astra-oauth", "gpt-6.2-sol-oauth"],
                 "missing": [],
                 "context_windows": {},
                 "others": [],

@@ -206,7 +206,6 @@ def test_only_an_exit_137_names_a_sandbox_to_count_against():
     assert s.oom_kill_on({**computer, "provider_ref": None}, 137) is None
 
 
-<<<<<<< HEAD
 # DALTON-HOOK(channel-chart-snapshot): real StagedLayers reaches both finalize registration and settle render
 @pytest.mark.pack("finance")
 @pytest.mark.asyncio
@@ -263,6 +262,7 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
 
     finalized_row = {
         "command_id": "bg-000000000099",
+        "computer_id": "comp-1",
         "conversation_thread_id": "thread-1",
         "run_id": "run-1",
         "workspace_id": "ws-1",
@@ -367,9 +367,11 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
     async def _fake_mirror(*args, **kwargs):
         return None
 
+    end_job_mock = create_autospec(s.end_job)
     monkeypatch.setattr(s.jobs, "read_job_end", _fake_read_job_end)
     monkeypatch.setattr(job_outbox, "stage", _fake_stage)
     monkeypatch.setattr(cr_db, "finalize", _fake_finalize)
+    monkeypatch.setattr(s, "end_job", end_job_mock)
     monkeypatch.setattr(s.jobs, "discard_jobs", _fake_discard)
     monkeypatch.setattr(s, "_nudge_hook_drainer", lambda: None)
     monkeypatch.setattr(s, "mirror_after_end", _fake_mirror)
@@ -386,6 +388,7 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
         {"kind": "docker", "provider_ref": "sbx-1"},
     )
     assert settled is ended
+    end_job_mock.assert_awaited_once_with(address_from_row(ended))
     assert len(render_calls) == 1
     assert render_calls[0]["bodies"] == expected_bodies
     assert render_calls[0]["registered_entries"] == pending_entry
@@ -447,7 +450,8 @@ async def test_job_outbox_publishes_chart_layers_with_turn_identity(monkeypatch)
     assert published.artifact == {"chart_layers": [{"ref": "r1"}]}
     assert "other:1:ws-1" in published.text
     assert layers.TURN_IDENTITY.get() is None
-=======
+
+
 # --- the end of its live progress --------------------------------------------
 
 
@@ -470,4 +474,3 @@ async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized
     else:
         # Another writer ended it, and ended its progress with it.
         end_job.assert_not_awaited()
->>>>>>> 3e368bc8c

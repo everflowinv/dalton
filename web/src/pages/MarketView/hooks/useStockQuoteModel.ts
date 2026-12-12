@@ -9,15 +9,10 @@
 import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { DASH } from '@/lib/format';
-<<<<<<< HEAD
 import { deriveQuoteDisplay } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
-import type { SessionQuote } from '@/lib/marketUtils';
-import { fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
-=======
 import { sessionQuote, type SessionQuote } from '@/lib/marketUtils';
 import { effectivePhase, fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
 import { sessionFields } from '@/lib/quotes/quoteAdapters';
->>>>>>> 3e368bc8c
 import { resolveDualName, type SymbolDisplayOverride } from '@/lib/displayName';
 import { providerLabel } from '@/lib/providerLabels';
 import { FRESHNESS_TONE, freshnessSpecText, isLiveRow, resolveFreshnessBadge, type FreshnessSpec } from '@/lib/freshness';
@@ -128,50 +123,66 @@ export function deriveStockQuote({
   // timestamp; quote rows don't) overrides the derived ext price.
   // DALTON-HOOK(extended-hours-quotes): Delegate headline and extended-hours derivation to shared deriveQuoteDisplay; company page only treats realTimePrice.timestamp as a live tick.
   const tickAt = (realTimePrice as PriceUpdate | null)?.timestamp ?? null;
-<<<<<<< HEAD
-  const quoteRow = snapshot
-    ? {
-        ...snapshot,
-        live_tick_at: null,
-        liveTickAt: null,
-        ...(quoteData?.previousClose != null ? { fallbackPreviousClose: quoteData.previousClose } : {}),
-      }
-    : null;
-  const liveTick =
-    tickAt != null
-      ? { price: realTimePrice?.price ?? null, change: realTimePrice?.change ?? null, changePercent: realTimePrice?.changePercent ?? null, timestamp: tickAt }
+  const phase = effectivePhase(marketPhase, symbol);
+  let ext: StockQuoteModel['ext'] = null;
+  let headline: StockQuoteModel['headline'];
+  if (phase === 'overnight') {
+    const { headline: split, ext: sessionExt } = sessionQuote(
+      marketStatus,
+      { symbol, price, change, changePercent, session: snapshot ? sessionFields(snapshot) : null },
+      {
+        previousClose,
+        livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
+      },
+    );
+    const splitTone = toneOf(split.change);
+    headline = { ...split, tone: splitTone };
+    ext = sessionExt && split.price != null
+      ? {
+          ...sessionExt,
+          settledClose: split.price,
+          settledChange: split.change,
+          settledChangePct: split.pct,
+          settledTone: splitTone,
+        }
       : null;
-  const display = deriveQuoteDisplay(quoteRow, marketStatus, liveTick);
-  const extType = display.session === 'regular' ? null : display.session;
-  const settledClose = extType ? display.mainPrice : null;
+  } else {
+    const quoteRow = snapshot
+      ? {
+          ...snapshot,
+          live_tick_at: null,
+          liveTickAt: null,
+          ...(quoteData?.previousClose != null ? { fallbackPreviousClose: quoteData.previousClose } : {}),
+        }
+      : null;
+    const liveTick =
+      tickAt != null
+        ? { price: realTimePrice?.price ?? null, change: realTimePrice?.change ?? null, changePercent: realTimePrice?.changePercent ?? null, timestamp: tickAt }
+        : null;
+    const display = deriveQuoteDisplay(quoteRow, marketStatus, liveTick);
+    const extType = display.session === 'regular' ? null : display.session;
+    const settledClose = extType ? display.mainPrice : null;
 
-  const ext = extType && settledClose != null && display.extPrice != null && display.extChangePct != null
-    ? {
-        type: extType,
-        label: extType === 'pre' ? 'Pre-Market' : 'After-Hours',
-        price: display.extPrice,
-        change: display.extChange,
-        pct: display.extChangePct,
-        settledClose,
-        settledChange: display.mainChange,
-        settledChangePct: display.mainChangePct,
-        settledTone: toneOf(display.mainChange ?? display.mainChangePct),
-      }
-    : null;
+    ext = extType && settledClose != null && display.extPrice != null && display.extChangePct != null
+      ? {
+          type: extType,
+          label: extType === 'pre' ? 'Pre-Market' : 'After-Hours',
+          price: display.extPrice,
+          change: display.extChange,
+          pct: display.extChangePct,
+          settledClose,
+          settledChange: display.mainChange,
+          settledChangePct: display.mainChangePct,
+          settledTone: toneOf(display.mainChange ?? display.mainChangePct),
+        }
+      : null;
 
-  const headline = ext
-    ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
-    : { price, change, pct: changePercent, tone };
-=======
-  const { headline: split, ext } = sessionQuote(marketStatus, { symbol, price, change, changePercent, session: snapshot ? sessionFields(snapshot) : null }, {
-    previousClose,
-    livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
-  });
-  const headline = { ...split, tone: toneOf(split.change) };
->>>>>>> 3e368bc8c
+    headline = ext
+      ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
+      : { price, change, pct: changePercent, tone };
+  }
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
-  const phase = effectivePhase(marketPhase, symbol);
   const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
   const providers = (marketStatus?.providers ?? []) as string[];
   const activeSource = isLive ? 'langalpha-data' : (snapshot?.source ?? null);

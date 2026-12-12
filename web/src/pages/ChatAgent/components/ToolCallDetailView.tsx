@@ -51,13 +51,10 @@ export interface ToolCallProcessRecord {
   isComplete?: boolean;
   isFailed?: boolean;
   _subagentStatus?: string | null;
-<<<<<<< HEAD
   // DALTON-HOOK(subagent-actual-model): confirmed final model used by this subagent run.
   _subagentModel?: RunModel;
-=======
   /** The lane of the subagent transcript the record was found in (`task:<id>`); absent for the main transcript's. */
   _agent?: string;
->>>>>>> 3e368bc8c
   [key: string]: unknown;
 }
 

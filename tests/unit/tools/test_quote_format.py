@@ -445,7 +445,6 @@ class TestKnownAssetClass:
         assert "after-hours" in stamp
 
 
-<<<<<<< HEAD
 class TestExtendedHoursAndPrevCloseWording:
     """DALTON-HOOK(extended-hours-quotes): Lock the three quote_format change wordings."""
 
@@ -979,7 +978,8 @@ def test_same_day_hk_quote_with_empty_regular_fields_reads_today():
     ref = resolve_ref("0700.HK")
     assert ref is not None
     assert _regular_move_basis(snap, ref, at, MarketPhase.REGULAR, has_ext=False) == "today"
-=======
+
+
 class TestTheOvernightSession:
     """US equities trade 21:00 to 04:00 ET from the session of 2026-12-07; an
     index is not calculated then. Freshness is set by hand where the row's
@@ -1045,36 +1045,51 @@ class TestTheOvernightSession:
         assert "+0.00% today" in format_quote_line(held, at=at)
 
     def test_a_pre_market_row_reads_its_day_from_its_base(self):
+        # DALTON-HOOK(extended-hours-quotes): Pre-market routes to Dalton's format_quote_change_parts wording.
         at = self._at(2026, 12, 8, 5, 0)
         evening = self._at(2026, 12, 7, 19, 58)
         unrolled = self._row(evening, market_status="early_trading", **self._UNROLLED)
-        assert "+2.31% on 2026-12-07" in format_quote_line(unrolled, at=at)
+        assert "last close $231.00 +2.31% vs prev close $225.79" in format_quote_line(unrolled, at=at)
         rolled = self._row(evening, market_status="early_trading", **self._ROLLED)
-        assert "+0.22% today" in format_quote_line(rolled, at=at)
+        assert "$233.45 +0.22% prev close" in format_quote_line(rolled, at=at)
 
     @pytest.mark.parametrize("at", [(2026, 12, 7, 22, 30), (2026, 12, 8, 5, 0)], ids=["22:30", "05:00"])
     def test_the_roll_is_read_from_the_days_change_not_the_close_field(self, at):
+        # DALTON-HOOK(extended-hours-quotes): Overnight (22:30) uses upstream wording; pre-market (05:00) uses Dalton wording.
         at = self._at(*at)
-        status = "overnight_trading" if at.hour >= 21 else "early_trading"
+        overnight = at.hour >= 21
+        status = "overnight_trading" if overnight else "early_trading"
         evening = self._at(2026, 12, 7, 19, 58)
         unrolled = self._row(evening, market_status=status, **self._UNROLLED)
-        assert "+2.31% on 2026-12-07" in format_quote_line(unrolled, at=at)
-        for rolled in (self._ROLLED, self._ROLLED_TRADED):
-            row = self._row(evening, market_status=status, **rolled)
-            assert "+0.22% today" in format_quote_line(row, at=at)
+        if overnight:
+            assert "+2.31% on 2026-12-07" in format_quote_line(unrolled, at=at)
+            for rolled in (self._ROLLED, self._ROLLED_TRADED):
+                row = self._row(evening, market_status=status, **rolled)
+                assert "+0.22% today" in format_quote_line(row, at=at)
+        else:
+            assert "last close $231.00 +2.31% vs prev close $225.79" in format_quote_line(unrolled, at=at)
+            assert "$233.45 +0.22% prev close" in format_quote_line(
+                self._row(evening, market_status=status, **self._ROLLED), at=at
+            )
+            assert "last close $233.45 +0.22% vs prev close" in format_quote_line(
+                self._row(evening, market_status=status, **self._ROLLED_TRADED), at=at
+            )
 
-    @pytest.mark.parametrize("printed", [(2026, 12, 7, 22, 0), (2026, 12, 8, 3, 0)])
-    def test_a_pre_market_row_whose_last_print_was_overnight_moves_today(self, printed):
+    @pytest.mark.parametrize(
+        "printed, expected",
+        [((2026, 12, 7, 22, 0), "$233.45 +0.22% prev close"), ((2026, 12, 8, 3, 0), "$233.45 +0.22% last close")],
+    )
+    def test_a_pre_market_row_whose_last_print_was_overnight_moves_today(self, printed, expected):
+        # DALTON-HOOK(extended-hours-quotes): Pre-market routes to Dalton's format_quote_change_parts wording.
         at = self._at(2026, 12, 8, 5, 0)
         row = self._row(self._at(*printed), market_status="early_trading", **self._ROLLED)
-        assert "+0.22% today" in format_quote_line(row, at=at)
+        assert expected in format_quote_line(row, at=at)
 
     def test_a_row_that_names_no_regular_close_is_dated_by_its_print(self):
-        # Other providers' rows (and the daily fallback) carry the last
-        # session's own move: before the open it is that day's.
+        # DALTON-HOOK(extended-hours-quotes): Pre-market routes to Dalton's format_quote_change_parts wording.
         at = self._at(2026, 12, 8, 5, 0)
         row = self._row(self._at(2026, 12, 7, 16, 0), market_status=None, source="daily")
-        assert "+2.31% on 2026-12-07" in format_quote_line(row, at=at)
+        assert "last close $231.00 +2.31% vs prev close" in format_quote_line(row, at=at)
 
     def test_a_print_before_midnight_is_the_trade_date_it_ends_on(self):
         at = self._at(2026, 12, 8, 2, 0)
@@ -1092,6 +1107,7 @@ class TestTheOvernightSession:
         assert build_live_stamp([old], at=at) is None
 
     def test_the_dark_hour_is_closed(self):
+        # DALTON-HOOK(extended-hours-quotes): Closed phase routes to Dalton's format_quote_change_parts wording.
         at = self._at(2026, 12, 7, 20, 30)
         held = self._row(
             self._at(2026, 12, 7, 19, 58),
@@ -1099,7 +1115,7 @@ class TestTheOvernightSession:
         )
         assert format_quote_block([held], at=at) == (
             "Retrieved 2026-12-07 20:30:00 ET (market closed)\n"
-            "NVDA  $233.45  +2.31% today  vol 187.2M (closed, 2026-12-07 19:58:00 ET)"
+            "NVDA  last close $231.00 +2.31% vs prev close  vol 187.2M (closed, 2026-12-07 19:58:00 ET)"
         )
         assert build_live_stamp([held], at=at) is None
 
@@ -1121,4 +1137,3 @@ class TestTheOvernightSession:
         line = format_quote_line(index, at=at, asset_class=AssetClass.INDEX)
         assert line.endswith("(closed, 2026-12-07 16:00:00 ET)")
         assert build_live_stamp([index], at=at, asset_class=AssetClass.INDEX) is None
->>>>>>> 3e368bc8c

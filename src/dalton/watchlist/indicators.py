@@ -13,6 +13,8 @@ from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from src.data_client.normalize import symbol_trade_date
+
 _EXCHANGE_TZ_BY_SUFFIX: tuple[tuple[str, str], ...] = (
     (".HK", "Asia/Hong_Kong"),
     (".SS", "Asia/Shanghai"),
@@ -188,6 +190,23 @@ def _parse_timestamp_ms(raw: Any, *, tz: ZoneInfo | None = None) -> int | None:
     return None
 
 
+def _resolve_quote_trade_date(
+    quote_timestamp: Any, symbol: str | None, tz: ZoneInfo
+) -> date | None:
+    """Resolve the venue trade date for a quote timestamp, reusing upstream trade-date rules."""
+    if quote_timestamp is None or isinstance(quote_timestamp, bool):
+        return None
+    if isinstance(quote_timestamp, date) and not isinstance(quote_timestamp, datetime):
+        return quote_timestamp
+    if isinstance(quote_timestamp, str) and len(quote_timestamp.strip()) == 10:
+        return _parse_date_in_tz(quote_timestamp, tz)
+    if symbol:
+        ts_ms = _parse_timestamp_ms(quote_timestamp, tz=tz)
+        if ts_ms is not None:
+            return symbol_trade_date(symbol, ts_ms)
+    return _parse_date_in_tz(quote_timestamp, tz)
+
+
 def _bar_raw_ts(bar: Mapping[str, Any]) -> Any:
     raw = bar.get("timestamp")
     if raw is None:
@@ -319,11 +338,16 @@ def compute_symbol_metrics(
         price_ts = None
 
     last_bar_date = parsed[-1][0] if parsed else None
-    quote_trade_date = _parse_date_in_tz(quote_timestamp, tz)
+    quote_trade_date = _resolve_quote_trade_date(quote_timestamp, symbol, tz)
     eff_now = now_utc if now_utc is not None else datetime.now(timezone.utc)
     if eff_now.tzinfo is None:
         eff_now = eff_now.replace(tzinfo=timezone.utc)
     exchange_today = eff_now.astimezone(tz).date()
+    now_trade_date = (
+        symbol_trade_date(symbol, int(eff_now.timestamp() * 1000))
+        if symbol
+        else exchange_today
+    )
 
     # Anchor end-of-series to live price in exchange timezone using real exchange trading calendar
     eff_closes = list(closes)
@@ -337,16 +361,16 @@ def compute_symbol_metrics(
                 eff_closes.append(price)
                 terminal_trade_date = quote_trade_date
         else:
-            if exchange_today == last_bar_date:
+            if now_trade_date == last_bar_date:
                 eff_closes[-1] = price
-                terminal_trade_date = exchange_today
+                terminal_trade_date = now_trade_date
             elif (
-                exchange_today > last_bar_date
-                and _is_exchange_trading_day(exchange_today, symbol)
+                now_trade_date > last_bar_date
+                and _is_exchange_trading_day(now_trade_date, symbol)
                 and abs(price - eff_closes[-1]) > 1e-9
             ):
                 eff_closes.append(price)
-                terminal_trade_date = exchange_today
+                terminal_trade_date = now_trade_date
 
     def _lookback_base(trading_days: int) -> float | None:
         if len(eff_closes) <= trading_days:

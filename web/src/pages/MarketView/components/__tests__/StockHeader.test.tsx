@@ -335,7 +335,6 @@ describe('StockHeader price section (market convention)', () => {
     expect(ext?.textContent).toContain('(+2.00%)');
   });
 
-<<<<<<< HEAD
   it('yfinance pre-market snapshot (ginlix-aligned shape) headlines yesterday close and renders pre-market price and move', () => {
     // DALTON-HOOK(extended-hours-quotes): yfinance pre-market aligns previous_close/price/regular_close to yesterday's close.
     const preStatus = { market: 'extended-hours', afterHours: false, earlyHours: true, providers: ['yfinance'] } as Record<string, unknown>;
@@ -362,7 +361,8 @@ describe('StockHeader price section (market convention)', () => {
     expect(ext?.textContent).toContain('328.50');
     expect(ext?.textContent).toContain('-2.45');
     expect(ext?.textContent).toContain('(-0.74%)');
-=======
+  });
+
   it('overnight headlines the previous close with the overnight move on its own line, under a moon', () => {
     const onStatus = { market: 'extended-hours', overnight: true, providers: [] } as Record<string, unknown>;
     const onSnap: SnapshotData = { symbol: 'AMD', price: 101, previous_close: 100, overnight_trading_change_percent: 1.0, source: 'x' };
@@ -375,7 +375,6 @@ describe('StockHeader price section (market convention)', () => {
     expect(ext?.textContent).toContain('(+1.00%)');
     expect(ext?.querySelector('.lucide-moon')).not.toBeNull();
     expect((ext as HTMLElement).style.color).toBe('var(--color-ext-overnight)');
->>>>>>> 3e368bc8c
   });
 
   it('regular session renders the row price and change pair unchanged', () => {

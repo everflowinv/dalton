@@ -108,9 +108,6 @@ def platform_name() -> str | None:
     return f"{system}-{machine}" if system and machine else None
 
 
-<<<<<<< HEAD
-def converge(root: str, table: units.Table, *, exclude: Collection[str] = ()) -> Answer:
-=======
 def wheel_runs(release: dict) -> bool:
     """Whether the wheel *release* names loads on the Python running this, the
     one whose site-packages takes it, by its file's tags: a ``manylinux_X_Y``
@@ -135,8 +132,7 @@ def current(root: str, unit: Unit) -> bool:
     return read_state(root)["units"].get(unit["name"]) == units.pin(unit) and _Slot(root, unit).in_place()
 
 
-def converge(root: str, table: units.Table) -> Answer:
->>>>>>> 3e368bc8c
+def converge(root: str, table: units.Table, *, exclude: Collection[str] = ()) -> Answer:
     """Install every unit that is not current, under the root's lock."""
     # DALTON-HOOK(browser-kill-switch): excluded units are skipped for this run
     # (kept as-is on disk, never retired); only units absent from *table* retire.

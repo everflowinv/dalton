@@ -25,6 +25,7 @@ from .quote_format import (
     stamp_quote,
 )
 from .utils import finite_or_none, get_market_session
+from src.dalton.extended_hours import snapshot_quote_time_labels  # DALTON-HOOK(extended-hours-quotes)
 from src.data_client.normalize import change_from, minor_unit_places
 from src.packs.finance.quote_session import OVERNIGHT_STATUS, pre_open_base, session_status
 from src.packs.finance.market_hours import ET
@@ -87,12 +88,17 @@ def _official_close(snap: Dict[str, Any], phase: Optional[MarketPhase]) -> Optio
 def _quote_detail_rows(
     cur: DisplaySpec, open_: Any, prev_close: Any, low: Any, high: Any,
     year_low: Any, year_high: Any, volume: Any, avg_volume: Any,
+    prev_close_date: Optional[str] = None,  # DALTON-HOOK(extended-hours-quotes)
 ) -> List[Tuple[str, str]]:
     rows = []
     if open_:
         rows.append(("Open", fmt_quote(open_, cur)))
     if prev_close:
-        rows.append(("Previous Close", fmt_quote(prev_close, cur)))
+        prev_str = fmt_quote(prev_close, cur)
+        rows.append((
+            "Previous Close",
+            f"{prev_str} ({prev_close_date} close)" if prev_close_date else prev_str,
+        ))
     if low and high:
         rows.append(("Day Range", f"{fmt_quote(low, cur)} - {fmt_quote(high, cur)}"))
     if year_low and year_high:
@@ -121,7 +127,8 @@ def _extended_session(
     print in the seconds after the bell that the vendor's after-hours move
     confirms is an after-hours trade, not the cross, which prints the close.
     """
-    named = _STATUS_SESSIONS.get(snap.get("market_status") or "")
+    status = snap.get("market_status") or ""
+    named = _STATUS_SESSIONS.get(status)
     last = finite_or_none(snap.get("last_trade_price"))
     if close is None:
         close = finite_or_none(snap.get("price"))
@@ -134,7 +141,18 @@ def _extended_session(
         return None
     if phase is MarketPhase.OVERNIGHT:
         named = _OVERNIGHT_TRADE
-    return None if finite_or_none(snap.get(f"{named[1]}_change")) == 0 else named
+    ext_change = finite_or_none(snap.get(f"{named[1]}_change"))
+    # DALTON-HOOK(extended-hours-quotes): Require late_trading_change when
+    # closed/overnight_trading against a settled close so odd-lot prints
+    # without late-session change do not render as after-hours.
+    if (
+        status in ("closed", "overnight_trading")
+        and named[1] == "late_trading"
+        and close is not None
+        and ext_change is None
+    ):
+        return None
+    return None if ext_change == 0 else named
 
 
 def price_note(snap: Dict[str, Any], ref: Optional[InstrumentRef]) -> str:
@@ -175,30 +193,38 @@ def _settled_price_lines(
     last_price = snap.get("last_trade_price")  # actual current price
     reg_change = snap.get("regular_trading_change")
     reg_change_pct = snap.get("regular_trading_change_percent")
+    # DALTON-HOOK(extended-hours-quotes): Label Regular Close with its trading date (MM-DD)
+    # and compute the exchange-local print time for the extended-hours price line.
+    reg_date_mmdd, ext_time_str, _ = snapshot_quote_time_labels(
+        snap, snap.get("market_status") or "", ref
+    )
+    reg_label = f"Regular Close ({reg_date_mmdd})" if reg_date_mmdd else "Regular Close"
     if reg_change is not None and reg_change_pct is not None:
         sign = plus(reg_change)
         out.append(
-            f"**Regular Close:** {fmt_quote(reg_close, cur)} ({sign}{reg_change:.{cur.decimals}f} / {sign}{reg_change_pct:.3f}%)"
+            f"**{reg_label}:** {fmt_quote(reg_close, cur)} ({sign}{reg_change:.{cur.decimals}f} / {sign}{reg_change_pct:.3f}%)"
         )
     else:
-        out.append(f"**Regular Close:** {fmt_quote(reg_close, cur)}")
+        out.append(f"**{reg_label}:** {fmt_quote(reg_close, cur)}")
 
     extended = _extended_session(snap, ref, reg_close)
     if extended is not None:
         ext_label, session = extended
         ext_change = snap.get(f"{session}_change")
         ext_change_pct = snap.get(f"{session}_change_percent")
+        # DALTON-HOOK(extended-hours-quotes): Append exchange-local print time to pre-market/after-hours price.
+        time_suffix = f" @ {ext_time_str}" if ext_time_str and session != "overnight_trading" else ""
         if ext_change is not None and ext_change_pct is not None:
             sign = plus(ext_change)
             out.append(
-                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{ext_change:.{cur.decimals}f} / {sign}{ext_change_pct:.3f}% from close)"
+                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{ext_change:.{cur.decimals}f} / {sign}{ext_change_pct:.3f}% from close{time_suffix})"
             )
         else:
             diff = last_price - reg_close
             diff_pct = (diff / reg_close * 100) if reg_close else 0
             sign = plus(diff)
             out.append(
-                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{diff:.{cur.decimals}f} / {sign}{diff_pct:.2f}% from close)"
+                f"**{ext_label} Price:** {fmt_price(last_price, cur)} ({sign}{diff:.{cur.decimals}f} / {sign}{diff_pct:.2f}% from close{time_suffix})"
             )
 
     return out + _day_change_line(snap.get("change"), snap.get("change_percent"), cur) + [""]
@@ -288,6 +314,8 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
     out.append("")
 
     if snap is not None:
+        # DALTON-HOOK(extended-hours-quotes): Include prev close date using the row's own market_status.
+        _, _, prev_close_date = snapshot_quote_time_labels(snap, snap.get("market_status") or "", inp.ref)
         reg_close = _official_close(snap, phase)
         settled = reg_close is not None and close_settled(phase, freshness)
         out += (
@@ -299,6 +327,7 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
         rows = _quote_detail_rows(
             base, snap.get("open"), snap.get("previous_close"), snap.get("low"), snap.get("high"),
             fmp.get("yearLow"), fmp.get("yearHigh"), snap.get("volume"), fmp.get("avgVolume"),
+            prev_close_date=prev_close_date,
         )
     else:
         price_line = _provider_price_line(fmp, cur)

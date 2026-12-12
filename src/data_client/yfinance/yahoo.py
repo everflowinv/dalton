@@ -106,14 +106,10 @@ def yahoo_symbol(symbol: str, *, is_index: bool = False) -> str:
     """
     s = vendor_spelling(symbol)
     if is_index:
-<<<<<<< HEAD
-        return s if s.startswith("^") or "." in s or "=" in s else f"^{s}"  # DALTON-HOOK(stock-move-upgrade)
+        s = s if s.startswith("^") or "." in s or "=" in s else f"^{s}"  # DALTON-HOOK(stock-move-upgrade)
+        return _SUFFIXED_INDEXES.get(s, s)
     if (fx := _yahoo_fx_symbol(s)) is not None:  # DALTON-HOOK(market-data-fallback)
         return fx
-=======
-        s = s if s.startswith("^") or "." in s else f"^{s}"
-        return _SUFFIXED_INDEXES.get(s, s)
->>>>>>> 3e368bc8c
     try:
         ref = to_canonical(s)
     except ValueError:

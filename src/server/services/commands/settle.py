@@ -241,7 +241,6 @@ async def settle(
     )
     if ended is None:
         return None
-<<<<<<< HEAD
     # DALTON-HOOK(public-stdio-metrics): record real dalton_sec/dalton_macro calls from settled background command trace once
     if trace:
         try:
@@ -276,9 +275,7 @@ async def settle(
                 f"[COMMANDS] scheduling DM chart snapshot render for {row['command_id']} failed",
                 exc_info=True,
             )
-=======
     await end_job(address_from_row(ended))
->>>>>>> 3e368bc8c
     if found:
         try:
             await jobs.discard_jobs(runtime.exec, [ref])

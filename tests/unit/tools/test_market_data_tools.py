@@ -3003,7 +3003,7 @@ class TestFetchQuote:
         from unittest.mock import create_autospec
         from src.data_client import get_market_data_provider
         from src.data_client.market_data_provider import MarketDataProvider
-        from src.tools.market_data.company import _quote_detail_rows, _settled_price_lines
+        from src.tools.market_data.company_quote import _quote_detail_rows, _settled_price_lines
         from src.tools.market_data.currency import DisplaySpec
 
         pre_et = datetime(2026, 10, 22, 8, 4, 0, tzinfo=ZoneInfo("America/New_York"))
@@ -3099,7 +3099,7 @@ class TestFetchQuote:
 
         usd = DisplaySpec("USD", 2)
         closed_with_late = _settled_price_lines(
-            {**post_snaps[0], "price": 999.0, "regular_close": 330.95}, 330.95, usd
+            {**post_snaps[0], "price": 999.0, "regular_close": 330.95}, None, 330.95, usd
         )
         assert any("**Regular Close (10-22):** $330.95" in ln for ln in closed_with_late)
         assert any(
@@ -3120,6 +3120,7 @@ class TestFetchQuote:
                 "late_trading_change": None,
                 "late_trading_change_percent": None,
             },
+            None,
             330.95,
             usd,
         )

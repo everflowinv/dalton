@@ -420,34 +420,36 @@ def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str
     # A coin's vendors close its day at 00:00 UTC and report its volume as
     # money in the quote currency, not as a count of coins.
     coin = row.ref is not None and row.ref.asset_class is AssetClass.CRYPTO
-<<<<<<< HEAD
-    # DALTON-HOOK(extended-hours-quotes): Split regular close + regular move from pre-market/after-hours price + move.
+    # DALTON-HOOK(extended-hours-quotes): Route overnight to upstream; split regular close + regular move from pre-market/after-hours for other phases.
     phase = venue_phase(row.ref, at) if row.ref is not None else None
-    main_price, change_parts = format_quote_change_parts(
-        snap, row.ref, at, phase, fallback_price=price, fmt_price=price_text
-    )
-    if main_price is not None:
-        parts.append(
-            main_price if isinstance(main_price, str) else price_text(main_price, row.ref)
+    change_parts: list[str] = []
+    if phase is MarketPhase.OVERNIGHT:
+        if price is not None:
+            parts.append(price_text(price, row.ref))
+        pct = finite_or_none(snap.get("change_percent"))
+        if pct is not None:
+            # A print from an earlier venue day carries that session's move,
+            # unless the row has rolled and measures it from that session's close.
+            printed = _session_day(row.ref, print_time(snap) or at)
+            today = _session_day(row.ref, at)
+            if coin:
+                day = "since 00:00 UTC"
+            elif printed and today and printed != today and not _rolled_before_open(row, at):
+                day = f"on {printed}"
+            else:
+                day = "today"
+            parts.append(f"{'+' if pct >= 0 else ''}{pct:.2f}% {day}")
+    else:
+        main_price, change_parts = format_quote_change_parts(
+            snap, row.ref, at, phase, fallback_price=price, fmt_price=price_text
         )
-    if coin:
-        change_parts = [p.replace(" today", " since 00:00 UTC") for p in change_parts]
-    parts.extend(change_parts)
-=======
-    pct = finite_or_none(snap.get("change_percent"))
-    if pct is not None:
-        # A print from an earlier venue day carries that session's move,
-        # unless the row has rolled and measures it from that session's close.
-        printed = _session_day(row.ref, print_time(snap) or at)
-        today = _session_day(row.ref, at)
+        if main_price is not None:
+            parts.append(
+                main_price if isinstance(main_price, str) else price_text(main_price, row.ref)
+            )
         if coin:
-            day = "since 00:00 UTC"
-        elif printed and today and printed != today and not _rolled_before_open(row, at):
-            day = f"on {printed}"
-        else:
-            day = "today"
-        parts.append(f"{'+' if pct >= 0 else ''}{pct:.2f}% {day}")
->>>>>>> 3e368bc8c
+            change_parts = [p.replace(" today", " since 00:00 UTC") for p in change_parts]
+        parts.extend(change_parts)
     vol = finite_or_none(snap.get("volume"))
     if vol:
         parts.append(f"vol {fmt_money(vol, row.ref.price_currency) if coin else _fmt_volume(int(vol))}")

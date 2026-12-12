@@ -1263,3 +1263,63 @@ def test_fetch_single_snapshot_zero_volume_fill_omits_previous_close_date():
     assert validated_previous_close_with_date(
         100.09, [("2026-12-04", 100.00, 1_000_000)], "2026-12-07", quote_type="EQUITY"
     ) == (100.09, "2026-12-04", 100.00)
+
+
+def test_yfinance_extended_hours_enrichment_keeps_after_hours_during_overnight():
+    """During MarketPhase.OVERNIGHT (e.g. Mon 2026-12-07 22:00 ET), yfinance
+    extended-hours enrichment still anchors on Monday's regular close via
+    expected_latest_daily_date and preserves the session's after-hours print,
+    and format_quote_change_parts treats OVERNIGHT with empty status as post.
+    """
+    from market_protocol import MarketPhase, to_canonical
+    from src.dalton.extended_hours import (
+        enrich_yfinance_snapshot_extended_hours,
+        format_quote_change_parts,
+    )
+
+    et = ZoneInfo("America/New_York")
+    overnight_now = datetime(2026, 12, 7, 22, 0, tzinfo=et)
+    reg_close_sec = int(datetime(2026, 12, 7, 16, 0, tzinfo=et).timestamp())
+    post_trade_sec = int(datetime(2026, 12, 7, 19, 30, tzinfo=et).timestamp())
+
+    base_snap = {
+        "symbol": "NVDA",
+        "source": "yfinance",
+        "price": 180.0,
+        "previous_close": 177.0,
+        "change": 3.0,
+        "change_percent": 1.6949,
+        "market_status": None,
+        "as_of": reg_close_sec * 1000,
+        "regular_only": True,
+    }
+    ticker = create_autospec(yf.Ticker, instance=True)
+    ticker.info = {
+        "marketState": "CLOSED",
+        "postMarketPrice": 181.8,
+        "postMarketTime": post_trade_sec,
+        "regularMarketTime": reg_close_sec,
+    }
+    enriched = enrich_yfinance_snapshot_extended_hours(
+        base_snap, "NVDA", ticker, now=overnight_now
+    )
+    assert enriched["regular_only"] is False
+    assert enriched["market_status"] == "late_trading"
+    assert enriched["regular_close"] == 180.0
+    assert enriched["last_trade_price"] == 181.8
+    assert enriched["late_trading_change"] == pytest.approx(1.8)
+    assert enriched["late_trading_change_percent"] == pytest.approx(1.0)
+    assert enriched["as_of"] == post_trade_sec * 1000
+
+    # Empty status during MarketPhase.OVERNIGHT still classifies as post-close.
+    ref = to_canonical("NVDA")
+    main_seg, change_parts = format_quote_change_parts(
+        {**enriched, "market_status": None},
+        ref,
+        overnight_now,
+        MarketPhase.OVERNIGHT,
+        fallback_price=181.8,
+        fmt_price=lambda p, _ref: f"${p:,.2f}",
+    )
+    assert main_seg is not None and "close 12-07 $180.00" in main_seg
+    assert any("after-hours $181.80 +1.00%" in part for part in change_parts)

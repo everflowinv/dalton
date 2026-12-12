@@ -3,14 +3,12 @@
  */
 import { api } from '@/api/client';
 import { displaySpelling, venueLabelForSymbol } from '@/lib/bars/exchanges';
-<<<<<<< HEAD
 import {
   getExtendedHoursInfo as computeExtendedHoursInfo,
   type ExtendedHoursInfo,
+  type ExtendedHoursRow,
 } from '@/lib/dalton/quotes/extendedHoursCore'; // DALTON-HOOK(extended-hours-quotes)
-=======
 import { effectivePhase, type ExtendedHoursType } from '@/lib/bars/marketSession';
->>>>>>> 3e368bc8c
 import { queryKeys } from '@/lib/queryKeys';
 import { splitSession } from '@/packs/finance/quotes/sessionSplit';
 import type { ExtendedSessionFields } from '@/types/market';

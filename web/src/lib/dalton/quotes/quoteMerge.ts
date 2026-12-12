@@ -286,8 +286,9 @@ export function mergeWsQuoteRow(
     ...prev,
     symbol: prev.symbol ?? key,
     ...(prev.source === 'daily' ? { source: 'ws' } : {}),
-    // Once a WS print owns the price the row is no longer a regular-only snapshot.
-    ...(prevRecordWs.regular_only === true ? { regular_only: null } : {}),
+    // Once a regular-session WS print owns the price the row is no longer a regular-only snapshot;
+    // keep regular_only while an extended-hours tick pins regular_close for upstream sessionSplit.
+    ...(prevRecordWs.regular_only === true && fields.extended !== true ? { regular_only: null } : {}),
     price: fields.price,
     // A frame is a minute aggregate: its close is the row's last minute close,
     // which an extended-hours row prints as its session price.

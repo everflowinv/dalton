@@ -333,11 +333,7 @@ class SnapshotData(BaseModel):
     last_trade_price: Optional[float] = Field(None, description="Latest trade price (including extended-hours prints)")  # DALTON-HOOK(extended-hours-quotes)
     regular_close: Optional[float] = Field(None, description="Regular-session close (provider-exact, unlike the 1dp change fields)")
     regular_trading_change: Optional[float] = Field(None, description="Regular session change (close - prev close)")
-<<<<<<< HEAD
-    regular_trading_change_percent: Optional[float] = Field(None, description="Regular session change %")  # DALTON-HOOK(extended-hours-quotes)
-=======
-    regular_trading_change_percent: Optional[float] = Field(None, description="Regular session change, in percent")
->>>>>>> 3e368bc8c
+    regular_trading_change_percent: Optional[float] = Field(None, description="Regular session change, in percent")  # DALTON-HOOK(extended-hours-quotes)
     early_trading_change: Optional[float] = Field(None, description="Pre-market change (absolute)")
     early_trading_change_percent: Optional[float] = Field(None, description="Pre-market change %")
     late_trading_change: Optional[float] = Field(None, description="After-hours change (absolute)")
@@ -351,20 +347,15 @@ class SnapshotData(BaseModel):
     source: Optional[str] = Field(None, description="Provider that filled this row")
     tier: Optional[str] = Field(None, description="Quote freshness the provider declares: realtime / delayed_15m / eod")
     as_of: Optional[int] = Field(None, description="Time of the quoted print (Unix ms) when the provider reports one")
-<<<<<<< HEAD
-    last_trade_at: Optional[int] = Field(None, description="Last trade print timestamp (Unix ms), separate from composite bid/ask as_of")  # DALTON-HOOK(watchlist)
-    regular_as_of: Optional[int] = Field(None, description="Regular-session close print timestamp (Unix ms)")  # DALTON-HOOK(watchlist)
-    regular_only: Optional[bool] = Field(None, description="True when snapshot carries only regular-session prices; False when extended-hours enriched")  # DALTON-HOOK(watchlist)
-=======
-    last_trade_at: Optional[int] = Field(
+    last_trade_at: Optional[int] = Field(  # DALTON-HOOK(watchlist)
         None, description="When the last trade printed (Unix ms), any session; null when the provider does not say",
     )
-    regular_only: Optional[bool] = Field(
+    regular_as_of: Optional[int] = Field(None, description="Regular-session close print timestamp (Unix ms)")  # DALTON-HOOK(watchlist)
+    regular_only: Optional[bool] = Field(  # DALTON-HOOK(watchlist)
         None,
         description="True when the row quotes the regular session alone: no extended-hours prints, "
         "and it does not roll to the new trade date overnight",
     )
->>>>>>> 3e368bc8c
     freshness: Optional[Freshness] = Field(None, description="Measured freshness of this quote")
 
 
