@@ -359,7 +359,7 @@ def test_transcript_polish_visibility_uses_transcription_capability_in_all_profi
     skill_md = (DALTON_SKILLS_DIR / "dalton-transcript-polish" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "everflow" not in skill_md and "researchdata_bridge" not in skill_md
+    assert "everflow" not in skill_md
 
 
 def test_every_registered_skill_is_defined_from_the_repo():

@@ -219,16 +219,7 @@ def test_normalize_research_host_url_shared_helper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`legacy_shared.normalize_research_host_url` maps `host.docker.internal` / `{HOST_IP}`
-    to `127.0.0.1` on the host, preserves Docker hosts inside a container, and is shared with
-    `researchdata_bridge` without duplication."""
-    from scripts.dalton import researchdata_bridge
-
-    assert researchdata_bridge._normalize_research_host_url.__name__ == "normalize_research_host_url"
-    assert (
-        Path(researchdata_bridge._normalize_research_host_url.__code__.co_filename).resolve()
-        == Path(legacy_shared.__file__).resolve()
-    )
-
+    to `127.0.0.1` on the host and preserves Docker hosts inside a container."""
     exists_stub = create_autospec(os.path.exists, return_value=False)
     monkeypatch.setattr(os.path, "exists", exists_stub)
     assert (

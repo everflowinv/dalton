@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -1200,3 +1201,264 @@ def test_alphaengine_wal_recovery_and_quick_check_timing_fields(
     assert qc["ok"] is True
     assert qc["quick_check"] == "ok"
     assert isinstance(qc["quick_check_ms"], int) and qc["quick_check_ms"] >= 0
+
+
+def _make_owned_alphaengine_connector(tmp_path: Path) -> Any:
+    from scripts.dalton.research_runtime.host_connectors.alphaengine import AlphaEngineConnector
+
+    ownership_file = tmp_path / "handoff-journal.json"
+    ownership_file.write_text(
+        json.dumps({"alphaengine_target_owner": "research_host_8951", "operation_id": "test-op"}),
+        encoding="utf-8",
+    )
+    connector = AlphaEngineConnector(
+        cache_db=tmp_path / "alphaengine_search_cache.sqlite3",
+        usage_file=tmp_path / "bridge-usage.json",
+        alphaengine_usage_file=tmp_path / "alphaengine_usage.jsonl",
+        query_log_dir=tmp_path / "alphaengine_search_queries",
+        ownership_file=ownership_file,
+    )
+    assert connector.initialize_from_ownership(timeout_s=2.0) is True
+    return connector
+
+
+@pytest.mark.asyncio
+async def test_personal_meeting_variants_always_bypass_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real `AlphaEngineConnector` bypasses cache across Alice, Bob, and anonymous callers for all personal-meeting variants."""
+    from src.dalton.capabilities import CapabilityId
+
+    connector = _make_owned_alphaengine_connector(tmp_path)
+    upstream_calls = 0
+
+    async def _fake_upstream(
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        timeout_s: float,
+    ) -> dict[str, Any]:
+        nonlocal upstream_calls
+        del tool_name, arguments, timeout_s
+        upstream_calls += 1
+        return {
+            "ok": True,
+            "status": "ok",
+            "results": [{"doc_id": f"doc_{upstream_calls}", "title": f"Personal Note {upstream_calls}"}],
+            "count": 1,
+            "has_more": False,
+        }
+
+    monkeypatch.setattr(
+        connector,
+        "_call_upstream_mcp",
+        create_autospec(connector._call_upstream_mcp, side_effect=_fake_upstream),
+    )
+
+    personal_variants = [
+        {"meeting_scope": "personal"},
+        {"own_reservations_only": True},
+        {"document_categories": ["personal_meetings"]},
+        {"document_codes": ["personalMeeting"]},
+        {"type_ids": ["personalMeeting"]},
+    ]
+    active_caps = frozenset({CapabilityId.ALPHAENGINE})
+    expected_calls = 0
+    try:
+        for params_item in personal_variants:
+            args_personal = {
+                "query": "1on1 notes",
+                "params": dict(params_item),
+            }
+            # Authenticated Alice x2 + Bob + Anonymous -> all bypass, zero shared/persisted cache!
+            r_a1 = await connector.call_tool(
+                "search_library", dict(args_personal), active_caps=active_caps, caller_key="alice"
+            )
+            r_a2 = await connector.call_tool(
+                "search_library", dict(args_personal), active_caps=active_caps, caller_key="alice"
+            )
+            r_b1 = await connector.call_tool(
+                "search_library", dict(args_personal), active_caps=active_caps, caller_key="bob"
+            )
+            r_anon = await connector.call_tool(
+                "search_library", dict(args_personal), active_caps=active_caps, caller_key="anonymous"
+            )
+            expected_calls += 4
+            seen_ids = set()
+            for resp in (r_a1, r_a2, r_b1, r_anon):
+                assert resp["ok"] is True
+                assert "_bridge_cache" not in resp
+                seen_ids.add(resp["results"][0]["doc_id"])
+            assert len(seen_ids) == 4
+        import sqlite3
+
+        with sqlite3.connect(str(connector.cache.db_path)) as conn:
+            row_count = conn.execute("SELECT COUNT(*) FROM ae_search_cache").fetchone()[0]
+        assert row_count == 0
+    finally:
+        connector.release_owner_lock()
+
+    assert upstream_calls == expected_calls
+
+
+@pytest.mark.asyncio
+async def test_p2_v4_key_normalization_and_v3_dual_read_write_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seeding only a v3 cache entry allows a v4 query on `AlphaEngineConnector` to hit without
+    upstream, write back v4 preserving original `fetched_at`/`expires_at`, and serve subsequent
+    lowercase queries directly from v4."""
+    import sqlite3
+
+    from src.dalton.capabilities import CapabilityId
+
+    # 1. Case, fullwidth, whitespace, keyword list order/dups, and pure-date normalization
+    p_a = ae_cache.prepare_alphaengine_search_request(
+        {
+            "route": "alphaengine",
+            "operation": "search_library",
+            "query": "  ＮＶＤＡ\tＢｌａｃｋｗｅｌｌ   CapEx  ",
+            "start": "2026-11-01",
+            "end": "2026-11-17",
+            "limit": 10,
+            "params": {
+                "keywords": ["CoWoS", "  ＡＩ ", "cowos"],
+                "company_names": ["Beta", "Alpha", "Beta"],
+                "type_ids": [2, 1, 2],
+            },
+        },
+        op=ae_cache.OP_SEARCH_LIBRARY,
+    )
+    p_b = ae_cache.prepare_alphaengine_search_request(
+        {
+            "route": "alphaengine",
+            "operation": "search_library",
+            "query": "nvda blackwell capex",
+            "start": "2026/11/01",
+            "end": "20261117",
+            "limit": 10,
+            "params": {
+                "keywords": ["ai", "CoWoS"],
+                "company_names": ["Alpha", "Beta"],
+                "type_ids": [1, 2],
+            },
+        },
+        op=ae_cache.OP_SEARCH_LIBRARY,
+    )
+    assert p_a.cache_key == p_b.cache_key
+    assert p_a.base_key == p_b.base_key
+    assert p_a.date_from == "2026-11-01"
+    assert p_a.date_to == "2026-11-17"
+
+    # 2. v3 fallback read + automatic v4 write-back preserving original timestamps
+    connector = _make_owned_alphaengine_connector(tmp_path)
+    active_caps = frozenset({CapabilityId.ALPHAENGINE})
+    try:
+        cache = connector.cache
+        wall_box = [50_000.0]
+        cache._now_fn = lambda: wall_box[0]
+        cache._today_fn = lambda: "2026-11-18"
+        await cache.initialize()
+
+        v3_args = {
+            "query": "TSMC CoWoS",
+            "start": "2026-10-01",
+            "end": "2026-11-10",
+            "limit": 5,
+            "params": {
+                "query": "TSMC CoWoS",
+                "date_from": "2026-10-01",
+                "date_to": "2026-11-10",
+                "limit": 5,
+                "sort": "relevance",
+            },
+        }
+        plan = ae_cache.prepare_alphaengine_search_request(
+            {
+                "query": "TSMC CoWoS",
+                "ticker": "",
+                "start": "2026-10-01",
+                "end": "2026-11-10",
+                "limit": 5,
+                "params": dict(v3_args["params"]),
+            },
+            op=ae_cache.OP_SEARCH_LIBRARY,
+            caller_user="alice",
+        )
+        assert plan.cache_key != plan.legacy_cache_key
+
+        # Seed ONLY the v3 entry in SQLite
+        put_res = await cache.put(
+            cache_key=plan.legacy_cache_key,
+            base_key=plan.legacy_base_key,
+            op=plan.op,
+            user_scope="team",
+            req_limit=plan.req_limit,
+            result_count=2,
+            has_more=False,
+            payload={
+                "ok": True,
+                "status": "ok",
+                "results": [
+                    {"doc_id": "v3_doc_1", "title": "V3 Note 1"},
+                    {"doc_id": "v3_doc_2", "title": "V3 Note 2"},
+                ],
+                "count": 2,
+                "has_more": False,
+            },
+            date_to=plan.date_to,
+        )
+        assert put_res is not None
+        orig_fetched_at, orig_expires_at = put_res
+
+        upstream_mock = create_autospec(connector._call_upstream_mcp)
+        monkeypatch.setattr(connector, "_call_upstream_mcp", upstream_mock)
+
+        # Query with original v3 query ("TSMC CoWoS") under v4:
+        # v4 key misses, falls back to v3 key, hits without calling upstream, and writes v4 copy;
+        # subsequent lowercase query ("tsmc cowos") then hits the migrated v4 entry directly!
+        wall_box[0] += 100.0
+        r_hit = await asyncio.wait_for(
+            connector.call_tool(
+                "search_library",
+                dict(v3_args),
+                active_caps=active_caps,
+                caller_key="alice",
+            ),
+            timeout=5.0,
+        )
+        assert upstream_mock.call_count == 0
+        assert r_hit["ok"] is True
+        assert r_hit["_bridge_cache"]["status"] == "hit"
+        assert r_hit["results"][0]["doc_id"].startswith("v3_")
+
+        # Verify a v4 row was written into SQLite with the original fetched_at / expires_at
+        with sqlite3.connect(str(cache.db_path)) as conn:
+            v4_row = conn.execute(
+                "SELECT fetched_at, expires_at FROM ae_search_cache WHERE cache_key = ?",
+                (plan.cache_key,),
+            ).fetchone()
+        assert v4_row is not None
+        assert v4_row[0] == pytest.approx(orig_fetched_at)
+        assert v4_row[1] == pytest.approx(orig_expires_at)
+
+        # Now lowercase query hits the migrated v4 entry directly without touching v3 or upstream
+        r_hit_lower = await asyncio.wait_for(
+            connector.call_tool(
+                "search_library",
+                {
+                    "query": "tsmc cowos",
+                    "start": "2026-10-01",
+                    "end": "2026-11-10",
+                    "limit": 5,
+                },
+                active_caps=active_caps,
+                caller_key="alice",
+            ),
+            timeout=5.0,
+        )
+        assert upstream_mock.call_count == 0
+        assert r_hit_lower["ok"] is True
+        assert r_hit_lower["_bridge_cache"]["status"] == "hit"
+    finally:
+        connector.release_owner_lock()

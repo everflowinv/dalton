@@ -606,7 +606,12 @@ async def test_finalize_receives_a_callable_and_hides_markdown(
         host,
         env_text="GEMINI_API_KEY=from-env-file\n",
     )
-    monkeypatch.setattr(rb, "_make_market_digest_embedder", lambda prepare, *, host_env_file=None: embedder)
+    orig_make_embedder = rb._make_market_digest_embedder
+    monkeypatch.setattr(
+        rb,
+        "_make_market_digest_embedder",
+        create_autospec(orig_make_embedder, return_value=embedder),
+    )
     status, payload = await _drive(
         bridge,
         path="/internal/market-digest/output/finalize",
@@ -628,12 +633,15 @@ async def test_finalize_receives_a_callable_and_hides_markdown(
     monkeypatch.setattr(
         rb,
         "_make_market_digest_embedder",
-        lambda prepare, *, host_env_file=None: {
-            "ok": False,
-            "code": "embedding_not_configured",
-            "error": "Market-digest embedding is not configured.",
-            "_bridge_http": 503,
-        },
+        create_autospec(
+            orig_make_embedder,
+            return_value={
+                "ok": False,
+                "code": "embedding_not_configured",
+                "error": "Market-digest embedding is not configured.",
+                "_bridge_http": 503,
+            },
+        ),
     )
     status, absent = await _drive(
         bridge,

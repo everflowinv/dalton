@@ -7686,6 +7686,183 @@ async def test_cnhk_deadline_propagates_and_stops_after_one_page_then_resumes(
 
 
 @pytest.mark.asyncio
+async def test_cnhk_absolute_deadline_survives_connector_queue_and_slow_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """下游排队与起进程耗时 3 秒 + 慢页时，共享绝对 deadline_at 经 `CnHkConnector` 透传为 `--deadline-at`，让脚本在回传余量前停止，探针仍收到第 1 页与 next_page。"""
+    import io
+    import urllib.request
+
+    from scripts.dalton.research_runtime.host_connectors import cnhk as cnhk_conn_mod
+    from src.dalton import capabilities as cap_mod
+    from src.dalton.capabilities import CapabilityId
+
+    fa_mod, _dg_mod = _load_cnhk_runtime_modules(monkeypatch)
+    real_requests_post = fa_mod.requests.post
+    real_resp_cls = fa_mod.requests.Response
+
+    ts_ms = int(datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    all_35 = [
+        {
+            "announcementTitle": f"例行公告-{i:03d}",
+            "announcementTime": ts_ms - i * 1000,
+            "adjunctUrl": f"finalpage/2026-10-22/{i:03d}.PDF",
+        }
+        for i in range(1, 36)
+    ]
+
+    # Shared fake wall clock across probe -> CnHkConnector -> fetch_announcements
+    fake_now = [1_795_000_000.0]
+
+    def _wall_clock() -> float:
+        return fake_now[0]
+
+    monkeypatch.setattr(
+        cnhk_conn_mod.time,
+        "time",
+        create_autospec(cnhk_conn_mod.time.time, side_effect=_wall_clock),
+    )
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "test-tok")
+    monkeypatch.setattr(
+        cap_mod,
+        "has_capability",
+        create_autospec(cap_mod.has_capability, return_value=True),
+    )
+
+    http_timeouts_seen: list[float] = []
+    connector_rems_seen: list[float] = []
+    page_timeouts_seen: list[float] = []
+    pages_called: list[int] = []
+
+    def _simulated_urlopen(req: Any, timeout: float = 0.0) -> Any:
+        t_start = fake_now[0]
+        http_timeouts_seen.append(float(timeout))
+        rpc_body = json.loads(req.data.decode("utf-8"))
+        tool_name = rpc_body["params"]["name"]
+        arguments = rpc_body["params"]["arguments"]
+        assert tool_name == "filings"
+
+        # 1. Simulate 3.0s queue / startup latency before CnHkConnector spawns the script
+        fake_now[0] += 3.0
+
+        async def _runner_proto(cmd: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
+            raise NotImplementedError
+
+        async def _run_cnhk_cmd(cmd: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
+            connector_rems_seen.append(float(timeout_s))
+            cmd_deadline_at = float(cmd[cmd.index("--deadline-at") + 1])
+            assert cmd_deadline_at == pytest.approx(t_start + 8.0)
+
+            def _slow_cninfo_post(
+                url: str,
+                data: dict[str, Any] | None = None,
+                headers: Any = None,
+                timeout: float = 20,
+            ) -> Any:
+                del headers
+                resp = create_autospec(real_resp_cls, instance=True)
+                resp.raise_for_status.return_value = None
+                if "topSearch" in url:
+                    fake_now[0] += 0.2
+                    resp.json.return_value = [{"orgId": "9900000700"}]
+                    return resp
+                req_data = data or {}
+                page_num = int(req_data.get("pageNum", 1))
+                pages_called.append(page_num)
+                page_timeouts_seen.append(float(timeout))
+                if "2026-10-22" not in str(req_data.get("seDate") or ""):
+                    fake_now[0] += 0.1
+                    resp.json.return_value = {"announcements": [], "hasMore": False, "totalAnnouncement": 0}
+                    return resp
+                # Slow page takes 3.3s (matching remaining window before deadline_at - 1.5s)
+                fake_now[0] += 3.3
+                off = (page_num - 1) * 30
+                chunk = all_35[off : off + 30]
+                resp.json.return_value = {
+                    "announcements": chunk,
+                    "hasMore": (off + len(chunk)) < len(all_35),
+                    "totalAnnouncement": len(all_35),
+                }
+                return resp
+
+            monkeypatch.setattr(
+                fa_mod.requests,
+                "post",
+                create_autospec(real_requests_post, side_effect=_slow_cninfo_post),
+            )
+            script_out = fa_mod.fetch_announcements(
+                cmd[cmd.index("--ticker") + 1],
+                limit=int(cmd[cmd.index("--limit") + 1]),
+                max_pages=int(cmd[cmd.index("--max-pages") + 1]),
+                date_from=cmd[cmd.index("--date-from") + 1],
+                date_to=cmd[cmd.index("--date-to") + 1],
+                start_page=int(cmd[cmd.index("--start-page") + 1]) if "--start-page" in cmd else 1,
+                deadline_at=cmd_deadline_at,
+                clock=_wall_clock,
+            )
+            return 0, json.dumps(script_out, ensure_ascii=False).encode("utf-8"), b""
+
+        connector = cnhk_conn_mod.CnHkConnector(
+            runner=create_autospec(_runner_proto, side_effect=_run_cnhk_cmd)
+        )
+        conn_out = asyncio.run(
+            connector.call_tool(
+                tool_name,
+                dict(arguments),
+                active_caps=frozenset({CapabilityId.CN_HK}),
+            )
+        )
+
+        # 2. Simulate 0.8s JSON flush + response return
+        fake_now[0] += 0.8
+        total_elapsed = fake_now[0] - t_start
+        if total_elapsed > timeout:
+            raise TimeoutError(f"probe HTTP timeout exceeded: {total_elapsed:.2f}s > {timeout:.2f}s")
+
+        resp_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": rpc_body["id"],
+                "result": {"content": [{"type": "text", "text": json.dumps(conn_out, ensure_ascii=False)}]},
+            }
+        ).encode("utf-8")
+        cm = create_autospec(io.BytesIO, instance=True)
+        cm.__enter__.return_value = cm
+        cm.__exit__.return_value = False
+        cm.read.return_value = resp_body
+        return cm
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        create_autospec(urllib.request.urlopen, side_effect=_simulated_urlopen),
+    )
+
+    sigs, st = await probe_cnhk_filings(
+        ticker="0700.HK",
+        watch_state={"last_cnhk_check_date": "2026-10-22"},
+        allow_network=True,
+        today=date(2026, 10, 22),
+        now=datetime(2026, 10, 22, 10, 0, tzinfo=ZoneInfo("America/New_York")),
+        limit=50,
+        clock=_wall_clock,
+        wall_clock=_wall_clock,
+        request_deadline_s=8.0,
+    )
+    assert len(sigs) == 30
+    assert pages_called == [1]
+    assert st["cnhk_probe_resume_pages"] == {"2026-10-22": 2}
+    assert st["cnhk_probe_partial"] is True
+    assert st["cnhk_probe_degraded"] is False
+    # Probe HTTP timeout = (deadline_at - now) + 2.0 = 10.0s; connector clamps to (5.0 + 5.0) = 10.0s;
+    # page 1 timeout clamped to 3.3s (<= deadline_at - 1.5s)
+    assert http_timeouts_seen == [pytest.approx(10.0)]
+    assert connector_rems_seen == [pytest.approx(10.0, abs=0.2)]
+    assert page_timeouts_seen == [pytest.approx(3.3)]
+
+
+@pytest.mark.asyncio
 async def test_cnhk_window_split_one_side_failure_preserves_other_side_and_watermark(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -72,7 +72,6 @@ VALID_REALRUN_SCRIPTS = frozenset(
         "g3_publish.py",
         "g4_autonomy.py",
         "g6_lenses.py",
-        "g7_bridge.py",
     }
 )
 
@@ -240,17 +239,7 @@ ALLOWED_SYNTHETIC_KINDS = frozenset(
     }
 )
 
-COMMITTED_TEST_HOOKS: dict[str, dict[str, str]] = {
-    "scripts/dalton/researchdata_bridge.py": {
-        "module": "scripts/dalton/researchdata_bridge.py",
-        "code_location": "scripts/dalton/researchdata_bridge.py:168-190",
-        "flags": "DALTON_BRIDGE_TEST_MODE / DALTON_BRIDGE_TEST_DELAY_S",
-        "description": (
-            "Simulate >240s upstream delay on researchdata_bridge.py via "
-            "DALTON_BRIDGE_TEST_MODE and DALTON_BRIDGE_TEST_DELAY_S (G7.A)."
-        ),
-    },
-}
+COMMITTED_TEST_HOOKS: dict[str, dict[str, str]] = {}
 
 FORBIDDEN_SYNTHETIC_SUBSTRINGS = (
     "direct_signal_insert",

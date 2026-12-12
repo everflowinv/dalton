@@ -124,10 +124,8 @@ _SKIP_DIR_NAMES: frozenset[str] = frozenset(
 # skill Markdown/YAML, agents/*.md, workflows/*.js are NOT in this set.
 _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
     {
-        # Legacy bridge server, launcher, subprocess env helper, and shared legacy runtime
-        "scripts/dalton/researchdata_bridge.py",
+        # Legacy subprocess env helper and shared legacy runtime
         "scripts/dalton/bridge_subprocess_env.py",
-        "scripts/dalton/install_bridge.sh",
         "scripts/dalton/export_review_window.sh",
         "scripts/dalton/ai_finance_access.py",
         "scripts/dalton/ai_finance/alphaengine_earnings_ai_scan.py",
@@ -141,7 +139,6 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         "scripts/dalton/research_runtime/host_connectors/market_regime.py",
         # Step 3 pending realrun probes (explicitly scheduled in design §6.5 Step 3)
         "scripts/dalton/realrun/g4_autonomy.py",
-        "scripts/dalton/realrun/g7_bridge.py",
         # Recognizes legacy bridge server configs in order to gate them (lane 197); calls nothing
         "src/dalton/research_source_access.py",
         # Split MCP server docstring referencing legacy contract parity
@@ -661,23 +658,22 @@ def test_tool_guide_template_uses_batch4_connector_when_enabled() -> None:
 
 
 def test_host_indirect_ai_finance_callback_uses_research_host_in_b4() -> None:
-    """Structural guard: `_ai_finance_transport` and `ai_finance_access.py`
-    must route AlphaEngine calls through `:8951/mcp/alphaengine` in B4 states rather than
-    unconditionally calling `bridge.handle_tools_call`."""
-    bridge_src = (REPO_ROOT / "scripts/dalton/researchdata_bridge.py").read_text(
-        encoding="utf-8"
-    )
+    """Structural guard: `ai_finance_internal._build_in_process_transport` and `ai_finance_access.py`
+    must route AlphaEngine calls through research-host's `alphaengine` connector dispatcher."""
+    internal_src = (
+        REPO_ROOT / "scripts/dalton/research_runtime/host_connectors/ai_finance_internal.py"
+    ).read_text(encoding="utf-8")
     fn_match = re.search(
-        r"def _ai_finance_transport\(.*?(?=\nasync def |\ndef |\nclass |\n_AI_FINANCE_)",
-        bridge_src,
+        r"def _build_in_process_transport\(.*?(?=\n    async def |\n    def |\nclass |\Z)",
+        internal_src,
         re.DOTALL,
     )
-    assert fn_match is not None, "_ai_finance_transport not found in researchdata_bridge.py"
+    assert fn_match is not None, "_build_in_process_transport not found in ai_finance_internal.py"
     fn_body = fn_match.group(0)
-    assert "/mcp/alphaengine" in fn_body
-    assert "X-Dalton-Caller-Token" in fn_body
-    assert "X-Dalton-Request-Timeout-Ms" in fn_body
-    assert "b4_forwarding" in fn_body and "b4_discord_only" in fn_body
+    assert '"alphaengine"' in fn_body
+    assert "x-dalton-caller-token" in fn_body
+    assert "x-dalton-request-timeout-ms" in fn_body
+    assert "use_dedicated_connector=True" in fn_body
 
     access_src = (REPO_ROOT / "scripts/dalton/ai_finance_access.py").read_text(
         encoding="utf-8"

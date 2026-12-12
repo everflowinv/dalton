@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import http.client
 import importlib.util
 import json
 import os
@@ -31,102 +30,6 @@ def _load_module(name: str, path: Path) -> Any:
     return mod
 
 
-
-
-
-
-def test_feishu_send_card_prefers_env_and_falls_back_to_openclaw_json_without_printing_secrets(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    feishu_mod = _load_module(
-        "test_feishu_send_card_mod",
-        RESEARCH_RUNTIME / "scripts" / "feishu_send_card.py",
-    )
-
-    legacy_json = tmp_path / "openclaw.json"
-    legacy_json.write_text(
-        json.dumps(
-            {
-                "channels": {
-                    "feishu": {
-                        "appId": "legacy_app_id",
-                        "appSecret": "legacy_secret_never_print",
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("DALTON_OPENCLAW_CONFIG", str(legacy_json))
-
-    seen_payloads: list[dict[str, Any]] = []
-
-    def _fake_urlopen(req: Any) -> Any:
-        seen_payloads.append(json.loads(req.data.decode("utf-8")))
-        resp = create_autospec(http.client.HTTPResponse, instance=True)
-        resp.__enter__.return_value = resp
-        resp.__exit__.return_value = False
-        resp.read.return_value = json.dumps({"code": 0, "tenant_access_token": "t-fake-1"}).encode("utf-8")
-        return resp
-
-    monkeypatch.setattr(feishu_mod.urllib.request, "urlopen", _fake_urlopen)
-
-    # 1. Env vars win over legacy openclaw.json
-    monkeypatch.setenv("FEISHU_APP_ID", "env_app_id")
-    monkeypatch.setenv("FEISHU_APP_SECRET", "env_secret_never_print")
-    tok1 = feishu_mod.get_tenant_token()
-    assert tok1 == "t-fake-1"
-    assert seen_payloads[-1] == {"app_id": "env_app_id", "app_secret": "env_secret_never_print"}
-
-    # 2. Fallback to openclaw.json when env vars unset
-    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    tok2 = feishu_mod.get_tenant_token()
-    assert tok2 == "t-fake-1"
-    assert seen_payloads[-1] == {"app_id": "legacy_app_id", "app_secret": "legacy_secret_never_print"}
-
-
-def test_plist_template_and_render_plist_use_research_code_and_home(
-    tmp_path: Path,
-) -> None:
-    tpl = REPO_ROOT / "scripts" / "dalton" / "launchd" / "com.dalton.researchdata-bridge.plist.template"
-    bridge_env = tmp_path / "researchdata-bridge.env"
-    repo_env = tmp_path / ".env"
-    dest_plist = tmp_path / "com.dalton.researchdata-bridge.plist"
-    home_dir = tmp_path / "home"
-    home_dir.mkdir(parents=True, exist_ok=True)
-    research_code = REPO_ROOT / "scripts" / "dalton" / "research_runtime"
-    research_home = home_dir / "Library" / "Application Support" / "Everflow" / "research"
-
-    meta = bse.merge_bridge_and_repo_env_files(
-        bridge_env_path=bridge_env,
-        repo_env_path=repo_env,
-        default_port="8960",
-        default_python_bin=sys.executable,
-        default_research_code=str(research_code),
-        default_research_home=str(research_home),
-    )
-    assert meta["research_code"] == str(research_code)
-    assert meta["research_home"] == str(research_home)
-
-    bse.render_plist_atomic(
-        template_path=tpl,
-        dest_path=dest_plist,
-        bridge_env_path=bridge_env,
-        repo_root=REPO_ROOT,
-        home_dir=home_dir,
-        logs_dir=tmp_path / "logs",
-    )
-    plist_text = dest_plist.read_text(encoding="utf-8")
-    assert f"<key>WorkingDirectory</key>\n    <string>{research_code}</string>" in plist_text
-    assert f"<key>DALTON_RESEARCH_CODE</key>\n        <string>{research_code}</string>" in plist_text
-    assert f"<key>DALTON_RESEARCH_HOME</key>\n        <string>{research_home}</string>" in plist_text
-    assert ".openclaw" not in plist_text
-
-
-
-
 def test_run_sh_scripts_do_not_source_shell_profiles_and_pin_python_versions() -> None:
     expected_pins = {
         RESEARCH_RUNTIME / "skills" / "findata-analyst" / "run.sh": ("3.12", "venvs/findata-analyst"),
@@ -149,113 +52,6 @@ def test_run_sh_scripts_do_not_source_shell_profiles_and_pin_python_versions() -
     assert "pyvenv.cfg" in ce_text
     assert "python3" in ce_text
     assert "python3.14 is required" not in ce_text
-
-
-
-
-def _make_installer_stubs(tmp_path: Path) -> tuple[Path, Path]:
-    stub_dir = tmp_path / "stubs"
-    stub_dir.mkdir(parents=True, exist_ok=True)
-    launchctl_stub = stub_dir / "launchctl"
-    launchctl_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    launchctl_stub.chmod(0o755)
-    curl_stub = stub_dir / "curl"
-    curl_stub.write_text("#!/bin/sh\necho '{\"ok\": true}'\nexit 0\n", encoding="utf-8")
-    curl_stub.chmod(0o755)
-    return launchctl_stub, curl_stub
-
-
-def test_install_bridge_and_render_plist_preserve_legacy_until_explicit_switch(
-    tmp_path: Path,
-) -> None:
-    install_sh = SCRIPTS_DALTON / "install_bridge.sh"
-    launchctl_stub, curl_stub = _make_installer_stubs(tmp_path)
-
-    home_dir = tmp_path / "home"
-    config_dir = home_dir / ".config" / "dalton"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    config_dir.chmod(0o700)
-    bridge_env = config_dir / "researchdata-bridge.env"
-    repo_env = tmp_path / "repo.env"
-    launch_agents = home_dir / "Library" / "LaunchAgents"
-    plist_dest = launch_agents / "com.dalton.researchdata-bridge.plist"
-    logs_dir = home_dir / "Library" / "Logs"
-    ocw_root = tmp_path / "legacy_ocw_ws"
-    ocw_root.mkdir(parents=True, exist_ok=True)
-
-    bridge_env.write_text(
-        "DALTON_BRIDGE_PORT=8960\n"
-        "DALTON_BRIDGE_TOKEN=tok_keep\n"
-        "DALTON_BRIDGE_ADMIN_TOKEN=adm_keep\n"
-        f"DALTON_OCW_ROOT={ocw_root}\n"
-        f"DALTON_OCW_PYTHON={sys.executable}\n",
-        encoding="utf-8",
-    )
-    bridge_env.chmod(0o600)
-
-    base_env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": str(home_dir),
-        "DALTON_BRIDGE_ENV_FILE": str(bridge_env),
-        "DALTON_REPO_ENV_FILE": str(repo_env),
-        "DALTON_LAUNCH_AGENTS_DIR": str(launch_agents),
-        "DALTON_BRIDGE_LOGS_DIR": str(logs_dir),
-        "DALTON_OCW_PYTHON": sys.executable,
-        "LAUNCHCTL_BIN": str(launchctl_stub),
-        "CURL_BIN": str(curl_stub),
-        "DALTON_BRIDGE_HEALTH_RETRIES": "2",
-        "DALTON_BRIDGE_HEALTH_SLEEP_S": "0",
-    }
-
-    # Running install_bridge.sh always converges to DALTON_RESEARCH_CODE / DALTON_RESEARCH_HOME and strips DALTON_OCW_ROOT
-    res_auto = subprocess.run(
-        ["/bin/bash", str(install_sh)],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert res_auto.returncode == 0, res_auto.stderr
-    _, vals_auto = bse.parse_env_file_strict(bridge_env)
-    assert "DALTON_OCW_ROOT" not in vals_auto
-    assert vals_auto["DALTON_RESEARCH_CODE"] == str(RESEARCH_RUNTIME)
-    assert vals_auto["DALTON_RESEARCH_HOME"] == str(
-        home_dir / "Library" / "Application Support" / "Everflow" / "research"
-    )
-    plist_auto_text = plist_dest.read_text(encoding="utf-8")
-    assert "DALTON_OCW_ROOT" not in plist_auto_text
-    assert f"<string>{RESEARCH_RUNTIME}</string>" in plist_auto_text
-
-    # --research-runtime=legacy is rejected cleanly
-    res_leg = subprocess.run(
-        ["/bin/bash", str(install_sh), "--research-runtime=legacy"],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert res_leg.returncode != 0
-
-    # Explicit --research-runtime=new succeeds identically
-    res_new = subprocess.run(
-        ["/bin/bash", str(install_sh), "--research-runtime=new"],
-        env=base_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert res_new.returncode == 0, res_new.stderr
-    _, vals_new = bse.parse_env_file_strict(bridge_env)
-    assert vals_new["DALTON_RESEARCH_CODE"] == str(RESEARCH_RUNTIME)
-    assert vals_new["DALTON_RESEARCH_HOME"] == str(
-        home_dir / "Library" / "Application Support" / "Everflow" / "research"
-    )
-    plist_new_text = plist_dest.read_text(encoding="utf-8")
-    assert f"<key>DALTON_RESEARCH_CODE</key>\n        <string>{RESEARCH_RUNTIME}</string>" in plist_new_text
-    assert "<key>DALTON_RESEARCH_HOME</key>" in plist_new_text
 
 
 def test_research_image_ingest_tmtb_no_unbound_local_and_download_dir_compat(
@@ -417,69 +213,6 @@ def test_build_research_runtime_subprocess_env_enforces_allowlists() -> None:
     assert "BASH_ENV" not in env
 
 
-def test_legacy_mode_is_rejected_and_strips_ocw_root(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    bridge_env = tmp_path / "bridge.env"
-    repo_env = tmp_path / "repo.env"
-    plist_path = tmp_path / "bridge.plist"
-    logs_dir = tmp_path / "logs"
-    home_dir = tmp_path / "home"
-    tpl = REPO_ROOT / "scripts" / "dalton" / "launchd" / "com.dalton.researchdata-bridge.plist.template"
-
-    bridge_env.write_text(
-        "DALTON_BRIDGE_TOKEN=tok\n"
-        "DALTON_OCW_ROOT=/tmp/old_ocw\n"
-        f"DALTON_RESEARCH_CODE={RESEARCH_RUNTIME}\n"
-        f"DALTON_RESEARCH_HOME={tmp_path / 'new_home'}\n",
-        encoding="utf-8",
-    )
-    bridge_env.chmod(0o600)
-    with pytest.raises(ValueError, match="unsupported research_runtime mode"):
-        bse.merge_bridge_and_repo_env_files(
-            bridge_env_path=bridge_env,
-            repo_env_path=repo_env,
-            default_python_bin=sys.executable,
-            research_runtime="legacy",
-        )
-    with pytest.raises(ValueError, match="unsupported research_runtime mode"):
-        bse.render_plist_atomic(
-            template_path=tpl,
-            dest_path=plist_path,
-            bridge_env_path=bridge_env,
-            repo_root=REPO_ROOT,
-            home_dir=home_dir,
-            logs_dir=logs_dir,
-            research_runtime="legacy",
-        )
-
-    meta_new = bse.merge_bridge_and_repo_env_files(
-        bridge_env_path=bridge_env,
-        repo_env_path=repo_env,
-        default_python_bin=sys.executable,
-        default_research_code=str(RESEARCH_RUNTIME),
-        default_research_home=str(tmp_path / "new_home"),
-    )
-    assert meta_new["research_runtime_mode"] == "new"
-    _, merged = bse.parse_env_file_strict(bridge_env)
-    assert "DALTON_OCW_ROOT" not in merged
-    assert merged["DALTON_RESEARCH_CODE"] == str(RESEARCH_RUNTIME)
-
-    bse.render_plist_atomic(
-        template_path=tpl,
-        dest_path=plist_path,
-        bridge_env_path=bridge_env,
-        repo_root=REPO_ROOT,
-        home_dir=home_dir,
-        logs_dir=logs_dir,
-    )
-    plist_raw = plist_path.read_text(encoding="utf-8")
-    assert "DALTON_OCW_ROOT" not in plist_raw
-    assert "DALTON_RESEARCH_CODE" in plist_raw
-    assert "DALTON_RESEARCH_HOME" in plist_raw
-
-
 def test_company_filings_alert_guidepoint_and_catalog_routes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -571,6 +304,4 @@ def test_personal_configs_runtime_resolution(
     monkeypatch.setenv("DALTON_RESEARCH_CODE", str(RESEARCH_RUNTIME))
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(home_root))
     md_new = _load_module("test_md_cfg_new", RESEARCH_RUNTIME / "skills" / "market-digest" / "scripts" / "market_digest_cli.py")
-    mirror_new = _load_module("test_mirror_cfg_new", RESEARCH_RUNTIME / "scripts" / "eve_tracking_mirror.py")
     assert md_new.load_config()["newsletter_email"] == "new@example.invalid"
-    assert mirror_new.load_config()["source_chat_id"] == "oc_new"

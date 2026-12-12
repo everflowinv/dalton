@@ -25,28 +25,6 @@ from scripts.dalton.research_runtime.host_connectors import (
     market_digest_internal as _mdi_routes_mod,
 )
 
-
-class _TestMarketDigestRoutes(_mdi_routes_mod.MarketDigestInternalRoutes):
-    def __init__(self, cfg: Any = None) -> None:
-        super().__init__()
-        self.cfg = cfg
-
-    def _state_root(self) -> Path | None:
-        return getattr(self.cfg, "market_digest_state_root", None)
-
-    def _prepare_config(self) -> Path | None:
-        return getattr(self.cfg, "market_digest_prepare_config", None)
-
-    def _backend_internal_url(self) -> str:
-        return str(getattr(self.cfg, "backend_internal_url", "") or "")
-
-    def _mail_callback_admin_token(self) -> str:
-        return str(getattr(self.cfg, "admin_token", "") or "")
-
-    handle_market_digest_prepare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_prepare
-    handle_market_digest_shadow_compare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_shadow_compare
-    handle_market_digest_read = _mdi_routes_mod.MarketDigestInternalRoutes.handle_read
-
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 CLI_SCRIPT = SCRIPTS_DIR / "research_runtime" / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
 
@@ -1705,14 +1683,11 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
         desc = uds.child_descriptor()
         return uds, (json.dumps(desc, ensure_ascii=False) + "\n").encode("utf-8")
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=root / "prep.json",
-        backend_internal_url="http://backend.local",
-        admin_token="adm-513-secret",
-    )
-    server_obj = _TestMarketDigestRoutes()
-    server_obj.cfg = cfg_stub
+    monkeypatch.setenv("DALTON_MARKET_DIGEST_STATE_ROOT", str(prep_cfg.state_root))
+    monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(root / "prep.json"))
+    monkeypatch.setenv("DALTON_BACKEND_INTERNAL_URL", "http://backend.local")
+    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-513-secret")
+    server_obj = _mdi_routes_mod.MarketDigestInternalRoutes()
 
     def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
 
@@ -1736,8 +1711,8 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     async def _post_bridge(path: str, body: Mapping[str, Any], timeout: float) -> tuple[int, dict[str, Any] | None]:
         _ = timeout
         if path == "/internal/market-digest/prepare":
-            return await server_obj.handle_market_digest_prepare(dict(body))
-        return await server_obj.handle_market_digest_shadow_compare(dict(body))
+            return await server_obj.handle_prepare(dict(body))
+        return await server_obj.handle_shadow_compare(dict(body))
 
     async def _build_bundle(*_a: Any, **_kw: Any) -> dict[str, Any]:
         timeline.append(f"build_mail_bundle:{exec_row['status']}")

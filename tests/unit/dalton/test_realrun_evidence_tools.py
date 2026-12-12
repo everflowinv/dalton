@@ -13,6 +13,7 @@ import pytest
 
 from scripts.dalton.check_report_claims import scan_reports
 from scripts.dalton.realrun._common import (
+    COMMITTED_TEST_HOOKS,
     RealRunHttpClient,
     assert_clean_and_synced_environment,
     assert_no_credentials_in_obj,
@@ -124,6 +125,16 @@ def test_common_synthetic_validation_and_artifact_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-service-token-value")
+    monkeypatch.setitem(
+        COMMITTED_TEST_HOOKS,
+        "scripts/dalton/sample_hook.py",
+        {
+            "module": "scripts/dalton/sample_hook.py",
+            "code_location": "scripts/dalton/sample_hook.py:10-20",
+            "flags": "DALTON_SAMPLE_TEST_FLAG",
+            "description": "Synthetic hook fixture for validator test.",
+        },
+    )
     valid_synthetic = [
         {
             "kind": "settings_api_budget",
@@ -137,8 +148,8 @@ def test_common_synthetic_validation_and_artifact_writing(
         },
         {
             "kind": "committed_test_hook",
-            "entry_point": "scripts/dalton/researchdata_bridge.py:168-190",
-            "reason": "Use committed >240s delay hook for G7",
+            "entry_point": "scripts/dalton/sample_hook.py:10-20",
+            "reason": "Use registered synthetic hook",
         },
     ]
     validated = validate_synthetic_declarations(valid_synthetic)
@@ -146,7 +157,7 @@ def test_common_synthetic_validation_and_artifact_writing(
 
     # Bare strings are rejected (Must-Fix #11)
     with pytest.raises((TypeError, ValueError), match="must be a dict"):
-        validate_synthetic_declarations(["committed_test_hook:scripts/dalton/researchdata_bridge.py:168-190"])  # type: ignore[list-item]
+        validate_synthetic_declarations(["committed_test_hook:scripts/dalton/sample_hook.py:10-20"])  # type: ignore[list-item]
 
     with pytest.raises(ValueError, match="not in ALLOWED_SYNTHETIC_KINDS"):
         validate_synthetic_declarations([{"kind": "bridge_delay_hook", "entry_point": "sleep_s=242"}])
@@ -178,7 +189,7 @@ def test_common_synthetic_validation_and_artifact_writing(
             [
                 {
                     "kind": "committed_test_hook",
-                    "entry_point": "scripts/dalton/researchdata_bridge.py:168-190 (trailing text)",
+                    "entry_point": "scripts/dalton/sample_hook.py:10-20 (trailing text)",
                 }
             ]
         )
@@ -758,7 +769,7 @@ def test_all_realrun_scripts_import_cleanly() -> None:
     """Every `g*.py` (and supporting script) in `scripts/dalton/realrun/` must import cleanly."""
     realrun_dir = Path(__file__).resolve().parents[3] / "scripts" / "dalton" / "realrun"
     g_scripts = sorted(realrun_dir.glob("g*.py"))
-    assert len(g_scripts) >= 6
+    assert len(g_scripts) >= 5
     for script_path in g_scripts:
         mod_name = f"scripts.dalton.realrun.{script_path.stem}"
         mod = importlib.import_module(mod_name)

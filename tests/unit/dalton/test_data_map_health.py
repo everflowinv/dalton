@@ -47,20 +47,14 @@ async def test_health_loop_leaves_discord_history_unprobed(
         rh_calls.append((route_id, tool_name))
         return {"ok": True}
 
-    async def _probe(**kwargs: Any) -> dict[str, Any]:
-        return {"ok": True}
-
-    async def _probe_conv() -> dict[str, Any]:
-        return {"ok": True}
-
     rows, _catalog, _handoff = await health_mod._execute_probes(
         clamped_timeout=5,
         clamped_concurrency=2,
-        probe_web=_probe,
-        probe_x=_probe,
-        probe_market=_probe,
+        probe_web=create_autospec(health_mod.default_web_search_probe, return_value={"ok": True}),
+        probe_x=create_autospec(health_mod.default_x_search_probe, return_value={"ok": True}),
+        probe_market=create_autospec(health_mod.default_market_quote_probe, return_value={"ok": True}),
         probe_sec_filings=None,
-        probe_conv=_probe_conv,
+        probe_conv=create_autospec(health_mod.default_conversation_probe, return_value={"ok": True}),
         research_host_caller=create_autospec(
             health_mod.default_call_research_host_connector, side_effect=_call_rh
         ),
@@ -101,20 +95,14 @@ async def test_health_loop_leaves_private_calendar_unprobed(
         rh_calls.append((route_id, tool_name))
         return {"ok": True}
 
-    async def _probe(**kwargs: Any) -> dict[str, Any]:
-        return {"ok": True}
-
-    async def _probe_conv() -> dict[str, Any]:
-        return {"ok": True}
-
     rows, _catalog, _handoff = await health_mod._execute_probes(
         clamped_timeout=5,
         clamped_concurrency=2,
-        probe_web=_probe,
-        probe_x=_probe,
-        probe_market=_probe,
+        probe_web=create_autospec(health_mod.default_web_search_probe, return_value={"ok": True}),
+        probe_x=create_autospec(health_mod.default_x_search_probe, return_value={"ok": True}),
+        probe_market=create_autospec(health_mod.default_market_quote_probe, return_value={"ok": True}),
         probe_sec_filings=None,
-        probe_conv=_probe_conv,
+        probe_conv=create_autospec(health_mod.default_conversation_probe, return_value={"ok": True}),
         research_host_caller=create_autospec(
             health_mod.default_call_research_host_connector, side_effect=_call_rh
         ),

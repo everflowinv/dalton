@@ -80,7 +80,6 @@ def core_source_skill_name_terms(
 # skills go after the first entry (`release_deny_paths`).
 _DENY_PATHS: tuple[str, ...] = (
     "plugins/dalton_data",
-    "scripts/dalton/researchdata_bridge.py",
     "scripts/dalton/seed_asr_worker.py",
     "scripts/dalton/research_runtime",
     "scripts/dalton/ops",
@@ -104,7 +103,6 @@ RELEASE_DENY_PATHS: tuple[str, ...] = release_deny_paths(trimmed_skill_names())
 PROPRIETARY_SCAN_TERMS: tuple[str, ...] = (
     "guidepoint",
     "alphaengine",
-    "researchdata_bridge",
     "everflowinv",
     "Proprietary",
     "clapi.guidepoint.io",
@@ -183,7 +181,7 @@ BINARY_SUFFIXES: frozenset[str] = frozenset(
 
 
 # Capabilities whose connectors/runtime never ship in Standalone Core (excluded via
-# `_DENY_PATHS` above: `plugins/dalton_data`, `scripts/dalton/researchdata_bridge.py`,
+# `_DENY_PATHS` above: `plugins/dalton_data`,
 # `scripts/dalton/research_runtime/extra_plugins/*`). Every other capability stays
 # toggleable at runtime in Core.
 EVERFLOW_ONLY_CAPABILITIES: frozenset[str] = frozenset(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -21,7 +22,7 @@ async def test_federated_search_preserves_alphaengine_pagination_fields(
     reg = ConnectorRegistry()
     wiki_store = OpenWikiStore(tmp_path / "fed_data")
 
-    async def _fake_ae_leg(
+    async def _ae_leg_proto(
         query: str,
         start: str | None,
         end: str | None,
@@ -29,8 +30,11 @@ async def test_federated_search_preserves_alphaengine_pagination_fields(
         params: dict[str, Any],
         caller_key: str,
     ) -> dict[str, Any]:
-        _ = (query, start, end, limit, params, caller_key)
-        return {
+        raise NotImplementedError
+
+    ae_leg_double = create_autospec(
+        _ae_leg_proto,
+        return_value={
             "ok": True,
             "status": "ok",
             "results": [{"doc_id": "ae-100", "title": "Page 1 Note"}],
@@ -38,12 +42,13 @@ async def test_federated_search_preserves_alphaengine_pagination_fields(
             "cursor": "cur-page-2",
             "has_more": True,
             "total_upstream": 42,
-        }
+        },
+    )
 
     reg.register_federated_source(
         "alphaengine",
         CapabilityId.ALPHAENGINE,
-        search_fn=_fake_ae_leg,
+        search_fn=ae_leg_double,
         top_level_block=True,
         fuse_local=False,
         provenance_identity="internal_note",
@@ -59,3 +64,4 @@ async def test_federated_search_preserves_alphaengine_pagination_fields(
     assert fed_res["alphaengine"]["cursor"] == "cur-page-2"
     assert fed_res["alphaengine"]["has_more"] is True
     assert fed_res["alphaengine"]["total_upstream"] == 42
+    ae_leg_double.assert_awaited_once()

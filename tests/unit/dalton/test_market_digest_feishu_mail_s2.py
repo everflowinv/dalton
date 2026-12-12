@@ -52,26 +52,31 @@ from scripts.dalton.research_runtime.host_connectors import (
 )
 
 
-class _TestMarketDigestRoutes(_mdi_routes_mod.MarketDigestInternalRoutes):
-    def __init__(self, cfg: Any = None) -> None:
-        super().__init__()
-        self.cfg = cfg
-
-    def _state_root(self) -> Path | None:
-        return getattr(self.cfg, "market_digest_state_root", None)
-
-    def _prepare_config(self) -> Path | None:
-        return getattr(self.cfg, "market_digest_prepare_config", None)
-
-    def _backend_internal_url(self) -> str:
-        return str(getattr(self.cfg, "backend_internal_url", "") or "")
-
-    def _mail_callback_admin_token(self) -> str:
-        return str(getattr(self.cfg, "admin_token", "") or "")
-
-    handle_market_digest_prepare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_prepare
-    handle_market_digest_shadow_compare = _mdi_routes_mod.MarketDigestInternalRoutes.handle_shadow_compare
-    handle_market_digest_read = _mdi_routes_mod.MarketDigestInternalRoutes.handle_read
+def _make_market_digest_routes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    state_root: Path | None = None,
+    prepare_config: Path | None = None,
+    backend_internal_url: str | None = None,
+    admin_token: str | None = None,
+) -> _mdi_routes_mod.MarketDigestInternalRoutes:
+    if state_root is None:
+        monkeypatch.delenv("DALTON_MARKET_DIGEST_STATE_ROOT", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_MARKET_DIGEST_STATE_ROOT", str(state_root))
+    if prepare_config is None:
+        monkeypatch.delenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_MARKET_DIGEST_PREPARE_CONFIG", str(prepare_config))
+    if backend_internal_url is None:
+        monkeypatch.delenv("DALTON_BACKEND_INTERNAL_URL", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_BACKEND_INTERNAL_URL", backend_internal_url)
+    if admin_token is None:
+        monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", admin_token)
+    return _mdi_routes_mod.MarketDigestInternalRoutes()
 
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 MD_CLI_PATH = (
@@ -699,16 +704,17 @@ def test_market_digest_inputs_strips_mail_bundle_from_attempt_json(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: Path) -> None:
+async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     bridge_mod = _mdi_routes_mod
-    cfg = SimpleNamespace(
+    bridge = _make_market_digest_routes(
+        monkeypatch,
         admin_token="adm-tok-123",
         backend_internal_url="http://backend.local",
-        market_digest_state_root=tmp_path,
-        market_digest_prepare_config=tmp_path / "prepare.json",
+        state_root=tmp_path,
+        prepare_config=tmp_path / "prepare.json",
     )
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = cfg
 
     exec_id = str(uuid.uuid4())
     loaded_cfg = SimpleNamespace(state_root=tmp_path)
@@ -741,7 +747,7 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
         ),
     ):
         # 1. Legacy 2-key request still accepted
-        st1, p1 = await bridge.handle_market_digest_prepare(
+        st1, p1 = await bridge.handle_prepare(
             {"period": "AM", "automation_execution_id": exec_id}
         )
         assert st1 == 200 and p1["ok"] is True
@@ -767,13 +773,13 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
                 },
             },
         }
-        st2, p2 = await bridge.handle_market_digest_prepare(v2_body)
+        st2, p2 = await bridge.handle_prepare(v2_body)
         assert st2 == 200 and p2["ok"] is True
         assert captured_calls[-1]["mail_bundle"]["mode"] == "public_only"
         assert captured_calls[-1]["backend_base_url"] == "http://backend.local"
 
         # 3. Unknown key rejected with 400
-        st3, p3 = await bridge.handle_market_digest_prepare({**v2_body, "extra": 1})
+        st3, p3 = await bridge.handle_prepare({**v2_body, "extra": 1})
         assert st3 == 400 and p3["code"] == "unknown_field"
 
         # 4. Mismatched user_mailbox in public_only rejected with 400
@@ -781,7 +787,7 @@ async def test_bridge_prepare_accepts_legacy_2key_and_v2_mail_bundle(tmp_path: P
             **v2_body,
             "mail_bundle": {**v2_body["mail_bundle"], "user_mailbox": {"access_token": "x"}},
         }
-        st4, p4 = await bridge.handle_market_digest_prepare(bad_v2)
+        st4, p4 = await bridge.handle_prepare(bad_v2)
         assert st4 == 400 and p4["code"] == "invalid_mail_bundle"
 
 
@@ -2337,9 +2343,8 @@ async def test_s2_r3_item3_legacy_gws_fallback_reuses_and_reads_stored_feishu_pe
     assert invoked_argvs == []
 
     # 2. Host read by new execution_id AND by date-only (no execution_id) BOTH succeed!
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(market_digest_state_root=state_root)
-    read_status, read_payload = await bridge.handle_market_digest_read(
+    bridge = _make_market_digest_routes(monkeypatch, state_root=state_root)
+    read_status, read_payload = await bridge.handle_read(
         {
             "automation_execution_id": new_exec_id,
             "period": "AM",
@@ -2351,7 +2356,7 @@ async def test_s2_r3_item3_legacy_gws_fallback_reuses_and_reads_stored_feishu_pe
     assert read_status == 200 and read_payload["ok"] is True
     assert "Stored company research body" in read_payload["text"]
 
-    date_status, date_payload = await bridge.handle_market_digest_read(
+    date_status, date_payload = await bridge.handle_read(
         {
             "period": "AM",
             "date": "2026-11-28",
@@ -3122,17 +3127,16 @@ async def test_s2_r5_item1_four_paths_reuse_personal_mail_identically_to_gmail(
         mail_production_source="legacy_gws",
     )
 
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(market_digest_state_root=state_root)
+    bridge = _make_market_digest_routes(monkeypatch, state_root=state_root)
 
     # Path 2: Date/shift read (no automation_execution_id) SUCCEEDS for BOTH personal Feishu and Gmail!
-    st_date_p, body_date_p = await bridge.handle_market_digest_read(
+    st_date_p, body_date_p = await bridge.handle_read(
         {"period": "AM", "date": "2026-11-28", "offset": 0, "max_chars": 4000}
     )
     assert st_date_p == 200 and body_date_p["ok"] is True
     assert "PERSONAL_RESEARCH_BODY_1" in body_date_p["text"]
 
-    st_date_g, body_date_g = await bridge.handle_market_digest_read(
+    st_date_g, body_date_g = await bridge.handle_read(
         {"period": "PM", "date": "2026-11-28", "offset": 0, "max_chars": 4000}
     )
     assert st_date_g == 200 and body_date_g["ok"] is True
@@ -4871,10 +4875,10 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
     assert res1["ok"] is True and res1["usable"] is True
 
     # Wire real ResearchDataBridge handlers to the tool's `_post_json`
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=prep_cfg_path,
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=prep_cfg_path,
         backend_internal_url="http://backend.local",
         admin_token="adm-secret-r6",
     )
@@ -4917,9 +4921,9 @@ async def test_s2_r6_item2_tool_prepare_reuses_batch_after_disconnect_and_saves_
             ),
         ):
             if path == md_tools._PREPARE_PATH:
-                return await bridge.handle_market_digest_prepare(dict(body))
+                return await bridge.handle_prepare(dict(body))
             if path == md_tools._READ_PATH:
-                return await bridge.handle_market_digest_read(dict(body))
+                return await bridge.handle_read(dict(body))
         return 404, {"ok": False, "code": "not_found"}
 
     tools = md_tools.create_market_digest_tools()
@@ -5807,10 +5811,10 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
         raise AssertionError(f"Digest CLI must NOT be re-invoked for persisted mail: {argv}")
 
     # Wire real ResearchDataBridge handlers to the tool's `_post_json`
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=prep_cfg_path,
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=prep_cfg_path,
         backend_internal_url="http://backend.local",
         admin_token="adm-secret-cutover-i1",
     )
@@ -5853,9 +5857,9 @@ async def test_cutover_item1_reuse_only_reuses_persisted_mail_missing_tmtb_after
             ),
         ):
             if path == md_tools._PREPARE_PATH:
-                return await bridge.handle_market_digest_prepare(dict(body))
+                return await bridge.handle_prepare(dict(body))
             if path == md_tools._READ_PATH:
-                return await bridge.handle_market_digest_read(dict(body))
+                return await bridge.handle_read(dict(body))
         return 404, {"ok": False, "code": "not_found"}
 
     tools = md_tools.create_market_digest_tools()
@@ -6533,14 +6537,13 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=state_root,
-            market_digest_prepare_config=tmp_path / f"prep_{shadow_backend}.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=state_root,
+            prepare_config=tmp_path / f"prep_{shadow_backend}.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r2-shadow",
         )
-        server_obj = _TestMarketDigestRoutes()
-        server_obj.cfg = cfg_stub
 
         def _bridge_call_prepare(
             loaded_cfg: Any,
@@ -6596,10 +6599,10 @@ async def test_r2_shadow_modes_owner_disconnect_and_scan_failures_never_block_pr
                 patch.object(bridge_mod, "_call_run_shadow_compare_inputs", create_autospec(bridge_mod._call_run_shadow_compare_inputs, side_effect=_bridge_call_shadow)),
             ):
                 if path == "/internal/market-digest/prepare":
-                    return await server_obj.handle_market_digest_prepare(dict(body))
+                    return await server_obj.handle_prepare(dict(body))
                 if path == "/internal/market-digest/shadow-compare":
-                    return await server_obj.handle_market_digest_shadow_compare(dict(body))
-                return await server_obj.handle_market_digest_read(dict(body))
+                    return await server_obj.handle_shadow_compare(dict(body))
+                return await server_obj.handle_read(dict(body))
 
         from src.dalton.tools import market_digest_tools as md_tools
 
@@ -6913,14 +6916,13 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
             still_running=False,
         )
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=tmp_path / "prep_cand.json",
+    server_obj = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=tmp_path / "prep_cand.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-secret-r2-cand",
     )
-    server_obj = _TestMarketDigestRoutes()
-    server_obj.cfg = cfg_stub
 
     def _bridge_call(
         loaded_cfg: Any,
@@ -6952,8 +6954,8 @@ async def test_r2_reuse_only_recovers_committed_candidate_after_owner_disconnect
             patch.object(bridge_mod, "_call_prepare_execution_inputs", create_autospec(bridge_mod._call_prepare_execution_inputs, side_effect=_bridge_call)),
         ):
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_prepare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
     from src.dalton.tools import market_digest_tools as md_tools
 
@@ -7149,14 +7151,13 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
     }
     fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
-    cfg_stub = SimpleNamespace(
-        market_digest_state_root=state_root,
-        market_digest_prepare_config=tmp_path / "prep_rev.json",
+    server_obj = _make_market_digest_routes(
+        monkeypatch,
+        state_root=state_root,
+        prepare_config=tmp_path / "prep_rev.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-secret-r2-revoked",
     )
-    server_obj = _TestMarketDigestRoutes()
-    server_obj.cfg = cfg_stub
 
     def _bridge_call(
         loaded_cfg: Any,
@@ -7193,8 +7194,8 @@ async def test_r2_revoked_without_reusable_mail_requires_fetch_and_resumes_after
             patch.object(bridge_mod, "_call_prepare_execution_inputs", create_autospec(bridge_mod._call_prepare_execution_inputs, side_effect=_bridge_call)),
         ):
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_prepare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
     from src.dalton.tools import market_digest_tools as md_tools
 
@@ -8981,14 +8982,13 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=prep_cfg.state_root,
-            market_digest_prepare_config=root / "prep.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=prep_cfg.state_root,
+            prepare_config=root / "prep.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r4",
         )
-        server_obj = _TestMarketDigestRoutes()
-        server_obj.cfg = cfg_stub
         fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
         def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
@@ -9014,8 +9014,8 @@ async def test_r4_shadow_separate_process_no_new_emails_tmtb_unaffected_and_toke
                 patch.object(bridge_mod, "_call_run_shadow_compare_inputs", create_autospec(bridge_mod._call_run_shadow_compare_inputs, side_effect=_bridge_shadow)),
             ):
                 if path == "/internal/market-digest/prepare":
-                    return await server_obj.handle_market_digest_prepare(dict(body))
-                return await server_obj.handle_market_digest_shadow_compare(dict(body))
+                    return await server_obj.handle_prepare(dict(body))
+                return await server_obj.handle_shadow_compare(dict(body))
 
         async def _build_shadow_bundle(*a: Any, **kw: Any) -> dict[str, Any]:
             _ = (a, kw)
@@ -10503,14 +10503,13 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
                 still_running=False,
             )
 
-        cfg_stub = SimpleNamespace(
-            market_digest_state_root=prep_cfg.state_root,
-            market_digest_prepare_config=root / "prep.json",
+        server_obj = _make_market_digest_routes(
+            monkeypatch,
+            state_root=prep_cfg.state_root,
+            prepare_config=root / "prep.json",
             backend_internal_url="http://127.0.0.1:8000",
             admin_token="adm-secret-r5",
         )
-        server_obj = _TestMarketDigestRoutes()
-        server_obj.cfg = cfg_stub
         fake_uds = SimpleNamespace(is_revoked=False, stop=lambda: None)
 
         def _bridge_prep(loaded_cfg: Any, per: str, eid: str, **kw: Any) -> dict[str, Any]:
@@ -10531,10 +10530,10 @@ async def test_r5_shadow_tool_completes_before_return_and_never_holds_formal_loc
         async def _post_bridge(path: str, body: Mapping[str, Any], timeout: float) -> tuple[int, dict[str, Any] | None]:
             _ = timeout
             if path == "/internal/market-digest/prepare":
-                return await server_obj.handle_market_digest_prepare(dict(body))
+                return await server_obj.handle_prepare(dict(body))
             if path == "/internal/market-digest/shadow-compare":
-                return await server_obj.handle_market_digest_shadow_compare(dict(body))
-            return await server_obj.handle_market_digest_read(dict(body))
+                return await server_obj.handle_shadow_compare(dict(body))
+            return await server_obj.handle_read(dict(body))
 
         async def _slow_token(*_a: Any, **_kw: Any) -> dict[str, Any]:
             token_started.set()
@@ -10968,10 +10967,10 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         python_executable=Path(sys.executable),
         repo_root=REPO_ROOT,
     )
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=tmp_path / "prep.json",
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=prep_cfg.state_root,
+        prepare_config=tmp_path / "prep.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-r6",
     )
@@ -10994,7 +10993,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
     )
     with patch.object(bridge_mod, "_call_prepare_execution_inputs", never_call):
         # 1a. shadow_failure rejected on /prepare
-        st_sf, body_sf = await bridge.handle_market_digest_prepare(
+        st_sf, body_sf = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11005,7 +11004,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert st_sf == 400 and body_sf["code"] == "unknown_field"
 
         # 1b. shadow_backend rejected on /prepare
-        st_sb, body_sb = await bridge.handle_market_digest_prepare(
+        st_sb, body_sb = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11016,7 +11015,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert st_sb == 400 and body_sb["code"] == "unknown_field"
 
         # 1c. Gmail-production shadow mail_bundle rejected on /prepare
-        st_mb, body_mb = await bridge.handle_market_digest_prepare(
+        st_mb, body_mb = await bridge.handle_prepare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11128,7 +11127,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
             create_autospec(mdi._start_mail_uds_proxy, return_value=(fake_uds, b'{"uds_socket_path":"/tmp/r6.sock"}\n')),
         ),
     ):
-        st_ok, body_ok = await bridge.handle_market_digest_prepare(
+        st_ok, body_ok = await bridge.handle_prepare(
             {"period": "AM", "automation_execution_id": exec_id}
         )
         assert st_ok == 200 and body_ok["ok"] is True
@@ -11149,7 +11148,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
                 os.close(fd)
 
         # Both shadow requests work via /internal/market-digest/shadow-compare
-        st_sh1, body_sh1 = await bridge.handle_market_digest_shadow_compare(
+        st_sh1, body_sh1 = await bridge.handle_shadow_compare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -11161,7 +11160,7 @@ async def test_r6_formal_prepare_rejects_shadow_fields_and_releases_formal_locks
         assert "--formal-empty-shift" in seen_shadow_argvs[-1]
         assert "--formal-coverage-json" in seen_shadow_argvs[-1]
 
-        st_sh2, body_sh2 = await bridge.handle_market_digest_shadow_compare(
+        st_sh2, body_sh2 = await bridge.handle_shadow_compare(
             {
                 "schema_version": 2,
                 "period": "AM",
@@ -12132,10 +12131,10 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         mdi.run_json_command,
         side_effect=AssertionError("shadow subprocess must not run when formal batch is incomplete/unbound"),
     )
-    bridge = _TestMarketDigestRoutes()
-    bridge.cfg = SimpleNamespace(
-        market_digest_state_root=prep_cfg.state_root,
-        market_digest_prepare_config=tmp_path / "prep.json",
+    bridge = _make_market_digest_routes(
+        monkeypatch,
+        state_root=prep_cfg.state_root,
+        prepare_config=tmp_path / "prep.json",
         backend_internal_url="http://127.0.0.1:8000",
         admin_token="adm-item3",
     )
@@ -12200,7 +12199,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
     ):
         # 1. Unbound execution ID MUST be rejected (no fallback to covering attempt!)
         exec_unbound = str(uuid.uuid4())
-        st1, body1 = await bridge.handle_market_digest_shadow_compare(
+        st1, body1 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "AM", "automation_execution_id": exec_unbound, "mail_bundle": shadow_bundle}
         )
         assert st1 == 409
@@ -12209,7 +12208,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         assert body1["reason"] == "binding_missing"
 
         # 2. Period mismatch on bound execution MUST be rejected
-        st2, body2 = await bridge.handle_market_digest_shadow_compare(
+        st2, body2 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "PM", "automation_execution_id": exec_done, "mail_bundle": shadow_bundle}
         )
         assert st2 == 409
@@ -12230,7 +12229,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         mdi._save_attempt(prep_cfg.state_root, running_attempt)
         mdi._bind_attempt(prep_cfg.state_root, exec_running, "PM", running_attempt)
 
-        st3, body3 = await bridge.handle_market_digest_shadow_compare(
+        st3, body3 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "PM", "automation_execution_id": exec_running, "mail_bundle": shadow_bundle}
         )
         assert st3 == 409
@@ -12244,7 +12243,7 @@ async def test_shadow_accuracy_item3_rejects_incomplete_or_unbound_formal_batch(
         archived_am = prep_cfg.state_root / "batches" / "AM" / today_hkt / "digest_source.json"
         assert archived_am.is_file() and live_am.is_file()
         archived_am.unlink()
-        st4, body4 = await bridge.handle_market_digest_shadow_compare(
+        st4, body4 = await bridge.handle_shadow_compare(
             {"schema_version": 2, "period": "AM", "automation_execution_id": exec_done, "mail_bundle": shadow_bundle}
         )
         assert st4 == 409

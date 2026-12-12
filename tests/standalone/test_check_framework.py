@@ -123,7 +123,7 @@ def test_sse_block_parsing_and_extractors() -> None:
 
 
 def test_scan_tar_stream_inspects_nested_layers_strictly(tmp_path: Path) -> None:
-    l1 = _make_layer_tar([("app/scripts/dalton/researchdata_bridge.py", b"secret")])
+    l1 = _make_layer_tar([("app/scripts/dalton/seed_asr_worker.py", b"secret")])
     l2 = _make_layer_tar([("app/server.py", b"ok")])
     archive = _make_docker_save_tar([("layer1/layer.tar", l1), ("layer2/layer.tar", l2)])
 
@@ -131,15 +131,15 @@ def test_scan_tar_stream_inspects_nested_layers_strictly(tmp_path: Path) -> None
     tar_file.write_bytes(archive)
     hits, scanned = _lib.scan_tar_file_for_paths(
         tar_file,
-        ("scripts/dalton/researchdata_bridge.py", "plugins/dalton_data/"),
+        ("scripts/dalton/seed_asr_worker.py", "plugins/dalton_data/"),
     )
     assert scanned == 2
-    assert hits == ["layer1/layer.tar:app/scripts/dalton/researchdata_bridge.py"]
+    assert hits == ["layer1/layer.tar:app/scripts/dalton/seed_asr_worker.py"]
 
     # Stream wrapper matches
     assert _lib.scan_tar_stream_for_paths(
-        archive, ("scripts/dalton/researchdata_bridge.py",)
-    ) == ["layer1/layer.tar:app/scripts/dalton/researchdata_bridge.py"]
+        archive, ("scripts/dalton/seed_asr_worker.py",)
+    ) == ["layer1/layer.tar:app/scripts/dalton/seed_asr_worker.py"]
 
 
 def test_scan_tar_rejects_missing_manifest_zero_layers_missing_layer_and_corrupt_layer() -> None:
@@ -286,7 +286,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
     for excluded in (
         "plugins/dalton_data/plugin.json",
         "plugins/dalton_data/dalton_sec_mcp_server.py",
-        "scripts/dalton/researchdata_bridge.py",
+        "scripts/dalton/seed_asr_worker.py",
         "scripts/dalton/research_runtime/scripts/data_gateway.py",
         "scripts/dalton/ops/prod/deploy_main.sh",
         "agent_config.dalton.yaml",
@@ -367,7 +367,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
 
     for excluded in (
         "plugins/dalton_data",
-        "scripts/dalton/researchdata_bridge.py",
+        "scripts/dalton/seed_asr_worker.py",
         "scripts/dalton/research_runtime",
         "scripts/dalton/ops",
         "scripts/dalton/launchd",

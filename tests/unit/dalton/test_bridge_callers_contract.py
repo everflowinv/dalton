@@ -48,17 +48,9 @@ DOCUMENTED_TOOLS_CALL_EXCEPTIONS: dict[str, str] = {
         "auth_status/search_library/get_document, without bridge route arguments. "
         "The scheduled automation injects the authenticated ResearchDataBridge adapter."
     ),
-    "scripts/dalton/researchdata_bridge.py": (
-        "Bridge server internal stdio transport forwarding (_call_alphaengine_stdio_direct, "
-        "_call_guidepoint_stdio_direct, _forward_stdio_rpc) to upstream MCP subprocesses, "
-        "not an external caller of the bridge route contract."
-    ),
     "scripts/dalton/realrun/check_env.py": (
         "Environment readiness check calling catalog(action='list'), which is the catalog "
         "listing tool rather than a route-dispatched research/finance tool."
-    ),
-    "scripts/dalton/realrun/g7_bridge.py": (
-        "One-off G7 live acceptance evidence script exercising sec:financials and company-wiki:search."
     ),
     "scripts/dalton/realrun/g4_autonomy.py": (
         "Historical G4 real-run evidence script (_check_live_internal_literature_today), not production runtime."

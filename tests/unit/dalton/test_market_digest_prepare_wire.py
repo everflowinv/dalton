@@ -31,7 +31,6 @@ if str(SCRIPTS_DALTON) not in sys.path:
 from scripts.dalton.research_runtime.host_connectors import (  # noqa: E402
     market_digest_internal as rb,
 )
-from src.dalton.capabilities import CapabilityId  # noqa: E402
 from src.dalton.profile import DeploymentProfile  # noqa: E402
 from src.dalton.research_host.app import (  # noqa: E402
     ResearchHostConfig,
@@ -376,21 +375,7 @@ def _bridge(
     routes = rb.MarketDigestInternalRoutes(host_env_file=env_file)
     routes.register_internal_routes(rt.registry)
     app = create_app(runtime=rt)
-    app.handle_market_digest_prepare = routes.handle_prepare  # type: ignore[attr-defined]
-    app.handle_market_digest_read = routes.handle_read  # type: ignore[attr-defined]
-
-    async def _prep_dispatch(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        return await app.handle_market_digest_prepare(body)  # type: ignore[attr-defined]
-
-    async def _read_dispatch(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        return await app.handle_market_digest_read(body)  # type: ignore[attr-defined]
-
-    rt.registry.register_internal_route(
-        "POST", "market-digest/prepare", CapabilityId.FUND_AUTOMATIONS, _prep_dispatch
-    )
-    rt.registry.register_internal_route(
-        "POST", "market-digest/read", CapabilityId.FUND_AUTOMATIONS, _read_dispatch
-    )
+    app.state.market_digest_routes = routes
     return app
 
 
@@ -740,7 +725,7 @@ async def test_config_mismatch_and_admin_gate(
         encoding="utf-8",
     )
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=unknown)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 503
     assert payload == {
         "ok": False,
@@ -754,75 +739,112 @@ async def test_config_mismatch_and_admin_gate(
     huge = tmp_path / "huge.json"
     huge.write_bytes(b" " * (70 * 1024))
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=huge)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 503 and payload["code"] == "config_invalid"
     assert prepare_calls == []
 
     mismatched = tmp_path / "mismatch.json"
     _write_config(layout, mismatched, state_root=str(tmp_path / "missing-root"))
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=mismatched)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 503
     assert payload["error"] == "Market-digest prepare config does not match the read state root."
     assert str(layout.state) not in _blob(payload)
     assert prepare_calls == []
 
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 503 and payload["code"] == "not_configured"
     assert prepare_calls == []
 
-    status, payload = await bridge.handle_market_digest_prepare(
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(
         {"period": "AM", "automation_execution_id": HOST_EXECUTION.upper(), "token": ADMIN_TOKEN}
     )
     assert status == 400 and payload["code"] == "unknown_field"
     assert ADMIN_TOKEN not in _blob(payload)
 
-    status, payload = await bridge.handle_market_digest_prepare(
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(
         {"period": "AM", "automation_execution_id": HOST_EXECUTION.upper()}
     )
     assert status == 400 and payload["code"] == "invalid_automation_execution"
 
-    status, payload = await bridge.handle_market_digest_read(
+    status, payload = await bridge.state.market_digest_routes.handle_read(
         {"period": "AM", "date": prep.DATE, "automation_execution_id": ""}
     )
     assert status == 400 and payload["code"] == "invalid_automation_execution"
 
     bare = _bridge(monkeypatch, tmp_path)
-    status, payload = await bare.handle_market_digest_read({"period": "AM", "date": prep.DATE})
+    status, payload = await bare.state.market_digest_routes.handle_read({"period": "AM", "date": prep.DATE})
     assert status == 503 and payload["code"] == "not_configured"
 
-    gate = _bridge(monkeypatch, tmp_path)
-    reached: list[tuple[str, dict[str, Any]]] = []
-
-    async def _prepare(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        reached.append(("prepare", body))
-        return 200, {"ok": True, "code": "ok"}
-
-    async def _read(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        reached.append(("read", body))
-        return 200, {"ok": True, "code": "ok"}
-
-    gate.handle_market_digest_prepare = _prepare  # type: ignore[method-assign]
-    gate.handle_market_digest_read = _read  # type: ignore[method-assign]
+    gate_cfg = tmp_path / "gate_prepare.json"
+    _write_config(layout, gate_cfg)
+    gate = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=gate_cfg)
     for path in ("/internal/market-digest/prepare", "/internal/market-digest/read"):
         status, payload = await _drive(gate, path=path, body={"period": "AM"}, token=None)
         assert status == 401 and payload["ok"] is False
         status, payload = await _drive(gate, path=path, body={"period": "AM"}, token=BRIDGE_TOKEN)
         assert status in (401, 403) and payload["ok"] is False
+
+    reached: list[tuple[str, str]] = []
+
+    def _gate_prepare(
+        config: Any,
+        period: str,
+        automation_execution_id: str,
+        *,
+        now: Any = None,
+        runner: Any = None,
+        env_builder: Any = None,
+        mail_bundle: Any = None,
+        backend_base_url: str = "",
+        admin_token: str = "",
+        reuse_only: bool = False,
+    ) -> dict[str, Any]:
+        del config, now, runner, env_builder, mail_bundle, backend_base_url, admin_token, reuse_only
+        reached.append((period, automation_execution_id))
+        return {
+            "ok": True,
+            "usable": True,
+            "preparation_status": "ready",
+            "period": period,
+            "automation_execution_id": automation_execution_id,
+            "authoritative_date": prep.DATE,
+            "batch_id": f"{period}/{prep.DATE}",
+            "execution_id": ATTEMPT_ID,
+            "hashes": {"input_sha256": INPUT_HASH},
+        }
+
+    orig_prepare_inputs = inputs.prepare_execution_inputs
+    monkeypatch.setattr(
+        inputs,
+        "prepare_execution_inputs",
+        create_autospec(orig_prepare_inputs, side_effect=_gate_prepare),
+    )
     status, payload = await _drive(
         gate, path="/internal/market-digest/prepare", body=_prepare_request(), token=ADMIN_TOKEN
     )
-    assert status == 200 and payload["code"] == "ok"
-    assert reached == [("prepare", _prepare_request())]
+    assert status == 200 and payload["ok"] is True
+    assert reached == [("AM", HOST_EXECUTION)]
 
     matched = tmp_path / "matched.json"
     _write_config(layout, matched)
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=matched)
 
-    def _huge(config: Any, period: str, automation_execution_id: str, **kwargs: Any) -> dict[str, Any]:
-        del config
-        assert set(kwargs) <= {"env_builder"}
+    def _huge(
+        config: Any,
+        period: str,
+        automation_execution_id: str,
+        *,
+        now: Any = None,
+        runner: Any = None,
+        env_builder: Any = None,
+        mail_bundle: Any = None,
+        backend_base_url: str = "",
+        admin_token: str = "",
+        reuse_only: bool = False,
+    ) -> dict[str, Any]:
+        del config, now, runner, env_builder, mail_bundle, backend_base_url, admin_token, reuse_only
         return {
             "ok": True,
             "usable": True,
@@ -836,8 +858,12 @@ async def test_config_mismatch_and_admin_gate(
             "priority_senders": {f"s{i:05d}": True for i in range(12000)},
         }
 
-    monkeypatch.setattr(inputs, "prepare_execution_inputs", _huge)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    monkeypatch.setattr(
+        inputs,
+        "prepare_execution_inputs",
+        create_autospec(orig_prepare_inputs, side_effect=_huge),
+    )
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 409 and payload["code"] == "response_exceeds_bound"
     assert "s00000" not in _blob(payload)
 
@@ -874,7 +900,7 @@ async def test_ready_degraded_same_execution_and_read_guards(
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=config_path)
     caplog.set_level(logging.INFO)
     caplog.clear()
-    status, prepared = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, prepared = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 200 and prepared["ok"] is True
     assert prepared["preparation_status"] == "ready_degraded"
     assert prepared["usable"] is True
@@ -901,7 +927,7 @@ async def test_ready_degraded_same_execution_and_read_guards(
         "max_chars": 32000,
         "automation_execution_id": HOST_EXECUTION,
     }
-    status, page = await bridge.handle_market_digest_read(read_body)
+    status, page = await bridge.state.market_digest_routes.handle_read(read_body)
     assert status == 200 and page["ok"] is True
     assert page["preparation_status"] == "ready_degraded"
     assert page["degraded"] is True
@@ -914,20 +940,20 @@ async def test_ready_degraded_same_execution_and_read_guards(
 
     direct = dict(read_body)
     direct.pop("automation_execution_id")
-    status, direct_page = await bridge.handle_market_digest_read(direct)
+    status, direct_page = await bridge.state.market_digest_routes.handle_read(direct)
     assert status == 200 and direct_page["ok"] is True
     assert prep.BODY in direct_page["text"]
     assert "automation_execution_id" not in recorded[-1]
 
     before = len(recorded)
-    status, rejected = await bridge.handle_market_digest_read(
+    status, rejected = await bridge.state.market_digest_routes.handle_read(
         {**read_body, "date": "2026-11-11"}
     )
     assert status == 409 and rejected["code"] == "date_mismatch"
     assert len(recorded) == before
     assert prep.BODY not in _blob(rejected)
 
-    status, rejected = await bridge.handle_market_digest_read({**read_body, "period": "PM"})
+    status, rejected = await bridge.state.market_digest_routes.handle_read({**read_body, "period": "PM"})
     assert status == 409 and rejected["code"] == "period_mismatch"
     assert len(recorded) == before
     assert prep.BODY not in _blob(rejected)
@@ -936,14 +962,14 @@ async def test_ready_degraded_same_execution_and_read_guards(
     stored = json.loads(binding_path.read_text(encoding="utf-8"))
     stored["hashes"]["input_sha256"] = "0" * 64
     binding_path.write_text(json.dumps(stored), encoding="utf-8")
-    status, rejected = await bridge.handle_market_digest_read(read_body)
+    status, rejected = await bridge.state.market_digest_routes.handle_read(read_body)
     assert status == 409 and rejected["code"] == "hash_mismatch"
     assert "text" not in rejected
     assert prep.BODY not in _blob(rejected)
     assert len(recorded) == before + 1
 
     _Clock.current = NEXT
-    status, again = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, again = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 200 and again["ok"] is True
     assert again["authoritative_date"] == prep.DATE
     assert again["batch_id"] == f"AM/{prep.DATE}"
@@ -953,7 +979,7 @@ async def test_ready_degraded_same_execution_and_read_guards(
 
     emails = layout.state / "batches" / "AM" / prep.DATE / "emails.json"
     emails.write_text(emails.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    status, damaged = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, damaged = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 200
     assert damaged["ok"] is False
     assert damaged["preparation_status"] == "snapshot_hash_mismatch"
@@ -986,18 +1012,44 @@ async def test_cancel_finishes_the_worker_and_resumes_the_same_batch(
         started.set()
         release.wait(10)
 
-    def _prepare(config: Any, period: str, automation_execution_id: str, **kwargs: Any) -> dict[str, Any]:
-        assert set(kwargs) <= {"env_builder"}
+    def _prepare(
+        config: Any,
+        period: str,
+        automation_execution_id: str,
+        *,
+        now: Any = None,
+        runner: Any = None,
+        env_builder: Any = None,
+        mail_bundle: Any = None,
+        backend_base_url: str = "",
+        admin_token: str = "",
+        reuse_only: bool = False,
+    ) -> dict[str, Any]:
         prepare_calls.append(automation_execution_id)
         try:
-            return real_prepare(config, period, automation_execution_id)
+            return real_prepare(
+                config,
+                period,
+                automation_execution_id,
+                now=now,
+                runner=runner,
+                env_builder=env_builder,
+                mail_bundle=mail_bundle,
+                backend_base_url=backend_base_url,
+                admin_token=admin_token,
+                reuse_only=reuse_only,
+            )
         finally:
             finished.set()
 
     runner.before_spawn = _block
-    monkeypatch.setattr(inputs, "prepare_execution_inputs", _prepare)
+    monkeypatch.setattr(
+        inputs,
+        "prepare_execution_inputs",
+        create_autospec(inputs.prepare_execution_inputs, side_effect=_prepare),
+    )
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=config_path)
-    task = asyncio.create_task(bridge.handle_market_digest_prepare(_prepare_request()))
+    task = asyncio.create_task(bridge.state.market_digest_routes.handle_prepare(_prepare_request()))
     assert await asyncio.to_thread(started.wait, 5)
     task.cancel()
     release.set()
@@ -1010,7 +1062,7 @@ async def test_cancel_finishes_the_worker_and_resumes_the_same_batch(
     )
     assert binding["batch_id"] == f"AM/{prep.DATE}"
     finished.clear()
-    status, again = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, again = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 200 and again["ok"] is True
     assert again["execution_id"] == binding["prepared_execution_id"]
     assert again["authoritative_date"] == prep.DATE
@@ -1047,13 +1099,13 @@ async def test_failed_prepare_keeps_status_and_read_is_not_ready(
 
     monkeypatch.setattr(rb, "_read_market_digest_page", _read)
     bridge = _bridge(monkeypatch, tmp_path, state_root=layout.state, prepare_config=config_path)
-    status, payload = await bridge.handle_market_digest_prepare(_prepare_request())
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(_prepare_request())
     assert status == 200
     assert payload["ok"] is False
     assert payload["preparation_status"] == "unresolved"
     _assert_no_host_leak(payload, layout)
     assert prep.BODY not in _blob(payload)
-    status, rejected = await bridge.handle_market_digest_read(
+    status, rejected = await bridge.state.market_digest_routes.handle_read(
         {"period": "AM", "automation_execution_id": HOST_EXECUTION}
     )
     assert status == 409 and rejected["code"] == "not_ready"
@@ -1061,7 +1113,7 @@ async def test_failed_prepare_keeps_status_and_read_is_not_ready(
     assert prep.BODY not in _blob(rejected)
 
     missing = "77777777-7777-4777-8777-777777777777"
-    status, rejected = await bridge.handle_market_digest_read(
+    status, rejected = await bridge.state.market_digest_routes.handle_read(
         {"period": "AM", "automation_execution_id": missing}
     )
     assert status == 409 and rejected["code"] == "binding_missing"
