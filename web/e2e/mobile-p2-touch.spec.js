@@ -23,7 +23,6 @@ const ARTIFACT_ID = '6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5c';
 const MONITOR_SLUG = 'portfolio-beta';
 
 const ALL_CAPABILITIES = [
-  'researchdata_bridge',
   'alphaengine',
   'guidepoint',
   'feishu_docs',

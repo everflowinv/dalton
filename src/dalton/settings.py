@@ -1115,16 +1115,6 @@ def get_xai_grok_client_version() -> str:
     return raw or DEFAULT_XAI_GROK_CLIENT_VERSION
 
 
-def get_dalton_researchdata_url() -> str:
-    """Return ``DALTON_RESEARCHDATA_URL`` from environment (empty string if unset or capability disabled)."""
-    from src.dalton.capabilities import CapabilityId, has_capability
-
-    if not has_capability(CapabilityId.RESEARCHDATA_BRIDGE):
-        return ""
-    url = os.getenv("DALTON_RESEARCHDATA_URL", "").strip()
-    return url.replace("{HOST_IP}", HOST_IP) if url else ""
-
-
 def _extract_bridge_origin_from_url(
     raw_url: str,
     *,
@@ -2167,7 +2157,7 @@ def rewrite_loopback_url_for_container(raw_url: str, *, host: str | None = None)
 def get_dalton_host_runner_base_url(host: str | None = None) -> str:
     """Return the host data-task runner base URL, or ``""`` when disabled or unconfigured.
 
-    - Requires ``CapabilityId.DATA_JOBS`` (decoupled from ``RESEARCHDATA_BRIDGE``).
+    - Requires ``CapabilityId.DATA_JOBS``.
     - Explicit ``DALTON_HOST_RUNNER_URL`` wins (with loopback rewritten for Docker containers
       under ``DeploymentProfile.EVERFLOW``).
     - Returns ``""`` when unset in both profiles so callers fail closed.

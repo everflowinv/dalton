@@ -49,7 +49,6 @@ _RESEARCH_CAP_ENV_KEYS = tuple(
             "DALTON_CAP_TRACKER_CALENDAR",
             "DALTON_CAP_TRANSCRIPTION",
             "DALTON_CAP_TUSHARE",
-            "DALTON_CAP_RESEARCHDATA_BRIDGE",
         ]
     )
 )
@@ -68,7 +67,6 @@ def _clear_target_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DALTON_BRIDGE_PORT",
         "DALTON_BRIDGE_ADMIN_TOKEN",
         "DALTON_CAP_FUND_AUTOMATIONS",
-        "DALTON_CAP_RESEARCHDATA_BRIDGE",
         "DALTON_CAP_ALLOWLIST",
         "DALTON_CAP_DENYLIST",
         *_RESEARCH_CAP_ENV_KEYS,
@@ -188,7 +186,6 @@ async def test_five_tools_route_to_research_host_with_both_admin_headers(
 ) -> None:
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "false")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-admin-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
@@ -235,7 +232,6 @@ async def test_five_tools_route_to_research_host_in_everflow_when_bridge_still_e
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "prod-rh-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
@@ -275,7 +271,6 @@ async def test_five_tools_fail_closed_with_config_error_when_only_legacy_bridge_
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
     monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "http://127.0.0.1:8960/mcp")
     monkeypatch.setenv("DALTON_BRIDGE_ADMIN_TOKEN", "legacy-bridge-tok-8960")
@@ -322,7 +317,6 @@ async def test_five_tools_send_no_request_when_fund_automations_disabled(
 ) -> None:
     _clear_target_env(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://research-host.test:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "rh-admin-tok-8951")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")

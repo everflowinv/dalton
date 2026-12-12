@@ -459,7 +459,7 @@
 
 | 变量名 | 来源 | 用途 | 谁读取 | 读取时机 | 改动后生效方式 | 核心安装是否需要 |
 |---|---|---|---|---|---|---|
-| `DALTON_CAP_RESEARCHDATA_BRIDGE` | `src/dalton/capabilities.py` | Everflow 宿主机私有研究桥父能力开关 | `src/dalton/capabilities.py` | 每次请求动态求值 | 修改 `.env` 后重建 `backend` 容器 | 否（核心默认关闭） |
+| `DALTON_CAP_RESEARCHDATA_BRIDGE` | 无（已退役） | 旧研究桥父能力开关，4A-2 第 4 步随能力一起删除，代码不再读取 | 无 | 不再读取 | 从 `.env` 删除即可，无需重建 | 否 |
 | `DALTON_CAP_ALPHAENGINE` | `src/dalton/capabilities.py` | AlphaEngine 专有研报检索能力开关 | `src/dalton/capabilities.py` | 每次请求动态求值 | 修改 `.env` 后重建 `backend` 容器 | 否 |
 | `DALTON_CAP_GUIDEPOINT` | `src/dalton/capabilities.py` | Guidepoint 专家访谈库检索能力开关 | `src/dalton/capabilities.py` | 每次请求动态求值 | 修改 `.env` 后重建 `backend` 容器 | 否 |
 | `DALTON_CAP_COMPANY_WIKI` | `src/dalton/capabilities.py` | 内部公司知识库（Company Wiki）入库与检索开关 | `src/dalton/capabilities.py` | 每次请求动态求值 | 修改 `.env` 后重建 `backend` 容器 | 否 |

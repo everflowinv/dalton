@@ -91,7 +91,6 @@ def _clean_profile_env(monkeypatch: pytest.MonkeyPatch, *, profile: str) -> None
         "DALTON_HOST_PLATFORM",
         "DALTON_CAP_CN_HK",
         "DALTON_CAP_ESTIMATES",
-        "DALTON_CAP_RESEARCHDATA_BRIDGE",
         "DALTON_RESEARCH_HOST_URL",
         "DALTON_RESEARCH_HOST_BASE_URL",
         "DALTON_RESEARCH_HOST_TOKEN",

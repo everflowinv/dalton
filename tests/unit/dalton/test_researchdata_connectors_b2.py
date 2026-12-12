@@ -13,8 +13,8 @@ Covers docs/dalton/features/researchdata-connectors.md §6.3 and Batch 2 review 
    rejecting bridge tokens) and secret scrubbing in `managed_secret_token_values()`.
 5. Backend client migration (`src/dalton/services/transcriptions.py` ->
    `DALTON_TRANSCRIPTION_SERVICE_URL` + `DALTON_TRANSCRIPTION_TOKEN`) and
-   capability decoupling (`CapabilityId.TRANSCRIPTION` independent of
-   `RESEARCHDATA_BRIDGE`, preserving storage gate).
+   capability decoupling (`CapabilityId.TRANSCRIPTION` self-contained,
+   preserving storage gate).
 6. End-to-end cutover & rollback simulation over a shared temp jobs directory:
    historical query, result, `/result/raw` stream, interrupted job recovery,
    retry, cancel, and deduplicated `asr_usage.jsonl` metering.
@@ -842,16 +842,14 @@ def test_transcription_capability_independent_of_researchdata_bridge_but_require
 ) -> None:
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
-    monkeypatch.delenv("DALTON_CAP_RESEARCHDATA_BRIDGE", raising=False)
     monkeypatch.delenv("DALTON_RESEARCHDATA_URL", raising=False)
     monkeypatch.delenv("DALTON_BRIDGE_URL", raising=False)
     monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
 
     assert caps_mod.CAPABILITY_SPECS[CapabilityId.TRANSCRIPTION].depends_on == ()
 
-    # Core with RESEARCHDATA_BRIDGE OFF + storage ON -> TRANSCRIPTION enabled
+    # Core with storage ON -> TRANSCRIPTION enabled
     caps_on = effective_capabilities(transcription_storage_configured=True)
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in caps_on
     assert CapabilityId.TRANSCRIPTION in caps_on
 
     # Core with storage OFF -> TRANSCRIPTION disabled
@@ -1086,7 +1084,7 @@ async def test_backend_transcription_client_profile_and_explicit_url_matrix(
 async def test_backend_client_calls_standalone_service_with_independent_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Backend `src/dalton/services/transcriptions.py` hits `DALTON_TRANSCRIPTION_SERVICE_URL` + `DALTON_TRANSCRIPTION_TOKEN` with `RESEARCHDATA_BRIDGE` OFF."""
+    """Backend `src/dalton/services/transcriptions.py` hits `DALTON_TRANSCRIPTION_SERVICE_URL` + `DALTON_TRANSCRIPTION_TOKEN` in Core profile."""
     jobs_dir = tmp_path / "asr_jobs"
     ts_token = "standalone-backend-ts-token-0123456789"
     cfg = ts_app.TranscriptionServiceConfig(
@@ -1102,7 +1100,7 @@ async def test_backend_client_calls_standalone_service_with_independent_token(
     )
     app.state.runtime.startup()
 
-    # Core profile, RESEARCHDATA_BRIDGE completely off, DALTON_BRIDGE_ADMIN_TOKEN unset
+    # Core profile, DALTON_BRIDGE_ADMIN_TOKEN unset
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")

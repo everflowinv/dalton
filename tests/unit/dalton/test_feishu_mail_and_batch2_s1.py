@@ -324,7 +324,6 @@ def test_feishu_mail_capability_defaults_and_route_registry(
     core_enabled = effective_capabilities(profile=DeploymentProfile.CORE)
     assert CapabilityId.FEISHU_MAIL in core_enabled
     assert CapabilityId.CHANNEL_GATEWAY not in core_enabled
-    assert CapabilityId.RESEARCHDATA_BRIDGE not in core_enabled
 
     assert (
         DALTON_ROUTE_CAPABILITY_REGISTRY[

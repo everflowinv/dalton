@@ -16,7 +16,6 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from src.dalton.capabilities import CapabilityId, has_capability
 from src.dalton.database import coverage as coverage_db
 from src.dalton.watchlist import consensus as consensus_mod
 from src.dalton.watchlist import metrics as metrics_mod
@@ -97,10 +96,6 @@ def _reset_caches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.delenv("FMP_API_KEY", raising=False)
-
-
-def test_standalone_core_has_no_researchdata_bridge_capability() -> None:
-    assert has_capability(CapabilityId.RESEARCHDATA_BRIDGE) is False
 
 
 def test_yfinance_trend_meta_extracts_both_1_7_list_and_1_8_dict_formats() -> None:

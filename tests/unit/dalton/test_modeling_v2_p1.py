@@ -3300,7 +3300,6 @@ async def test_p1_r3_deleted_inference_rules_and_bridge_contract(
     # Everflow research_host Batch 4 connector contract check (:8951/mcp/cnhk filings + dalton_sec)
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.setenv("DALTON_CAP_CN_HK", "true")
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
     monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")
@@ -3368,7 +3367,7 @@ async def test_p1_r3_deleted_inference_rules_and_bridge_contract(
     assert err_unconf == "研究宿主连接器未配置"
     assert captured_reqs == []
 
-    # Disabling CapabilityId.CN_HK disables _fetch_default_research_host_facts even if RESEARCHDATA_BRIDGE=true
+    # Disabling CapabilityId.CN_HK disables _fetch_default_research_host_facts
     monkeypatch.setenv("DALTON_CAP_CN_HK", "false")
     facts_off, err_off = await mat._fetch_default_research_host_facts("00700.HK")
     assert facts_off == []
@@ -4583,7 +4582,6 @@ async def test_p1_r4_formal_tool_url_fetcher_and_everflow_research_host_3tuple_a
 
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
-    monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
     monkeypatch.setenv("DALTON_CAP_CN_HK", "true")
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
     monkeypatch.setenv("DALTON_BATCH4_CONNECTORS_ENABLED", "true")

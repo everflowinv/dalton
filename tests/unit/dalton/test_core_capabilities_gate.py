@@ -63,7 +63,6 @@ from src.dalton.services import transcriptions as svc_transcriptions
 from src.dalton.settings import (
     get_dalton_channel_gateway_url,
     get_dalton_config,
-    get_dalton_researchdata_url,
 )
 from src.dalton.tools import DALTON_TOOL_REGISTRY, build_dalton_tools
 from src.dalton.tools import conversation_tools as conversation_tools_mod
@@ -294,7 +293,6 @@ class TestCapabilityRegistry:
         assert has_capability(CapabilityId.UPSTREAM_RESEARCH_SKILLS) is False
         assert has_capability(CapabilityId.MCP_GATEWAY) is False
         assert has_capability(CapabilityId.PROBLEM_REPORTS) is True
-        assert has_capability(CapabilityId.RESEARCHDATA_BRIDGE) is True
         assert has_capability(CapabilityId.CHANNEL_GATEWAY) is True
 
     def test_precedence_explicit_env_over_legacy_over_yaml_over_profile(
@@ -330,15 +328,15 @@ class TestCapabilityRegistry:
         )
         assert CapabilityId.DATA_JOBS in caps_explicit_on
 
-        # Unexpanded ${DALTON_RESEARCHDATA_URL} literal must NOT turn bridge on in Core
-        monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "${DALTON_RESEARCHDATA_URL}")
-        assert has_capability(CapabilityId.RESEARCHDATA_BRIDGE) is False
+        # Unexpanded ${CHANNEL_GATEWAY_URL} literal must NOT turn channel_gateway on in Core
+        monkeypatch.setenv("CHANNEL_GATEWAY_URL", "${CHANNEL_GATEWAY_URL}")
+        assert has_capability(CapabilityId.CHANNEL_GATEWAY) is False
 
-        # Concrete URL turns bridge on in Core unless DALTON_CAP_RESEARCHDATA_BRIDGE=false
-        monkeypatch.setenv("DALTON_RESEARCHDATA_URL", "http://bridge.internal:8960/mcp")
-        assert has_capability(CapabilityId.RESEARCHDATA_BRIDGE) is True
-        monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "false")
-        assert has_capability(CapabilityId.RESEARCHDATA_BRIDGE) is False
+        # Concrete URL turns channel_gateway on in Core unless DALTON_CAP_CHANNEL_GATEWAY=false
+        monkeypatch.setenv("CHANNEL_GATEWAY_URL", "http://gateway.internal:8962")
+        assert has_capability(CapabilityId.CHANNEL_GATEWAY) is True
+        monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "false")
+        assert has_capability(CapabilityId.CHANNEL_GATEWAY) is False
 
     def test_explicit_profile_does_not_leak_process_yaml(
         self,
@@ -402,30 +400,21 @@ class TestCapabilityRegistry:
         )
         assert effective_capabilities() == frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS})
 
-        # Batch 3 + Batch 4: decoupled research connector capabilities run without RESEARCHDATA_BRIDGE
+        # Batch 3 + Batch 4: decoupled research connector capabilities run independently
         for cap in decoupled_research_caps:
             monkeypatch.setenv(CAPABILITY_SPECS[cap].env_var, "true")
         caps_research_only = effective_capabilities()
-        assert CapabilityId.RESEARCHDATA_BRIDGE not in caps_research_only
         assert set(decoupled_research_caps).issubset(caps_research_only)
         assert CapabilityId.FEISHU_DOCS not in caps_research_only
         for cap in decoupled_research_caps:
             monkeypatch.delenv(CAPABILITY_SPECS[cap].env_var, raising=False)
 
-        # Batch 2: TRANSCRIPTION is decoupled from RESEARCHDATA_BRIDGE, requiring only
-        # its own switch + dedicated ASR storage.
+        # Batch 2: TRANSCRIPTION requires only its own switch + dedicated ASR storage.
         monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
         caps_transcription_only = effective_capabilities()
         assert caps_transcription_only == frozenset(
             {CapabilityId.TRANSCRIPTION, CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS}
         )
-
-        # FEISHU_DOCS is decoupled from RESEARCHDATA_BRIDGE and now depends on CHANNEL_GATEWAY.
-        monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
-        caps = effective_capabilities()
-        assert CapabilityId.RESEARCHDATA_BRIDGE in caps
-        assert CapabilityId.TRANSCRIPTION in caps
-        assert CapabilityId.FEISHU_DOCS not in caps
 
         monkeypatch.setattr(
             svc_transcriptions,
@@ -488,9 +477,8 @@ class TestCapabilityRegistry:
         assert resolve_host_platform() == "linux"
         assert has_capability(CapabilityId.ALPHAENGINE) is False
 
-        # Core profile with bridge + alphaengine explicitly on still requires DALTON_HOST_PLATFORM=macos
+        # Core profile with alphaengine explicitly on still requires DALTON_HOST_PLATFORM=macos
         _clean_cap_env(monkeypatch, app_env="core")
-        monkeypatch.setenv("DALTON_CAP_RESEARCHDATA_BRIDGE", "true")
         monkeypatch.setenv("DALTON_CAP_ALPHAENGINE", "true")
         monkeypatch.setattr(sys, "platform", "darwin")
         assert resolve_host_platform() == "linux"
@@ -1152,7 +1140,7 @@ class TestDaltonRoutesRegistrationGate:
         ef_body = resp_ef.json()
         assert ef_body["profile"] == "everflow"
         assert ef_body["brand_name"] == "Everflow"
-        assert "researchdata_bridge" in ef_body["capabilities"]
+        assert "guidepoint" in ef_body["capabilities"]
         assert "channel_gateway" in ef_body["capabilities"]
         assert "transcription" not in ef_body["capabilities"]
 
@@ -1964,7 +1952,6 @@ class TestBackendCapabilityPruning:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _clean_cap_env(monkeypatch, app_env="core")
-        assert get_dalton_researchdata_url() == ""
         assert get_dalton_channel_gateway_url() == ""
         assert cnhk_mod._resolve_bridge_url() == ""
         assert not hasattr(health_mod, "resolve_researchdata_endpoint_and_token")

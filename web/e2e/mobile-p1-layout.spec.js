@@ -25,7 +25,6 @@ const SHARE_TOKEN = 'mob-p1-tok';
 const ARTIFACT_CODE = 'mob-p1-art';
 
 const ALL_CAPABILITIES = [
-  'researchdata_bridge',
   'alphaengine',
   'guidepoint',
   'feishu_docs',
