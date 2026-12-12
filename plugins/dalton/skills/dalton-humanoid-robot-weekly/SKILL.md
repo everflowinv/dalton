@@ -4,7 +4,7 @@ description: "无人值守的人形机器人行业周报：按证据门槛扫描
 report_profiles: [humanoid-robot-weekly]
 report_profile_labels: {humanoid-robot-weekly: {zh-CN: "人形机器人周报", en-US: "Humanoid Robotics Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---

@@ -5,6 +5,7 @@ report_profiles: [market-digest-am, market-digest-pm]
 report_profile_labels: {market-digest-am: {zh-CN: "盘前市场摘要", en-US: "Pre-Market Digest"}, market-digest-pm: {zh-CN: "盘后市场摘要", en-US: "Post-Market Digest"}}
 report_profile_inference: am_pm
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # 市场晨报 / 晚报

@@ -1,6 +1,6 @@
 """Load the shared Card Schema 2.0 builder and write one card file.
 
-The builder is ``markdown_to_card_elements`` from the bull/bear tracker skill.
+The builder is ``markdown_to_card_chunks`` from ``dalton-conventions``.
 This module does not reimplement rendering. It only checks the workspace path,
 rejects recipient markers and local paths, and refuses to overwrite a different card.
 """
@@ -37,7 +37,7 @@ _NEEDLES = (
 def find_renderer() -> Path:
     """Return the shared ``render_card.py``. Raises ``FileNotFoundError`` if it is absent."""
     here = Path(__file__).resolve()
-    skill_rel = Path("dalton-bullbear-tracker") / "scripts" / "render_card.py"
+    skill_rel = Path("dalton-conventions") / "scripts" / "render_card.py"
     candidates = [here.parents[2] / skill_rel]
     for parent in here.parents:
         candidates.append(parent / "plugins" / "dalton" / "skills" / skill_rel)

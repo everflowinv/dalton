@@ -288,9 +288,9 @@ def test_frontmatter_registry_and_profile() -> None:
     assert isinstance(meta["description"], str) and meta["description"].strip()
     assert "触发词" not in meta["description"]
     assert len(meta["description"]) <= 120
-    spec = (SKILL_NAME, None, ("dalton-bullbear-tracker",))
+    spec = (SKILL_NAME, None, ("dalton-conventions",))
     assert spec in _DALTON_SKILL_SPECS
-    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-bullbear-tracker",)
+    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-conventions",)
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].description == meta["description"].strip()
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].command is None
     assert "daily-filing-alert" in REPORT_PROFILES

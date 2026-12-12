@@ -281,8 +281,8 @@ def test_skill_frontmatter_and_registry() -> None:
         assert meta["name"] == name
         assert "触发词" not in meta["description"]
         assert len(meta["description"]) <= 120
-        assert (name, None, ("dalton-bullbear-tracker",)) in _DALTON_SKILL_SPECS
-        assert DALTON_SKILL_DEFINITIONS[name].requires == ("dalton-bullbear-tracker",)
+        assert (name, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
+        assert DALTON_SKILL_DEFINITIONS[name].requires == ("dalton-conventions",)
         assert DALTON_SKILL_DEFINITIONS[name].command is None
         assert DALTON_SKILL_DEFINITIONS[name].description == meta["description"].strip()
     assert set(PROFILES) <= set(REPORT_PROFILES)
@@ -874,7 +874,7 @@ def test_weekend_jp_disclosures_use_the_calendar_date(
 
 def test_china_and_global_render_card_schema_2_shared_builder(tmp_path: Path) -> None:
     friday = "2026-11-13"
-    shared_renderer = (SKILLS / "dalton-bullbear-tracker" / "scripts" / "render_card.py").resolve()
+    shared_renderer = (SKILLS / "dalton-conventions" / "scripts" / "render_card.py").resolve()
     cases = (
         ("dalton-china-consumer-weekly", "china-consumer-weekly", _china(), CHINA_CARD, "orange", 1),
         ("dalton-global-consumer-weekly", "global-consumer-weekly", _global(), GLOBAL_CARD, "turquoise", 2),

@@ -3881,7 +3881,12 @@ def test_bullbear_profile_inference_accepts_legacy_ant_and_spcx(
 def test_bullbear_delivery_supports_new_config_ticker_without_code_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from src.dalton import bullbear_tickers
+    from src.dalton.report_skills import load_skill_module
+
+    tracker_cfg = load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
 
     skill_dir = tmp_path / "dalton-bullbear-tracker"
     (skill_dir / "config").mkdir(parents=True)
@@ -3918,7 +3923,7 @@ def test_bullbear_delivery_supports_new_config_ticker_without_code_change(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(bullbear_tickers, "BULLBEAR_SKILL_DIR", skill_dir)
+    monkeypatch.setattr(tracker_cfg, "SKILL_DIR", skill_dir)
 
     inst = "完整读取并执行 dalton-bullbear-tracker/SKILL.md"
     assert report_skills()["dalton-bullbear-tracker"].profiles() == ("newco-tracker",)
@@ -3953,9 +3958,14 @@ async def test_notify_route_update_reuses_resolve_report_profile_and_rejects_bad
 ) -> None:
     from unittest.mock import create_autospec
     from fastapi import HTTPException
-    from src.dalton import bullbear_tickers
     from src.dalton.llm import model_prefs
+    from src.dalton.report_skills import load_skill_module
     from src.server.database import automation as auto_db
+
+    tracker_cfg = load_skill_module(
+        "scripts/tracker_config.py",
+        skill_dir=report_skills()["dalton-bullbear-tracker"].skill_dir,
+    )
 
     skill_dir = tmp_path / "dalton-bullbear-tracker"
     (skill_dir / "config").mkdir(parents=True)
@@ -3976,7 +3986,7 @@ async def test_notify_route_update_reuses_resolve_report_profile_and_rejects_bad
         encoding="utf-8",
     )
     (skill_dir / "references" / "newco-rules.md").write_text("# NEWCO\n", encoding="utf-8")
-    monkeypatch.setattr(bullbear_tickers, "BULLBEAR_SKILL_DIR", skill_dir)
+    monkeypatch.setattr(tracker_cfg, "SKILL_DIR", skill_dir)
 
     aid1 = "11111111-1111-1111-1111-111111111111"
     aid2 = "22222222-2222-2222-2222-222222222222"
@@ -4007,7 +4017,7 @@ async def test_notify_route_update_reuses_resolve_report_profile_and_rejects_bad
     assert "UNKNOWN" in str(bad_ticker_exc.value.detail)
 
     # Empty candidates (e.g. broken skill config dir) must raise HTTPException, never IndexError
-    monkeypatch.setattr(bullbear_tickers, "BULLBEAR_SKILL_DIR", tmp_path / "missing-skill")
+    monkeypatch.setattr(tracker_cfg, "SKILL_DIR", tmp_path / "missing-skill")
     monkeypatch.setattr(
         auto_db,
         "get_automation",

@@ -3,7 +3,7 @@ name: dalton-vip-news-alert
 description: "无人值守的 VIP 动态速递：汇总七位人物过去 24 小时的采访、新闻与社交动态，并用 automation_report 提交卡片。"
 report_profiles: [vip-news-alert]
 report_profile_labels: {vip-news-alert: {zh-CN: "重要资讯快讯", en-US: "VIP News Alert"}}
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 
@@ -23,7 +23,7 @@ requires_capabilities: [fund_automations]
 
 ## 分工
 
-- 你按 `plan` 调用时间线、网页检索、YouTube 检索和一次 `x_search`，把原始结果写入 `raw.json`。
+<!-- DALTON_CAP:community_sources -->- 你按 `plan` 调用时间线、网页检索、YouTube 检索和一次 `x_search`，把原始结果写入 `raw.json`。<!-- DALTON_CAP_ELSE -->- 你按 `plan` 依次调用八个 wire 账号的 `x_search`、网页检索、YouTube 检索以及一次跨人物补充 `x_search`，把原始结果写入 `raw.json`。<!-- /DALTON_CAP -->
 - `filter` 按精确 24 小时和去重规则筛出候选人。
 - 你做合并、匹配、严格过滤、中文摘要，并在有字幕时写采访记录文件。
 - `render` 生成卡片。你提交 `automation_report`。
@@ -69,7 +69,7 @@ python3 .agents/skills/dalton-vip-news-alert/scripts/vip_news_alert.py \
 - `wires`：8 个账号，顺序为 DeItaone、CNN、WSJ、Bloomberg、SkyNews、FT、FoxNews、TrumpDailyPosts。每项有 `handle`、`since`、`until`、`count`。`since` 和 `until` 是窗口两端的 UTC 日历日。`count` 为 50。
 - `web_search`：每位人物一条。`query` 形如 `"Donald Trump" (interview OR speech OR says OR remarks)`。`start_date` 是窗口起点的 UTC 日历日，`end_date` 是窗口结束时刻再加一天之后的 UTC 日历日。
 - `youtube`：每位人物的每条原查询各一行，查询词末尾已加 `site:youtube.com`。日期字段与 `web_search` 相同。
-- `x_search`：只有一条。`from_date` 和 `to_date` 是严格 24 小时窗口覆盖到的 UTC 日历日。两个理解开关都为 true。没有 `handles`。
+- `x_search`：<!-- DALTON_CAP:community_sources -->只有一条。<!-- DALTON_CAP_ELSE -->跨人物补充查询只有一条（与第 2a 步八个 wire 账号的逐账号检索分开）。<!-- /DALTON_CAP -->`from_date` 和 `to_date` 是严格 24 小时窗口覆盖到的 UTC 日历日。两个理解开关都为 true。没有 `handles`。
 - `fetch_prompt`：稍后取字幕时原样使用。
 
 ## 2. 采集
@@ -78,9 +78,9 @@ python3 .agents/skills/dalton-vip-news-alert/scripts/vip_news_alert.py \
 
 ### 2a. 八个 wire 时间线
 
-按 `wires` 的顺序逐个调用，不要并行。不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id`、`query` 或 `include_replies`。`handle` 不要加 `@`。`*DeItaone` 的字母是 I。
+按 `wires` 的顺序逐个调用，不要并行。<!-- DALTON_CAP:community_sources -->不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id`、`query` 或 `include_replies`。`handle` 不要加 `@`。`*DeItaone` 的字母是 I。
 
-<!-- DALTON_CAP:community_sources -->```python
+```python
 dalton_community.x_timeline(
     operation="tweets",
     handle="DeItaone",
@@ -88,16 +88,20 @@ dalton_community.x_timeline(
     until=END_DATE,
     count=50,
 )
-```<!-- DALTON_CAP_ELSE -->```python
+```
+
+另外七个账号用各自的 `since`、`until`、`count` 同样调用。`START_DATE` 和 `END_DATE` 用该项的 `since` 和 `until`。接口不支持翻页，不要尝试翻页，也不要编造未返回的帖。把工具返回的 `items`（帖子列表）以及 4 个覆盖度字段原样写入 `raw.json`（直接保留整段返回结构也可以）：`has_more`（是否还有更早的未取回帖子）、`truncated`（是否因达到 `count` 上限被截断）、`oldest_fetched_at`（过滤和截断前抓到的非置顶原始帖最早时间）和 `oldest_returned_at`（过滤和截断后最终返回帖的最早时间）。第 3 步 `filter` 脚本会据此判断：未截断且 `oldest_fetched_at` 早于窗口起点，或已截断且 `oldest_returned_at` 早于窗口起点时视为取全；其余只要 `has_more` 或 `truncated` 为 true，筛选结果的 `notes` 会自动记为「窗口内可能还有未取回的帖子，最早只取到 <时间>（香港时间）」（因为有些情况下无法确认被截掉的帖子是否在窗口内）。时间优先使用 `oldest_returned_at`，缺失时回退到 `oldest_fetched_at`；两者均缺失时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略「，最早只取到……」后半句。<!-- DALTON_CAP_ELSE -->`from_date` 和 `to_date` 用该项的 `since` 和 `until`，`handles` 传该账号（不带 `@`）。`*DeItaone` 的字母是 I。
+
+```python
 x_search(
     query="from:DeItaone",
     from_date=START_DATE,
     to_date=END_DATE,
     handles=["DeItaone"],
 )
-```<!-- /DALTON_CAP -->
+```
 
-另外七个账号用各自的 `since`、`until`、`count` 同样调用。`START_DATE` 和 `END_DATE` 用该项的 `since` 和 `until`。接口不支持翻页，不要尝试翻页，也不要编造未返回的帖。把工具返回的 `items`（帖子列表）以及 4 个覆盖度字段原样写入 `raw.json`（直接保留整段返回结构也可以）：`has_more`（是否还有更早的未取回帖子）、`truncated`（是否因达到 `count` 上限被截断）、`oldest_fetched_at`（过滤和截断前抓到的非置顶原始帖最早时间）和 `oldest_returned_at`（过滤和截断后最终返回帖的最早时间）。第 3 步 `filter` 脚本会据此判断：未截断且 `oldest_fetched_at` 早于窗口起点，或已截断且 `oldest_returned_at` 早于窗口起点时视为取全；其余只要 `has_more` 或 `truncated` 为 true，筛选结果的 `notes` 会自动记为「窗口内可能还有未取回的帖子，最早只取到 <时间>（香港时间）」（因为有些情况下无法确认被截掉的帖子是否在窗口内）。时间优先使用 `oldest_returned_at`，缺失时回退到 `oldest_fetched_at`；两者均缺失时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略「，最早只取到……」后半句。转发也保留，脚本按关键词归人。
+另外七个账号用各自的 `since` 和 `until` 同样调用。`x_search` 返回综合摘要（`answer_box`）和可引用帖子条目（`type: "x_post"`，含 `author`、`date`、`url`、`summary_excerpt`），不提供完整时间线和覆盖度字段。`raw.json` 里每个账号的 `items` 只写入返回中作者、原帖 URL 和时间齐全的 `x_post` 条目（保留上述五个字段，跳过 `answer_box` 摘要正文），并标 `"source": "x_search"` 与 `"has_more": true`。`x_search` 的窗口覆盖范围未知，第 3 步 `filter` 脚本会据此把覆盖状态保持为未知并在 `notes` 标注。若只返回无来源摘要（标有 `no_evidence`）或纯文本「X 搜索返回空结果」、没有任何可引用帖子，一律记为 `{"ok": false, "source": "x_search", "items": []}`，以便脚本按覆盖未知处理。<!-- /DALTON_CAP -->转发也保留，脚本按关键词归人。
 
 ### 2b. YouTube 检索
 
@@ -127,7 +131,7 @@ WebSearch(
 
 ### 2d. 一次 X 补充
 
-网页新闻都处理完之后，只调用一次 `x_search`。不要拆成七次。它只补充 wire 和网页，不替代这两个来源。签名是 `query`、`from_date`、`to_date`、`handles`、`enable_image_understanding`、`enable_video_understanding`。本任务打开两个理解开关，不传 `handles`。
+<!-- DALTON_CAP:community_sources -->网页新闻都处理完之后，只调用一次 `x_search`。不要拆成七次。<!-- DALTON_CAP_ELSE -->网页新闻都处理完之后，本步只调用一次 `x_search` 做跨人物补充（与第 2a 步八个 wire 账号的检索分开），不要按七位人物拆成七次。<!-- /DALTON_CAP -->它只补充 wire 和网页，不替代这两个来源。签名是 `query`、`from_date`、`to_date`、`handles`、`enable_image_understanding`、`enable_video_understanding`。本任务打开两个理解开关，不传 `handles`。
 
 ```python
 x_search(
@@ -148,8 +152,16 @@ x_search(
 ```json
 {
   "wires": {
-    "DeItaone": {"ok": true, "has_more": false, "truncated": false, "oldest_fetched_at": null, "oldest_returned_at": null, "items": []},
-    "CNN": {"ok": false, "items": []}
+<!-- DALTON_CAP:community_sources -->    "DeItaone": {"ok": true, "has_more": false, "truncated": false, "oldest_fetched_at": null, "oldest_returned_at": null, "items": []},
+    "CNN": {"ok": false, "items": []}<!-- DALTON_CAP_ELSE -->    "DeItaone": {
+      "ok": true,
+      "source": "x_search",
+      "has_more": true,
+      "items": [
+        {"type": "x_post", "author": "@DeItaone", "date": "2026-04-14", "url": "https://x.com/DeItaone/status/1", "summary_excerpt": "示例摘录"}
+      ]
+    },
+    "CNN": {"ok": false, "source": "x_search", "items": []}<!-- /DALTON_CAP -->
   },
   "web": {
     "Trump": {"ok": true, "items": []}
@@ -161,7 +173,7 @@ x_search(
 }
 ```
 
-八个 wire、七个 `web`、七个 `videos` 都要有键。没跑成的键写成 `{"ok": false, "items": []}`。缺键会被当成这一路没有返回。
+八个 wire、七个 `web`、七个 `videos` 都要有键。<!-- DALTON_CAP:community_sources -->没跑成的键写成 `{"ok": false, "items": []}`。<!-- DALTON_CAP_ELSE -->没跑成的 `web` / `videos` 键写成 `{"ok": false, "items": []}`；八个 wire 账号走 `x_search` 且无可引用帖子或失败时写成 `{"ok": false, "source": "x_search", "items": []}`。<!-- /DALTON_CAP -->缺键会被当成这一路没有返回。
 
 ## 3. 筛选
 
@@ -184,9 +196,9 @@ python3 .agents/skills/dalton-vip-news-alert/scripts/vip_news_alert.py \
 - wire 用关键词归人，名单顺序先命中先归入。一条同时含多个人物关键词时，只出现在更靠前的那一位下面。匹配用正文前 500 个字符。网页留在检索的那位人物下。视频留在检索的那位人物下。这两类都不因为缺少关键词被丢掉。
 - `x_search` 命中关键词的帖进入该人物的 `x_posts`。作者、URL、时间都有、但正文没有关键词的帖进入 `unmatched_x`，留给你判断是不是本人或机构原帖。缺作者、缺 status URL 或缺时间的帖丢掉。
 - `duration` 是大于 0 且小于 120 的数字时，这条视频丢掉。缺时长、时长为 0 或不是数字时保留。
-- 八个时间线、七组网页、七组视频和 `x_search` 全部失败时，`sources_all_failed` 为 true。只跑其中几位人物时，这个字段保持 false。某一路 `ok` 为 true 但列表是空的，算安静的一天，这个字段为 false。
+- <!-- DALTON_CAP:community_sources -->八个时间线<!-- DALTON_CAP_ELSE -->八个 wire 检索<!-- /DALTON_CAP -->、七组网页、七组视频和 `x_search` 全部失败时，`sources_all_failed` 为 true。只跑其中几位人物时，这个字段保持 false。某一路 `ok` 为 true 但列表是空的，算安静的一天，这个字段为 false。
 
-`notes` 里会出现这些句子，渲染时原样放进 `source_notes`：某账号「时间线没有返回」，某账号「窗口内可能还有未取回的帖子，最早只取到 <时间>（香港时间）」（时间线工具未返回 `oldest_returned_at` 和 `oldest_fetched_at` 时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略后半句），某人「的网页检索没有返回」，某人「的视频检索没有返回」，以及「补充检索没有返回」。
+`notes` 里会出现这些句子，渲染时原样放进 `source_notes`：<!-- DALTON_CAP:community_sources -->某账号「时间线没有返回」，某账号「窗口内可能还有未取回的帖子，最早只取到 <时间>（香港时间）」（时间线工具未返回 `oldest_returned_at` 和 `oldest_fetched_at` 时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略后半句），<!-- DALTON_CAP_ELSE -->某账号「未找到可引用帖子（覆盖未知）」或「公开搜索覆盖未知，窗口内可能还有未取回的帖子」，<!-- /DALTON_CAP -->某人「的网页检索没有返回」，某人「的视频检索没有返回」，以及「补充检索没有返回」。
 
 ## 4. 字幕、合并和严格过滤
 
@@ -224,7 +236,7 @@ WebFetch(url=VIDEO_URL, prompt=FETCH_PROMPT)
 **Donald Trump**: 回答
 ```
 
-写好文件后，把文件全文建成一篇飞书文档（这是本任务要求的交付物，原任务每天都建这篇文档）。每天最多建一篇：先看 `temp/vip-news-alert/<summary_date>/doc.json`，文件已存在就直接复用，不再调用。文件不存在时调用一次：
+<!-- DALTON_CAP:feishu_docs -->写好文件后，把文件全文建成一篇飞书文档（这是本任务要求的交付物，原任务每天都建这篇文档）。每天最多建一篇：先看 `temp/vip-news-alert/<summary_date>/doc.json`，文件已存在就直接复用，不再调用。文件不存在时调用一次：
 
 ```python
 feishu_create_doc(title="VIP 采访记录 — <summary_date>", markdown=TRANSCRIPT_MARKDOWN)
@@ -232,12 +244,12 @@ feishu_create_doc(title="VIP 采访记录 — <summary_date>", markdown=TRANSCRI
 
 `TRANSCRIPT_MARKDOWN` 是刚写好的文件全文。拿到返回后立刻把返回的 JSON 原样写进 `temp/vip-news-alert/<summary_date>/doc.json`，成功和失败都写，然后再做下一步。调用本身报错、没有拿到 JSON 时，写 `{"ok": false, "error": "call_failed"}`。`render` 从这个文件读 `document_id`（建在知识库里时读 `node_token`）生成文档链接，卡片显示 `📝 完整采访记录：<链接>`。返回带 `warning` 时文档已经建好，把 warning 写进来源备注。返回 `ok` 为 false 或调用失败时，卡片改为显示工作区文件路径，失败原因写进来源备注；不要重试，不要因此让整轮失败。
 
-然后写 `temp/vip-news-alert/<summary_date>/events.json`。`title` 照抄筛选结果里的 `title`，中文写在 `summary`。去重和 seen 用的是 `title`，不要用摘要替换它。`url` 用筛选结果里的 URL。`source` 用筛选结果里的 `source`。有字幕的采访才填 `points`，而且必须是恰好 3 条非空中文要点，从全文那 5 到 8 条里选。没有字幕就省略 `points`。`source_notes` 抄筛选 `notes`；没有备注就省略或用空数组。人物键只用 Trump、Bessent、Warsh、Demis、Elon、Sam、Dario。没有内容的人物省略。同一键不要写两次。
+<!-- /DALTON_CAP -->然后写 `temp/vip-news-alert/<summary_date>/events.json`。`title` 照抄筛选结果里的 `title`，中文写在 `summary`。去重和 seen 用的是 `title`，不要用摘要替换它。`url` 用筛选结果里的 URL。`source` 用筛选结果里的 `source`。有字幕的采访才填 `points`，而且必须是恰好 3 条非空中文要点，从全文那 5 到 8 条里选。没有字幕就省略 `points`。`source_notes` 抄筛选 `notes`；没有备注就省略或用空数组。人物键只用 Trump、Bessent、Warsh、Demis、Elon、Sam、Dario。没有内容的人物省略。同一键不要写两次。
 
 ```json
 {
   "summary_date": "YYYY-MM-DD",
-  "source_notes": ["CNN 时间线没有返回"],
+<!-- DALTON_CAP:community_sources -->  "source_notes": ["CNN 时间线没有返回"],<!-- DALTON_CAP_ELSE -->  "source_notes": ["CNN 未找到可引用帖子（覆盖未知）"],<!-- /DALTON_CAP -->
   "people": [
     {
       "key": "Trump",
@@ -293,7 +305,7 @@ python3 .agents/skills/dalton-vip-news-alert/scripts/vip_news_alert.py \
 1. 标题 `📡 VIP 动态速递 — <summary_date>`，破折号是长破折号。
 2. 人物按名单顺序。每位一个二级标题 `## ◎ Donald Trump（3条动态）`，括号是全角，条数是采访、新闻和动态的合计。没有内容的人物省略。
 3. 人物内部按这个顺序，空栏目省略：`**🎥 采访/演讲:**`，摘要下一行是视频链接；`**📰 新闻报道:**`，摘要下一行是报道链接；`**📰 动态:**`，一行是 `中文摘要 [source: *DeItaone]`。来源名里的 `*DeItaone` 保持原样。
-4. 有采访要点时，最后之前是 `## 完整采访记录`。每条是 `**Donald Trump：标题**`、恰好 3 条要点、视频链接。全部采访共用一行：`doc.json` 记录建档成功时是 `📝 完整采访记录：<飞书文档链接>`，否则是 `完整记录已存工作区 research-outputs/vip-news-alert/<summary_date>-transcripts.md`。
+4. 有采访要点时，最后之前是 `## 完整采访记录`。每条是 `**Donald Trump：标题**`、恰好 3 条要点、视频链接。全部采访共用一行：<!-- DALTON_CAP:feishu_docs -->`doc.json` 记录建档成功时是 `📝 完整采访记录：<飞书文档链接>`，否则是 <!-- /DALTON_CAP -->`完整记录已存工作区 research-outputs/vip-news-alert/<summary_date>-transcripts.md`。
 5. `source_notes` 非空时，`## 来源` 放在整张卡片的最后。
 
 `ok` 为 true 且 `empty` 为 false 时，读 `card.json` 的对象作为 `CARD`。`card_conflict` 表示磁盘上的卡片和这次渲染不同：保留原文件，不要改 events 后再渲第二张，也不要换第二个 `report_run_id`。

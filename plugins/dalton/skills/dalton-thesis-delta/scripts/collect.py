@@ -210,9 +210,8 @@ def _alphaengine_capability_enabled(skill_cfg: dict[str, Any] | None = None) -> 
     """Whether the deployment's ``alphaengine`` capability is on for this skill.
 
     Read from the backend-assembled ``config/default-thresholds.json``
-    (neutral flag ``_skip_sellside_library``), mirroring
-    ``dalton-bullbear-tracker``'s backend-assembled config channel while
-    keeping Core-visible config free of proprietary source names.
+    (neutral flag ``_skip_sellside_library``), keeping Core-visible config
+    free of proprietary source names.
     """
     cfg = _load_skill_default_thresholds() if skill_cfg is None else skill_cfg
     if isinstance(cfg, dict) and cfg.get("_skip_sellside_library") is True:

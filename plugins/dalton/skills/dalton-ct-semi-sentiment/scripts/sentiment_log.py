@@ -582,6 +582,7 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
     display_oldest_map: dict[str, datetime | None] = {}
     for handle in HANDLE_ORDER:
         present = handle in accounts_in
+        raw_account = accounts_in.get(handle)
         (
             ok,
             items,
@@ -591,9 +592,10 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
             oldest_returned,
             has_fetched_key,
             has_returned_key,
-        ) = _account_payload(accounts_in.get(handle))
+        ) = _account_payload(raw_account)
         if not present:
             ok = False
+        public_search = isinstance(raw_account, dict) and raw_account.get("source") == "x_search"
         kept: list[dict[str, Any]] = []
         if ok:
             for item in items:
@@ -604,9 +606,19 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
                     continue
                 if norm["id"] in seen_ids or (norm["url"] and norm["url"] in seen_urls):
                     continue
-                _remember(norm, "timeline", seen_ids, seen_urls, by_id, by_url)
+                _remember(
+                    norm,
+                    "x_search" if public_search else "timeline",
+                    seen_ids,
+                    seen_urls,
+                    by_id,
+                    by_url,
+                )
                 kept.append(norm)
-        if ok:
+        if public_search:
+            incomplete, display_oldest = True, None
+            coverage = "unknown"
+        elif ok:
             incomplete, display_oldest = _evaluate_timeline_coverage(
                 has_more=has_more,
                 truncated=truncated,
@@ -618,12 +630,16 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
                 handle=handle,
                 window_start=start,
             )
+            coverage = "incomplete" if incomplete else "complete"
         else:
             incomplete, display_oldest = False, None
+            coverage = "failed"
         display_oldest_map[handle] = display_oldest
         accounts[handle] = {
             "ok": ok,
-            "has_more": has_more if ok else False,
+            "source_kind": "x_search" if public_search else "timeline",
+            "coverage": coverage,
+            "has_more": True if public_search else (has_more if ok else False),
             "truncated": truncated if ok else False,
             "incomplete": incomplete,
             "oldest_fetched_at": (
@@ -674,15 +690,23 @@ def select_posts(raw: dict[str, Any], window: dict[str, Any]) -> dict[str, Any]:
         account["items"].sort(key=lambda row: (row["created"].astimezone(UTC), row["id"]))
         public_items = [_public_item(row, row["source"]) for row in account["items"]]
         account["items"] = public_items
-        if not account["ok"]:
+        if not account["ok"] and account.get("coverage") != "unknown":
             failed.append(handle)
         if public_items:
             with_posts.append(handle)
-        elif account["ok"]:
+        elif account["ok"] and account.get("coverage") != "unknown":
             no_posts.append(handle)
         if account["incomplete"]:
             more.append(handle)
-            incomplete_notes.append(_incomplete_note(handle, display_oldest_map[handle]))
+            if account.get("coverage") == "unknown":
+                if public_items:
+                    incomplete_notes.append(
+                        f"@{handle} 公开搜索覆盖未知，窗口内可能还有未取回的帖子"
+                    )
+                else:
+                    incomplete_notes.append(f"@{handle} 未找到可引用帖子（覆盖未知）")
+            else:
+                incomplete_notes.append(_incomplete_note(handle, display_oldest_map[handle]))
     return {
         "window": window,
         "accounts": accounts,

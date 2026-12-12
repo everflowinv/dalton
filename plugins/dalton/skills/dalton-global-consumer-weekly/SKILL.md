@@ -4,7 +4,7 @@ description: "无人值守的美国与日本消费周报：按本币超额、跨
 report_profiles: [global-consumer-weekly]
 report_profile_labels: {global-consumer-weekly: {zh-CN: "全球消费周报", en-US: "Global Consumer Weekly"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---

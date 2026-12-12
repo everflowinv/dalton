@@ -3,7 +3,7 @@ name: dalton-x-accounts-daily
 description: "无人值守的 X 账号日报：读取四个固定账号过去 24 小时推文，逐条中文摘要，并用 automation_report 提交卡片。"
 report_profiles: [x-accounts-daily]
 report_profile_labels: {x-accounts-daily: {zh-CN: "X 账号日报", en-US: "X Accounts Daily"}}
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 
@@ -32,9 +32,9 @@ python3 .agents/skills/dalton-x-accounts-daily/scripts/x_accounts_daily.py \
 
 ## 2. 四个账号的时间线
 
-按顺序调用，不要并行。每个账号失败后重试一次。仍然失败就记「抓取失败」并继续，不要让整份日报停住。不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id` 或 `query`。`since` 和 `until` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`），时间线工具在取回之后按 UTC 日历日过滤再截到 `count`。脚本还会按精确 24 小时再滤一次。`count` 用 50。不要传 `include_replies`。
+按顺序调用，不要并行。每个账号失败后重试一次。<!-- DALTON_CAP:community_sources -->仍然失败就记「抓取失败」并继续，不要让整份日报停住。不要传嵌套的 `params`。`tweets` 不要带 `url`、`tweet_id` 或 `query`。`since` 和 `until` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`），时间线工具在取回之后按 UTC 日历日过滤再截到 `count`。脚本还会按精确 24 小时再滤一次。`count` 用 50。不要传 `include_replies`。
 
-<!-- DALTON_CAP:community_sources -->```python
+```python
 dalton_community.x_timeline(
     operation="tweets",
     handle="aleabitoreddit",
@@ -42,14 +42,7 @@ dalton_community.x_timeline(
     until=END_DATE,
     count=50,
 )
-```<!-- DALTON_CAP_ELSE -->```python
-x_search(
-    query="from:aleabitoreddit",
-    from_date=START_DATE,
-    to_date=END_DATE,
-    handles=["aleabitoreddit"],
-)
-```<!-- /DALTON_CAP -->
+```
 
 另外三个账号同样调用。接口不支持翻页，不要尝试翻页，也不要编造未返回的帖。把工具返回的 `items`（帖子列表）以及 4 个覆盖度字段原样写入 `raw.json`（直接保留整段返回结构也可以）：`has_more`（是否还有更早的未取回帖子）、`truncated`（是否因达到 `count` 上限被截断）、`oldest_fetched_at`（过滤和截断前抓到的非置顶原始帖最早时间）和 `oldest_returned_at`（过滤和截断后最终返回帖的最早时间）。第 5 步脚本会据此判断：未截断且 `oldest_fetched_at` 早于窗口起点，或已截断且 `oldest_returned_at` 早于窗口起点时视为取全；其余只要 `has_more` 或 `truncated` 为 true，脚本会在数据备注里自动写明「窗口内可能还有未取回的帖子，最早只取到 <时间>（香港时间）」（因为有些情况下无法确认被截掉的帖子是否在窗口内）。时间优先使用 `oldest_returned_at`，缺失时回退到 `oldest_fetched_at`；两者均缺失时，若旧版 `raw.json` 里带有帖子时间会改用帖子里最早的时间，否则省略「，最早只取到……」后半句。
 
@@ -67,11 +60,43 @@ x_search(
 }
 ```
 
-`items` 用工具返回的列表。纯转推且没有本人评论会在筛选时丢掉。带本人观点的 quote 保留。置顶旧帖按 `created_at` 排除，不按它还钉在主页上保留。
+`items` 用工具返回的列表。<!-- DALTON_CAP_ELSE -->仍然失败就按下面的无结果格式记录并继续，不要让整份日报停住。`from_date` 和 `to_date` 填窗口两端的 UTC 日历日（即第 1 步返回的 `start_date` 和 `end_date`），`handles` 传该账号（不带 `@`）。脚本还会按精确 24 小时再滤一次。
+
+```python
+x_search(
+    query="from:aleabitoreddit",
+    from_date=START_DATE,
+    to_date=END_DATE,
+    handles=["aleabitoreddit"],
+)
+```
+
+另外三个账号同样调用。`x_search` 返回综合摘要（`answer_box`）和可引用帖子条目（`type: "x_post"`，含 `author`、`date`、`url`、`summary_excerpt`），不提供完整时间线和覆盖度字段。把四次结果写成 `temp/x-accounts-daily/<summary_date>/raw.json`：每个账号的 `items` 只写入作者、原帖 URL 和时间齐全的 `x_post` 条目（保留上述五个字段，跳过 `answer_box` 摘要正文），并标 `"source": "x_search"` 与 `"has_more": true`。`x_search` 的窗口覆盖范围未知，第 4、5 步脚本会据此把覆盖状态保持为未知并写入数据备注。若只返回无来源摘要（标有 `no_evidence`）或纯文本「X 搜索返回空结果」、没有任何可引用帖子，一律记为 `{"ok": false, "source": "x_search", "items": []}`，以便脚本按覆盖未知处理。
+
+```json
+{
+  "accounts": {
+    "aleabitoreddit": {
+      "ok": true,
+      "source": "x_search",
+      "has_more": true,
+      "items": [
+        {"type": "x_post", "author": "@aleabitoreddit", "date": "2026-04-14", "url": "https://x.com/aleabitoreddit/status/1", "summary_excerpt": "示例摘录"}
+      ]
+    },
+    "jukan05": {"ok": false, "source": "x_search", "items": []},
+    "mingchikuo": {"ok": false, "source": "x_search", "items": []},
+    "citrini": {"ok": false, "source": "x_search", "items": []}
+  },
+  "x_search": {"ok": false, "items": []}
+}
+```
+
+<!-- /DALTON_CAP -->纯转推且没有本人评论会在筛选时丢掉。带本人观点的 quote 保留。置顶旧帖按 `created_at` 排除，不按它还钉在主页上保留。
 
 ## 3. 补充检索
 
-四个时间线都处理完之后，先调用一次 `x_search` 做宽检索。它只补充时间线，四个账号的时间线仍是底表。单帖的图片或视频补充在下面，最多 2 条，不算进这一次。
+<!-- DALTON_CAP:community_sources -->四个时间线都处理完之后，先调用一次 `x_search` 做宽检索。它只补充时间线，四个账号的时间线仍是底表。<!-- DALTON_CAP_ELSE -->四个账号逐个检索完之后，再调用一次 `x_search` 做跨账号宽检索，补充第 2 步的逐账号结果。<!-- /DALTON_CAP -->单帖的图片或视频补充在下面，最多 2 条，不算进这一次。
 
 ```python
 x_search(
@@ -84,9 +109,9 @@ x_search(
 
 这个工具没有 `allowed_x_handles`，用 `handles`。返回的是摘要摘录，不是保证完整的原文。上面这一次补充检索不要传图片或视频开关。
 
-宽检索结果先按精确 24 小时过滤，并按推文 ID（`status id`）和 URL 与时间线去重。只有 URL、作者和时间都核验过、作者是这四个账号之一、且落在窗口内，才补入。宽检索失败时继续用时间线，把 `x_search.ok` 设为 false。
+宽检索结果先按精确 24 小时过滤，并按推文 ID（`status id`）和 URL 与<!-- DALTON_CAP:community_sources -->时间线<!-- DALTON_CAP_ELSE -->第 2 步结果<!-- /DALTON_CAP -->去重。只有 URL、作者和时间都核验过、作者是这四个账号之一、且落在窗口内，才补入。<!-- DALTON_CAP:community_sources -->宽检索失败时继续用时间线，<!-- DALTON_CAP_ELSE -->宽检索失败时保留第 2 步结果继续，<!-- /DALTON_CAP -->把 `x_search.ok` 设为 false。
 
-若入选帖依赖未读的图片或视频，最多再对 2 条单帖调用 `x_search`：查询写该帖 URL，含图片传 `enable_image_understanding=True`，含视频传 `enable_video_understanding=True`，两者都有则两个都传。仍读不到时，才在数据备注写明可读文本是正文或摘录，不要猜测或描述未读到的图片、视频内容。URL 查询未召回该帖时按补充失败处理，继续用时间线，不要反复重试。
+若入选帖依赖未读的图片或视频，最多再对 2 条单帖调用 `x_search`：查询写该帖 URL，含图片传 `enable_image_understanding=True`，含视频传 `enable_video_understanding=True`，两者都有则两个都传。仍读不到时，才在数据备注写明可读文本是正文或摘录，不要猜测或描述未读到的图片、视频内容。URL 查询未召回该帖时按补充失败处理，<!-- DALTON_CAP:community_sources -->继续用时间线，<!-- DALTON_CAP_ELSE -->保留第 2 步结果继续，<!-- /DALTON_CAP -->不要反复重试。
 
 ```python
 x_search(
@@ -111,7 +136,9 @@ x_search(
     to_date=END_DATE,
     handles=["<handle>"],
 )
-```<!-- /DALTON_CAP -->
+```
+
+普通纯文字帖不要重复查。<!-- /DALTON_CAP -->
 
 ## 4. 筛选
 
@@ -123,7 +150,7 @@ python3 .agents/skills/dalton-x-accounts-daily/scripts/x_accounts_daily.py \
   --output temp/x-accounts-daily/<summary_date>/selected.json
 ```
 
-`--as-of` 用第 1 步的 `end_iso`，保证窗口和取数时一致。脚本丢掉窗口外的帖、纯转推，并把核验过的补充帖并入对应账号。某账号时间线失败且没有核验过的补充帖，栏目写「抓取失败」。时间线成功但窗口内没有帖，写「过去 24 小时内没有新推文」。
+`--as-of` 用第 1 步的 `end_iso`，保证窗口和取数时一致。脚本丢掉窗口外的帖、纯转推，并把核验过的补充帖并入对应账号。<!-- DALTON_CAP:community_sources -->某账号时间线失败且没有核验过的补充帖，栏目写「抓取失败」。时间线成功但窗口内没有帖，写「过去 24 小时内没有新推文」。<!-- DALTON_CAP_ELSE -->公开搜索的覆盖范围未知，某账号在窗口内没有可引用帖子时，脚本会在栏目与数据备注中写「未找到可引用帖子（覆盖未知）」。<!-- /DALTON_CAP -->
 
 ## 5. 摘要和 Markdown
 
@@ -145,9 +172,9 @@ python3 .agents/skills/dalton-x-accounts-daily/scripts/x_accounts_daily.py \
   --output temp/x-accounts-daily/<summary_date>/summary.md
 ```
 
-Markdown 由脚本生成。四个账号各自从 1 重新编号。链接用筛选结果里的 URL。没有异常时，数据备注里有这一句，不要改写：
+Markdown 由脚本生成。四个账号各自从 1 重新编号。链接用筛选结果里的 URL。<!-- DALTON_CAP:community_sources -->没有异常时，数据备注里有这一句，不要改写：
 
-`四个账号均抓取成功；SuperGrok X Search 补充成功`
+`四个账号均抓取成功；SuperGrok X Search 补充成功`<!-- /DALTON_CAP -->
 
 时间窗用「至」，不用成对的 `~`。不要用表格，不要为了长度截断或加 `...`。
 
@@ -171,7 +198,7 @@ automation_report(action="submit", report_run_id=RUN_ID,
 automation_report(action="status", report_run_id=RUN_ID)
 ```
 
-窗口内没有新帖也提交这张卡片，栏目里写「过去 24 小时内没有新推文」。不要改成静默。
+<!-- DALTON_CAP:community_sources -->窗口内没有新帖也提交这张卡片，栏目里写「过去 24 小时内没有新推文」<!-- DALTON_CAP_ELSE -->窗口内未取回可引用帖子也提交这张卡片，栏目按脚本生成的覆盖状态写入（「未找到可引用帖子（覆盖未知）」）<!-- /DALTON_CAP -->。不要改成静默。
 
 渲染（`render`）返回 `card_conflict`（卡片文件冲突）时，禁止删除或覆盖已有卡片文件（不要调用 `unlink` 删除文件，也不要换路径重写）：先读已保存的正文（`summary.md`）、卡片（`card.json`）和 `automation_report(action="status", report_run_id=RUN_ID)` 的发送状态；若状态已是已发送（`status="sent"` 且 `delivery_confirmed=true`），最终回复直接写 `NO_REPLY`；若尚未确认发送，保持原采集窗口（`start_iso` / `end_iso`），直接用已保存的 `card.json` 和同一 `report_run_id`（`x-accounts-daily-<summary_date>`）调用 `automation_report(action="submit", ...)`。提交返回里的 `report_run_id` 一致、`content_kind` 为 `cards`、`ok` 为 true、`delivery_confirmed` 为 true、`status` 为 `sent` 时，最终回复只写 `NO_REPLY`；未确认就用同一标识和同一份 `cards` 再提交。同一 `report_run_id` 已保存不同正文时返回 `content_conflict`（正文冲突），不要改卡片，也不要换第二个标识。`not_automation_run`（非自动化运行）时停止，最终回复说明本次不是自动化运行，不附日报正文。
 

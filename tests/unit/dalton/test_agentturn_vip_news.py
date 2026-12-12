@@ -211,9 +211,9 @@ def test_frontmatter_registry_and_profile() -> None:
     assert meta["description"] == description
     assert "触发词" not in meta["description"]
     assert len(meta["description"]) <= 120
-    spec = (SKILL_NAME, None, ("dalton-bullbear-tracker",))
+    spec = (SKILL_NAME, None, ("dalton-conventions",))
     assert spec in _DALTON_SKILL_SPECS
-    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-bullbear-tracker",)
+    assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].requires == ("dalton-conventions",)
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].command is None
     assert DALTON_SKILL_DEFINITIONS[SKILL_NAME].description == description
     assert PROFILE in REPORT_PROFILES
@@ -1656,3 +1656,112 @@ async def test_vip_card_with_inline_code_number_matches_automation_report_digest
     committed = cli.commit_seen(workspace, confirm, as_of=AS_OF)
     assert committed["ok"] is True
     assert committed["added"] >= 1
+
+
+def test_vip_public_search_keeps_coverage_unknown_and_never_claims_no_posts(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timezone
+
+    from src.dalton.web_search.formatting import map_x_search_response
+
+    cli = _load("vip_news_public_search", CLI_PATH)
+    window = cli.compute_window(AS_OF)
+
+    def _snowflake(dt: datetime) -> str:
+        ms = int(dt.astimezone(timezone.utc).timestamp() * 1000)
+        return str(((ms - 1288834974657) << 22) + 1)
+
+    old_id = _snowflake(datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc))
+    in_window_id = _snowflake(datetime(2026, 11, 11, 18, 0, tzinfo=timezone.utc))
+
+    old_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"Old Trump headline https://x.com/DeItaone/status/{old_id}",
+            "citations": [f"https://x.com/DeItaone/status/{old_id}"],
+        },
+        query="from:DeItaone",
+    )
+    fresh_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"- Donald Trump remarks on tariffs [[1]](https://x.com/CNN/status/{in_window_id})",
+            "citations": [f"https://x.com/CNN/status/{in_window_id}"],
+        },
+        query="from:CNN",
+    )
+    empty_items, empty_artifact = map_x_search_response(
+        {"provider": "xai", "content": "Summary without citations", "citations": []},
+        query="from:WSJ",
+    )
+    assert empty_items == []
+    assert empty_artifact["no_evidence"] is True
+
+    wires: dict[str, dict[str, object]] = {
+        handle: {"ok": False, "source": "x_search", "items": []} for handle in WIRE_HANDLES
+    }
+    wires["DeItaone"] = {
+        "ok": True,
+        "source": "x_search",
+        "has_more": True,
+        "items": old_items,
+    }
+    wires["CNN"] = {
+        "ok": True,
+        "source": "x_search",
+        "has_more": True,
+        "items": fresh_items,
+    }
+    wires["WSJ"] = {
+        "ok": False,
+        "source": "x_search",
+        "items": empty_items,
+    }
+    raw = {
+        "wires": wires,
+        "web": {vip["key"]: {"ok": True, "items": []} for vip in cli.VIPS},
+        "videos": {vip["key"]: {"ok": True, "items": []} for vip in cli.VIPS},
+        "x_search": {"ok": False, "items": []},
+    }
+    filtered = cli.filter_raw(raw, window, seen={"entries": []})
+    assert "DeItaone 未找到可引用帖子（覆盖未知）" in filtered["notes"]
+    assert "WSJ 未找到可引用帖子（覆盖未知）" in filtered["notes"]
+    assert "CNN 公开搜索覆盖未知，窗口内可能还有未取回的帖子" in filtered["notes"]
+    assert all(
+        "没有新帖" not in note and "抓取成功" not in note and "时间线没有返回" not in note
+        for note in filtered["notes"]
+    )
+
+    trump_bucket = next(p for p in filtered["people"] if p["key"] == "Trump")
+    assert len(trump_bucket["wire_headlines"]) == 1
+    wire_item = trump_bucket["wire_headlines"][0]
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    events = {
+        "summary_date": window["summary_date"],
+        "source_notes": filtered["notes"],
+        "people": [
+            {
+                "key": "Trump",
+                "headlines": [
+                    {
+                        "summary": "特朗普就关税政策发表讲话。",
+                        "source": wire_item["source"],
+                        "title": wire_item["title"],
+                        "url": wire_item["url"],
+                    }
+                ],
+            }
+        ],
+    }
+    built = cli.build_markdown(events, workspace, as_of=AS_OF)
+    assert built["empty"] is False
+    card_md = built["markdown"]
+    assert "DeItaone 未找到可引用帖子（覆盖未知）" in card_md
+    assert "WSJ 未找到可引用帖子（覆盖未知）" in card_md
+    assert "CNN 公开搜索覆盖未知，窗口内可能还有未取回的帖子" in card_md
+    assert "没有新帖" not in card_md
+    assert "抓取成功" not in card_md
+    assert "时间线没有返回" not in card_md

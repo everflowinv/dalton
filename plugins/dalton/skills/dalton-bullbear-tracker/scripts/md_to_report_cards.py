@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Convert a Markdown file into a Feishu Card Schema 2.0 JSON array for `automation_report`.
 
-Reuses ``markdown_to_card_chunks`` from sibling ``render_card.py`` in
-``dalton-bullbear-tracker/scripts/`` (stdlib only, no network, no credentials).
+Reuses ``markdown_to_card_chunks`` from shared ``render_card.py`` in
+``dalton-conventions/scripts/`` (stdlib only, no network, no credentials).
 Automatically splits cards to satisfy Feishu limits (30,720 bytes, 200 elements,
 5 tables per card), strips local image paths (including reference-style Markdown
 images and backtick-quoted local paths) and ``IMG:`` markers, and appends a
@@ -98,20 +98,29 @@ _HEADING_PREFIX_RE = re.compile(r"^#{1,6}\s+")
 
 
 def find_renderer() -> Path:
-    """Locate sibling ``render_card.py`` inside ``dalton-bullbear-tracker/scripts/``."""
+    """Locate shared ``render_card.py`` inside ``dalton-conventions/scripts/``."""
     here = Path(__file__).resolve()
-    sibling = here.parent / "render_card.py"
-    if sibling.is_file() and not sibling.is_symlink():
-        return sibling
+    skill_rel = Path("dalton-conventions") / "scripts" / "render_card.py"
+    candidates = [here.parents[2] / skill_rel]
+    for parent in here.parents:
+        candidates.append(parent / "plugins" / "dalton" / "skills" / skill_rel)
+        candidates.append(parent / "skills" / skill_rel)
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
     raise FileNotFoundError(
-        "shared card renderer (dalton-bullbear-tracker/scripts/render_card.py) is not available"
+        "shared card renderer (dalton-conventions/scripts/render_card.py) is not available"
     )
 
 
 def load_renderer_module() -> Any:
     """Load the shared ``render_card.py`` module without duplicating rendering logic."""
     path = find_renderer()
-    name = "dalton_bullbear_shared_render_card"
+    name = "dalton_conventions_shared_render_card"
     cached = sys.modules.get(name)
     if cached is not None and getattr(cached, "__file__", None) == str(path):
         return cached

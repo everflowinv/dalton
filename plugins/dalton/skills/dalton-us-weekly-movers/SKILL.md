@@ -4,7 +4,7 @@ description: "无人值守的美股周涨跌幅共性周报：按脚本榜单合
 report_profiles: [us-weekly-movers]
 report_profile_labels: {us-weekly-movers: {zh-CN: "美股周度异动", en-US: "US Weekly Movers"}}
 report_radar: industry_weekly
-depends_on_skills: [dalton-bullbear-tracker]
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 ---
 

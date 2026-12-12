@@ -144,8 +144,8 @@ def test_skill_frontmatter_and_registry() -> None:
         assert isinstance(meta["description"], str) and meta["description"].strip()
         assert "触发词" not in meta["description"]
         assert len(meta["description"]) <= 120
-        assert (name, None, ("dalton-bullbear-tracker",)) in _DALTON_SKILL_SPECS
-        assert DALTON_SKILL_DEFINITIONS[name].requires == ("dalton-bullbear-tracker",)
+        assert (name, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
+        assert DALTON_SKILL_DEFINITIONS[name].requires == ("dalton-conventions",)
         assert DALTON_SKILL_DEFINITIONS[name].description == meta["description"].strip()
         assert DALTON_SKILL_DEFINITIONS[name].command is None
 
@@ -1073,7 +1073,7 @@ async def test_bullbear_renderer_stays_when_a_dependent_is_enabled(tmp_path: Pat
     )
     from harness.core.sandbox.assets import _collect_local_skill_names
 
-    layer = "dalton-bullbear-tracker"
+    layer = "dalton-conventions"
     dependents = {name for name, skill in builtin_skills().items() if layer in skill.requires}
     assert set(SKILL_NAMES) <= dependents
     assert layer not in resolve_disabled_skills({layer})
@@ -1109,8 +1109,8 @@ def test_x_accounts_daily_card_io_splits_oversized_report_and_locks_render_card_
     )
 
     render_mod = _load(
-        "bullbear_render_card_lock",
-        SKILLS / "dalton-bullbear-tracker" / "scripts" / "render_card.py",
+        "conventions_render_card_lock",
+        SKILLS / "dalton-conventions" / "scripts" / "render_card.py",
     )
     assert render_mod.FEISHU_CARD_MAX_BYTES == FEISHU_CARD_MAX_BYTES
     assert render_mod.FEISHU_CARD_MAX_ELEMENTS == FEISHU_CARD_MAX_ELEMENTS
@@ -1633,3 +1633,90 @@ def test_x_daily_compose_ignores_merged_items_for_legacy_selected() -> None:
     md = cli.compose_markdown(legacy_selected, {"777": "补充帖"})["markdown"]
     assert "- @jukan05 窗口内可能还有未取回的帖子\n" in md
     assert "2026-11-11 15:00:00" not in md
+
+
+def test_x_daily_public_search_keeps_coverage_unknown_and_never_claims_no_posts() -> None:
+    from datetime import datetime, timezone
+
+    from src.dalton.web_search.formatting import map_x_search_response
+
+    cli = _load(
+        "x_daily_public_search_family1",
+        SKILLS / "dalton-x-accounts-daily" / "scripts" / "x_accounts_daily.py",
+    )
+    win = cli.compute_window("2026-11-12T08:30:00+08:00")
+
+    def _snowflake(dt: datetime) -> str:
+        ms = int(dt.astimezone(timezone.utc).timestamp() * 1000)
+        return str(((ms - 1288834974657) << 22) + 1)
+
+    old_id = _snowflake(datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc))
+    in_window_id = _snowflake(datetime(2026, 11, 11, 18, 0, tzinfo=timezone.utc))
+
+    old_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"Old post summary https://x.com/aleabitoreddit/status/{old_id}",
+            "citations": [f"https://x.com/aleabitoreddit/status/{old_id}"],
+        },
+        query="from:aleabitoreddit",
+    )
+    fresh_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"Fresh AI server note https://x.com/jukan05/status/{in_window_id}",
+            "citations": [f"https://x.com/jukan05/status/{in_window_id}"],
+        },
+        query="from:jukan05",
+    )
+    empty_items, empty_artifact = map_x_search_response(
+        {"provider": "xai", "content": "Summary without citations", "citations": []},
+        query="from:mingchikuo",
+    )
+    assert empty_items == []
+    assert empty_artifact["no_evidence"] is True
+
+    selected = cli.select_posts(
+        {
+            "accounts": {
+                "aleabitoreddit": {
+                    "ok": True,
+                    "source": "x_search",
+                    "has_more": True,
+                    "items": old_items,
+                },
+                "jukan05": {
+                    "ok": True,
+                    "source": "x_search",
+                    "has_more": True,
+                    "items": fresh_items,
+                },
+                "mingchikuo": {
+                    "ok": False,
+                    "source": "x_search",
+                    "items": empty_items,
+                },
+                "citrini": {"ok": False, "source": "x_search", "items": []},
+            },
+            "x_search": {"ok": False, "items": []},
+        },
+        win,
+    )
+    assert selected["accounts"]["aleabitoreddit"]["coverage"] == "unknown"
+    assert selected["accounts"]["aleabitoreddit"]["incomplete"] is True
+    assert selected["accounts"]["aleabitoreddit"]["items"] == []
+    assert selected["accounts"]["mingchikuo"]["coverage"] == "unknown"
+    assert selected["accounts"]["jukan05"]["coverage"] == "unknown"
+    assert len(selected["accounts"]["jukan05"]["items"]) == 1
+
+    composed = cli.compose_markdown(selected, {in_window_id: "AI 服务器需求维持高位"})
+    md = composed["markdown"]
+    assert "未找到可引用帖子（覆盖未知）" in md
+    assert "- @aleabitoreddit 未找到可引用帖子（覆盖未知）" in md
+    assert "- @mingchikuo 未找到可引用帖子（覆盖未知）" in md
+    assert "- @citrini 未找到可引用帖子（覆盖未知）" in md
+    assert "- @jukan05 公开搜索覆盖未知，窗口内可能还有未取回的帖子" in md
+    assert "过去 24 小时内没有新推文" not in md
+    assert "没有新帖" not in md
+    assert "抓取成功" not in md
+    assert "时间线" not in md

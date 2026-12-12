@@ -4,6 +4,7 @@ description: Execute podcast weekly secondary proofreading, Feishu doc publishin
 report_profiles: [podcast-weekly]
 report_profile_labels: {podcast-weekly: {zh-CN: "播客周报", en-US: "Podcast Weekly"}}
 requires_capabilities: [fund_automations]
+release: everflow_only
 ---
 
 # dalton-podcast-weekly

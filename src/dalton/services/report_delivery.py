@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import importlib
 import json
 import logging
 import os
@@ -68,6 +67,7 @@ from src.dalton.notify.dispatch import (
 from src.dalton.report_skills import (
     ReportProfilesUnavailable,
     ReportSkill,
+    load_skill_callable,
     report_skills,
     shared_helper_script_paths,
 )
@@ -267,9 +267,10 @@ def _unsupported_ticker_message(skills: Sequence[str], ticker: str) -> str:
     for skill in skills:
         explainer = declared[skill].unsupported_ticker_explainer
         if declared[skill].inference == "ticker" and explainer:
-            module_name, _, attr = explainer.partition(":")
             try:
-                return str(getattr(importlib.import_module(module_name), attr)(ticker))
+                return str(
+                    load_skill_callable(explainer, skill_dir=declared[skill].skill_dir)(ticker)
+                )
             except Exception:
                 logger.warning("unsupported ticker explainer failed for %s", skill, exc_info=True)
     return f"不支持的 ticker {ticker!r}"

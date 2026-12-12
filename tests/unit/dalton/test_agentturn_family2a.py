@@ -1487,3 +1487,105 @@ def test_check_requires_incomplete_notes_in_data_notes(tmp_path: Path) -> None:
     code, payload, stderr = _run(sentiment, check_argv)
     assert code == 1, (payload, stderr)
     assert payload["error"] == "refusing symlink"
+
+
+def test_sentiment_public_search_keeps_coverage_unknown_and_never_claims_no_posts() -> None:
+    from datetime import datetime, timezone
+
+    from src.dalton.web_search.formatting import map_x_search_response
+
+    sentiment = _sentiment()
+    win = sentiment.compute_window(_END_ISO)
+
+    def _snowflake(dt: datetime) -> str:
+        ms = int(dt.astimezone(timezone.utc).timestamp() * 1000)
+        return str(((ms - 1288834974657) << 22) + 1)
+
+    old_id = _snowflake(datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc))
+    in_window_id = _snowflake(datetime(2026, 11, 12, 6, 0, tzinfo=timezone.utc))
+
+    old_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"Older semiconductor post https://x.com/xiaomustock/status/{old_id}",
+            "citations": [f"https://x.com/xiaomustock/status/{old_id}"],
+        },
+        query="from:xiaomustock",
+    )
+    fresh_items, _ = map_x_search_response(
+        {
+            "provider": "xai",
+            "content": f"In-window HBM note https://x.com/nft_hu/status/{in_window_id}",
+            "citations": [f"https://x.com/nft_hu/status/{in_window_id}"],
+        },
+        query="from:nft_hu",
+    )
+    empty_items, empty_artifact = map_x_search_response(
+        {"provider": "xai", "content": "Summary without citations", "citations": []},
+        query="from:octopusycc",
+    )
+    assert empty_items == []
+    assert empty_artifact["no_evidence"] is True
+
+    accounts: dict[str, dict[str, object]] = {
+        handle: {"ok": False, "source": "x_search", "items": []}
+        for handle in sentiment.HANDLE_ORDER
+    }
+    accounts["xiaomustock"] = {
+        "ok": True,
+        "source": "x_search",
+        "has_more": True,
+        "items": old_items,
+    }
+    accounts["nft_hu"] = {
+        "ok": True,
+        "source": "x_search",
+        "has_more": True,
+        "items": fresh_items,
+    }
+    accounts["octopusycc"] = {
+        "ok": False,
+        "source": "x_search",
+        "items": empty_items,
+    }
+
+    selected = sentiment.select_posts(
+        {"accounts": accounts, "x_search": {"ok": False, "items": []}},
+        win,
+    )
+    assert selected["accounts"]["xiaomustock"]["coverage"] == "unknown"
+    assert selected["accounts"]["xiaomustock"]["incomplete"] is True
+    assert selected["accounts"]["octopusycc"]["coverage"] == "unknown"
+    assert selected["no_posts"] == []
+    assert selected["failed"] == []
+    assert selected["with_posts"] == ["nft_hu"]
+    assert "@xiaomustock 未找到可引用帖子（覆盖未知）" in selected["incomplete_notes"]
+    assert "@octopusycc 未找到可引用帖子（覆盖未知）" in selected["incomplete_notes"]
+    assert "@nft_hu 公开搜索覆盖未知，窗口内可能还有未取回的帖子" in selected["incomplete_notes"]
+
+    notes_block = "\n".join(selected["incomplete_notes"])
+    report = (
+        f"🧭 CT半导体情绪日报（{win['summary_date']}）\n\n"
+        "【共识主线】无明显共识，仅取回一条公开搜索摘录。\n\n"
+        "【情绪温度】5/10（中性，样本有限）。\n\n"
+        "【分歧点】今日无明显分歧。\n\n"
+        "【个股/仓位信号】\n@nft_hu：关注 HBM 需求变化。\n\n"
+        "【数据备注】\n"
+        "时间线抓取失败账号：无\n"
+        "过去24小时无新推账号：无\n"
+        "有新推但无半导体相关观点账号：无\n"
+        "SuperGrok X Search 补充状态：补充未完成\n"
+        f"{notes_block}\n"
+    )
+    assert (
+        sentiment.validate_report(
+            report,
+            win["summary_date"],
+            require_change=False,
+            incomplete_notes=selected["incomplete_notes"],
+        )
+        == []
+    )
+    assert "没有新帖" not in notes_block
+    assert "抓取成功" not in notes_block
+    assert "时间线没有返回" not in notes_block
