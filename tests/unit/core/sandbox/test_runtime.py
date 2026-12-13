@@ -7,8 +7,12 @@ Covers:
 - SandboxProvider ABC contract (cannot instantiate, is_transient_error default)
 """
 
+import base64
+import re
+
 import pytest
 
+from harness.core.sandbox import runtime as runtime_module
 from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
@@ -256,6 +260,79 @@ class TestSandboxRuntimeABC:
         assert meta == {"id": "meta-1", "working_dir": "/home/test"}
 
 
+class _FileRuntime(_NoSessions, SandboxRuntime):
+    """Serves one file, or none, through the base ranged reads."""
+
+    id = "file-1"
+    working_dir = "/work"
+
+    def __init__(self, content: bytes | None) -> None:
+        self.content = content
+        self.reads = 0
+
+    async def exec(self, command, timeout=60):
+        if self.content is None:
+            return ExecResult("", "", 1)
+        self.reads += 1
+        start = int(re.search(r"tail -c \+(\d+)", command).group(1)) - 1
+        size = int(re.search(r"head -c (\d+)", command).group(1))
+        chunk = self.content[start : start + size]
+        return ExecResult(base64.b64encode(chunk).decode(), "", 0)
+
+    async def start(self, timeout=120):
+        pass
+
+    async def stop(self, timeout=60):
+        pass
+
+    async def delete(self):
+        pass
+
+    async def get_state(self):
+        return RuntimeState.RUNNING
+
+    async def upload_file(self, content, dest_path):
+        pass
+
+    async def upload_files(self, files):
+        pass
+
+    async def list_files(self, directory):
+        return []
+
+
+class TestWholeDownload:
+    """``download_file`` reads ``download_file_stream``, the base one here."""
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_streams_nothing_and_ends(self):
+        runtime = _FileRuntime(b"")
+        assert [c async for c in runtime.download_file_stream("/work/empty")] == []
+        assert await runtime.download_file("/work/empty") == b""
+        assert runtime.reads == 2
+
+    @pytest.mark.asyncio
+    async def test_a_missing_file_is_not_found(self):
+        with pytest.raises(FileNotFoundError):
+            await _FileRuntime(None).download_file("/work/missing")
+
+    @pytest.mark.asyncio
+    async def test_a_file_at_the_cap_arrives_whole(self, monkeypatch):
+        monkeypatch.setattr(runtime_module, "STREAM_CHUNK_BYTES", 4)
+        monkeypatch.setattr(runtime_module, "DOWNLOAD_MAX_BYTES", 10)
+        assert await _FileRuntime(b"x" * 10).download_file("/work/f") == b"x" * 10
+
+    @pytest.mark.asyncio
+    async def test_a_file_past_the_cap_stops_as_it_arrives(self, monkeypatch):
+        monkeypatch.setattr(runtime_module, "STREAM_CHUNK_BYTES", 4)
+        monkeypatch.setattr(runtime_module, "DOWNLOAD_MAX_BYTES", 10)
+        runtime = _FileRuntime(b"x" * 1000)
+        with pytest.raises(ValueError, match="larger than the 10 bytes"):
+            await runtime.download_file("/work/big")
+        # 12 bytes passed the cap; nothing after them was read.
+        assert runtime.reads == 3
+
+
 # ---------------------------------------------------------------------------
 # SandboxProvider ABC
 # ---------------------------------------------------------------------------
@@ -283,3 +360,17 @@ class TestSandboxProviderABC:
         assert provider.is_transient_error(ConnectionError("test")) is False
         assert provider.is_transient_error(ValueError("test")) is False
         assert provider.is_transient_error(RuntimeError("test")) is False
+
+
+@pytest.mark.asyncio
+async def test_a_download_past_the_cap_is_a_guard_line(monkeypatch):
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    monkeypatch.setattr(runtime_module, "STREAM_CHUNK_BYTES", 4)
+    monkeypatch.setattr(runtime_module, "DOWNLOAD_MAX_BYTES", 10)
+    with capture_logs() as logs, pytest.raises(ValueError):
+        await _FileRuntime(b"x" * 1000).download_file("/work/big")
+    (line,) = [e for e in logs if e["event"].startswith("[guard:sandbox.download_cap]")]
+    assert line["log_level"] == "warning"
+    assert "/work/big" in line["event"]

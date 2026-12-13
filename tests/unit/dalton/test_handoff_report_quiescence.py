@@ -59,10 +59,15 @@ class _QuiescenceHarness:
         run_statuses=("completed",),
         lease_ok=True,
         open_run_rows=None,
+        messages=((), False, False),
     ):
         self.cache = cache
         self.post = create_autospec(executor._post_report_back)
         self.post.return_value = ("dispatched", "rb-run")
+        self.messages = create_autospec(
+            executor._messages_to_dispatcher, return_value=messages
+        )
+        self.close_by_message = create_autospec(executor._close_by_message)
         self.get_run = create_autospec(
             tl_db.get_run,
             side_effect=[_run_row(s) if s else None for s in run_statuses],
@@ -127,6 +132,7 @@ class _QuiescenceHarness:
                 patch.object(tl_db, "find_run_by_request_key",
                              create_autospec(tl_db.find_run_by_request_key,
                                              return_value=None)),
+                patch.object(executor, "_messages_to_dispatcher", self.messages),
             ):
                 stack.enter_context(ctx)
             yield
@@ -556,15 +562,20 @@ async def test_renewal_extends_shared_keys_never_shortens_them():
 
     # And the sibling's report still finds its pair owed — the 15-min-later
     # delivery the shortened keys used to swallow.
-    verdict = await ex.analyst_report_verdict(
-        cache,
-        {
-            "hook_outbox_id": "job-b",
-            "ordering_key": dispatcher,
-            "run_id": "run-b",
-            "payload": {"ptc_thread_id": ptc},
-        },
-    )
+    with patch.object(
+        ex,
+        "_messages_to_dispatcher",
+        create_autospec(ex._messages_to_dispatcher, return_value=((), False, False)),
+    ):
+        verdict = await ex.analyst_report_verdict(
+            cache,
+            {
+                "hook_outbox_id": "job-b",
+                "ordering_key": dispatcher,
+                "run_id": "run-b",
+                "payload": {"ptc_thread_id": ptc},
+            },
+        )
     assert isinstance(verdict, ex.OwedAnalystReport)
 
 
@@ -692,3 +703,68 @@ async def test_analyst_offer_leaves_a_report_while_not_quiescent():
 
     assert offer is None
     probe.assert_awaited_once_with("ptc-1")
+
+
+# ---------------------------------------------------------------------------
+# sync20b §10.1 #13: quiescence wait takes priority over closing by message
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_closing_message_waits_when_background_work_is_open():
+    """An analyst that ended on message_agent while a subagent is still open
+    reschedules for quiescence instead of closing the pair by message."""
+    cache, dispatcher, ptc = _seeded()
+    h = _QuiescenceHarness(
+        cache,
+        open_run_rows=[{"task_run_id": "tr-1", "status": "in_progress"}],
+        messages=(("m-1",), False, False),
+    )
+    with patch.object(executor, "_close_by_message", h.close_by_message):
+        await h.run(_job(ptc, final_status="completed"))
+
+    h.close_by_message.assert_not_awaited()
+    h.post.assert_not_awaited()
+    h.reschedule.assert_awaited_once()
+    assert ptc in cache.client.sets[keys.watch_key(dispatcher)]
+
+
+@pytest.mark.asyncio
+async def test_closing_message_delivers_unfinished_report_at_quiescence_cap():
+    """When quiescence hits its cap with background work still open, the
+    executor must deliver the honest unfinished report instead of closing
+    the hand-off by message."""
+    cache, _, ptc = _seeded()
+    h = _QuiescenceHarness(
+        cache,
+        open_run_rows=[{"task_run_id": "tr-1", "status": "in_progress"}],
+        messages=(("m-1",), False, False),
+    )
+    expired = time.time() - executor._quiescence_cap() - 10.0
+    with patch.object(executor, "_close_by_message", h.close_by_message):
+        await h.run(
+            _job(ptc, final_status="completed", quiescence_wait_since=expired)
+        )
+
+    h.close_by_message.assert_not_awaited()
+    h.post.assert_awaited_once()
+    owed = h.post.await_args.args[1]
+    assert owed.unfinished is not None
+
+
+@pytest.mark.asyncio
+async def test_closing_message_clears_stale_awaiting_resume_when_quiescent():
+    """Once the analyst is quiescent, a completed continuation run that ended
+    on message_agent revokes any prior awaiting_resume flag before closing
+    the pair by message."""
+    cache, _, ptc = _seeded()
+    assert await pointer.mark_awaiting_resume(
+        cache, ptc, analyst_run_id="ptc-run-prev", expected_gen=None
+    )
+    h = _QuiescenceHarness(cache, messages=(("m-1",), False, False))
+    with patch.object(executor, "_close_by_message", h.close_by_message):
+        await h.run(_job(ptc, final_status="completed"))
+
+    h.close_by_message.assert_awaited_once()
+    h.post.assert_not_awaited()
+    assert pointer.AWAITING_RESUME_FIELD not in cache.kv[keys.origin_key(ptc)]

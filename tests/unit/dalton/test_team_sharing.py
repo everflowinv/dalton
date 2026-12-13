@@ -233,6 +233,7 @@ def _sample_workspace(
 def _make_request(headers: dict[str, str] | None = None) -> Request:
     req = create_autospec(Request, instance=True)
     req.headers = Headers(headers or {})
+    req.scope = {}
     return req
 
 

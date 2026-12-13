@@ -66,8 +66,11 @@ services:
     image: ${DALTON_VALKEY_IMAGE:-valkey/valkey:8-alpine@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec}
     ports: !reset []
     env_file: .env
-    # Expand REDIS_PASSWORD inside the container from `env_file: .env` instead of
-    # inheriting upstream docker-compose.yml's shell-interpolated `--requirepass`.
+    # Drop upstream docker-compose.yml's shell-interpolated REDIS_PASSWORD and custom
+    # `entrypoint: ["sh", "-c"]` so the image's own entrypoint runs and REDIS_PASSWORD
+    # is read strictly inside the container from `env_file: .env`.
+    environment: !reset {}
+    entrypoint: !reset []
     command:
       - /bin/sh
       - -c

@@ -287,10 +287,12 @@ async def _write_mandate_overrides(
                     return MandateWriteResult(current_revision, False, normalized)
 
                 if normalized:
+                    from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
+
                     await cur.execute(
-                        """
+                        f"""
                         INSERT INTO deployment_settings (name, value, updated_at)
-                        VALUES (%s, pgp_sym_encrypt(%s, %s), NOW())
+                        VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), NOW())
                         ON CONFLICT (name) DO UPDATE
                         SET value = EXCLUDED.value, updated_at = NOW()
                         """,

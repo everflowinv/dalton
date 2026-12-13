@@ -852,11 +852,15 @@ class TestWebChannelEndpoints:
             *,
             allow_denied: bool = False,
             hide_history: bool = False,
-        ) -> list[str]:
-            return [
-                *live_fs.keys(),
-                "/home/workspace/NVDA_Deep_Dive/.agents/memory/secret.md",
-            ]
+        ):
+            from harness.core.sandbox.search_found import GlobListing
+
+            return GlobListing(
+                paths=[
+                    *live_fs.keys(),
+                    "/home/workspace/NVDA_Deep_Dive/.agents/memory/secret.md",
+                ]
+            )
 
         fake_sandbox = create_autospec(Sandbox, instance=True)
         fake_sandbox.is_ready.return_value = True
@@ -1707,11 +1711,15 @@ class TestChiefOfStaffChannel:
             *,
             allow_denied: bool = False,
             hide_history: bool = False,
-        ) -> list[str]:
-            return [
-                *cos_live_fs.keys(),
-                "/home/workspace/NVDA_Deep_Dive/.agents/memory/secret.md",
-            ]
+        ):
+            from harness.core.sandbox.search_found import GlobListing
+
+            return GlobListing(
+                paths=[
+                    *cos_live_fs.keys(),
+                    "/home/workspace/NVDA_Deep_Dive/.agents/memory/secret.md",
+                ]
+            )
 
         fake_cos_sandbox = create_autospec(Sandbox, instance=True)
         fake_cos_sandbox.validate_path.return_value = True

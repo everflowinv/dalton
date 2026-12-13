@@ -121,8 +121,8 @@ async def _admit_with_principal(
         stack.enter_context(
             patch.object(
                 messaging,
-                "_is_service_request",
-                create_autospec(messaging._is_service_request, return_value=is_service),
+                "is_server_request",
+                create_autospec(messaging.is_server_request, return_value=is_service),
             )
         )
         stack.enter_context(
@@ -200,8 +200,8 @@ def test_client_supplied_turn_sender_token_is_stripped_on_non_service_request() 
     raw = _raw_request()
     with patch.object(
         messaging,
-        "_is_service_request",
-        create_autospec(messaging._is_service_request, return_value=False),
+        "is_server_request",
+        create_autospec(messaging.is_server_request, return_value=False),
     ):
         cleared = messaging._client_body(_say(turn_sender_token="pat"), raw)
 
@@ -212,8 +212,8 @@ def test_service_request_preserves_server_stamped_turn_sender_token() -> None:
     raw = _raw_request()
     with patch.object(
         messaging,
-        "_is_service_request",
-        create_autospec(messaging._is_service_request, return_value=True),
+        "is_server_request",
+        create_autospec(messaging.is_server_request, return_value=True),
     ):
         preserved = messaging._client_body(_say(turn_sender_token="oauth"), raw)
 

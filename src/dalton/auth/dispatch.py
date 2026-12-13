@@ -16,10 +16,9 @@ import asyncio
 import ipaddress
 import logging
 import os
-import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, WebSocket, WebSocketException, status
@@ -53,6 +52,9 @@ from src.dalton.settings import (
     is_dalton_supabase_auth_enabled,
     is_ws_query_token_allowed,
 )
+
+if TYPE_CHECKING:
+    from src.server.auth.jwt_bearer import AuthInfo
 
 logger = logging.getLogger(__name__)
 
@@ -148,43 +150,6 @@ async def close_ws_ticket_redis_client() -> None:
             await pool.disconnect()
         except Exception:
             pass
-
-_SENSITIVE_QUERY_PARAM_RE = re.compile(
-    r"([?&](?:ticket|token|dl_token|code|state)=)[^&\s\"'<>#]+",
-    re.IGNORECASE,
-)
-
-
-def redact_sensitive_query_params(value: Any) -> Any:
-    """Drop download-ticket route queries and redact ``ticket=`` / ``token=`` / ``dl_token=`` / ``code=`` / ``state=`` and path share tokens."""
-    if not isinstance(value, str) or not value:
-        return value
-    cleaned = value
-    if "?" in cleaned:
-        from src.dalton.download_ticket import redact_dl_token_in_text
-
-        cleaned = redact_dl_token_in_text(cleaned)
-        if "?" in cleaned:
-            cleaned = _SENSITIVE_QUERY_PARAM_RE.sub(r"\1REDACTED", cleaned)
-    from src.dalton.private_bucket_urls import redact_share_token_in_text
-
-    return redact_share_token_in_text(cleaned)
-
-
-class SensitiveQueryLogFilter(logging.Filter):
-    """Redact WebSocket ``ticket`` / ``token`` query values in Uvicorn handshake and access logs."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = redact_sensitive_query_params(record.msg)
-        if isinstance(record.args, tuple):
-            record.args = tuple(redact_sensitive_query_params(arg) for arg in record.args)
-        elif isinstance(record.args, dict):
-            record.args = {
-                k: redact_sensitive_query_params(v) for k, v in record.args.items()
-            }
-        return True
-
 
 def _refuse_holder(user_id: str | None) -> None:
     from src.server.utils.api import refuse_holder_credential
@@ -678,7 +643,7 @@ def resolve_messaging_service_flags(
     """Unified ``(from_service, is_server_retry)`` flags for ``messaging.py``.
 
     In both ``supabase`` and ``local`` auth modes, both flags reuse the strict
-    ``is_internal`` result from ``_is_service_request`` instead of falling back to
+    ``is_internal`` result from ``is_server_request`` instead of falling back to
     raw ``service_token_matches`` (which ignores the 32-char minimum).
     """
     from src.dalton import auth as dalton_auth
@@ -694,7 +659,7 @@ def resolve_messaging_service_flags(
 def is_verified_service_token_request(sent_token: str, configured_token: str) -> bool:
     """Return True strictly when ``sent_token`` matches a configured internal service token.
 
-    Unlike ``from_service`` / ``_is_service_request``, this never trusts unkeyed OSS
+    Unlike ``from_service`` / ``is_server_request``, this never trusts unkeyed OSS
     loopback requests or ``X-Dispatch: background`` headers without a real matching
     ``X-Service-Token``. Used to gate channel-gateway-only features such as single-turn
     channel quota fallback.
@@ -722,7 +687,6 @@ _PROXY_FORWARD_HEADERS = frozenset(
         "true-client-ip",
     }
 )
-_LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _normalize_origin_str(raw: str | None) -> str | None:
@@ -833,13 +797,15 @@ def is_trusted_local_loopback_request(scope: Mapping[str, Any] | None) -> bool:
             return False
 
     # 3. Check Host header
+    from src.config.urls import is_loopback_name
+
     host_raw = headers.get("host", "").strip()
     hostname = _extract_host_hostname(host_raw)
     if is_inprocess_testclient:
-        if hostname not in (*_LOOPBACK_HOSTNAMES, "testserver"):
+        if not is_loopback_name(hostname) and hostname != "testserver":
             return False
     else:
-        if hostname not in _LOOPBACK_HOSTNAMES:
+        if not is_loopback_name(hostname):
             return False
 
     # 4. Optional browser Origin header must not be opaque "null" and must match same-origin or trusted app origins
@@ -861,21 +827,21 @@ def is_trusted_local_loopback_request(scope: Mapping[str, Any] | None) -> bool:
 def is_trusted_oss_local_owner(scope: Mapping[str, Any] | None) -> bool:
     """Authoritative owner gate for ``HOST_MODE == 'oss'`` & ``DALTON_AUTH_MODE == 'oss'``.
 
-    - When ``LANGALPHA_OWNER_SECRET`` is configured: delegates to constant-time
-      ``owner_requests.is_owner(scope)`` (``X-LangAlpha-Owner`` header).
-    - When ``LANGALPHA_OWNER_SECRET`` is unset: refuses desktop-app empty-secret state
-      (``LANGALPHA_DESKTOP_APP == '1'``) and requires a direct non-proxied loopback
-      request via :func:`is_trusted_local_loopback_request`.
+    Always applies upstream ``owner_requests.is_owner(scope)`` first (refusing
+    ``SERVER_SANDBOX_URL`` hosts, enforcing ``LANGALPHA_OWNER_SECRET`` when set,
+    and refusing ``LANGALPHA_DESKTOP_APP=1`` without a secret). When no owner
+    secret is configured, additionally requires a direct non-proxied loopback
+    request via :func:`is_trusted_local_loopback_request`.
     """
     from src.server.auth import owner_requests
 
     if not isinstance(scope, Mapping):
         return False
+    if not owner_requests.is_owner(scope):
+        return False
     secret = os.environ.get(owner_requests.OWNER_SECRET_ENV, "")
     if secret:
-        return owner_requests.is_owner(scope)
-    if os.environ.get("LANGALPHA_DESKTOP_APP") == "1":
-        return False
+        return True
     return is_trusted_local_loopback_request(scope)
 
 
@@ -920,6 +886,8 @@ def verify_oss_local_owner(scope: Mapping[str, Any] | None) -> None:
 
     reject_mcp_pat_bearer(scope)
     if not is_trusted_oss_local_owner(scope):
+        if isinstance(scope, Mapping):
+            owner_requests.note_refusal(scope)
         raise HTTPException(status_code=401, detail=owner_requests.refusal())
 
 
@@ -930,6 +898,8 @@ async def verify_oss_websocket_owner(websocket: WebSocket) -> None:
 
     if is_trusted_oss_local_owner(websocket.scope):
         return
+    if isinstance(websocket.scope, Mapping):
+        owner_requests.note_refusal(websocket.scope)
     reason = owner_requests.refusal()
     extensions = websocket.scope.get("extensions") if isinstance(websocket.scope, Mapping) else None
     if (
@@ -1051,14 +1021,19 @@ async def dispatch_oss_websocket(
     websocket: WebSocket,
     *,
     local_dev_user_id: str,
-) -> str:
+) -> AuthInfo:
     """Authenticate a WebSocket handshake in ``HOST_MODE == 'oss'``.
 
-    Under ``local`` mode, validates the HS256 JWT AND active DB session; missing,
-    invalid, or revoked credentials close the socket with code ``1008``.
+    Returns :class:`src.server.auth.jwt_bearer.AuthInfo`.
+    Under ``local`` mode, validates the HS256 JWT or one-time ticket AND active
+    DB session; missing, invalid, or revoked credentials close the socket with
+    code ``1008``. Session lifetime is enforced by the revocation watcher
+    (``expires_at=None``).
     On success, records ``local_user_id`` and ``local_session_id`` on ``websocket.state``
     so active connections can close promptly if the session is later revoked.
     """
+    from src.server.auth.jwt_bearer import AuthInfo
+
     mode = get_dalton_auth_mode()
     if mode == "oss":
         await verify_oss_websocket_owner(websocket)
@@ -1069,7 +1044,7 @@ async def dispatch_oss_websocket(
             raise WebSocketException(
                 code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired token"
             )
-        return local_dev_user_id
+        return AuthInfo(user_id=local_dev_user_id)
 
     if mode != "local":
         await websocket.close(
@@ -1111,7 +1086,7 @@ async def dispatch_oss_websocket(
             ws_state.local_user_id = claims.user_id
             ws_state.local_session_id = claims.session_id
             ws_state.dalton_user_id = claims.user_id
-        return claims.user_id
+        return AuthInfo(user_id=claims.user_id)
     except Exception as exc:
         logger.warning("Local WS auth failed: %s", exc)
         await websocket.close(
@@ -1286,7 +1261,7 @@ def dispatch_oss_service_request(
     host_mode: str,
     scope: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Verify server self-dispatch in ``messaging._is_service_request``.
+    """Verify server self-dispatch in ``api.is_server_request``.
 
     Only explicit ``DALTON_AUTH_MODE == "oss"`` trusts an empty service token, and
     only for trusted local loopback requests (fail closed on remote/proxied scopes).
@@ -1308,3 +1283,62 @@ def dispatch_oss_service_request(
     if mode == "local":
         return is_dalton_service_request(sent_token, configured_token)
     return False
+
+
+def is_dalton_server_request(
+    sent_token: str,
+    configured_token: str,
+    *,
+    host_mode: str,
+    scope: Mapping[str, Any] | None = None,
+) -> bool | None:
+    """Dalton auth verdict for ``src/server/utils/api.py:is_server_request``.
+
+    Returns a bool when ``host_mode == 'oss'`` (handling ``supabase``, ``local``,
+    explicit ``oss``, and invalid auth modes) or ``None`` for non-OSS modes so
+    upstream logic runs unchanged.
+    """
+    from src.dalton.auth import is_dalton_service_request
+
+    if host_mode != "oss":
+        return None
+    if is_dalton_supabase_auth_enabled():
+        return is_dalton_service_request(sent_token, configured_token)
+    return dispatch_oss_service_request(
+        sent_token, configured_token, host_mode=host_mode, scope=scope
+    )
+
+
+def should_skip_loopback_origin_guard() -> bool:
+    """Whether to skip upstream's open-source Host/Origin guard.
+
+    Upstream installs ``LoopbackOriginGuard`` whenever ``settings.multi_user()``
+    is false (no-login single-user OSS server). When Dalton authentication
+    (``supabase`` or ``local``) is enabled, every request requires a token and
+    local refresh/logout carries its own CSRF check, so the guard is skipped.
+    """
+    from src.dalton.settings import is_dalton_auth_enabled
+
+    return is_dalton_auth_enabled()
+
+
+def extend_dalton_cors_origins(origins: list[str]) -> list[str]:
+    """Append normalized origins from ``DALTON_FRONTEND_URL`` and ``DALTON_TRUSTED_APP_ORIGINS``.
+
+    Leaves an explicit wildcard list (containing ``*``) untouched so upstream
+    wildcard semantics (``allow_credentials=False``) stay intact.
+    """
+    if "*" in origins:
+        return origins
+    from src.config.urls import origin_of
+
+    candidates = [os.getenv("DALTON_FRONTEND_URL", ""), *get_dalton_trusted_app_origins()]
+    extra = [
+        norm
+        for raw in candidates
+        if (stripped := str(raw or "").strip()) and "*" not in stripped
+        if (norm := origin_of(stripped))
+    ]
+    if not extra:
+        return origins
+    return list(dict.fromkeys([*origins, *extra]))

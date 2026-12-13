@@ -932,6 +932,7 @@ async def test_send_thread_message_rejects_mismatched_workspace_id(
 
     http_req = create_autospec(Request, instance=True)
     http_req.headers = {}
+    http_req.scope = {}
     from src.server.dependencies.usage_limits import ChatAuthResult
 
     auth = ChatAuthResult(user_id="u-internal-a", is_byok=True)

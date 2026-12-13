@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Image as ImageIcon, LayoutGrid } from 'lucide-react';
 import type { Element as HastElement, Root, RootContent } from 'hast';
 import { getAuthHeaders } from '@/lib/authToken';
+import { inertObjectUrl } from '@/lib/inertUrl';
 import {
   beginScopedImageRead,
   buildSharedImageScope,
@@ -313,7 +314,7 @@ export async function fetchControlledMediaBlob(
       );
     }
     const blob = await res.blob();
-    return URL.createObjectURL(blob);
+    return inertObjectUrl(blob);
   }
 
   // Public controlled media
@@ -348,7 +349,7 @@ export async function fetchControlledMediaBlob(
     if (!shouldCommitScopedImageRead(scope, epoch)) {
       throw makeAbortError('Shared image scope revoked before commit');
     }
-    const objectUrl = URL.createObjectURL(blob);
+    const objectUrl = inertObjectUrl(blob);
     if (!commitScopedImageUrl(scope, resolvedUrl, epoch, objectUrl)) {
       throw makeAbortError('Shared image scope revoked during commit');
     }

@@ -1884,10 +1884,12 @@ async def write_settings(
                     else:
                         if had_row and old_val == new_val:
                             return
+                        from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
+
                         await cur.execute(
-                            """
+                            f"""
                             INSERT INTO deployment_settings (name, value, updated_at)
-                            VALUES (%s, pgp_sym_encrypt(%s, %s), NOW())
+                            VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), NOW())
                             ON CONFLICT (name) DO UPDATE
                             SET value = EXCLUDED.value, updated_at = NOW()
                             """,

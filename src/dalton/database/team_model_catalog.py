@@ -26,6 +26,7 @@ from src.dalton.services.team_model_catalog.constants import (
     make_key_fingerprint,
 )
 from src.config.encryption import get_encryption_key as _get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection, get_db_connection_string
 from src.server.utils.pg_sanitize import SafeJson
 
@@ -400,12 +401,12 @@ async def upsert_catalog_provider_credential(
     enc_key = _get_encryption_key()
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            """
+            f"""
             INSERT INTO dalton_catalog_provider_credentials (
                 provider_slug, encrypted_api_key, bound_base_url,
                 canonical_bound_url, key_fingerprint, updated_by, updated_at
             )
-            VALUES (%s, pgp_sym_encrypt(%s, %s), %s, %s, %s, %s, NOW())
+            VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s, %s, %s, NOW())
             ON CONFLICT (provider_slug) DO UPDATE SET
                 encrypted_api_key = EXCLUDED.encrypted_api_key,
                 bound_base_url = EXCLUDED.bound_base_url,

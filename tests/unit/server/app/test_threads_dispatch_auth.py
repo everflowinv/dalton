@@ -10,7 +10,7 @@ foreground SSE run that burns credits for an ack the caller can't parse.
 import asyncio
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(unattended-quota-fallback)
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -100,6 +100,8 @@ def _stub_workflow(release_burst=None, admit=None):
         retract=AsyncMock(),
     )
 
+    from src.server.services.llm import user_models  # DALTON-HOOK(unattended-quota-fallback)
+
     with (
         patch(
             f"{THREADS_MOD}.get_thread_auth_meta",
@@ -165,6 +167,12 @@ def _stub_workflow(release_burst=None, admit=None):
         patch(
             "src.server.dependencies.usage_limits.release_burst_slot",
             new=release_burst if release_burst is not None else AsyncMock(),
+        ),
+        # DALTON-HOOK(unattended-quota-fallback): report_source marks a server turn unattended,
+        # so automation_thread_model reads user model preferences for pre-dispatch probing.
+        patch(
+            "src.server.services.llm.user_models.get_model_preference",
+            new=create_autospec(user_models.get_model_preference, return_value={}),
         ),
     ):
         yield SimpleNamespace(btm=btm, gate=gate, consume=consume)

@@ -108,7 +108,7 @@ describe('SharedChatView real FilePanel download 403 handling', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    h.getSharedFilesMock.mockResolvedValue({ path: '.', files: ['report.md'], source: 'live' });
+    h.getSharedFilesMock.mockResolvedValue({ path: '.', files: ['report.md'], source: 'live', truncated: false });
     h.readSharedFileMock.mockResolvedValue({
       path: 'report.md',
       content: '# Quarterly Findings\n\nRevenue grew 24% YoY.',

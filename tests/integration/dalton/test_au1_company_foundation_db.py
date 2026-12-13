@@ -1054,7 +1054,7 @@ async def test_company_budget_idempotency_and_external_auth_rejection_real_db(
             "get_unverified_header",
             create_autospec(
                 jwt_bearer.jwt.get_unverified_header,
-                return_value={"kid": "real-db-kid"},
+                return_value={"kid": "real-db-kid", "alg": "RS256"},
             ),
         )
         monkeypatch.setattr(
@@ -1070,6 +1070,7 @@ async def test_company_budget_idempotency_and_external_auth_rejection_real_db(
                 side_effect=lambda tok, *a, **kw: {
                     "sub": COMPANY_SYSTEM_USER_ID if "company" in tok else human_uid,
                     "app_metadata": {"provider": "email"},
+                    "exp": 4102444800,
                 },
             ),
         )
@@ -1094,7 +1095,7 @@ async def test_company_budget_idempotency_and_external_auth_rejection_real_db(
     ws_human_sock = create_autospec(WebSocket, instance=True)
     ws_human_sock.headers = {"authorization": "Bearer jwt_human"}
     ws_human_sock.query_params = {}
-    assert await ws_auth.authenticate_websocket(ws_human_sock) == human_uid
+    assert (await ws_auth.authenticate_websocket(ws_human_sock)).user_id == human_uid
 
 
 @pytest.mark.asyncio

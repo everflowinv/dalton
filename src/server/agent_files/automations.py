@@ -39,6 +39,7 @@ create or delete one, summarize it and get a yes. Pin down:
 - the thread: a fresh one each run, one ongoing thread, or this conversation.
 """
     # DALTON-HOOK(prompt-audit-text): Dalton channels (Feishu, Discord, personal WeChat), recycle bin delete, managed-task split
+    # DALTON-HOOK(disable-message-agent): omit reporting-to-conversation bullet while message_agent is unbound
     """- delivery: in-app only, or also a connected chat app (Feishu, Discord, or
   personal WeChat), or one chat there.
 
@@ -71,6 +72,10 @@ jobs (ops jobs are read-only).
   from the recycle bin on the Automations page (regular automations in the
   recycle bin are purged after 30 days). Coverage-unit automations cannot be
   deleted via files; pause them through their dedicated tools instead.
+- **Another computer:** a create, change or resume whose runs would go to a
+  workspace on another computer than this one requires the user's action in the
+  app, so a save of it is refused. Ask the user to create, edit or resume it on
+  the Automations page.
 - **Rename:** `mv` a file to another name in this folder changes only the
   file name; the automation and its history stay.
 - Copying a file creates a second automation that runs too, so never copy one
@@ -85,6 +90,12 @@ Code sees these files at the same paths when the sandbox has the file mount,
 and the command's result lists each change or why a save was refused. Write a
 file in place: `sed -i` and write-then-rename helpers save a temporary file
 first, which is refused or becomes an automation of its own.
+"""
+    # DALTON-HOOK(disable-message-agent): omit message_agent reporting guidance; stop notices skip chat-app origin threads
+    """
+A run's result stays in its own thread. If failures stop the automation, the
+conversation that saved it is told, unless that conversation is connected to a
+chat app.
 
 ## Example
 
@@ -136,7 +147,7 @@ A new one needs only what has no default, e.g. `aapl-below-200.json`:
 |-------|--------------------|-------|
 | name           | yes | What the user sees; up to 255 characters. |
 | description    | no  | Free text. |
-| status         | no  | `active` (default) or `paused`. The server also sets `executing` (a price alert firing now), `completed` (a one-time or one-shot run finished) and `disabled` (switched off, see `state.disable_reason`); set `active` to resume a disabled one. A `completed` one won't run on its own again: write a new file for another run. `deleted` deletes it. |
+| status         | no  | `active` (default) or `paused`. The server also sets `executing` (a price alert firing now), `completed` (a one-time or one-shot run finished) and `disabled` (switched off, see `state.disable_reason`); set `active` to resume a disabled one. A `completed` one won't run on its own again: write a new file for another run. |
 | trigger_type   | no  | `cron`, `once` or `price`; inferred from the schedule field you give. Fixed once created: to change it, create a new automation and delete the old one. |
 | cron_expression| cron | 5-field cron on the automation's clock: `0 9 * * 1-5` weekdays 9:00, `0 */4 * * *` every 4 hours, `30 8 1 * *` the 1st at 8:30. No seconds field; a step can't span fields (no "every 90 minutes"). |
 | next_run_at    | once | A future ISO time with a time of day, e.g. `2026-10-01T09:00:00`. Without an offset it is read in `timezone`. |
@@ -385,6 +396,14 @@ class AutomationsBackend(DbJsonFolderRoute):
     @classmethod
     def file_named(cls, name: str) -> file.AutomationFile | None:
         return file.AutomationFile(name) if file.is_file_name(name) else None
+
+    async def _admit_delete_locked(self, target: file.AutomationFile, rows: dict[str, Any] | None) -> None:
+        await target.admit(self._user_id, self._call, None, rows)
+
+    async def _admit_locked(
+        self, target: file.AutomationFile, parsed: file.Document, rows: dict[str, Any] | None, changes: file.FilePlan, judged: Any
+    ) -> None:
+        await target.admit(self._user_id, self._call, parsed, rows, changes, judged)
 
     @classmethod
     async def names(cls, user_id: str) -> list[str]:

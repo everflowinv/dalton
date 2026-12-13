@@ -1002,6 +1002,11 @@ async def test_round4_item7_file_prelock_runs_before_file_lock_in_save_delete_re
         root_prefix="/ws/.agents/user/automations",
     )
     monkeypatch.setattr(backend, "_transaction", _backend_tx)
+    monkeypatch.setattr(
+        auto_file,
+        "automation_held",
+        create_autospec(auto_file.automation_held, return_value=False),
+    )
     monkeypatch.setattr(auto_file, "get_home_workspace_id", lambda _uid: "99999999-9999-9999-9999-999999999999")
 
     # Ordinary file skips unit FOR SHARE queries during delete/rename; unit-managed file locks unit BEFORE USER_LOCK

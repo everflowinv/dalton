@@ -2072,6 +2072,7 @@ class TestStep2Round2Fixes:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from uvicorn.logging import AccessFormatter
+        from src.observability.private_query import AccessLogQueryFilter
 
         monkeypatch.setenv("JWT_SIGNING_SECRET", "z" * 40)
         raw_ticket = download_ticket.issue_download_ticket(
@@ -2081,10 +2082,6 @@ class TestStep2Round2Fixes:
             backup_ok=True,
         )
         assert raw_ticket is not None
-
-        cfg = download_ticket.build_uvicorn_log_config()
-        assert "dalton_redact_dl_token" in cfg["filters"]
-        assert "dalton_redact_dl_token" in cfg["loggers"]["uvicorn.access"]["filters"]
 
         captured: list[str] = []
 
@@ -2102,7 +2099,7 @@ class TestStep2Round2Fixes:
             AccessFormatter(fmt='%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False)
         )
         test_logger.addHandler(handler)
-        download_ticket.install_download_ticket_log_filter(test_logger)
+        test_logger.addFilter(AccessLogQueryFilter())
 
         test_logger.info(
             '%s - "%s %s HTTP/%s" %d',
@@ -2120,10 +2117,10 @@ class TestStep2Round2Fixes:
         assert "?" not in line
         assert "/api/v1/dalton/workspace-files/download HTTP/1.1" in line
 
-        # Also covered by SensitiveQueryLogFilter attached in configure_logging()
-        from src.dalton.auth.dispatch import redact_sensitive_query_params
+        # Also covered by Dalton log redaction hook inside upstream CredentialLogFilter
+        from src.dalton.log_redaction import redact_dalton_log_text
 
-        redacted = redact_sensitive_query_params(
+        redacted = redact_dalton_log_text(
             f"/api/v1/dalton/workspace-files/download?dl_token={raw_ticket}&foo=bar"
         )
         assert redacted == "/api/v1/dalton/workspace-files/download"
@@ -2790,7 +2787,6 @@ class TestStep2Round3Fixes:
         """Redemption route drops the ENTIRE query string (including URL-encoded param names
         and URL-encoded path segments) in Uvicorn access logs and OpenTelemetry span attributes.
         """
-        from src.dalton.auth.dispatch import SensitiveQueryLogFilter
         from src.observability.private_query import AccessLogQueryFilter, drop_span_query
 
         monkeypatch.setenv("JWT_SIGNING_SECRET", "q" * 40)
@@ -2809,11 +2805,9 @@ class TestStep2Round3Fixes:
             f"/api/v1/dalton/workspace-files/%64ownload?%64l_token={tok}",
         ]
 
-        # 1. RedactDownloadTicketLogFilter, AccessLogQueryFilter, SensitiveQueryLogFilter
+        # 1. Upstream AccessLogQueryFilter (single consolidated uvicorn.access filter)
         for flt in (
-            download_ticket.RedactDownloadTicketLogFilter(),
             AccessLogQueryFilter(),
-            SensitiveQueryLogFilter(),
         ):
             for target in encoded_targets:
                 rec = logging.LogRecord(
@@ -3294,7 +3288,6 @@ class TestStep2Round4Fixes:
         """Query values containing raw quotes (``, ', <, >, #) before ``dl_token`` must be
         truncated directly at the first ``?`` so no filter leaks the trailing ticket into logs.
         """
-        from src.dalton.auth.dispatch import SensitiveQueryLogFilter
         from src.observability.private_query import AccessLogQueryFilter
 
         monkeypatch.setenv("JWT_SIGNING_SECRET", "r" * 40)
@@ -3313,16 +3306,16 @@ class TestStep2Round4Fixes:
             f'/api/v1/dalton/workspace-files/%64ownload?q=<tag>"x"&dl_token={tok}',
         ]
 
-        # 1. Chained filter pipeline (exact order used on uvicorn.access) & each filter solo
+        # 1. Consolidated upstream AccessLogQueryFilter (uvicorn.access) & CredentialLogFilter (pre-formatted msg)
+        from src.observability.private_query import CredentialLogFilter
+
         pipeline = (
-            download_ticket.RedactDownloadTicketLogFilter(),
             AccessLogQueryFilter(),
-            SensitiveQueryLogFilter(),
         )
         for target in tricky_targets:
             expected_path = target.partition("?")[0]
 
-            # Chained execution on one LogRecord
+            # Execution on structured uvicorn.access LogRecord
             rec_chain = logging.LogRecord(
                 "uvicorn.access",
                 logging.INFO,
@@ -3342,7 +3335,7 @@ class TestStep2Round4Fixes:
 
             # Pre-formatted msg string (embedded in quotes)
             rec_msg = logging.LogRecord(
-                "uvicorn.access",
+                "uvicorn.error",
                 logging.INFO,
                 __file__,
                 1,
@@ -3350,7 +3343,7 @@ class TestStep2Round4Fixes:
                 None,
                 None,
             )
-            assert download_ticket.RedactDownloadTicketLogFilter().filter(rec_msg) is True
+            assert CredentialLogFilter().filter(rec_msg) is True
             assert tok not in rec_msg.msg
             assert "?" not in rec_msg.msg
             assert expected_path in rec_msg.msg

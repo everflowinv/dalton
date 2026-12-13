@@ -14,7 +14,12 @@ import {
   commitScopedImageUrl,
   revokeSharedImageScope,
 } from '../sharedImageCache';
-import { isMarkdownFile, resolveSharedImageCandidates, resolveSharedRelativePath } from '../sharedMarkdown';
+import {
+  fetchSharedImageObjectUrl,
+  isMarkdownFile,
+  resolveSharedImageCandidates,
+  resolveSharedRelativePath,
+} from '../sharedMarkdown';
 
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'light', setTheme: () => {} }),
@@ -610,5 +615,59 @@ describe('SharedPageView Markdown rendering & security', () => {
     } finally {
       revokeSharedImageScope('tok-leak');
     }
+  });
+
+  it('returns a data:image/svg+xml URL for SVG images on anonymous /m/ pages via imageUrl', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8"/></svg>';
+    const anonFrameBase = '/api/v1/dalton/monitors/public/svg-mon/v/1';
+    const createObjectUrlSpy = vi.fn<typeof URL.createObjectURL>(() => 'blob:non-svg');
+    URL.createObjectURL = createObjectUrlSpy;
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('diagram.svg')) {
+        const bytes = new TextEncoder().encode(svg);
+        const blob = new Blob([bytes], { type: 'image/svg+xml' });
+        if (typeof blob.arrayBuffer !== 'function') {
+          Object.defineProperty(blob, 'arrayBuffer', {
+            value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'image/svg+xml' }),
+          blob: async () => blob,
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        blob: async () => new Blob(['png-bytes'], { type: 'image/png' }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const svgUrl = await fetchSharedImageObjectUrl(
+      anonFrameBase,
+      'report.md',
+      './diagram.svg',
+      vi.fn<() => Promise<string>>(),
+      { rootRelative: true, anonymousEntry: true },
+    );
+    expect(svgUrl.startsWith('data:image/svg+xml;base64,')).toBe(true);
+    expect(atob(svgUrl.slice('data:image/svg+xml;base64,'.length))).toBe(svg);
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+    const pngUrl = await fetchSharedImageObjectUrl(
+      anonFrameBase,
+      'report.md',
+      './chart.png',
+      vi.fn<() => Promise<string>>(),
+      { rootRelative: true, anonymousEntry: true },
+    );
+    expect(pngUrl).toBe('blob:non-svg');
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -143,3 +143,56 @@ async def fake_ip_block_reason(
     else:
         return f"Blocked fake-IP literal {host!r}: no hostname to check the real target of", None
     return await real_target_block_reason(host, is_blocked)
+
+
+async def resolve_egress_fake_ip(host: str, original_error: Exception) -> list[str]:
+    """Recheck a host that failed upstream's strict egress check through
+    ``guarded_fetch.resolve_guarded_ips`` (the single public+fake-IP resolver).
+
+    When no ``network.fake_ip_cidrs`` are configured (e.g. standalone core),
+    re-raises ``original_error`` immediately with no extra lookup.
+    """
+    if not get_fake_ip_networks():
+        raise original_error
+    from src.utils.egress_guard import EgressBlockedError, EgressResolutionError
+    from src.utils.guarded_fetch import (
+        BlockedAddressError,
+        UnresolvableHost,
+        resolve_guarded_ips,
+    )
+
+    try:
+        return await resolve_guarded_ips(host, log_refusal=False)
+    except UnresolvableHost as exc:
+        raise EgressResolutionError(str(exc)) from exc
+    except BlockedAddressError as exc:
+        raise EgressBlockedError(f"{original_error} ({exc})") from None
+
+
+async def allow_fake_ip_url(url: str) -> bool:
+    """Whether ``url`` failed upstream's strict ``pin_public_url`` only because
+    its host resolved to a configured fake-IP whose real addresses pass
+    ``guarded_fetch.resolve_guarded_ips``."""
+    if not get_fake_ip_networks():
+        return False
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return False
+    if (
+        parts.scheme not in ("http", "https")
+        or parts.username
+        or parts.password
+        or not parts.hostname
+    ):
+        return False
+    from src.utils.guarded_fetch import BlockedAddressError, resolve_guarded_ips
+
+    try:
+        await resolve_guarded_ips(parts.hostname, log_refusal=False)
+    except BlockedAddressError:
+        return False
+    return True

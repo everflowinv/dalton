@@ -102,6 +102,35 @@ def carry_turn_sender_token(target: dict[str, Any], source: Any) -> None:
         target[TURN_SENDER_TOKEN_KEY] = token
 
 
+#: ``report_source.kind`` values that stay strictly in-app (never inherit an
+#: external channel reply surface or channel surface rules).
+IN_APP_ONLY_REPORT_KINDS: frozenset[str] = frozenset(
+    {"agent_message", "automation_stopped"}
+)
+
+
+def report_source_kind(request: Any) -> str | None:
+    """Return normalized ``request.report_source.kind``, or None."""
+    source = getattr(request, "report_source", None)
+    if source is None:
+        return None
+    raw = (
+        source.get("kind")
+        if isinstance(source, Mapping)
+        else getattr(source, "kind", None)
+    )
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def is_in_app_only_notification(request: Any) -> bool:
+    """Return True for ``agent_message`` and ``automation_stopped`` notifications."""
+    return report_source_kind(request) in IN_APP_ONLY_REPORT_KINDS
+
+
 def is_user_started_turn(config: Mapping[str, Any] | None) -> bool:
     """True only when the person started this turn themselves in the app.
 

@@ -85,6 +85,12 @@ EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"read_controlled_object_bytes"}),
         "Offloaded widget data, inlined at read time across private-media/ and legacy keys.",
     ),
+    # DALTON-HOOK(standalone-core): log_redaction's log-line scrubbing; error_text reads only DALTON_EXTRA_CREDENTIAL_PARAM_NAMES
+    "src/dalton/private_bucket_urls.py": (
+        frozenset({"redact_share_token_in_text"}),
+        "Log-line share-token scrubbing in log_redaction; error_text imports only "
+        "DALTON_EXTRA_CREDENTIAL_PARAM_NAMES, which never calls it.",
+    ),
     # DALTON-HOOK(subagent-actual-model): read-time model display resolution stamped in finish_lines
     "src/dalton/llm/antigravity_series.py": (
         frozenset({"resolve_catalog_model_display"}),

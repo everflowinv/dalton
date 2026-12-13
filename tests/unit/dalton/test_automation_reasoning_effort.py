@@ -478,6 +478,11 @@ async def test_sandbox_file_create_update_clear_and_antigravity_refusal(monkeypa
     from src.server.agent_files import db_json_route
 
     monkeypatch.setattr(db_json_route, "get_db_connection", _conn)
+    monkeypatch.setattr(
+        auto_file,
+        "automation_held",
+        create_autospec(auto_file.automation_held, return_value=False),
+    )
     monkeypatch.setattr("src.dalton.settings.is_coverage_units_enabled", lambda: False)
 
     root = f"/workspace/{AutomationsBackend.directory}"

@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.server.database.sql_fences import advisory_key
 
@@ -453,9 +454,9 @@ async def upsert_connection(
                     %(provider_account_id)s, %(provider_union_id)s, %(provider_email)s,
                     %(granted_scopes)s,
                     CASE WHEN %(access_token)s::text IS NULL THEN NULL
-                         ELSE pgp_sym_encrypt(%(access_token)s, %(enc_key)s) END,
+                         ELSE pgp_sym_encrypt(%(access_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                     CASE WHEN %(refresh_token)s::text IS NULL THEN NULL
-                         ELSE pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s) END,
+                         ELSE pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                     nextval('dalton_integration_auth_epoch_seq'),
                     NOW(), 1, %(status)s,
                     NULL, NULL, %(expires_at)s,
@@ -909,7 +910,7 @@ async def insert_purge_ledger(
         "encrypted_revoke_token": encrypted_revoke_token,
     }
     if encrypted_revoke_token is None and revoke_token_plaintext is not None:
-        token_sql = "pgp_sym_encrypt(%(revoke_token_plaintext)s, %(enc_key)s)"
+        token_sql = f"pgp_sym_encrypt(%(revoke_token_plaintext)s, %(enc_key)s, '{PGP_SYM_OPTIONS}')"
         params["revoke_token_plaintext"] = revoke_token_plaintext
         params["enc_key"] = get_encryption_key()
 
@@ -1534,7 +1535,7 @@ async def insert_oauth_state(
     async with get_db_connection(conn) as db_conn:
         async with db_conn.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO dalton_user_integration_oauth_states (
                     state_hash, user_id, auth_mode, session_id, user_email,
                     provider, service, oauth_client_id, expected_provider_account_id, intent,
@@ -1544,7 +1545,7 @@ async def insert_oauth_state(
                 VALUES (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    pgp_sym_encrypt(%s, %s), %s, %s, %s,
+                    pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s, %s,
                     %s, %s, %s, NOW()
                 )
                 """,
@@ -2040,7 +2041,7 @@ async def insert_pending_confirmation(
     async with get_db_connection(conn) as db_conn:
         async with db_conn.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO dalton_user_integration_pending_confirmations (
                     confirmation_hash, user_id, provider, service,
                     oauth_client_id, provider_account_id, provider_union_id,
@@ -2057,9 +2058,9 @@ async def insert_pending_confirmation(
                     %(oauth_client_id)s, %(provider_account_id)s, %(provider_union_id)s,
                     %(provider_email)s, %(granted_scopes)s,
                     CASE WHEN %(access_token)s::text IS NULL THEN NULL
-                         ELSE pgp_sym_encrypt(%(access_token)s, %(enc_key)s) END,
+                         ELSE pgp_sym_encrypt(%(access_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                     CASE WHEN %(refresh_token)s::text IS NULL THEN NULL
-                         ELSE pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s) END,
+                         ELSE pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                     %(expires_at)s,
                     %(intent)s,
                     %(expected_old_oauth_client_id)s,
@@ -3403,7 +3404,7 @@ async def create_action_approval(
         async with db_conn.cursor(row_factory=dict_row) as cur:
             if state_json is not None and enc_key is not None:
                 await cur.execute(
-                    """
+                    f"""
                     INSERT INTO dalton_integration_action_approvals (
                         approval_id, caller_user_id, thread_id, run_id, interrupt_id,
                         action_type, provider, service, provider_account_id,
@@ -3415,7 +3416,7 @@ async def create_action_approval(
                         %s::uuid, %s, %s::uuid, %s::uuid, %s,
                         %s, %s, %s, %s,
                         %s, %s, %s,
-                        %s, pgp_sym_encrypt(%s, %s),
+                        %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                         %s, 'pending', %s
                     )
                     RETURNING approval_id, caller_user_id, thread_id, run_id, interrupt_id,
@@ -3782,7 +3783,7 @@ async def update_action_approval_state(
             sets.append("status = %s")
             params.append(status)
         if state_json is not None and enc_key is not None:
-            sets.append("encrypted_elicitation_state = pgp_sym_encrypt(%s, %s)")
+            sets.append(f"encrypted_elicitation_state = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}')")
             params.extend([state_json, enc_key])
         if not sets:
             return False

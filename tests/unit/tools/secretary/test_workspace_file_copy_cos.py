@@ -457,6 +457,7 @@ async def test_live_read_413_on_ssh_names_the_lower_channel_limit(
 
     runtime = create_autospec(SandboxRuntime, instance=True)
     runtime.exec_output_cap = 32 * 1024 * 1024
+    runtime.read_output_cap = 32 * 1024 * 1024
     sandbox.runtime = runtime
 
     from fastapi import HTTPException

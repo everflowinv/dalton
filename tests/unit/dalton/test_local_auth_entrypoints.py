@@ -443,7 +443,7 @@ class TestUnifiedBackendEntrypoints:
         assert await get_optional_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert await verify_jwt_token(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert (await get_current_auth_info(request=req, credentials=None)).user_id == LOCAL_DEV_USER_ID
-        assert await authenticate_websocket(ws) == LOCAL_DEV_USER_ID
+        assert (await authenticate_websocket(ws)).user_id == LOCAL_DEV_USER_ID
 
     @pytest.mark.asyncio
     async def test_local_mode_enforces_jwt_session_revocation_and_optional_header(
@@ -532,7 +532,7 @@ class TestUnifiedBackendEntrypoints:
         session_check.side_effect = None
         session_check.return_value = True
         ws_live = _make_websocket(headers={"authorization": f"Bearer {valid_token}"})
-        assert await authenticate_websocket(ws_live) == TEST_USER_ID
+        assert (await authenticate_websocket(ws_live)).user_id == TEST_USER_ID
         assert ws_live.state.local_session_id == TEST_SESSION_ID
         assert await dispatch_mod.check_ws_local_session_or_close(ws_live) is True
 
@@ -560,7 +560,7 @@ class TestUnifiedBackendEntrypoints:
 
         monkeypatch.setenv("DALTON_WS_ALLOW_QUERY_TOKEN", "true")
         ws_q_opt_in = _make_websocket(query={"token": valid_token})
-        assert await authenticate_websocket(ws_q_opt_in) == TEST_USER_ID
+        assert (await authenticate_websocket(ws_q_opt_in)).user_id == TEST_USER_ID
         monkeypatch.delenv("DALTON_WS_ALLOW_QUERY_TOKEN", raising=False)
 
         # Company system identity token -> rejected 401
@@ -597,7 +597,7 @@ class TestUnifiedBackendEntrypoints:
             dalton_auth.verify_dalton_optional_bearer, return_value=TEST_USER_ID
         )
         mock_ws = create_autospec(
-            dalton_auth.authenticate_dalton_websocket, return_value=TEST_USER_ID
+            dalton_auth.authenticate_dalton_websocket, return_value=sb_info
         )
         monkeypatch.setattr(dalton_auth, "verify_dalton_bearer", mock_verify_bearer)
         monkeypatch.setattr(dalton_auth, "verify_dalton_optional_bearer", mock_verify_opt)
@@ -611,7 +611,7 @@ class TestUnifiedBackendEntrypoints:
         assert await get_optional_user_id(request=req, credentials=creds) == TEST_USER_ID
         assert await verify_jwt_token(request=req, credentials=creds) == TEST_USER_ID
         assert await get_current_auth_info(request=req, credentials=creds) == sb_info
-        assert await authenticate_websocket(ws) == TEST_USER_ID
+        assert (await authenticate_websocket(ws)).user_id == TEST_USER_ID
         assert mock_verify_bearer.await_count == 3
         mock_verify_opt.assert_awaited_once()
         mock_ws.assert_awaited_once()
@@ -672,20 +672,21 @@ class TestUnifiedBackendEntrypoints:
     ) -> None:
         # 1. Unified service-token checks across oss vs local
         monkeypatch.setenv("DALTON_AUTH_MODE", "oss")
+        monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
         svc_tok_mock = create_autospec(msg_mod._get_service_token, return_value="")
         monkeypatch.setattr(msg_mod, "_get_service_token", svc_tok_mock)
-        assert msg_mod._is_service_request(_make_request()) is True
+        assert api_utils.is_server_request(_make_request()) is True
         assert app_settings.background_dispatch_requires_token() is False
 
         monkeypatch.setenv("DALTON_AUTH_MODE", "local")
         monkeypatch.setenv("JWT_SIGNING_SECRET", TEST_JWT_SECRET)
         # Empty / short service token is NEVER trusted in local mode (including background_dispatch + messaging flags)
-        assert msg_mod._is_service_request(_make_request()) is False
+        assert api_utils.is_server_request(_make_request()) is False
         assert app_settings.background_dispatch_requires_token() is True
 
         svc_tok_mock.return_value = "short-token"
         monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "short-token")
-        assert msg_mod._is_service_request(_make_request({"X-Service-Token": "short-token"})) is False
+        assert api_utils.is_server_request(_make_request({"X-Service-Token": "short-token"})) is False
         assert app_settings.background_dispatch_requires_token() is True
 
         # Item 14: resolve_messaging_service_flags in local mode does NOT trust a short matching token!
@@ -701,7 +702,7 @@ class TestUnifiedBackendEntrypoints:
         long_token = "s" * 40
         svc_tok_mock.return_value = long_token
         monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", long_token)
-        assert msg_mod._is_service_request(_make_request({"X-Service-Token": long_token})) is True
+        assert api_utils.is_server_request(_make_request({"X-Service-Token": long_token})) is True
         assert app_settings.background_dispatch_requires_token() is False
         from_svc_ok, is_retry_ok = dispatch_mod.resolve_messaging_service_flags(
             is_internal=True,
@@ -1242,8 +1243,11 @@ class TestLocalWsTicketAndSameOriginStartup:
 
         # 1. Valid ?ticket= succeeds once and records its jti in Redis with <=60s TTL
         ws_ok = _FakeWS({"ticket": ticket})
-        uid = await dispatch_mod.dispatch_oss_websocket(ws_ok, local_dev_user_id="local-dev-user")
-        assert uid == "u-ws"
+        ws_auth_info = await dispatch_mod.dispatch_oss_websocket(
+            ws_ok, local_dev_user_id="local-dev-user"
+        )
+        assert ws_auth_info.user_id == "u-ws"
+        assert ws_auth_info.expires_at is None
         assert ws_ok.state.local_user_id == "u-ws"
         assert ws_ok.state.local_session_id == "sid-ws"
         assert len(seen_jti_keys) == 1
@@ -1351,7 +1355,7 @@ class TestLocalWsTicketAndSameOriginStartup:
         assert redis_set_called is False
 
     def test_uvicorn_handshake_log_filter_redacts_ws_ticket_and_token_query(self) -> None:
-        from src.config.logging_config import _SENSITIVE_QUERY_LOG_FILTER
+        from src.config.logging_config import _ACCESS_LOG_QUERY_FILTER, _CREDENTIAL_LOG_FILTER
 
         raw_ticket = "eyJ2IjoxLCJzdWIiOiJ1LTEifQ.supersecretHMACsig"
         rec = logging.LogRecord(
@@ -1363,10 +1367,11 @@ class TestLocalWsTicketAndSameOriginStartup:
             args=("127.0.0.1:54321", f"/ws/v1/market-data/aggregates/stock?ticket={raw_ticket}&foo=bar"),
             exc_info=None,
         )
-        assert _SENSITIVE_QUERY_LOG_FILTER.filter(rec) is True
+        assert _ACCESS_LOG_QUERY_FILTER.filter(rec) is True
+        assert _CREDENTIAL_LOG_FILTER.filter(rec) is True
         formatted = rec.getMessage()
         assert raw_ticket not in formatted
-        assert "ticket=REDACTED" in formatted
+        assert "ticket=***" in formatted
         assert "foo=bar" in formatted
 
         rec_msg = logging.LogRecord(
@@ -1378,9 +1383,10 @@ class TestLocalWsTicketAndSameOriginStartup:
             args=(),
             exc_info=None,
         )
-        assert _SENSITIVE_QUERY_LOG_FILTER.filter(rec_msg) is True
+        assert _ACCESS_LOG_QUERY_FILTER.filter(rec_msg) is True
+        assert _CREDENTIAL_LOG_FILTER.filter(rec_msg) is True
         assert raw_ticket not in rec_msg.getMessage()
-        assert "token=REDACTED" in rec_msg.getMessage()
+        assert "token=***" in rec_msg.getMessage()
 
     def test_logout_refuses_cross_account_stale_tab_with_409_and_keeps_cookie(
         self, monkeypatch: pytest.MonkeyPatch

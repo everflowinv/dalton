@@ -40,6 +40,7 @@ from src.dalton.services.company_automations import (  # DALTON-HOOK(company-aut
     extract_expected_config_version,
     validate_expected_config_version,
 )
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.home_workspace import is_home_row
@@ -160,6 +161,13 @@ def _report_delivery_http_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
 
 
+def _caller_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """A caller's metadata without the conversation an automation was saved
+    from, which only the save that made it states (``automations/file.py``):
+    its runs may message that conversation, and its stop tells it."""
+    return {k: v for k, v in metadata.items() if k != SAVED_FROM_THREAD_KEY}
+
+
 @router.post("/automations", response_model=AutomationResponse, status_code=201)
 @handle_api_exceptions("create automation", logger, conflict_on_value_error=True)
 async def create_automation(
@@ -170,6 +178,8 @@ async def create_automation(
     """Create a new scheduled automation."""
     user_id = principal.user_id
     await cli_approval.automation_runs(http_request, principal, "create", body=request)
+    if request.metadata:
+        request = request.model_copy(update={"metadata": _caller_metadata(request.metadata)})
     # DALTON-HOOK(report-delivery): enforce unified report_profile rules & atomic route sync on REST create
     report_profile_plan = None
     if isinstance(request.metadata, dict) and "report_profile" in request.metadata:
@@ -259,6 +269,9 @@ async def list_automations(
             "not a list filter."
         ),
     ),
+    saved_from_thread_id: UUID | None = Query(
+        None, description="Only automations saved from this thread"
+    ),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     include_deleted: bool = Query(
@@ -280,9 +293,11 @@ async def list_automations(
             include_deleted=include_deleted,
         )
     user_id = principal.user_id
+    saved_from = str(saved_from_thread_id) if saved_from_thread_id else None
     automations, total = await auto_db.list_automations(
         principal.user_id,
         status=status,
+        saved_from_thread_id=saved_from,
         limit=limit,
         offset=offset,
         include_deleted=include_deleted,
@@ -587,6 +602,8 @@ async def update_automation(
     # Former UUID path parameter normalized the text. Keep that canonical form.
     agent_id = str(parsed.agent_id)
     request = _validate_model(AutomationUpdate, body)
+    if request.metadata:
+        request = request.model_copy(update={"metadata": _caller_metadata(request.metadata)})
     user_id = principal.user_id
     # DALTON-HOOK(company-automations): company system identity cannot write through this route
     _refuse_company_service_actor(user_id)

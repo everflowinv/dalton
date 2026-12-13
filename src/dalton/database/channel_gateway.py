@@ -55,6 +55,7 @@ from src.dalton.settings import is_colleague_dispatch_enabled
 from src.server.database import pool as db_pool
 from src.server.database.conversation.threads_read import lookup_thread_by_external_id
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.channel_settings import (
     _App,
@@ -2782,9 +2783,9 @@ async def _register_and_resolve_weixin_inbound(
                         inbound_row = dict(await cur.fetchone())
                         if eff_ctx_token:
                             await cur.execute(
-                                """
+                                f"""
                                 UPDATE dalton_channel_inbound_events
-                                SET encrypted_weixin_context_token = pgp_sym_encrypt(%s, %s)
+                                SET encrypted_weixin_context_token = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}')
                                 WHERE platform = 'weixin' AND message_id = %s
                                 """,
                                 (eff_ctx_token, enc_key, cleaned_msg_id),
@@ -2931,14 +2932,14 @@ async def _register_and_resolve_weixin_inbound(
                         if has_media:
                             media_json = json.dumps(eff_media_meta, ensure_ascii=False)
                             await cur.execute(
-                                """
+                                f"""
                                 UPDATE dalton_channel_inbound_events
                                 SET workspace_id = %s,
                                     external_thread_id = %s,
                                     session_generation = %s,
                                     pending_interrupt_snapshot = %s,
                                     raw_payload = %s,
-                                    encrypted_weixin_media_meta = pgp_sym_encrypt(%s, %s),
+                                    encrypted_weixin_media_meta = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                                     updated_at = NOW()
                                 WHERE platform = 'weixin' AND message_id = %s
                                 RETURNING *

@@ -1,6 +1,7 @@
 """Manages the sandbox the agent's Programmatic Tool Calling code runs in."""
 
 import asyncio
+import logging
 import os
 import shlex
 import time
@@ -11,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from src.utils.refusals import refused
 
 from harness.config.core import CoreConfig
 from harness.core.sandbox.asset_gate import AssetGate
@@ -19,6 +21,7 @@ from harness.core.sandbox._defaults import (
     SANDBOX_IMAGE_ENV,
 )
 from harness.core.sandbox.platform_secrets import (
+    SANDBOX_ENV_ALLOWED,
     build_platform_secret_bindings,
     is_credential_env_name,
     platform_secrets_required,
@@ -545,10 +548,12 @@ class Sandbox:
         Vars named in ``platform_secret_bindings`` are excluded: the provider
         delivers those as managed Secrets.
 
-        Where platform secrets are required, a credential-named built-in var
-        with no binding is dropped with an error rather than failing the
-        build: dropping cannot leak the value, and a non-secret caught by the
-        name check costs one var instead of every sandbox create.
+        Where platform secrets are required (any multi-user deployment, on
+        every kind of computer), a built-in var with no binding is sent only
+        under a name on ``SANDBOX_ENV_ALLOWED``, and dropped with an error
+        otherwise rather than failing the build: dropping cannot leak the
+        value, and a non-secret left off the list costs one var instead of
+        every sandbox create.
         """
         import os
         # DALTON-HOOK(deployment-credentials): block server-only credential names in sandbox env
@@ -556,7 +561,7 @@ class Sandbox:
 
         from harness.agent.parts import sandbox_env
 
-        withhold_credentials = platform_secrets_required(self.config)
+        withhold_credentials = platform_secrets_required()
         # The host's credentials by value: config loading expands ${VAR}, so an
         # override such as FMP_KEY: ${FMP_API_KEY} arrives here as the value
         # alone, and only the value says it is the same credential.
@@ -613,7 +618,7 @@ class Sandbox:
                         resolved_value
                         and withhold_credentials
                         and (
-                            is_credential_env_name(key)
+                            key not in SANDBOX_ENV_ALLOWED
                             or resolved_value in host_credentials
                         )
                     ):
@@ -622,13 +627,19 @@ class Sandbox:
                         continue
                     env_vars[key] = resolved_value
         if withheld:
-            # Names only: the values are the platform's credentials.
-            logger.error(
-                "Withheld credential env from the sandbox: no platform Secret "
-                "is bound to it, and hosted sandboxes never get one as "
-                "plaintext",
-                env_vars=sorted(withheld),
-                servers=sorted(withheld_from),
+            # Names only: the values may be the platform's credentials.
+            names = ", ".join(sorted(withheld))
+            refused(
+                logger,
+                "sandbox.env_withheld",
+                "Withheld built-in env from the sandbox: %s (servers: %s). No "
+                "platform Secret is bound to it in sandbox.platform_secrets and its "
+                "name is not on SANDBOX_ENV_ALLOWED, and a multi-user deployment "
+                "(HOST_MODE other than oss) never sends one as plaintext",
+                names,
+                ", ".join(sorted(withheld_from)),
+                key=names,
+                level=logging.ERROR,
             )
 
         env_vars.update({name: value for name, value in settled.items() if value})
@@ -1204,31 +1215,12 @@ class Sandbox:
             **kwargs,
         )
 
-    async def _download_call(
-        self,
-        path: str,
-        *,
-        retry_policy: RetryPolicy,
-        total_timeout: float | None = None,
-        **kwargs: Any,
-    ) -> bytes:
-        assert self.runtime is not None
-        if total_timeout is None:
-            total_timeout = self.runtime.transfer_deadline_s(None)
-        return await self._runtime_call(
-            self.runtime.download_file,
-            path,
-            retry_policy=retry_policy,
-            total_timeout=total_timeout,
-            **kwargs,
-        )
-
     def _make_rebinder(
         self, entry_runtime: SandboxRuntime | None
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Build the retry-loop hook that re-resolves a method onto a new runtime.
 
-        Callers pass already-bound methods (``sandbox.runtime.download_file``), so
+        Callers pass already-bound methods (``sandbox.runtime.upload_file``), so
         after ``_ensure_sandbox_connected`` swaps ``self.runtime`` every remaining
         attempt ran against the old runtime — whose provider had just been closed,
         making retries 2-5 guaranteed failures.
@@ -1733,7 +1725,7 @@ class Sandbox:
         *,
         allow_denied: bool = False,
         hide_history: bool = False,
-    ) -> list[str]:
+    ) -> _files.GlobListing:
         return await _files.aglob_files(
             self, pattern, path, allow_denied=allow_denied, hide_history=hide_history
         )
@@ -1755,5 +1747,5 @@ class Sandbox:
         head_limit: int | None = None,
         offset: int = 0,
         folder: str | None = None,
-    ) -> Any:
+    ) -> _files.GrepFound:
         return await _files.agrep_content(self, pattern, path, output_mode, glob, type, case_insensitive=case_insensitive, show_line_numbers=show_line_numbers, lines_after=lines_after, lines_before=lines_before, lines_context=lines_context, multiline=multiline, head_limit=head_limit, offset=offset, folder=folder)

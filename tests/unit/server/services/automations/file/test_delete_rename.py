@@ -1,6 +1,7 @@
 """Deleting an automation, by ``"status": "deleted"`` or by removing its file,
 and renaming its file, which keeps the automation."""
 
+# DALTON-HOOK(company-automations): file delete pauses into the recycle bin (see the cases below)
 from __future__ import annotations
 
 import json
@@ -55,22 +56,22 @@ class TestDeleteByStatus:
         assert BRIEF in db.rows
 
     @pytest.mark.asyncio
-    async def test_through_the_mount_the_file_is_gone_after(self, db, backend):
+    async def test_through_the_mount_the_file_is_gone_after(self, db, mount):
         db.add(_row())
-        _, version = await backend.aread_versioned(PATH)
+        _, version = await mount.aread_versioned(PATH)
 
-        stored = await backend.awrite_versioned(PATH, json.dumps({"status": "deleted"}), version)
+        stored = await mount.awrite_versioned(PATH, json.dumps({"status": "deleted"}), version)
 
         assert (stored.report, stored.content, stored.version) == (DELETED, None, None)
-        assert await backend.aread_versioned(PATH) is None
+        assert await mount.aread_versioned(PATH) is None
 
 
 class TestRemove:
     @pytest.mark.asyncio
-    async def test_removing_the_file_deletes_the_automation_and_reports_it(self, db, backend):
+    async def test_removing_the_file_deletes_the_automation_and_reports_it(self, db, mount):
         db.add(_row(), _other_row())
 
-        stored = await backend.adelete_versioned(PATH)
+        stored = await mount.adelete_versioned(PATH)
 
         assert stored.report == DELETED
         assert [r["file_name"] for r in db.list()] == [OTHER_FILE_NAME]

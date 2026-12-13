@@ -359,7 +359,8 @@ def _app() -> FastAPI:
 
 async def _get(path, headers=None):
     transport = httpx.ASGITransport(app=_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+    # DALTON-HOOK(share-redaction): unkeyed oss self-dispatch (/stamp) requires trusted loopback Host
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as client:
         return await client.get(path, headers=headers or {})
 
 

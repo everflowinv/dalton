@@ -43,6 +43,7 @@ from src.dalton.integrations.lock_guard import track_advisory_lock
 from src.dalton.services.integration_revoke import RemoteRevoker, process_revoke
 from src.dalton.services.purge_fence import merge_turn_range
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -355,10 +356,10 @@ async def sync_google_sibling_rows_tx(
                 sib_err_code = None
 
             await cur.execute(
-                """
+                f"""
                 UPDATE dalton_user_integrations
-                SET access_token = pgp_sym_encrypt(%(access_token)s, %(enc_key)s),
-                    refresh_token = pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s),
+                SET access_token = pgp_sym_encrypt(%(access_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
+                    refresh_token = pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
                     expires_at = %(expires_at)s,
                     granted_scopes = %(granted_scopes)s,
                     preferences = %(preferences)s,
@@ -1531,15 +1532,15 @@ async def replace_connection_for_account_switch(
             # In-place replacement of the connection row in the SAME transaction
             async with tx_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
-                    """
+                    f"""
                     UPDATE dalton_user_integrations
                     SET oauth_client_id = %(oauth_client_id)s,
                         provider_account_id = %(provider_account_id)s,
                         provider_union_id = %(provider_union_id)s,
                         provider_email = %(provider_email)s,
                         granted_scopes = %(granted_scopes)s,
-                        access_token = pgp_sym_encrypt(%(access_token)s, %(enc_key)s),
-                        refresh_token = pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s),
+                        access_token = pgp_sym_encrypt(%(access_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
+                        refresh_token = pgp_sym_encrypt(%(refresh_token)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
                         auth_epoch = nextval('dalton_integration_auth_epoch_seq'),
                         authorized_at = NOW(),
                         token_generation = 1,

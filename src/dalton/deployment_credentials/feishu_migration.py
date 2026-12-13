@@ -271,6 +271,8 @@ def migrate_feishu_vault_credentials(
     # Catch any DB/encryption error and re-raise without bound parameters so secrets never leak.
     write_step = "insert_deployment_settings"
     try:
+        from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
+
         inserted_names: list[str] = []
         for key_name, plaintext in (
             (FEISHU_APP_ID_KEY, app_id),
@@ -279,7 +281,7 @@ def migrate_feishu_vault_credentials(
             res = conn.execute(
                 sa.text(
                     "INSERT INTO deployment_settings (name, value, updated_at) "
-                    "VALUES (:name, pgp_sym_encrypt(:plaintext, :enc_key), NOW()) "
+                    f"VALUES (:name, pgp_sym_encrypt(:plaintext, :enc_key, '{PGP_SYM_OPTIONS}'), NOW()) "
                     "ON CONFLICT (name) DO NOTHING"
                 ),
                 {"name": key_name, "plaintext": plaintext, "enc_key": effective_key},

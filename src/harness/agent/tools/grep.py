@@ -190,10 +190,10 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
             # What a search left out, such as files a route stopped before.
             notes = "".join(f"\n\n{note}" for note in getattr(results, "notes", ()))
             if not results:
-                # DALTON-HOOK(grep-content-cap): an empty answer whose note says
-                # a match was withheld for size is not "no matches" — leading
-                # with that would tell the model the text is absent.
-                if "the first matching line alone" in notes:
+                # DALTON-HOOK(grep-content-cap): an empty answer cut for size
+                # is not "no matches" — leading with that would tell the model
+                # the text is absent.
+                if getattr(results, "cut", False) and notes:
                     logger.info("Grep match withheld for size", path=logged_path(search_path))
                     return notes.strip()
                 logger.info("No matches found", path=logged_path(search_path))
@@ -201,7 +201,9 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
 
             # Format output based on mode, virtualizing paths for agent
             if output_mode == "files_with_matches":
-                result = f"Found matches in {len(results)} file(s):\n"
+                # A search that was cut found at least these; its note says so.
+                at_least = "at least " if getattr(results, "cut", False) else ""
+                result = f"Found matches in {at_least}{len(results)} file(s):\n"
                 for file_path in results:
                     virtual_path = backend.virtualize_path(file_path)
                     result += f"{virtual_path}\n"

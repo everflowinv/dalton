@@ -654,7 +654,7 @@
    - 宿主数据任务守护进程的发布管理（`prod/deploy_main.sh --bridge`，守护进程已加载时生效）：`DALTON_HOST_TASK_DAEMON_ENV_FILE`、`DALTON_HOST_TASK_DAEMON_PLIST_FILE`、`DALTON_HOST_TASK_DAEMON_PORT`（默认 `8952`）、`DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT`（默认 `60` 秒）、`DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT`（默认 `30` 秒）、`DALTON_HOST_TASK_DAEMON_POLL_INTERVAL`（默认 `1` 秒）。
    - 部署前等待进行中的研究任务（`prod/deploy_main.sh`：重启宿主机服务之前等待运行中的定时任务，进入后端排空之前等待长时间研究对话；`--no-wait-long-tasks` 跳过，用于紧急部署）：`DALTON_DRAIN_LONG_TASK_MIN`（默认 `30` 分钟，对话当前工作已运行超过该时长且子智能体仍在活动时先等待）、`DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 `60` 分钟，每处等待的上限，到时照常继续）。
 
-#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 63 项）
+#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 68 项）
 
 | 归档子表 | 变量名清单 | 代码读取位置与归档理由 |
 |---|---|---|
@@ -677,6 +677,9 @@
 | **C1**（+3，渠道网关 Discord 历史接口） | `DALTON_DISCORD_HISTORY_MCP_TOKEN`、`DALTON_DISCORD_HISTORY_CHANNELS`、`DALTON_DISCORD_HISTORY_MCP_URL` | `integrations/dalton-channel-gateway/src/config.ts`、`src/dalton/settings.py`：后端插件 `dalton_discord_history` 连接网关的地址（两种形态默认为空，上线时显式开启；替代旧的 `DALTON_DISCORD_BRIDGE_MCP_URL`）；渠道网关 `/mcp/discord-history` 只读接口的访问令牌（留空时接口关闭，须与 `INTERNAL_SERVICE_TOKEN` 不同）与可读取的 Discord 频道 ID 白名单（逗号分隔），在宿主机网关环境文件配置，属 Everflow 专属 |
 | **C1**（+2，宿主数据任务守护进程） | `DALTON_HOST_RUNNER_URL`、`DALTON_HOST_TASK_ADMIN_TOKEN` | `src/dalton/settings.py`：后端调用宿主数据任务独立守护进程的地址（留空时按默认本机地址推导）与仅后端持有的管理令牌，在 Everflow 生产 `.env` 配置，属 Everflow 专属 |
 | **C1**（+1，飞书文档默认群授权） | `DALTON_FEISHU_DOC_GRANT_CHAT_ID` | `src/dalton/settings.py`：建飞书文档时默认授权的群，Everflow 专属，留空不授权群 |
+| **A2**（+2，上游 sync20 密钥轮换与中继签名） | `EGRESS_RELAY_JWT_SIGNING`、`OLD_BYOK_ENCRYPTION_KEY` | `src/config/env.py`、`src/server/services/egress/relay_keys.py`、`scripts/ops/reencrypt_secrets.py`、`.env.example`：egress relay JWT 签名模式（`secret` / `derived`）与离线重加密轮换脚本读取的旧加密密钥 |
+| **A3**（+2，上游 sync20 数据库 TLS 与 Host 校验） | `DB_SSLROOTCERT`、`SERVER_ALLOWED_HOSTS` | `src/utils/postgres_conninfo.py`、`src/config/env.py`、`src/server/app/loopback_guard.py`、`.env.example`：PostgreSQL TLS CA 证书包路径（`verify-full` / `system`）与 Host 头校验允许的额外主机名列表 |
+| **A6**（+1，上游 sync20 渲染浏览器沙箱开关） | `LANGALPHA_RENDER_BROWSER_SANDBOX` | `src/config/settings.py`、`src/server/services/headless_browser.py`、`deploy/Dockerfile.backend`、`deploy/Dockerfile.dev`、`scripts/dalton/Dockerfile.dalton`、`.env.example`：无头 Chromium 渲染是否启用内核沙箱（容器以 root 运行时镜像设为 `0`） |
 
 ---
 

@@ -638,14 +638,14 @@ def build_guarded_search_rows(
     Turns inside ``personal_purged_turn_ranges`` are forced to empty text (``answer_read=True``);
     turns outside are indexed normally. Returns ``(rows, expected_purge_gen)``.
     """
-    from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+    from src.server.contracts.turn_kinds import is_notification_type
     from src.server.database.search import index as search_db
 
-    notif_types = (
-        NOTIFICATION_QUERY_TYPES
-        if notification_query_types is None
-        else notification_query_types
-    )
+    def _is_notif(query_type: Any) -> bool:
+        if notification_query_types is None:
+            return is_notification_type(query_type)
+        return query_type in notification_query_types
+
     expected_purge_gen = purge_state[1] if purge_state is not None else None
     purged_ranges = purge_state[2] if purge_state is not None else []
     indexed_rows = [
@@ -660,7 +660,7 @@ def build_guarded_search_rows(
         else search_db.IndexedTurn(
             response_id=s.response_id,
             user_text=""
-            if s.query_type in notif_types
+            if _is_notif(s.query_type)
             else clean_fn(s.user_text),
             answer_text=clean_fn(read.texts.get(s.response_id)),
             answer_read=s.response_id not in read.unread,

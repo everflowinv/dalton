@@ -151,6 +151,10 @@ def _is_system_triggered_request(
         return True
     if getattr(request, "hitl_response", None):
         return True
+    from src.server.contracts.turn_kinds import is_notification_type
+
+    if is_notification_type(getattr(request, "query_type", None)):
+        return True
     for attr in ("report_source", "wakeup", "market_target"):
         if getattr(request, attr, None):
             return True
@@ -263,7 +267,14 @@ def _extract_from_state_current_turn(state: dict[str, Any] | None) -> tuple[str 
             else getattr(msg, "additional_kwargs", None)
         )
         if isinstance(extra_kw, dict):
-            if extra_kw.get("is_system") or extra_kw.get("system_notification"):
+            from src.server.contracts.turn_kinds import is_notification_type
+
+            if (
+                extra_kw.get("is_system")
+                or extra_kw.get("system_notification")
+                or extra_kw.get("report_source") is not None
+                or is_notification_type(extra_kw.get("query_type"))
+            ):
                 return None, []
             origin = extra_kw.get("origin")
             if isinstance(origin, dict) and str(origin.get("type") or "").strip().lower() not in ("", "user"):

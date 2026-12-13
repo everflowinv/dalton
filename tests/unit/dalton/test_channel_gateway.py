@@ -565,7 +565,7 @@ class InMemoryChannelStore:
                 row["status"] = "ignored"
                 val = params[0].obj if hasattr(params[0], "obj") else params[0]
                 row["raw_payload"] = dict(val)
-            elif "SET encrypted_weixin_context_token = pgp_sym_encrypt(%s, %s)" in norm:
+            elif "SET encrypted_weixin_context_token = pgp_sym_encrypt(%s, %s," in norm:
                 row["encrypted_weixin_context_token"] = str(params[0])
                 row["weixin_context_bot_id"] = str(params[2])
                 row["weixin_context_bot_generation"] = int(params[3])

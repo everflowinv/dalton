@@ -1425,9 +1425,9 @@ class TestR2Fixes:
         # 2. _client_body strips resume_of_run_id from untrusted client requests, keeps for service requests
         chat_req = ChatRequest(workspace_id="ws-1", messages=[], resume_of_run_id="run-old-1")
         fake_req = create_autospec(Request, instance=True)
-        monkeypatch.setattr(messaging_mod, "_is_service_request", lambda _r: False)
+        monkeypatch.setattr(messaging_mod, "is_server_request", lambda _r: False)
         assert messaging_mod._client_body(chat_req, fake_req).resume_of_run_id is None
-        monkeypatch.setattr(messaging_mod, "_is_service_request", lambda _r: True)
+        monkeypatch.setattr(messaging_mod, "is_server_request", lambda _r: True)
         assert messaging_mod._client_body(chat_req, fake_req).resume_of_run_id == "run-old-1"
 
         # 3. run_with_catalog_snapshot binds snapshot across async stream for MultimodalStrip + key_fingerprint check
@@ -7110,8 +7110,8 @@ class TestR8Fixes:
         )
         monkeypatch.setattr(
             pi_mod,
-            "retried_wake_fields",
-            create_autospec(pi_mod.retried_wake_fields, return_value={}),
+            "retried_replay_fields",
+            create_autospec(pi_mod.retried_replay_fields, return_value={}),
         )
         monkeypatch.setattr(
             queries_db,

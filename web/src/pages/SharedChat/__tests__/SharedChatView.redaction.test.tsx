@@ -124,7 +124,7 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
     vi.clearAllMocks();
     h.capturedApiAdapter = null;
     URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
-    h.getSharedFilesMock.mockResolvedValue({ path: '.', files: [], source: 'live' });
+    h.getSharedFilesMock.mockResolvedValue({ path: '.', files: [], source: 'live', truncated: false });
     h.servedObjectUrlMock.mockResolvedValue('blob:served-img');
   });
 

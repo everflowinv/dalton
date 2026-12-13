@@ -68,13 +68,41 @@ def pid_marked(command: str, pid_file: str) -> str:
     forked while job control is on, which keeps the wrapper's stdin for it,
     and job control is off again before ``wait``, so the wrapper reports no
     job status on stderr.
+
+    Nothing of the wrapper's own reaches stderr while the leader starts, so
+    the pid line is first: the job is forked with stderr on ``/dev/null``
+    (bash on macOS can report a failed ``setpgid`` of its child there, after
+    the parent's own call made the group) and given the stream's stderr back
+    as it starts, and the pid file's write says nothing either. A leader
+    that cannot start still says why on the stream's stderr.
     """
     leader = f'echo "{PID_MARK} $$" >&2; exec bash -c "$1"'
     file = shlex.quote(pid_file)
     return (
-        f"set -m; bash -c {shlex.quote(leader)} stream {shlex.quote(command)} & "
-        f'set +m; job=$!; (umask 077; set -C; echo "$job" > {file}); '
+        f"set -m; {{ bash -c {shlex.quote(leader)} stream {shlex.quote(command)} 2>&3 3>&- & }} "
+        f"3>&2 2>/dev/null; "
+        f'set +m; job=$!; (umask 077; set -C; echo "$job" > {file}) 2>/dev/null; '
         f'wait "$job"; status=$?; rm -f {file}; exit "$status"'
+    )
+
+
+def group_kill_command(name: str, pid: int | None, pid_file: str) -> str:
+    """Shell that sends signal *name* (TERM, KILL) to the process group of a
+    ``pid_marked`` command: by *pid* when the command's pid line arrived,
+    else by the group id in *pid_file*, which exits 1 for a command that
+    already ended and ``_BAD_PID_FILE`` for a file naming no group."""
+    if pid is not None:
+        return f"kill -{name} -- -{pid}"
+    # The group's id is read from the file, which the shell writes a moment
+    # after the command starts. One still missing after that is a command
+    # that already ended.
+    file = shlex.quote(pid_file)
+    return (
+        f"for _ in 1 2 3 4 5 6 7 8 9 10; do pgid=$(cat {file} 2>/dev/null); "
+        '[ -n "$pgid" ] && break; sleep 0.1; done; [ -n "$pgid" ] || exit 1; '
+        f'case "$pgid" in *[!0-9]*) exit {_BAD_PID_FILE};; esac; '
+        f'[ "$pgid" -gt 1 ] 2>/dev/null || exit {_BAD_PID_FILE}; '
+        f'kill -{name} -- -"$pgid"'
     )
 
 
@@ -275,20 +303,7 @@ class FedStream(StreamProcess):
         except TimeoutError:
             pass
         pid = self._pid_line.pid
-        if pid is None:
-            # Its pid line never came, so the group's id is read from the file,
-            # which the shell writes a moment after the command starts. One
-            # still missing after that is a command that already ended.
-            file = shlex.quote(self._pid_file)
-            kill = (
-                f"for _ in 1 2 3 4 5 6 7 8 9 10; do pgid=$(cat {file} 2>/dev/null); "
-                '[ -n "$pgid" ] && break; sleep 0.1; done; [ -n "$pgid" ] || exit 1; '
-                f'case "$pgid" in *[!0-9]*) exit {_BAD_PID_FILE};; esac; '
-                f'[ "$pgid" -gt 1 ] 2>/dev/null || exit {_BAD_PID_FILE}; '
-                f'kill -{name} -- -"$pgid"'
-            )
-        else:
-            kill = f"kill -{name} -- -{pid}"
+        kill = group_kill_command(name, pid, self._pid_file)
         try:
             async with asyncio.timeout(_KILL_WAIT_S):
                 result = await self._run_kill(kill)

@@ -732,6 +732,7 @@ def _notification_route_stubs(
             "_get_service_token",
             create_autospec(msg_mod._get_service_token, return_value="svc-token"),
         ),
+        patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": "svc-token"}),
         patch.object(
             msg_mod,
             "get_thread_auth_meta",

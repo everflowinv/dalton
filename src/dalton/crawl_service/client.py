@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 
 from src.config.tool_settings import get_crawler_browser_service_url
+from src.utils.egress_guard import EgressBlockedError
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,8 @@ def _error_from_response(resp: httpx.Response) -> CrawlServiceError:
     if resp.status_code == 502 and isinstance(detail, dict):
         if detail.get("error_type") == "worker_failure":
             error = str(detail.get("error") or "worker reported failure")
+            if error.startswith("EgressBlockedError:"):
+                raise EgressBlockedError(error)
             return CrawlServiceError(
                 error, error_type="worker_failure", crawl_service_fault=False
             )
@@ -269,7 +272,7 @@ async def fetch_via_service(
         if resp.status_code != 200:
             raise _error_from_response(resp)
         page = ServicePage.from_payload(resp.json())
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, EgressBlockedError):
         raise
     except CrawlServiceError as e:
         # Only the service's own failures are an availability event; a target

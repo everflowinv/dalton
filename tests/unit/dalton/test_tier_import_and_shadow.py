@@ -473,6 +473,14 @@ class FakeRosterDB:
                     elif do_merge:
                         db.preferences[uid] = {**db.preferences[uid], **merge_pref}
                     return cur
+                if "UPDATE users SET email = %s" in sql and "WHERE user_id = %s" in sql:
+                    email_val, uid = p[0], str(p[1])
+                    urow = db.users.get(uid)
+                    if urow is not None:
+                        urow["email"] = email_val
+                        urow["updated_at"] = datetime.now(timezone.utc)
+                        cur._rows = [dict(urow)]
+                    return cur
                 if "FROM users" in sql and "WHERE user_id = %s" in sql:
                     uid = str(p[-1])
                     urow = db.users.get(uid)

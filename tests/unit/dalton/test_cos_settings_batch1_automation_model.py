@@ -771,12 +771,12 @@ def test_client_body_strips_forged_llm_model_system_only_to_bool_false(
     )
     raw_req = create_autospec(Request, instance=True)
 
-    orig_is_service = messaging_mod._is_service_request
-    monkeypatch.setattr(messaging_mod, "_is_service_request", create_autospec(orig_is_service, return_value=False))
+    orig_is_service = messaging_mod.is_server_request
+    monkeypatch.setattr(messaging_mod, "is_server_request", create_autospec(orig_is_service, return_value=False))
     cleaned = messaging_mod._client_body(req, raw_req)
     assert cleaned.llm_model_system_only is False
 
-    monkeypatch.setattr(messaging_mod, "_is_service_request", create_autospec(orig_is_service, return_value=True))
+    monkeypatch.setattr(messaging_mod, "is_server_request", create_autospec(orig_is_service, return_value=True))
     kept = messaging_mod._client_body(req, raw_req)
     assert kept.llm_model_system_only is True
 
@@ -3127,8 +3127,8 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
     )
     monkeypatch.setattr(
         pending_input_mod,
-        "retried_wake_fields",
-        create_autospec(pending_input_mod.retried_wake_fields, return_value={}),
+        "retried_replay_fields",
+        create_autospec(pending_input_mod.retried_replay_fields, return_value={}),
     )
     monkeypatch.setattr(
         queries_db,
@@ -4830,7 +4830,7 @@ async def test_r6_restart_resume_carries_interrupted_run_id_and_isolates_user_tu
         messages=[ChatMessage(role="user", content="hi")],
         restart_from_run_id=auto_run_id,
     )
-    monkeypatch.setattr(msg_mod, "_is_service_request", create_autospec(msg_mod._is_service_request, return_value=False))
+    monkeypatch.setattr(msg_mod, "is_server_request", create_autospec(msg_mod.is_server_request, return_value=False))
     stripped = msg_mod._client_body(forged, SimpleNamespace(headers={}))
     assert stripped.restart_from_run_id is None
 
@@ -6920,8 +6920,8 @@ async def test_r10_web_retry_and_explicit_execution_lookup_timeout_fail_closed_5
     )
     monkeypatch.setattr(
         pending_input_mod,
-        "retried_wake_fields",
-        create_autospec(pending_input_mod.retried_wake_fields, return_value={}),
+        "retried_replay_fields",
+        create_autospec(pending_input_mod.retried_replay_fields, return_value={}),
     )
 
     failed_run_id = "99999999-9999-4999-8999-999999999910"
@@ -7624,8 +7624,8 @@ async def test_r11_web_retry_with_known_execution_id_zero_rows_fails_closed_503(
     )
     monkeypatch.setattr(
         pending_input_mod,
-        "retried_wake_fields",
-        create_autospec(pending_input_mod.retried_wake_fields, return_value={}),
+        "retried_replay_fields",
+        create_autospec(pending_input_mod.retried_replay_fields, return_value={}),
     )
 
     failed_run_id = "99999999-9999-4999-8999-999999999911"
@@ -8011,6 +8011,7 @@ async def test_r12_web_retry_with_known_execution_id_on_wakeup_never_borrows_wak
     monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
     monkeypatch.setattr("src.dalton.auth.is_dalton_supabase_auth_enabled", lambda: False)
     monkeypatch.setattr("src.dalton.settings.get_dalton_auth_mode", lambda: "oss")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", service_token)
     monkeypatch.setattr(
         msg_mod,
         "_get_service_token",
@@ -8080,9 +8081,9 @@ async def test_r12_web_retry_with_known_execution_id_on_wakeup_never_borrows_wak
     )
     monkeypatch.setattr(
         pending_input_mod,
-        "retried_wake_fields",
+        "retried_replay_fields",
         create_autospec(
-            pending_input_mod.retried_wake_fields,
+            pending_input_mod.retried_replay_fields,
             return_value={
                 "query_type": "wakeup",
                 "wakeup": {"notices": [{"wakeup_id": WAKEUP_ID}]},

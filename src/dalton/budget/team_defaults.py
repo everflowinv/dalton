@@ -22,6 +22,7 @@ from typing import Any
 from psycopg.errors import ExternalRoutineInvocationException
 
 from src.config.encryption import encryption_configured, get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -118,9 +119,9 @@ async def write_team_new_member_daily_cap(
                     action = "clear"
                 else:
                     await cur.execute(
-                        """
+                        f"""
                         INSERT INTO deployment_settings (name, value, updated_at)
-                        VALUES (%s, pgp_sym_encrypt(%s, %s), NOW())
+                        VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), NOW())
                         ON CONFLICT (name) DO UPDATE
                         SET value = EXCLUDED.value, updated_at = NOW()
                         """,

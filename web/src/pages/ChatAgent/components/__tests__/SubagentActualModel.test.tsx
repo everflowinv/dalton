@@ -429,6 +429,7 @@ describe('resolveSubagentModelValue, taskRunFromWire & describeMember', () => {
       tasks: { rows, unnamedRunning: false },
       analysts: null,
       reportBack: null,
+      linked: null,
     };
     const status: ThreadStatus = {
       contents,

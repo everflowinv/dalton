@@ -26,6 +26,7 @@ from src.config.settings import get_allowed_origins
 from src.observability import init_otel_runtime, shutdown_otel_runtime
 from src.server.services.runs.executor import LocalRunExecutor
 from src.server.services import activity
+from src.utils.refusals import refused
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.config.env import RenamedSettingError
 from src.server.services.preview_base import (
@@ -49,6 +50,27 @@ _ACCEPTABLE_INIT_COMMS = (
     "dumb-init",
     "podman-init",
 )
+
+
+def _note_ca_bundle() -> None:
+    """Say when outbound TLS verifies against a bundle the deployment named
+    instead of certifi's, which ``setup`` uses only when none is named."""
+    import certifi
+
+    own = certifi.where()
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        path = os.environ.get(name)
+        if path and path != own:
+            refused(
+                logger,
+                "tls.ca_bundle",
+                "Outbound HTTPS verifies against %s=%s, not certifi's bundle; a bundle "
+                "without the public CAs fails every call to a public host. Unset %s "
+                "to use certifi's",
+                name,
+                path,
+                name,
+            )
 
 
 def _log_container_hardening() -> None:
@@ -429,6 +451,19 @@ async def _lifespan(
     from src.config.urls import check_at_boot
 
     check_at_boot()
+    _note_ca_bundle()
+
+    # What the open-source server's guard accepts, built with the app.
+    if (loopback_guard := getattr(app.state, "loopback_guard", None)) is not None:
+        logger.info(loopback_guard.describe())
+    # Which pages' requests CORS answers, so a preflight answered 400
+    # ("Disallowed CORS origin") can be read against it.
+    if (cors_origins := getattr(app.state, "cors_origins", None)) is not None:
+        logger.info(
+            "CORS: answering pages at %s (allowed_origins in config.yaml; empty is "
+            "SERVER_BASE_URL and PUBLIC_APP_URL)",
+            cors_origins,
+        )
 
     # Security warnings (one-time, startup only)
     from src.config.env import HOST_MODE
@@ -441,12 +476,18 @@ async def _lifespan(
             "All endpoints are accessible without a token. "
             "Set HOST_MODE=platform for production use."
         )
-    if os.getenv("BYOK_ENCRYPTION_KEY") == "langalpha-local-dev-encryption-key":
-        logger.warning(
-            "BYOK_ENCRYPTION_KEY is set to the default value from the repository. "
-            "User API keys are encrypted with a publicly known key. "
-            "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
-        )
+    from src.config.encryption import check_key_at_boot
+
+    if key_warning := check_key_at_boot():
+        logger.warning(key_warning)
+
+    # A multi-user server whose Postgres or Redis connection does not verify
+    # the other end's certificate, warned once here rather than per connection.
+    from src.config import connection_tls
+    from src.utils.cache.redis_cache import get_cache_client
+
+    redis_cache = get_cache_client()
+    connection_tls.check_at_boot(redis_cache.url if redis_cache.enabled else None)
 
     # What a part will not start with fails the boot here, before the pools
     # open.
@@ -787,11 +828,17 @@ async def _lifespan(
     # one of its computers as too small.
     if runtime.agent_config is not None:
         from src.server.services.claude_code.hosted import check_sandbox_tiers
-        from src.server.services.egress.reachability import check_sandbox_urls
+        from src.server.services.egress.reachability import (
+            check_sandbox_urls,
+            routed_egress_warning,
+        )
 
         check_sandbox_tiers(runtime.agent_config.sandbox)
         # Whether the provider's sandboxes can dial the addresses minted for them.
         check_sandbox_urls(runtime.agent_config.sandbox)
+        # What Docker sandboxes reach that only the host's firewall closes.
+        if egress_warning := routed_egress_warning(runtime.agent_config.sandbox):
+            refused(logger, "sandbox.docker_egress", "%s", egress_warning)
 
     setup_settings.start()
 
@@ -823,8 +870,8 @@ async def _lifespan(
     # the sweep enqueues (and any left over from the previous process — the
     # lease-expiry reclaim doubles as startup recovery) start executing
     # immediately. Executor registration must precede start(): the outbox
-    # never imports handlers, and an unregistered type's jobs nack toward
-    # dead.
+    # never imports handlers, and a type this drainer cannot run is left to
+    # another live drainer that can, or nacked toward dead.
     # Imports + registration OUTSIDE the guard: a failure there is a code bug
     # that must crash the worker loudly — swallowed, it leaves the drainer
     # permanently off behind one WARN line (report-backs undelivered, burst

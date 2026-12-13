@@ -4323,7 +4323,7 @@ async def test_channel_human_chat_ignores_capacity_cooldown(
     chan_fb_records: list[dict[str, Any]] = []
     chan_req = SimpleNamespace(
         llm_model="gemini-4-neon-high-oauth",
-        query_type="chat",
+        query_type=None,
         platform="feishu",
         origin=None,
         reasoning_effort=None,

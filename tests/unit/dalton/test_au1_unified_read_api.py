@@ -663,6 +663,7 @@ async def test_feed_accepts_raw_script_status_and_default_list_stays_owner_scope
         listed.assert_awaited_once_with(
             INTERNAL,
             status=None,
+            saved_from_thread_id=None,
             limit=50,
             offset=0,
             include_deleted=False,

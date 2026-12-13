@@ -140,6 +140,12 @@ RUN set -e; \
         rm -rf /var/lib/apt/lists/* /root/.cache/uv; \
     fi
 
+# PDF/widget/chart renders launch headless Chromium via headless_browser.py,
+# which reads LANGALPHA_RENDER_BROWSER_SANDBOX (settings.render_browser_sandbox_mode).
+# This image runs as root under Docker's default seccomp profile, where Chromium's
+# sandbox cannot start; setting 0 avoids the guaranteed cold-start launch failure and retry.
+ENV LANGALPHA_RENDER_BROWSER_SANDBOX=0
+
 # Install git + OC-1 data-task APT packages (poppler-utils, fonts-noto-cjk) + ffmpeg/ffprobe for transcription service
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \

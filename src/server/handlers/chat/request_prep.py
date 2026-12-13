@@ -40,6 +40,8 @@ from src.server.contracts.turn_kinds import (
 from src.server.database import conversation as qr_db
 from src.server.database.conversation.threads_write import remember_thread_llm_model
 from src.server.services.forks.model import ForkLineage
+from src.server.services.turn_origin import CONFIG_KEY as TURN_ORIGIN_KEY
+from src.server.services.turn_origin import turn_origin
 from src.server.services.llm.thread_model import NamedModel
 from src.server.services.runs.pending_input import (
     PENDING_INPUT_KEY,
@@ -697,6 +699,8 @@ def build_turn_context(
     carried_unwatched: bool | None = None,
     home_away: HomeAway | None = None,
     home_back: dict[str, Any] | None = None,
+    saved_from_thread_id: str | None = None,
+    own_data: bool = True,
 ) -> TurnContext:
     """What this turn knows about itself: the request's surface plus the prior row.
 
@@ -713,7 +717,9 @@ def build_turn_context(
     from ``carry.carried_unwatched``). ``sent_at`` is when the server
     received the request, ahead of admission and the workspace's start.
     ``home_away`` and ``home_back`` say where a Home turn runs
-    (``home_placement``).
+    (``home_placement``). ``saved_from_thread_id`` is the thread an
+    automation's turn was saved from and ``own_data`` whether the build
+    binds ``message_agent`` (see ``services/turn_origin.py``).
 
     The zone is the profile's before the request's: a channel or an
     automation's own request names none, and the request alone would put
@@ -721,6 +727,9 @@ def build_turn_context(
     profile read fails on such a turn, only ``tool_timezone`` takes the locale
     default; the stamp keeps the frozen identity's zone.
     """
+    # DALTON-HOOK(dalton-notify): agent_message / automation_stopped stay in-app, never inheriting channel rules
+    from src.dalton.turn_origin import is_in_app_only_notification
+
     zone = _first_zone((user_profile or {}).get("timezone"), request.timezone)
     return TurnContext(
         last_turn_at=prior.last_turn_at,
@@ -729,10 +738,10 @@ def build_turn_context(
         sent_at=sent_at,
         platform=request.platform,
         device=request.device,
-        origin=request.origin.type if request.origin else None,
-        origin_agent=request.origin.agent if request.origin else None,
+        origin=turn_origin(request, saved_from=saved_from_thread_id, own_data=own_data),
         surface_rules=request.surface_rules,
-        inherits_rules=inherits_rules or is_notification_turn(request),
+        inherits_rules=inherits_rules
+        or (is_notification_turn(request) and not is_in_app_only_notification(request)),
         unwatched=(
             is_unwatched_turn(request) if carried_unwatched is None else carried_unwatched
         ),
@@ -793,6 +802,11 @@ def _turn_platform(request: ChatRequest, prior: PriorThread) -> Optional[str]:
     """The surface :func:`turn_surface` names, as the request spells it."""
     if request.platform:
         return request.platform
+    # DALTON-HOOK(dalton-notify): agent_message / automation_stopped never inherit an external channel surface
+    from src.dalton.turn_origin import is_in_app_only_notification
+
+    if is_in_app_only_notification(request):
+        return None
     if request.hitl_response or is_notification_turn(request):
         return prior.attempt_platform
     return None
@@ -1055,6 +1069,7 @@ def build_graph_config(
     from_server: bool = False,
     unwatched: bool | None = None,  # DALTON-HOOK(personal-integrations)
     job_env: Mapping[str, str] | None = None,
+    turn_origin: Any = None,
 ) -> dict:
     """Build the LangGraph ``config`` dict for an agent turn.
 
@@ -1071,7 +1086,9 @@ def build_graph_config(
     (``turn_start_checkpoint_id``). ``from_server`` says the server sent the
     request, so the trace believes the origin it names. ``job_env`` is what
     the packs read off the request for the turn's sandbox jobs
-    (``pack_context.read``).
+    (``pack_context.read``). ``turn_origin`` is the turn's origin
+    (``TurnContext.origin``), which ``message_agent`` reads to name who the
+    message is from and what it may reach.
     """
     langsmith_tags = get_langsmith_tags(locale=request.locale)
     langsmith_metadata = get_langsmith_metadata(
@@ -1089,8 +1106,8 @@ def build_graph_config(
         langsmith_metadata["run_id"] = run_id
     if turn_index is not None:
         langsmith_metadata["turn_index"] = turn_index
-    turn_origin = _origin_metadata(request, from_server=from_server)
-    langsmith_metadata.update(turn_origin)
+    origin_meta = _origin_metadata(request, from_server=from_server)
+    langsmith_metadata.update(origin_meta)
 
     configurable: dict = {
         # DALTON-HOOK(agent-switch-model): the model this turn runs on, read by switch_thread_model as the hand-off source
@@ -1118,8 +1135,8 @@ def build_graph_config(
     # manual follow-ups, and those carry no origin, so only this per-request
     # stamp (server-believed, same rule as _origin_metadata) says which
     # automation — if any — sent THIS turn.
-    if turn_origin.get("origin") == "automation" and turn_origin.get("automation_id"):
-        configurable["turn_origin_automation_id"] = str(turn_origin["automation_id"])
+    if origin_meta.get("origin") == "automation" and origin_meta.get("automation_id"):
+        configurable["turn_origin_automation_id"] = str(origin_meta["automation_id"])
     # A command's report-back turn names the command, so the call that reads
     # its notice brings the command's data sources with it. Its own field
     # (``report_source``) is server-only; the trace stays on the command's row.
@@ -1130,6 +1147,8 @@ def build_graph_config(
     # the jobs get it and the prompt never does.
     if job_env:
         configurable[JOB_ENV_KEY] = dict(job_env)
+    if turn_origin is not None:
+        configurable[TURN_ORIGIN_KEY] = turn_origin
     if extra_configurable:
         configurable.update(extra_configurable)
     # DALTON-HOOK(personal-integrations): propagate server unwatched verdict (including agent-originated turns via `la`) into tool config

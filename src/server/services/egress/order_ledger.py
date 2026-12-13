@@ -45,11 +45,13 @@ from src.server.models.orders import (
 )
 from src.server.services.brokerage_capabilities import OrderAction
 from src.server.services.brokerage_orders import (
+    REFUSAL_PREFIX,
     AttemptStatus,
     BrokerOrder,
     Failure,
     OrderOutcome,
     adapter_for,
+    argument_problem,
     pre_vendor_outcome,
 )
 from src.server.services.egress.execution_token import (
@@ -57,6 +59,7 @@ from src.server.services.egress.execution_token import (
     mint_execution_token,
 )
 from src.server.services.wakeups.placed import placed_note
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,24 @@ ORDER_WAKEUP_KEY = "order_wakeup"
 
 def _sha256_of(args: Mapping[str, Any] | None) -> str | None:
     return (hash_args(dict(args or {})) or {}).get("sha256")
+
+
+def _argument_problem(
+    vendor: str, stamp: Mapping[str, Any], args: Mapping[str, Any]
+) -> str | None:
+    """Why this call's arguments cannot be shown as the order they send,
+    read with the vendor's adapter where there is one. The parameters come
+    off the binder's stamp, which names the tool's declared ones."""
+    parameters = stamp.get("parameters")
+    declared = (
+        [str(p) for p in parameters] if isinstance(parameters, (list, tuple)) else None
+    )
+    adapter = adapter_for(vendor)
+    return argument_problem(
+        dict(args or {}),
+        parameters=declared,
+        aliases=adapter.request_aliases if adapter else (),
+    )
 
 
 class OrderAttemptLedger:
@@ -134,6 +155,26 @@ class OrderAttemptLedger:
             ),
         )
         attempt = attempt_row_to_response(row)
+        # Written first and refused after, so the call still has the attempt
+        # it is settled by: an order the card could show one way and the
+        # vendor run another is never put to the user, and its execution finds
+        # it refused. A row a resume finds already decided is left alone.
+        problem = _argument_problem(vendor, stamp, args)
+        if problem is not None and attempt.status in (
+            AttemptStatus.PROPOSED,
+            AttemptStatus.APPROVED,
+        ):
+            refusals.refused(
+                logger, "orders.arguments",
+                "[ORDERS] brokerage %s tool %r: attempt %s refused before approval: %s",
+                vendor, tool, attempt.attempt_id, problem,
+                key=(self._user_id, vendor, tool),
+            )
+            refused = await refuse_attempt(
+                attempt.attempt_id, f"{REFUSAL_PREFIX} {problem}. The order was not sent."
+            )
+            if refused is not None:
+                attempt = attempt_row_to_response(refused)
         return Proposed(
             attempt_id=attempt.attempt_id,
             # Off the row the insert returned, never a second read: the
@@ -235,6 +276,18 @@ class OrderAttemptLedger:
             found = await get_attempt(attempt_id)
             if found is None:
                 return Refusal("this order has no attempt on record")
+            failure = found.get("failure")
+            if found.get("status") == AttemptStatus.REFUSED.value and isinstance(
+                failure, Mapping
+            ) and failure.get("message"):
+                # Refused before anyone was asked: the reason is what the
+                # model needs to send a call that can be shown. Stored with
+                # the outcome's ``REFUSAL_PREFIX``, which the governance
+                # layer writes itself in front of every reason.
+                return Refusal(
+                    str(failure["message"]).removeprefix(REFUSAL_PREFIX).strip(),
+                    receipt_from_attempt(attempt_row_to_response(found)),
+                )
             return Refusal(
                 "this order is not approved for execution "
                 f"(it is {found.get('status')}); a retry needs a new order",
@@ -249,6 +302,13 @@ class OrderAttemptLedger:
                 args_sha256=row.get("args_sha256"),
             )
         except ExecutionTokenError as e:
+            refusals.refused(
+                logger, "orders.execution_token",
+                "[ORDERS] brokerage %s tool %r: attempt %s cannot be authorized "
+                "for execution: %s; set EGRESS_RELAY_SECRET (at least 32 bytes)",
+                row.get("vendor"), row.get("tool"), attempt_id, e,
+                key="EGRESS_RELAY_SECRET",
+            )
             # The attempt is spent either way: leaving it in ``submitting``
             # would make a call that never left the host look in flight.
             settled = await complete_attempt(

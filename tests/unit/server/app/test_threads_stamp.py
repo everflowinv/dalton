@@ -283,6 +283,32 @@ async def test_stamp_service_with_user_keeps_ownership():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"X-Service-Token": "svc-secret"}])
+async def test_stamp_refuses_a_caller_that_is_not_the_server(headers):
+    """A user's own credential cannot claim a chat's id: the pair is unique
+    across every user, so only a channel gateway stamps one."""
+    app = _real_app()
+    with (
+        patch(f"{AUTH_MOD}._SERVICE_TOKEN", "svc-secret"),
+        patch(f"{AUTH_MOD}.get_current_user_id", new=AsyncMock(return_value=USER)),
+        patch(f"{AUTH_MOD}.is_server_request", return_value=False),
+        as_owner(THREADS_MOD),
+        patch(
+            f"{THREADS_MOD}.update_thread_external_id", new=AsyncMock()
+        ) as m,
+    ):
+        resp = await _put(
+            app, {"platform": "slack", "external_id": "C123:t1"}, headers=headers
+        )
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == (
+        "Only a channel integration may stamp a thread's external id."
+    )
+    m.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_stamp_service_conflict_still_409():
     """The service path surfaces the same 409 conflict body as the user path."""
     app = _stamp_app(None)
@@ -316,6 +342,8 @@ async def test_stamp_real_service_token_no_user_id():
     row = _thread_row(platform="telegram", external_id="chat:42")
     with (
         patch("src.server.utils.api._SERVICE_TOKEN", "svc-secret"),
+        # DALTON-HOOK(share-redaction): api.is_server_request reads INTERNAL_SERVICE_TOKEN from env
+        patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": "svc-secret"}),
         as_owner(THREADS_MOD) as owner,
         patch(
             f"{THREADS_MOD}.update_thread_external_id",
@@ -341,6 +369,8 @@ async def test_stamp_real_service_token_with_user_enforces_ownership():
     row = _thread_row(platform="telegram", external_id="chat:42")
     with (
         patch("src.server.utils.api._SERVICE_TOKEN", "svc-secret"),
+        # DALTON-HOOK(share-redaction): api.is_server_request reads INTERNAL_SERVICE_TOKEN from env
+        patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": "svc-secret"}),
         as_owner(THREADS_MOD) as owner,
         patch(
             f"{THREADS_MOD}.update_thread_external_id",
