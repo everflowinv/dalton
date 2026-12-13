@@ -42,12 +42,12 @@ def test_native_overlay_does_not_collide_with_upstream():
     assert native is not None
 
     native_models = native.get("models") or {}
-    # DALTON-HOOK(llm-overlay): claude-fable-5-2{,-oauth} and gpt-6.2-{astra,sol}{,-oauth} graduated into
-    # upstream; gemini-4-neon-{low,medium,high,xhigh}-oauth added; gemini-3.8-flash-{low,medium,high}-oauth,
-    # gemini-3-flash-oauth, grok-4.3-oauth, gemini-4-argon-{low,medium,high}-oauth, and
-    # gpt-oss-120b-medium-oauth removed; glm-5.4-plan and glm-5.4 added (31);
-    # gpt-6.3-astra{,-oauth} added (31 + 2 = 33).
-    assert len(native_models) == 33
+    # DALTON-HOOK(llm-overlay): claude-fable-5-2{,-oauth}, gpt-6.2-{astra,sol}{,-oauth}, and
+    # gpt-6.3-astra{,-oauth} graduated into upstream; gemini-4-neon-{low,medium,high,xhigh}-oauth
+    # added; gemini-3.8-flash-{low,medium,high}-oauth, gemini-3-flash-oauth, grok-4.3-oauth,
+    # gemini-4-argon-{low,medium,high}-oauth, and gpt-oss-120b-medium-oauth removed;
+    # glm-5.4-plan and glm-5.4 added (31).
+    assert len(native_models) == 31
     overlap = set(native_models) & set(upstream_models)
     # The Grok subscription keys are Dalton's pinned routes: upstream grew
     # same-named entries on its own grok-oauth (api.x.ai) line, and the
@@ -2162,7 +2162,7 @@ def test_inherit_antigravity_gemini_ratings_leaves_non_antigravity_unchanged():
         # Non-Antigravity and non-Gemini entries must remain untouched
         "gemini-4-neon-custom": {"provider": "openrouter", "model_id": "gemini-4-neon-high"},
         "muse-ember-1.0-oauth": {"provider": "muse-oauth", "model_id": "muse-ember-1.0"},
-        "gpt-6.2-astra-oauth": {"provider": "codex-oauth", "model_id": "gpt-6.2-astra"},
+        "gpt-6.3-astra-oauth": {"provider": "codex-oauth", "model_id": "gpt-6.3-astra"},
     }
 
     updated = inherit_antigravity_gemini_ratings(catalog)
@@ -2179,7 +2179,7 @@ def test_inherit_antigravity_gemini_ratings_leaves_non_antigravity_unchanged():
     assert catalog["gemini-4-hydrogen-high-oauth"]["speed"] == 2
     assert "plain_language" not in catalog["gemini-4-hydrogen-high-oauth"]
     # Non-Antigravity entries remain untouched
-    for key in ("gemini-4-neon-custom", "muse-ember-1.0-oauth", "gpt-6.2-astra-oauth"):
+    for key in ("gemini-4-neon-custom", "muse-ember-1.0-oauth", "gpt-6.3-astra-oauth"):
         assert "intelligence" not in catalog[key]
         assert "speed" not in catalog[key]
         assert "plain_language" not in catalog[key]
@@ -2215,10 +2215,7 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
         "claude-opus-5-5-low-oauth": (5, 3, 4),
         "claude-opus-5-5-medium-oauth": (5, 3, 4),
         "claude-opus-5-5-high-oauth": (5, 2, 4),
-        # GPT-6.2 Astra: intelligence=5, speed=2, plain_language=3
-        "gpt-6.2-astra": (5, 2, 3),
-        "gpt-6.2-astra-oauth": (5, 2, 3),
-        # GPT-6.3 Astra: same ratings as 6.2 Astra
+        # GPT-6.3 Astra: intelligence=5, speed=2, plain_language=3
         "gpt-6.3-astra": (5, 2, 3),
         "gpt-6.3-astra-oauth": (5, 2, 3),
         # GPT-6.2 Sol: intelligence=4, speed=3, plain_language=3
@@ -2230,7 +2227,6 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
         "gemini-4-neon",
         "gemini-4-carbon",
         "claude-opus-5-5",
-        "gpt-6.2-astra",
         "gpt-6.3-astra",
         "gpt-6.2-sol",
     )

@@ -1097,16 +1097,18 @@ def get_xai_oauth_client_id() -> str:
 # 2026-10-23, minimum 1.0.13). Track the installed Grok CLI; override with the env var.
 DEFAULT_XAI_GROK_CLIENT_VERSION = "1.0.67"
 # The Codex backend hides models newer than the client it believes it serves:
-# at 0.164.0 a ChatGPT subscription lists no GPT-6.2 model, at 0.170.0 it lists
-# both (2026-11-18); GPT-6.3 Astra needs 0.177.1 (2026-12-11). One value for
-# the request path and the model list.
-DEFAULT_CODEX_CLIENT_VERSION = "0.177.1"
-
-
+# default reads `client_version` on `codex-oauth` from upstream providers.json
+# via ModelConfig so one value serves the request path and model list; override
+# with DALTON_CODEX_CLIENT_VERSION when needed.
 def get_codex_client_version() -> str:
     """Return the Codex CLI version Dalton presents to the codex backend."""
     raw = os.getenv("DALTON_CODEX_CLIENT_VERSION", "").strip()
-    return raw or DEFAULT_CODEX_CLIENT_VERSION
+    if raw:
+        return raw
+    from src.llms.extension.codex import CODEX_PROVIDER
+    from src.llms.llm import LLM
+
+    return str(LLM.get_model_config().get_provider_info(CODEX_PROVIDER)["client_version"])
 
 
 def get_xai_grok_client_version() -> str:

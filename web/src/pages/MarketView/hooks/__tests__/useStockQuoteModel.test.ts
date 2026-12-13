@@ -1,11 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import type { TFunction } from 'i18next';
+import { QueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
+import { writeQuoteFromWs } from '@/lib/quotes/quoteWriteThrough';
+import type { SnapshotData } from '@/types/market';
 import { getExtendedHoursInfo } from '@/lib/marketUtils';
 import { quoteCurrency, quotePlaces } from '@/lib/bars';
 import { resolveDualName } from '@/lib/displayName';
 import { isLiveRow, resolveFreshnessBadge } from '@/lib/freshness';
 import { isUSEquity } from '../../utils/chartConstants';
 import type { PriceUpdate } from '../useMarketDataWS';
-import { deriveStockQuote, quoteDotState, type ChangeTone, type QuoteStatus, type StockQuoteInputs, type StockQuoteModel } from '../useStockQuoteModel';
+import { deriveStockQuote, quoteDotState, quoteSessionText, type ChangeTone, type QuoteStatus, type StockQuoteInputs, type StockQuoteModel } from '../useStockQuoteModel';
 
 // DALTON-HOOK(extended-hours-quotes): Verbatim pre-refactor deriveStockQuote from .agy/legacy_useStockQuoteModel.ts (only function name changed).
 function toneOf(n: number | null | undefined): ChangeTone {
@@ -211,6 +216,150 @@ describe('deriveStockQuote', () => {
     expect(deriveStockQuote({ ...base, symbol: '0700.HK', wsStatus: 'connected', wsHasData: true }).status).toBe('delayed');
   });
 
+  it('overnight: headlines the previous close and keeps the overnight move in ext', () => {
+    const q = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', overnight: true, providers: [] },
+      marketPhase: 'overnight',
+      snapshot: { symbol: 'AMD', price: 102, previous_close: 100, overnight_trading_change: 2, overnight_trading_change_percent: 2, last_minute_close: 102, source: 'x' },
+      realTimePrice: { ...row, price: 102, change: 2, changePercent: 2 },
+    });
+    expect(q.ext).toMatchObject({ type: 'overnight', label: 'Overnight', price: 102, change: 2 });
+    expect(q.headline).toEqual({ price: 100, change: null, pct: null, tone: '' });
+    expect(q.status).toBe('delayed');
+    expect(q.phase).toBe('overnight');
+  });
+
+  it('overnight: a regular-only row keeps its close as the headline once a tick replaces its price', () => {
+    // A source that stops at the regular close prices the row at it (105);
+    // the night's first tick (106) is written through into the same row.
+    vi.useFakeTimers();
+    try {
+      const tickTime = Date.parse('2026-12-07T21:05:00-05:00');
+      vi.setSystemTime(new Date(tickTime));
+      const qc = new QueryClient();
+      const key = queryKeys.quote.detail('AMD');
+      qc.setQueryData(key, { symbol: 'AMD', price: 105, previous_close: 100, change: 5, change_percent: 5, regular_only: true, source: 'fmp' });
+      writeQuoteFromWs(qc, 'AMD', { price: 106, change: 1, changePercent: 100 / 105, extended: true });
+      const q = deriveStockQuote({
+        ...base,
+        marketStatus: { market: 'extended-hours', overnight: true, providers: [] },
+        marketPhase: 'overnight',
+        snapshot: qc.getQueryData<SnapshotData>(key)!,
+        realTimePrice: { ...row, price: 106, change: 1, changePercent: 100 / 105, timestamp: tickTime },
+      });
+      expect(q.headline).toMatchObject({ price: 105, change: 5 });
+      expect(q.ext).toMatchObject({ type: 'overnight', price: 106, change: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // DALTON-HOOK(extended-hours-quotes): Reject stale after-hours ticks in the company page overnight branch using the shared overnight-print validator.
+  it('overnight: ignores a cached 19:58 ET after-hours tick (104) at 22:00 ET and keeps REST overnight 106 (+0.95%)', () => {
+    vi.useFakeTimers();
+    try {
+      const T_ah_1958 = Date.parse('2026-12-07T19:58:00-05:00');
+      const T_on_2200 = Date.parse('2026-12-07T22:00:00-05:00');
+      vi.setSystemTime(new Date(T_on_2200));
+      const q = deriveStockQuote({
+        ...base,
+        marketStatus: { market: 'extended-hours', overnight: true, afterHours: false, earlyHours: false, providers: [] },
+        marketPhase: 'overnight',
+        snapshot: {
+          symbol: 'AMD',
+          price: 106,
+          previous_close: 105,
+          overnight_trading_change: 1,
+          overnight_trading_change_percent: 100 / 105,
+          source: 'langalpha-data',
+        },
+        realTimePrice: {
+          ...row,
+          price: 104,
+          change: -1,
+          changePercent: -100 / 105,
+          previousClose: 105,
+          timestamp: T_ah_1958,
+        },
+      });
+      expect(q.phase).toBe('overnight');
+      expect(q.headline).toEqual({ price: 105, change: null, pct: null, tone: '' });
+      expect(q.ext).toMatchObject({ type: 'overnight', label: 'Overnight' });
+      expect(q.ext?.price).toBeCloseTo(106, 4);
+      expect(q.ext?.change).toBeCloseTo(1, 4);
+      expect(q.ext?.pct).toBeCloseTo(100 / 105, 4);
+      expect(Math.round((q.ext?.pct ?? 0) * 100) / 100).toBe(0.95);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('overnight: an index, which never trades then, reads closed', () => {
+    const q = deriveStockQuote({ ...base, symbol: '^GSPC', marketPhase: 'overnight' });
+    expect(q.status).toBe('closed');
+    expect(q.phase).toBe('closed');
+  });
+
+  // DALTON-HOOK(extended-hours-quotes): Resolve effective phase once from marketStatus so header session text and quote split always agree during session transitions.
+  it('overnight: resolves phase once from marketStatus so status label and quote split stay consistent when chart marketPhase differs', () => {
+    const t = ((key: string) => key) as unknown as TFunction;
+
+    const qOvernightStatusOnly = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', overnight: true, providers: [] },
+      marketPhase: null,
+      snapshot: { symbol: 'AMD', price: 102, previous_close: 100, overnight_trading_change: 2, overnight_trading_change_percent: 2, source: 'x' },
+      realTimePrice: { ...row, price: 102, change: 2, changePercent: 2 },
+    });
+    expect(qOvernightStatusOnly.phase).toBe('overnight');
+    expect(quoteSessionText(t, qOvernightStatusOnly)).toBe('marketView:quote.overnight');
+    expect(qOvernightStatusOnly.ext).toMatchObject({ type: 'overnight', label: 'Overnight', price: 102, change: 2 });
+    expect(qOvernightStatusOnly.headline).toEqual({ price: 100, change: null, pct: null, tone: '' });
+
+    // Chart switched to overnight while marketStatus still says afterHours: BOTH status label and quote split stay on after-hours consistently.
+    const qChartAhead = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', afterHours: true, earlyHours: false, providers: [] },
+      marketPhase: 'overnight',
+      snapshot: {
+        symbol: 'AMD',
+        price: 105,
+        regular_close: 105,
+        previous_close: 100,
+        regular_trading_change: 5,
+        late_trading_change: 1,
+        late_trading_change_percent: 100 / 105,
+        market_status: 'late_trading',
+      },
+      realTimePrice: { ...row, price: 105, change: 5, changePercent: 5 },
+    });
+    expect(qChartAhead.phase).toBe('post');
+    expect(quoteSessionText(t, qChartAhead)).toBe('marketView:quote.afterHours');
+    expect(qChartAhead.ext).toMatchObject({ type: 'post', label: 'After-Hours', price: 106 });
+
+    // Reverse: marketStatus switched to overnight while chart still says post and snapshot only has post-market data: header says overnight and no stale After-Hours row is rendered.
+    const qStatusAhead = deriveStockQuote({
+      ...base,
+      marketStatus: { market: 'extended-hours', overnight: true, afterHours: false, earlyHours: false, providers: [] },
+      marketPhase: 'post',
+      snapshot: {
+        symbol: 'AMD',
+        price: 105,
+        regular_close: 105,
+        previous_close: 100,
+        regular_trading_change: 5,
+        late_trading_change: 1,
+        late_trading_change_percent: 100 / 105,
+        market_status: 'late_trading',
+      },
+      realTimePrice: { ...row, price: 105, change: 5, changePercent: 5 },
+    });
+    expect(qStatusAhead.phase).toBe('overnight');
+    expect(quoteSessionText(t, qStatusAhead)).toBe('marketView:quote.overnight');
+    expect(qStatusAhead.ext).toBeNull();
+  });
+
   it('carries the live tick time only when the row is a tick', () => {
     expect(deriveStockQuote({ ...base, realTimePrice: row }).tickAt).toBeNull();
     expect(deriveStockQuote({ ...base, realTimePrice: { ...row, timestamp: 1700000000000 } }).tickAt).toBe(1700000000000);
@@ -369,6 +518,12 @@ describe('deriveStockQuote', () => {
           (input.snapshot?.regular_trading_change != null ||
             input.snapshot?.regular_trading_change_percent != null);
 
+        const expectedPhase =
+          input.marketStatus === preStatus ? 'pre'
+            : input.marketStatus === postStatus ? 'post'
+              : input.marketStatus === openStatus ? 'open'
+                : legacy.phase;
+
         if (isPreWithRegularMove && legacy.ext) {
           const expectedPreChange = input.snapshot?.regular_trading_change ?? null;
           const prePriorClose =
@@ -380,10 +535,12 @@ describe('deriveStockQuote', () => {
               : null);
           const expectedPreTone = toneOf(expectedPreChange ?? expectedPrePct);
 
-          // Explicitly list the 6 allowed pre-market exception fields:
+          // Explicitly list the allowed exception fields:
+          // phase (resolved once from marketStatus) + the 6 pre-market prior-session fields:
           // headline.change, headline.pct, headline.tone, ext.settledChange, ext.settledChangePct, ext.settledTone
           expect(actual).toEqual({
             ...legacy,
+            phase: expectedPhase,
             headline: {
               ...legacy.headline,
               change: expectedPreChange,
@@ -398,7 +555,7 @@ describe('deriveStockQuote', () => {
             },
           });
         } else {
-          expect(actual).toEqual(legacy);
+          expect(actual).toEqual({ ...legacy, phase: expectedPhase });
         }
       }
     }
@@ -431,5 +588,15 @@ describe('quoteDotState', () => {
   it('reads a current REST print as realtime and leaves the venue states alone', () => {
     expect(dot({ symbol: 'AMD', freshness: { label: 'live', measured: true } })).toBe('realtime');
     expect(quoteDotState(deriveStockQuote({ ...base, marketPhase: 'closed', snapshot: { symbol: 'AMD', freshness: { label: 'stale', measured: true } } }))).toBe('closed');
+  });
+});
+
+describe('quoteSessionText', () => {
+  const t = ((key: string) => key) as unknown as TFunction;
+  it('names the overnight session, live feed or not, rather than reading Live or Delayed', () => {
+    const live = deriveStockQuote({ ...base, wsStatus: 'connected', wsHasData: true, marketPhase: 'overnight' });
+    expect(live.status).toBe('live');
+    expect(quoteSessionText(t, live)).toBe('marketView:quote.overnight');
+    expect(quoteSessionText(t, deriveStockQuote({ ...base, marketPhase: 'overnight' }))).toBe('marketView:quote.overnight');
   });
 });

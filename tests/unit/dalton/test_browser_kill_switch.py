@@ -244,6 +244,7 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
         "expires_in": None,
         "local_url": None,
         "native": False,
+        "no_xvfb": None,
     }
     assert view_no_start.status_code == 200
     assert view_no_start.json() == expected_unavailable
@@ -254,7 +255,7 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
     assert control.status_code == 200
     assert control.json() == {"held": False}
     assert navigate.status_code == 200
-    assert navigate.json() == {"done": False, "reason": "not_running"}
+    assert navigate.json() == {"done": False, "reason": "not_running", "tab": None}
     acquire.assert_not_awaited()
     if_running.assert_not_awaited()
 
@@ -266,9 +267,9 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
     assert await browser_view_module.browser_control(sandbox, holder="view-1", action="take") is False
     assert (
         await browser_view_module.browser_navigate(
-            sandbox, holder="view-1", action="open", address="https://example.com"
+            sandbox, holder="view-1", action="open", argument="https://example.com"
         )
-        == "not_running"
+        == browser_view_module.Navigation(False, "not_running")
     )
     browser_view_module.install_soon(sandbox)
     assert not getattr(sandbox, browser_view_module._INSTALL_STARTED, False)

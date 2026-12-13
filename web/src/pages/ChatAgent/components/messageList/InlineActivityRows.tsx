@@ -13,6 +13,8 @@ import { useLaNames } from '../../hooks/useLaNames';
 import { FailedIconBadge, RunningIcon } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ToolActivityItem, LiveState, PreparingCall } from './activityTypes';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
+import { isCommandTool } from '../commands/commandWords';
 
 const DIM = TWEEN.quick;
 
@@ -53,7 +55,7 @@ export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: 
 
   return (
     <motion.div
-      className={`nrow ${stateClass} flex items-center gap-2 pl-3 pr-3 py-1.5`}
+      className={`nrow ${stateClass} flex flex-wrap items-center gap-2 pl-3 pr-3 py-1.5`}
       animate={{ opacity: isInProgress ? 1 : 0.7 }}
       transition={DIM}
       style={{ fontSize: '0.8125rem', color: 'var(--Labels-Secondary)' }}
@@ -65,7 +67,7 @@ export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: 
         {/* DALTON-HOOK(empty-turn-guard): use discarded-aware failedLabel */}
         <FailedIconBadge failed={liveState === 'failed'} label={failedLabel} />
       </div>
-      <SwapCell swapKey={isInProgress ? 'running' : 'settled'} className="flex-1" layerClassName="flex items-center gap-2">
+      <SwapCell swapKey={isInProgress ? 'running' : 'settled'} className="min-w-0 flex-1" layerClassName="flex items-center gap-2">
         {isInProgress ? (
           <TextShimmer
             as="span"
@@ -86,6 +88,8 @@ export const ToolCallLiveRow = memo(function ToolCallLiveRow({ tc, liveState }: 
           </>
         )}
       </SwapCell>
+      {/* Its own line under the title, in from the icon. */}
+      {isCommandTool(toolName) && <ToolCallProgress toolCallId={tc.toolCallId} density="regular" className="basis-full pl-7" />}
     </motion.div>
   );
 });

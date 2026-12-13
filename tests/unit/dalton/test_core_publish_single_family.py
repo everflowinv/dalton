@@ -250,7 +250,7 @@ class TestUnifiedEffectiveRoleModelResolution:
             {
                 "u-core": {
                     "model_preference": {
-                        "preferred_model": "gpt-6.2-astra",
+                        "preferred_model": "gpt-6.2-sol",
                         "preferred_background_model": "gpt-6-luna",
                     }
                 }
@@ -261,9 +261,9 @@ class TestUnifiedEffectiveRoleModelResolution:
         # Assist prefers background slot; audit, language & reviewer prefer primary slot.
         assert await assist_mod.resolve_assist_model(role="assist", user_id="u-core") == "gpt-6-luna"
         assert await mp_mod.resolve_dalton_assist_model("u-core") == "gpt-6-luna"
-        assert await mp_mod.resolve_dalton_audit_model("u-core") == "gpt-6.2-astra"
-        assert await mp_mod.resolve_dalton_language_model("u-core") == "gpt-6.2-astra"
-        assert await resolve_effective_role_model(role="reviewer", user_id="u-core") == "gpt-6.2-astra"
+        assert await mp_mod.resolve_dalton_audit_model("u-core") == "gpt-6.2-sol"
+        assert await mp_mod.resolve_dalton_language_model("u-core") == "gpt-6.2-sol"
+        assert await resolve_effective_role_model(role="reviewer", user_id="u-core") == "gpt-6.2-sol"
 
     @pytest.mark.asyncio
     async def test_core_single_custom_gateway_model_serves_all_roles(
@@ -382,10 +382,10 @@ class TestUnifiedEffectiveRoleModelResolution:
             "dalton_model_default",
             create_autospec(
                 orig_default,
-                side_effect=lambda key: "gpt-6.2-astra" if key == "dalton_assist_model" else None,
+                side_effect=lambda key: "gpt-6.2-sol" if key == "dalton_assist_model" else None,
             ),
         )
-        assert await resolve_effective_role_model(role="assist", deployment_only=True) == "gpt-6.2-astra"
+        assert await resolve_effective_role_model(role="assist", deployment_only=True) == "gpt-6.2-sol"
 
         # Skips forbidden contributor model and picks next usable configured deployment model.
         monkeypatch.setattr(
@@ -396,11 +396,11 @@ class TestUnifiedEffectiveRoleModelResolution:
                 side_effect=lambda key: (
                     "muse-spark-1.3-contributor-oauth"
                     if key == "dalton_language_model"
-                    else ("gpt-6.2-astra" if key == "dalton_audit_model" else None)
+                    else ("gpt-6.2-sol" if key == "dalton_audit_model" else None)
                 ),
             ),
         )
-        assert await resolve_effective_role_model(role="language", deployment_only=True) == "gpt-6.2-astra"
+        assert await resolve_effective_role_model(role="language", deployment_only=True) == "gpt-6.2-sol"
 
     @pytest.mark.asyncio
     async def test_everflow_keeps_existing_role_defaults_and_no_primary_fallback(
@@ -441,8 +441,8 @@ class TestRolePolicyCheckByProfile:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _set_profile(monkeypatch, app_env="core")
-        cfg = {"llm": {"name": "gpt-6.2-astra", "background": "gpt-6.2-astra"}}
-        warnings = check_roles(cfg, reviewer_models=[], available_models={"gpt-6.2-astra"})
+        cfg = {"llm": {"name": "gpt-6.2-sol", "background": "gpt-6.2-sol"}}
+        warnings = check_roles(cfg, reviewer_models=[], available_models={"gpt-6.2-sol"})
         codes = {w["code"] for w in warnings}
         assert "reviewer_same_family" not in codes
         assert "audit_model_missing" not in codes
@@ -459,7 +459,7 @@ class TestRolePolicyCheckByProfile:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _set_profile(monkeypatch, app_env="dalton")
-        cfg = {"llm": {"name": "gpt-6.2-astra-oauth"}}
+        cfg = {"llm": {"name": "gpt-6.3-astra-oauth"}}
         warnings = check_roles(cfg, reviewer_models=["gpt-6.2-sol-oauth"])
         codes = {w["code"] for w in warnings}
         assert "reviewer_same_family" in codes
@@ -489,7 +489,7 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
         # Built-in provider with a custom base_url override also classifies as "unknown".
         assert (
             family_of_for_config(
-                "gpt-6.2-astra",
+                "gpt-6.2-sol",
                 model_pref={},
                 base_urls={"openai": "https://proxy.corp.test/v1"},
             )
@@ -504,7 +504,7 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
         }
         assert family_of_for_config("corp-research-alias", model_pref=first_party_pref) == "anthropic-claude"
 
-        # Core review: author gpt-6.2-astra + reviewer claude-gateway-alias -> unknown_family (NOT cross_family).
+        # Core review: author gpt-6.2-sol + reviewer claude-gateway-alias -> unknown_family (NOT cross_family).
         _set_profile(monkeypatch, app_env="core")
         _mock_user_prefs(
             monkeypatch,
@@ -516,10 +516,10 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
         _patch_complete_pass(monkeypatch, called)
         res_core = await run_review(
             user_id="u-spoof",
-            author_model="gpt-6.2-astra",
+            author_model="gpt-6.2-sol",
             bundle=_sample_bundle(),
             candidates=["claude-gateway-alias"],
-            available_models={"gpt-6.2-astra", "claude-gateway-alias"},
+            available_models={"gpt-6.2-sol", "claude-gateway-alias"},
         )
         assert res_core.status == "done"
         assert res_core.family == "unknown"
@@ -527,15 +527,15 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
 
         # Everflow restores original name-based family_of (never reads user/holder custom config or base_urls).
         _set_profile(monkeypatch, app_env="dalton")
-        assert await resolve_model_family("gpt-6.2-astra", user_id="u-spoof") == "openai-gpt"
+        assert await resolve_model_family("gpt-6.2-sol", user_id="u-spoof") == "openai-gpt"
         assert await resolve_model_family("claude-gateway-alias", user_id="u-spoof") == "anthropic-claude"
         # Unknown-named models are still rejected in Everflow as before.
         res_ef = await run_review(
             user_id="u-spoof",
             author_model="acme-gateway-llm",
             bundle=_sample_bundle(),
-            candidates=["gpt-6.2-astra"],
-            available_models={"acme-gateway-llm", "gpt-6.2-astra"},
+            candidates=["gpt-6.2-sol"],
+            available_models={"acme-gateway-llm", "gpt-6.2-sol"},
         )
         assert res_ef.status == "unavailable"
 
@@ -547,32 +547,32 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
         _set_profile(monkeypatch, app_env="core")
         _mock_user_prefs(
             monkeypatch,
-            {"u-core": {"model_preference": {"preferred_model": "gpt-6.2-astra"}}},
+            {"u-core": {"model_preference": {"preferred_model": "gpt-6.2-sol"}}},
             keys_by_user={"u-core": {"byok_enabled": True, "keys": {"openai": "sk-o"}, "base_urls": {}}},
         )
         called: list[str] = []
         _patch_complete_pass(monkeypatch, called)
 
         assert await pick_reviewer_model(
-            "gpt-6.2-astra",
-            candidates=["gpt-6.2-astra"],
-            available_models={"gpt-6.2-astra"},
+            "gpt-6.2-sol",
+            candidates=["gpt-6.2-sol"],
+            available_models={"gpt-6.2-sol"},
             user_id="u-core",
-        ) == "gpt-6.2-astra"
+        ) == "gpt-6.2-sol"
 
         res = await run_review(
             user_id="u-core",
-            author_model="gpt-6.2-astra",
+            author_model="gpt-6.2-sol",
             bundle=_sample_bundle(),
             candidates=[],
-            available_models={"gpt-6.2-astra"},
+            available_models={"gpt-6.2-sol"},
         )
         assert res.status == "done"
-        assert res.model == "gpt-6.2-astra"
+        assert res.model == "gpt-6.2-sol"
         assert res.family == "openai-gpt"
         assert res.review_mode == "single_family"
         assert res.to_dict()["review_mode"] == "single_family"
-        assert called == ["gpt-6.2-astra"]
+        assert called == ["gpt-6.2-sol"]
 
     @pytest.mark.asyncio
     async def test_core_unknown_family_custom_gateway_completes_review(
@@ -619,7 +619,7 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
             {
                 "u-retry": {
                     "model_preference": {
-                        "preferred_model": "gpt-6.2-astra",
+                        "preferred_model": "gpt-6.2-sol",
                         "custom_providers": [
                             {"name": "acme-gateway", "parent_provider": "openai", "base_url": "https://gw.acme.test/v1"}
                         ],
@@ -637,20 +637,20 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
                 }
             },
         )
-        # First candidate (gpt-6.2-astra) fails; retry excludes tried_models BEFORE selecting
+        # First candidate (gpt-6.2-sol) fails; retry excludes tried_models BEFORE selecting
         # and cleanly picks the customer's usable custom model acme-backup-llm!
         called: list[str] = []
-        _patch_complete_pass(monkeypatch, called, fail_models={"gpt-6.2-astra"})
+        _patch_complete_pass(monkeypatch, called, fail_models={"gpt-6.2-sol"})
 
         res = await run_review(
             user_id="u-retry",
-            author_model="gpt-6.2-astra",
+            author_model="gpt-6.2-sol",
             bundle=_sample_bundle(),
-            candidates=["gpt-6.2-astra"],
-            available_models={"gpt-6.2-astra", "acme-backup-llm"},
+            candidates=["gpt-6.2-sol"],
+            available_models={"gpt-6.2-sol", "acme-backup-llm"},
         )
         assert res.status == "done"
-        assert called == ["gpt-6.2-astra", "acme-backup-llm"]
+        assert called == ["gpt-6.2-sol", "acme-backup-llm"]
         assert res.model == "acme-backup-llm"
         assert res.review_mode == "unknown_family"
 
@@ -668,15 +668,15 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
             user_id="u-two",
             author_model="claude-opus-5-5",
             bundle=_sample_bundle(),
-            candidates=["claude-sonnet-5-5", "gpt-6.2-astra"],
-            available_models={"claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-astra"},
+            candidates=["claude-sonnet-5-5", "gpt-6.2-sol"],
+            available_models={"claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-sol"},
         )
         assert res.status == "done"
-        assert res.model == "gpt-6.2-astra"
+        assert res.model == "gpt-6.2-sol"
         assert res.family == "openai-gpt"
         assert res.review_mode == "cross_family"
         assert res.to_dict()["review_mode"] == "cross_family"
-        assert called == ["gpt-6.2-astra"]
+        assert called == ["gpt-6.2-sol"]
 
     @pytest.mark.asyncio
     async def test_everflow_rejects_single_family_and_unknown_family(
@@ -689,13 +689,13 @@ class TestConfigBasedFamilyAndSingleUnknownReview:
         _patch_complete_pass(monkeypatch, called)
 
         assert await pick_reviewer_model(
-            "gpt-6.2-astra-oauth",
+            "gpt-6.3-astra-oauth",
             candidates=["gpt-6.2-sol-oauth"],
             user_id="u-ef",
         ) is None
         res_single = await run_review(
             user_id="u-ef",
-            author_model="gpt-6.2-astra-oauth",
+            author_model="gpt-6.3-astra-oauth",
             bundle=_sample_bundle(),
             candidates=["gpt-6.2-sol-oauth"],
         )
@@ -783,7 +783,7 @@ class TestAuditTwoRoundLanguageAndBannerDisplay:
             published_date="2026-11-23",
             approver_user_id="pm-1",
             approved_at="2026-11-23T08:00:00Z",
-            reviewer_model="gpt-6.2-astra",
+            reviewer_model="gpt-6.2-sol",
             reviewer_family="openai-gpt",
             publication_id="pub-1",
         )
@@ -809,11 +809,11 @@ class TestAuditTwoRoundLanguageAndBannerDisplay:
         # Everflow profile: restores exact original banner line with no mode suffix (both new & legacy).
         _set_profile(monkeypatch, app_env="dalton")
         ef_new = publish_files.prepend_publication_banner("# Body", **common, review_mode="cross_family")
-        assert "> - **独立审稿**：`gpt-6.2-astra`（`openai-gpt`）· 通过\n" in ef_new
+        assert "> - **独立审稿**：`gpt-6.2-sol`（`openai-gpt`）· 通过\n" in ef_new
         assert "跨家族独立审稿" not in ef_new
 
         ef_legacy = publish_files.prepend_publication_banner("# Body", **common, review_mode=None)
-        assert "> - **独立审稿**：`gpt-6.2-astra`（`openai-gpt`）· 通过\n" in ef_legacy
+        assert "> - **独立审稿**：`gpt-6.2-sol`（`openai-gpt`）· 通过\n" in ef_legacy
         assert "历史记录" not in ef_legacy
 
     @pytest.mark.asyncio
@@ -1104,7 +1104,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
         mock_mc = create_autospec(llm_mod.ModelConfig, instance=True)
         mock_mc.get_display_name.side_effect = lambda p: p.title()
         mock_mc.get_model_metadata.return_value = {
-            "gpt-6.2-astra": {"sdk": "openai", "provider": "openai", "access_type": "api_key"},
+            "gpt-6.2-sol": {"sdk": "openai", "provider": "openai", "access_type": "api_key"},
         }
         mock_mc.llm_config = {}
         mock_mc.flat_providers = {}
@@ -1112,7 +1112,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
         monkeypatch.setattr(
             llm_mod,
             "get_configured_llm_models",
-            create_autospec(llm_mod.get_configured_llm_models, return_value={"openai": ["gpt-6.2-astra"]}),
+            create_autospec(llm_mod.get_configured_llm_models, return_value={"openai": ["gpt-6.2-sol"]}),
         )
         monkeypatch.setattr(
             llm_mod.LLM,
@@ -1133,7 +1133,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
             runtime_mod,
             "agent_config",
             AgentConfig(
-                llm=LLMConfig(name="gpt-6.2-astra"),
+                llm=LLMConfig(name="gpt-6.2-sol"),
                 security=SecurityConfig(),
                 logging=LoggingConfig(),
                 sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
@@ -1413,7 +1413,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
             ef_calls += 1
             return httpx.Response(500)
 
-        base_check = {"success": True, "model": "gpt-6.2-astra"}
+        base_check = {"success": True, "model": "gpt-6.2-sol"}
         ef_res = await probe_mod.probe_tool_calling_for_key_test(
             user_id="u-ef",
             provider="openai",
@@ -2614,7 +2614,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
         _set_profile(monkeypatch, app_env="core")
         _mock_user_prefs(
             monkeypatch,
-            {"u-core": {"model_preference": {"preferred_model": "gpt-6.2-astra"}}},
+            {"u-core": {"model_preference": {"preferred_model": "gpt-6.2-sol"}}},
             keys_by_user={"u-core": {"byok_enabled": True, "keys": {"openai": "sk-o"}, "base_urls": {}}},
         )
-        assert await language_mod.resolve_dalton_language_model("u-core") == "gpt-6.2-astra"
+        assert await language_mod.resolve_dalton_language_model("u-core") == "gpt-6.2-sol"

@@ -13,6 +13,7 @@ import { grouped2 } from '@/lib/format';
 import { fixedUpTo } from '@/lib/bars/currencyDisplay';
 import {
   deriveQuoteDisplay,
+  formatExtendedMoveLine,
   formatSignedPct2,
   roundQuote2,
   type MarketStatusInput,
@@ -98,6 +99,14 @@ export function portfolioRowData(row: PortfolioRow, marketStatus?: MarketStatusI
           ...(extPct !== undefined ? { postMarketChangePercent: extPct } : {}),
         }
       : {}),
+    // DALTON-HOOK(extended-hours-quotes): Attach overnight move fields when the active session is overnight.
+    ...(d?.session === 'overnight' && extPrice !== undefined
+      ? {
+          overnight: extPrice,
+          ...(extChange !== undefined ? { overnightChange: extChange } : {}),
+          ...(extPct !== undefined ? { overnightChangePercent: extPct } : {}),
+        }
+      : {}),
   };
 }
 
@@ -122,12 +131,14 @@ function formatSignedDelta(n: number, places: number): string {
  *  the day's move, so it is not headed as a change. */
 export function serializePortfolioRowsToMarkdown(rows: PortfolioRowData[]): string {
   if (!rows.length) return '_no holdings_';
-  // DALTON-HOOK(extended-hours-quotes): Include session and pre/post-market columns when any holding carries extended-hours quote data.
+  // DALTON-HOOK(extended-hours-quotes): Include session and pre/post/overnight columns when any holding carries extended-hours quote data.
   const includePre = rows.some((r) => r.preMarket !== undefined);
   const includePost = rows.some((r) => r.postMarket !== undefined);
+  const includeOvernight = rows.some((r) => r.overnight !== undefined);
   const includeSession =
     includePre ||
     includePost ||
+    includeOvernight ||
     rows.some((r) => r.session !== undefined && r.session !== 'regular');
   const headers = [
     'symbol',
@@ -138,6 +149,7 @@ export function serializePortfolioRowsToMarkdown(rows: PortfolioRowData[]): stri
     'price',
     ...(includePre ? ['pre-market', 'pre-market%'] : []),
     ...(includePost ? ['post-market', 'post-market%'] : []),
+    ...(includeOvernight ? ['overnight', 'overnight%'] : []),
     'value',
     'unrealized P/L%',
   ];
@@ -146,14 +158,15 @@ export function serializePortfolioRowsToMarkdown(rows: PortfolioRowData[]): stri
     `| ${headers.map(() => '---').join(' | ')} |`,
   ];
   rows.forEach((row) => {
-    // DALTON-HOOK(extended-hours-quotes): Format session and pre/post-market cells in the holdings table.
+    // DALTON-HOOK(extended-hours-quotes): Format session and pre/post/overnight cells in the holdings table.
     const rowIsPost = row.session === 'post' || row.postMarket !== undefined;
-    const rowIsPre = !rowIsPost && (row.session === 'pre' || row.preMarket !== undefined);
+    const rowIsOvernight = !rowIsPost && (row.session === 'overnight' || row.overnight !== undefined);
+    const rowIsPre = !rowIsPost && !rowIsOvernight && (row.session === 'pre' || row.preMarket !== undefined);
     const cells = [
       row.symbol,
       row.currency,
       ...(includeSession
-        ? [rowIsPost ? 'regular close' : rowIsPre ? 'prev close' : 'regular']
+        ? [rowIsPost ? 'regular close' : rowIsPre || rowIsOvernight ? 'prev close' : 'regular']
         : []),
       row.shares != null ? String(row.shares) : '',
       costCell(row),
@@ -168,6 +181,12 @@ export function serializePortfolioRowsToMarkdown(rows: PortfolioRowData[]): stri
         ? [
             row.postMarket !== undefined ? upToOrSignificant(row.postMarket, row.places) : '',
             row.postMarketChangePercent !== undefined ? formatSignedPct2(row.postMarketChangePercent) : '',
+          ]
+        : []),
+      ...(includeOvernight
+        ? [
+            row.overnight !== undefined ? upToOrSignificant(row.overnight, row.places) : '',
+            row.overnightChangePercent !== undefined ? formatSignedPct2(row.overnightChangePercent) : '',
           ]
         : []),
       row.marketValue != null ? row.marketValue.toFixed(2) : '',
@@ -187,9 +206,10 @@ export function serializePortfolioRowToMarkdown(
   const lines = [`**${row.symbol}**`];
   if (row.shares != null) lines.push(`shares ${row.shares}`);
   if (row.averageCost != null) lines.push(`avg cost ${row.costCurrency} ${upToOrSignificant(row.averageCost, COST_PLACES)}`);
-  // DALTON-HOOK(extended-hours-quotes): Include session anchor and pre/post-market quote lines when in extended hours.
+  // DALTON-HOOK(extended-hours-quotes): Include session anchor and pre/post/overnight quote lines when in extended hours.
   const isPost = row.session === 'post' || row.postMarket !== undefined;
-  const isPre = !isPost && (row.session === 'pre' || row.preMarket !== undefined);
+  const isOvernight = !isPost && (row.session === 'overnight' || row.overnight !== undefined);
+  const isPre = !isPost && !isOvernight && (row.session === 'pre' || row.preMarket !== undefined);
   if (row.price != null) {
     const amt = `${row.currency} ${upToOrSignificant(row.price, row.places)}`;
     if (isPost) {
@@ -200,7 +220,7 @@ export function serializePortfolioRowToMarkdown(
             ? ` (${formatSignedPct2(row.changePercent)}) vs prev close`
             : '';
       lines.push(`regular close ${amt}${move}`);
-    } else if (isPre) {
+    } else if (isPre || isOvernight) {
       const move =
         row.change !== undefined && row.changePercent !== undefined
           ? ` ${formatSignedDelta(row.change, row.places)} (${formatSignedPct2(row.changePercent)} prior session)`
@@ -231,6 +251,10 @@ export function serializePortfolioRowToMarkdown(
           ? ` (${formatSignedPct2(row.postMarketChangePercent)} vs regular close)`
           : '';
     lines.push(`post-market ${extAmt}${extMove}`);
+  }
+  // DALTON-HOOK(extended-hours-quotes): Format overnight price and move vs previous close.
+  if (row.overnight !== undefined) {
+    lines.push(formatExtendedMoveLine('overnight', `${row.currency} ${upToOrSignificant(row.overnight, row.places)}`, row.overnightChange, row.overnightChangePercent, 'vs prev close', (n) => formatSignedDelta(n, row.places)));
   }
   if (row.marketValue != null) lines.push(`value ${row.currency} ${row.marketValue.toFixed(2)}`);
   if (row.unrealizedPlPercent != null) lines.push(`unrealized P/L ${plCell(row.unrealizedPlPercent)}`);

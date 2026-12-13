@@ -1445,10 +1445,10 @@ def test_provider_breakdown_uses_stamped_identity_and_cash_vs_nominal_classifica
 
     monkeypatch.setattr(LLM, "_model_config", None)
 
-    # 1. Custom cash alias reusing a subscription display name (`muse-spark-1.3-oauth` -> `openai` / `gpt-6.2-astra` via BYOK; gpt-6-astra's price card was dropped upstream in sync8)
+    # 1. Custom cash alias reusing a subscription display name (`muse-spark-1.3-oauth` -> `openai` / `gpt-6.3-astra` via BYOK; gpt-6-astra's price card was dropped upstream in sync8)
     cash_alias_record = {
         "model_name": "muse-spark-1.3-oauth",
-        "pricing_model_id": "gpt-6.2-astra",
+        "pricing_model_id": "gpt-6.3-astra",
         "pricing_provider": "openai",
         "billing_type": "byok",
         "usage": {"input_tokens": 1_000, "output_tokens": 100, "cached_tokens": 0},
@@ -1457,7 +1457,7 @@ def test_provider_breakdown_uses_stamped_identity_and_cash_vs_nominal_classifica
     assert tracked_cash["total_cost"] == pytest.approx(0.012)
     assert tracked_cash["platform_cost"] == 0.0
     assert tracked_cash["notional_cost"] == 0.0
-    assert tracked_cash["per_call_costs"][0]["pricing_model_id"] == "gpt-6.2-astra"
+    assert tracked_cash["per_call_costs"][0]["pricing_model_id"] == "gpt-6.3-astra"
     assert tracked_cash["per_call_costs"][0]["pricing_provider"] == "openai"
 
     cash_rows = [{"token_usage": tracked_cash}]

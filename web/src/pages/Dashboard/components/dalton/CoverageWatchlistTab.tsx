@@ -25,6 +25,7 @@ import {
   deriveQuoteDisplay,
   formatSignedPct2,
   roundQuote2,
+  SESSION_LABEL,
   useQuotes,
   type MarketStatusInput,
 } from '@/lib/quotes';
@@ -299,7 +300,7 @@ export function CoverageWatchlistRowItem({
   const code = quoteCurrency(item.currency, item.symbol, item.assetClass);
   const quoteDisplay = deriveQuoteDisplay(item, marketStatus);
   const extType = quoteDisplay.session === 'regular' ? null : quoteDisplay.session;
-  const extLabel = extType === 'pre' ? 'PM' : extType === 'post' ? 'AH' : null;
+  const extLabel = extType ? SESSION_LABEL[extType].short : null;
   const mainPrice = quoteDisplay.mainPrice;
   const mainChangePct = quoteDisplay.mainChangePct;
   const extDisplayPrice = quoteDisplay.extPrice;

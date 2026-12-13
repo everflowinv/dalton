@@ -99,10 +99,9 @@ def load_upstream_bare_pricing() -> dict[str, dict[str, Any]]:
 FETCH_TIMEOUT_S = 15.0
 
 # The codex backend filters newer models out of /models unless client_version
-# >= 0.155.0 (wire-verified by lead); pin a recent codex_cli_rs release so the
-# full list comes back, and send the same version in the User-Agent.
-# Same version as the request path (src.dalton.settings.get_codex_client_version).
-from src.dalton.settings import DEFAULT_CODEX_CLIENT_VERSION as CODEX_LIST_CLIENT_VERSION  # noqa: E402,F401
+# >= 0.155.0 (wire-verified by lead); read the manifest's client_version (or
+# DALTON_CODEX_CLIENT_VERSION override) via get_codex_client_version so the
+# request path and model list never disagree.
 from src.dalton.settings import get_codex_client_version  # noqa: E402
 
 # Display names for the settings card; order fixes the card's row order.
@@ -219,7 +218,7 @@ async def fetch_codex_models(
     """GET `{base}/models` on the ChatGPT codex backend (`{"models":[{"slug":…}]}`)."""
     # The backend gates newer models on first-party client headers and on
     # client_version >= 0.155.0; both mirror what `_get_codex_llm` sends
-    # (src/llms/llm.py), with the version pinned to CODEX_LIST_CLIENT_VERSION.
+    # (src/llms/llm.py), with the version from get_codex_client_version().
     headers: dict[str, str] = {
         "Authorization": f"Bearer {access_token}",
         "Accept": "application/json",

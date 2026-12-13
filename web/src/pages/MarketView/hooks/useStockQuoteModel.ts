@@ -9,9 +9,9 @@
 import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { DASH } from '@/lib/format';
-import { deriveQuoteDisplay } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
-import type { SessionQuote } from '@/lib/marketUtils';
-import { fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
+import { deriveOvernightCompanyQuote, deriveQuoteDisplay, SESSION_LABEL } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
+import { marketPhase as marketStatusPhase, type SessionQuote } from '@/lib/marketUtils'; // DALTON-HOOK(extended-hours-quotes)
+import { effectivePhase, fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
 import { resolveDualName, type SymbolDisplayOverride } from '@/lib/displayName';
 import { providerLabel } from '@/lib/providerLabels';
 import { FRESHNESS_TONE, freshnessSpecText, isLiveRow, resolveFreshnessBadge, type FreshnessSpec } from '@/lib/freshness';
@@ -29,7 +29,7 @@ export interface StockQuoteInputs {
   marketStatus: Record<string, unknown> | null;
   wsStatus: ConnectionStatus;
   wsHasData?: boolean;
-  /** Venue market phase (`pre|open|post|closed`) from the chart's bars responses; null until known. */
+  /** Venue market phase (`overnight|pre|open|post|closed`) from the chart's bars responses; null until known. */
   marketPhase?: string | null;
   /** A clicked search hit: a complete name source, never mixed with a stockInfo that may still hold the previous symbol. */
   displayOverride?: SymbolDisplayOverride | null;
@@ -60,7 +60,7 @@ export interface StockQuoteModel {
   places: number;
   /** Feed freshness for the dot: a closed venue wins over the live feed; an unknown phase reads as delayed. */
   status: QuoteStatus;
-  /** Venue calendar phase (`pre|open|post|closed`), which names the session label; null until known. */
+  /** Venue calendar phase (`overnight|pre|open|post|closed`), which names the session label; null until known. */
   phase: string | null;
   /** When the live tick arrived, for the time beside the Live badge. */
   tickAt: number | null;
@@ -122,42 +122,58 @@ export function deriveStockQuote({
   // timestamp; quote rows don't) overrides the derived ext price.
   // DALTON-HOOK(extended-hours-quotes): Delegate headline and extended-hours derivation to shared deriveQuoteDisplay; company page only treats realTimePrice.timestamp as a live tick.
   const tickAt = (realTimePrice as PriceUpdate | null)?.timestamp ?? null;
-  const quoteRow = snapshot
-    ? {
-        ...snapshot,
-        live_tick_at: null,
-        liveTickAt: null,
-        ...(quoteData?.previousClose != null ? { fallbackPreviousClose: quoteData.previousClose } : {}),
-      }
+  const statusPhase = isUSEquity(symbol) ? marketStatusPhase(marketStatus) : 'unknown';
+  const phase = effectivePhase(
+    statusPhase !== 'unknown' ? (statusPhase === 'after' ? 'post' : statusPhase) : marketPhase,
+    symbol,
+  );
+  let ext: StockQuoteModel['ext'] = null;
+  let headline: StockQuoteModel['headline'];
+  // DALTON-HOOK(extended-hours-quotes): overnight split lives in web/src/lib/dalton/quotes/deriveQuoteDisplay.ts.
+  const overnight = phase === 'overnight'
+    ? deriveOvernightCompanyQuote({ snapshot, previousClose, tickPrice: realTimePrice?.price, tickAt })
     : null;
-  const liveTick =
-    tickAt != null
-      ? { price: realTimePrice?.price ?? null, change: realTimePrice?.change ?? null, changePercent: realTimePrice?.changePercent ?? null, timestamp: tickAt }
+  if (phase === 'overnight') {
+    headline = overnight?.headline ?? { price, change, pct: changePercent, tone };
+    ext = overnight?.ext ?? null;
+  } else {
+    const quoteRow = snapshot
+      ? {
+          ...snapshot,
+          live_tick_at: null,
+          liveTickAt: null,
+          ...(quoteData?.previousClose != null ? { fallbackPreviousClose: quoteData.previousClose } : {}),
+        }
       : null;
-  const display = deriveQuoteDisplay(quoteRow, marketStatus, liveTick);
-  const extType = display.session === 'regular' ? null : display.session;
-  const settledClose = extType ? display.mainPrice : null;
+    const liveTick =
+      tickAt != null
+        ? { price: realTimePrice?.price ?? null, change: realTimePrice?.change ?? null, changePercent: realTimePrice?.changePercent ?? null, timestamp: tickAt }
+        : null;
+    const display = deriveQuoteDisplay(quoteRow, marketStatus, liveTick);
+    const extType = display.session === 'regular' ? null : display.session;
+    const settledClose = extType ? display.mainPrice : null;
 
-  const ext = extType && settledClose != null && display.extPrice != null && display.extChangePct != null
-    ? {
-        type: extType,
-        label: extType === 'pre' ? 'Pre-Market' : 'After-Hours',
-        price: display.extPrice,
-        change: display.extChange,
-        pct: display.extChangePct,
-        settledClose,
-        settledChange: display.mainChange,
-        settledChangePct: display.mainChangePct,
-        settledTone: toneOf(display.mainChange ?? display.mainChangePct),
-      }
-    : null;
+    ext = extType && settledClose != null && display.extPrice != null && display.extChangePct != null
+      ? {
+          type: extType,
+          label: SESSION_LABEL[extType].long,
+          price: display.extPrice,
+          change: display.extChange,
+          pct: display.extChangePct,
+          settledClose,
+          settledChange: display.mainChange,
+          settledChangePct: display.mainChangePct,
+          settledTone: toneOf(display.mainChange ?? display.mainChangePct),
+        }
+      : null;
 
-  const headline = ext
-    ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
-    : { price, change, pct: changePercent, tone };
+    headline = ext
+      ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
+      : { price, change, pct: changePercent, tone };
+  }
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
-  const status: QuoteStatus = marketPhase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
+  const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
   const providers = (marketStatus?.providers ?? []) as string[];
   const activeSource = isLive ? 'langalpha-data' : (snapshot?.source ?? null);
   const dataSources = activeSource ? [activeSource] : providers;
@@ -178,7 +194,7 @@ export function deriveStockQuote({
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,
-    phase: marketPhase,
+    phase,
     tickAt,
     previousClose,
     open: realTimePrice?.open ?? stockInfo?.Open ?? null,
@@ -212,6 +228,7 @@ export function deriveStockQuote({
  */
 export function quoteSessionText(t: TFunction, q: StockQuoteModel): string {
   if (q.status === 'closed') return t('marketView:quote.closed');
+  if (q.phase === 'overnight') return t('marketView:quote.overnight');
   if (q.phase === 'pre') return t('marketView:quote.preMarket');
   if (q.phase === 'post') return t('marketView:quote.afterHours');
   if (q.status === 'live') return t('marketView:quote.live');

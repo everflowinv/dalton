@@ -8,29 +8,15 @@ exchange timezone.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-_EXCHANGE_TZ_BY_SUFFIX: tuple[tuple[str, str], ...] = (
-    (".HK", "Asia/Hong_Kong"),
-    (".SS", "Asia/Shanghai"),
-    (".SZ", "Asia/Shanghai"),
-    (".SH", "Asia/Shanghai"),
-    (".BJ", "Asia/Shanghai"),
-    (".T", "Asia/Tokyo"),
-    (".JP", "Asia/Tokyo"),
-    (".L", "Europe/London"),
-)
-_DEFAULT_EXCHANGE_TZ = "America/New_York"
+from src.data_client.normalize import bar_date_labeler, symbol_timezone, symbol_trade_date
 
-# Preload exchange ZoneInfo objects once at module import time so runtime
-# indicator / custom-column evaluation operates purely in memory (zero file I/O).
+_DEFAULT_EXCHANGE_TZ = "America/New_York"
 _PRELOADED_DEFAULT_TZ: ZoneInfo = ZoneInfo(_DEFAULT_EXCHANGE_TZ)
-_PRELOADED_EXCHANGE_TZ_BY_SUFFIX: tuple[tuple[str, ZoneInfo], ...] = tuple(
-    (suffix, ZoneInfo(tz_name)) for suffix, tz_name in _EXCHANGE_TZ_BY_SUFFIX
-)
 
 
 _EXCHANGE_MIC_BY_SUFFIX: tuple[tuple[str, str], ...] = (
@@ -73,12 +59,11 @@ def _is_exchange_trading_day(d: date, symbol: str | None) -> bool:
 
 
 def exchange_timezone_for_symbol(symbol: str | None) -> ZoneInfo:
-    """Resolve the preloaded exchange ``ZoneInfo`` for ``symbol`` (pure in-memory lookup)."""
+    """Resolve the exchange ``ZoneInfo`` for ``symbol`` via upstream ``symbol_timezone``."""
     sym = str(symbol or "").strip().upper()
-    for suffix, tz_obj in _PRELOADED_EXCHANGE_TZ_BY_SUFFIX:
-        if sym.endswith(suffix):
-            return tz_obj
-    return _PRELOADED_DEFAULT_TZ
+    if not sym:
+        return _PRELOADED_DEFAULT_TZ
+    return symbol_timezone(sym)
 
 
 def _to_float(val: Any) -> float | None:
@@ -188,6 +173,30 @@ def _parse_timestamp_ms(raw: Any, *, tz: ZoneInfo | None = None) -> int | None:
     return None
 
 
+def _resolve_trade_date(
+    raw: Any,
+    symbol: str | None,
+    tz: ZoneInfo,
+    *,
+    label_date: Callable[[float], str] | None = None,
+) -> date | None:
+    """Resolve the venue trade date for a daily bar or quote timestamp, reusing upstream rules."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, date) and not isinstance(raw, datetime):
+        return raw
+    if isinstance(raw, str) and len(raw.strip()) == 10:
+        return _parse_date_in_tz(raw, tz)
+    if label_date is not None or symbol:
+        ts_ms = _parse_timestamp_ms(raw, tz=tz)
+        if ts_ms is not None:
+            if label_date is not None:
+                return date.fromisoformat(label_date(ts_ms))
+            assert symbol is not None
+            return symbol_trade_date(symbol, ts_ms)
+    return _parse_date_in_tz(raw, tz)
+
+
 def _bar_raw_ts(bar: Mapping[str, Any]) -> Any:
     raw = bar.get("timestamp")
     if raw is None:
@@ -197,14 +206,20 @@ def _bar_raw_ts(bar: Mapping[str, Any]) -> Any:
     return raw
 
 
-def _bar_date(bar: Mapping[str, Any], *, tz: ZoneInfo | None = None) -> date | None:
+def _bar_date(
+    bar: Mapping[str, Any],
+    *,
+    tz: ZoneInfo | None = None,
+    symbol: str | None = None,
+    label_date: Callable[[float], str] | None = None,
+) -> date | None:
     eff_tz = tz or _PRELOADED_DEFAULT_TZ
     raw = bar.get("date")
     if raw is None:
         raw = bar.get("time")
     if raw is None:
         raw = bar.get("timestamp")
-    return _parse_date_in_tz(raw, eff_tz)
+    return _resolve_trade_date(raw, symbol, eff_tz, label_date=label_date)
 
 
 def _bar_close(bar: Mapping[str, Any]) -> float | None:
@@ -277,13 +292,21 @@ def compute_symbol_metrics(
 ) -> dict[str, Any]:
     """Compute Batch-1 watchlist indicators from split-adjusted daily bars + live snapshot."""
     tz = exchange_timezone_for_symbol(symbol)
+    label_date = bar_date_labeler(symbol, intraday=False) if symbol else None
     raw_parsed: list[tuple[date | None, float, float | None, float | None, float | None, Any]] = []
     for bar in bars:
         c = _bar_close(bar)
         if c is None or c <= 0:
             continue
         raw_parsed.append(
-            (_bar_date(bar, tz=tz), c, _bar_high(bar), _bar_low(bar), _bar_volume(bar), _bar_raw_ts(bar))
+            (
+                _bar_date(bar, tz=tz, symbol=symbol, label_date=label_date),
+                c,
+                _bar_high(bar),
+                _bar_low(bar),
+                _bar_volume(bar),
+                _bar_raw_ts(bar),
+            )
         )
 
     # Deduplicate by trade date (keep latest entry per date) and sort ascending
@@ -319,7 +342,7 @@ def compute_symbol_metrics(
         price_ts = None
 
     last_bar_date = parsed[-1][0] if parsed else None
-    quote_trade_date = _parse_date_in_tz(quote_timestamp, tz)
+    quote_trade_date = _resolve_trade_date(quote_timestamp, symbol, tz, label_date=label_date)
     eff_now = now_utc if now_utc is not None else datetime.now(timezone.utc)
     if eff_now.tzinfo is None:
         eff_now = eff_now.replace(tzinfo=timezone.utc)

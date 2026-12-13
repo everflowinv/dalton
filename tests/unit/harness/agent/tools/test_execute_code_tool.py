@@ -307,7 +307,21 @@ class TestSubagent:
         assert msg.artifact["mcp_trace"] == own
 
 
+_PROGRESS_NOTE = (
+    "Import MCP tools: from tools.{server} import {tool}\n\n"
+    "When the code will take more than about half a minute, make it report\n"
+    "progress so the user sees a bar: import job_progress, then for item in\n"
+    'job_progress.track(items, label="Download"): ... For several bars, read\n'
+    ".agents/skills/langalpha-doc/references/progress.md\n\n"
+    "Args:\n"
+)
+
+
 class TestDescription:
+    @pytest.mark.parametrize("hand_off", [True, False])
+    def test_every_agent_is_told_to_report_progress_before_the_args(self, hand_off):
+        assert _PROGRESS_NOTE in code_description(_hand_off() if hand_off else None)
+
     def test_the_main_agent_is_told_a_long_run_moves_to_the_background(self):
         assert code_description(_hand_off()).endswith(
             "Returns:\n"

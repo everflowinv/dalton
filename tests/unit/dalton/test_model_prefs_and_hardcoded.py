@@ -202,7 +202,6 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/notional_pricing.py", "gemini-4-neon-xhigh-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gpt-6-astra-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gpt-6.1-sol-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
-    ("llm/notional_pricing.py", "gpt-6.2-astra-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gpt-6.3-astra-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gpt-6.2-sol-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     # Default model field on ChatAntigravity LangChain wrapper
@@ -537,7 +536,7 @@ async def test_restore_probe_models_budget_fallback_and_complete_empty_model_gua
     )
     assert (
         ps_mod._pick_probe_model(
-            "codex-oauth", ["gpt-6.2-astra-oauth", "gpt-6.2-sol-oauth"], {}
+            "codex-oauth", ["gpt-6.3-astra-oauth", "gpt-6.2-sol-oauth"], {}
         )
         == "gpt-6.2-sol-oauth"
     )

@@ -237,7 +237,8 @@ class TestListModelsResponse:
             if "native_compaction" in entry
         }
         assert kinds["claude-opus-5-5"] == "anthropic"
-        assert kinds["gpt-6.2-astra"] == "openai"
+        # DALTON-HOOK(native-compaction-lines): the overlay hides the GPT-6.3 Astra API route; check a listed OpenAI key route
+        assert kinds["gpt-6.2-sol"] == "openai"
         # The subscription twins serve it as their key routes do.
         # DALTON-HOOK(native-compaction-lines): claude-oauth keeps native compaction off (product decision 6)
         assert metadata["claude-opus-5-5-oauth"]["provider"] == "claude-oauth"

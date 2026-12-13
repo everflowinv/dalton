@@ -79,10 +79,10 @@ async def test_model_block_covers_designated_default_switch_and_fallback_note(
 
     # 1. Fixed/designated model (e.g., automation llm_model)
     client_astra = SimpleNamespace(
-        metadata={"manifest_model": "gpt-6.2-astra", "reasoning_effort": "high"}
+        metadata={"manifest_model": "gpt-6.3-astra", "reasoning_effort": "high"}
     )
-    fixed_label = TurnModel(client=client_astra, name="gpt-6.2-astra", guidance="lean").label
-    assert "gpt-6.2-astra" in fixed_label
+    fixed_label = TurnModel(client=client_astra, name="gpt-6.3-astra", guidance="lean").label
+    assert "gpt-6.3-astra" in fixed_label
     assert "reasoning effort high" in fixed_label
 
     box = {"model": fixed_label}

@@ -10,8 +10,8 @@ import { watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import {
+  buildSerializedQuoteRow,
   deriveQuoteDisplay,
-  roundQuote2,
   type MarketStatusInput,
 } from '@/lib/dalton/quotes/deriveQuoteDisplay'; // DALTON-HOOK(extended-hours-quotes)
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
@@ -41,7 +41,7 @@ export interface WatchlistRow {
   lastMinuteClose?: number | null;
   lastTradePrice?: number | null;
   liveTickAt?: number | null;
-  extType?: 'pre' | 'post' | null;
+  extType?: 'pre' | 'post' | 'overnight' | null;
   extPrice?: number | null;
   extChange?: number | null;
   extPct?: number | null;
@@ -64,52 +64,8 @@ export function watchlistQuoteRow(r: WatchlistRow, marketStatus?: MarketStatusDa
     return { symbol: r.symbol, currency };
   }
 
-  // DALTON-HOOK(extended-hours-quotes): Delegate all session, headline, and extended-hours derivation to deriveQuoteDisplay.
-  const d = deriveQuoteDisplay(r, marketStatus);
-  const mainPrice = d.mainPrice != null ? roundQuote2(d.mainPrice) : undefined;
-  const mainChange = d.mainChange != null ? roundQuote2(d.mainChange) : undefined;
-  const mainChangePct = d.mainChangePct != null ? roundQuote2(d.mainChangePct) : undefined;
-
-  if (d.session === 'regular') {
-    return {
-      symbol: r.symbol,
-      price: mainPrice,
-      change: mainChange,
-      changePercent: mainChangePct,
-      currency,
-    };
-  }
-
-  const extPrice = d.extPrice != null ? roundQuote2(d.extPrice) : undefined;
-  const extChange = d.extChange != null ? roundQuote2(d.extChange) : undefined;
-  const extChangePct = d.extChangePct != null ? roundQuote2(d.extChangePct) : undefined;
-
-  if (d.session === 'post') {
-    return {
-      symbol: r.symbol,
-      session: 'post',
-      price: mainPrice,
-      change: mainChange,
-      changePercent: mainChangePct,
-      postMarket: extPrice,
-      postMarketChange: extChange,
-      postMarketChangePercent: extChangePct,
-      currency,
-    };
-  }
-
-  // DALTON-HOOK(extended-hours-quotes): Return pre-market quote row with settled prevClose and preMarket fields.
-  return {
-    symbol: r.symbol,
-    session: 'pre',
-    price: mainPrice,
-    change: mainChange,
-    changePercent: mainChangePct,
-    preMarket: extPrice,
-    preMarketChange: extChange,
-    preMarketChangePercent: extChangePct,
-    currency,
-  };
+  // DALTON-HOOK(extended-hours-quotes): Delegate session, headline, and extended-hours serialization to shared Dalton helper.
+  return buildSerializedQuoteRow(r.symbol, currency, deriveQuoteDisplay(r, marketStatus));
 }
 
 interface WatchlistItemData {

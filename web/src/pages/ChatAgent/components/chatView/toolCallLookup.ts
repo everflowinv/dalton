@@ -16,13 +16,20 @@ export interface TranscriptMessage {
   provenanceRecords?: Record<string, ProvenanceRecord>;
 }
 
-// A spawn's record with its task's outcome (and actual model) on it, one copy
-// per record, status, and model key: a reader comparing reads then sees a change
-// only when there is one.
+/** A subagent's own messages, and the lane its calls run on (`task:<id>`). */
+export interface LaneTranscript {
+  agent: string;
+  messages: readonly TranscriptMessage[];
+}
+
+// A spawn's record with its task's outcome (and actual model) on it, and a
+// subagent's with its lane, one copy per record, status, and model key or lane:
+// a reader comparing reads then sees a change only when there is one.
 const withTaskStatus = new WeakMap<
   ToolCallProcessRecord,
   { status: string | null; modelKey: string; proc: ToolCallProcessRecord }
 >();
+const withLane = new WeakMap<ToolCallProcessRecord, ToolCallProcessRecord>();
 
 function modelCacheKey(model: RunModel | undefined): string { // DALTON-HOOK(subagent-actual-model)
   if (!model) return '';
@@ -65,22 +72,32 @@ function findToolCallProcess(
   return undefined;
 }
 
+/**
+ * A call's record, from the main transcript first, else from a subagent's
+ * with that subagent's lane on it as `_agent`, since call ids repeat across
+ * lanes and the call's job is found by its lane.
+ */
 export function findInTranscripts(
   messages: readonly TranscriptMessage[],
-  subagentTranscripts: readonly (readonly TranscriptMessage[])[],
+  subagentTranscripts: readonly LaneTranscript[],
   toolCallId: string,
   resolveSubagentModel?: (toolCallId: string) => RunModel | undefined, // DALTON-HOOK(subagent-actual-model)
 ): ToolCallProcessRecord | undefined {
   const own = findToolCallProcess(messages, toolCallId, resolveSubagentModel);
   if (own) return own;
-  for (const transcript of subagentTranscripts) {
+  for (const { agent, messages: transcript } of subagentTranscripts) {
     const proc = findToolCallProcess(transcript, toolCallId, resolveSubagentModel);
-    if (proc) return proc;
+    if (!proc) continue;
+    const kept = withLane.get(proc);
+    if (kept?._agent === agent) return kept;
+    const next = { ...proc, _agent: agent };
+    withLane.set(proc, next);
+    return next;
   }
   return undefined;
 }
 
-export const NO_TRANSCRIPTS: readonly (readonly TranscriptMessage[])[] = [];
+export const NO_TRANSCRIPTS: readonly LaneTranscript[] = [];
 
 /**
  * The accessor a detail surface reads a tool call through. It is remade per
@@ -92,7 +109,7 @@ export const NO_TRANSCRIPTS: readonly (readonly TranscriptMessage[])[] = [];
  */
 export function useToolCallLookup(
   messages: readonly TranscriptMessage[],
-  subagentTranscripts: readonly (readonly TranscriptMessage[])[] = NO_TRANSCRIPTS,
+  subagentTranscripts: readonly LaneTranscript[] = NO_TRANSCRIPTS,
   resolveSubagentModel?: (toolCallId: string) => RunModel | undefined, // DALTON-HOOK(subagent-actual-model)
 ): (toolCallId: string) => ToolCallProcessRecord | undefined {
   return useCallback(

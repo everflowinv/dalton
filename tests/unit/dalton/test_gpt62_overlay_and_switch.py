@@ -43,9 +43,9 @@ def test_gpt62_models_from_upstream_manifest_keep_notional_and_retire_61() -> No
     dalton_meta = overlay_mod.load_dalton_meta()
 
     for key, expected_provider, expected_model_id, expected_speed, expected_intelligence in (
-        ("gpt-6.2-astra", "openai", "gpt-6.2-astra", 2, 5),
+        ("gpt-6.3-astra", "openai", "gpt-6.3-astra", 2, 5),
         ("gpt-6.2-sol", "openai", "gpt-6.2-sol", 3, 4),
-        ("gpt-6.2-astra-oauth", "codex-oauth", "gpt-6.2-astra", 2, 5),
+        ("gpt-6.3-astra-oauth", "codex-oauth", "gpt-6.3-astra", 2, 5),
         ("gpt-6.2-sol-oauth", "codex-oauth", "gpt-6.2-sol", 3, 4),
     ):
         assert key in upstream_models, f"{key} should be provided by upstream manifest"
@@ -65,10 +65,17 @@ def test_gpt62_models_from_upstream_manifest_keep_notional_and_retire_61() -> No
         assert entry["reasoning"]["default"] == "medium"
 
     overlay_openai_ids = {card["id"] for card in overlay_provider_models.get("openai") or []}
-    assert not overlay_openai_ids & {"gpt-6.2-astra", "gpt-6.2-sol"}
+    assert not overlay_openai_ids & {"gpt-6.3-astra", "gpt-6.2-sol"}
 
-    # Upstream retired 6.0 Astra and 6.1 Sol keys are absent from catalog and dalton_meta.
-    for old_key in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-astra-oauth", "gpt-6.1-sol-oauth"):
+    # Upstream retired 6.0 Astra, 6.1 Sol, and 6.2 Astra keys are absent from catalog and dalton_meta.
+    for old_key in (
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.2-astra",
+        "gpt-6-astra-oauth",
+        "gpt-6.1-sol-oauth",
+        "gpt-6.2-astra-oauth",
+    ):
         assert mc.get_model_config(old_key) is None
         assert old_key not in dalton_meta
 
@@ -76,9 +83,9 @@ def test_gpt62_models_from_upstream_manifest_keep_notional_and_retire_61() -> No
 @pytest.mark.parametrize(
     ("key", "expected_provider", "expected_model_id", "expected_sub", "expected_1m_total"),
     [
-        ("gpt-6.2-astra", "openai", "gpt-6.2-astra", False, 76.0),
+        ("gpt-6.3-astra", "openai", "gpt-6.3-astra", False, 76.0),
         ("gpt-6.2-sol", "openai", "gpt-6.2-sol", False, 19.0),
-        ("gpt-6.2-astra-oauth", "codex-oauth", "gpt-6.2-astra", True, 76.0),
+        ("gpt-6.3-astra-oauth", "codex-oauth", "gpt-6.3-astra", True, 76.0),
         ("gpt-6.2-sol-oauth", "codex-oauth", "gpt-6.2-sol", True, 19.0),
     ],
 )
@@ -123,7 +130,7 @@ def test_notional_overlay_takes_priority_over_fallback_table(
 ) -> None:
     # With live overlay: tiered notional_ref card wins over flat _FALLBACK_OAUTH_CARDS.
     live_idx = build_notional_price_index()
-    assert "input_tiers" in live_idx["gpt-6.2-astra-oauth"]
+    assert "input_tiers" in live_idx["gpt-6.3-astra-oauth"]
     assert "input_tiers" in live_idx["gpt-6.2-sol-oauth"]
 
     # When dalton_meta is empty/unavailable, _FALLBACK_OAUTH_CARDS provides tier-0 rates.
@@ -133,7 +140,7 @@ def test_notional_overlay_takes_priority_over_fallback_table(
         create_autospec(overlay_mod.load_dalton_meta, return_value={}),
     )
     fallback_idx = np_mod.build_notional_price_index()
-    assert fallback_idx["gpt-6.2-astra-oauth"] == {
+    assert fallback_idx["gpt-6.3-astra-oauth"] == {
         "input": 8.0,
         "output": 40.0,
         "cached_input": 0.4,
@@ -307,7 +314,7 @@ async def test_switch_model_refs_plan_mode_does_not_write(
                 "--from",
                 "gpt-6-astra-oauth",
                 "--to",
-                "gpt-6.2-astra-oauth",
+                "gpt-6.3-astra-oauth",
                 "--archive-dir",
                 str(tmp_path),
             ]
@@ -461,7 +468,7 @@ async def test_switch_model_refs_apply_uses_services_writes_0600_archive(
                 "--from",
                 "gpt-6-astra-oauth",
                 "--to",
-                "gpt-6.2-astra-oauth",
+                "gpt-6.3-astra-oauth",
                 "--apply",
                 "--actor-user-id",
                 "admin-1",
@@ -484,7 +491,7 @@ async def test_switch_model_refs_apply_uses_services_writes_0600_archive(
     )
     assert update_company_spy.call_count == 1
     assert update_company_spy.call_args.args[1] == "auto-2"
-    assert update_company_spy.call_args.args[2] == {"llm_model": "gpt-6.2-astra-oauth"}
+    assert update_company_spy.call_args.args[2] == {"llm_model": "gpt-6.3-astra-oauth"}
 
     reassign_planned_spy.assert_called_once_with(
         "u-1", "gpt-6.1-sol-oauth", "gpt-6.2-sol-oauth", ["th-1", "th-2"], conn=fake_conn
@@ -494,7 +501,7 @@ async def test_switch_model_refs_apply_uses_services_writes_0600_archive(
         user_id="u-1",
         model_preference={
             "preferred_model": "gpt-6.2-sol-oauth",
-            "fallback_models": ["gpt-6.2-astra-oauth", "gpt-6.2-sol-oauth"],
+            "fallback_models": ["gpt-6.3-astra-oauth", "gpt-6.2-sol-oauth"],
             "profiles": {
                 "gpt-6.2-sol-oauth": {"reasoning_effort": "high"},
                 "gpt-6.1-sol-oauth": None,
@@ -973,7 +980,7 @@ async def test_switch_model_refs_updates_starred_and_hidden_lists_and_skips_on_c
                 "model_preference": {},
                 "other_preference": {
                     "starred_models": ["gpt-6.1-sol-oauth", "claude-opus-5-5-oauth", "gpt-6.2-sol-oauth"],
-                    "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.2-astra-oauth"],
+                    "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.3-astra-oauth"],
                 },
             },
             {
@@ -1021,7 +1028,7 @@ async def test_switch_model_refs_updates_starred_and_hidden_lists_and_skips_on_c
             "model_preference": {},
             "other_preference": {
                 "starred_models": ["gpt-6.1-sol-oauth", "claude-opus-5-5-oauth", "gpt-6.2-sol-oauth"],
-                "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.2-astra-oauth"],
+                "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.3-astra-oauth"],
             },
         }
 
@@ -1082,7 +1089,7 @@ async def test_switch_model_refs_updates_starred_and_hidden_lists_and_skips_on_c
                 "--from",
                 "gpt-6-astra-oauth",
                 "--to",
-                "gpt-6.2-astra-oauth",
+                "gpt-6.3-astra-oauth",
                 "--apply",
                 "--archive-dir",
                 str(tmp_path),
@@ -1096,11 +1103,11 @@ async def test_switch_model_refs_updates_starred_and_hidden_lists_and_skips_on_c
             "model_preference": None,
             "other_preference": {
                 "starred_models": ["gpt-6.2-sol-oauth", "claude-opus-5-5-oauth"],
-                "hidden_quick_access_models": ["gpt-6.2-astra-oauth", "gpt-6.2-sol-oauth"],
+                "hidden_quick_access_models": ["gpt-6.3-astra-oauth", "gpt-6.2-sol-oauth"],
             },
             "expect_other_preference": {
                 "starred_models": ["gpt-6.1-sol-oauth", "claude-opus-5-5-oauth", "gpt-6.2-sol-oauth"],
-                "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.2-astra-oauth"],
+                "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.3-astra-oauth"],
             },
         }
     ]
@@ -1111,7 +1118,7 @@ async def test_switch_model_refs_updates_starred_and_hidden_lists_and_skips_on_c
     assert [row["user_id"] for row in saved["user_preferences"]] == ["u-lists-ok"]
     assert saved["user_preferences"][0]["original_other_preference"] == {
         "starred_models": ["gpt-6.1-sol-oauth", "claude-opus-5-5-oauth", "gpt-6.2-sol-oauth"],
-        "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.2-astra-oauth"],
+        "hidden_quick_access_models": ["gpt-6-astra-oauth", "gpt-6.1-sol-oauth", "gpt-6.3-astra-oauth"],
     }
     assert [row["user_id"] for row in saved["skipped_user_preferences"]] == [
         "u-starred-conflict",
@@ -1151,7 +1158,7 @@ def test_gpt6x_context_window_and_compaction_threshold_match_upstream() -> None:
         if isinstance(item, dict) and item.get("id")
     }
 
-    for model_id in ("gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"):
+    for model_id in ("gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"):
         card = openai_cards[model_id]
         assert card["context_window"] == 1_050_000
         assert card["max_output"] == 128_000

@@ -208,6 +208,89 @@ describe('WatchlistRowItem price', () => {
     expect(container).toHaveTextContent('+0.47%');
   });
 
+  // DALTON-HOOK(extended-hours-quotes): Lock overnight ON badge display and suppression of stale after-hours in watchlist rows.
+  it('renders ON badge during overnight when row has overnight data and suppresses stale after-hours when absent', () => {
+    const overnightStatus = {
+      market: 'extended-hours',
+      overnight: true,
+      afterHours: false,
+      earlyHours: false,
+    };
+
+    const googOvernightSnap = {
+      symbol: 'GOOG',
+      price: 101.5,
+      previous_close: 100,
+      regular_close: 101.5,
+      overnight_trading_change: 1.5,
+      overnight_trading_change_percent: 1.5,
+      late_trading_change_percent: 4.2,
+      market_status: 'overnight_trading',
+      currency: 'USD',
+    };
+    const onPrice = snapshotToStockPrice('GOOG', googOvernightSnap);
+    const onItem: WatchlistRow = {
+      watchlist_item_id: 'w-goog-on',
+      ...onPrice,
+      previousClose: onPrice.previousClose ?? null,
+      earlyTradingChangePercent: onPrice.earlyTradingChangePercent ?? null,
+      lateTradingChangePercent: onPrice.lateTradingChangePercent ?? null,
+      currency: onPrice.currency ?? 'USD',
+      assetClass: 'equity',
+    };
+
+    const { container: onContainer, unmount: unmountOn } = render(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <WatchlistRowItem item={onItem} marketStatus={overnightStatus} />
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+    expect(onContainer).toHaveTextContent('$100.00');
+    expect(onContainer).toHaveTextContent('ON');
+    expect(onContainer).toHaveTextContent('$101.50');
+    expect(onContainer).toHaveTextContent('+1.50%');
+    expect(onContainer).not.toHaveTextContent('AH');
+    unmountOn();
+
+    const ahOnlySnap = {
+      symbol: 'AAPL',
+      price: 200,
+      regular_close: 200,
+      previous_close: 198,
+      regular_trading_change: 2,
+      regular_trading_change_percent: 1.01,
+      late_trading_change: 1.2,
+      late_trading_change_percent: 0.6,
+      currency: 'USD',
+    };
+    const ahOnlyPrice = snapshotToStockPrice('AAPL', ahOnlySnap);
+    const ahOnlyItem: WatchlistRow = {
+      watchlist_item_id: 'w-aapl-no-on',
+      ...ahOnlyPrice,
+      previousClose: ahOnlyPrice.previousClose ?? null,
+      earlyTradingChangePercent: ahOnlyPrice.earlyTradingChangePercent ?? null,
+      lateTradingChangePercent: ahOnlyPrice.lateTradingChangePercent ?? null,
+      currency: ahOnlyPrice.currency ?? 'USD',
+      assetClass: 'equity',
+    };
+
+    const { container: noOnContainer } = render(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <WatchlistRowItem item={ahOnlyItem} marketStatus={overnightStatus} />
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+    expect(noOnContainer).toHaveTextContent('$200.00');
+    expect(noOnContainer).not.toHaveTextContent('AH');
+    expect(noOnContainer).not.toHaveTextContent('ON');
+  });
+
   // DALTON-HOOK(extended-hours-quotes): Regular-session display unchanged.
   it('keeps regular-session display unchanged on PortfolioWatchlistWidget and WatchlistRowItem', () => {
     const regularItem: WatchlistRow = row({
