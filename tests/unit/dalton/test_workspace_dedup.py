@@ -5333,7 +5333,7 @@ async def test_dedup_ignores_holder_and_external_custom_models_with_same_name(
     mc = LLMFactory.get_model_config()
     builtin_model = next(
         name
-        for name in ("gpt-6.1-terra", "gpt-6.2-astra", "claude-sonnet-4-6")
+        for name in ("gpt-6.1-terra", "gpt-6.3-astra", "claude-sonnet-4-6")
         if mc.get_model_config(name)
     )
     builtin_provider = mc.get_model_config(builtin_model)["provider"]

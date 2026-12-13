@@ -111,10 +111,6 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("LangAlpha Data returned a non-JSON response (",),
         _DATA_SERVICE,
     ),
-    "src/tools/market_data/company.py": (
-        ("session (LangAlpha Data's US rows) is labeled, and only when that session",),
-        _DATA_SERVICE,
-    ),
     "src/tools/sec/edgar.py": (
         (
             "store(), and LangAlpha Data's parsed filings behind it when LangAlpha Data is configured. cik names the filer of the",
@@ -137,7 +133,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         _DATA_SERVICE,
     ),
     "src/harness/core/sandbox/browser_runtime/desktop_host.py": (
-        ("LangAlpha.setChoices", "LangAlpha.eraseSignins"),
+        ("LangAlpha.setChoices", "LangAlpha.eraseSignins", "LangAlpha.status", "LangAlpha.noteClosedForRoom"),
         "DevTools methods the desktop app answers by these names",
     ),
     "src/harness/core/sandbox/providers/local.py": (

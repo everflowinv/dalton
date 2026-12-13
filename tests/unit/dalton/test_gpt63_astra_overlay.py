@@ -39,14 +39,12 @@ def test_gpt63_astra_oauth_visible_and_gpt62_astra_oauth_hidden(monkeypatch: pyt
     assert "plus" in entry["oauth_plans"]
     assert "gpt-6.3-astra-oauth" in listed
 
-    # The API line only carries the price card; it stays out of the picker.
+    # Dalton keeps the OpenAI API line hidden in the overlay (OAuth subscription line is visible).
     assert mc.get_model_config("gpt-6.3-astra")["visible"] is False
     assert "gpt-6.3-astra" not in listed
 
-    # 6.2 Astra OAuth stays defined (old threads still run and price) but is hidden.
-    old = mc.get_model_config("gpt-6.2-astra-oauth")
-    assert old is not None
-    assert old["visible"] is False
+    # 6.2 Astra OAuth was retired upstream and removed from the overlay.
+    assert mc.get_model_config("gpt-6.2-astra-oauth") is None
     assert "gpt-6.2-astra-oauth" not in listed
 
     curated = get_default_curated_setup_candidates()

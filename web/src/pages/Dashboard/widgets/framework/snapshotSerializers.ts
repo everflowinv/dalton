@@ -8,8 +8,8 @@
 
 import { tickerImpactRows, type NewsSentiment } from '../../utils/tickerImpact';
 
-// DALTON-HOOK(extended-hours-quotes): Share roundQuote2 and formatSignedPct2 from deriveQuoteDisplay so exports match screen formatting.
-import { formatSignedPct2, roundQuote2 } from '@/lib/dalton/quotes/deriveQuoteDisplay';
+// DALTON-HOOK(extended-hours-quotes): Share roundQuote2, formatSignedPct2, and formatExtendedMoveLine from deriveQuoteDisplay so exports match screen formatting.
+import { formatExtendedMoveLine, formatSignedPct2, roundQuote2 } from '@/lib/dalton/quotes/deriveQuoteDisplay';
 // DALTON-HOOK(extended-hours-quotes): Re-export wrapWidgetContext from its upstream location for Dalton callers importing from snapshotSerializers.
 export { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 // ---------------------------------------------------------------------------
@@ -164,13 +164,16 @@ export interface QuoteRow {
   change?: number;
   changePercent?: number;
   // DALTON-HOOK(extended-hours-quotes): Session identity and extended-hours change fields for agent context.
-  session?: 'regular' | 'pre' | 'post';
+  session?: 'regular' | 'pre' | 'post' | 'overnight';
   preMarket?: number;
   preMarketChange?: number;
   preMarketChangePercent?: number;
   postMarket?: number;
   postMarketChange?: number;
   postMarketChangePercent?: number;
+  overnight?: number;
+  overnightChange?: number;
+  overnightChangePercent?: number;
   volume?: number;
   shares?: number;
   marketValue?: number | null;
@@ -192,10 +195,11 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
   const bits: string[] = [];
   // DALTON-HOOK(extended-hours-quotes): Label price identity (regular close / prev close) and extended-hours anchor.
   const isPost = row.session === 'post' || row.postMarket !== undefined;
-  const isPre = !isPost && (row.session === 'pre' || row.preMarket !== undefined);
+  const isOvernight = !isPost && (row.session === 'overnight' || row.overnight !== undefined);
+  const isPre = !isPost && !isOvernight && (row.session === 'pre' || row.preMarket !== undefined);
   if (row.price !== undefined) {
     const amt = formatQuoteAmount(row.price, row.currency);
-    bits.push(isPost ? `regular close ${amt}` : isPre ? `prev close ${amt}` : amt);
+    bits.push(isPost ? `regular close ${amt}` : isPre || isOvernight ? `prev close ${amt}` : amt);
   }
   if (row.change !== undefined && row.changePercent !== undefined) {
     const chgRounded = roundQuote2(row.change);
@@ -203,13 +207,13 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
     const chgStr = `${sign}${chgRounded.toFixed(2)}`;
     const pctStr = formatSignedPct2(row.changePercent);
     const move = `${chgStr} (${pctStr})`;
-    // DALTON-HOOK(extended-hours-quotes): Annotate prior-session basis in pre-market and prev-close basis in after-hours.
+    // DALTON-HOOK(extended-hours-quotes): Annotate prior-session basis in pre-market/overnight and prev-close basis in after-hours.
     bits.push(
       isPost
         ? `${move} vs prev close`
-        : row.session === 'pre'
+        : row.session === 'pre' || row.session === 'overnight'
           ? `${chgStr} (${pctStr} prior session)`
-          : isPre
+          : isPre || isOvernight
             ? `${move} prior session`
             : move,
     );
@@ -218,7 +222,7 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
     bits.push(
       isPost
         ? `(${pctStr}) vs prev close`
-        : isPre
+        : isPre || isOvernight
           ? `(${pctStr} prior session)`
           : `(${pctStr})`,
     );
@@ -248,6 +252,10 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
     }
     lines.push(extBits.join(' '));
   }
+  // DALTON-HOOK(extended-hours-quotes): Format overnight price and move vs previous close.
+  if (row.overnight !== undefined) {
+    lines.push(formatExtendedMoveLine('overnight', formatQuoteAmount(row.overnight, row.currency), row.overnightChange, row.overnightChangePercent, 'vs prev close'));
+  }
   if (row.volume !== undefined) lines.push(`vol ${row.volume}`);
   if (row.shares !== undefined) lines.push(`shares ${row.shares}`);
   if (row.marketValue != null) {
@@ -267,10 +275,12 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
   // DALTON-HOOK(extended-hours-quotes): Include session, extended-hours, and holding unrealized P/L columns when present.
   const includePre = rows.some((r) => r.preMarket !== undefined);
   const includePost = rows.some((r) => r.postMarket !== undefined);
+  const includeOvernight = rows.some((r) => r.overnight !== undefined);
   const includePl = rows.some((r) => r.unrealizedPlPercent !== undefined);
   const includeSession =
     includePre ||
     includePost ||
+    includeOvernight ||
     rows.some((r) => r.session !== undefined && r.session !== 'regular');
   const headers = ['symbol'];
   if (includeCurrency) headers.push('currency');
@@ -278,18 +288,20 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
   headers.push('price', 'change', 'change%');
   if (includePre) headers.push('pre-market', 'pre-market%');
   if (includePost) headers.push('post-market', 'post-market%');
+  if (includeOvernight) headers.push('overnight', 'overnight%');
   if (includePl) headers.push('持仓浮盈');
   if (includeVol) headers.push('volume');
   const lines: string[] = [`| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`];
-  // DALTON-HOOK(extended-hours-quotes): Render session, pre/post-market, and holding unrealized P/L cells in markdown table.
+  // DALTON-HOOK(extended-hours-quotes): Render session, pre/post/overnight, and holding unrealized P/L cells in markdown table.
   rows.forEach((r) => {
     const rowIsPost = r.session === 'post' || r.postMarket !== undefined;
-    const rowIsPre = !rowIsPost && (r.session === 'pre' || r.preMarket !== undefined);
+    const rowIsOvernight = !rowIsPost && (r.session === 'overnight' || r.overnight !== undefined);
+    const rowIsPre = !rowIsPost && !rowIsOvernight && (r.session === 'pre' || r.preMarket !== undefined);
     const cells = [
       r.symbol,
       ...(includeCurrency ? [r.currency ?? ''] : []),
       ...(includeSession
-        ? [rowIsPost ? 'regular close' : rowIsPre ? 'prev close' : 'regular']
+        ? [rowIsPost ? 'regular close' : rowIsPre || rowIsOvernight ? 'prev close' : 'regular']
         : []),
       r.price !== undefined ? roundQuote2(r.price).toFixed(2) : '',
       r.change !== undefined ? roundQuote2(r.change).toFixed(2) : '',
@@ -306,6 +318,12 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
             r.postMarketChangePercent !== undefined ? formatSignedPct2(r.postMarketChangePercent) : '',
           ]
         : []),
+      ...(includeOvernight
+        ? [
+            r.overnight !== undefined ? roundQuote2(r.overnight).toFixed(2) : '',
+            r.overnightChangePercent !== undefined ? formatSignedPct2(r.overnightChangePercent) : '',
+          ]
+        : []),
       ...(includePl
         ? [r.unrealizedPlPercent !== undefined ? formatSignedPct2(r.unrealizedPlPercent) : '']
         : []),
@@ -313,13 +331,14 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
     if (includeVol) cells.push(r.volume !== undefined ? String(r.volume) : '');
     lines.push(`| ${cells.join(' | ')} |`);
   });
-  // DALTON-HOOK(extended-hours-quotes): Append basis note explaining change%, pre-market%, and post-market% anchors.
+  // DALTON-HOOK(extended-hours-quotes): Append basis note explaining change%, pre-market%, post-market%, and overnight% anchors.
   if (includeSession) {
     const basisParts = [
       'change% vs prev close (for prev close rows, prior session move)',
     ];
     if (includePre) basisParts.push('pre-market% vs prev close');
     if (includePost) basisParts.push('post-market% vs regular close');
+    if (includeOvernight) basisParts.push('overnight% vs prev close');
     lines.push(`_Basis: ${basisParts.join('; ')}._`);
   }
   return lines.join('\n');

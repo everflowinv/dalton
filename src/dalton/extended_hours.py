@@ -94,7 +94,7 @@ def _us_extended_window(
         return ("pre", cal, today_date, ext_bounds[0], reg_open_ms)
 
     moment_ms = int(moment.timestamp() * 1000)
-    last_session_date = cal.latest_trading_date(moment)
+    last_session_date = cal.expected_latest_daily_date(moment)
     last_reg_close_ms = cal.session_close_ms(last_session_date)
     if last_reg_close_ms is None or moment_ms < last_reg_close_ms:
         return None
@@ -499,7 +499,10 @@ def format_quote_change_parts(
         and not is_pre
         and (
             status in ("late_trading", "closed")
-            or (status != "open" and phase in (MarketPhase.POST, MarketPhase.CLOSED))
+            or (
+                status != "open"
+                and phase in (MarketPhase.POST, MarketPhase.CLOSED, MarketPhase.OVERNIGHT)
+            )
             or (late_pct is not None and phase != MarketPhase.REGULAR and status != "open")
         )
     )

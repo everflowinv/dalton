@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.data_client import get_market_data_provider
 from src.data_client.market_data_provider import snapshot_key
+from src.data_client.instrument_clock import clock_for_ref
 from src.data_client.langalpha_data.directory import fill_quote_names
+from src.packs.finance.quote_session import session_status
 from market_protocol import InstrumentRef, to_legacy_api
 from market_protocol.calendars import MarketCalendar, get_calendar
 from market_protocol.enums import AssetClass, MarketPhase, Tier
@@ -67,7 +69,8 @@ _NO_DATA = {"__no_data__": True}
 # v12: DALTON-HOOK(extended-hours-quotes) yfinance rows fetched once Yahoo marks
 # the market CLOSED keep the session's after-hours print.
 # v13: LangAlpha Data rows carry ``source`` ``langalpha-data`` (upstream v11).
-_QUOTE_SCHEMA_VERSION = 13  # DALTON-HOOK(extended-hours-quotes)
+# v14: rows carry ``overnight_trading_change`` / ``_percent`` (upstream v12).
+_QUOTE_SCHEMA_VERSION = 14  # DALTON-HOOK(extended-hours-quotes)
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:
@@ -95,6 +98,27 @@ def _predates_last_session(cal: MarketCalendar, now: datetime, as_of: Any) -> bo
     return as_of < datetime(day.year, day.month, day.day, tzinfo=cal.tz).timestamp() * 1000
 
 
+def _with_session_status(
+    quotes: List[Tuple[InstrumentRef, Dict[str, Any]]], now: Optional[datetime] = None,
+) -> List[Tuple[InstrumentRef, Dict[str, Any]]]:
+    """*quotes* with each row's ``market_status`` as served now (:func:`session_status`).
+
+    Read at serve time, not stored: a row cached at 20:59 New York is read
+    after the overnight open, and names that session then.
+    """
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for ref, row in quotes:
+        try:
+            status = session_status(row, clock_for_ref(ref).phase(now))
+        except Exception:
+            status = row.get("market_status")
+        if status != row.get("market_status"):
+            row = {**row, "market_status": status}
+        out.append((ref, row))
+    return out
+
+
 def _asset_type(ref: InstrumentRef) -> str:
     """The provider call *ref* is fetched through, by its resolved asset class."""
     return "indices" if ref.asset_class is AssetClass.INDEX else "stocks"
@@ -119,6 +143,7 @@ def _quote_ttl(
     *,
     tier: Optional[str] = None,
     as_of: Any = None,
+    regular_only: bool = False,
 ) -> int:
     """TTL for a quote of *ref* right now, from its market calendar.
 
@@ -126,6 +151,10 @@ def _quote_ttl(
     allowed the delayed feed's lag before its closed row is held to the open.
     *as_of* is the row's print time; a closed row older than the venue's last
     session keeps the short closed TTL, so it is refetched until it rolls.
+    Overnight a listing may trade, so its row refreshes as in extended hours,
+    but an index is not calculated then and a *regular_only* row (a source
+    that quotes the regular session alone) cannot move: those hold to the
+    pre-market open.
     """
     now = now or datetime.now(timezone.utc)
     try:
@@ -135,6 +164,14 @@ def _quote_ttl(
             return _TTL_REGULAR
         if phase in (MarketPhase.PRE, MarketPhase.POST):
             return _TTL_EXTENDED
+        if phase is MarketPhase.OVERNIGHT:
+            if not (regular_only or ref.asset_class is AssetClass.INDEX):
+                return _TTL_EXTENDED
+            edge = cal.next_phase_change_ms(now)
+            if edge is None or _predates_last_session(cal, now, as_of):
+                return _TTL_CLOSED_MIN
+            secs = (edge - int(now.timestamp() * 1000)) // 1000
+            return max(_TTL_CLOSED_MIN, min(secs, _TTL_CLOSED_MAX))
         settle = _CLOSE_SETTLE if tier == Tier.REALTIME.value else _CLOSE_SETTLE + _FEED_DELAY
         if _closed_recently(cal, now, settle) or _predates_last_session(cal, now, as_of):
             return _TTL_CLOSED_MIN
@@ -225,6 +262,7 @@ class QuoteCacheService:
             quotes, failure = await self._cached_quotes(refs, user_id)
         if daily_fallback:
             quotes = await fill_from_daily(quotes, refs, user_id)
+        quotes = _with_session_status(quotes)
         if failure is not None:
             answered = {self.quote_key(ref) for ref, _ in quotes}
             unreached = [ref for ref in failure.refs if self.quote_key(ref) not in answered]
@@ -384,7 +422,10 @@ class QuoteCacheService:
                 writes.append((key, _NO_DATA, _TTL_NEGATIVE))
                 continue
             out[key] = row
-            writes.append((key, row, _quote_ttl(ref, tier=row.get("tier"), as_of=row.get("as_of"))))
+            writes.append((key, row, _quote_ttl(
+                ref, tier=row.get("tier"), as_of=row.get("as_of"),
+                regular_only=bool(row.get("regular_only")),
+            )))
         # One pipelined round trip on one connection. The former gather of
         # per-key set() took a connection each, so a 250-symbol fill — the
         # batch cap — could exhaust a 150-slot pool from a single request.

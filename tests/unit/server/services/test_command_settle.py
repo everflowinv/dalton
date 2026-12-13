@@ -4,9 +4,11 @@ covered, how one read of its job is judged, and when its end is reported."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.services.job_progress import address_from_row
 from harness.core.sandbox.jobs.protocol import JobState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import settle as s
@@ -260,6 +262,7 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
 
     finalized_row = {
         "command_id": "bg-000000000099",
+        "computer_id": "comp-1",
         "conversation_thread_id": "thread-1",
         "run_id": "run-1",
         "workspace_id": "ws-1",
@@ -364,9 +367,11 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
     async def _fake_mirror(*args, **kwargs):
         return None
 
+    end_job_mock = create_autospec(s.end_job)
     monkeypatch.setattr(s.jobs, "read_job_end", _fake_read_job_end)
     monkeypatch.setattr(job_outbox, "stage", _fake_stage)
     monkeypatch.setattr(cr_db, "finalize", _fake_finalize)
+    monkeypatch.setattr(s, "end_job", end_job_mock)
     monkeypatch.setattr(s.jobs, "discard_jobs", _fake_discard)
     monkeypatch.setattr(s, "_nudge_hook_drainer", lambda: None)
     monkeypatch.setattr(s, "mirror_after_end", _fake_mirror)
@@ -383,6 +388,7 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
         {"kind": "docker", "provider_ref": "sbx-1"},
     )
     assert settled is ended
+    end_job_mock.assert_awaited_once_with(address_from_row(ended))
     assert len(render_calls) == 1
     assert render_calls[0]["bodies"] == expected_bodies
     assert render_calls[0]["registered_entries"] == pending_entry
@@ -444,3 +450,27 @@ async def test_job_outbox_publishes_chart_layers_with_turn_identity(monkeypatch)
     assert published.artifact == {"chart_layers": [{"ref": "r1"}]}
     assert "other:1:ws-1" in published.text
     assert layers.TURN_IDENTITY.get() is None
+
+
+# --- the end of its live progress --------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finalized", [True, False])
+async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized):
+    row = _row(job_ref={"command_id": "bg-000000000001", "state_dir": "/j/bg-000000000001",
+                        "log_path": "/l", "trace_path": "/t", "log_relpath": "l"},
+               computer_id="c1", conversation_thread_id="t1")
+    ended = {**row, "status": "failed"} if finalized else None
+    with (
+        patch.object(s.cr_db, "finalize", new=AsyncMock(return_value=ended)),
+        patch.object(s, "end_job", new=AsyncMock()) as end_job,
+        patch.object(s, "_nudge_hook_drainer"),
+    ):
+        out = await s.settle(row, Outcome("failed", "lost", up=False), s.GONE, None, None)
+    assert out == ended
+    if finalized:
+        end_job.assert_awaited_once_with(address_from_row(ended))
+    else:
+        # Another writer ended it, and ended its progress with it.
+        end_job.assert_not_awaited()

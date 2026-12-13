@@ -1,8 +1,9 @@
 import type React from 'react';
-import { formatMoney, quoteCurrency } from '@/lib/bars';
+import { formatMoney, quoteCurrency, type ExtendedHoursType } from '@/lib/bars';
 import {
   deriveQuoteDisplay,
   roundQuote2,
+  SESSION_LABEL,
   snapshotToStockPrice,
   type MarketStatusInput,
   type QuoteRow,
@@ -18,7 +19,7 @@ export interface ExtendedHoursProps {
 }
 
 /**
- * Shared pre-market (`PM`) / after-hours (`AH`) move line: `AH $199.10 ▲ 0.34%`.
+ * Shared pre-market (`PM`) / after-hours (`AH`) / overnight (`ON`) move line: `AH $199.10 ▲ 0.34%`.
  * Reused by Dashboard watchlist/holdings widgets and MarketView watchlist table.
  */
 export function ExtendedHours({
@@ -43,13 +44,13 @@ export function ExtendedHours({
 }
 
 export interface FormattedExtendedHoursBadge {
-  label: 'PM' | 'AH';
+  label: string;
   price: string;
   pct: number;
 }
 
 export interface ResolvedExtendedHoursDisplay {
-  session: 'regular' | 'pre' | 'post';
+  session: 'regular' | ExtendedHoursType;
   mainPrice: number | null;
   mainChangePct: number | null;
   places: number | undefined;
@@ -116,8 +117,7 @@ export function resolveExtendedHoursDisplay(
 
   const quoteDisplay = deriveQuoteDisplay(stockPrice, marketStatus ?? null);
   const extType = quoteDisplay.session === 'regular' ? null : quoteDisplay.session;
-  const extLabel: 'PM' | 'AH' | null =
-    extType === 'pre' ? 'PM' : extType === 'post' ? 'AH' : null;
+  const extLabel = extType ? SESSION_LABEL[extType].short : null;
   const ext =
     extLabel && quoteDisplay.extPrice != null && quoteDisplay.extChangePct != null
       ? {

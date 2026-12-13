@@ -365,7 +365,7 @@ describe('PublishApprovalCard', () => {
         title: 'ACME Q3 复盘',
         kind: 'earnings_review',
         reviewer: {
-          model: 'gpt-6.2-astra',
+          model: 'gpt-6.3-astra',
           family: 'openai-gpt',
           verdict: 'pass',
           ...(reviewMode !== undefined ? { review_mode: reviewMode } : {}),

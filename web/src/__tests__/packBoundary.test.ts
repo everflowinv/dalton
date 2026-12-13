@@ -47,6 +47,8 @@ const FINANCE_FILES = [
   'hooks/useSymbolSearch',
   'hooks/useTradingPermission',
   'hooks/useTradingPermissionChoice',
+  'lib/dalton/quotes/deriveQuoteDisplay', // DALTON-HOOK(extended-hours-quotes)
+  'lib/dalton/quotes/extendedHoursCore', // DALTON-HOOK(extended-hours-quotes)
   'lib/holdingCurrency',
   'lib/indices',
   'lib/marketUtils',
@@ -188,7 +190,6 @@ describe('what imports a pack', () => {
       'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/packs/finance/chat/TermMarks',
       'src/components/dalton/MobileHtmlOverflowMenu.tsx (base) reaches finance: @/lib/dashboards',
       'src/lib/dalton/industryReportRadar.ts (base) reaches finance: @/lib/bars/exchanges',
-      'src/lib/dalton/quotes/deriveQuoteDisplay.ts (base) reaches finance: @/lib/bars/exchanges',
       'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteBatcher',
       'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteWriteThrough',
       'src/lib/dalton/watchlist.ts (base) reaches finance: @/lib/quotes',

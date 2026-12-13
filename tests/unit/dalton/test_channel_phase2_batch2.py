@@ -707,20 +707,37 @@ def test_sync_publish_and_settle_survive_render_errors(
     assert shared_db.responses[RUN_ID]["metadata"]["chart_snapshots"][0]["status"] == "pending"
 
     # Also verify settle.py survives schedule_chart_snapshots_render error
+    row = {
+        "command_id": "cmd-err-1",
+        "conversation_thread_id": THREAD_ID,
+        "workspace_id": WORKSPACE_ID,
+        "computer_id": "44444444-4444-4444-8444-444444444444",
+        "job_ref": {
+            "command_id": "cmd-err-1",
+            "state_dir": "/r/.system/jobs/cmd-err-1",
+            "log_path": "/r/w/cmd-err-1.log",
+            "trace_path": "/r/.system/trace/cmd-err-1.jsonl",
+            "log_relpath": "w/cmd-err-1.log",
+        },
+    }
     monkeypatch.setattr(
         cr_db,
         "finalize",
         create_autospec(
             cr_db.finalize,
             return_value={
-                "command_id": "cmd-err-1",
-                "conversation_thread_id": THREAD_ID,
+                **row,
                 "run_id": RUN_ID,
                 "user_id": USER_ID,
                 "outbox_layers": [published.layers[0]],
                 "_pending_chart_snapshots": [{"layer_id": "layer-sync-1", "status": "pending"}],
             },
         ),
+    )
+    monkeypatch.setattr(
+        cmd_settle,
+        "end_job",
+        create_autospec(cmd_settle.end_job, return_value=None),
     )
     monkeypatch.setattr(
         cmd_settle.jobs,
@@ -745,19 +762,6 @@ def test_sync_publish_and_settle_survive_render_errors(
         "_settle_thread_execution_if_idle",
         create_autospec(cmd_settle._settle_thread_execution_if_idle, return_value=None),
     )
-    row = {
-        "command_id": "cmd-err-1",
-        "conversation_thread_id": THREAD_ID,
-        "workspace_id": WORKSPACE_ID,
-        "computer_id": "44444444-4444-4444-8444-444444444444",
-        "job_ref": {
-            "command_id": "cmd-err-1",
-            "state_dir": "/r/.system/jobs/cmd-err-1",
-            "log_path": "/r/w/cmd-err-1.log",
-            "trace_path": "/r/.system/trace/cmd-err-1.jsonl",
-            "log_relpath": "w/cmd-err-1.log",
-        },
-    }
     runtime = create_autospec(SandboxRuntime, instance=True)
     state = JobState(found=True, exit_code=0, vanished=False, tail="")
     ended = asyncio.run(

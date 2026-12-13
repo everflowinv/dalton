@@ -908,6 +908,112 @@ describe('watchlist pending-only subset polling', () => {
     expect(display.ext).toBeNull();
   });
 
+  it('overnight session uses upstream overnight rules, suppresses stale after-hours, and preserves after-hours behavior', () => {
+    const overnightStatus = {
+      market: 'extended-hours',
+      overnight: true,
+      earlyHours: false,
+      afterHours: false,
+    };
+    const afterHoursStatus = {
+      market: 'extended-hours',
+      overnight: false,
+      earlyHours: false,
+      afterHours: true,
+    };
+
+    const overnightQuote: QuoteRow = {
+      symbol: 'GOOG',
+      price: 101.5,
+      regular_close: 101.5,
+      previous_close: 100,
+      overnight_trading_change: 1.5,
+      overnight_trading_change_percent: 1.5,
+      late_trading_change: 5,
+      late_trading_change_percent: 5,
+      last_minute_close: 105,
+      currency: 'USD',
+    };
+    const afterHoursOnlyQuote: QuoteRow = {
+      symbol: 'GOOG',
+      price: 317.28,
+      regular_close: 317.28,
+      previous_close: 320.76,
+      regular_trading_change: -3.48,
+      regular_trading_change_percent: -1.0849,
+      late_trading_change: 0.82,
+      late_trading_change_percent: 0.2584,
+      currency: 'USD',
+    };
+
+    // 1. Overnight + row carries overnight move -> Overnight / ON label and overnight move
+    const onLong = getExtendedHoursInfo(overnightStatus, overnightQuote);
+    expect(onLong.extType).toBe('overnight');
+    expect(onLong.extLabel).toBe('Overnight');
+    expect(onLong.extPrice).toBeCloseTo(101.5, 4);
+    expect(onLong.extChange).toBeCloseTo(1.5, 4);
+    expect(onLong.extPct).toBeCloseTo(1.5, 4);
+
+    const onShort = getExtendedHoursInfo(overnightStatus, overnightQuote, { shortLabels: true });
+    expect(onShort.extType).toBe('overnight');
+    expect(onShort.extLabel).toBe('ON');
+
+    const onDerived = deriveQuoteDisplay(snapshotToStockPrice('GOOG', overnightQuote), overnightStatus);
+    expect(onDerived.session).toBe('overnight');
+    expect(onDerived.mainPrice).toBe(100);
+    expect(onDerived.mainChange).toBeNull();
+    expect(onDerived.mainChangePct).toBeNull();
+    expect(onDerived.extPrice).toBeCloseTo(101.5, 4);
+    expect(onDerived.extChange).toBeCloseTo(1.5, 4);
+    expect(onDerived.extChangePct).toBeCloseTo(1.5, 4);
+
+    const onDisplay = resolveExtendedHoursDisplay(overnightQuote, overnightStatus, {
+      symbol: 'GOOG',
+      locale: 'en-US',
+    });
+    expect(onDisplay.session).toBe('overnight');
+    expect(onDisplay.mainPrice).toBe(100);
+    expect(onDisplay.ext).toEqual({ label: 'ON', price: '$101.50', pct: 1.5 });
+
+    // 2. Overnight + row only carries after-hours move -> no extended hours (never After-Hours / AH)
+    const onNoDataInfo = getExtendedHoursInfo(overnightStatus, afterHoursOnlyQuote);
+    expect(onNoDataInfo.extType).toBeNull();
+    expect(onNoDataInfo.extLabel).toBeNull();
+    expect(onNoDataInfo.extPrice).toBeNull();
+    expect(onNoDataInfo.extPct).toBeNull();
+
+    const onNoDataDerived = deriveQuoteDisplay(
+      snapshotToStockPrice('GOOG', afterHoursOnlyQuote),
+      overnightStatus,
+    );
+    expect(onNoDataDerived.session).toBe('regular');
+    expect(onNoDataDerived.extPrice).toBeNull();
+    expect(onNoDataDerived.extChange).toBeNull();
+    expect(onNoDataDerived.extChangePct).toBeNull();
+
+    const onNoDataDisplay = resolveExtendedHoursDisplay(afterHoursOnlyQuote, overnightStatus, {
+      symbol: 'GOOG',
+      locale: 'en-US',
+    });
+    expect(onNoDataDisplay.session).toBe('regular');
+    expect(onNoDataDisplay.ext).toBeNull();
+
+    // 3. After-hours phase behavior stays unchanged
+    const postInfo = getExtendedHoursInfo(afterHoursStatus, afterHoursOnlyQuote);
+    expect(postInfo.extType).toBe('post');
+    expect(postInfo.extLabel).toBe('After-Hours');
+    expect(postInfo.extPrice).toBeCloseTo(318.1, 4);
+    expect(postInfo.extPct).toBeCloseTo(0.2584, 4);
+
+    const postDisplay = resolveExtendedHoursDisplay(afterHoursOnlyQuote, afterHoursStatus, {
+      symbol: 'GOOG',
+      locale: 'en-US',
+    });
+    expect(postDisplay.session).toBe('post');
+    expect(postDisplay.mainPrice).toBe(317.28);
+    expect(postDisplay.ext).toEqual({ label: 'AH', price: '$318.10', pct: 0.26 });
+  });
+
   it('r6: identifies Ginlix only by source so real REST rows with last_trade_at: null overwrite older cache and /metrics', async () => {
     const T1 = 1_764_151_200_000;
     const T2 = 1_764_151_260_000;
@@ -1180,13 +1286,156 @@ describe('watchlist pending-only subset polling', () => {
     expect(afterLateWs.price).toBe(104);
   });
 
-  it('r7 lead: a WS print taking over a regular_only row clears regular_only', () => {
+  it('r7 lead: a WS print taking over a regular_only row preserves regular_only provenance and stamps live_tick_at', () => {
     const T_close = 1_792_612_800_000; // 16:00 ET
     const T_ah = 1_792_620_000_000; // 18:00 ET
     const yahoo100 = { symbol: 'GOOG', source: 'yahoo', price: 100, as_of: T_close, regular_as_of: T_close, regular_only: true, currency: 'USD' } as unknown as QuoteRow;
     const merged = mergeWsQuoteRow(yahoo100, 'GOOG', { price: 105, timestamp: T_ah } as WsQuoteFields) as Record<string, unknown>;
     expect(merged.price).toBe(105);
-    expect(merged.regular_only).toBeNull();
+    expect(merged.live_tick_at).toBe(T_ah);
+    expect(merged.regular_only).toBe(true);
+  });
+
+  it('regular WS tick on a regular_only row preserves regular_only so a subsequent overnight tick anchors to regular close (+0.95%)', () => {
+    vi.useFakeTimers();
+    try {
+      const T_reg = Date.parse('2026-12-07T15:59:00-05:00');
+      const T_on = Date.parse('2026-12-07T22:00:00-05:00');
+      vi.setSystemTime(new Date(T_on));
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const key = queryKeys.quote.detail('AAPL');
+      // FMP regular_only row: previous_close 99, initial regular price 104
+      qc.setQueryData(key, {
+        symbol: 'AAPL',
+        source: 'fmp',
+        price: 104,
+        previous_close: 99,
+        change: 5,
+        change_percent: (5 / 99) * 100,
+        regular_only: true,
+        currency: 'USD',
+      });
+
+      // Regular-session close tick at 105
+      writeQuoteFromWs(qc, 'AAPL', {
+        price: 105,
+        change: 6,
+        changePercent: (6 / 99) * 100,
+        timestamp: T_reg,
+      });
+      // Overnight tick at 106 (should anchor to regular close 105 -> +1 / 105 = +0.95%)
+      writeQuoteFromWs(qc, 'AAPL', {
+        price: 106,
+        change: 1,
+        changePercent: (1 / 105) * 100,
+        extended: true,
+        timestamp: T_on,
+      });
+
+      const cached = qc.getQueryData<QuoteRow>(key)!;
+      expect(cached.regular_only).toBe(true);
+      expect(cached.regular_close).toBe(105);
+
+      const overnightStatus = { market: 'extended-hours', overnight: true, earlyHours: false, afterHours: false };
+      const derived = deriveQuoteDisplay(snapshotToStockPrice('AAPL', cached), overnightStatus);
+      expect(derived.session).toBe('overnight');
+      expect(derived.mainPrice).toBe(105);
+      expect(derived.extPrice).toBe(106);
+      expect(derived.extChange).toBeCloseTo(1, 6);
+      expect(derived.extChangePct).toBeCloseTo((1 / 105) * 100, 4);
+      expect(Math.round((derived.extChangePct ?? 0) * 100) / 100).toBe(0.95);
+
+      // Next REST poll returns FMP regular close 105 (regular_only: true, no regular_close):
+      // mergeRestQuoteRow must preserve the pinned regular_close (105) so overnight stays +0.95% (not 0.00%).
+      const T_close = Date.parse('2026-12-07T16:00:00-05:00');
+      const nextRestPoll: QuoteRow = {
+        symbol: 'AAPL',
+        source: 'fmp',
+        price: 105,
+        previous_close: 99,
+        change: 6,
+        change_percent: (6 / 99) * 100,
+        as_of: T_close,
+        regular_as_of: T_close,
+        regular_only: true,
+        currency: 'USD',
+      };
+      const afterRestPoll = mergeRestQuoteRow(cached, nextRestPoll);
+      expect(afterRestPoll.regular_only).toBe(true);
+      expect(afterRestPoll.regular_close).toBe(105);
+      expect(afterRestPoll.price).toBe(106);
+
+      const derivedAfterPoll = deriveQuoteDisplay(snapshotToStockPrice('AAPL', afterRestPoll), overnightStatus);
+      expect(derivedAfterPoll.session).toBe('overnight');
+      expect(derivedAfterPoll.mainPrice).toBe(105);
+      expect(derivedAfterPoll.extPrice).toBe(106);
+      expect(derivedAfterPoll.extChange).toBeCloseTo(1, 6);
+      expect(derivedAfterPoll.extChangePct).toBeCloseTo((1 / 105) * 100, 4);
+      expect(Math.round((derivedAfterPoll.extChangePct ?? 0) * 100) / 100).toBe(0.95);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('overnight deriveQuoteDisplay rejects non-overnight WS ticks (19:58 ET) from both cached and explicit tick inputs', () => {
+    vi.useFakeTimers();
+    try {
+      const T_ah_1958 = Date.parse('2026-12-07T19:58:00-05:00');
+      const T_on_2200 = Date.parse('2026-12-07T22:00:00-05:00');
+      vi.setSystemTime(new Date(T_on_2200));
+
+      const overnightStatus = { market: 'extended-hours', overnight: true, earlyHours: false, afterHours: false };
+      const restOvernightRow: QuoteRow = {
+        symbol: 'NVDA',
+        source: 'langalpha-data',
+        price: 105,
+        previous_close: 105,
+        regular_close: 105,
+        last_minute_close: 105,
+        live_tick_at: T_ah_1958,
+        overnight_trading_change: 1,
+        overnight_trading_change_percent: (1 / 105) * 100,
+        market_status: 'overnight_trading',
+        currency: 'USD',
+      };
+
+      // 1. Cached 19:58 ET WS tick (105) must NOT override REST overnight price (106)
+      const fromCached = deriveQuoteDisplay(snapshotToStockPrice('NVDA', restOvernightRow), overnightStatus);
+      expect(fromCached.session).toBe('overnight');
+      expect(fromCached.extPrice).toBeCloseTo(106, 4);
+      expect(fromCached.extChange).toBeCloseTo(1, 4);
+
+      // 2. Explicit 19:58 ET liveTick (105) must NOT override REST overnight price (106)
+      const fromExplicit = deriveQuoteDisplay(
+        snapshotToStockPrice('NVDA', { ...restOvernightRow, live_tick_at: null }),
+        overnightStatus,
+        { price: 105, timestamp: T_ah_1958 },
+      );
+      expect(fromExplicit.session).toBe('overnight');
+      expect(fromExplicit.extPrice).toBeCloseTo(106, 4);
+      expect(fromExplicit.extChange).toBeCloseTo(1, 4);
+
+      // 3. Without REST overnight data, a 19:58 ET tick (cached or explicit) must NOT display as ON
+      const noRestOvernight: QuoteRow = {
+        ...restOvernightRow,
+        overnight_trading_change: null,
+        overnight_trading_change_percent: null,
+      };
+      const noOnCached = deriveQuoteDisplay(snapshotToStockPrice('NVDA', noRestOvernight), overnightStatus);
+      expect(noOnCached.session).toBe('regular');
+      expect(noOnCached.extPrice).toBeNull();
+
+      const noOnExplicit = deriveQuoteDisplay(
+        snapshotToStockPrice('NVDA', { ...noRestOvernight, live_tick_at: null }),
+        overnightStatus,
+        { price: 105, timestamp: T_ah_1958 },
+      );
+      expect(noOnExplicit.session).toBe('regular');
+      expect(noOnExplicit.extPrice).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('r7: REST regular_only Yahoo snapshot (8:31) and SnapshotData-serialized Yahoo PM row never overwrite 8:30 WS trade (102)', async () => {
@@ -1309,7 +1558,7 @@ describe('watchlist pending-only subset polling', () => {
       price: 102,
       last_minute_close: 102,
       live_tick_at: T_830,
-      regular_only: null,
+      regular_only: true,
     });
   });
 

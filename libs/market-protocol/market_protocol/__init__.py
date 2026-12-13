@@ -5,12 +5,16 @@ every producer and consumer of bars, quotes and series.
 """
 
 from .enums import (
+    EXTENDED_PHASES,
     OHLCV_SCHEMAS,
+    PRE_OPEN_PHASES,
+    TRADING_PHASES,
     AssetClass,
     FeedScope,
     MarketPhase,
     PriceTreatment,
     Tier,
+    TradeStatus,
 )
 from .freshness import classify_lag
 from .models import (
@@ -22,7 +26,13 @@ from .models import (
     Series,
     SeriesHeader,
 )
-from .series import build_series, served_display_decimals, served_display_unit
+from .series import (
+    adjusted_price,
+    build_series,
+    raw_price,
+    served_display_decimals,
+    served_display_unit,
+)
 from .symbology import (
     CARET_INDEX_REGIONS,
     InvalidSymbol,
@@ -49,7 +59,10 @@ from .symbology import (
 
 __all__ = [
     "CARET_INDEX_REGIONS",
+    "EXTENDED_PHASES",
     "OHLCV_SCHEMAS",
+    "PRE_OPEN_PHASES",
+    "TRADING_PHASES",
     "AssetClass",
     "Coverage",
     "FeedScope",
@@ -63,6 +76,8 @@ __all__ = [
     "Series",
     "SeriesHeader",
     "Tier",
+    "TradeStatus",
+    "adjusted_price",
     "build_series",
     "classify_lag",
     "display_decimals_for",
@@ -75,6 +90,7 @@ __all__ = [
     "market_home",
     "market_of",
     "parse_instrument_key",
+    "raw_price",
     "served_display_decimals",
     "served_display_unit",
     "to_canonical",

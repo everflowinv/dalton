@@ -7,7 +7,7 @@ import { TWEEN } from '@/lib/motion';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { Pencil, Trash2, Eye, EyeOff } from 'lucide-react';
-import { deriveQuoteDisplay, roundQuote2, type MarketStatusInput } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
+import { deriveQuoteDisplay, roundQuote2, SESSION_LABEL, type MarketStatusInput } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
 import { DASH, formatList, integer } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { formatMoney, quoteCurrency } from '@/lib/bars';
@@ -89,7 +89,7 @@ export function WatchlistRowItem({ item, marketStatus, onDelete, attach, extraMe
   // DALTON-HOOK(extended-hours-quotes): Derive main quote and extended-hours figures from shared deriveQuoteDisplay.
   const quoteDisplay = deriveQuoteDisplay(item, marketStatus);
   const extType = quoteDisplay.session === 'regular' ? null : quoteDisplay.session;
-  const extLabel = extType === 'pre' ? 'PM' : extType === 'post' ? 'AH' : null;
+  const extLabel = extType ? SESSION_LABEL[extType].short : null;
   const mainPrice = quoteDisplay.mainPrice;
   const mainChange = quoteDisplay.mainChange;
   const mainChangePct = quoteDisplay.mainChangePct;
@@ -183,7 +183,7 @@ export function PortfolioRowItem({
   // DALTON-HOOK(extended-hours-quotes): Derive main price and extended-hours figures from shared deriveQuoteDisplay.
   const quoteDisplay = deriveQuoteDisplay(item, marketStatus);
   const extType = quoteDisplay.session === 'regular' ? null : quoteDisplay.session;
-  const extLabel = extType === 'pre' ? 'PM' : extType === 'post' ? 'AH' : null;
+  const extLabel = extType ? SESSION_LABEL[extType].short : null;
   const mainPrice = quoteDisplay.mainPrice;
   const extDisplayPrice = quoteDisplay.extPrice;
   const extPct = quoteDisplay.extChangePct;

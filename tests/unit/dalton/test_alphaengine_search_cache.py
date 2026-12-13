@@ -431,7 +431,7 @@ async def test_bash_tool_binds_caller_identity(tmp_path: Path, monkeypatch: pyte
         hand_off=None,
     )
     await tool.ainvoke(
-        {"command": "echo hi"},
+        {"name": tool.name, "args": {"command": "echo hi"}, "id": "call-bash-1", "type": "tool_call"},
         config={"configurable": {"user_id": "u-bash", "workspace_id": "ws-bash", "thread_id": "th-bash"}},
     )
     assert captured_caller_env == {

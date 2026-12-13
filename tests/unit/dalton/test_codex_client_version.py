@@ -1,15 +1,18 @@
-"""Dalton pins the Codex client version: the codex backend lists GPT-6.3 Astra only to clients >= 0.177.1."""
+"""Codex client version reads upstream providers.json by default and supports env override."""
 
 from src.dalton import settings
 from src.dalton.llm import native_catalog
 from src.llms.extension import codex
+from src.llms.llm import LLM
 
 
-def test_request_path_and_model_list_share_the_dalton_version(monkeypatch) -> None:
+def test_request_path_and_model_list_share_the_manifest_version(monkeypatch) -> None:
     monkeypatch.delenv("DALTON_CODEX_CLIENT_VERSION", raising=False)
-    assert tuple(map(int, settings.DEFAULT_CODEX_CLIENT_VERSION.split("."))) >= (0, 177, 1)
-    assert codex.codex_client_version() == settings.DEFAULT_CODEX_CLIENT_VERSION
-    assert codex.codex_identity_headers()["User-Agent"] == f"codex_cli_rs/{settings.DEFAULT_CODEX_CLIENT_VERSION}"
+    manifest_version = LLM.get_model_config().get_provider_info("codex-oauth")["client_version"]
+    assert tuple(map(int, manifest_version.split("."))) >= (0, 177, 3)
+    assert settings.get_codex_client_version() == manifest_version
+    assert codex.codex_client_version() == manifest_version
+    assert codex.codex_identity_headers()["User-Agent"] == f"codex_cli_rs/{manifest_version}"
     assert native_catalog.get_codex_client_version() == codex.codex_client_version()
 
 

@@ -1370,3 +1370,138 @@ def test_r7_snapshot_data_preserves_regular_only_for_yahoo_premarket_and_fallbac
     assert serialized_fb["regular_trading_change_percent"] == 2.0408
     assert serialized_fb["early_trading_change_percent"] is None
     assert serialized_fb["regular_as_of"] == reg_close_sec * 1000
+
+
+def test_overnight_print_does_not_overwrite_prior_trading_day_close() -> None:
+    """An overnight print after 21:00 ET belongs to the next trading day (via
+    upstream symbol_trade_date) and must not overwrite the prior session's close.
+    """
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    # Daily bars end on Monday 2026-12-07 (close 110.0), after Friday 2026-12-04 (close 100.0).
+    us_bars = [
+        {"date": "2026-12-04", "close": 100.0, "high": 101.0, "low": 99.0, "volume": 1_000},
+        {"date": "2026-12-07", "close": 110.0, "high": 111.0, "low": 109.0, "volume": 1_000},
+    ]
+    # Monday 2026-12-07 22:00 ET is local date 2026-12-07, but trade date 2026-12-08 (Tuesday).
+    overnight_dt = datetime(2026, 12, 7, 22, 0, tzinfo=et)
+    overnight_ms = int(overnight_dt.timestamp() * 1000)
+    out = ind_mod.compute_symbol_metrics(
+        us_bars,
+        symbol="NVDA",
+        latest_price=121.0,
+        quote_timestamp=overnight_ms,
+        now_utc=overnight_dt.astimezone(timezone.utc),
+    )
+    # Must append as Tuesday 2026-12-08 rather than overwriting Monday's 110.0 close:
+    # 1D change against Monday's 110.0 close is (121 - 110) / 110 = +10.0%, NOT +21.0% vs Friday's 100.0.
+    assert out["price"] == 121.0
+    assert out["chg_1d"] == 10.0
+
+
+def test_overnight_daily_bar_and_snapshot_share_trade_date_rule() -> None:
+    """Tuesday's daily bar stamped at Monday 21:00 ET and a Monday 22:00 ET overnight
+    snapshot both resolve to Tuesday's trade date, so the snapshot updates Tuesday's bar
+    instead of appending a duplicate day (1D = (121 - 110) / 110 = +10.00%).
+    """
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    mon_bar_ms = int(datetime(2026, 12, 7, 0, 0, tzinfo=et).timestamp() * 1000)
+    tue_bar_ms = int(datetime(2026, 12, 7, 21, 0, tzinfo=et).timestamp() * 1000)
+    snap_dt = datetime(2026, 12, 7, 22, 0, tzinfo=et)
+    snap_ms = int(snap_dt.timestamp() * 1000)
+
+    bars = [
+        {"time": mon_bar_ms, "close": 110.0, "high": 111.0, "low": 109.0, "volume": 1_000},
+        {"time": tue_bar_ms, "close": 118.0, "high": 119.0, "low": 117.0, "volume": 1_000},
+    ]
+    out = ind_mod.compute_symbol_metrics(
+        bars,
+        symbol="NVDA",
+        latest_price=121.0,
+        quote_timestamp=snap_ms,
+        now_utc=snap_dt.astimezone(timezone.utc),
+    )
+    assert out["price"] == 121.0
+    assert out["chg_1d"] == 10.0
+
+
+def test_sunday_night_snapshot_without_timestamp_does_not_append_monday() -> None:
+    """Without a quote trade timestamp, Sunday 22:00 ET wall-clock must NOT advance to
+    Monday and append a synthetic bar on top of Friday's close.
+    """
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    bars = [
+        {"date": "2026-12-03", "close": 100.0, "high": 101.0, "low": 99.0, "volume": 1_000},
+        {"date": "2026-12-04", "close": 110.0, "high": 111.0, "low": 109.0, "volume": 1_000},
+    ]
+    sunday_night = datetime(2026, 12, 6, 22, 0, tzinfo=et)
+    out = ind_mod.compute_symbol_metrics(
+        bars,
+        symbol="NVDA",
+        latest_price=115.0,
+        quote_timestamp=None,
+        now_utc=sunday_night.astimezone(timezone.utc),
+    )
+    # Without appending Monday, lookback_base(1) remains Thursday's 100.0 (not Friday's 110.0).
+    assert out["price"] == 115.0
+    assert out["chg_1d"] == 15.0
+
+
+def test_hk_daily_bar_and_snapshot_trade_date_unchanged() -> None:
+    """HK equity daily bars and intraday snapshot keep exchange-local trade-date semantics."""
+    from zoneinfo import ZoneInfo
+
+    hkt = ZoneInfo("Asia/Hong_Kong")
+    fri_ms = int(datetime(2026, 12, 4, 16, 0, tzinfo=hkt).timestamp() * 1000)
+    mon_ms = int(datetime(2026, 12, 7, 16, 0, tzinfo=hkt).timestamp() * 1000)
+    snap_dt = datetime(2026, 12, 7, 15, 30, tzinfo=hkt)
+    bars = [
+        {"time": fri_ms, "close": 400.0, "high": 405.0, "low": 395.0, "volume": 10_000},
+        {"time": mon_ms, "close": 410.0, "high": 415.0, "low": 402.0, "volume": 10_000},
+    ]
+    out = ind_mod.compute_symbol_metrics(
+        bars,
+        symbol="0700.HK",
+        latest_price=420.0,
+        quote_timestamp=int(snap_dt.timestamp() * 1000),
+        now_utc=snap_dt.astimezone(timezone.utc),
+    )
+    # Monday snapshot updates Monday bar (not appended); 1D vs Friday 400.0 = +5.0%.
+    assert out["price"] == 420.0
+    assert out["chg_1d"] == 5.0
+
+
+def test_asx_snapshot_without_timestamp_uses_sydney_calendar_date() -> None:
+    """BHP.AX snapshot without quote_timestamp at Sydney Monday 10:30 (Sunday evening NY)
+    must resolve exchange_today in Australia/Sydney via upstream symbol_timezone and append Monday.
+    """
+    from zoneinfo import ZoneInfo
+
+    syd = ZoneInfo("Australia/Sydney")
+    bars = [
+        {"date": "2026-11-27", "close": 90.0, "high": 91.0, "low": 89.0, "volume": 10_000},
+        {"date": "2026-11-30", "close": 100.0, "high": 101.0, "low": 99.0, "volume": 10_000},
+        {"date": "2026-12-01", "close": 102.0, "high": 103.0, "low": 101.0, "volume": 10_000},
+        {"date": "2026-12-02", "close": 104.0, "high": 105.0, "low": 103.0, "volume": 10_000},
+        {"date": "2026-12-03", "close": 106.0, "high": 107.0, "low": 105.0, "volume": 10_000},
+        {"date": "2026-12-04", "close": 110.0, "high": 111.0, "low": 109.0, "volume": 10_000},
+    ]
+    # Monday 2026-12-07 10:30 AEDT = Sunday 2026-12-06 18:30 EST (NY is still Sunday!)
+    sydney_mon = datetime(2026, 12, 7, 10, 30, tzinfo=syd)
+    out = ind_mod.compute_symbol_metrics(
+        bars,
+        symbol="BHP.AX",
+        latest_price=121.0,
+        quote_timestamp=None,
+        now_utc=sydney_mon.astimezone(timezone.utc),
+    )
+    # Monday 121.0 appended -> 1W base is 2026-11-30 (100.0) => +21.0% (not +34.44% vs 90.0),
+    # and 1D base is Friday 2026-12-04 (110.0) => +10.0%.
+    assert out["price"] == 121.0
+    assert out["chg_1w"] == 21.0
+    assert out["chg_1d"] == 10.0

@@ -234,6 +234,10 @@ export function mergeRestQuoteRow(
       delete mergedRecord[key];
     }
   }
+  // A REST row's own official close wins; the WS anchor fills in only when it has none.
+  if (merged.regular_close == null && prev.regular_close != null) {
+    merged.regular_close = prev.regular_close;
+  }
 
   // Only keep prev's extended-hours last_minute_close when prev's live WS tick
   // is at least as new as incoming's extended-hours print time; otherwise adopt
@@ -286,8 +290,6 @@ export function mergeWsQuoteRow(
     ...prev,
     symbol: prev.symbol ?? key,
     ...(prev.source === 'daily' ? { source: 'ws' } : {}),
-    // Once a WS print owns the price the row is no longer a regular-only snapshot.
-    ...(prevRecordWs.regular_only === true ? { regular_only: null } : {}),
     price: fields.price,
     // A frame is a minute aggregate: its close is the row's last minute close,
     // which an extended-hours row prints as its session price.

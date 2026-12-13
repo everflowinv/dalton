@@ -3,8 +3,8 @@ import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import {
+  buildSerializedQuoteRow,
   deriveQuoteDisplay,
-  roundQuote2,
   type MarketStatusInput,
 } from '@/lib/dalton/quotes/deriveQuoteDisplay';
 import {
@@ -58,46 +58,7 @@ export function coverageQuoteRow(
   if (r.is_private || !r.quoteAvailable) {
     return { symbol: r.symbol, currency };
   }
-  const d = deriveQuoteDisplay(r, marketStatus);
-  const mainPrice = d.mainPrice != null ? roundQuote2(d.mainPrice) : undefined;
-  const mainChange = d.mainChange != null ? roundQuote2(d.mainChange) : undefined;
-  const mainChangePct = d.mainChangePct != null ? roundQuote2(d.mainChangePct) : undefined;
-  if (d.session === 'regular') {
-    return {
-      symbol: r.symbol,
-      price: mainPrice,
-      change: mainChange,
-      changePercent: mainChangePct,
-      currency,
-    };
-  }
-  const extPrice = d.extPrice != null ? roundQuote2(d.extPrice) : undefined;
-  const extChange = d.extChange != null ? roundQuote2(d.extChange) : undefined;
-  const extChangePct = d.extChangePct != null ? roundQuote2(d.extChangePct) : undefined;
-  if (d.session === 'post') {
-    return {
-      symbol: r.symbol,
-      session: 'post',
-      price: mainPrice,
-      change: mainChange,
-      changePercent: mainChangePct,
-      postMarket: extPrice,
-      postMarketChange: extChange,
-      postMarketChangePercent: extChangePct,
-      currency,
-    };
-  }
-  return {
-    symbol: r.symbol,
-    session: 'pre',
-    price: mainPrice,
-    change: mainChange,
-    changePercent: mainChangePct,
-    preMarket: extPrice,
-    preMarketChange: extChange,
-    preMarketChangePercent: extChangePct,
-    currency,
-  };
+  return buildSerializedQuoteRow(r.symbol, currency, deriveQuoteDisplay(r, marketStatus));
 }
 
 export function buildCoverageRowsForCompanies(

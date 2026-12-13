@@ -160,11 +160,12 @@ async def test_native_model_fetch_codex_client_version_and_fields():
     req = seen[0]
     assert str(req.url).startswith("https://chatgpt.com/backend-api/codex/models")
     # client_version >= 0.155.0 or the backend filters newer models out.
-    assert req.url.params["client_version"] == nc.CODEX_LIST_CLIENT_VERSION
-    assert nc.CODEX_LIST_CLIENT_VERSION >= "0.155.0"
+    expected_version = nc.get_codex_client_version()
+    assert req.url.params["client_version"] == expected_version
+    assert tuple(map(int, expected_version.split("."))) >= (0, 155, 0)
     assert req.headers["authorization"] == "Bearer secret-codex-token"
     assert req.headers["originator"] == "codex_cli_rs"
-    assert req.headers["user-agent"] == f"codex_cli_rs/{nc.CODEX_LIST_CLIENT_VERSION}"
+    assert req.headers["user-agent"] == f"codex_cli_rs/{expected_version}"
     assert req.headers["chatgpt-account-id"] == "acct-123"
 
 
