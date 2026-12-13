@@ -256,6 +256,7 @@ async def _count_strike(cur, automation_id: str, *, fuse: bool = False) -> int:
     'max_failures'), so the user is told which of the two switched it off.
     It keeps a one-time automation's time, as a pause does: a manual run that
     fused it leaves the scheduled one for a resume to restore. Only a live
+<<<<<<< HEAD
     automation is switched to ``disabled``. A paused one keeps its status and
     still stores the reason. A finish or an earlier disable, and its reason,
     stand. A later strike does not replace ``provider_auth`` with
@@ -272,6 +273,18 @@ async def _count_strike(cur, automation_id: str, *, fuse: bool = False) -> int:
     dalton_backoff = (
         "GREATEST(COALESCE(next_run_at, NOW()), NOW() + make_interval("
         "secs => LEAST(604800, 3600 * (1 << LEAST(failure_count, 8)))))"
+=======
+    automation is disabled: a pause, a finish or an earlier disable, and its
+    reason, stand. A disable tells the thread the automation was saved from,
+    with a job on the same transaction (``enqueue_automation_stopped``).
+    """
+    from src.server.database.agent_messages import enqueue_automation_stopped
+    from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
+
+    disables = (
+        "(%(fuse)s OR failure_count + 1 >= max_failures)"
+        " AND status IN ('active', 'executing')"
+>>>>>>> 484368635
     )
     await cur.execute(f"""
         UPDATE automations
@@ -289,11 +302,14 @@ async def _count_strike(cur, automation_id: str, *, fuse: bool = False) -> int:
         FROM (SELECT status AS was FROM automations
               WHERE automation_id = %(automation_id)s) before_strike
         WHERE automation_id = %(automation_id)s
-        RETURNING failure_count, status = 'disabled' AND before_strike.was <> 'disabled' AS disabled
+        RETURNING failure_count, status = 'disabled' AND before_strike.was <> 'disabled' AS disabled,
+                  automation_id, user_id, name, file_name, disable_reason,
+                  metadata->>%(saved)s AS saved_from_thread_id
     """, {
         "fuse": fuse,
         "reason": "provider_auth" if fuse else "max_failures",
         "automation_id": automation_id,
+        "saved": SAVED_FROM_THREAD_KEY,
     })
     row = await cur.fetchone()
     if not row:
@@ -304,6 +320,8 @@ async def _count_strike(cur, automation_id: str, *, fuse: bool = False) -> int:
             f"(reason={'provider_auth' if fuse else 'max_failures'}, "
             f"failure_count={row['failure_count']})"
         )
+        if row.get("saved_from_thread_id"):
+            await enqueue_automation_stopped(cur, row)
     return row["failure_count"]
 
 

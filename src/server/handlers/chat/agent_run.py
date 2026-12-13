@@ -36,6 +36,7 @@ from src.server.services.forks.start import ThreadStart
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
+from src.server.services import agent_messages
 from src.server.services.drive import former_memos
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
 from src.server.services.history.window import runs_held
@@ -125,6 +126,7 @@ from src.server.services.runs.admission import (
     dedup_retransmit_or_raise,
 )
 from src.server.services.artifacts.comments import CommentSendScope, stamp_send
+from src.server.services.turn_origin import read_saved_from_thread
 from src.server.services.turn_runtime import TurnRoute
 
 from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
@@ -369,6 +371,7 @@ async def astream_agent_workflow(
             if request.artifact_comment_ids:
                 from src.dalton.settings import is_artifact_publishing_enabled
 
+<<<<<<< HEAD
                 if not is_artifact_publishing_enabled():
                     raise HTTPException(
                         status_code=409,
@@ -377,6 +380,75 @@ async def astream_agent_workflow(
                             "message": "File comments are disabled on this deployment.",
                         },
                     )
+=======
+            # A send held behind a thread mutation (a /compact, the hand-off at a
+            # model switch) is told why it waits, as a cold start is. Not a
+            # dispatch's primer or a steer probe, which read the first frame as
+            # their answer.
+            held_by = (
+                None
+                if dispatched or request.steer_only
+                else await ThreadMutationRunner.get_instance().holding_verb(thread_id)
+            )
+            # Who wrote this send, fixed now: the turn it opens and the steer
+            # it may become both name them by it.
+            written_by = await identity.message_sender(request)
+            # Admit a fresh turn, steer the running one, or 409 — see
+            # ``wait_or_steer``; who may steer at all is ``steer_allowed``.
+            admit = partial(
+                wait_or_steer,
+                manager,
+                thread_id,
+                user_input,
+                user_id,
+                steer_only=request.steer_only,
+                platform=request.platform,
+                device=request.device,
+                request_key=request.request_key,
+                workspace_id=workspace_id,
+                steer_job_id=request.steer_job_id,
+                # A hand-off into a running turn answers the dispatch primer
+                # with ``HandOffSteered``: that run's id and the steer's.
+                agent=agent_steer_of(request, dispatched=dispatched, run_id=run_id),
+                can_steer=steer_allowed(
+                    request, dispatched=dispatched, steerable=steerable
+                ),
+                artifact_comments=request.artifact_comments,
+                shared=identity.shared,
+                written_by=written_by,
+                checked_computer_id=request.checked_computer_id,
+                on_model=(request.llm_model or None) if dispatched else None,
+            )
+            if held_by is None:
+                ready, steering_event = await admit()
+            else:
+                yield _turn_held({"status": "held", "reason": held_by})
+                ready, steering_event = await admit()
+                yield _turn_held({"status": "released"})
+            # Admitted as a turn or a steer: the user writing starts the
+            # thread's agent-message counts again. Off the turn's path, since
+            # a missed reset only refuses a message sooner.
+            if agent_messages.written_by_user(request):
+                _fire_and_forget(
+                    agent_messages.note_user_wrote(thread_id), name="agent_messages.user_wrote"
+                )
+            if not ready:
+                # Steered: the running turn, or the turn it becomes, has it.
+                # A hand-off naming a model steers only a turn running on
+                # it, so the thread keeps that model as a turn it started
+                # would.
+                if dispatched and steering_event:
+                    await keep_named_model(thread_id, named_model)
+                await comments.admitted()
+                await scope.release_slot()
+                # Release admission immediately — no workflow will register
+                # under this lock, so holding it would needlessly block any
+                # follow-up POST.
+                scope.release_admission()
+                if steering_event:
+                    yield steering_event
+                return
+>>>>>>> 484368635
 
             # File comments go out as this send's message, taken under its key
             # here because admission needs the message; the scope gives them back
@@ -405,6 +477,39 @@ async def astream_agent_workflow(
                         is_colleague_turn=is_colleague_turn,
                     ),
                 )
+<<<<<<< HEAD
+=======
+            await identity.begin(thread_id)
+            # /retry builds its attempt with no surface: it runs where the
+            # attempt it retries did, under the same rules.
+            request, inherits_rules = await retried_on_its_surface(request)
+            # The attempts this turn may continue, read once for all it carries.
+            prior = await carry.prior_attempt(request, thread_id)
+            disk_free_mb, disk_known = await read_disk_notice(runs_in)
+            # Read once: the prompt states only what ``stated`` keeps, and a
+            # shared turn's member context reads the rest.
+            own_profile = await identity.own_profile()
+            user_profile = identity.stated(own_profile)
+            home = await HomeTurnStart.read(
+                user_id, route, retry=bool(request.retry_of_run_id)
+            )
+            fork_start = ForkTurnStart.read(prior_thread.fork, request, prior_thread.title)
+            saved_from = await read_saved_from_thread(request, user_id)
+            turn_context = build_turn_context(
+                request,
+                prior_thread,
+                user_profile=user_profile,
+                disk_free_mb=disk_free_mb,
+                disk_known=disk_known,
+                inherits_rules=inherits_rules,
+                sent_at=start_time,
+                carried_unwatched=carry.carried_unwatched(request, prior),
+                home_away=home.away,
+                home_back=home.back,
+                saved_from_thread_id=saved_from,
+                own_data=not identity.shared,
+            )
+>>>>>>> 484368635
 
                 # =====================================================================
                 # Early steering routing
@@ -1630,6 +1735,7 @@ async def astream_agent_workflow(
             from_server=from_server,
             unwatched=turn_context.unwatched,  # DALTON-HOOK(personal-integrations)
             job_env=pack_added.job_env,
+            turn_origin=turn_context.origin,
         )
         # Propagate run_id to LangGraph via the top-level config key; it
         # lands on ExecutionInfo.run_id and CheckpointMetadata.run_id so

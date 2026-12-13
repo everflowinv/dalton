@@ -297,10 +297,7 @@ async def list_threads(
         raise
     except Exception as e:
         logger.exception(f"Error listing threads: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to list threads: {str(e)}",
-        )
+        raise HTTPException(status_code=500, detail="Failed to list threads")
 
 
 @router.get("/{thread_id}")
@@ -590,9 +587,7 @@ async def delete_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error deleting thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to delete thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to delete thread")
 
 
 # DALTON-HOOK(colleague-dispatch): pass current_user_id to _lifecycle_fields for thread ownership projection
@@ -885,9 +880,7 @@ async def update_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error updating thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to update thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to update thread")
 
 
 @router.put("/{thread_id}/external-id", response_model=WorkspaceThreadListItem)
@@ -896,11 +889,15 @@ async def stamp_thread_external_id_endpoint(
 ):
     """Stamp a channel identity (``platform`` + ``external_id``) onto a thread.
 
-    A user-scoped caller must own the thread. A privileged service caller (valid
-    ``X-Service-Token`` with no ``X-User-Id``) skips the ownership check and
-    stamps by thread_id alone — used by the one-time external-id backfill, which
-    cannot know each thread's owner. A ``(platform, external_id)`` already held by
-    another thread maps to a 409 carrying the shared conflict payload.
+    Only a channel gateway stamps one (the server's own requests, as for
+    ``ChatRequest.external_thread_id``): the pair is unique across every
+    user, so only a channel gateway stamps it. A
+    caller acting as a user (``X-User-Id``) must own the thread. A privileged
+    service caller (valid ``X-Service-Token`` with no ``X-User-Id``) skips the
+    ownership check and stamps by thread_id alone — used by the one-time
+    external-id backfill, which cannot know each thread's owner. A
+    ``(platform, external_id)`` already held by another thread maps to a 409
+    carrying the shared conflict payload.
     """
     try:
         if user_id is not None:
@@ -924,6 +921,4 @@ async def stamp_thread_external_id_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error stamping thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to stamp thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to stamp thread")

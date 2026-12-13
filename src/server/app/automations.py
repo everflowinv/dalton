@@ -33,6 +33,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+<<<<<<< HEAD
 from src.dalton.company_identity import is_company_system_user  # DALTON-HOOK(company-automations)
 from src.dalton.services.company_automations import (  # DALTON-HOOK(company-automations)
     AutomationHistoryResponse,
@@ -40,6 +41,9 @@ from src.dalton.services.company_automations import (  # DALTON-HOOK(company-aut
     extract_expected_config_version,
     validate_expected_config_version,
 )
+=======
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
+>>>>>>> 484368635
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.home_workspace import is_home_row
@@ -131,6 +135,7 @@ def _script_expected_version(body: Any) -> int:
 # =============================================================================
 
 
+<<<<<<< HEAD
 # DALTON-HOOK(report-delivery): map ReportDeliveryError to HTTP status codes for REST endpoints
 def _report_delivery_http_error(exc: Exception) -> HTTPException:
     code = str(getattr(exc, "code", "") or "")
@@ -158,6 +163,13 @@ def _report_delivery_http_error(exc: Exception) -> HTTPException:
     if code == "profiles_unavailable":
         return HTTPException(status_code=503, detail=detail)
     return HTTPException(status_code=400, detail=detail)
+=======
+def _caller_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """A caller's metadata without the conversation an automation was saved
+    from, which only the save that made it states (``automations/file.py``):
+    its runs may message that conversation, and its stop tells it."""
+    return {k: v for k, v in metadata.items() if k != SAVED_FROM_THREAD_KEY}
+>>>>>>> 484368635
 
 
 @router.post("/automations", response_model=AutomationResponse, status_code=201)
@@ -170,6 +182,7 @@ async def create_automation(
     """Create a new scheduled automation."""
     user_id = principal.user_id
     await cli_approval.automation_runs(http_request, principal, "create", body=request)
+<<<<<<< HEAD
     # DALTON-HOOK(report-delivery): enforce unified report_profile rules & atomic route sync on REST create
     report_profile_plan = None
     if isinstance(request.metadata, dict) and "report_profile" in request.metadata:
@@ -197,6 +210,10 @@ async def create_automation(
         except ReportDeliveryError as exc:
             raise _report_delivery_http_error(exc) from None
     route_warning: str | None = None
+=======
+    if request.metadata:
+        request = request.model_copy(update={"metadata": _caller_metadata(request.metadata)})
+>>>>>>> 484368635
     try:
         if report_profile_plan is not None:
             # DALTON-HOOK(report-delivery): persist normalized after_metadata on create, matching update
@@ -245,6 +262,7 @@ async def create_automation(
 @handle_api_exceptions("list automations", logger)
 async def list_automations(
     principal: ReadPrincipal,
+<<<<<<< HEAD
     scope: Literal["personal", "research_tracking", "company"] | None = Query(
         None,
         description="Optional scope filter: personal, research_tracking, or company",
@@ -258,6 +276,11 @@ async def list_automations(
             "when not enabled and not paused. A run status such as succeeded is "
             "not a list filter."
         ),
+=======
+    status: str | None = Query(None, description="Filter by status"),
+    saved_from_thread_id: UUID | None = Query(
+        None, description="Only automations saved from this thread"
+>>>>>>> 484368635
     ),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -267,6 +290,7 @@ async def list_automations(
     ),
 ):
     """List automations for the current user, each with its newest execution."""
+<<<<<<< HEAD
     # DALTON-HOOK(company-automations): delegate explicit scope queries to AU1 read-only service
     if scope is not None:
         from src.dalton.services.company_automations import list_automations_for_scope
@@ -280,9 +304,13 @@ async def list_automations(
             include_deleted=include_deleted,
         )
     user_id = principal.user_id
+=======
+    saved_from = str(saved_from_thread_id) if saved_from_thread_id else None
+>>>>>>> 484368635
     automations, total = await auto_db.list_automations(
         principal.user_id,
         status=status,
+        saved_from_thread_id=saved_from,
         limit=limit,
         offset=offset,
         include_deleted=include_deleted,
@@ -575,6 +603,7 @@ async def update_automation(
     body: Any = Body(...),
 ):
     """Partial update of an automation."""
+<<<<<<< HEAD
     # DALTON-HOOK(company-automations): classify the id before choosing the agent or script body
     parsed = _parse_read_id(automation_id)
     if parsed.kind == "script":
@@ -583,6 +612,20 @@ async def update_automation(
 
         return await update_company_script(
             principal, str(parsed.job_key), script_request
+=======
+    user_id = principal.user_id
+    await cli_approval.automation_runs(
+        http_request, principal, "edit", automation_id=str(automation_id), body=request
+    )
+    try:
+        fields = request.model_dump(exclude_none=True)
+        if fields.get("metadata"):
+            fields["metadata"] = _caller_metadata(fields["metadata"])
+        automation = await handler.update_automation(
+            automation_id=str(automation_id),
+            user_id=user_id,
+            fields=fields,
+>>>>>>> 484368635
         )
     # Former UUID path parameter normalized the text. Keep that canonical form.
     agent_id = str(parsed.agent_id)

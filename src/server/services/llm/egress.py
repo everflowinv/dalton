@@ -108,12 +108,16 @@ _SETTINGS_LINK = {"url": "/settings?tab=model", "label": "Open Settings"}
 def enforced() -> bool:
     from src.config import settings
 
+<<<<<<< HEAD
     if settings.HOST_MODE == "platform":
         return True
     # DALTON-HOOK(standalone-core): enforce LLM egress checks in standalone core multi-user mode
     from src.dalton.llm.egress_policy import is_core_llm_egress_enforced
 
     return is_core_llm_egress_enforced()
+=======
+    return settings.multi_user()
+>>>>>>> 484368635
 
 
 def is_operator_endpoint(url: str) -> bool:

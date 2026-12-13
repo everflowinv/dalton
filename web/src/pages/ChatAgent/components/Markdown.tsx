@@ -21,6 +21,8 @@ import WorkspaceImage from './WorkspaceImage';
 import { isFilePath, isImagePath, normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { useLinkActions } from '../contexts/LinkActionsContext';
+import { threadIdOfRoute } from '../utils/threadLinks';
+import { ThreadLinkChip } from './ThreadLinkChip';
 import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
 import { DriveLinkMenu } from './DriveLinkMenu';
 import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
@@ -39,8 +41,13 @@ import { InPlaceSwap } from '@/components/ui/crossfade';
 // DALTON-HOOK(share-redaction): redacted image placeholder, HAST resource stripper, and shared diagram-render context
 import { RedactedImage, rehypeStripResourceStyles, useSharedRedaction } from '@/components/dalton/RedactedSharePlaceholders';
 
-// Sanitize schema: extends GitHub-style defaults to allow KaTeX output,
-// cite-bubble custom element, and MathML/SVG for accessibility.
+// Sanitize schema: GitHub-style defaults plus the cite-bubble custom element
+// and <mark>. Raw HTML in a reply or a file keeps no `style` or `class`, so it
+// cannot lay itself over the app (a fixed, full-window box styled as one of
+// its pages); the one class kept is `draft-token`, the tint a sent message
+// marks its /skill and @file tokens with (messageList/sentMessage.ts), which
+// draws nothing outside its own text. Math is rendered after the sanitizer
+// (REHYPE_PLUGINS), so KaTeX's own spans, styles and SVG never need to pass it.
 const sanitizeSchema = {
   ...defaultSchema,
   tagNames: [
@@ -48,33 +55,15 @@ const sanitizeSchema = {
     // Custom citation element
     'cite-bubble',
     'mark',
-    // MathML (KaTeX accessibility tree inside .katex-mathml)
-    'math', 'annotation', 'semantics',
-    'mi', 'mn', 'mo', 'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle',
-    'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
-    'mtable', 'mtr', 'mtd', 'mtext', 'mspace', 'mpadded', 'mphantom',
-    // SVG (KaTeX stretchy symbols: radicals, braces, arrows)
-    'svg', 'path', 'line',
   ],
   attributes: {
     ...defaultSchema.attributes,
     'cite-bubble': ['label', 'href'],
-    span: [
-      ...(defaultSchema.attributes?.span ?? []),
-      'className', 'style', 'ariaHidden',
-    ],
-    div: [
-      ...(defaultSchema.attributes?.div ?? []),
-      'className', 'style',
-    ],
-    math: ['xmlns', 'display'],
-    annotation: ['encoding'],
-    svg: ['xmlns', 'width', 'height', 'viewBox', 'preserveAspectRatio', 'style'],
-    path: ['d'],
-    line: ['x1', 'x2', 'y1', 'y2'],
+    span: [...(defaultSchema.attributes?.span ?? []), ['className', 'draft-token']],
   },
 };
 
+<<<<<<< HEAD
 // DALTON-HOOK(share-redaction): allow <redacted-image alt> only when allowDiagramRender is false
 const redactedSanitizeSchema = {
   ...sanitizeSchema,
@@ -82,6 +71,11 @@ const redactedSanitizeSchema = {
   attributes: { ...sanitizeSchema.attributes, 'redacted-image': ['alt'] },
 };
 const AllowDiagramRender = createContext(true);
+=======
+// KaTeX's ceiling on any size a formula sets (\rule, \kern, \hspace), in em,
+// so a formula cannot draw a box over the page around it.
+const KATEX_MAX_SIZE_EM = 20;
+>>>>>>> 484368635
 
 interface CodeBlockProps {
   language: string | null;
@@ -403,13 +397,23 @@ const chatBlockquote = ({ node: _node, ...props }: MarkdownComponentProps) => (
 // A page of this app opens in place, through the router and past the host's
 // leave guard; anything else opens in a new tab so the conversation survives
 // the detour, unless the chat around it takes the click (an app or file link
-// it opens as a panel tab). A modified click is always the new tab. Where the
-// chat has a computer's browser, a web link's right-click menu offers it too,
-// and a Drive link's menu offers the Drive page the plain click goes past.
+// it opens as a panel tab). A thread's link is a chip (`ThreadLinkChip`). A
+// modified click is always the new tab. Where the chat has a computer's
+// browser, a web link's right-click menu offers it too, and a Drive link's
+// menu offers the Drive page the plain click goes past.
 function MarkdownLink({ href, ...props }: MarkdownComponentProps) {
   const route = useInRouterContext() ? appRoutePath(href) : null;
-  const { openShareLink, openAppRoute, openInBrowser, drive } = useLinkActions();
+  const { openShareLink, openAppRoute, openInBrowser, drive, threads } = useLinkActions();
   if (isFootnoteLink(props)) return <FootnoteLink href={href} {...props} />;
+  // A thread of the user's reads as one, a chip rather than an address.
+  const threadId = threadIdOfRoute(route);
+  if (threadId !== null && route !== null) {
+    return (
+      <ThreadLinkChip threadId={threadId} route={route} pasted={textOf(props.children).trim() === href} plain={!threads}>
+        {props.children}
+      </ThreadLinkChip>
+    );
+  }
   if (route !== null) {
     const driveRoute = driveRouteLocation(route) !== null;
     // The link's own styling stays with the link: text here reads as text.
@@ -641,8 +645,11 @@ const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'
   [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath,
 ];
 export type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
+// Math after the sanitizer: remark-math's `code.language-math` passes the
+// default schema, and KaTeX's output (no `trust`, sizes capped) is the only
+// markup here that carries styles.
 const REHYPE_PLUGINS: RehypePlugins = [
-  [rehypeKatex, { strict: false }], rehypeRaw, [rehypeSanitize, sanitizeSchema],
+  rehypeRaw, [rehypeSanitize, sanitizeSchema], [rehypeKatex, { strict: false, maxSize: KATEX_MAX_SIZE_EM }],
 ];
 // DALTON-HOOK(share-redaction): enable <redacted-image> and post-sanitize resource/attribute stripping when allowDiagramRender is false
 const REDACTED_REHYPE_PLUGINS: RehypePlugins = [

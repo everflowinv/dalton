@@ -5,7 +5,11 @@ vi.mock('@/lib/authToken', () => ({ getAuthHeaders: vi.fn(async () => ({ Authori
 
 import {
   downloadSharedFile,
+<<<<<<< HEAD
   getSharedFiles, // DALTON-HOOK(external-share-guard)
+=======
+  getSharedFiles,
+>>>>>>> 484368635
   getSharedMetadata,
   mintSharedServeGrant, // DALTON-HOOK(external-share-guard)
   readSharedFile, // DALTON-HOOK(external-share-guard)
@@ -122,8 +126,12 @@ describe('getSharedMetadata', () => {
   });
 });
 
+<<<<<<< HEAD
 // DALTON-HOOK(external-share-guard): member-grant routes attach session Bearer auth while public tokens stay bearerless
 describe('organization member-grant routes carry session Bearer auth', () => {
+=======
+describe('getSharedFiles: truncated', () => {
+>>>>>>> 484368635
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
@@ -133,6 +141,7 @@ describe('organization member-grant routes carry session Bearer auth', () => {
     vi.unstubAllGlobals();
   });
 
+<<<<<<< HEAD
   it('attaches Authorization header on t1. replay and file calls, not on public tokens', async () => {
     const grant = 't1.share1234567890.colleague.9999999999.sig';
     const emptyBody = { getReader: () => ({ read: async () => ({ done: true, value: undefined }) }) };
@@ -174,5 +183,24 @@ describe('organization member-grant routes carry session Bearer auth', () => {
       'Content-Type': 'application/json',
       Authorization: 'Bearer owner-jwt',
     });
+=======
+  const listing = (body: object) => fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve(body) });
+
+  it('is true when the server cut the listing', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'sandbox', truncated: true });
+    expect((await getSharedFiles('tok')).truncated).toBe(true);
+  });
+
+  it('is false when the server says it was not cut', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'sandbox', truncated: false });
+    expect((await getSharedFiles('tok')).truncated).toBe(false);
+  });
+
+  it('is false when the field is absent', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'database' });
+    const listed = await getSharedFiles('tok');
+    expect(listed.truncated).toBe(false);
+    expect(listed.files).toEqual(['a.md']);
+>>>>>>> 484368635
   });
 });

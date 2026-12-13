@@ -12,9 +12,23 @@ def _base_url(info: dict) -> str | None:
     return (info.get("base_url") or "").replace("{HOST_IP}", HOST_IP) or None
 
 
+<<<<<<< HEAD
 def build_provider_catalog(config) -> list[dict]:
     """DALTON-HOOK(team-model-catalog): build wizard-visible provider catalog from a pinned ModelConfig."""
     from src.config.settings import HOST_MODE
+=======
+@functools.lru_cache(maxsize=1)
+def provider_catalog() -> list[dict]:
+    """Wizard-visible providers.
+
+    A provider is wizard-visible if it has no parent_provider (a root brand),
+    or its access_type differs from its parent's. Region variants (same
+    access_type, different region) are attached as ``region_variants`` on the
+    parent's entry so the wizard can show an inline region toggle.
+    """
+    from src.config.settings import multi_user
+    from src.llms.llm import LLM
+>>>>>>> 484368635
 
     flat = config.flat_providers
 
@@ -84,7 +98,7 @@ def build_provider_catalog(config) -> list[dict]:
         if info.get("platform"):
             continue
         # Local providers (Ollama, LM Studio, vLLM) are OSS-only
-        if info.get("access_type") == "local" and HOST_MODE == "platform":
+        if info.get("access_type") == "local" and multi_user():
             continue
         if not config.provider_listed(info):
             continue

@@ -59,6 +59,53 @@ class TradeStatus(StrEnum):
     SUSPENDED = "suspended"
 
 
+class CorporateActionKind(StrEnum):
+    """What a :class:`~market_protocol.dated.CorporateAction` records.
+
+    Open on read: new kinds may be added without moving a reader's pin. A
+    reader skips a record or a coverage entry whose kind it does not know
+    rather than refusing the whole answer, so to it that kind reads as not
+    supplied (the rule and where it applies are in
+    :mod:`market_protocol.dated`). A producer that adds a kind never moves events out of an
+    existing kind into it: a reader that skips the new kind would take the
+    old one as complete without them.
+    """
+
+    CASH_DIV = "cash_div"
+    # Every share-count event: splits, consolidations, bonus issues and stock dividends.
+    SPLIT = "split"
+    RIGHTS = "rights"
+
+
+class DividendType(StrEnum):
+    """Whether a cash dividend is part of the issuer's regular payout.
+
+    Closed at two values because every dividend is one or the other, and that
+    is the distinction an adjustment or a yield needs. A source's finer label
+    (interim, final, quarterly) maps to ``regular``.
+    """
+
+    REGULAR = "regular"
+    SPECIAL = "special"
+
+
+class UnkeyedReason(StrEnum):
+    """Why an index member is listed in an :class:`~market_protocol.dated.IndexMembership` under the publisher's own
+    code rather than an instrument key.
+
+    Open on read, under a policy of its own: a reader that meets a reason this pin lacks keeps the entry and reads
+    the reason as null, since dropping it would hide a member (the rule and where it applies are in
+    :mod:`market_protocol.dated`).
+    """
+
+    # The publisher knows no listing under the code that is this member: none at all, or only another security.
+    NO_LISTING = "no_listing"
+    # The code named several listings over time, and which one was the member cannot be told.
+    AMBIGUOUS = "ambiguous"
+    # The publisher's code has no instrument key spelling.
+    NO_SPELLING = "no_spelling"
+
+
 class PriceTreatment(StrEnum):
     """Adjustment convention of a price series: declared, never mixed."""
 

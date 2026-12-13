@@ -102,6 +102,7 @@ DEFAULT_TOOLS = [
     "UpdatePlan",
     "reply_to_comment",
     "ThreadStatus",
+    "message_agent",
 ]
 
 # The main agent's middleware in a build with an order tool, a ledger and
@@ -1032,10 +1033,15 @@ def test_a_set_at_each_place_binds_beside_the_servers_own(installing):
 
     assert beside("probe_lead") == ["ShowWidget", "probe_lead", "Read"]
     assert beside("probe_before_plan") == ["schedule_wakeup", "probe_before_plan", "UpdatePlan"]
+<<<<<<< HEAD
     assert beside("probe_after_plan")[:2] == ["ThreadStatus", "probe_after_plan"]
     # DALTON-HOOK(sync17-contract): Dalton tools append after LAST; probe_last is last among upstream tools.
     upstream_tools = [t for t in build.tools if t not in _dalton_tool_names()]
     assert upstream_tools[-1] == "probe_last"
+=======
+    assert beside("probe_after_plan")[:2] == ["message_agent", "probe_after_plan"]
+    assert build.tools[-1] == "probe_last"
+>>>>>>> 484368635
     exempt = build.exempt
     assert exempt.index("probe_lead") < exempt.index("WebSearch")
     assert (

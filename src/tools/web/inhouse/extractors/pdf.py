@@ -4,7 +4,17 @@ import logging
 import re
 from urllib.parse import unquote, urlparse
 
+<<<<<<< HEAD
 from mcp_servers._pdf_parse import pdfplumber_extract, pypdf_extract  # DALTON-HOOK(heavy-compute-isolation)
+=======
+from src.utils.guarded_fetch import (
+    IDENTITY_ENCODING,
+    OverCap,
+    UnexpectedEncoding,
+    final_response,
+    read_uncompressed,
+)
+>>>>>>> 484368635
 
 from ..backend import CrawlOutput
 from .base import ExtractorError, ContentExtractor, _validate_url, register_extractor
@@ -97,9 +107,15 @@ class PdfExtractor(ContentExtractor):
         return CrawlOutput(title=self._title_from_url(url), html="", markdown=text)
 
     async def _download(self, url: str) -> bytes | None:
-        """Download PDF with size guard. Returns None if too large or wrong type."""
+        """Download PDF with size guard. Returns None if too large or wrong type.
+
+        Asked uncompressed and refused compressed, and each redirect's body
+        left unread: decoding a chunk is unbounded, so the size guard could
+        only see a compressed body after it had already expanded.
+        """
         try:
-            async with self._client.stream("GET", url) as resp:
+            request = self._client.build_request("GET", url, headers=IDENTITY_ENCODING)
+            async with final_response(self._client, request) as resp:
                 resp.raise_for_status()
 
                 # Check Content-Type
@@ -113,17 +129,15 @@ class PdfExtractor(ContentExtractor):
                     logger.warning(f"PDF too large ({cl} bytes): {url}")
                     return None
 
-                # Read in chunks up to limit
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in resp.aiter_bytes(chunk_size=65536):
-                    total += len(chunk)
-                    if total > _MAX_PDF_SIZE:
-                        logger.warning(f"PDF exceeded {_MAX_PDF_SIZE} bytes during streaming: {url}")
-                        return None
-                    chunks.append(chunk)
-
-                return b"".join(chunks)
+                return await read_uncompressed(resp, lambda _body: _MAX_PDF_SIZE)
+        except OverCap:
+            # read_uncompressed logged the refusal ([guard:fetch.over_cap]).
+            logger.debug(f"PDF exceeded {_MAX_PDF_SIZE} bytes during streaming")
+            return None
+        except UnexpectedEncoding as e:
+            raise ExtractorError(
+                f"Failed to download PDF: answered compressed ({e.encoding})"
+            ) from e
         except ExtractorError:
             raise
         except Exception as e:

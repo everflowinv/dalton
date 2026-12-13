@@ -17,6 +17,7 @@ from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
     CurrentUserId,
     database_unavailable,
+    is_server_request,
     service_token_matches,
 )
 from src.server.models.chat import ChatRequest
@@ -69,6 +70,7 @@ from src.observability import (
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
+from src.utils.refusals import refused
 
 from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
 
@@ -278,6 +280,7 @@ async def _admit(
     *,
     from_path: bool = False,
 ) -> AdmittedTurn:
+<<<<<<< HEAD
     body = _client_body(body, raw_request)
     # DALTON-HOOK(maintenance-gate): block new turns during maintenance window (503 maintenance_in_progress)
     from src.dalton.maintenance_gate import enforce_maintenance_admission_for_thread
@@ -289,6 +292,9 @@ async def _admit(
     from src.dalton.services.purge_fence import check_thread_not_purging_fast
 
     await check_thread_not_purging_fast(thread_id)
+=======
+    body = _client_body(body, raw_request, user_id=principal.user_id)
+>>>>>>> 484368635
     checked = await cli_approval.admit_turn(
         raw_request, principal, body, thread_id, from_path=from_path
     )
@@ -313,6 +319,8 @@ async def _admit_new_thread(
     """A new thread's first turn; an external id + platform already known
     resolves to that thread."""
     thread_id = None
+    # Cleared before the lookup too: only a channel gateway names an external id.
+    request = _client_body(request, raw_request, user_id=principal.user_id)
     if request.external_thread_id and request.platform:
         thread_id = await lookup_thread_by_external_id(
             request.platform, request.external_thread_id, principal.user_id
@@ -364,6 +372,7 @@ async def send_thread_message(
     )
 
 
+<<<<<<< HEAD
 def _is_service_request(raw_request: Request | None) -> bool:
     """Whether the server sent ``raw_request`` itself: it carries the service
     token, or oss mode has no token configured to check, which trusts the
@@ -394,13 +403,17 @@ def _is_service_request(raw_request: Request | None) -> bool:
     return service_token_matches(sent, token) or trusted
 
 
+=======
+>>>>>>> 484368635
 # Fields only the server's own requests set. A user's copy would post a system
 # message, label their message as a report-back or a wakeup (whose turn may end
 # without a reply) or as file comments it does not carry, forge a report-back
 # watch's cleanup, or settle a parked steer as its own turn; ``surface_rules``
 # is a channel gateway's, whose text rides the operator role on providers with
 # a native channel. ``set_aside_card_of`` sets aside a card the user has not
-# answered, which only a report-back's turn decides.
+# answered, which only a report-back's turn decides. ``external_thread_id`` is
+# a channel gateway's too: a ``(platform, external_id)`` pair is unique across
+# every user, so only a channel gateway stamps it.
 _SERVER_ONLY_FIELDS = (
     "query_type",
     "set_aside_card_of",
@@ -415,6 +428,7 @@ _SERVER_ONLY_FIELDS = (
     "automation_earlier_runs",
     "disable_subagents",
     "surface_rules",
+    "external_thread_id",
     "steer_job_id",
     "artifact_comments",
     "checked_computer_id",
@@ -427,15 +441,18 @@ _SERVER_ONLY_FIELDS = (
 )
 
 
-def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
+def _client_body(
+    request: ChatRequest, raw_request: Request, *, user_id: str | None = None
+) -> ChatRequest:
     """``request`` with the server-only fields cleared, unless the server sent it.
 
     Cleared as the body enters, before the route settles anything: a
     regenerate of a turn that never started takes the type the turn's row
     stored, a report-back's ``system``, which a strip after it would clear.
     """
-    if _is_service_request(raw_request):
+    if is_server_request(raw_request):
         return request
+<<<<<<< HEAD
     # --- DALTON-HOOK(cos-settings-tools): begin ---
     # Reset boolean llm_model_system_only to False rather than None, and strip
     # server-only scope_changed flags from client-supplied hitl_response entries.
@@ -452,6 +469,21 @@ def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
             iid: entry.model_copy(update={"scope_changed": False})
             for iid, entry in request.hitl_response.items()
         }
+=======
+    cleared = {name: None for name in _SERVER_ONLY_FIELDS if getattr(request, name)}
+    if cleared:
+        route = getattr((getattr(raw_request, "scope", None) or {}).get("route"), "path", "?")
+        refused(
+            logger,
+            "chat.server_only_fields",
+            "chat request from user %s on %s: dropped %s, which only the server's "
+            "own requests (X-Service-Token) may set",
+            user_id,
+            route,
+            ", ".join(sorted(cleared)),
+            key=(user_id, route),
+        )
+>>>>>>> 484368635
     return request.model_copy(update=cleared) if cleared else request
     # --- DALTON-HOOK(cos-settings-tools): end ---
 
@@ -740,6 +772,15 @@ async def _handle_send_message(
         # authenticate against, so the self-dispatch is trusted; a configured
         # token is enforced in every mode. Past this check a dispatch is
         # always the server's own, so ``is_dispatch`` alone says so below.
+<<<<<<< HEAD
+=======
+        _req_token = (raw_request.headers.get("X-Service-Token", "") if raw_request else "")
+        _svc_token = _get_service_token()
+        is_internal = is_server_request(raw_request)
+        is_dispatch = bool(
+            raw_request and raw_request.headers.get("X-Dispatch") == "background"
+        )
+>>>>>>> 484368635
         if is_dispatch and not is_internal:
             raise HTTPException(
                 status_code=403,
@@ -1568,9 +1609,12 @@ async def _prime_dispatch(
             await scope.release_slot()
             if gated_gen:
                 await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
+            logger.error(
+                f"Dispatch could not start durably: thread_id={thread_id} run_id={run_id}: {e}"
+            )
             raise HTTPException(
                 status_code=503,
-                detail=f"Dispatch could not start durably: {e}",
+                detail="Dispatch could not start durably",
             )
         if isinstance(first, HandOffSteered):
             await gen.aclose()
@@ -1653,7 +1697,8 @@ async def reconnect_to_stream(
                 yield event
         except Exception as e:
             logger.error(f"[AGENT_RECONNECT] Error: {e}", exc_info=True)
-            yield f'event: error\ndata: {{"error": "Reconnection failed: {str(e)}"}}\n\n'
+            payload = json.dumps({"error": "Reconnection failed"})
+            yield f"event: error\ndata: {payload}\n\n"
 
     # DALTON-HOOK(storage-private-bucket-urls): rewrite reconnect run_end private media refs to AU1 controlled media URLs
     from src.dalton.share_media import wrap_owner_live_sse_media
@@ -1987,9 +2032,7 @@ async def replay_thread_messages(
         raise
     except Exception as e:
         logger.exception(f"Error replaying thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to replay thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to replay thread")
 
 
 # =============================================================================
@@ -2167,6 +2210,10 @@ async def get_dispatches_liveness(
         "",
         description="Comma-separated steer ids to resolve to the run that took each.",
     ),
+    messages: str = Query(
+        "",
+        description="Comma-separated message_agent message ids to read.",
+    ),
 ):
     """Batched, client-keyed dispatch liveness — N cards in one round-trip.
 
@@ -2193,25 +2240,39 @@ async def get_dispatches_liveness(
     that it is omitted, as unowned and unknown ones are, and the client
     falls back to the run it was steered into. A reported hand-off keeps its
     link through its report's ``steer_ids``.
+
+    ``messages`` reads ``message_agent`` sends by their ``message_id``: the
+    thread each went to and ``as_report``, true once the message closed the
+    report-back of the hand-off its sender was working on (it was the
+    sender's last step). Known while the message's outbox row lives, as a
+    steer is; unknown and foreign ids are omitted.
     """
     thread_ids = _liveness_ids(ids, "ids", x_user_id)
     run_ids = _liveness_ids(runs, "runs", x_user_id)
     steer_ids = _liveness_ids(steers, "steers", x_user_id)
+    message_ids = _liveness_ids(messages, "messages", x_user_id)
 
-    if not thread_ids and not run_ids and not steer_ids:
-        return {"liveness": [], "runs": [], "steers": []}
+    if not thread_ids and not run_ids and not steer_ids and not message_ids:
+        return {"liveness": [], "runs": [], "steers": [], "messages": []}
 
+    from src.server.database import agent_messages as messages_db
     from src.server.database.runs import handoff_liveness
     from src.server.database.runs import lifecycle as tl_db
 
     async def _read(fetch, wanted: list[str]) -> dict:
         return await fetch(wanted, x_user_id) if wanted else {}
 
+    async def _messages() -> list:
+        if not message_ids:
+            return []
+        return await messages_db.get_owned_messages(message_ids, x_user_id)
+
     # Independent reads, each on its own pooled connection.
-    rows, run_rows, steer_rows = await asyncio.gather(
+    rows, run_rows, steer_rows, message_rows = await asyncio.gather(
         _read(tl_db.get_latest_attempts_for_threads, thread_ids),
         _read(handoff_liveness.get_owned_runs, run_ids),
         _read(handoff_liveness.get_owned_steers, steer_ids),
+        _messages(),
     )
 
     liveness = []
@@ -2262,7 +2323,12 @@ async def get_dispatches_liveness(
         for sid, steer in steer_rows.items()
     ]
 
-    return {"liveness": liveness, "runs": pinned, "steers": resolved}
+    return {
+        "liveness": liveness,
+        "runs": pinned,
+        "steers": resolved,
+        "messages": message_rows,
+    }
 
 
 @router.post("/{thread_id}/cancel", status_code=200)
@@ -2399,8 +2465,10 @@ async def retry_thread(
 
     The path holds a computer's token to the send guard as a send's does,
     and a retry on another computer waits for the user's OK here, before the
-    admission. Its origin is not stamped: the retry runs the stored turn
-    again, whoever sent that.
+    admission. Its origin is not stamped but read off the turn's query row:
+    the retry runs the stored turn again as whoever sent it, so an
+    automation's or another agent's turn keeps its reach and is not read as
+    the user writing.
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -2410,7 +2478,7 @@ async def retry_thread(
         can_retry,
         input_rerun_request,
         read_pending_input,
-        retried_wake_fields,
+        retried_replay_fields,
     )
 
     # DALTON-HOOK(maintenance-gate): block retry turns during maintenance window (503 maintenance_in_progress)
@@ -2535,7 +2603,7 @@ async def retry_thread(
                 reasoning_effort=(body.reasoning_effort if body else None),
                 fast_mode=(body.fast_mode if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
-                **await retried_wake_fields(thread_id, latest["turn_index"]),
+                **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
     except BaseException:
         # The admission above acquired a burst slot; every

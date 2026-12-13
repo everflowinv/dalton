@@ -289,6 +289,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     setOverride: setPanelOverride,
     shownWorkspaceId,
     files: panelFiles,
+    truncated: panelFilesTruncated,
     loading: panelFilesLoading,
     error: panelFilesError,
     refresh: refreshPanelFiles,
@@ -1069,6 +1070,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 onOpenFile={handleOpenFile}
                 persistTabs={false}
                 files={panelFiles}
+                filesTruncated={panelFilesTruncated}
                 filesLoading={panelFilesLoading}
                 filesError={panelFilesError}
                 onRefreshFiles={refreshPanelFiles}

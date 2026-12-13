@@ -7,6 +7,7 @@
  */
 
 import { getAuthHeaders } from '@/lib/authToken';
+import { downloadBlob, imageUrl } from '@/lib/inertUrl';
 import type { SharedArtifactVisitorMetadata } from '@/types/api';
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
 import type { BodyReaders } from '../ChatAgent/components/filePanel/fileBody';
@@ -88,6 +89,8 @@ export interface SharedFileListResponse {
   // The backend returns a flat array of workspace-relative file paths.
   files: string[];
   source: string;
+  /** The folder holds more files than one listing brings back. */
+  truncated: boolean;
 }
 
 export interface SharedFileReadResponse {
@@ -192,16 +195,6 @@ async function served(
   throw sharedFileError(res.status, `Failed to ${verb} shared file (${res.status})`);
 }
 
-function saveBlob(blob: Blob, fileName: string): void {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(a.href);
-}
-
 /**
  * The serve prefix of a chat share's files. Serving is gated on `allow_files`,
  * the same as the rendered report, so previews (images, PDFs, a document's
@@ -238,6 +231,7 @@ export async function servedBytes(
   return (await served(buildSharedServeUrl(prefix, path, opts), 'load', opts?.signal)).arrayBuffer();
 }
 
+<<<<<<< HEAD
 /** A file under a serve prefix as an object URL, for an image a document embeds. */
 // DALTON-HOOK(share-redaction): forward refreshStamp and AbortSignal to shared serve URL
 export async function servedObjectUrl(
@@ -246,6 +240,15 @@ export async function servedObjectUrl(
   opts?: { refreshStamp?: string | number | null; signal?: AbortSignal },
 ): Promise<string> {
   return URL.createObjectURL(await (await served(buildSharedServeUrl(prefix, path, opts), 'load', opts?.signal)).blob());
+=======
+/**
+ * A file under a serve prefix as a URL an `<img>` shows it through, for an
+ * image a document embeds: never one that runs it as a page on the app's
+ * origin (`lib/inertUrl`).
+ */
+export async function servedObjectUrl(prefix: string, path: string): Promise<string> {
+  return imageUrl(await (await served(buildServeUrl(prefix, path))).blob());
+>>>>>>> 484368635
 }
 
 /**
@@ -268,7 +271,7 @@ export function servedReaders(prefix: string): BodyReaders {
 
 /** Save a served file under its own name, whichever origin serves it. */
 export async function downloadServedFile(url: string, fileName: string): Promise<void> {
-  saveBlob(await (await served(url)).blob(), fileName);
+  downloadBlob(await (await served(url)).blob(), fileName);
 }
 
 /**
@@ -350,7 +353,8 @@ export async function getSharedFiles(
     if (res.status === 403) throw sharedFileError(res.status, 'File access not permitted');
     throw sharedFileError(res.status, `Failed to list shared files (${res.status})`);
   }
-  return res.json() as Promise<SharedFileListResponse>;
+  const body = await res.json() as Omit<SharedFileListResponse, 'truncated'> & { truncated?: boolean };
+  return { ...body, truncated: body.truncated === true };
 }
 
 export interface SharedServeGrantResponse {
@@ -433,9 +437,14 @@ export async function downloadSharedFile(
   opts?: { signal?: AbortSignal }, // DALTON-HOOK(share-redaction)
 ): Promise<void> {
   const params = new URLSearchParams({ path });
+<<<<<<< HEAD
   // DALTON-HOOK(share-redaction): forward AbortSignal and skip saveBlob if aborted before save
   const res = await served(`${baseURL}/api/v1/public/shared/${shareToken}/files/download?${params}`, 'download', opts?.signal);
   const blob = await res.blob();
   if (opts?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   saveBlob(blob, path.split('/').pop() || 'download');
+=======
+  const res = await served(`${baseURL}/api/v1/public/shared/${shareToken}/files/download?${params}`, 'download');
+  downloadBlob(await res.blob(), path.split('/').pop() || 'download');
+>>>>>>> 484368635
 }

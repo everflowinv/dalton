@@ -15,6 +15,7 @@ from src.llms.preferences import (
     TuningError,
     validate_tuning,
 )
+from src.utils.refusals import refused
 from src.utils.storage import get_public_url, upload_bytes
 
 from src.server.auth.jwt_bearer import get_current_auth_info, AuthInfo
@@ -26,17 +27,16 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    claim_legacy_user,
     create_user as db_create_user,
     create_user_from_auth,
     delete_user_preferences as db_delete_user_preferences,
-    find_user_by_email,
     get_user as db_get_user,
     get_user_preferences as db_get_user_preferences,
     lock_user_preferences as db_lock_user_preferences,
     get_user_with_preferences,
     invalidate_user_prefs_cache,
     invalidate_user_profile_cache,
-    migrate_user_id,
     update_user as db_update_user,
     upsert_user_preferences,
 )
@@ -65,10 +65,10 @@ from src.server.models.profile_vocabulary import STRUCTURED_PREFERENCES, check_p
 from src.server.models.user import (
     OrganizationResponse,
     PolicyResponse,
-    UserBase,
     UserPreferencesResponse,
     UserPreferencesUpdate,
     UserPreferencesUpdateResponse,
+    UserProfileFields,
     UserResponse,
     UserUpdate,
     UserWithPreferencesResponse,
@@ -90,6 +90,8 @@ router = APIRouter(prefix="/api/v1", tags=["Users"])
 
 
 class AuthSyncRequest(BaseModel):
+    # Accepted and ignored: the account's email is the signed token's, since
+    # anyone can put any address in a body.
     email: Optional[str] = None
     name: Optional[str] = None
     avatar_url: Optional[str] = None
@@ -163,21 +165,92 @@ async def sync_user(
     """
     Sync Supabase user to backend after OAuth/email login.
 
-    Three cases: existing UUID match (backfill auth_provider/timezone), legacy
-    email match (migrate PK to UUID), or new user (create with auth_provider).
+    Three cases: existing UUID match (backfill auth_provider/timezone, refresh
+    email), a pre-sign-in row registered under the token's email (re-keyed to
+    the UUID, ``claim_legacy_user``), or new user (create with auth_provider).
+    The email is always the signed token's, never the body's.
     ``locale`` is never backfilled here — NULL means "no explicit preference".
     """
     user_id = auth_info.user_id
     auth_provider = auth_info.auth_provider
+<<<<<<< HEAD
     # DALTON-HOOK(dalton-auth): validate token email and disable legacy email migration in Dalton mode
     from src.dalton.auth import resolve_dalton_sync_email
+=======
+    email = auth_info.email
+    if body.email and body.email.strip().lower() != (email or "").lower():
+        refused(
+            logger,
+            "users.body_email",
+            "Ignored the email in user %s's sign-in sync: the account's email is the "
+            "signed token's, %s",
+            user_id,
+            "which differs" if email else "which carries none or marks it unconfirmed",
+            key=user_id,
+        )
+>>>>>>> 484368635
 
     sync_email, allow_legacy_migration = resolve_dalton_sync_email(auth_info, body.email)
 
+<<<<<<< HEAD
     # DALTON-HOOK(member-removal): serialize /auth/sync writes against Phase 1 removal under account_advisory_lock_key and re-check ledger inside the write tx
     from src.dalton.services.member_removal_state import (
         require_member_sync_not_revoked,
         serialized_auth_sync_tx,
+=======
+        # Lazy-backfill NULL fields. Deliberately skip `locale` — that column
+        # encodes the user's explicit Settings preference. A NULL row means
+        # "no preference; use browser locale via the frontend detector".
+        if auth_provider and not existing.get("auth_provider"):
+            updates["auth_provider"] = auth_provider
+        if body.timezone and not existing.get("timezone"):
+            updates["timezone"] = body.timezone
+        # The sign-in identity owns the address (no route edits it), so a
+        # change made there arrives here.
+        if email and email != existing.get("email"):
+            updates["email"] = email
+
+        # Throttle last_login_at writes — only update if stale (>1 hour)
+        last_login = existing.get("last_login_at")
+        now = datetime.now(tz=last_login.tzinfo if last_login else None)
+        if not last_login or (now - last_login).total_seconds() > 3600:
+            updates["last_login_at"] = now
+
+        if updates:
+            await db_update_user(user_id=user_id, **updates)
+
+        result = await get_user_with_preferences(user_id)
+        if not result:
+            raise_not_found("User")
+        user_resp = UserResponse.model_validate(result["user"])
+        pref_resp = None
+        if result.get("preferences"):
+            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+
+    # 2. A pre-sign-in account registered under the token's email?
+    if email and await claim_legacy_user(email, user_id, auth_provider):
+        result = await get_user_with_preferences(user_id)
+        if not result:
+            raise_not_found("User")
+        user_resp = UserResponse.model_validate(result["user"])
+        pref_resp = None
+        if result.get("preferences"):
+            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+
+    # 3. Brand-new user. `locale` is left NULL — only set when the user
+    # explicitly picks a language in Settings. The frontend detector handles
+    # browser-locale and English-fallback at render time.
+    user = await create_user_from_auth(
+        user_id=user_id,
+        email=email,
+        name=body.name,
+        avatar_url=body.avatar_url,
+        auth_provider=auth_provider,
+        timezone=body.timezone,
+        locale=None,
+>>>>>>> 484368635
     )
 
     async with serialized_auth_sync_tx(user_id=user_id, email=sync_email) as sync_conn:
@@ -272,9 +345,10 @@ async def sync_user(
 @router.post("/users", response_model=UserResponse, status_code=201)
 @handle_api_exceptions("create user", logger, conflict_on_value_error=True)
 async def create_user(
-    request: UserBase,
+    request: UserProfileFields,
     user_id: CurrentUserId,
 ):
+<<<<<<< HEAD
     """Create a new user. Raises 409 if user_id already exists."""
     # DALTON-HOOK(dalton-auth): ignore body email on POST /users when Dalton auth is enabled; use verified token email
     from src.dalton.auth import resolve_dalton_create_user_email
@@ -284,6 +358,14 @@ async def create_user(
     user = await db_create_user(
         user_id=user_id,
         email=effective_email,
+=======
+    """Create a new user. Raises 409 if user_id already exists.
+
+    The row has no email until ``/auth/sync`` copies the signed token's.
+    """
+    user = await db_create_user(
+        user_id=user_id,
+>>>>>>> 484368635
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,
@@ -439,7 +521,10 @@ async def update_current_user(
 
     user = await db_update_user(
         user_id=user_id,
+<<<<<<< HEAD
         email=effective_email,
+=======
+>>>>>>> 484368635
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,

@@ -235,7 +235,21 @@ Dalton 内置标准化财务建模能力（`dalton-model` 技能与 `company-mod
 
 ---
 
+<<<<<<< HEAD
 ## 它能用哪些数据
+=======
+| | Hosted | Self-host |
+| --- | --- | --- |
+| Market data | Live quotes for US equities and options, with extended hours. China A-shares coming soon | Yahoo Finance or FMP quotes, refreshed every 60 seconds and shown as delayed |
+| Options and market structure | Options chains and snapshots, short interest, float and top movers | Not available |
+| Price triggers | Fire on live ticks | Poll every 30 seconds against the delayed quotes |
+| Channels | Chat and get automation results in Slack, Discord, Telegram, Feishu and iMessage | Web app and desktop app. Automation results go to a webhook you run (`AUTOMATION_WEBHOOK_URL`) |
+| Accounts | Sign-in with separate data per user | One local user with no sign-in, so anyone who can reach it acts as you, connected brokerages included. Keep it on your machine or a private network |
+| Models | Models included with your plan, your own keys, or Claude and ChatGPT sign-in | Your own keys, coding plans, local models, or Claude and ChatGPT sign-in |
+| Availability | Runs 24/7 on AWS in US East, so automations and price triggers fire while your computer sleeps | Runs only while your machine and its Docker stack are up |
+| Remote access | Browser, desktop app and channels from anywhere | With `make up` the web app listens on this machine only. The API listens on every network interface, since Docker sandboxes on Linux reach it through the Docker bridge, so keep port 8000 off your network: on Linux a port Docker publishes skips ufw, so close it in the `DOCKER-USER` chain or set `BACKEND_BIND` to one interface's address (on Docker Desktop, `BACKEND_BIND=127.0.0.1` keeps it local). To open the app from other machines, set `FRONTEND_BIND=0.0.0.0` and `PUBLIC_APP_URL` to the address they use (and `VITE_DEV_ALLOWED_HOSTS` in `web/.env` for a name). Without `PUBLIC_APP_URL` the API still takes the app at a private IP address or a local-network name (one with no dot, or under `.local`, `.lan`, `.internal` or `.home.arpa`), but refuses a public name, such as one behind an HTTPS reverse proxy; list any other host clients reach the API at in `SERVER_ALLOWED_HOSTS`. Reaching it from outside means exposing it yourself, behind a VPN or an authenticating proxy |
+| Operations | Upgrades, migrations, backups and sandbox capacity are handled for you | You run upgrades, database migrations and backups. Docker sandboxes share your machine's CPU, memory and disk |
+>>>>>>> 484368635
 
 ### 通用数据源（独立核心安装与 Everflow 部署共用）
 
@@ -262,7 +276,45 @@ Dalton 内置标准化财务建模能力（`dalton-model` 技能与 `company-mod
 | 市场结构与情绪看板 | 美股/A 股板块轮动、A 股盘中监测、港股动量指数、市场情绪与拥挤度看板（含 JEPQ—QQQ 价差速览） |
 | 团队历史讨论归档 | 截至 2026-11-18 沉淀的团队讨论**只读知识卡片归档**（约 4.28 万张），在 **设置 → 个人设置 → 对话与助手** 或工作区共享设置按需开启 |
 
+<<<<<<< HEAD
 系统每天早上给已启用的常规数据源做一次体检，把可用性与最新资料日期同步给分析师。
+=======
+<a id="docker-sandboxes-on-a-shared-server"></a>
+<details>
+<summary><b>Docker sandboxes on a shared server</b></summary>
+
+On a server with sign-in (`HOST_MODE` other than `oss`), Docker sandboxes join the `langalpha-sandbox` bridge network, where they cannot dial one another's addresses. They can still reach the host itself, ports published on its addresses (other sandboxes' previews included), other private addresses on its network and the cloud metadata address. The server cannot close these through the Docker API and logs a warning at start; close them in the Linux host's firewall.
+
+The provider creates the network with the interface name `br-langalpha`. A network made by an older version has Docker's default name, `br-` and the first 12 characters of the ID `docker network inspect langalpha-sandbox` shows: use that name below, or remove the network once no container is attached and the provider makes it again.
+
+```bash
+IF=br-langalpha
+API_ADDR=172.17.0.1  # the address SERVER_SANDBOX_URL names, as a sandbox resolves it (docker0's for host.docker.internal)
+API=8000             # the port SERVER_SANDBOX_URL names
+DNS=10.0.0.2         # the host's upstream DNS resolver, which sandboxes query
+# Routed through the host: the metadata address, private networks, other containers.
+iptables -I DOCKER-USER 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -I DOCKER-USER 2 -i $IF -p tcp -m conntrack --ctorigdst $API_ADDR --ctorigdstport $API -j RETURN
+iptables -I DOCKER-USER 3 -i $IF -d $DNS -p udp --dport 53 -j RETURN
+iptables -I DOCKER-USER 4 -i $IF -d $DNS -p tcp --dport 53 -j RETURN
+iptables -I DOCKER-USER 5 -i $IF -d 169.254.0.0/16 -j DROP
+iptables -I DOCKER-USER 6 -i $IF -d 10.0.0.0/8 -j DROP
+iptables -I DOCKER-USER 7 -i $IF -d 172.16.0.0/12 -j DROP
+iptables -I DOCKER-USER 8 -i $IF -d 192.168.0.0/16 -j DROP
+# The host's own addresses, and ports published on them, arrive on INPUT.
+iptables -I INPUT 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -I INPUT 2 -i $IF -d $API_ADDR -p tcp --dport $API -j ACCEPT
+iptables -I INPUT 3 -i $IF -j DROP
+```
+
+The `RELATED,ESTABLISHED` rules keep the server's own connections to a sandbox (previews, the browser view) working. The `DOCKER-USER` exception matches the address a sandbox dialed, before Docker forwards a published port to a container, so it holds whether the API runs on the host, in a container or on another machine. Allow any other address and port `SERVER_SANDBOX_URL` or `LANGALPHA_DATA_SANDBOX_URL` names the same way as `$API_ADDR` and `$API`. Docker leaves `DOCKER-USER` alone when it restarts, but neither chain survives a reboot unless you save it (`netfilter-persistent save` or your distribution's equivalent).
+
+A sandbox made by an older version keeps the environment it was created with, since Docker cannot change it on an existing container: the server environment variables it holds stay in it. Remove and recreate such a sandbox to give it only what a new one gets, and rotate any key it held.
+
+</details>
+
+## Harness design
+>>>>>>> 484368635
 
 ---
 

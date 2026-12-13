@@ -17,8 +17,12 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+<<<<<<< HEAD
 # DALTON-HOOK(company-automations): computer reach helper uses get_home_workspace_id
 from src.server.database.home_workspace import get_home_workspace_id
+=======
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
+>>>>>>> 484368635
 from src.server.database.pool import get_db_connection
 from src.server.utils.db import UpdateQueryBuilder
 
@@ -551,17 +555,35 @@ async def get_automation_including_deleted(
             return dict(result) if result else None
 
 
+async def get_automation_metadata(automation_id: str, user_id: str) -> Dict[str, Any]:
+    """The automation's ``metadata``, or an empty dict when it has none or
+    is not the user's."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT metadata FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                """,
+                (automation_id, user_id),
+            )
+            row = await cur.fetchone()
+            return row[0] if row and isinstance(row[0], dict) else {}
+
+
 async def list_automations(
     user_id: str,
     *,
     status: Optional[str] = None,
+    saved_from_thread_id: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
     # DALTON-HOOK(company-automations): optional computer_id reach and soft-delete recycle filter
     computer_id: Optional[str] = None,
     include_deleted: bool = False,
 ) -> tuple[List[Dict[str, Any]], int]:
-    """List automations for a user with optional status filter.
+    """List automations for a user with optional status filter, or only
+    those saved from one thread (``metadata.saved_from_thread_id``).
 
     ``computer_id`` keeps the page to what that computer's token reaches:
     the automations that run in a workspace on it, never one in Home, which
@@ -588,6 +610,10 @@ async def list_automations(
             " AND w.computer_id = %s::uuid)"
         )
         params += [get_home_workspace_id(user_id), computer_id]
+
+    if saved_from_thread_id:
+        where_parts.append("metadata->>%s = %s")
+        params.extend([SAVED_FROM_THREAD_KEY, saved_from_thread_id])
 
     where_clause = " AND ".join(where_parts)
     # DALTON-HOOK(company-automations): last_execution reach binds before the task WHERE placeholders

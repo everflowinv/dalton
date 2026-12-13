@@ -7,6 +7,7 @@ import { commandHelp, commandLines } from "./help.js";
 import { Api, VERSION } from "./http.js";
 import { printable } from "./output.js";
 import { CLI_NAME } from "./name.js";
+import { preferPostQuantumTls } from "./tls.js";
 
 // DALTON-HOOK(drive-kill-switch): format help from the filtered availableCommands list.
 function help(commands: readonly Command[]): string {
@@ -48,7 +49,12 @@ function unmatched(commands: readonly Command[], words: readonly string[], asked
   return Exit.usage;
 }
 
+<<<<<<< HEAD
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
+=======
+export async function main(argv: string[]): Promise<number> {
+  preferPostQuantumTls();
+>>>>>>> 484368635
   let json = argv.includes("--json");
   let command: Command | undefined;
   try {

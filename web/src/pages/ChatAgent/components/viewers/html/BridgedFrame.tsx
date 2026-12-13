@@ -202,12 +202,16 @@ export function BridgedFrame({
   if (source && swap.current?.doc.key !== source.key) {
     const action: FrameSwapAction = {
       type: 'frame',
+<<<<<<< HEAD
       doc: {
         key: source.key,
         src: source.src,
         origin: messageOrigin(source.src, source.sandbox),
         sandbox: source.sandbox,
       },
+=======
+      doc: { key: source.key, src: source.src, origin: messageOrigin(source.src), sandbox: source.sandbox },
+>>>>>>> 484368635
     };
     swap = frameSwap(swap, action);
     dispatch(action);
