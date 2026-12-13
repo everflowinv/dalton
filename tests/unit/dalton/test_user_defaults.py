@@ -322,8 +322,8 @@ async def test_a_first_sync_returns_the_seeded_preferences(monkeypatch):
     )
     monkeypatch.setattr(
         users_app,
-        "find_user_by_email",
-        create_autospec(users_app.find_user_by_email, return_value=None),
+        "claim_legacy_user",
+        create_autospec(users_app.claim_legacy_user, return_value=None),
     )
     monkeypatch.setattr(
         users_app,

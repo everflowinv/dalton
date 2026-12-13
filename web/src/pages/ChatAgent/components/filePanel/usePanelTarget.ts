@@ -114,6 +114,11 @@ export function usePanelTarget({
         tabs.openSources(target.messageId);
         onTargetHandled?.(target.seq);
         return;
+      case 'message':
+        cancelPending();
+        tabs.openMessage(target.messageId);
+        onTargetHandled?.(target.seq);
+        return;
       case 'status':
         cancelPending();
         tabs.openStatus();

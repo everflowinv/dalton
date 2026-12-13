@@ -18,10 +18,13 @@ import iconRobo from '../../../assets/img/icon-robo.png';
 import iconRoboSing from '../../../assets/img/icon-robo-sing.png';
 import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './webSearchUtils';
 import { isDirectToolName } from '../utils/directTools';
+import { webHref } from '@/lib/webHref';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
+import { AgentMessageDetail } from './agentMessages/AgentMessageDetail';
+import { MESSAGE_AGENT_TOOL } from './agentMessages/messageCall';
 
 // --- Public types ---
 
@@ -105,7 +108,9 @@ export default function ToolCallDetailView({
         ref={scrollContainerRef}
         className={cn('term-panel-scroller px-4 py-4 overflow-x-hidden', !isMobile && 'flex-1 min-h-0 overflow-y-auto')}
       >
-        {isTask ? (
+        {toolName === MESSAGE_AGENT_TOOL ? (
+          <AgentMessageDetail proc={toolCallProcess} />
+        ) : isTask ? (
           <TaskToolContent
             description={subagentDescription}
             type={subagentType}
@@ -142,7 +147,7 @@ function FetchedUrlBar({ url }: { url: string }): React.ReactElement {
   const { scheme, host, rest } = splitUrl(url);
   const domain = hostOf(url);
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="term-fetch-url" title={url}>
+    <a href={webHref(url)} target="_blank" rel="noopener noreferrer" className="term-fetch-url" title={url}>
       {domain && <FaviconImg domain={domain} size={12} />}
       <span className="term-fetch-url-text">
         <span className="term-t3">{scheme}</span>
@@ -521,7 +526,7 @@ function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
                   </>
                 )}
               </div>
-              <a className="term-prose term-web-title" href={item.url} target="_blank" rel="noopener noreferrer">
+              <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
                 {item.title}
                 <ArrowUpRight className="term-link-mark" aria-hidden="true" />
               </a>

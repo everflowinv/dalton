@@ -30,7 +30,7 @@ import pytest
 from src.config.settings import LOCAL_DEV_USER_ID
 from src.dalton.app import dalton_router
 from src.dalton.app import integrations_router as router_mod
-from src.dalton.auth.dispatch import SensitiveQueryLogFilter
+from src.observability.private_query import CredentialLogFilter
 from src.dalton.capabilities import (
     CapabilityId,
     capabilities_fingerprint,
@@ -676,7 +676,7 @@ class TestOAuthStateAndSessionVerification:
         assert "SECRET_ID_TOKEN_XYZ" not in repr(tok_resp)
 
         # Log filter scrubs code= and state= on callback URLs
-        filt = SensitiveQueryLogFilter()
+        filt = CredentialLogFilter()
         rec = logging.LogRecord(
             name="uvicorn.access",
             level=logging.INFO,
@@ -691,8 +691,8 @@ class TestOAuthStateAndSessionVerification:
         filt.filter(rec)
         assert "secret_code_val" not in rec.msg
         assert "secret_state_val" not in rec.msg
-        assert "code=REDACTED" in rec.msg
-        assert "state=REDACTED" in rec.msg
+        assert "code=***" in rec.msg
+        assert "state=***" in rec.msg
 
 
 # ---------------------------------------------------------------------------

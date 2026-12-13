@@ -73,7 +73,7 @@ from src.dalton.services.automation_subscription_fallback import (
     resolve_with_subscription_fallback,
 )
 from src.dalton.sharing import extract_wakeup_notice_ids
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.pool import get_db_connection
@@ -104,7 +104,7 @@ def _is_server_notification_turn(
 
     Retry turns require explicit server authentication (``is_server_retry``),
     never relying on ``from_service`` alone, because in OSS mode without
-    ``INTERNAL_SERVICE_TOKEN`` ``_is_service_request`` returns True for user
+    ``INTERNAL_SERVICE_TOKEN`` ``is_server_request`` returns True for user
     requests too.
     """
     if retry_of_run_id:
@@ -112,7 +112,7 @@ def _is_server_notification_turn(
     if not from_service:
         return False
     platform = getattr(request, "platform", None)
-    if getattr(request, "query_type", None) in NOTIFICATION_QUERY_TYPES and not platform:
+    if is_notification_type(getattr(request, "query_type", None)) and not platform:
         return True
     origin = getattr(request, "origin", None)
     return bool(
@@ -635,6 +635,14 @@ async def _resolve_source_execution(
             )
             if exec_row is not None:
                 return exec_row, "report_source"
+            return None, "none"
+        elif kind == "analyst":
+            # A legacy handoff report-back without automation_delivery may still
+            # fall through to the running_thread fallback below.
+            pass
+        else:
+            # agent_message, automation_stopped, and any unrecognized report_source
+            # must not borrow an unrelated running automation execution on the thread.
             return None, "none"
 
     if getattr(request, "query_type", None) == "wakeup":
@@ -2039,7 +2047,7 @@ def _extract_eligible_execution_and_model(
         return None
     if turn_index is None or isinstance(turn_index, bool) or turn_index != 0:
         return None
-    if getattr(request, "query_type", None) in NOTIFICATION_QUERY_TYPES:
+    if is_notification_type(getattr(request, "query_type", None)):
         return None
     if getattr(request, "retry_of_run_id", None):
         return None

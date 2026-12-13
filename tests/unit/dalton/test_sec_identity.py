@@ -133,25 +133,28 @@ def test_edgar_ensure_syncs_lazily_and_consumers_read_unified_identity(
     orig_async_client = httpx.AsyncClient
     proxy_headers: list[str] = []
 
-    async def _fake_proxy_get(url: str, headers: dict[str, str] | None = None, **kwargs: object):
-        _ = kwargs
-        if headers and "User-Agent" in headers:
-            proxy_headers.append(headers["User-Agent"])
+    def _fake_proxy_handler(request: httpx.Request) -> httpx.Response:
+        ua = request.headers.get("User-Agent")
+        if ua:
+            proxy_headers.append(ua)
         return httpx.Response(
             200,
-            text="<html>ok</html>",
+            stream=httpx.ByteStream(b"<html>ok</html>"),
             headers={"content-type": "text/html"},
-            request=httpx.Request("GET", url),
+            request=request,
         )
 
-    fake_proxy_client = create_autospec(orig_async_client, instance=True)
-    fake_proxy_client.get.side_effect = _fake_proxy_get
-    fake_proxy_client.__aenter__.return_value = fake_proxy_client
-    fake_proxy_client.__aexit__.return_value = False
+    def _make_proxy_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        _ = args
+        return orig_async_client(
+            transport=httpx.MockTransport(_fake_proxy_handler),
+            timeout=kwargs.get("timeout", 30.0),
+        )
+
     monkeypatch.setattr(
         sec_proxy.httpx,
         "AsyncClient",
-        create_autospec(orig_async_client, return_value=fake_proxy_client),
+        create_autospec(orig_async_client, side_effect=_make_proxy_client),
     )
     asyncio.run(
         sec_proxy.proxy_sec_document(

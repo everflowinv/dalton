@@ -27,6 +27,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.config.settings import LOCAL_DEV_USER_ID
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.dalton.auth.sessions import verify_local_session_active
 from src.dalton.capabilities import (
     CapabilityId,
@@ -3574,9 +3575,9 @@ async def _commit_refresh_success_tx(
                         await cur_sql.execute(
                             f"""
                             UPDATE dalton_user_integrations
-                            SET access_token = pgp_sym_encrypt(%(access)s, %(enc_key)s),
+                            SET access_token = pgp_sym_encrypt(%(access)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
                                 refresh_token = CASE WHEN %(refresh)s::text IS NULL THEN refresh_token
-                                                     ELSE pgp_sym_encrypt(%(refresh)s, %(enc_key)s) END,
+                                                     ELSE pgp_sym_encrypt(%(refresh)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                                 expires_at = %(expires_at)s,
                                 granted_scopes = %(scopes)s,
                                 preferences = %(preferences)s,
@@ -3814,9 +3815,9 @@ async def _commit_refresh_success_tx(
                 await cur_sql.execute(
                     f"""
                     UPDATE dalton_user_integrations
-                    SET access_token = pgp_sym_encrypt(%(access)s, %(enc_key)s),
+                    SET access_token = pgp_sym_encrypt(%(access)s, %(enc_key)s, '{PGP_SYM_OPTIONS}'),
                         refresh_token = CASE WHEN %(refresh)s::text IS NULL THEN refresh_token
-                                             ELSE pgp_sym_encrypt(%(refresh)s, %(enc_key)s) END,
+                                             ELSE pgp_sym_encrypt(%(refresh)s, %(enc_key)s, '{PGP_SYM_OPTIONS}') END,
                         expires_at = %(expires_at)s,
                         granted_scopes = %(scopes)s,
                         preferences = %(preferences)s,

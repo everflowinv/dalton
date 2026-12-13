@@ -869,7 +869,6 @@ async def test_sector_provider_success_skips_yfinance(monkeypatch):
 
 def test_lone_future_from_defaults_to_a_week_after_it():
     assert calendar_mod._default_dates("2026-12-01", None) == ("2026-12-01", "2026-12-08")
-    calendar_mod._validate_date_range(*calendar_mod._default_dates("2026-12-01", None))
 
 
 @pytest.mark.asyncio
@@ -899,6 +898,7 @@ async def test_malformed_yfinance_row_is_not_cached(monkeypatch):
     yf_store.assert_not_awaited()
 
 
-def test_from_near_date_max_clamps_to_and_stays_valid():
-    assert calendar_mod._default_dates("9999-12-28", None) == ("9999-12-28", "9999-12-31")
-    calendar_mod._validate_date_range("9999-12-28", "9999-12-31")
+def test_from_near_date_max_overflow_raises_422():
+    with pytest.raises(HTTPException) as exc_info:
+        calendar_mod._default_dates("9999-12-28", None)
+    assert exc_info.value.status_code == 422

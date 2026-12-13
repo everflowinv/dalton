@@ -1,6 +1,7 @@
 import { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady } from '../charts/InlineArtifactCards';
 import { isPillArtifactType } from '../charts/pillArtifacts';
 import { normalizeSubagentText } from './normalizeSubagentText';
+import { MESSAGE_AGENT_TOOL } from '../agentMessages/messageCall';
 import { isUserDataReadmePath } from '../../utils/agentPaths';
 import { MIN_LIVE_EXPOSURE_MS } from './liveZoneTiming';
 import { inChunkOrder } from '../../session/stream/textChunks';
@@ -107,6 +108,13 @@ export interface AnalystRenderBlock {
    *  proposal under `segment.proposalId`. */
   proposal?: AnalystProposalState;
 }
+/** A `message_agent` call, drawn as the slip of the message it sent. */
+export interface AgentMessageRenderBlock {
+  type: 'agent_message';
+  key: string;
+  toolCallId: string;
+  proc: ToolCallProcessRecord;
+}
 export interface SecretaryActionRenderBlock {
   // DALTON-HOOK(cos-settings-tools): include archive_workspace in secretary action render blocks
   type: 'delete_workspace' | 'stop_workspace' | 'delete_thread' | 'archive_workspace';
@@ -164,6 +172,7 @@ export type RenderBlock =
   | CreateWorkspaceRenderBlock
   | StartQuestionRenderBlock
   | AnalystRenderBlock
+  | AgentMessageRenderBlock
   | SecretaryActionRenderBlock
   | WatchlistProposalRenderBlock // DALTON-HOOK(watchlist)
   | CreditPauseRenderBlock
@@ -419,6 +428,12 @@ export function buildRenderBlocks(
             blocks.push(card.type === 'delegate_to_analyst'
               ? { type: 'delegate_to_analyst', key: `analyst-${seg.toolCallId}`, segment: seg, proposal: card.proposal }
               : { type: 'create_workspace', key: `workspace-${seg.toolCallId}`, segment: seg, proposal: card.proposal });
+            continue;
+          }
+
+          if (proc.toolName === MESSAGE_AGENT_TOOL) {
+            flushActivity();
+            blocks.push({ type: 'agent_message', key: `message-${seg.toolCallId}`, toolCallId: seg.toolCallId!, proc });
             continue;
           }
 

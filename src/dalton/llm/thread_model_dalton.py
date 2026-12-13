@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from src.dalton.database import model_switch as dalton_model_switch_db
 from src.dalton.llm.antigravity_series import is_builtin_antigravity_variant
 from src.dalton.turn_origin import TURN_SENDER_TOKEN_KEY
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES, RUN_ORIGIN_META
+from src.server.contracts.turn_kinds import RUN_ORIGIN_META, is_notification_type
 from src.server.database.conversation import threads_read, threads_write
 from src.server.services.llm import logger, user_models
 from src.server.services.llm.availability import model_resolves, raise_model_unavailable
@@ -753,12 +753,12 @@ async def resolve_retried_turn_origin(
         if carried is not None:
             return carried
         stamped = meta.get(RUN_ORIGIN_META)
-        if stamped in ("automation", "report", "wakeup", "market_target"):
-            return str(stamped)
+        if isinstance(stamped, str) and stamped and stamped not in ("turn", "user"):
+            return stamped
         if meta.get("automation_id") or meta.get("automation_execution_id"):
             return "automation"
         qtype = meta.get("query_type")
-        if qtype in NOTIFICATION_QUERY_TYPES:
+        if is_notification_type(qtype):
             return str(qtype)
         raw_origin = meta.get("origin")
         if isinstance(raw_origin, Mapping) and raw_origin.get("type"):
@@ -775,7 +775,7 @@ async def resolve_retried_turn_origin(
             query = None
         if isinstance(query, Mapping):
             qtype = query.get("type")
-            if qtype in NOTIFICATION_QUERY_TYPES:
+            if is_notification_type(qtype):
                 return str(qtype)
             qmeta = query.get("metadata") or {}
             q_origin = qmeta.get("origin") if isinstance(qmeta, Mapping) else None

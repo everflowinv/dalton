@@ -161,7 +161,7 @@ class TestSwitchOffPreservesOssBehavior:
         assert auth_info.user_id == LOCAL_DEV_USER_ID
         assert await get_current_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert await get_optional_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
-        assert await authenticate_websocket(ws) == LOCAL_DEV_USER_ID
+        assert (await authenticate_websocket(ws)).user_id == LOCAL_DEV_USER_ID
 
         # Negative: remote/untrusted unkeyed OSS requests MUST still be rejected (401 / WS 1008)
         remote_req = _make_request(
@@ -206,12 +206,8 @@ class TestSwitchOffPreservesOssBehavior:
         }
 
         mock_get_user = create_autospec(users_app.db_get_user, return_value=None)
-        mock_find_by_email = create_autospec(
-            users_app.find_user_by_email,
-            return_value={"user_id": "legacy-user-id", "email": "legacy@example.com"},
-        )
-        mock_migrate = create_autospec(
-            users_app.migrate_user_id,
+        mock_claim_legacy = create_autospec(
+            users_app.claim_legacy_user,
             return_value=user_row,
         )
         mock_get_with_prefs = create_autospec(
@@ -219,17 +215,15 @@ class TestSwitchOffPreservesOssBehavior:
             return_value={"user": user_row, "preferences": None},
         )
         monkeypatch.setattr(users_app, "db_get_user", mock_get_user)
-        monkeypatch.setattr(users_app, "find_user_by_email", mock_find_by_email)
-        monkeypatch.setattr(users_app, "migrate_user_id", mock_migrate)
+        monkeypatch.setattr(users_app, "claim_legacy_user", mock_claim_legacy)
         monkeypatch.setattr(users_app, "get_user_with_preferences", mock_get_with_prefs)
 
         resp = await users_app.sync_user(
             body=users_app.AuthSyncRequest(email="legacy@example.com", name="Legacy User"),
-            auth_info=AuthInfo(user_id="new-uuid-1"),
+            auth_info=AuthInfo(user_id="new-uuid-1", email="legacy@example.com"),
         )
         assert resp.user.user_id == "new-uuid-1"
-        mock_find_by_email.assert_awaited_once_with("legacy@example.com")
-        mock_migrate.assert_awaited_once_with("legacy-user-id", "new-uuid-1")
+        mock_claim_legacy.assert_awaited_once_with("legacy@example.com", "new-uuid-1", None)
 
 
 class TestSwitchOnDaltonSupabaseAuth:
@@ -434,7 +428,7 @@ class TestSwitchOnDaltonSupabaseAuth:
         assert getattr(info, "email", None) == "analyst1@dalton.org"
 
         ws = _make_websocket(headers={"authorization": f"Bearer {raw_token}"})
-        assert await authenticate_websocket(ws) == "user-uuid-42"
+        assert (await authenticate_websocket(ws)).user_id == "user-uuid-42"
 
     @pytest.mark.asyncio
     async def test_rejects_anonymous_token_and_sub_mismatch(
@@ -764,6 +758,7 @@ class TestSwitchOnDaltonSupabaseAuth:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         valid_svc = "svc-secret-token-at-least-32-chars-long!!"
+        monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", valid_svc)
         monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", valid_svc)
         decode_mock = create_autospec(_decode_token)
         monkeypatch.setattr(jwt_bearer, "_decode_token", decode_mock)
@@ -872,8 +867,7 @@ class TestSwitchOnDaltonSupabaseAuth:
         auth_info = await get_current_auth_info(request=req, credentials=creds)
 
         mock_get_user = create_autospec(users_app.db_get_user, return_value=None)
-        mock_find_by_email = create_autospec(users_app.find_user_by_email)
-        mock_migrate = create_autospec(users_app.migrate_user_id)
+        mock_claim_legacy = create_autospec(users_app.claim_legacy_user, return_value=None)
         now = datetime.now(timezone.utc)
         created_row = {
             "user_id": "attacker-uuid",
@@ -900,8 +894,7 @@ class TestSwitchOnDaltonSupabaseAuth:
             return_value={"user": created_row, "preferences": None},
         )
         monkeypatch.setattr(users_app, "db_get_user", mock_get_user)
-        monkeypatch.setattr(users_app, "find_user_by_email", mock_find_by_email)
-        monkeypatch.setattr(users_app, "migrate_user_id", mock_migrate)
+        monkeypatch.setattr(users_app, "claim_legacy_user", mock_claim_legacy)
         monkeypatch.setattr(users_app, "create_user_from_auth", mock_create_user)
         monkeypatch.setattr(users_app, "get_user_with_preferences", mock_get_with_prefs)
 
@@ -912,8 +905,7 @@ class TestSwitchOnDaltonSupabaseAuth:
                 auth_info=auth_info,
             )
         assert exc_info.value.status_code == 400
-        mock_find_by_email.assert_not_called()
-        mock_migrate.assert_not_called()
+        mock_claim_legacy.assert_not_called()
         mock_create_user.assert_not_called()
 
         # 2. Body omits email (or matches token email) -> legacy migration still skipped, uses token email
@@ -923,8 +915,7 @@ class TestSwitchOnDaltonSupabaseAuth:
         )
         assert resp.user.user_id == "attacker-uuid"
         assert resp.user.email == "analyst1@dalton.org"
-        mock_find_by_email.assert_not_called()
-        mock_migrate.assert_not_called()
+        mock_claim_legacy.assert_not_called()
         mock_create_user.assert_awaited_once()
         assert mock_create_user.call_args.kwargs["email"] == "analyst1@dalton.org"
 
@@ -969,16 +960,16 @@ class TestSwitchOnDaltonSupabaseAuth:
         monkeypatch.setattr(users_app, "invalidate_user_profile_cache", mock_invalidate)
         monkeypatch.setattr(users_app, "db_get_user_preferences", mock_get_prefs)
 
-        # 1. Switch ON: PUT /users/me ignores email in request body (passed as None to db_update_user)
+        # 1. Switch ON: PUT /users/me never passes email to db_update_user
         await users_app.update_current_user(
-            request=UserUpdate(email="spoof@evil.com", name="New Name"),
+            request=UserUpdate(name="New Name"),
             user_id="user-uuid-42",
         )
         mock_update_user.assert_awaited_once()
-        assert mock_update_user.call_args.kwargs["email"] is None
+        assert "email" not in mock_update_user.call_args.kwargs
         assert mock_update_user.call_args.kwargs["name"] == "New Name"
 
-        # 1b. Switch ON: POST /users ignores request body email and uses verified token email
+        # 1b. Switch ON: POST /users uses verified token email (body has no email field)
         raw_token = _make_jwt(sub="user-uuid-42", email="Analyst1@Dalton.ORG")
         decode_mock = create_autospec(
             _decode_token, return_value=AuthInfo(user_id="user-uuid-42")
@@ -992,30 +983,30 @@ class TestSwitchOnDaltonSupabaseAuth:
         )
         assert verified_uid == "user-uuid-42"
         await users_app.create_user(
-            request=UserBase(email="spoof@evil.com", name="Analyst 1"),
+            request=UserBase(name="Analyst 1"),
             user_id=verified_uid,
         )
         mock_db_create_user.assert_awaited_once()
         assert mock_db_create_user.call_args.kwargs["email"] == "analyst1@dalton.org"
         assert mock_db_create_user.call_args.kwargs["name"] == "Analyst 1"
 
-        # 2. Switch OFF: email in request body is forwarded as before for both PUT /users/me and POST /users
+        # 2. Switch OFF: neither PUT /users/me nor POST /users takes email from the body
         mock_update_user.reset_mock()
         mock_db_create_user.reset_mock()
         monkeypatch.setenv("DALTON_AUTH_MODE", "oss")
         await users_app.update_current_user(
-            request=UserUpdate(email="local@example.com", name="New Name"),
+            request=UserUpdate(name="New Name"),
             user_id="user-uuid-42",
         )
         mock_update_user.assert_awaited_once()
-        assert mock_update_user.call_args.kwargs["email"] == "local@example.com"
+        assert "email" not in mock_update_user.call_args.kwargs
 
         await users_app.create_user(
-            request=UserBase(email="local@example.com", name="Local User"),
+            request=UserBase(name="Local User"),
             user_id="user-uuid-42",
         )
         mock_db_create_user.assert_awaited_once()
-        assert mock_db_create_user.call_args.kwargs["email"] == "local@example.com"
+        assert mock_db_create_user.call_args.kwargs["email"] is None
 
     @pytest.mark.asyncio
     async def test_self_dispatch_and_background_dispatch_requires_token(
@@ -1040,7 +1031,7 @@ class TestSwitchOnDaltonSupabaseAuth:
         assert app_settings.background_dispatch_requires_token() is True
 
         req_no_hdr = _make_request()
-        assert msg_mod._is_service_request(req_no_hdr) is False
+        assert api_utils.is_server_request(req_no_hdr) is False
 
         chat_req = ChatRequest(query_type="system", steer_job_id="job-1")
         cleaned = msg_mod._client_body(chat_req, req_no_hdr)
@@ -1056,9 +1047,9 @@ class TestSwitchOnDaltonSupabaseAuth:
         mock_get_svc_token.return_value = "short-token"
         assert app_settings.background_dispatch_requires_token() is True
         req_short_hdr = _make_request(headers={"X-Service-Token": "short-token"})
-        assert msg_mod._is_service_request(req_short_hdr) is False
+        assert api_utils.is_server_request(req_short_hdr) is False
 
-        # Verify _handle_send_message reuses _is_service_request for from_service (fall_back) when Dalton auth is on
+        # Verify _handle_send_message reuses is_server_request for from_service (fall_back) when Dalton auth is on
         mock_scope = create_autospec(adm_mod.RunScope, instance=True)
         monkeypatch.setattr(
             adm_mod,
@@ -1121,15 +1112,15 @@ class TestSwitchOnDaltonSupabaseAuth:
         mock_get_svc_token.return_value = valid_token
         assert app_settings.background_dispatch_requires_token() is False
 
-        assert msg_mod._is_service_request(_make_request()) is False
+        assert api_utils.is_server_request(_make_request()) is False
         assert (
-            msg_mod._is_service_request(
+            api_utils.is_server_request(
                 _make_request(headers={"X-Service-Token": "wrong-token"})
             )
             is False
         )
         req_valid = _make_request(headers={"X-Service-Token": valid_token})
-        assert msg_mod._is_service_request(req_valid) is True
+        assert api_utils.is_server_request(req_valid) is True
         kept = msg_mod._client_body(chat_req, req_valid)
         assert kept.query_type == "system"
 
@@ -1145,6 +1136,7 @@ class TestSwitchOnDaltonSupabaseAuth:
 
         # 4. Switch OFF -> background_dispatch_requires_token() is False and short matching service token still sets fall_back=True
         monkeypatch.setenv("DALTON_AUTH_MODE", "oss")
+        monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "short-token")
         mock_get_svc_token.return_value = "short-token"
         mock_resolve_turn.reset_mock()
         with pytest.raises(HTTPException):

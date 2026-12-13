@@ -160,6 +160,7 @@ class TestUpdate:
         [(path, message)] = error.problems
         assert path == "status"
         assert message.startswith("can't go from \"disabled\" to \"paused\":")
+        # DALTON-HOOK(company-automations): file delete via status "deleted" stays supported (recycle bin)
         assert '"active" to resume a paused or disabled one, or "deleted" to delete it' in message
 
     @pytest.mark.asyncio

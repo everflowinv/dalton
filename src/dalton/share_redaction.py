@@ -26,7 +26,7 @@ from markdown_it.token import Token
 from psycopg.rows import dict_row
 
 from src.dalton.storage_key_prefixes import ALL_STORAGE_KEY_ROOTS
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.services.history.replay.lines import Line
 
 logger = logging.getLogger(__name__)
@@ -2282,7 +2282,7 @@ def resolve_safe_share_title(
         return DEFAULT_SHARED_TITLE
     first = ordered[0]
     qtype = first.get("type")
-    if qtype and (qtype in NOTIFICATION_QUERY_TYPES or qtype == "system"):
+    if qtype and is_notification_type(qtype):
         return DEFAULT_SHARED_TITLE
     content = str(first.get("content") or "")
     plain = _to_plain_title_text(
@@ -3665,7 +3665,7 @@ class StrictNoFilesShareRedactor:
         for k, p in entries:
             if k == "user_message" and isinstance(p, Mapping):
                 qtype = p.get("query_type")
-                if qtype in NOTIFICATION_QUERY_TYPES or qtype == "system":
+                if is_notification_type(qtype):
                     turn_is_notification = True
 
         # Split entries into cycles separated by user_message / steering_delivered
@@ -3964,7 +3964,7 @@ class StrictNoFilesShareRedactor:
             rebuilt["content"] = MARKET_ALERT_FIXED_NOTICE
             return rebuilt
 
-        if qtype == "system" or qtype in NOTIFICATION_QUERY_TYPES:
+        if is_notification_type(qtype):
             rebuilt["query_type"] = qtype
             rebuilt["content"] = ""
             return rebuilt
@@ -4225,7 +4225,7 @@ async def summarize_thread_share_redaction(thread_id: str) -> dict[str, int]:
 
     for q in query_rows:
         qtype = q.get("type")
-        if qtype in NOTIFICATION_QUERY_TYPES or qtype == "system":
+        if is_notification_type(qtype):
             continue
         meta = q.get("metadata")
         if isinstance(meta, str):

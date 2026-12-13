@@ -648,7 +648,7 @@ async def verify_dalton_optional_bearer(
     return (await verify_dalton_token(credentials.credentials)).user_id
 
 
-async def authenticate_dalton_websocket(websocket: WebSocket) -> str:
+async def authenticate_dalton_websocket(websocket: WebSocket) -> AuthInfo:
     """Verify WebSocket handshake token + allowlist under Dalton Supabase auth mode."""
     try:
         await _ensure_dalton_auth_ready()
@@ -681,7 +681,7 @@ async def authenticate_dalton_websocket(websocket: WebSocket) -> str:
         ws_state = getattr(websocket, "state", None)
         if ws_state is not None:
             ws_state.dalton_user_id = auth_info.user_id
-        return auth_info.user_id
+        return auth_info
     except HTTPException as exc:
         reason = (
             str(exc.detail)
@@ -707,14 +707,15 @@ def resolve_dalton_sync_email(
 ) -> tuple[str | None, bool]:
     """Resolve ``(effective_email, allow_legacy_email_migration)`` for ``POST /auth/sync``.
 
-    When Dalton Supabase auth is disabled, preserves upstream ``(body_email, True)``.
+    When Dalton Supabase auth is disabled, preserves upstream's signed-token-only
+    email rule ``(auth_info.email, True)`` — never accepting an unverified body email.
     When enabled:
     - Uses only the verified token email attached to ``auth_info``.
     - Rejects a non-empty ``body_email`` that does not match the token email with HTTP 400.
     - Disables legacy email-based PK migration (``allow_legacy_email_migration=False``).
     """
     if not is_dalton_supabase_auth_enabled():
-        return body_email, True
+        return auth_info.email, True
 
     raw_token_email = getattr(auth_info, "email", None)
     token_email = (

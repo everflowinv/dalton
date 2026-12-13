@@ -22,7 +22,6 @@ from src.dalton.deployment_credentials.router import (
 )
 # DALTON-HOOK(monitors): mount monitor panel endpoints under /api/v1/dalton/monitors
 from src.dalton.monitors.router import router as _monitors_router
-from src.dalton.download_ticket import install_download_ticket_log_filter
 # DALTON-HOOK(personal-integrations): mount personal calendar/mail OAuth & revocation endpoints
 from src.dalton.app.integrations_router import router as _integrations_router
 from src.dalton.app.report_profiles_router import router as _report_profiles_router
@@ -32,7 +31,6 @@ from src.dalton.profile import is_core_profile
 from src.dalton.settings import log_dalton_startup_warnings
 
 log_dalton_startup_warnings()
-install_download_ticket_log_filter()
 
 dalton_router = APIRouter()
 dalton_router.include_router(_dalton_api_router)

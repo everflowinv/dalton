@@ -92,7 +92,9 @@ def test_non_ascii_token_raises_401_not_500():
 async def test_get_stamp_auth_service_caller_returns_user_id_verbatim():
     """A matched service call returns the (possibly None) X-User-Id without
     delegating to get_current_user_id."""
-    with patch.object(api, "_SERVICE_TOKEN", "svc-secret"):
+    with patch.object(api, "_SERVICE_TOKEN", "svc-secret"), patch.object(
+        api, "is_server_request", return_value=True
+    ):
         with patch.object(
             api, "get_current_user_id", new=AsyncMock()
         ) as delegate:
@@ -107,13 +109,28 @@ async def test_get_stamp_auth_service_caller_returns_user_id_verbatim():
 async def test_get_stamp_auth_non_service_caller_delegates():
     """Not a service call → delegate to get_current_user_id and pass its result
     straight through."""
-    with patch.object(api, "_SERVICE_TOKEN", ""):
+    with patch.object(api, "_SERVICE_TOKEN", ""), patch.object(
+        api, "is_server_request", return_value=True
+    ):
         with patch.object(
             api, "get_current_user_id", new=AsyncMock(return_value="delegated-user")
         ) as delegate:
             result = await api.get_stamp_auth(_req(), None)
     assert result == "delegated-user"
     delegate.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_get_stamp_auth_logs_a_caller_the_server_did_not_send(caplog, monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with patch.object(api, "_SERVICE_TOKEN", ""), patch.object(
+        api, "is_server_request", return_value=False
+    ), patch.object(api, "get_current_user_id", new=AsyncMock(return_value="user-9")):
+        with pytest.raises(HTTPException) as exc:
+            await api.get_stamp_auth(_req(), None)
+    assert exc.value.status_code == 403
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+    assert line.startswith("[guard:threads.external_id_stamp]") and "user-9" in line
 
 
 # ---------------------------------------------------------------------------

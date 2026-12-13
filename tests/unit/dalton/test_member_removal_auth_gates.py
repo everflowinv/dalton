@@ -1380,8 +1380,8 @@ async def test_supabase_established_market_data_ws_closes_1008_on_removal(
     token = _make_jwt(MEMBER_ID, "member@example.com")
     ws = _make_websocket(headers={"authorization": f"Bearer {token}"})
 
-    uid = await dalton_auth.authenticate_dalton_websocket(ws)
-    assert uid == MEMBER_ID
+    ws_auth_info = await dalton_auth.authenticate_dalton_websocket(ws)
+    assert ws_auth_info.user_id == MEMBER_ID
     assert ws.state.dalton_user_id == MEMBER_ID
     assert await dispatch_mod.check_ws_local_session_or_close(ws) is True
 

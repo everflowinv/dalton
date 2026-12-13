@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 2
+version: 3
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -108,6 +108,7 @@ harness.agent.parts.BEFORE_PLAN: constant str = 'before_plan'
 harness.agent.parts.CallContext: dataclass frozen
 harness.agent.parts.CallContext.agent: field #5 str | None = None
 harness.agent.parts.CallContext.can_run_la: property bool
+harness.agent.parts.CallContext.computer_id: field #8 str | None = None
 harness.agent.parts.CallContext.for_call: method def (self, config: Mapping[str, Any] | None) -> CallContext
 harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()
 harness.agent.parts.CallContext.platform: field #7 str | None = None
@@ -330,6 +331,7 @@ src.server.pack_api.db.UpdateQueryBuilder.build: method def (self, table: str, w
 src.server.pack_api.db.UpdateQueryBuilder.has_updates: method def (self) -> bool
 src.server.pack_api.db.encoded_jsonb: def (value: Any) -> Jsonb
 src.server.pack_api.db.get_db_connection: async context manager def (conn=None)
+src.server.pack_api.db.get_db_connection_string: def () -> str
 src.server.pack_api.db.lock_user_profile: async def (cur, user_id: str) -> None
 src.server.pack_api.db.lock_user_writes: async def (cur, user_id: str) -> None
 src.server.pack_api.db.strip_pg_nul_str: def (value: str | None) -> str | None
@@ -455,6 +457,7 @@ src.server.pack_api.runtime.llm_service: def () -> LLMService | None
 src.server.pack_api.runtime.long_term_store: def () -> Any | None
 src.server.pack_api.user_data: module
 src.server.pack_api.user_data.DbJsonFile: class
+src.server.pack_api.user_data.DbJsonFile.admit: method async def (self, user_id: str, call: CallContext, parsed: P | None) -> Any
 src.server.pack_api.user_data.DbJsonFile.commit: method async def (self, user_id: str, changes: C, conn: Any) -> str | None
 src.server.pack_api.user_data.DbJsonFile.committed: method async def (self, user_id: str, changes: C) -> None
 src.server.pack_api.user_data.DbJsonFile.fetch: method async def (self, user_id: str, conn: Any = None) -> R
@@ -471,6 +474,7 @@ src.server.pack_api.user_data.Plan: dataclass
 src.server.pack_api.user_data.Plan.changes: required field #1 C
 src.server.pack_api.user_data.Plan.deletes: field #2 list[str] = ...
 src.server.pack_api.user_data.ProfileFile: class
+src.server.pack_api.user_data.ProfileFile.admit: method async def (self, user_id: str, call: CallContext, parsed: P | None) -> Any
 src.server.pack_api.user_data.ProfileFile.commit: method async def (self, user_id: str, changes: C, conn: Any) -> str | None
 src.server.pack_api.user_data.ProfileFile.committed: method async def (self, user_id: str, changes: C) -> None
 src.server.pack_api.user_data.ProfileFile.fetch: method async def (self, user_id: str, conn: Any = None) -> R
@@ -693,6 +697,7 @@ harness.agent.tools.turn_tool: module
 harness.agent.tools.turn_tool.input_schema
 harness.agent.tools.turn_tool.turn_tool
 harness.agent.wire: module
+harness.agent.wire.TurnOrigin
 harness.agent.wire.rejection_feedback
 harness.agent.wire.store_label
 harness.config: module
@@ -905,6 +910,14 @@ harness.core.sandbox.browser_runtime.protocol.typed_address
 harness.core.sandbox.browser_runtime.protocol.valid_tab
 harness.core.sandbox.browser_runtime.protocol.write_record
 harness.core.sandbox.browser_runtime.protocol.write_state
+harness.core.sandbox.browser_runtime.proxy_wire: module
+harness.core.sandbox.browser_runtime.proxy_wire.Request
+harness.core.sandbox.browser_runtime.proxy_wire.answer
+harness.core.sandbox.browser_runtime.proxy_wire.closing
+harness.core.sandbox.browser_runtime.proxy_wire.dial
+harness.core.sandbox.browser_runtime.proxy_wire.forward
+harness.core.sandbox.browser_runtime.proxy_wire.parse_head
+harness.core.sandbox.browser_runtime.proxy_wire.pipe
 harness.core.sandbox.jobs.protocol: module
 harness.core.sandbox.jobs.protocol.ForegroundReply
 harness.core.sandbox.jobs.protocol.JobReplyError
@@ -1034,6 +1047,8 @@ reserved.comment_anchor_kind.named
 reserved.comment_anchor_kind.region
 reserved.comment_anchor_kind.text
 reserved.dotless_name: a user feed event type or refusal code with no dot is the base's; a pack's is <pack>.<name>
+reserved.outbox_hook_type.agent_message
+reserved.outbox_hook_type.automation_stopped
 reserved.outbox_hook_type.command_notice
 reserved.outbox_hook_type.command_report_back
 reserved.outbox_hook_type.report_back

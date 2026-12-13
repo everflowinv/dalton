@@ -499,6 +499,7 @@ async def test_company_identity_rejected_across_all_http_and_ws_auth_paths(
 
     # 3a. Service token path: company rejected, normal user allowed.
     svc_secret = "s" * 40
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", svc_secret)
     monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", svc_secret)
     monkeypatch.setattr(
         dalton_auth,
@@ -642,7 +643,7 @@ async def test_company_identity_rejected_across_all_http_and_ws_auth_paths(
             "get_unverified_header",
             create_autospec(
                 jwt_bearer.jwt.get_unverified_header,
-                return_value={"kid": "test-kid"},
+                return_value={"kid": "test-kid", "alg": "RS256"},
             ),
         )
         monkeypatch.setattr(
@@ -658,6 +659,7 @@ async def test_company_identity_rejected_across_all_http_and_ws_auth_paths(
                 side_effect=lambda tok, *a, **kw: {
                     "sub": COMPANY_SYSTEM_USER_ID if "company" in tok else INTERNAL_UID,
                     "app_metadata": {"provider": "email"},
+                    "exp": 4102444800,
                 },
             ),
         )
@@ -685,7 +687,7 @@ async def test_company_identity_rejected_across_all_http_and_ws_auth_paths(
     ws_ok = create_autospec(WebSocket, instance=True)
     ws_ok.headers = {"authorization": "Bearer jwt_human"}
     ws_ok.query_params = {}
-    assert await ws_auth.authenticate_websocket(ws_ok) == INTERNAL_UID
+    assert (await ws_auth.authenticate_websocket(ws_ok)).user_id == INTERNAL_UID
 
 
 # ---------------------------------------------------------------------------
@@ -1148,6 +1150,7 @@ async def test_list_automations_scopes_permissions_and_company_notify_isolation(
         mock_legacy_list.assert_awaited_once_with(
             INTERNAL_UID,
             status=None,
+            saved_from_thread_id=None,
             limit=50,
             offset=0,
             include_deleted=False,

@@ -257,7 +257,7 @@ def upgrade() -> None:
             singleton_id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (singleton_id = 1),
             ilink_bot_id VARCHAR(255) NOT NULL,
             owner_user_id VARCHAR(255) NOT NULL,         -- 发起扫码的 admin 用户 user_id
-            encrypted_bot_token BYTEA NOT NULL,          -- pgp_sym_encrypt(bot_token, get_encryption_key())，见 src/server/database/encryption.py:10
+            encrypted_bot_token BYTEA NOT NULL,          -- pgp_sym_encrypt 加密的 bot_token，见 src/server/database/encryption.py:10
             base_url VARCHAR(512) NOT NULL DEFAULT 'https://ilinkai.weixin.qq.com',
             get_updates_buf TEXT NOT NULL DEFAULT '',    -- iLink getupdates 同步游标
             status VARCHAR(32) NOT NULL DEFAULT 'active', -- 'active' | 'session_expired'

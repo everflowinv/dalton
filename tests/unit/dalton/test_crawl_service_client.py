@@ -12,7 +12,9 @@ unit tests); the service leg is fully real down to the HTTP boundary.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -116,9 +118,22 @@ def _serve_page(monkeypatch: pytest.MonkeyPatch, page: _FakePage) -> list[dict]:
     )
 
 
+def _stub_egress_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the local TCP egress proxy in unit tests where sockets are blocked."""
+
+    @asynccontextmanager
+    async def _fake_egress_proxy():
+        yield SimpleNamespace(url="http://127.0.0.1:0", failure=None, refusal=None)
+
+    monkeypatch.setattr(
+        "src.tools.web.inhouse.scrapling_crawler.egress_proxy", _fake_egress_proxy
+    )
+
+
 class TestOptOutBoundary:
     @pytest.mark.asyncio
     async def test_unset_url_keeps_in_process_path(self, agent_config, monkeypatch):
+        _stub_egress_proxy(monkeypatch)
         crawler = ScraplingCrawler()
         page = _FakePage(GOOD_HTML.encode())
         opened = Mock(side_effect=AssertionError("service client must not open"))
@@ -186,6 +201,7 @@ class TestServiceRoundtripParity:
 
     @pytest.mark.asyncio
     async def test_html_page_parity(self, agent_config, monkeypatch):
+        _stub_egress_proxy(monkeypatch)
         agent_config["cfg"] = {"crawler": {"browser_service_url": "http://crawler:8100/"}}
         fake = _FakePage(GOOD_HTML.encode())
         t1 = _FakePage(BLOCKED_HTML.encode(), title="")
@@ -239,6 +255,7 @@ class TestServiceRoundtripParity:
 
     @pytest.mark.asyncio
     async def test_pdf_payload_parity(self, agent_config, monkeypatch):
+        _stub_egress_proxy(monkeypatch)
         agent_config["cfg"] = {"crawler": {"browser_service_url": "http://crawler:8100"}}
         fake = _FakePage(
             PDF_BODY,
@@ -652,3 +669,33 @@ class TestWrapperBreakerClassification:
         assert host_breaker is not None
         assert host_breaker.failure_count == 1
         assert wrapper._infra_breaker.failure_count == 0, "target failure must not trip infra"
+
+    @pytest.mark.asyncio
+    async def test_worker_egress_blocked_propagates_without_escalating_to_tier3(
+        self, agent_config, monkeypatch
+    ):
+        """EgressBlockedError from the crawl service worker surfaces as
+        EgressBlockedError so Tier 2 never escalates to Tier 3."""
+        from src.utils.egress_guard import EgressBlockedError
+
+        agent_config["cfg"] = {"crawler": {"browser_service_url": "http://crawler:8100"}}
+        _install_transport(
+            monkeypatch,
+            lambda request: _worker_failure_response(
+                "EgressBlockedError: egress to '127.0.0.1' is blocked: non-global address"
+            ),
+        )
+        crawler = ScraplingCrawler()
+        t1 = _FakePage(BLOCKED_HTML.encode(), title="")
+        with (
+            patch.object(
+                crawler,
+                "_tier1_fetch",
+                new_callable=AsyncMock,
+                return_value=(t1, BLOCKED_HTML, 200),
+            ),
+            patch.object(crawler, "_tier3_fetch", new_callable=AsyncMock) as t3,
+        ):
+            with pytest.raises(EgressBlockedError):
+                await crawler.crawl_with_metadata("https://ok.test/redir")
+        t3.assert_not_awaited()

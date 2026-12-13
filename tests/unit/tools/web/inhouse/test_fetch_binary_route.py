@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
 
 import pytest
@@ -13,6 +15,7 @@ from src.tools.web.inhouse.extractors.pdf import PdfExtractor, _MAX_PDF_SIZE
 from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler, _binary_payload
 from src.tools.web.inhouse.safe_wrapper import SafeCrawlerWrapper
 from src.tools.web.breaker import CircuitBreaker
+from src.utils.egress_guard import pin_public_url
 
 
 class _FakePage:
@@ -151,7 +154,15 @@ class TestTier1SniffsBeforeEscalation:
             fetch_fast,
             return_value=(page, "body-not-used-when-binary", status),
         )
+        pin_spec = create_autospec(pin_public_url, return_value=None)
         tier2_spec = create_autospec(ScraplingCrawler._tier2_fetch)
+
+        @asynccontextmanager
+        async def _fake_egress_proxy():
+            yield SimpleNamespace(url="http://127.0.0.1:0", failure=None, refusal=None)
+
+        monkeypatch.setattr("src.tools.web.inhouse.scrapling_crawler.pin_public_url", pin_spec)
+        monkeypatch.setattr("src.tools.web.inhouse.scrapling_crawler.egress_proxy", _fake_egress_proxy)
         monkeypatch.setattr("src.tools.web.inhouse.scrapling_crawler.fetch_fast", fetch_spec)
         monkeypatch.setattr(ScraplingCrawler, "_tier2_fetch", tier2_spec)
         crawler = ScraplingCrawler()

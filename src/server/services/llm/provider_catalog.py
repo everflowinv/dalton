@@ -14,7 +14,7 @@ def _base_url(info: dict) -> str | None:
 
 def build_provider_catalog(config) -> list[dict]:
     """DALTON-HOOK(team-model-catalog): build wizard-visible provider catalog from a pinned ModelConfig."""
-    from src.config.settings import HOST_MODE
+    from src.config.settings import multi_user
 
     flat = config.flat_providers
 
@@ -84,7 +84,7 @@ def build_provider_catalog(config) -> list[dict]:
         if info.get("platform"):
             continue
         # Local providers (Ollama, LM Studio, vLLM) are OSS-only
-        if info.get("access_type") == "local" and HOST_MODE == "platform":
+        if info.get("access_type") == "local" and multi_user():
             continue
         if not config.provider_listed(info):
             continue

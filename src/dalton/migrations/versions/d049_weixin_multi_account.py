@@ -550,15 +550,17 @@ def upgrade() -> None:
 
     if int(unfinished_media_cnt or 0) > 0:
         from src.config.encryption import get_encryption_key
+        from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 
         enc_key = get_encryption_key()
         bind.execute(
             sa.text(
-                """
+                f"""
                 UPDATE dalton_channel_inbound_events
                 SET encrypted_weixin_media_meta = pgp_sym_encrypt(
                     (raw_payload->'weixin_attachments')::text,
-                    :enc_key
+                    :enc_key,
+                    '{PGP_SYM_OPTIONS}'
                 )
                 WHERE platform = 'weixin'
                   AND weixin_account_id = :account_id

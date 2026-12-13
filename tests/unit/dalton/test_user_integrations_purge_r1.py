@@ -27,7 +27,7 @@ from harness.agent.middleware.compaction.utils import (
     SummarySpan,
     build_summary_message,
 )
-from src.dalton.auth.dispatch import SensitiveQueryLogFilter, redact_sensitive_query_params
+from src.observability.private_query import CredentialLogFilter, redact_credentials
 from src.dalton.database import user_integrations as db
 from src.dalton.database.user_integrations import (
     IntegrationRow,
@@ -1042,23 +1042,23 @@ def test_four_layer_callback_query_redaction():
         assert "ticket=REDACTED" in redacted_uri
         assert "resp_headers>Location delete" in text, f"{caddy_name} Caddyfile missing Location header strip"
 
-    # Layer 3: Uvicorn SensitiveQueryLogFilter (success & error callbacks)
+    # Layer 3: Upstream CredentialLogFilter / redact_credentials (success & error callbacks)
     success_url = "/api/v1/dalton/integrations/google/callback?code=4/0AsecretCode123&state=opaqueState999"
     error_url = "/api/v1/dalton/integrations/feishu/callback?error=access_denied&state=opaqueState888"
 
-    redacted_ok = redact_sensitive_query_params(success_url)
+    redacted_ok = redact_credentials(success_url)
     assert "4/0AsecretCode123" not in redacted_ok
     assert "opaqueState999" not in redacted_ok
-    assert "code=REDACTED" in redacted_ok
-    assert "state=REDACTED" in redacted_ok
+    assert "code=***" in redacted_ok
+    assert "state=***" in redacted_ok
 
-    filt = SensitiveQueryLogFilter()
+    filt = CredentialLogFilter()
     for url, secrets in (
         (success_url, ("4/0AsecretCode123", "opaqueState999")),
         (error_url, ("opaqueState888",)),
     ):
         rec = logging.LogRecord(
-            name="uvicorn.access",
+            name="uvicorn.error",
             level=logging.INFO,
             pathname=__file__,
             lineno=1,

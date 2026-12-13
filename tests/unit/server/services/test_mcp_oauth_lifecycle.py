@@ -641,6 +641,9 @@ class TestWinner:
             "grant_type": "refresh_token",
             "refresh_token": "refresh-old",
             "client_id": "client-abc123",
+            # With no resource metadata the connect named the server itself,
+            # and the refresh names what the connect did.
+            "resource": SERVER_URL,
         }
         [commit] = store.commits
         assert commit["expected_generation"] == 3
@@ -1624,9 +1627,10 @@ class TestHopBlockTagging:
     async def test_a_bounded_body_round_trips_with_wire_framing_stripped(
         self, monkeypatch
     ):
-        # The rebuilt response carries decoded content, so the wire-framing
-        # fields (content-encoding et al.) must not survive to confuse a
-        # reader into decoding twice.
+        # The rebuilt response carries the content as read, so the
+        # wire-framing fields (content-encoding et al.) must not survive to
+        # describe a framing it no longer has. A compressed answer never gets
+        # this far: the hop refuses it.
         async def _pinned(url, **kwargs):
             return self.PINNED
 
@@ -1637,7 +1641,7 @@ class TestHopBlockTagging:
                 _FakeUpstream(
                     headers={
                         "content-type": "application/json",
-                        "content-encoding": "gzip",
+                        "content-encoding": "identity",
                         "content-length": "9999",
                     },
                     chunks=[b'{"ok":', b" true}"],
@@ -1811,8 +1815,9 @@ class _StatusCursor:
         self._log.append(" ".join(sql.split()))
         # The guard parameter is unpacked as optional so that dropping it (and
         # its WHERE clause) reads here as "no guard" — a resurrected row — not
-        # as an unpacking error.
-        new_status, connection_id, *guard = params
+        # as an unpacking error. Between the status and the connection sit the
+        # four flags that say whether a revoke drops the credentials.
+        new_status, (connection_id, *guard) = params[0], params[5:]
         state = self._state
         blocked = bool(guard) and state["status"] == "revoked" and guard[0] != "revoked"
         if connection_id == state["connection_id"] and not blocked:
@@ -2299,6 +2304,9 @@ def disconnect_db(monkeypatch) -> FakeDisconnectDb:
     monkeypatch.setattr(
         "src.server.database.pool.get_db_connection", fake.connection
     )
+    # The locked read of the bundle to revoke at the vendor; None revokes
+    # nothing there, which these tests are not about.
+    monkeypatch.setattr(lifecycle, "settled_bundle", AsyncMock(return_value=None))
     monkeypatch.setattr(lifecycle, "mark_status", fake.write("mark_status"))
     monkeypatch.setattr(
         lifecycle, "revoke_grants_for_connection", fake.write("revoke_grants")

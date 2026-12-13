@@ -321,6 +321,8 @@ UNATTENDED_CALENDAR_REFUSAL_MESSAGE = (
 def _is_unattended_automation_turn(config: RunnableConfig | None) -> bool:
     if not isinstance(config, Mapping):
         return False
+    from src.server.contracts.turn_kinds import is_notification_type
+
     cfg = config.get("configurable")
     if isinstance(cfg, Mapping):
         if (
@@ -335,16 +337,30 @@ def _is_unattended_automation_turn(config: RunnableConfig | None) -> bool:
             or cfg.get("unwatched") is True
             or cfg.get("unattended") is True
             or bool(cfg.get("automation_delivery"))
+            or cfg.get("report_source") is not None
         ):
             return True
         if str(cfg.get("platform") or "").strip().lower() in _UNATTENDED_PLATFORMS:
             return True
-        if str(cfg.get("query_type") or "").strip().lower() in _UNATTENDED_QUERY_TYPES:
+        cfg_qt = cfg.get("query_type")
+        if (
+            str(cfg_qt or "").strip().lower() in _UNATTENDED_QUERY_TYPES
+            or is_notification_type(cfg_qt if isinstance(cfg_qt, str) else None)
+        ):
             return True
         if str(cfg.get("origin") or "").strip().lower() in _UNATTENDED_ORIGINS:
             return True
         if str(cfg.get("run_origin") or "").strip().lower() in _UNATTENDED_ORIGINS:
             return True
+        turn_origin = cfg.get("turn_origin")
+        if turn_origin is not None:
+            to_kind = (
+                turn_origin.get("kind")
+                if isinstance(turn_origin, Mapping)
+                else getattr(turn_origin, "kind", None)
+            )
+            if isinstance(to_kind, str) and to_kind.strip().lower() not in ("", "user"):
+                return True
         surface = cfg.get("surface")
         if (
             isinstance(surface, Mapping)
@@ -357,11 +373,16 @@ def _is_unattended_automation_turn(config: RunnableConfig | None) -> bool:
             str(meta.get("automation_id") or "").strip()
             or str(meta.get("automation_execution_id") or "").strip()
             or meta.get("unwatched") is True
+            or meta.get("report_source") is not None
         ):
             return True
         if str(meta.get("origin") or "").strip().lower() in _UNATTENDED_ORIGINS:
             return True
-        if str(meta.get("query_type") or "").strip().lower() in _UNATTENDED_QUERY_TYPES:
+        meta_qt = meta.get("query_type")
+        if (
+            str(meta_qt or "").strip().lower() in _UNATTENDED_QUERY_TYPES
+            or is_notification_type(meta_qt if isinstance(meta_qt, str) else None)
+        ):
             return True
     return False
 

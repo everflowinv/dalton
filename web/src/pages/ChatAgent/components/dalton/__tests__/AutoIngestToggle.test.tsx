@@ -80,4 +80,26 @@ describe('AutoIngestToggle capability gating (Batch 3)', () => {
     });
     expect(mockFetchAutoIngest).toHaveBeenCalledWith('ws-sales-1');
   });
+
+  it('hides toggle and skips fetch for non-owner (colleague readOnly)', async () => {
+    vi.stubEnv('VITE_DALTON_PROFILE', 'core');
+    vi.resetModules();
+
+    mockApiGet.mockResolvedValue({
+      data: { profile: 'core', capabilities: ['company_wiki', 'sales_notes'] },
+    } as Awaited<ReturnType<typeof api.get>>);
+    mockFetchAutoIngest.mockResolvedValue(true);
+
+    const { AutoIngestToggle } = await import('../AutoIngestToggle');
+    const { container } = render(<AutoIngestToggle workspaceId="ws-wiki-1" readOnly />, {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(mockApiGet).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId('dalton-auto-ingest-toggle')).toBeNull();
+    expect(container.firstChild).toBeNull();
+    expect(mockFetchAutoIngest).not.toHaveBeenCalled();
+  });
 });

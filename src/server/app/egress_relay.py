@@ -9,7 +9,8 @@ through. No vendor token ever exists inside a sandbox in any form.
 Deliberately outside the /api namespace: a machine endpoint, with clean
 URLs on a dedicated API host (api.example.com/v1/egress/...).
 
-Ships in OSS as an ordinary route: with no EGRESS_RELAY_SECRET configured it
+Ships in OSS as an ordinary route: with no EGRESS_RELAY_SECRET configured, or
+one shorter than 32 bytes (which also stops the server at start-up), it
 answers 503 and is inert.
 """
 
@@ -54,6 +55,7 @@ from src.server.services.egress.relay import (
     sandbox_response_headers,
 )
 from src.server.services.egress.relay_jwt import CALLER_HOST
+from src.utils.guarded_fetch import plain_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +240,7 @@ async def relay(grant_id: str, request: Request) -> Response:
         # (and the finally) whether the exchange completes, the wall clock
         # fires, or the sandbox disconnects mid-stream.
         try:
-            aiter = upstream.aiter_bytes()
+            aiter = plain_chunks(upstream)
             relayed = 0
             while True:
                 remaining = deadline - loop.time()

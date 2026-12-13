@@ -126,6 +126,8 @@ interface FilePanelProps {
   /** This thread's Write/Edit paths, newest first, for resolving a reference by name. */
   getRecentWritePaths?: (() => string[]) | null;
   files?: string[];
+  /** The listing is the first of more: the folder holds more files than one listing brings back. */
+  filesTruncated?: boolean;
   filesLoading?: boolean;
   filesError?: string | null;
   /** Where the listing came from: the computer, its backup, or nowhere, the
@@ -200,6 +202,7 @@ function FilePanel({
   onOpenFile = null,
   getRecentWritePaths = null,
   files = [],
+  filesTruncated = false,
   filesLoading = false,
   filesError = null,
   filesSource = null,
@@ -1299,6 +1302,7 @@ function FilePanel({
               onOpenSettings={!readOnly && !isHome && capabilities.machineSettings ? openSettings : null}
               workspaceName={wsData?.name}
               filesRestoreIncomplete={filesRestoreIncomplete}
+              truncatedAt={filesTruncated ? files.length : null}
               overlay={narrow}
               full={treeFull}
               onDismissOverlay={() => setTreeOpen(false)}

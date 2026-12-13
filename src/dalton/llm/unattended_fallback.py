@@ -31,6 +31,7 @@ from src.llms.provider_errors import TERMINAL_REASONS, read_refusal
 from src.server.contracts.turn_kinds import (
     UNWATCHED_RUN_META,
     classify_origin,
+    is_notification_type,
     posted_by_server,
     run_unwatched,
 )
@@ -262,7 +263,9 @@ def is_unattended_turn(
     if from_service is False:
         return False
 
-    if posted_by_server(qt, plat):
+    if posted_by_server(qt, plat) or is_notification_type(qt):
+        return True
+    if getattr(request, "report_source", None) is not None:
         return True
 
     origin = getattr(request, "origin", None)

@@ -86,7 +86,7 @@ _REAL_TURN_BASE_CP = checkpoint_handler.turn_base_checkpoint_id
 _REAL_GET_CHECKPOINTER = checkpoint_handler.get_checkpointer
 _REAL_RESOLVE_CP_RUN_ID = checkpoint_handler.resolve_checkpoint_resume_run_id
 _REAL_GET_THREAD_AUTH_META = messaging_mod.get_thread_auth_meta
-_REAL_IS_SERVICE_REQUEST = messaging_mod._is_service_request
+_REAL_IS_SERVER_REQUEST = messaging_mod.is_server_request
 _REAL_GET_SERVICE_TOKEN = messaging_mod._get_service_token
 _REAL_REJECT_DUPLICATE = messaging_mod._reject_duplicate_request
 _REAL_ASSERT_TRANSPORT = messaging_mod._assert_stream_transport_ready
@@ -622,8 +622,8 @@ def _setup_web_messaging_harness(
     )
     monkeypatch.setattr(
         messaging_mod,
-        "_is_service_request",
-        create_autospec(_REAL_IS_SERVICE_REQUEST, return_value=False),
+        "is_server_request",
+        create_autospec(_REAL_IS_SERVER_REQUEST, return_value=False),
     )
     monkeypatch.setattr(
         messaging_mod,

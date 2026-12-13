@@ -19,9 +19,10 @@ deploy/k8s/
       sandbox/
       preview/
     ssh-gateway/              tunnel gateway for users' machines behind NAT
+    network-policy/           which pod may reach which (recommended)
     try-it-data/              one Postgres and one Redis, NOT FOR PRODUCTION
   examples/production/        a minimal overlay to copy
-deploy/Dockerfile.backend     backend image
+deploy/Dockerfile.backend     backend image, deploy/openssl.cnf (its TLS groups)
 deploy/Dockerfile.web         web image (target serve), deploy/web/Caddyfile
 ```
 
@@ -167,8 +168,11 @@ replace. Every setting the base reads is in `base/settings.env`.
 
 ## 2. Build and push the images
 
-Build from a clean clone: the web build reads `web/.env` when one is in the
-build context, and a developer's local file would end up in the bundle.
+Build from a clean clone. `.dockerignore` keeps every env file (`.env`,
+`web/.env*`, `secret.env`) and every local config overlay
+(`config.<name>.yaml`) out of the build context, so the web build takes its
+`VITE_*` values only as build arguments, and your overlay's config reaches
+the backend through the ConfigMap, never the image.
 
 ```bash
 git clone https://github.com/ginlix-ai/langalpha.git && cd langalpha
@@ -283,7 +287,8 @@ docker save "$REG/web:$TAG" | sudo k3s ctr images import -
 In `secret.env`, set `DB_HOST=postgres`, a `DB_USER`, `DB_PASSWORD` and
 `DB_NAME` of your choosing, `REDIS_PASSWORD`, and
 `REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0`, and leave `DB_SSLMODE`
-out. Apply, then open the app through a port-forward only:
+and `DB_SSLROOTCERT` out (the trial's Postgres has no TLS). Apply, then open
+the app through a port-forward only:
 
 ```bash
 kubectl -n langalpha port-forward service/web 8080:8080   # http://localhost:8080
@@ -371,6 +376,66 @@ set `hostnames`. Do not use `namePrefix` or `nameSuffix` with `gateway-api` or
 with Caddy's default backend address: kustomize renames Services, not the
 references in an HTTPRoute or in `LANGALPHA_BACKEND`.
 
+## TLS at the edge
+
+The kit terminates no TLS: the edge in front of it (your Ingress controller,
+Gateway or load balancer) holds the certificates for the app's, the sandbox
+and the preview hosts. Configure it for:
+
+- **TLS 1.3**, with 1.2 only if a client you serve still needs it.
+- **Hybrid post-quantum key exchange, enabled and preferred**:
+  `X25519MLKEM768` (RFC 10024; ML-KEM is FIPS 203) first, classical groups
+  after it for clients without it.
+- **Certificates with ECDSA P-384 or RSA keys of 3072 bits or more.** No
+  public CA issues post-quantum (ML-DSA) certificates yet.
+
+For the controllers this README names:
+
+- **Traefik** built with Go 1.24 or later (Traefik 3.4.2 on; k3s's bundled
+  Traefik 3.7 is) enables `X25519MLKEM768` by default. Leave
+  `curvePreferences` out of your `TLSOption`: a list there replaces Go's
+  defaults, and one without the hybrid turns it off. `minVersion:
+  VersionTLS13` in the same `TLSOption`.
+- **Envoy Gateway**: a `ClientTrafficPolicy` with `tls.minVersion: "1.3"` and
+  `tls.ecdhCurves: [X25519MLKEM768, X25519, P-256]`. Set the curves
+  explicitly: Envoy Gateway's API documents X25519 and P-256 as its default.
+- **AWS ALB** (AWS Load Balancer Controller): the annotation
+  `alb.ingress.kubernetes.io/ssl-policy:
+  ELBSecurityPolicy-TLS13-1-3-PQ-2025-09` (TLS 1.3 only), or
+  `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` to keep TLS 1.2 clients. The
+  controller's default, `ELBSecurityPolicy-2016-08`, has no hybrid. An NLB TLS
+  listener takes the same policy names
+  (`service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy`).
+- **CloudFront** and **Cloudflare** in front negotiate `X25519MLKEM768` over
+  TLS 1.3 with clients that offer it, with no setting; Cloudflare also uses
+  it towards an origin that supports it.
+
+Gateway API itself has no field for TLS versions or groups; they are set in
+the implementation's own resource, as above. To check an edge, from any
+OpenSSL 3.5 client (the backend image is one):
+
+```bash
+openssl s_client -brief -connect langalpha.example.com:443 </dev/null
+# Negotiated TLS1.3 group: X25519MLKEM768
+```
+
+The backend image applies the same policy to its own connections out (model
+and data providers, object storage, Postgres): `deploy/openssl.cnf`, named by
+`OPENSSL_CONF`, offers the hybrids first with a P-384 key share beside
+`X25519MLKEM768`, keeps X25519, P-256 and P-521 for servers without them, and
+drops finite-field Diffie-Hellman. It covers every client that uses the
+image's OpenSSL 3.5 and psycopg's own bundled OpenSSL; `curl_cffi` and
+`grpcio` carry BoringSSL and keep their own groups.
+
+**Inside the cluster** these hops are plaintext HTTP: the edge to Caddy (the
+`web` pod, port 8080), Caddy to uvicorn and the edge to the backend (port
+8000), and, with `try-it-data`, the backend to its Postgres and Redis. The
+backend's logins to the SSH gateway's dial port are SSH, with ML-KEM hybrid
+key exchange. Where the pod network is shared or untrusted, run a service
+mesh with mutual TLS between the pods (Istio, Linkerd, Cilium), and in any
+case hold which pod may reach which with [Network
+policies](#network-policies).
+
 ## Postgres connections
 
 Each backend worker process opens up to 25 checkpointer connections, 50 for
@@ -392,6 +457,59 @@ pooler's keepalives toward its clients under a minute (PgBouncer's
 `tcp_keepalive`, `tcp_keepidle`, `tcp_keepintvl`, `tcp_keepcnt`), since a pod
 that vanishes with its node keeps its locks, and its turns unrecovered, until
 the pooler gives its sessions up.
+
+## Database and Redis transport
+
+The connection to Postgres carries `BYOK_ENCRYPTION_KEY` (a bind parameter
+of every query that encrypts or decrypts) and the decrypted secrets, so it
+should be TLS that checks the server's
+certificate and name. `DB_SSLMODE` defaults to `prefer`, which falls back to
+plaintext without a word, and `require` encrypts without checking who
+answers. In the Secret:
+
+- `DB_SSLMODE=verify-full`, with `DB_HOST` the name on the server's
+  certificate;
+- `DB_SSLROOTCERT`, the path of a PEM bundle holding the CA that signed it,
+  mounted into the pod. `examples/production` mounts the ConfigMap
+  `langalpha-db-ca` at `/etc/langalpha/db-ca` in both backend containers
+  (`patches/db-ca.yaml`): create it with `kubectl -n langalpha create configmap
+  langalpha-db-ca --from-file=ca.pem=<bundle.pem>`, and patch
+  `deployment/ssh-gateway` the same way if you run it. `DB_SSLROOTCERT=system`
+  trusts the operating system's CA bundle instead, or certifi's when the
+  image has none (and requires `verify-full`). Set
+  with `DB_SSLMODE` unset, the mode is `verify-full`.
+- `REDIS_URL=rediss://...`, which verifies the server's certificate against
+  the image's public CAs; for a private CA, add
+  `?ssl_ca_certs=/etc/langalpha/db-ca/ca.pem` with that CA in the bundle.
+
+Both settings apply to every Postgres connection the backend, its migrations,
+the SSH gateway and the operator scripts open. A backend that is not
+`HOST_MODE=oss` logs a `config.tls |` warning at start when `DB_SSLMODE` is
+weaker than `verify-full`, and when `REDIS_URL` reaches a Redis that is not
+local over plain `redis://` or with certificate checks turned off.
+
+Root bundles of managed services:
+
+- **Amazon RDS**: `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`,
+  or the region's `https://truststore.pki.rds.amazonaws.com/<region>/<region>-bundle.pem`.
+  RDS Proxy presents certificates from public CAs: `DB_SSLROOTCERT=system`.
+- **Supabase**: the CA certificate from the project's Database settings
+  (SSL Configuration).
+
+On the server, where you can set them (a parameter group on RDS):
+
+- `ssl_min_protocol_version = 'TLSv1.3'`;
+- on PostgreSQL 18 and later, `ssl_groups` (named `ssl_ecdh_curve` before,
+  default `X25519:prime256v1`) with a hybrid first when the server's OpenSSL
+  is 3.5 or later: `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`. The
+  backend image offers `X25519MLKEM768` first;
+- `log_parameter_max_length = 0` and `log_parameter_max_length_on_error = 0`
+  for the app's role, so that a logged statement never carries its bind
+  parameters, among them the encryption key (`ALTER ROLE langalpha SET
+  log_parameter_max_length = 0;` and the same for the other, as a
+  superuser).
+
+`try-it-data` runs both without TLS, inside the cluster.
 
 ## Two or more backend replicas
 
@@ -466,6 +584,191 @@ works with it, so the kit does not pin it apart. A change to the backend's
 settings does not restart it. A pod cannot set its own open-file limit; the
 gateway's ceiling is the container runtime's, and it logs a warning at start
 when that is below what it is sized for.
+
+Machines and the gateway agree on a post-quantum hybrid key exchange (ML-KEM
+with X25519) where the machine's OpenSSH is 9.9 or later, and on X25519 or
+another classical exchange with an older one: the image's SSH library offers
+Streamlined NTRU Prime, OpenSSH 9.0's hybrid, only with liboqs, which Debian
+does not package, so the image does not ship it. Each login logs what it
+agreed, as a warning when it is not post-quantum. The backend's own
+connections to machines offer the same, and keep every classical algorithm
+that is not broken after the stronger ones, so an older or hardened SSH server
+still connects; what is broken is refused: SHA-1 key exchanges and
+signatures, CBC, RC4 and 3DES ciphers, and MD5.
+
+The gateway faces the internet, so it holds only what it reads: from the
+Secret `langalpha-env`, the `DB_*` keys (`DB_HOST`, `DB_NAME`, `DB_USER`,
+`DB_PASSWORD`, and `DB_PORT`, `DB_SSLMODE`, `DB_SSLROOTCERT` when set) and
+`BYOK_ENCRYPTION_KEY`, which decrypts its host keys in Postgres; none of the
+model, sandbox or storage keys, and none of the backend's own tokens. They
+are named one by one in `ssh-gateway.yaml`, so the Secret stays one Secret. A
+key the gateway comes to need is added there.
+
+## Pod security
+
+Every pod of the kit runs as a user other than root, with no Linux
+capabilities, no privilege escalation, the `RuntimeDefault` seccomp profile,
+no service account token and a read-only root filesystem:
+
+| Pod | User:group | Writable |
+|---|---|---|
+| `backend` (and its `migrate` step) | 10001:10001, the image's `langalpha` | `/tmp`, `/home/langalpha` (caches), `/dev/shm`: `emptyDir` volumes (the `migrate` step only `/tmp`) |
+| `ssh-gateway` | 10001:10001 | `/tmp` |
+| `web` | 65532:65532 | `/tmp` |
+| `postgres` (`try-it-data`) | 999:999, the image's `postgres` | its volume, `/run/postgresql`, `/tmp` |
+| `redis` (`try-it-data`) | 999:1000, the image's `redis` | `/data` |
+
+The backend image itself runs as 10001 (`USER` in `deploy/Dockerfile.backend`),
+with its Playwright browsers under `/opt/ms-playwright` and every installed
+file root's and read-only to it. An image of your own built `FROM` it (a
+pack, [Adding a pack](#adding-a-pack)) inherits the user: switch to `USER
+root` for a step that installs something, and back to `USER 10001:10001`
+after. The volumes are `emptyDir`, rebuilt with each pod; nothing in them is
+state.
+
+## Network policies
+
+`components/network-policy` adds NetworkPolicies: every pod of the kit takes
+connections only on the routes the kit needs (the edge to `web` and
+`backend`, `web` to `backend`, anyone to the gateway's port 2022, the backend
+alone to its port 2023, the backend and the gateway to Postgres, the backend
+to Redis), and the backend, the gateway and the web pod dial only DNS, each
+other as above, and your Postgres and Redis. The backend may also dial any
+pod in its own namespace, on any port, and the public internet. It never
+reaches the cloud's metadata address (`169.254.169.254`, `fd00:ec2::254`),
+Azure's platform address (`168.63.129.16`), or a private or link-local range
+outside its namespace that you did not open. Other cloud-specific control
+addresses belong in the same `except` list in `policies.yaml`.
+The exception is port 53: the DNS rule in `langalpha-egress-in-cluster`
+names no destination, since a node-local DNS cache may sit on a link-local
+address, so any address answers the kit's pods on that port. To narrow it,
+give that rule a `to` naming your DNS pods (in most clusters the
+`kube-system` namespace's pods labelled `k8s-app: kube-dns`) and, with
+NodeLocal DNSCache, its address (`169.254.20.10` by default).
+They need a network plugin that enforces NetworkPolicy.
+
+The backend's own namespace is open to it whole because the services that
+usually sit beside it (a platform service for sign-in and plans, a data
+service, a telemetry collector, a model gateway) listen on ports that differ
+per deployment, and a missed one can fail with no error. Narrow
+`langalpha-backend-namespace-egress` with `ports` if the namespace holds
+anything but this deployment; the kit's own routes stay open through
+`langalpha-egress-in-cluster`. `kubectl port-forward` does not pass through
+NetworkPolicy, so it reaches the web Service whatever the policies say.
+
+Four policies are yours to patch, each marked `PATCH POINT` in
+`policies.yaml`, as `examples/production` does
+(`patches/network-policy-edge.yaml`, `patches/network-policy-data.yaml`,
+`patches/network-policy-redis.yaml`):
+
+- `langalpha-from-edge`: where the edge connects from, one list of peers on
+  ports 8080 (web) and 8000 (backend). A peer is either the namespace an
+  in-cluster ingress controller runs in (a `namespaceSelector`; the default
+  is `kube-system`, k3s's Traefik), or the subnets of a load balancer that
+  sends to pod addresses itself (an `ipBlock`), such as an **AWS ALB in IP
+  target mode** (the AWS Load Balancer Controller's `target-type: ip`) or an
+  NLB with IP targets. Its traffic and health checks come from its addresses
+  in the VPC, not from a pod in any namespace, so a namespace peer never
+  matches it and the site is down until its subnets are here. Anything else
+  in those subnets is admitted too, so keep them for load balancers. In
+  instance mode the traffic arrives through the nodes, usually from their
+  addresses: open the node subnets the same way.
+
+  ```yaml
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "<ingress-namespace>"
+        - ipBlock: {cidr: "<load-balancer-subnet-cidr>"}
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8000}
+  ```
+- `langalpha-external-data` and `langalpha-external-redis`: your Postgres
+  (for the backend and the SSH gateway) and your Redis (for the backend
+  alone) outside the cluster, by subnet (a managed database's address can
+  change on a failover or a new reader), on the ports in `DB_PORT` and
+  `REDIS_URL` (5432 and 6379; change them together). The component's are
+  reserved documentation addresses (`192.0.2.10`, `192.0.2.11`), which
+  nothing answers, so unpatched they apply and allow nothing.
+- `langalpha-internet-egress`: the ranges the backend may never dial. Keep
+  the two metadata addresses and add your pod, Service and node CIDRs if they
+  are not private addresses. On IPv6 they often are not: pods and nodes with
+  global addresses (EKS's IPv6 clusters, a subnet with external IPv6) are
+  open to the backend until their prefixes are in the `::/0` block's
+  `except`. The private IPv4 ranges and Azure's address are also excluded
+  inside the NAT64 prefix `64:ff9b::/96`; if your NAT64 translates another
+  prefix, exclude them there too. To reach one address in a range, open it in a policy of your own
+  (below) rather than remove the range here.
+
+Anything the backend dials at a private address outside its namespace (a
+service in another namespace, a model gateway, a self-hosted sandbox
+provider, object storage, VPC endpoints) is refused by
+`langalpha-internet-egress`. Open it with a policy of your own, one entry per
+service, listed under `resources` in your overlay:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langalpha-backend-private-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: langalpha
+      app.kubernetes.io/component: backend
+  policyTypes: [Egress]
+  egress:
+    # A service in another namespace of this cluster.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "<platform-namespace>"
+      ports:
+        - {protocol: TCP, port: 8000}
+    # A service at a private address.
+    - to:
+        - ipBlock: {cidr: "<model-gateway-cidr>"}
+      ports:
+        - {protocol: TCP, port: 443}
+```
+
+What the backend dials, and what happens when a policy leaves it out:
+
+| Dependency | Opened by | Missing |
+|---|---|---|
+| DNS | the component | everything fails |
+| Postgres outside the cluster | `langalpha-external-data` | the backend does not start: its `migrate` step waits for Postgres, and the pod stays in `Init` |
+| Redis outside the cluster | `langalpha-external-redis` | the backend starts and is Ready without it: its cache is off and its pub/sub listener retries every two seconds (`pub/sub pool unavailable` in the log), so what Redis carries between processes, live streams among it, fails |
+| Postgres, Redis from `try-it-data` | the component | as for the two above |
+| Any service in the backend's namespace | the component | (open) |
+| Platform service (sign-in, plans) elsewhere | your private-egress policy | **silent**: a plan check that cannot reach it lets the turn through, so plan and usage limits stop holding |
+| Data service elsewhere | your private-egress policy | **silent**: market data falls back to other providers, or to none, with no error to the user |
+| Telemetry collector (OTLP) elsewhere | your private-egress policy | **silent**: traces and metrics stop |
+| Model endpoint or gateway at a private address, VPC interface endpoints | your private-egress policy | turns or that call fail with an error |
+| Object storage at a private address | your private-egress policy | uploads and file reads fail |
+| Self-hosted sandbox provider (Daytona, E2B) at a private address | your private-egress policy | computers do not start |
+| Users' SSH machines at private addresses | your private-egress policy | those machines are unreachable |
+| Public providers (models, Daytona or E2B, S3, Supabase, web pages) | `langalpha-internet-egress` | (open) |
+| Your ingress controller or load balancer | `langalpha-from-edge` | the site is down |
+
+"Elsewhere" is another namespace of the cluster, or a private address outside
+it. Check the silent ones after applying: a turn over a plan's limit is
+refused, a market-data call answers from the data service, and traces arrive.
+
+The production example's placeholders are in angle brackets
+(`<postgres-subnet-cidr>`), which are neither a namespace name nor a CIDR, so
+the API server refuses each object still holding one. `kubectl kustomize
+.` renders them; before applying, this must print nothing:
+
+```bash
+kubectl kustomize . | grep -nE '<[a-z0-9-]+>'
+```
+
+On AWS, the node-level counterpart to the metadata rule is IMDSv2 required
+with a hop limit of 1 on the nodes' launch template, so that no pod reaches
+the instance's credentials whatever the policies say.
 
 ## Restarts: how a pod stops without cutting turns
 
@@ -580,6 +883,24 @@ gateway holds this database" and exits 1.
 - **Backups** are the database's and the object store's: nothing in the pods
   holds state. Back up Postgres (and the bucket, if you use one) with your
   provider's tools, and keep `BYOK_ENCRYPTION_KEY` with them.
+- **Secrets written by an older release** keep the cipher they were written
+  with (AES-128 before AES-256 became the default) until rewritten.
+  `kubectl -n langalpha exec deployment/backend -c backend -- uv run python
+  scripts/ops/reencrypt_secrets.py` counts them per column; add `--apply` to
+  rewrite them in place. It is safe while the app serves, and a rerun resumes.
+- **Rotating `BYOK_ENCRYPTION_KEY`** is offline. Scale `backend` and
+  `ssh-gateway` to zero and wait until their pods are gone, since a stopping
+  backend can still write for its grace period (150 seconds):
+  `kubectl -n langalpha wait --for=delete pod -l 'app.kubernetes.io/name=langalpha,app.kubernetes.io/component in (backend,ssh-gateway)' --timeout=5m`
+  (an answer that no resources match means they are already gone).
+  From the backend image, with the app's Secret for the database settings,
+  the old key in `OLD_BYOK_ENCRYPTION_KEY` and the new key in
+  `BYOK_ENCRYPTION_KEY` (set over the Secret's, which still holds the old
+  one), run the same script with
+  `--rotate-from-env OLD_BYOK_ENCRYPTION_KEY --application-stopped --apply`.
+  It rewrites every value in one transaction, so all of them move or none do.
+  Then put the same new key in the Secret and scale back up. Backups taken
+  before need the old key, and sign-ins left half-done must be started again.
 - **Generated ConfigMaps accumulate.** Each change to the settings or config
   files makes a new ConfigMap with a hashed name, and `kubectl apply` leaves
   the old ones. They are small; delete those no pod references now and then.
@@ -604,14 +925,27 @@ gateway holds this database" and exits 1.
 - **One SSH gateway** per database, restarted by each backend image change.
 - **A required MCP server's outage takes every backend pod out of the
   Service** until it recovers or is marked optional.
-- **The backend runs as root**, as its image does, with a writable root
-  filesystem (logs under `/app/logs`, temporary files under `/tmp`), no Linux
-  capabilities and no service account token. The web image runs unprivileged
-  on a read-only filesystem.
+- **The PDF and widget renders run Chromium without its own sandbox**, as
+  the image sets (`LANGALPHA_RENDER_BROWSER_SANDBOX=0`, a warning in the log
+  at each browser launch; unset, the browser tries the sandbox and falls back
+  without it, with one warning per process): the `RuntimeDefault` seccomp profile denies user
+  namespaces, which the sandbox is built on, to a container without
+  `CAP_SYS_ADMIN`. The browser starts with none of the backend's environment
+  but what it needs to run, as the backend's unprivileged user
+  ([Pod security](#pod-security)), which the sandbox also requires. To turn
+  the sandbox on, give the container a `Localhost` seccomp profile that
+  allows `clone` and `unshare` with namespace flags, on nodes whose kernel
+  allows unprivileged user namespaces, and set the variable to `1` in your
+  overlay. A launch that cannot sandbox then fails each render rather than
+  run without it.
 - **`try-it-data` is not for production**: no backups, no replication, and
   Redis keeps nothing across a restart.
-- No NetworkPolicy. The backend needs egress to Postgres, Redis, your model
-  and data providers, your sandbox provider and object storage.
+- **NetworkPolicies are a component** (`components/network-policy`), not in
+  the base: their addresses are your cluster's ([Network
+  policies](#network-policies)).
+- **Plaintext inside the cluster**: Caddy and uvicorn speak HTTP, and the
+  backend logs in to the SSH gateway's dial port over the pod network
+  ([TLS at the edge](#tls-at-the-edge)).
 
 ## Choices you may want to change
 
@@ -625,3 +959,9 @@ gateway holds this database" and exits 1.
 | Static server | `deploy/web/Caddyfile` and the `serve` stage of `deploy/Dockerfile.web` |
 | Data inside or outside the cluster | `components/try-it-data` |
 | Docker sandboxes off | `LANGALPHA_DOCKER_COMPUTERS` in `base/settings.env` |
+| Render browser without Chromium's sandbox | `LANGALPHA_RENDER_BROWSER_SANDBOX` in `deploy/Dockerfile.backend`; override in your overlay (see [Limits](#limits)) |
+| Pod users and read-only root filesystems | `securityContext` in `base/*.yaml` and the components ([Pod security](#pod-security)) |
+| Which pod may reach which | `components/network-policy` and its patch points ([Network policies](#network-policies)) |
+| TLS key-exchange groups of every OpenSSL client in the backend image | `deploy/openssl.cnf` ([TLS at the edge](#tls-at-the-edge)) |
+| Database and Redis TLS | `DB_SSLMODE`, `DB_SSLROOTCERT`, `REDIS_URL` in the Secret ([Database and Redis transport](#database-and-redis-transport)) |
+| Response headers and access-log redaction | `deploy/web/Caddyfile` |

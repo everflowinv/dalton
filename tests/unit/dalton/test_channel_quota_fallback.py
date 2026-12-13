@@ -253,7 +253,7 @@ def test_trusted_channel_chat_turn_requires_service_token_verified_and_rejects_c
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.delenv("DALTON_CHANNEL_QUOTA_FALLBACK_ENABLED", raising=False)
 
-    req = SimpleNamespace(platform=platform, query_type="normal", origin=None)
+    req = SimpleNamespace(platform=platform, query_type=None, origin=None)
 
     # Verified service-token gateway call -> admitted as channel_chat
     assert uf.is_channel_chat_turn(req, service_token_verified=True) is True
@@ -284,14 +284,14 @@ def test_web_and_unattended_turns_not_classified_as_channel_chat(
     monkeypatch.delenv("DALTON_CHANNEL_QUOTA_FALLBACK_ENABLED", raising=False)
 
     for web_plat in ("web", "market_view", "market_view:AAPL", None, ""):
-        req = SimpleNamespace(platform=web_plat, query_type="normal", origin=None)
+        req = SimpleNamespace(platform=web_plat, query_type=None, origin=None)
         assert uf.is_channel_chat_turn(req, service_token_verified=True) is False
         assert uf.is_channel_chat_turn(req, service_token_verified=False) is False
 
     # Automation / unwatched / report-back turns are unattended, never channel_chat
     auto_req = SimpleNamespace(
         platform="feishu",
-        query_type="normal",
+        query_type=None,
         origin=SimpleNamespace(type="automation"),
     )
     assert uf.is_channel_chat_turn(auto_req, service_token_verified=True) is False
@@ -318,14 +318,14 @@ def test_messaging_service_flags_and_unkeyed_oss_local_dispatch_channel_gate(
             bad_req.headers.get("X-Service-Token", ""), valid_token
         )
         assert verified is False
-        spoof_body = SimpleNamespace(platform="feishu", query_type="normal", origin=None)
+        spoof_body = SimpleNamespace(platform="feishu", query_type=None, origin=None)
         assert uf.is_channel_chat_turn(spoof_body, service_token_verified=verified) is False
 
     gw_verified = is_verified_service_token_request(
         gateway_req.headers.get("X-Service-Token", ""), valid_token
     )
     assert gw_verified is True
-    gw_body = SimpleNamespace(platform="feishu", query_type="normal", origin=None)
+    gw_body = SimpleNamespace(platform="feishu", query_type=None, origin=None)
     assert uf.is_channel_chat_turn(gw_body, service_token_verified=gw_verified) is True
 
     # 2. Unkeyed OSS mode (no INTERNAL_SERVICE_TOKEN): local loopback request with
@@ -341,7 +341,7 @@ def test_messaging_service_flags_and_unkeyed_oss_local_dispatch_channel_gate(
         {"X-Dispatch": "background", "Host": "127.0.0.1:8000"},
         client=("127.0.0.1", 54321),
     )
-    is_int = threads_messaging._is_service_request(local_bg_req)
+    is_int = threads_messaging.is_server_request(local_bg_req)
     from_svc, _ = resolve_messaging_service_flags(
         is_internal=is_int,
         is_dispatch=True,
@@ -355,7 +355,7 @@ def test_messaging_service_flags_and_unkeyed_oss_local_dispatch_channel_gate(
     assert from_svc is True
     assert verified_unkeyed is False
 
-    spoof_chan_body = SimpleNamespace(platform="feishu", query_type="normal", origin=None)
+    spoof_chan_body = SimpleNamespace(platform="feishu", query_type=None, origin=None)
     assert uf.is_channel_chat_turn(spoof_chan_body, service_token_verified=verified_unkeyed) is False
     assert (
         uf.resolve_eligible_channel_quota_fallback_platform(
@@ -366,7 +366,7 @@ def test_messaging_service_flags_and_unkeyed_oss_local_dispatch_channel_gate(
     # Existing unattended dispatch rule stays intact under from_service=True
     unattended_body = SimpleNamespace(
         platform=None,
-        query_type="normal",
+        query_type=None,
         origin=SimpleNamespace(type="automation"),
     )
     assert uf.is_unattended_turn(unattended_body, from_service=from_svc) is True
@@ -555,7 +555,7 @@ async def test_pre_dispatch_channel_chat_switches_in_oauth_pool_with_first_line_
 
     req = SimpleNamespace(
         platform=platform,
-        query_type="normal",
+        query_type=None,
         origin=None,
         hitl_response=None,
         llm_model=None,
@@ -659,7 +659,7 @@ async def test_pre_dispatch_no_switch_on_web_spoof_unkeyed_oss_or_switch_off(
 
     req = SimpleNamespace(
         platform=platform,
-        query_type="normal",
+        query_type=None,
         origin=None,
         hitl_response=None,
         llm_model=None,
@@ -798,7 +798,7 @@ async def test_pre_dispatch_all_oauth_candidates_cooled_never_falls_to_cash_and_
 
     req = SimpleNamespace(
         platform="feishu",
-        query_type="normal",
+        query_type=None,
         origin=None,
         hitl_response=None,
         llm_model=None,
@@ -1135,7 +1135,7 @@ async def test_channel_fallback_does_not_overwrite_thread_saved_model(
     # Automation thread-model persistence helper also skips any run with subscription_fallback
     assert (
         auto_tm_mod.resolve_automation_thread_model_to_remember(
-            request=SimpleNamespace(query_type="normal", retry_of_run_id=None),
+            request=SimpleNamespace(query_type=None, retry_of_run_id=None),
             effective_model="gemini-4-hydrogen-high-oauth",
             run_metadata={
                 "automation_execution_id": "exec-1",
@@ -1376,7 +1376,7 @@ async def test_resolve_ptc_turn_llm_config_honors_service_token_verified_for_cha
 
     req = SimpleNamespace(
         platform="discord",
-        query_type="normal",
+        query_type=None,
         origin=None,
         retry_of_run_id=None,
         hitl_response=None,
@@ -2705,7 +2705,7 @@ async def test_quota_429_without_reset_time_redis_roundtrip_pre_dispatch_omits_e
     resolve_mock = create_autospec(_real_thread_resolve_fn(), side_effect=_fake_resolve)
     req = SimpleNamespace(
         platform="feishu",
-        query_type="normal",
+        query_type=None,
         origin=None,
         hitl_response=None,
         llm_model=None,

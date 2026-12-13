@@ -11,17 +11,14 @@ directly to disk without buffering in tab memory.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import hmac
 import logging
 import os
-import re
 import secrets
 import time
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import unquote, unquote_plus
 
 from fastapi import HTTPException
 
@@ -257,170 +254,3 @@ async def maybe_attach_backup_download_ticket(
     if not token:
         return response_payload
     return {**response_payload, "dl_token": token}
-
-
-# ---------------------------------------------------------------------------
-# Uvicorn access-log & OpenTelemetry query stripping for the redemption route
-# ---------------------------------------------------------------------------
-
-DOWNLOAD_TICKET_ROUTE_PATH = "/api/v1/dalton/workspace-files/download"
-_URL_WITH_QUERY_RE = re.compile(r"[^\s]+\?[^\s]*")
-_MULTI_SLASH_RE = re.compile(r"/+")
-
-
-def strip_download_ticket_target(target: str) -> str:
-    """Truncate a structured request target or URL at the first ``?`` when it hits the redemption route.
-
-    Unlike regex token matching, this cuts at the very first ``?`` regardless of
-    raw quotes, angle brackets, hashes, or other characters inside the query string.
-    """
-    if not isinstance(target, str) or "?" not in target:
-        return target
-    path_part, _sep, _query_part = target.partition("?")
-    if not any(ch.isspace() for ch in path_part) and is_download_ticket_path(path_part):
-        return path_part
-    return target
-
-
-def _decode_percent_layers(text: str) -> str:
-    decoded = text
-    for _ in range(4):
-        nxt = unquote(decoded)
-        if nxt == decoded:
-            break
-        decoded = nxt
-    return decoded
-
-
-def is_download_ticket_path(path: str) -> bool:
-    """Return True iff ``path`` targets the download-ticket redemption route.
-
-    Handles optional mount prefixes, trailing/duplicate slashes, full URLs,
-    and percent-encoded path characters so URL-encoded bypasses cannot evade
-    query-string stripping in access logs or OpenTelemetry spans.
-    """
-    if not isinstance(path, str) or not path:
-        return False
-    decoded = _decode_percent_layers(path)
-    normalized = _MULTI_SLASH_RE.sub("/", decoded).rstrip("/")
-    return (
-        normalized == DOWNLOAD_TICKET_ROUTE_PATH
-        or normalized.endswith(DOWNLOAD_TICKET_ROUTE_PATH)
-        or f"{DOWNLOAD_TICKET_ROUTE_PATH}/" in f"{normalized}/"
-    )
-
-
-def _redact_encoded_dl_token_params(query: str) -> str:
-    """Defense-in-depth redaction for any non-redemption URL carrying ``dl_token`` (even URL-encoded)."""
-    if not query:
-        return query
-    parts = query.split("&")
-    changed = False
-    out: list[str] = []
-    for part in parts:
-        key, sep, _val = part.partition("=")
-        decoded_key = unquote_plus(key).strip().lower()
-        if sep and decoded_key == "dl_token":
-            out.append(f"{key}=REDACTED")
-            changed = True
-        else:
-            out.append(part)
-    return "&".join(out) if changed else query
-
-
-def redact_dl_token_in_text(text: str) -> str:
-    """Drop the entire query string on the download-ticket redemption route.
-
-    - If ``text`` is itself a structured request target / URL (no whitespace before
-      the first ``?``) targeting :data:`DOWNLOAD_TICKET_ROUTE_PATH`, truncates
-      directly at the first ``?`` (even when the query contains raw quotes, ``#``,
-      ``<``, ``>``, or spaces).
-    - For multi-token log lines, matches non-whitespace ``<path>?<query>`` tokens
-      and drops the entire ``?<query>`` (including raw quotes in query values) on
-      the redemption route; for unrelated URLs, masks plain or percent-encoded
-      ``dl_token`` parameter values.
-    """
-    if not isinstance(text, str) or "?" not in text:
-        return text
-
-    stripped = strip_download_ticket_target(text)
-    if stripped != text:
-        return stripped
-
-    def _replace(match: re.Match[str]) -> str:
-        token = match.group(0)
-        path_part, _sep, query_part = token.partition("?")
-        clean_path = path_part.lstrip("\"'<(")
-        if is_download_ticket_path(clean_path):
-            return path_part
-        redacted_query = _redact_encoded_dl_token_params(query_part)
-        return token if redacted_query == query_part else f"{path_part}?{redacted_query}"
-
-    return _URL_WITH_QUERY_RE.sub(_replace, text)
-
-
-class RedactDownloadTicketLogFilter(logging.Filter):
-    """``logging.Filter`` for ``uvicorn.access`` that strips download-ticket queries and redacts share tokens."""
-
-    @staticmethod
-    def _clean_text(value: str) -> str:
-        cleaned = value
-        if "?" in cleaned:
-            stripped = strip_download_ticket_target(cleaned)
-            cleaned = stripped if stripped != cleaned else redact_dl_token_in_text(cleaned)
-        from src.dalton.private_bucket_urls import redact_share_token_in_text
-
-        return redact_share_token_in_text(cleaned)
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str) and record.msg:
-            record.msg = self._clean_text(record.msg)
-        args = record.args
-        if isinstance(args, tuple) and args:
-            mutated = False
-            new_args = []
-            for item in args:
-                if isinstance(item, str) and item:
-                    cleaned = self._clean_text(item)
-                    new_args.append(cleaned)
-                    if cleaned != item:
-                        mutated = True
-                else:
-                    new_args.append(item)
-            if mutated:
-                record.args = tuple(new_args)
-        elif isinstance(args, dict) and args:
-            for k, v in list(args.items()):
-                if isinstance(v, str) and v:
-                    args[k] = self._clean_text(v)
-        return True
-
-
-def install_download_ticket_log_filter(
-    target_logger: logging.Logger | None = None,
-) -> RedactDownloadTicketLogFilter:
-    """Attach :class:`RedactDownloadTicketLogFilter` idempotently to ``uvicorn.access``."""
-    access_logger = target_logger or logging.getLogger("uvicorn.access")
-    for existing in access_logger.filters:
-        if isinstance(existing, RedactDownloadTicketLogFilter):
-            return existing
-    flt = RedactDownloadTicketLogFilter()
-    access_logger.addFilter(flt)
-    return flt
-
-
-def build_uvicorn_log_config() -> dict[str, Any]:
-    """Return Uvicorn ``LOGGING_CONFIG`` extended with ``dl_token`` redaction."""
-    from uvicorn.config import LOGGING_CONFIG
-
-    cfg = copy.deepcopy(LOGGING_CONFIG)
-    filters = cfg.setdefault("filters", {})
-    filters["dalton_redact_dl_token"] = {
-        "()": "src.dalton.download_ticket.RedactDownloadTicketLogFilter",
-    }
-    access_logger = cfg.setdefault("loggers", {}).setdefault("uvicorn.access", {})
-    access_filters = list(access_logger.get("filters") or [])
-    if "dalton_redact_dl_token" not in access_filters:
-        access_filters.append("dalton_redact_dl_token")
-    access_logger["filters"] = access_filters
-    return cfg

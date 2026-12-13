@@ -1,4 +1,5 @@
 import { fileExtension } from '@/pages/ChatAgent/utils/filePaths';
+import { imageUrl } from '@/lib/inertUrl';
 import { buildServeUrl } from '@/pages/ChatAgent/components/viewers/html/wsfilesUrl';
 import type { BodyReaders } from '@/pages/ChatAgent/components/filePanel/fileBody';
 import { servedReaders } from '@/pages/SharedChat/api';
@@ -177,7 +178,7 @@ export async function fetchSharedImageObjectUrl(
         response: { status: res.status },
       });
     }
-    return URL.createObjectURL(await res.blob());
+    return imageUrl(await res.blob());
   }
   return fetchUrl(frameBase, candidates[0]);
 }

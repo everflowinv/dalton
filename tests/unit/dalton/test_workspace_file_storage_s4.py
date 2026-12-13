@@ -64,14 +64,12 @@ from uvicorn.logging import AccessFormatter
 
 from harness.agent.middleware import image_capture as mw_ic
 from harness.core.paths import SandboxLayout
-from src.dalton import download_ticket as dl_ticket_mod
 from src.dalton import share_media as sm_mod
 from src.dalton import storage_bucket_rules as sbr_mod
 from src.dalton import storage_refs as srefs_mod
 from src.dalton import streaming_redactor as sr_mod
 from src.dalton import workspace_file_stream as wfs_mod
-from src.dalton.auth.dispatch import SensitiveQueryLogFilter
-from src.observability.private_query import AccessLogQueryFilter
+from src.observability.private_query import AccessLogQueryFilter, CredentialLogFilter
 from src.server.app import share_access, share_files
 from src.server.database import workspace_file as wf_db
 from src.server.database.blob_keys import RELAY_MAX_BYTES
@@ -1035,13 +1033,8 @@ class TestDualProfileCaddyfileStorageProxy:
 class TestBackendAccessLogShareTokenRedaction:
     def test_actual_uvicorn_access_log_output_redacts_share_tokens_across_all_filters(self) -> None:
         secret_tok = "tok-backend-access-secret-888"
-        cfg = dl_ticket_mod.build_uvicorn_log_config()
-        assert "dalton_redact_dl_token" in cfg["filters"]
-        assert "dalton_redact_dl_token" in cfg["loggers"]["uvicorn.access"]["filters"]
 
         for name, flt in [
-            ("uvicorn_dl_filter", dl_ticket_mod.RedactDownloadTicketLogFilter()),
-            ("sensitive_query_filter", SensitiveQueryLogFilter()),
             ("private_query_filter", AccessLogQueryFilter()),
         ]:
             buf = io.StringIO()
@@ -1084,6 +1077,28 @@ class TestBackendAccessLogShareTokenRedaction:
             assert "/s/REDACTED" in rendered
             assert "/a/REDACTED" in rendered
             assert "/api/v1/public/og-meta?path=/s/REDACTED" in rendered
+
+        # Also verify upstream CredentialLogFilter redacts share tokens on general / uvicorn.error logs
+        cred_filter = CredentialLogFilter()
+        for target in (
+            f"/api/v1/public/shared/{secret_tok}/files/download?path=reports/150m.csv",
+            f"/api/v1/public/shared/{secret_tok}/replay",
+            f"/api/v1/public/shared/{secret_tok}",
+            f"/s/{secret_tok}",
+            f"/a/{secret_tok}",
+            f"/api/v1/public/og-meta?path=/s/{secret_tok}",
+        ):
+            rec = logging.LogRecord(
+                "uvicorn.error",
+                logging.INFO,
+                __file__,
+                1,
+                "GET %s",
+                (target,),
+                None,
+            )
+            assert cred_filter.filter(rec) is True
+            assert secret_tok not in rec.getMessage()
 
 
 class TestStandaloneMinioInitAvatarsPolicy:

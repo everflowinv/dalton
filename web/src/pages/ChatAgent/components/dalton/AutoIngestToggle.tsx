@@ -31,7 +31,7 @@ export function AutoIngestToggle({
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!workspaceId || !canAutoIngest || isLoading) return;
+    if (readOnly || !workspaceId || !canAutoIngest || isLoading) return;
     fetchAutoIngest(workspaceId)
       .then((value) => {
         if (!cancelled) {
@@ -45,14 +45,14 @@ export function AutoIngestToggle({
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, canAutoIngest, isLoading]);
+  }, [readOnly, workspaceId, canAutoIngest, isLoading]);
 
-  if (isLoading || !canAutoIngest || !workspaceId || !loaded || enabled === null) {
+  if (readOnly || isLoading || !canAutoIngest || !workspaceId || !loaded || enabled === null) {
     return null;
   }
 
   const toggle = async () => {
-    if (readOnly || busy || enabled === null) return;
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -69,12 +69,12 @@ export function AutoIngestToggle({
     <button
       type="button"
       onClick={toggle}
-      disabled={readOnly || busy}
+      disabled={busy}
       data-testid="dalton-auto-ingest-toggle"
       className={cn(
         TOOLBAR_CHIP_CLASS,
         'tap-target',
-        readOnly ? 'cursor-not-allowed opacity-60' : 'press cursor-pointer hover:bg-(--color-bg-subtle)',
+        'press cursor-pointer hover:bg-(--color-bg-subtle)',
       )}
       style={toolbarChipStyle(enabled ? 'success' : 'neutral')}
       title={enabled ? t('dalton.autoIngest.enabledHint') : t('dalton.autoIngest.disabledHint')}

@@ -158,6 +158,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
     listWorkspaceFiles: vi.fn<typeof orig.listWorkspaceFiles>(async () => ({
       files: ['results/report.html'],
       from: { kind: 'live' },
+      truncated: false,
     })),
     readWorkspaceFile: answer,
     readWorkspaceFileFull: answer as unknown as typeof orig.readWorkspaceFileFull,

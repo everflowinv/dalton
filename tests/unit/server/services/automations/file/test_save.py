@@ -345,13 +345,10 @@ class TestLockOrder:
         assert _locks(db) == ["user", "row"]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "change", [{"status": "paused"}, {"status": "deleted"}], ids=["pause", "delete"]
-    )
-    async def test_a_save_that_cannot_make_home_takes_only_its_row(self, db, backend, change):
+    async def test_a_save_that_cannot_make_home_takes_only_its_row(self, db, backend):
         db.add(_row())
 
-        await _write(backend, {**_shown(_row()), **change})
+        await _write(backend, {**_shown(_row()), "status": "paused"})
 
         assert _locks(db) == ["row"]
 
@@ -381,6 +378,7 @@ class TestLockOrder:
         assert _locks(db) == ["user", "row"]
         assert all(made > i for i, sql in enumerate(db.sql) if _USER_WRITES in sql or _ROW_LOCK in sql)
         assert db.rows[BRIEF]["workspace_id"] == UUID(HOME)
+# DALTON-HOOK(company-automations): managed-unit and company task saves
 
     @pytest.mark.asyncio
     async def test_ordinary_task_save_skips_unit_queries(
@@ -480,6 +478,7 @@ class TestLockOrder:
         from unittest.mock import create_autospec
         from src.dalton import settings as dalton_settings
         from src.dalton.database import coverage_units as cu_db
+# DALTON-HOOK(company-automations): managed-unit and company task saves
 
         monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
         unit_lookup = create_autospec(

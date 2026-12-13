@@ -230,6 +230,7 @@ def _send_route_stubs(
         patch("src.server.dependencies.usage_limits.release_burst_slot", AsyncMock()),
         patch(f"{_THREADS_MOD}._assert_stream_transport_ready", AsyncMock()),
         patch(f"{_THREADS_MOD}._get_service_token", return_value=service_token),
+        patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": service_token}),
         patch("src.config.settings.HOST_MODE", host_mode),
         patch(
             "src.dalton.auth.is_dalton_supabase_auth_enabled",
@@ -244,7 +245,7 @@ def _send_route_stubs(
             AsyncMock(return_value="cp-1"),
         ),
         patch(
-            "src.server.services.runs.pending_input.retried_wake_fields",
+            "src.server.services.runs.pending_input.retried_replay_fields",
             AsyncMock(return_value={}),
         ),
         patch(

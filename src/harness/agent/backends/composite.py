@@ -199,12 +199,14 @@ def _walked(
 
 
 def _answer(entries: list[Any], answers: Sequence[Any]) -> list[Any]:
-    """``entries`` with the notes the routes' ``answers`` carry, if any, each
-    once: a route read at each of its files may say the same of all of them."""
+    """``entries`` with the notes the ``answers`` carry, if any, each once (a
+    route read at each of its files may say the same of all of them), cut
+    where any of them was."""
     notes = list(
         dict.fromkeys(note for answer in answers for note in getattr(answer, "notes", ()))
     )
-    return GrepAnswer(entries, notes) if notes else entries
+    cut = any(getattr(answer, "cut", False) for answer in answers)
+    return GrepAnswer(entries, notes, cut=cut) if notes or cut else entries
 
 
 async def _matched(match: Callable[[], _T], glob: str | None) -> _T:
@@ -632,7 +634,7 @@ class CompositeFilesystemBackend:
             if not self._closed_to_search(canonical)
         ]
         found.extend(self._glob_found(reached, answers, wanted))
-        return _answer(list(dict.fromkeys(found)), answers)
+        return _answer(list(dict.fromkeys(found)), [sandbox_paths, *answers])
 
     async def _route_listing(
         self,
@@ -729,11 +731,14 @@ class CompositeFilesystemBackend:
                 )
                 if not isinstance(found, list) or not getattr(route, "reached_only_inside", False):
                     return found
-                return [
-                    entry
-                    for entry in self._respelled(found, output_mode)
-                    if not self._closed_to_search(_grep_entry_path(entry, output_mode))
-                ]
+                return _answer(
+                    [
+                        entry
+                        for entry in self._respelled(found, output_mode)
+                        if not self._closed_to_search(_grep_entry_path(entry, output_mode))
+                    ],
+                    [found],
+                )
             base = normalized.rstrip("/")
             # The route's own folder is read as a search from above reads it,
             # at each file the walk can search; a path below it, as given.
@@ -883,9 +888,12 @@ class CompositeFilesystemBackend:
                         added.append(entry)
             return added
 
+        # A route's files follow what rg kept, so only rg's own entries fill a
+        # page that the cut lost nothing from.
+        kept = len(combined)
         if walk is not None and searched:
             combined.extend(await _matched(functools.partial(added, walk), glob))
-        # DALTON-HOOK(grep-content-cap): the sandbox's answer may itself
-        # carry notes (its content wire cap); the merge keeps only its
-        # entries, so it joins the routes' answers here.
-        return _answer(_page(combined, offset, head_limit), [sandbox_result, *route_results])
+        page = _page(combined, offset, head_limit)
+        filled = head_limit is not None and kept >= offset + head_limit
+        rg_answer = [] if filled else [sandbox_result]
+        return _answer(page, [*rg_answer, *route_results])

@@ -1923,12 +1923,14 @@ async def resolve_turn_origin_channel(
 
     # 1. Direct Chief of Staff dispatch (server-authenticated internal dispatch only;
     # client-supplied ChatRequest.origin on a web request is never trusted)
+    from src.server.contracts.turn_kinds import is_notification_type
+
     if (
         eff_internal_dispatch
         and bool(request_origin)
         and rs_kind is None
         and not wakeup_id
-        and qtype not in ("system", "wakeup")
+        and not is_notification_type(qtype or None)
     ):
         return "cos"
 
@@ -3100,3 +3102,33 @@ async def list_colleague_cos_workspaces(
         )
 
     return items
+
+
+def is_agent_message_recipient_allowed(
+    target: Mapping[str, Any] | None,
+    sender_user_id: str,
+) -> bool:
+    """Return True iff ``target`` is a thread owned by ``sender_user_id`` (not a colleague's thread).
+
+    In Dalton's shared personal workspaces, a colleague A can open a thread inside
+    workspace owner B's workspace (``w.user_id == B``, ``t.user_id == A``).
+    Owner B's agent must never be allowed to send ``message_agent`` (or deliver
+    an ``automation_stopped`` notice) into colleague A's thread.
+    """
+    if not isinstance(target, Mapping) or not sender_user_id:
+        return False
+    uid = str(sender_user_id).strip()
+    ws_owner = str(target.get("user_id") or "").strip()
+    if ws_owner and ws_owner != uid:
+        return False
+    thread_owner = target.get("thread_user_id")
+    if thread_owner is not None and str(thread_owner).strip() != uid:
+        return False
+    meta = target.get("thread_metadata")
+    if isinstance(meta, Mapping):
+        disp = meta.get("dispatched_by")
+        if isinstance(disp, Mapping):
+            disp_uid = str(disp.get("user_id") or "").strip()
+            if disp_uid and disp_uid != uid:
+                return False
+    return True

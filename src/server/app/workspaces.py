@@ -232,7 +232,9 @@ async def _workspace_action_errors(action: str, workspace_id: str):
 # implementation while both paths are live rather than two that can drift.
 
 
-def workspace_response(workspace: dict) -> WorkspaceResponse:
+def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceResponse:
+    """``owner`` False withholds the provider ref and the owner's config, which
+    only the owner of the machine sees (as ``computer_to_response`` does)."""
     computer_id = workspace.get("computer_id")
     # DALTON-HOOK(colleague-access): expose read-only auto-publish pause flag & CAS token without leaking run_id via config.
     from src.dalton.settings import is_dalton_sharing_auth_enabled
@@ -261,7 +263,7 @@ def workspace_response(workspace: dict) -> WorkspaceResponse:
         user_id=workspace["user_id"],
         name=workspace["name"],
         description=workspace.get("description"),
-        sandbox_id=workspace.get("sandbox_id"),
+        sandbox_id=workspace.get("sandbox_id") if owner else None,
         computer_id=str(computer_id) if computer_id else None,
         computer_name=workspace.get("computer_name") or None,
         dir_name=workspace.get("dir_name"),
@@ -274,7 +276,7 @@ def workspace_response(workspace: dict) -> WorkspaceResponse:
         updated_at=workspace["updated_at"],
         last_activity_at=workspace.get("last_activity_at"),
         stopped_at=workspace.get("stopped_at"),
-        config=public_config,
+        config=public_config if owner else None,
         is_pinned=workspace.get("is_pinned", False),
         sort_order=workspace.get("sort_order", 0),
         resource_tier=workspace.get("resource_tier", "standard"),
@@ -615,7 +617,7 @@ async def get_workspace(workspace_id: str, x_user_id: ReadUserId):
                 }
             # --- DALTON-HOOK(workspace-sharing-settings): end ---
 
-        return workspace_response(workspace)
+        return workspace_response(workspace, owner=workspace["user_id"] == x_user_id)
 
     except HTTPException:
         raise
@@ -680,7 +682,9 @@ async def update_workspace(
 
         # The write returns the workspace's own row; its computer's fields
         # come from the read above.
-        return workspace_response({**workspace, **updated})
+        return workspace_response(
+            {**workspace, **updated}, owner=workspace["user_id"] == x_user_id
+        )
 
     except HTTPException:
         raise

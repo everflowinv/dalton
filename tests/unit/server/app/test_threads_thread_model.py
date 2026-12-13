@@ -236,6 +236,8 @@ async def test_a_hand_off_naming_a_model_runs_it_and_keeps_it():
     with (
         _send_stubs(owner_id=USER, stored_model="m-pin", turn_model="m-named") as m,
         patch(f"{THREADS_MOD}._get_service_token", return_value="svc-token"),
+        # DALTON-HOOK(share-redaction): api.is_server_request reads INTERNAL_SERVICE_TOKEN from env
+        patch.dict("os.environ", {"INTERNAL_SERVICE_TOKEN": "svc-token"}),
         patch(f"{THREADS_MOD}._prime_dispatch", new=prime),
     ):
         resp = await _send(

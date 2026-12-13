@@ -448,7 +448,9 @@ describe('BridgedFrame unified HtmlFrameDocState & race guards', () => {
     expect(onUnbridged).not.toHaveBeenCalled();
   });
 
-  it('verifies same-origin readable location for version roots into bridged_root and rejects redirected or subsequent root claims', () => {
+  it('forces directly framed version roots into opaque sandbox (stripping allow-same-origin), ignores app-origin posts, and maps root claims to unbridged', () => {
+    // Upstream `frameSandbox` strips `allow-same-origin` from every directly framed document on the
+    // app/API origin so `messageOrigin` is always `'null'` (opaque origin).
     const okStates: HtmlFrameDocState[] = [];
     const { container: okContainer, unmount: unmountOk } = renderWithProviders(
       <BridgedFrame
@@ -464,20 +466,26 @@ describe('BridgedFrame unified HtmlFrameDocState & race guards', () => {
       />,
     );
     const okIframe = okContainer.querySelector('iframe')!;
+    expect(okIframe.getAttribute('sandbox')).toBe('allow-scripts');
     const { postMessage: okPost } = stubFrameWindow(okIframe, {
       href: `${window.location.origin}/api/v1/dalton/monitors/public/public-pulse/v/4/`,
     });
     const okPings = trackPings(okPost);
 
-    postFromFrame(okIframe, { type: 'page:ready', v: 1, docId: 'doc-so-1', root: true }, window.location.origin);
-    expect(okStates.at(-1)).toEqual({ kind: 'pending' });
+    // Messages claiming window.location.origin are rejected because the directly framed sandbox is opaque ('null').
+    postFromFrame(okIframe, { type: 'page:ready', v: 1, docId: 'doc-wrong-origin', root: true }, window.location.origin);
     fireEvent.load(okIframe);
-    expect(okPings).toHaveLength(1);
-    postFromFrame(okIframe, { type: 'page:pong', v: 1, seq: okPings[0], docId: 'doc-so-1' }, window.location.origin);
-    expect(okStates.at(-1)).toEqual({ kind: 'bridged_root' });
+    expect(okPings).toHaveLength(0);
 
-    // Subsequent in-frame navigation claiming root: true without host navigation is rejected.
-    confirmDoc(okIframe, okPings, { type: 'page:ready', v: 1, docId: 'doc-so-forged', root: true }, window.location.origin);
+    // Real messages arrive from opaque origin 'null'; opaque-sandbox root: true is rejected as unbridged.
+    postFromFrame(okIframe, { type: 'page:ready', v: 1, docId: 'doc-so-1', root: true }, 'null');
+    expect(okStates.at(-1)).toEqual({ kind: 'pending' });
+    expect(okPings).toHaveLength(1);
+    postFromFrame(okIframe, { type: 'page:pong', v: 1, seq: okPings[0], docId: 'doc-so-1' }, 'null');
+    expect(okStates.at(-1)).toEqual({ kind: 'unbridged', currentUrl: null });
+
+    // Subsequent in-frame navigation claiming root: true without host navigation is also rejected.
+    confirmDoc(okIframe, okPings, { type: 'page:ready', v: 1, docId: 'doc-so-forged', root: true }, 'null');
     expect(okStates.at(-1)).toEqual({ kind: 'unbridged', currentUrl: null });
     unmountOk();
 
@@ -496,11 +504,12 @@ describe('BridgedFrame unified HtmlFrameDocState & race guards', () => {
       />,
     );
     const badIframe = badContainer.querySelector('iframe')!;
+    expect(badIframe.getAttribute('sandbox')).toBe('allow-scripts');
     const { postMessage: badPost } = stubFrameWindow(badIframe, {
       href: `${window.location.origin}/api/v1/dalton/monitors/public/public-pulse/v/4/other.html`,
     });
     const badPings = trackPings(badPost);
-    confirmDoc(badIframe, badPings, { type: 'page:ready', v: 1, docId: 'doc-so-2', root: true }, window.location.origin);
+    confirmDoc(badIframe, badPings, { type: 'page:ready', v: 1, docId: 'doc-so-2', root: true }, 'null');
     expect(badStates.at(-1)).toEqual({ kind: 'unbridged', currentUrl: null });
   });
 

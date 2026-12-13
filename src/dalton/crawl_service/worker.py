@@ -66,23 +66,60 @@ def _serialize_page(page: Any) -> dict[str, Any]:
 
 async def _fetch(job: dict[str, Any]) -> dict[str, Any]:
     from mcp_servers._browser import fetch_with_session, make_session
+    from src.dalton.network import allow_fake_ip_url
+    from src.tools.web.inhouse.egress_proxy import egress_proxy
+    from src.tools.web.inhouse.scrapling_crawler import (
+        _needs_stealth,
+        _not_the_sites_page,
+    )
+    from src.utils.egress_guard import (
+        EgressBlockedError,
+        EgressResolutionError,
+        pin_public_url,
+    )
+
+    url = job["url"]
+    try:
+        await pin_public_url(url, require_https=False)
+    except EgressBlockedError as e:
+        if isinstance(e, EgressResolutionError) or not await allow_fake_ip_url(url):
+            raise
 
     timeout_ms = int(job.get("timeout_ms") or 30000)
-    if job.get("tier") == "browser":
-        session = make_session(
-            "browser",
-            timeout_ms=timeout_ms,
-            disable_resources=True,
-            network_idle=True,
-        )
-        page, _html, _status = await fetch_with_session(session, job["url"])
-    else:
-        session = make_session(
-            "stealth", timeout_ms=timeout_ms, network_idle=True
-        )
-        page, _html, _status = await fetch_with_session(
-            session, job["url"], solve_cloudflare=bool(job.get("solve_cloudflare"))
-        )
+    async with egress_proxy() as proxy:
+        if job.get("tier") == "browser":
+            session = make_session(
+                "browser",
+                timeout_ms=timeout_ms,
+                disable_resources=True,
+                network_idle=True,
+                proxy=proxy.url,
+            )
+            fetch_kwargs: dict[str, Any] = {}
+        else:
+            session = make_session(
+                "stealth",
+                timeout_ms=timeout_ms,
+                network_idle=True,
+                proxy=proxy.url,
+            )
+            fetch_kwargs = {
+                "solve_cloudflare": bool(job.get("solve_cloudflare"))
+            }
+        try:
+            page, html_body, status = await fetch_with_session(
+                session, url, **fetch_kwargs
+            )
+        except Exception:
+            if proxy.refusal is not None:
+                raise proxy.refusal from None
+            raise
+        if (
+            proxy.refusal is not None
+            and _needs_stealth(html_body, status) is not None
+            and _not_the_sites_page(page, html_body)
+        ):
+            raise proxy.refusal from None
     return {"ok": True, "page": _serialize_page(page)}
 
 

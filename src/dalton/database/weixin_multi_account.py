@@ -56,6 +56,7 @@ from src.dalton.settings import (
 )
 from src.server.database import pool as db_pool
 from src.config.encryption import get_encryption_key
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -1142,7 +1143,7 @@ async def upsert_weixin_account_context_token_in_tx(
         platform_high = max(platform_high, eff_seq)
 
     await cur.execute(
-        """
+        f"""
         INSERT INTO dalton_channel_weixin_account_tokens (
             account_id, ilink_bot_id, bot_generation, platform_user_id,
             encrypted_context_token, seq, seq_source,
@@ -1151,7 +1152,7 @@ async def upsert_weixin_account_context_token_in_tx(
         )
         VALUES (
             %s::uuid, %s, %s, %s,
-            pgp_sym_encrypt(%s, %s), %s, %s,
+            pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s,
             %s, %s, %s,
             NULL, NULL, NOW()
         )
@@ -2686,10 +2687,10 @@ async def _patch_login_session_save_qr(
                             },
                         )
                     await cur.execute(
-                        """
+                        f"""
                         UPDATE dalton_channel_weixin_login_sessions
                         SET status = 'wait',
-                            encrypted_qrcode = pgp_sym_encrypt(%s, %s),
+                            encrypted_qrcode = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                             qrcode_img_content = %s,
                             redirect_base_url = COALESCE(NULLIF(%s::text, ''), redirect_base_url),
                             expires_at = NOW() + INTERVAL '5 minutes',
@@ -3130,13 +3131,13 @@ async def _patch_login_session_confirm(
                             new_prev_wx = old_eff_wx
 
                         await cur.execute(
-                            """
+                            f"""
                             UPDATE dalton_channel_weixin_accounts
                             SET ilink_bot_id = %s,
                                 ilink_user_id = %s,
                                 prev_ilink_user_id = %s,
                                 ilink_username = COALESCE(%s::text, ilink_username),
-                                encrypted_bot_token = pgp_sym_encrypt(%s, %s),
+                                encrypted_bot_token = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                                 base_url = %s,
                                 cdn_base_url = %s,
                                 get_updates_buf = '',
@@ -3206,7 +3207,7 @@ async def _patch_login_session_confirm(
                         new_gen = 1
                         new_status = "active" if cleaned_wx_uid else "pending_verification"
                         await cur.execute(
-                            """
+                            f"""
                             INSERT INTO dalton_channel_weixin_accounts (
                                 user_id, ilink_bot_id, ilink_user_id, prev_ilink_user_id,
                                 ilink_username, encrypted_bot_token, base_url, cdn_base_url,
@@ -3214,7 +3215,7 @@ async def _patch_login_session_confirm(
                             )
                             VALUES (
                                 %s, %s, %s, NULL,
-                                %s, pgp_sym_encrypt(%s, %s), %s, %s,
+                                %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s,
                                 '', %s, 1, NOW(), NOW()
                             )
                             RETURNING account_id::text AS account_id

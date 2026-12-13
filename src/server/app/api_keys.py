@@ -27,6 +27,7 @@ from src.server.services.llm.provider_catalog import (
     provider_catalog,  # noqa: F401 - upstream name, still patched by upstream tests
 )  # DALTON-HOOK(team-model-catalog): derive provider_catalog/key_candidates from pinned compiled ModelConfig
 from src.server.utils.api import CurrentUserId
+from src.server.utils.secret_mask import visible_ends
 from src.utils.cache.throttle import throttle
 from src.server.database.api_keys import (
     get_user_api_keys,
@@ -99,10 +100,11 @@ def _get_provider_info_map() -> dict[str, dict]:
 
 
 def _mask_key(key: str) -> str:
-    """Mask an API key: show first 3 + last 4 chars."""
-    if not key or len(key) < 8:
+    """Mask an API key, showing its ends only when it is long enough to spare them."""
+    ends = visible_ends(key) if key else None
+    if ends is None:
         return "****"
-    return f"{key[:3]}...{key[-4:]}"
+    return f"{ends[0]}...{ends[1]}"
 
 
 def _format_response(
@@ -250,14 +252,14 @@ class UpdateApiKeysRequest(BaseModel):
     def validate_api_keys(cls, v):
         if v is None:
             return v
-        from src.config.settings import HOST_MODE
+        from src.config.settings import multi_user
         for provider, key in v.items():
             if key is not None:
                 if len(key) > 4096:
                     raise ValueError(f"API key for {provider} must be under 4096 chars")
                 if key and not key.isascii():
                     raise ValueError(f"API key for {provider} must be ASCII")
-                if HOST_MODE == "platform" and key and len(key) < 8:
+                if multi_user() and key and len(key) < 8:
                     raise ValueError(f"API key for {provider} must be at least 8 chars")
         return v
 

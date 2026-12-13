@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 
 from psycopg.rows import dict_row
 
+from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.config.encryption import get_encryption_key
 from src.server.database.sql_fences import advisory_key
@@ -85,12 +86,13 @@ async def upsert_oauth_tokens(
         user_id = await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(standalone-core): pin team holder and admin role inside OAuth write transaction
         async with db.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 INSERT INTO user_oauth_tokens
                     (user_id, provider, access_token, refresh_token,
                      account_id, email, plan_type, expires_at, created_at, updated_at)
                 VALUES
-                    (%s, %s, pgp_sym_encrypt(%s, %s), pgp_sym_encrypt(%s, %s),
+                    (%s, %s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
+                     pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                      %s, %s, %s, %s, NOW(), NOW())
                 ON CONFLICT (user_id, provider) DO UPDATE SET
                     access_token  = EXCLUDED.access_token,
@@ -141,10 +143,10 @@ async def replace_refreshed_tokens(
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                """
+                f"""
                 UPDATE user_oauth_tokens
-                SET access_token  = pgp_sym_encrypt(%s, %s),
-                    refresh_token = pgp_sym_encrypt(%s, %s),
+                SET access_token  = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
+                    refresh_token = pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'),
                     account_id    = %s,
                     email         = %s,
                     plan_type     = %s,

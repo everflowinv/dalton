@@ -37,7 +37,9 @@ from harness.core.sandbox.providers._ssh_connect import (
     answered_by_helper,
     connect,
     host_key_line,
+    is_never_dialed,
     is_public_address,
+    public_key_of,
     set_gateway_loader,
 )
 from harness.core.sandbox.providers._ssh_root import (
@@ -76,6 +78,7 @@ from harness.core.sandbox.providers.ssh_runtime import (
     SUPPORTED_ARCHES,
     SUPPORTED_OS,
     SSHRuntime,
+    set_key_line_noticer,
 )
 from harness.core.sandbox.runtime import (
     SandboxFailureKind,
@@ -94,13 +97,17 @@ __all__ = [
     "SSHProvider",
     "SSHRuntime",
     "default_root_dirs",
+    "CLIENT_KEY_ALGORITHM",
     "generate_client_key",
+    "is_never_dialed",
     "is_public_address",
     "probe_ssh_target",
     "public_key_fingerprint",
+    "public_key_of",
     "run_script",
     "set_client_key_loader",
     "set_gateway_loader",
+    "set_key_line_noticer",
     "ssh_target",
 ]
 
@@ -149,7 +156,7 @@ def musl_unsupported() -> str:
 
 # The installed runtime takes about this much of the home's filesystem.
 _DISK_NEEDED_BYTES = 3 * 1024**3
-# The oldest Node the computer's `langalpha` CLI runs on (cli/package.json's
+# The oldest Node major the computer's `langalpha` CLI runs on (cli/package.json's
 # engines). The runtime does not install Node, so the machine's own is used.
 _CLI_NODE_MAJOR = 20
 # What the Computers dialog shows of a machine: its system and its hardware.
@@ -203,9 +210,18 @@ class SSHClientKey:
     fingerprint: str  # "SHA256:..."
 
 
-def generate_client_key(comment: str) -> SSHClientKey:
-    """A new ed25519 key pair, its public half ready for authorized_keys."""
-    key = asyncssh.generate_private_key("ssh-ed25519", comment=comment)
+# The type of every client key made from here on. A login's signature is
+# checked once, at login, so no recorded session hangs on it: Ed25519 is
+# what sshd hardening guides keep (PubkeyAcceptedAlgorithms), and a key made
+# before keeps its type.
+CLIENT_KEY_ALGORITHM = "ssh-ed25519"
+
+
+def generate_client_key(
+    comment: str, algorithm: str = CLIENT_KEY_ALGORITHM
+) -> SSHClientKey:
+    """A new key pair, its public half ready for authorized_keys."""
+    key = asyncssh.generate_private_key(algorithm, comment=comment)
     return SSHClientKey(
         private_key=key.export_private_key("openssh").decode(),
         public_key=key.export_public_key("openssh").decode().strip(),
@@ -225,6 +241,7 @@ def public_key_fingerprint(public_key_line: str) -> str:
         )
     except (asyncssh.KeyImportError, ValueError) as e:
         raise ValueError(f"Not an SSH public key: {e}") from None
+
 
 
 def set_client_key_loader(loader: ClientKeyLoader | None) -> None:
@@ -708,12 +725,10 @@ def _node_problem(version: str) -> str | None:
     major = version.removeprefix("v").partition(".")[0]
     if major.isdigit() and int(major) >= _CLI_NODE_MAJOR:
         return None
-    found = (
-        f"Node {version} is too old" if major.isdigit() else "Node is not installed"
-    )
+    found = f"Node {version} is too old" if major.isdigit() else "Node is not installed"
     return (
         f"{found} for the agent's langalpha command line; everything else "
-        f"works. Installing Node {_CLI_NODE_MAJOR} or later turns it on."
+        f"works. Installing Node {_CLI_NODE_MAJOR} or newer turns it on."
     )
 
 

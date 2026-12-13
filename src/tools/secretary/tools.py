@@ -1636,7 +1636,7 @@ async def workspace_files_list_cos(
                 sandbox,
                 live_ws,
             ):
-                files = await _live_listing(
+                files, _cut = await _live_listing(
                     sandbox,
                     RoutePaths.of(live_ws, owner_id),
                     path or ".",

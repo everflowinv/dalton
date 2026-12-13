@@ -357,8 +357,8 @@ async def test_r6_retry_endpoint_inherits_unwatched_and_rejects_personal_calenda
     )
     monkeypatch.setattr(
         pending_input_mod,
-        "retried_wake_fields",
-        create_autospec(pending_input_mod.retried_wake_fields, return_value={}),
+        "retried_replay_fields",
+        create_autospec(pending_input_mod.retried_replay_fields, return_value={}),
     )
     monkeypatch.setattr(
         messaging_mod,

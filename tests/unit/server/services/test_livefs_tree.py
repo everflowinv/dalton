@@ -15,6 +15,7 @@ sandbox links each directory in where the file tools show the same files.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import json
 import logging
@@ -1108,8 +1109,10 @@ async def test_a_save_takes_its_defaults_from_the_commands_context(store, automa
     await _save(tree, ROWS_VERSION)
 
     # A program sends no copy of what it read (None), so the rows stand for it.
-    automations.parse.assert_awaited_once_with(USER, context or CallContext(), ANY, None)
-    assert automations.plan.call_args.args[0] == (context or CallContext())
+    # The computer a save comes from is the token's, never one a command filed.
+    expected = replace(context or CallContext(), computer_id=COMPUTER)
+    automations.parse.assert_awaited_once_with(USER, expected, ANY, None)
+    assert automations.plan.call_args.args[0] == expected
 
 
 def test_a_failure_line_names_the_error_without_quoting_the_row(caplog):
@@ -1234,6 +1237,14 @@ async def test_item12_and_17_managed_unit_automation_file_blocked_for_owner_and_
     monkeypatch.setattr(auto_db, "delete_automation", AsyncMock(return_value=True))
     monkeypatch.setattr(auto_db, "rename_automation_file", AsyncMock(return_value=True))
     monkeypatch.setattr(db_json_route, "get_db_connection", _fake_tx_conn)
+    # DALTON-HOOK(coverage-units): stub upstream automation_held check so write reaches managed-unit lock check
+    from src.server.services.automations import file as auto_file
+
+    monkeypatch.setattr(
+        auto_file,
+        "automation_held",
+        create_autospec(auto_file.automation_held, return_value=False),
+    )
     monkeypatch.setattr(
         "src.dalton.database.company_automations.lock_and_fetch_user_preferences_for_snapshot",
         AsyncMock(return_value={}),

@@ -95,7 +95,7 @@ function renderSharePage(queryClient: QueryClient, token = TOKEN) {
 describe('SharePage revocation unmount and initial revalidation gating', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.getSharedFiles.mockResolvedValue({ path: '.', files: [], source: 'live' });
+    h.getSharedFiles.mockResolvedValue({ path: '.', files: [], source: 'live', truncated: false });
     h.replaySharedThread.mockImplementation(async (_token, onEvent) => {
       onEvent?.({ event: 'user_message', turn_index: 0, content: 'Sensitive prompt' });
       onEvent?.({ event: 'message_chunk', turn_index: 0, role: 'assistant', content_type: 'text', content: 'Sensitive replay body' });

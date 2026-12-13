@@ -10,6 +10,7 @@ import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import type { ComposerScope } from '@/components/ui/chat-input.types';
 import type { Workspace } from '@/types/api';
 import { useToast } from '@/components/ui/use-toast';
+import { downloadBlob } from '@/lib/inertUrl';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { portfolioHoldingsQuery } from '@/packs/finance/hooks/membershipQueries';
@@ -744,17 +745,7 @@ export function WatchlistWorkspace({
           title: t('marketView:watchlist.export.partialNotice', { count: pendingCount }),
         });
       }
-      const url = URL.createObjectURL(blob);
-      try {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      downloadBlob(blob, filename);
     } catch {
       toast({
         variant: 'destructive',

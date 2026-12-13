@@ -656,7 +656,12 @@ def _build_all_cooled_402(
 
 
 async def request(
-    api: Any, method: str, url: str, *, timeout: float, **kwargs: Any
+    api: Any,
+    method: str,
+    url: str,
+    *,
+    timeout: float,
+    **kwargs: Any,
 ) -> Dict[str, Any]:
     """``FirecrawlAPI._request`` body: multi-key primary/backup failover."""
     json_body = kwargs.get("json")

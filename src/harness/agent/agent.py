@@ -1817,6 +1817,9 @@ class AgentBuilder:
         for tool_set in placed_tool_sets[AFTER_PLAN]:
             if tool_set.name == "comment_reply" and not _artifact_publishing_on:
                 continue
+            # DALTON-HOOK(disable-message-agent): omit message_agent from the main agent's tool table in both profiles
+            if tool_set.name == "agent_messages":
+                continue
             tools.extend(tool_set.tools)
             asset_gate.free_of_computer(tool_set.free_of_computer)
 

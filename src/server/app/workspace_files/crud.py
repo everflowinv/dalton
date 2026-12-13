@@ -37,7 +37,7 @@ from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
 )
-from src.server.utils.http_headers import content_disposition
+from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from fastapi.responses import JSONResponse, Response, StreamingResponse  # DALTON-HOOK(weixin-multi-account)
 
 from src.server.database.home_workspace import is_unbound
@@ -91,6 +91,7 @@ from src.server.services.workspace_files import (
     FromBackup,
     contained_target,
     files_from,
+    listing_marks,
     not_running_for_upload,
     owner_layout,
     owner_work_dir,
@@ -276,7 +277,7 @@ async def list_workspace_files(
             # This allows CLI autocomplete to populate later without blocking startup
             if not wait_for_sandbox and not sandbox.is_ready():
                 return {"files": [], "sandbox_ready": False}
-            files = await _live_listing(
+            files, cut = await _live_listing(
                 sandbox,
                 paths.at(held),
                 path,
@@ -289,6 +290,7 @@ async def list_workspace_files(
             "path": path,
             "files": files,
             "sandbox_ready": True,
+            **listing_marks(cut),
         }
 
     async def backup(source: FromBackup) -> dict[str, Any]:
@@ -339,14 +341,14 @@ async def _live_listing(
     *,
     # DALTON-HOOK(workspace-sharing-settings): filter hidden/system/virtual paths for non-owners
     is_non_owner: bool = False,
-) -> list[str]:
+) -> tuple[list[str], bool]:
     work_dir, previous_dirs = paths.work_dir, paths.previous_dirs
     requested_dir = contained_listing_path(path, work_dir, previous_dirs)
     if requested_dir is None:
         raise HTTPException(status_code=404, detail="Not found")
     # DALTON-HOOK(workspace-sharing-settings): block hidden/system/virtual listing roots for non-owners
     if is_non_owner and requested_dir and _is_non_owner_blocked_path(requested_dir):
-        return []
+        return [], False
     # A folder hidden from the caller lists as a missing one does.
     await paths.refuse(requested_dir, detail="Not found")
 
@@ -366,18 +368,16 @@ async def _live_listing(
     if is_non_owner and glob_root != work_dir:
         glob_root_client = to_client_path(sandbox, glob_root, work_dir)
         if _is_non_owner_blocked_path(glob_root_client):
-            return []
+            return [], False
     await paths.resolved(sandbox, glob_root, detail="Not found")
-    absolute_paths: list[str] = await sandbox.aglob_files(
-        pattern, path=glob_root, allow_denied=allow_denied
-    )
+    listing = await sandbox.aglob_files(pattern, path=glob_root, allow_denied=allow_denied)
 
     # DALTON-HOOK(workspace-sharing-settings): enforce non-owner hidden/system filtering
     allow_hidden = False if is_non_owner else _requested_hidden_ok(path, work_dir, previous_dirs)
     effective_include_system = False if is_non_owner else include_system
 
     files: list[str] = []
-    for absolute_path in absolute_paths:
+    for absolute_path in listing.paths:
         if not is_within(work_dir, absolute_path):
             continue
         client_path = to_client_path(sandbox, absolute_path, work_dir)
@@ -408,8 +408,9 @@ async def _live_listing(
     files = await paths.visible(files)
     # DALTON-HOOK(workspace-sharing-settings): omit owner virtual files for non-owners
     if is_non_owner:
-        return files
-    return await _with_virtual_files(files, paths.asked(path), paths.workspace["user_id"])
+        return files, listing.cut
+    user_id = paths.workspace["user_id"]
+    return await _with_virtual_files(files, paths.asked(path), user_id), listing.cut
 
 
 async def _with_virtual_files(
@@ -532,18 +533,17 @@ async def resolve_workspace_file(
             glob_root = await contained_sandbox_path(sandbox, live_dir, work_dir=live_dir)
             if glob_root is None:
                 raise HTTPException(status_code=404, detail="Not found")
-            absolute_paths: list[str] = await sandbox.aglob_files(
-                name_glob(name), path=glob_root
-            )
+            listing = await sandbox.aglob_files(name_glob(name), path=glob_root)
         # DALTON-HOOK(workspace-sharing-settings): filter blocked paths for non-owners in live resolve
         paths = [
             cp
-            for p in absolute_paths
+            for p in listing.paths
             if is_within(live_dir, p)
             for cp in [to_client_path(sandbox, p, live_dir)]
             if not (is_non_owner_reader and _is_non_owner_blocked_path(cp))
         ]
-        return await resolved(refolded or candidates, paths, writes, {"source": "sandbox"})
+        source = {"source": "sandbox", **listing_marks(listing.cut)}
+        return await resolved(refolded or candidates, paths, writes, source)
 
     async def backup(source: FromBackup) -> dict[str, Any]:
         paths = [
@@ -1288,6 +1288,7 @@ async def _download_live(
                     if read.version
                     else (if_none_match or ""),
                     "Cache-Control": "private, no-cache",
+                    **INERT_FILE_HEADERS,
                 },
             )
 
@@ -1425,6 +1426,7 @@ async def _stream_large_file(
                 ),
                 "Content-Length": str(too_large.size),
                 "Cache-Control": "private, no-cache",
+                **INERT_FILE_HEADERS,
             },
         )
 

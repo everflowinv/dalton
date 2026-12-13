@@ -148,9 +148,15 @@ class _LocalRuntime:
         )
         return SimpleNamespace(stdout=done.stdout, stderr="", exit_code=done.returncode)
 
+    async def exec_read(self, command: str, timeout: int = 60):
+        return await self.exec(command, timeout=timeout)
+
+    def exec_deadline_s(self, timeout: int) -> float:
+        return float(timeout)
+
 
 def _sandbox(runtime: _LocalRuntime, folder: Path) -> SimpleNamespace:
-    async def _call(fn, *args, retry_policy=None, **kwargs):
+    async def _call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     async def _exec_call(command: str, timeout: int = 60, *, retry_policy=None, **kwargs):
@@ -209,13 +215,13 @@ async def test_the_sandbox_route_stops_collecting_at_its_wire_cap(tmp_path):
 
     result = await agrep_content(sandbox, "everything", str(folder), "content")
 
-    notes = getattr(result, "notes", ())
-    assert notes and "stopped at the 2 MB limit" in notes[0]
-    rendered_chars = sum(len(line) for line in result)
+    assert result.cut_after == len(result.entries)
+    assert result.cut_after is not None and result.cut_after > 0
+    rendered_chars = sum(len(line) for line in result.entries)
     # The cap is on the wire bytes; the rendered lines are a subset of them.
     assert rendered_chars < _GREP_CONTENT_WIRE_BYTES
     # 20 MB of ~930-byte events would render ~22k lines; the cap keeps ~2.2k.
-    assert len(result) < 3_000
+    assert len(result.entries) < 3_000
 
 
 class _MemSandbox:
@@ -309,7 +315,13 @@ class _PlainRuntime:
             text=True,
             cwd=self.root,
         )
-        return SimpleNamespace(output=done.stdout, exit_code=done.returncode)
+        return SimpleNamespace(stdout=done.stdout, stderr="", exit_code=done.returncode)
+
+    async def exec_read(self, command: str, timeout: int = 60):
+        return await self.exec(command, timeout=timeout)
+
+    def exec_deadline_s(self, timeout: int) -> float:
+        return float(timeout)
 
 
 def _real_sandbox(root: Path, folder: Path, bin_dir: Path | None = None) -> SimpleNamespace:
@@ -317,7 +329,7 @@ def _real_sandbox(root: Path, folder: Path, bin_dir: Path | None = None) -> Simp
     is the real ``agrep_content``, whose rg comes from the machine's PATH or
     the fake a test puts first on it."""
 
-    async def _call(fn, *args, retry_policy=None, **kwargs):
+    async def _call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     runtime = _PlainRuntime(root) if bin_dir is None else _LocalRuntime(root, bin_dir)
@@ -352,11 +364,13 @@ def _real_sandbox(root: Path, folder: Path, bin_dir: Path | None = None) -> Simp
             return True
 
         async def agrep_rich(self, pattern: str, path: str = ".", **kwargs):
+            from harness.agent.backends.sandbox import _grep_answer
             from harness.core.sandbox.files import agrep_content
 
-            return await agrep_content(
+            found = await agrep_content(
                 ptc_sandbox, pattern, path, folder=str(folder), **kwargs
             )
+            return _grep_answer(found, kwargs.get("output_mode", "files_with_matches"))
 
     return _SandboxLayer()
 
@@ -439,7 +453,8 @@ async def test_deep_pages_survive_the_cap_through_the_composite(tmp_path):
         "alpha", path=str(folder), output_mode="content", show_line_numbers=True
     )
     notes = getattr(unpaged, "notes", ())
-    assert notes and "stopped at the 2 MB limit" in notes[0]
+    assert getattr(unpaged, "cut", False) is True
+    assert notes and "Only the first" in notes[0] and "more than one search brings back" in notes[0]
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs /bin/sh")
@@ -458,8 +473,8 @@ async def test_a_capped_stream_never_renders_a_torn_line(tmp_path):
 
     result = await agrep_content(sandbox, "everything", str(folder), "content")
 
-    assert getattr(result, "notes", ())
-    for entry in result:
+    assert result.cut_after is not None
+    for entry in result.entries:
         assert '{"type"' not in entry, "a torn JSON event leaked into the answer"
 
 
@@ -482,10 +497,8 @@ async def test_one_matching_line_larger_than_the_cap_says_so(tmp_path):
 
     result = await agrep_content(sandbox, "everything", str(folder), "content")
 
-    assert list(result) == []
-    (note,) = getattr(result, "notes", ())
-    assert "first matching line" in note
-    assert "Read the file with offset/limit" in note
+    assert result.entries == []
+    assert result.cut_after == 0
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs /bin/sh")
@@ -516,9 +529,9 @@ async def test_multibyte_content_still_announces_the_cap(tmp_path):
 
     result = await agrep_content(sandbox, "everything", str(folder), "content")
 
-    notes = getattr(result, "notes", ())
-    assert notes and "stopped at the 2 MB limit" in notes[0]
-    joined = "".join(result)
+    assert result.cut_after == len(result.entries)
+    assert result.cut_after is not None and result.cut_after > 0
+    joined = "".join(result.entries)
     assert len(joined.encode("utf-8")) <= _GREP_CONTENT_WIRE_BYTES
     assert len(joined) < _GREP_CONTENT_WIRE_BYTES  # the round-1 miss
 
@@ -586,9 +599,8 @@ async def test_a_paged_ask_with_one_huge_line_is_bounded_and_says_so(tmp_path):
         sandbox, "everything", str(folder), "content", head_limit=1
     )
 
-    assert list(result) == []
-    (note,) = getattr(result, "notes", ())
-    assert "first matching line" in note
+    assert result.entries == []
+    assert result.cut_after == 0
     # What crossed the wire: the page's own cap (plus the three probe
     # bytes), not the 16 MiB the line wanted to send.
     assert runtime.stdout_bytes == [_grep_wire_cap_bytes(1) + 3]
@@ -700,12 +712,12 @@ async def test_deep_pages_reach_store_routes_through_the_composite(tmp_path):
 async def test_a_match_withheld_for_size_is_not_reported_as_no_matches():
     """A matching line too long to bring back is a match the answer could not
     carry, not an absent one: the tool says only that, never "No matches"."""
-    from harness.core.sandbox.files import _GREP_LONG_LINE_NOTE, _CappedGrep
+    from harness.agent.backends.sandbox import _grep_answer
+    from harness.core.sandbox.search_found import GrepFound
 
-    note = _GREP_LONG_LINE_NOTE.format(path="/w/huge.json", mb=2)
-    backend = FakeBackend(answer=_CappedGrep([], [note]))
+    backend = FakeBackend(answer=_grep_answer(GrepFound(cut_after=0), "content"))
     result = await create_grep_tool(backend).ainvoke(
         {"pattern": "NEEDLE", "output_mode": "content", "head_limit": 1}
     )
     assert "No matches found" not in result
-    assert "first matching line alone" in result
+    assert "Only the first 0 lines of matches came back" in result

@@ -3,7 +3,7 @@
 All test doubles use ``unittest.mock.create_autospec``.
 Covers:
 - Unkeyed single-user ``oss`` unified identity loopback gate across ``jwt_bearer``, ``api``,
-  ``ws_auth`` (HTTP 401 denial extension & 1008 fallback), ``messaging._is_service_request``,
+  ``ws_auth`` (HTTP 401 denial extension & 1008 fallback), ``api.is_server_request``,
   and ``deployment_setup._owner_only``, while ``get_optional_user_id`` stays anonymous for public links.
 - S19 dev-fallback transcription ticket loopback gate BOTH when ``LANGALPHA_OWNER_SECRET`` is
   unset AND when ``LANGALPHA_OWNER_SECRET`` is set, plus dedicated secret remote pass & forgery refusal.
@@ -41,7 +41,6 @@ from src.dalton.services import transcriptions as asr_svc
 from src.server.app import deployment_setup
 from src.server.app import public as public_app
 from src.server.app import share_access
-from src.server.app.threads import messaging as messaging_app
 from src.server.auth import jwt_bearer, owner_requests, ws_auth
 from src.server.services import activity as activity_svc
 from src.server.services.history.replay.pages import ReplayPage
@@ -137,7 +136,7 @@ async def test_unkeyed_oss_unified_identity_loopback_gate(
         assert await api_utils.get_optional_user_id(request=req, credentials=None) is None
 
         # Self-dispatch must refuse remote/proxied unkeyed requests
-        assert messaging_app._is_service_request(req) is False
+        assert api_utils.is_server_request(req) is False
 
         # WebSocket handshake: with websocket.http.response extension sends 401 denial response
         ws_denial = create_autospec(WebSocket, instance=True)
@@ -159,7 +158,7 @@ async def test_unkeyed_oss_unified_identity_loopback_gate(
     good_req = _make_request(_make_scope(client=("127.0.0.1", 51234), host="127.0.0.1:8000"))
     assert await api_utils.get_user_id_any_state(request=good_req, credentials=None) == api_utils.LOCAL_DEV_USER_ID
     assert await jwt_bearer.verify_jwt_token(request=good_req, credentials=None) == jwt_bearer.LOCAL_DEV_USER_ID
-    assert messaging_app._is_service_request(good_req) is True
+    assert api_utils.is_server_request(good_req) is True
 
     # deployment_setup._owner_only unconditionally refuses setup routes under Dalton (403)
     with pytest.raises(HTTPException) as exc_setup:

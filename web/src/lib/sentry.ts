@@ -27,12 +27,17 @@ const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/[sa]\/)[^/?#\s"'()<>
 // DALTON-HOOK(mcp-gateway): scrub entire query string on /oauth/mcp/consent (including percent-encoded param names)
 const MCP_CONSENT_QUERY = /(\/oauth\/mcp\/consent\/?\?)[^#\s"'()<>]+/gi;
 
+// A session token named in an address: an auth link's fragment
+// (`#access_token=…&refresh_token=…`), which the SDK's query filter keeps.
+const SESSION_TOKEN = /([#&?;\s"'(]|^)((?:provider_)?(?:access|refresh)_token|provider_token|token_hash)=[^&#\s"'()<>]+/g;
+
 export function redactCapabilities(text: string): string {
   // DALTON-HOOK(mcp-gateway): redact MCP consent query strings alongside capability paths
   return text
     .replace(SHARE_PAGE, '$1$2[redacted]')
     .replace(CAPABILITY_PATH, '$1[redacted]')
-    .replace(MCP_CONSENT_QUERY, '$1[redacted]');
+    .replace(MCP_CONSENT_QUERY, '$1[redacted]')
+    .replace(SESSION_TOKEN, '$1$2=[redacted]');
 }
 
 type Crumb = { category?: string; message?: string; data?: Record<string, unknown> };
