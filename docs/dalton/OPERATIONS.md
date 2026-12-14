@@ -439,11 +439,11 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 1. **本地增量物理备份 + 三层异地容灾**：
    - `pg_incremental_backup.sh` / `com.dalton.pg-basebackup`：PostgreSQL 18 物理备份链（每周日全量 + 每日增量 + `deploy_main.sh` 部署前快速增量，详见 [pg-incremental-backup.md](./features/pg-incremental-backup.md) 与 `scripts/dalton/ops/prod/PG_INCREMENTAL_BACKUP_RUNBOOK.md`）；仅覆盖数据库本身，完整灾备恢复仍以“数据库 + 对象存储”一致性备份集与下方异地备份为准。
    - `dalton_config_git_backup.sh`：每 6 小时备份体积小、改得勤的配置（`.env` 等用 `~/.config/dalton/backup.key` AES 加密成 `.enc` 后推到私人 Git 仓库）。
-   - `dalton_db_offsite.sh`：定时把最新一份已校验的备份集加密传到 Google Drive `DaltonBackup/db/<日期>/`。一份备份集包含数据库导出（`dalton-pg-*.dump`）、当天的对象清单（`minio-manifest-*.json`）、周基线之后新增对象的增量包（`minio-delta-*.tar.gz`）和已完成转写任务的归档，文件名都带运行编号。各文件先以临时名上传并校对大小和 MD5，全部通过后原子 `moveto` 改为正式名，最后发布 `LATEST.json`，记录这些文件名、校验值和对应的周基线；恢复时以这份清单为准（默认留 7 天的目录）。
-   - `dalton_data_backup.sh`：每周日流式加密上传 MinIO 卷、沙箱 `/home/workspace`、Redis 快照和宿主机运行数据目录（留 4 周）。对没排除的 SQLite 文件，先在外置盘 `/Volumes/EveSSD` 上生成在线一致副本再打包，不写宿主机内置盘临时目录。
+   - `prod/db_offsite.sh`：定时把最新一份已校验的备份集加密传到 Google Drive `DaltonBackup/db/<日期>/`。一份备份集包含数据库导出（`dalton-pg-*.dump`）、当天的对象清单（`minio-manifest-*.json`）、周基线之后新增对象的增量包（`minio-delta-*.tar.gz`）和已完成转写任务的归档，文件名都带运行编号。各文件先以临时名上传并校对大小和 MD5，全部通过后原子 `moveto` 改为正式名，最后发布 `LATEST.json`，记录这些文件名、校验值和对应的周基线；恢复时以这份清单为准（默认留 7 天的目录）。
+   - `prod/data_backup.sh`：每周日流式加密上传 MinIO 卷、沙箱 `/home/workspace`、Redis 快照和宿主机运行数据目录（留 4 周）。对没排除的 SQLite 文件，先在外置盘 `/Volumes/EveSSD` 上生成在线一致副本再打包，不写宿主机内置盘临时目录。
 2. **密钥必须离线保管**：`~/.config/dalton/backup.key`（默认对应 `DALTON_BACKUP_KEY_FILE`，权限 `0600`）**仅保存在本地与团队密码管理器中，隔离在 GitHub 与 Google Drive 之外**。
 3. **恢复步骤（按实际备份内容逐项来）**：
-   - **解密参数**：`dalton_config_git_backup.sh`、`dalton_db_offsite.sh` 和 `dalton_data_backup.sh` 统一用 `openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:${DALTON_BACKUP_KEY_FILE}"` 加密。解密命令如下：
+   - **解密参数**：`dalton_config_git_backup.sh`、`prod/db_offsite.sh` 和 `prod/data_backup.sh` 统一用 `openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:${DALTON_BACKUP_KEY_FILE}"` 加密。解密命令如下：
      ```bash
      openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass "file:${DALTON_BACKUP_KEY_FILE}" -in <加密文件> -out <目标文件>
      ```
@@ -553,7 +553,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
 | 飞书文档授权或通知报 401 / 启动退出 | 集成凭据缺失，或修改后尚未重启网关 | 在「设置 → 团队管理 → 集成凭据」确认 `DALTON_FEISHU_APP_ID` / `DALTON_FEISHU_APP_SECRET` 已保存，然后重启 `com.dalton.channel-gateway` |
 | A 股盘中监测分时或 ETF 板块偶发延迟 / 502 | 东方财富全市场扫描触发上游 IP 限流 | 确认在用限流后的默认参数（`ETF_SCAN_TTL_TRADING=120`）并关掉残留旧脚本，再查 `com.dalton.monitor-feeds` 状态 |
 | 语音转写或大文件上传报存储未配置 | 起 Compose 时漏了 `--profile storage`（或 `--profile infra`），或者 MinIO 没初始化 | 用 `--profile infra --profile storage up -d`（用外部 DB/Redis 时 `--profile storage up -d minio`）拉起 `minio`，并对照 `AUDIO-STORAGE.md` 查 `DALTON_ASR_STORAGE_*` 变量 |
-| 外置盘没挂载导致夜间备份失败 | `/Volumes/EveSSD` 掉线，脚本按规定拒绝退回内置盘 | 挂回外置盘后手动补跑 `bash scripts/dalton/ops/dalton_db_offsite.sh` |
+| 外置盘没挂载导致夜间备份失败 | `/Volumes/EveSSD` 掉线，脚本按规定拒绝退回内置盘 | 挂回外置盘后手动补跑 `bash scripts/dalton/ops/prod/db_offsite.sh` |
 | 监控面板点“发布/更新”返回 403 `artifact_publishing_disabled` | 当前环境没开发布总开关 | 检查 `.env` 里的 `DALTON_ARTIFACT_PUBLISHING_ENABLED=true` 并重建 `backend`（见 [monitors.md](./features/monitors.md)） |
 | 覆盖单元绑定/解绑/归档返回 409 | 单元已绑定其他工作区，或当前绑定工作区仍有活动受管任务/未开始执行 | 切换工作区须先解绑再重新绑定；解绑或归档前须先关闭跟踪（会暂停相关标准与财报任务并跳过未开始执行），再执行解绑或归档 |
 

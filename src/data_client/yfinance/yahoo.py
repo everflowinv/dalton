@@ -15,7 +15,10 @@ import time  # DALTON-HOOK(yfinance-prev-close)
 from typing import Any
 
 import yfinance as yf
+
 from market_protocol import AssetClass, to_canonical, vendor_spelling
+
+from src.dalton.yfinance_crumb import clear_poisoned_crumb  # DALTON-HOOK(market-data-fallback)
 
 _FX_CURRENCIES = frozenset({  # DALTON-HOOK(market-data-fallback)
     "AED", "ARS", "AUD", "BRL", "CAD", "CHF", "CLP", "CNH", "CNY", "COP",
@@ -126,6 +129,7 @@ def yahoo_symbol(symbol: str, *, is_index: bool = False) -> str:
 
 
 def yahoo_ticker(symbol: str) -> yf.Ticker:
+    clear_poisoned_crumb()  # DALTON-HOOK(market-data-fallback)
     return yf.Ticker(yahoo_symbol(symbol))
 
 
