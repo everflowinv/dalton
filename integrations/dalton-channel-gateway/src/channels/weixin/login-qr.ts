@@ -11,6 +11,13 @@ import {
   isStaleGatewayEpochError,
   StaleGatewayEpochError,
 } from "../../gateway-lease.js";
+import {
+  createSubsystemLogger,
+  extractSafeLogErrorFields,
+  formatSafeSessionKeyPrefix,
+  sanitizeLogErrorCode,
+  type SubsystemLogger,
+} from "../../shared/logger.js";
 import type { HostIpResolver } from "../../shared/safe-fetch.js";
 import {
   WeixinApiError,
@@ -83,6 +90,58 @@ export interface WeixinQrLoginManagerOptions {
    */
   assertLeaseValid?: (operation: string) => void;
   onAccountConfirmed?: (account: ConfirmedWeixinAccount) => Promise<void> | void;
+  logger?: SubsystemLogger;
+}
+
+export type WeixinQrLogStage =
+  | "fetch_qr"
+  | "save_qr"
+  | "fetch_session"
+  | "poll_status"
+  | "verify_code"
+  | "update_session"
+  | "confirm_session";
+
+const loggedQrErrors = new WeakSet<object>();
+
+function markWeixinQrErrorLogged(err: unknown): void {
+  if (typeof err === "object" && err !== null) {
+    loggedQrErrors.add(err);
+  }
+}
+
+export function isWeixinQrErrorLogged(err: unknown): boolean {
+  return typeof err === "object" && err !== null && loggedQrErrors.has(err);
+}
+
+export function shouldLogWeixinQrError(status: number, code: string): boolean {
+  return status >= 500 || code === "qr_login_error";
+}
+
+export function buildWeixinQrErrorLogMeta(
+  stage: WeixinQrLogStage,
+  err: unknown,
+  opts?: { sessionKey?: string | null },
+): Record<string, unknown> {
+  const safeErr = extractSafeLogErrorFields(err);
+  const errorName =
+    err instanceof Error ? sanitizeLogErrorCode(err.name) : "unknown_error";
+  const rawCause = err instanceof Error ? err.cause : undefined;
+  const causeCode =
+    rawCause !== undefined
+      ? extractSafeLogErrorFields(rawCause).error_code
+      : undefined;
+  const sessionKeyPrefix = formatSafeSessionKeyPrefix(opts?.sessionKey);
+
+  return {
+    stage,
+    error_name: errorName,
+    ...safeErr,
+    ...(causeCode && causeCode !== "unknown_error"
+      ? { cause_code: causeCode }
+      : {}),
+    ...(sessionKeyPrefix ? { session_key_prefix: sessionKeyPrefix } : {}),
+  };
 }
 
 function isDomainAllowed(
@@ -322,6 +381,7 @@ export class WeixinQrLoginManager {
   private readonly onAccountConfirmed?: (
     account: ConfirmedWeixinAccount,
   ) => Promise<void> | void;
+  private readonly logger: SubsystemLogger;
   private readonly inFlightWaits = new Map<
     string,
     {
@@ -356,6 +416,25 @@ export class WeixinQrLoginManager {
     this.isLeaseValid = opts.isLeaseValid;
     this.assertLeaseValidFn = opts.assertLeaseValid;
     this.onAccountConfirmed = opts.onAccountConfirmed;
+    this.logger = opts.logger ?? createSubsystemLogger("weixin/qr-login");
+  }
+
+  private logQrError(
+    stage: WeixinQrLogStage,
+    err: unknown,
+    opts?: { sessionKey?: string | null; wrappedErr?: unknown; signal?: AbortSignal },
+  ): void {
+    if (opts?.signal?.aborted) {
+      return;
+    }
+    markWeixinQrErrorLogged(err);
+    if (opts?.wrappedErr) {
+      markWeixinQrErrorLogged(opts.wrappedErr);
+    }
+    this.logger.error(
+      "Weixin QR login failed",
+      buildWeixinQrErrorLogMeta(stage, err, { sessionKey: opts?.sessionKey }),
+    );
   }
 
   private parseIsoTimestampUs(raw?: string | null): bigint | null {
@@ -493,12 +572,15 @@ export class WeixinQrLoginManager {
       });
     } catch (err) {
       if (err instanceof WeixinApiError && err.kind === "rate_limited") {
-        throw new WeixinQrLoginError(
+        const qrErr = new WeixinQrLoginError(
           SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_rate_limited!,
           429,
           "weixin_rate_limited",
         );
+        this.logQrError("fetch_qr", err, { sessionKey, wrappedErr: qrErr, signal: opts?.signal });
+        throw qrErr;
       }
+      this.logQrError("fetch_qr", err, { sessionKey, signal: opts?.signal });
       throw err;
     }
 
@@ -506,7 +588,9 @@ export class WeixinQrLoginManager {
     const qrcodeImgContent = qrResp.qrcode_img_content?.trim();
     if (!qrcode || !qrcodeImgContent) {
       const safe = resolveSafeQrError("ilink_invalid_qrcode");
-      throw new WeixinQrLoginError(safe.message, 502, safe.code);
+      const qrErr = new WeixinQrLoginError(safe.message, 502, safe.code);
+      this.logQrError("fetch_qr", qrErr, { sessionKey });
+      throw qrErr;
     }
 
     const fallbackExpiresAt = new Date(
@@ -526,6 +610,7 @@ export class WeixinQrLoginManager {
       });
     } catch (err) {
       if (isStaleGatewayEpochError(err) || isLeaseSafetyMarginPauseError(err)) {
+        this.logQrError("save_qr", err, { sessionKey });
         throw err;
       }
       if (err instanceof BackendHttpError) {
@@ -534,8 +619,13 @@ export class WeixinQrLoginManager {
           rawCode,
           err.status === 409 ? "login_session_revoked" : "qr_login_error",
         );
-        throw new WeixinQrLoginError(safe.message, err.status, safe.code);
+        const qrErr = new WeixinQrLoginError(safe.message, err.status, safe.code);
+        if (shouldLogWeixinQrError(err.status, safe.code)) {
+          this.logQrError("save_qr", err, { sessionKey, wrappedErr: qrErr });
+        }
+        throw qrErr;
       }
+      this.logQrError("save_qr", err, { sessionKey });
       throw err;
     }
 
@@ -900,6 +990,7 @@ export class WeixinQrLoginManager {
       return { found: true, session };
     } catch (err) {
       if (isStaleGatewayEpochError(err)) {
+        this.logQrError("fetch_session", err, { sessionKey });
         throw err;
       }
       if (err instanceof BackendHttpError) {
@@ -916,8 +1007,13 @@ export class WeixinQrLoginManager {
         }
         const rawCode = extractBackendErrorCode(err.body);
         const safe = resolveSafeQrError(rawCode, "qr_login_error");
-        throw new WeixinQrLoginError(safe.message, err.status, safe.code);
+        const qrErr = new WeixinQrLoginError(safe.message, err.status, safe.code);
+        if (shouldLogWeixinQrError(err.status, safe.code)) {
+          this.logQrError("fetch_session", err, { sessionKey, wrappedErr: qrErr });
+        }
+        throw qrErr;
       }
+      this.logQrError("fetch_session", err, { sessionKey });
       throw err;
     }
   }
@@ -983,12 +1079,15 @@ export class WeixinQrLoginManager {
         });
       }
       if (err instanceof WeixinApiError && err.kind === "rate_limited") {
-        throw new WeixinQrLoginError(
+        const qrErr = new WeixinQrLoginError(
           SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_rate_limited!,
           429,
           "weixin_rate_limited",
         );
+        this.logQrError("poll_status", err, { sessionKey, wrappedErr: qrErr, signal: opts?.signal });
+        throw qrErr;
       }
+      this.logQrError("poll_status", err, { sessionKey, signal: opts?.signal });
       throw err;
     }
 
@@ -1067,20 +1166,32 @@ export class WeixinQrLoginManager {
         assertLeaseValid: () => this.assertLeaseValid("submitWeixinQrVerifyCode"),
       });
     } catch (err) {
-      if (
-        isStaleGatewayEpochError(err) ||
-        isLeaseSafetyMarginPauseError(err) ||
-        err instanceof WeixinQrLoginError
-      ) {
+      const throwLoggedVerifyErr = (
+        status: number,
+        code: keyof typeof SAFE_WEIXIN_QR_ERROR_MESSAGES,
+      ): never => {
+        const qrErr = new WeixinQrLoginError(
+          SAFE_WEIXIN_QR_ERROR_MESSAGES[code]!,
+          status,
+          code,
+        );
+        this.logQrError("verify_code", err, {
+          sessionKey: cleanSessionKey,
+          wrappedErr: qrErr,
+          signal: opts?.signal,
+        });
+        throw qrErr;
+      };
+      if (isStaleGatewayEpochError(err) || isLeaseSafetyMarginPauseError(err)) {
+        this.logQrError("verify_code", err, { sessionKey: cleanSessionKey, signal: opts?.signal });
+        throw err;
+      }
+      if (err instanceof WeixinQrLoginError) {
         throw err;
       }
       if (err instanceof WeixinApiError) {
         if (err.kind === "rate_limited") {
-          throw new WeixinQrLoginError(
-            SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_rate_limited!,
-            429,
-            "weixin_rate_limited",
-          );
+          throwLoggedVerifyErr(429, "weixin_rate_limited");
         }
         if (err.kind === "session_expired") {
           throw new WeixinQrLoginError(
@@ -1104,21 +1215,13 @@ export class WeixinQrLoginManager {
                 "invalid_verify_code",
               );
             }
-            throw new WeixinQrLoginError(
-              SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_login_failed!,
-              502,
-              "weixin_login_failed",
-            );
+            throwLoggedVerifyErr(502, "weixin_login_failed");
           }
           // Without empirically confirmed retryable verify-code error codes, treat
           // verify_qrcode_code 2xx/4xx business errors as requiring a fresh scan
           // and 5xx business errors as login service failures.
           if (typeof err.status === "number" && err.status >= 500) {
-            throw new WeixinQrLoginError(
-              SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_login_failed!,
-              502,
-              "weixin_login_failed",
-            );
+            throwLoggedVerifyErr(502, "weixin_login_failed");
           }
           throw new WeixinQrLoginError(
             SAFE_WEIXIN_QR_ERROR_MESSAGES.verify_code_expired!,
@@ -1127,13 +1230,10 @@ export class WeixinQrLoginManager {
           );
         }
         if (err.kind === "http_error" || err.kind === "network_error") {
-          throw new WeixinQrLoginError(
-            SAFE_WEIXIN_QR_ERROR_MESSAGES.weixin_login_failed!,
-            502,
-            "weixin_login_failed",
-          );
+          throwLoggedVerifyErr(502, "weixin_login_failed");
         }
       }
+      this.logQrError("verify_code", err, { sessionKey: cleanSessionKey, signal: opts?.signal });
       throw err;
     }
 
@@ -1170,6 +1270,7 @@ export class WeixinQrLoginManager {
       return { revoked: false };
     } catch (err) {
       if (isStaleGatewayEpochError(err) || isLeaseSafetyMarginPauseError(err)) {
+        this.logQrError("update_session", err, { sessionKey });
         throw err;
       }
       if (err instanceof BackendHttpError && err.status === 409) {
@@ -1181,6 +1282,7 @@ export class WeixinQrLoginManager {
           message: safe.message,
         };
       }
+      this.logQrError("update_session", err, { sessionKey });
       throw err;
     }
   }
@@ -1296,11 +1398,13 @@ export class WeixinQrLoginManager {
     const botToken = statusResp.bot_token?.trim();
     const ilinkBotId = statusResp.ilink_bot_id?.trim();
     if (!botToken || !ilinkBotId) {
-      throw new WeixinQrLoginError(
+      const qrErr = new WeixinQrLoginError(
         "Weixin login confirmed response is missing bot_token or ilink_bot_id",
         502,
         "ilink_invalid_confirm",
       );
+      this.logQrError("confirm_session", qrErr, { sessionKey });
+      throw qrErr;
     }
 
     const confirmedBaseUrl = statusResp.baseurl
@@ -1325,6 +1429,7 @@ export class WeixinQrLoginManager {
       });
     } catch (err) {
       if (isStaleGatewayEpochError(err) || isLeaseSafetyMarginPauseError(err)) {
+        this.logQrError("confirm_session", err, { sessionKey });
         throw err;
       }
       if (err instanceof BackendHttpError) {
@@ -1333,8 +1438,13 @@ export class WeixinQrLoginManager {
           rawCode,
           err.status === 409 ? "login_session_revoked" : "qr_login_error",
         );
-        throw new WeixinQrLoginError(safe.message, err.status, safe.code);
+        const qrErr = new WeixinQrLoginError(safe.message, err.status, safe.code);
+        if (shouldLogWeixinQrError(err.status, safe.code)) {
+          this.logQrError("confirm_session", err, { sessionKey, wrappedErr: qrErr });
+        }
+        throw qrErr;
       }
+      this.logQrError("confirm_session", err, { sessionKey });
       throw err;
     }
 

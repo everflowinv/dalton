@@ -492,6 +492,7 @@ export class WeixinChannelAdapter implements ChannelAdapter {
       onAccountConfirmed: async (confirmed) => {
         await this.handleConfirmedAccount(confirmed);
       },
+      logger: this.logger.child("qr-login"),
     });
   }
 
