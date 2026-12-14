@@ -19,9 +19,11 @@ it may only mean the endpoint sits outside the plan.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 import functools
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from src.data_client.financial_data_provider import _close_all
@@ -32,6 +34,22 @@ logger = logging.getLogger(__name__)
 _last_served_by: ContextVar[str | None] = ContextVar(
     "dalton_fallback_financial_served_by", default=None
 )
+
+# Set inside ``yfinance_only()``: bulk background lookups (watchlist market-cap
+# warm-up over every ticker) stay on yfinance, so a Yahoo rate limit cannot
+# spend FMP's whole daily quota in one burst.
+_yfinance_only: ContextVar[bool] = ContextVar("dalton_fallback_yfinance_only", default=False)
+
+
+@contextmanager
+def yfinance_only() -> Iterator[None]:
+    """Within this block, yfinance-first calls do not fall back to FMP."""
+    token = _yfinance_only.set(True)
+    try:
+        yield
+    finally:
+        _yfinance_only.reset(token)
+
 
 # Quota (429), plan (402), and a key FMP refuses (401/403).
 _ACCOUNT_STATUSES = frozenset({401, 402, 403, 429})
@@ -156,6 +174,8 @@ class FallbackFinancialSource:
         try:
             result = await getattr(self._yfinance, method)(*args, **kwargs)
         except Exception as yf_exc:
+            if _yfinance_only.get():
+                raise
             # Type only: the arguments may be a user's search text.
             logger.warning(
                 "financial_data.fallback | method=%s from=yfinance to=fmp error=%s",
@@ -175,7 +195,7 @@ class FallbackFinancialSource:
                 raise yf_exc
             self._mark_served_by(self._primary_name)
             return fmp_result
-        if _answered(result, quote=method in _QUOTE_METHODS):
+        if _answered(result, quote=method in _QUOTE_METHODS) or _yfinance_only.get():
             self._mark_served_by(self._fallback_name)
             return result
         logger.warning(

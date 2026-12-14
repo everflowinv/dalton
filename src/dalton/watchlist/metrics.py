@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, TypeVar
 
 from src.dalton.database import coverage as coverage_db
+from src.dalton.market_data_fallback import yfinance_only
 from src.dalton.watchlist.consensus import (
     WatchlistConsensusAdapter,
     _clear_consensus_cache_for_tests,
@@ -505,7 +506,8 @@ async def _fetch_market_cap_cached(
                 fn = getattr(financial, "get_company_profile", None)
                 if not callable(fn):
                     return None, None
-                res = await fn(sym)
+                with yfinance_only():
+                    res = await fn(sym)
                 val, cur = _extract_market_cap_and_currency(res)
                 if val is not None:
                     _MARKET_CAP_CACHE[sym] = (time.monotonic(), val, cur)
@@ -569,7 +571,8 @@ def _schedule_market_cap_warmup(
                 if not callable(fn):
                     _MCAP_WARMUP_COOLDOWN[sym] = time.monotonic()
                     return None, None
-                res = await fn(sym)
+                with yfinance_only():
+                    res = await fn(sym)
                 val, cur = _extract_market_cap_and_currency(res)
                 if val is not None:
                     _MARKET_CAP_CACHE[sym] = (time.monotonic(), val, cur)

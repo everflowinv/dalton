@@ -144,6 +144,33 @@ async def test_fmp_quota_marker_surfaces_the_yfinance_failure():
         await source.search_stocks("apple", limit=5)
 
 
+@pytest.mark.asyncio
+async def test_yfinance_only_keeps_a_failure_off_fmp():
+    # A watchlist warm-up over every ticker must not spend FMP's daily quota
+    # when Yahoo rate-limits the burst.
+    fmp, yf, source = _sources()
+    yf.get_company_profile.side_effect = ValueError("rate limited")
+
+    with mdf.yfinance_only(), pytest.raises(ValueError, match="rate limited"):
+        await source.get_company_profile("AAPL")
+
+    fmp.get_company_profile.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_yfinance_only_returns_an_empty_answer_as_is():
+    fmp, yf, source = _sources()
+    yf.get_company_profile.return_value = []
+
+    with mdf.yfinance_only():
+        assert await source.get_company_profile("AAPL") == []
+
+    fmp.get_company_profile.assert_not_awaited()
+    # Outside the block the usual fallback applies again.
+    fmp.get_company_profile.return_value = FMP_ROW
+    assert await source.get_company_profile("AAPL") == FMP_ROW
+
+
 @pytest.mark.parametrize("price", [None, 0, -1])
 @pytest.mark.asyncio
 async def test_a_zero_priced_quote_row_counts_as_empty(price):
