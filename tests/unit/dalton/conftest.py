@@ -251,15 +251,17 @@ def _no_member_transfer_claim_by_default(
 
 
 @pytest.fixture(autouse=True)
-def _reset_tier_and_credential_caches() -> Any:
-    """Keep access-tier 5s fenced cache and primary-admin/holder LKG hermetic per test."""
+def _reset_tier_and_credential_caches(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Keep access-tier 5s fenced cache, primary-admin/holder LKG, and standalone LLM config hermetic per test."""
     from src.dalton import access_tiers as access_tiers_mod
     from src.dalton import credentials as credentials_mod
     from src.dalton import invites as invites_mod
+    from src.dalton.llm import complete as complete_mod
 
     access_tiers_mod.reset_access_tier_caches_for_test()
     credentials_mod.reset_credential_caches_for_test()
     invites_mod.invalidate_team_members_cache()
+    monkeypatch.setattr(complete_mod, "_standalone_agent_config", None)
     yield
     access_tiers_mod.reset_access_tier_caches_for_test()
     credentials_mod.reset_credential_caches_for_test()
