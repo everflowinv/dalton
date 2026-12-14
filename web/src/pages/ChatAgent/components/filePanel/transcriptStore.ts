@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
-import type { ProvenanceRecord } from '@/types/chat';
+import type { ProvenanceRecord, RunModel } from '@/types/chat'; // DALTON-HOOK(subagent-actual-model)
 import type { WriteEvent } from '../../utils/fileRefResolver';
 import { findInTranscripts, NO_TRANSCRIPTS, type LaneTranscript, type TranscriptMessage } from '../chatView/toolCallLookup';
 import type { Conversation, TranscriptReader } from './useTranscript';
@@ -11,6 +11,8 @@ export interface TranscriptSource {
   getAgent?: (id: string) => Conversation['agent'] | undefined;
   replaying?: boolean;
   chatActions?: Omit<Conversation, 'agent'>;
+  // DALTON-HOOK(subagent-actual-model): resolve a spawned task's actual model for desktop DetailPanel
+  resolveSubagentModel?: (toolCallId: string) => RunModel | undefined;
   /** The thread's Write/Edit log off `messages`, newest first. */
   collectWrites?: ((messages: readonly TranscriptMessage[]) => WriteEvent[]) | null;
 }
@@ -41,7 +43,9 @@ export function createTranscriptStore(initial: TranscriptSource) {
       if (!agent || !actions) return source.replaying ? null : undefined;
       const kept = conversations.get(agent);
       if (kept && kept.navigation === actions.navigation && kept.threadId === actions.threadId
-        && kept.sendInstruction === actions.sendInstruction) return kept;
+        && kept.sendInstruction === actions.sendInstruction
+        // DALTON-HOOK(team-sharing): invalidate cached conversation snapshot when read-only flags change
+        && kept.readOnly === actions.readOnly && kept.allowFiles === actions.allowFiles) return kept;
       const value = { agent, ...actions };
       conversations.set(agent, value);
       return value;
@@ -50,7 +54,14 @@ export function createTranscriptStore(initial: TranscriptSource) {
       listeners.add(onChange);
       return () => { listeners.delete(onChange); };
     },
-    toolCall: (toolCallId, agentId) => findInTranscripts(source.messages, source.subagentTranscripts ?? NO_TRANSCRIPTS, toolCallId, agentId),
+    // DALTON-HOOK(subagent-actual-model): preserve actual model label in desktop DetailPanel tool-call lookups
+    toolCall: (toolCallId, agentId) => findInTranscripts(
+      source.messages,
+      source.subagentTranscripts ?? NO_TRANSCRIPTS,
+      toolCallId,
+      agentId,
+      source.resolveSubagentModel,
+    ),
     sources: (messageId) => source.messages.find((m) => m.id === messageId)?.provenanceRecords,
     agentMessage: (messageId) => {
       for (const m of source.messages) {

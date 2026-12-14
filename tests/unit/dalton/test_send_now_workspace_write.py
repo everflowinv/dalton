@@ -11,6 +11,8 @@ from src.dalton import settings as dalton_settings
 from src.dalton import sharing as dalton_sharing
 from src.server.app.threads import messaging, tasks
 from src.server.database import conversation as conversation_db
+from src.server.handlers import chat as chat_handlers
+from src.server.models.chat import SubagentMessageRequest
 from src.server.services.report_back import task_steer as task_steer_mod
 from src.server.services.runs import admission as admission_mod
 from src.server.services.shared_workspaces import access as access_mod
@@ -226,3 +228,80 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
         await messaging.send_steer_now("t-bob", "req-2", "alice")
     assert exc_info.value.status_code == 403
     mark_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Colleague who owns a thread in another user's workspace cannot send a subagent
+    instruction once workspace access is downgraded to read-only."""
+    meta = _colleague_thread_meta(thread_owner="alice", workspace_owner="bob")
+    can_write = {"value": True}
+
+    async def _fake_get_meta(thread_id: str, conn=None):
+        assert thread_id == "t-3"
+        return meta
+
+    async def _fake_require_ws(
+        workspace_id, user_id, channel="web", need="read", *, workspace=None, conn=None
+    ):
+        assert workspace_id == "ws-bob"
+        assert user_id == "alice"
+        assert channel == "web"
+        assert need == "write"
+        if not can_write["value"]:
+            raise HTTPException(status_code=403, detail="Workspace access is read-only")
+        return {"workspace_id": "ws-bob", "user_id": "bob"}
+
+    async def _fake_steer_subagent(
+        thread_id: str,
+        task_id: str,
+        content: str,
+        user_id: str,
+        input_id: str | None = None,
+        written_by=None,
+    ) -> dict:
+        return {"status": "queued", "input_id": input_id}
+
+    get_meta_mock = create_autospec(conversation_db.get_thread_auth_meta, side_effect=_fake_get_meta)
+    req_ws_mock = create_autospec(dalton_sharing.require_workspace_access, side_effect=_fake_require_ws)
+    steer_mock = create_autospec(chat_handlers.steer_subagent, side_effect=_fake_steer_subagent)
+
+    monkeypatch.setattr(conversation_db, "get_thread_auth_meta", get_meta_mock)
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_supabase_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_colleague_dispatch_enabled",
+        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=False),
+    )
+    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_mock)
+    monkeypatch.setattr(chat_handlers, "steer_subagent", steer_mock)
+
+    req = SubagentMessageRequest(content="focus on Q3", input_id="inp-3")
+    res = await tasks.send_subagent_message("t-3", "task-1", req, "alice")
+    assert res == {"status": "queued", "input_id": "inp-3"}
+    steer_mock.assert_awaited_once_with(
+        thread_id="t-3",
+        task_id="task-1",
+        content="focus on Q3",
+        user_id="alice",
+        input_id="inp-3",
+        written_by=None,
+    )
+
+    steer_mock.reset_mock()
+    can_write["value"] = False
+    with pytest.raises(HTTPException) as exc_info:
+        await tasks.send_subagent_message("t-3", "task-1", req, "alice")
+    assert exc_info.value.status_code == 403
+    steer_mock.assert_not_awaited()

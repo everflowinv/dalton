@@ -433,17 +433,11 @@ function NavigationPanel({
         dragDisabled={dragDisabled}
         threadsData={workspaceThreads[wsId]}
         currentThreadId={currentThreadId}
-<<<<<<< HEAD
-        expandedThreadIds={expandedThreadIds}
-        agents={agents}
-        activeAgentId={activeAgentId}
         // DALTON-HOOK(colleague-dispatch): pass caller identity and tier into WorkspaceTreeRow
         currentUserId={currentUserId}
         callerTier={callerTier}
         // DALTON-HOOK(coverage-tree): sector/member chip for bound workspaces
         coverageChip={coverageChip}
-=======
->>>>>>> upstream/main
         wsActions={rowActions}
         rename={renamingWsId === wsId ? activeRename : inactiveRename}
         onToggleWorkspace={toggleWorkspace}

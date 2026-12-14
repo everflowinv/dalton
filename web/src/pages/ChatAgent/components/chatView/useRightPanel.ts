@@ -18,11 +18,7 @@ import type { PreviewData } from '../../hooks/utils/types';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type LaneTranscript, type TranscriptMessage } from './toolCallLookup';
-<<<<<<< HEAD
 import type { RunModel } from '@/types/chat'; // DALTON-HOOK(subagent-actual-model)
-import { useTranscriptReader } from '../filePanel/transcriptStore';
-=======
->>>>>>> upstream/main
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
 import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './usePanelLinks';
@@ -526,12 +522,8 @@ export function useRightPanel({
     if (data.loading && !data.url && appWorkspaceId) {
       resolveAndSetPreview(appWorkspaceId, data.port, data.command, data.path);
     }
-<<<<<<< HEAD
   // DALTON-HOOK(workspace-sharing-settings): colleague check for a teammate's workspace
-  }, [isColleague, isMobile, landInFilePanel, filePanelWorkspaceId, leaveFiles, setFilePanelWorkspaceId, pushPanelHistory, workspaceId, resolveAndSetPreview]);
-=======
-  }, [isMobile, openInPanel, pushPanelHistory, workspaceId, resolveAndSetPreview]);
->>>>>>> upstream/main
+  }, [isColleague, isMobile, openInPanel, pushPanelHistory, workspaceId, resolveAndSetPreview]);
 
   const { viewFor: browserViewFor, handleBrowserUse, openInBrowser } = useChatBrowser({
     workspaceId, threadId: threadId ?? null, computer, shared,

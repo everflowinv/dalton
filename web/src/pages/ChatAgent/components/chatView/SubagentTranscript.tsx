@@ -11,11 +11,14 @@ import { UserBubble } from '../messageList/UserBubble';
 import type { AgentInfo, MessageRecord } from './types';
 
 /** The same task transcript in the workspace panel and on a task route. */
-export function SubagentTranscript({ agent, threadId, navigation, live }: {
+export function SubagentTranscript({ agent, threadId, navigation, live, readOnly, allowFiles }: {
   agent: AgentInfo;
   threadId?: string;
   navigation: MessageActions;
   live: boolean;
+  // DALTON-HOOK(team-sharing): render subagent transcript read-only and withhold send-now
+  readOnly?: boolean;
+  allowFiles?: boolean;
 }) {
   const taskId = taskIdFromAgentId(agent.id);
   const actions = useMemo<MessageActions>(() => ({
@@ -23,8 +26,11 @@ export function SubagentTranscript({ agent, threadId, navigation, live }: {
     onToolCallDetailClick: navigation.onToolCallDetailClick
       ? (id) => navigation.onToolCallDetailClick?.(id, agent.id)
       : undefined,
-    onSendNow: async (inputId) => !!threadId && !!taskId && sendSubagentMessageNow(threadId, taskId, inputId),
-  }), [navigation, threadId, taskId, agent.id]);
+    // DALTON-HOOK(team-sharing): withhold send-now in read-only mode
+    ...(!readOnly
+      ? { onSendNow: async (inputId) => !!threadId && !!taskId && sendSubagentMessageNow(threadId, taskId, inputId) }
+      : {}),
+  }), [navigation, threadId, taskId, agent.id, readOnly]);
 
   return (
     <div className="w-full max-w-3xl space-y-2.5">
@@ -62,6 +68,9 @@ export function SubagentTranscript({ agent, threadId, navigation, live }: {
                 messages={agent.messages as MessageRecord[]}
                 isSubagentView={true}
                 isLoading={live}
+                // DALTON-HOOK(team-sharing): forward read-only / allowFiles to subagent message cards
+                readOnly={readOnly}
+                allowFiles={allowFiles}
               />
             </AgentLaneContext></DispatchStatusProvider>
           </MessageActionsProvider>

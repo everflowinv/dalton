@@ -19,6 +19,9 @@ export interface Conversation {
   threadId?: string;
   navigation: MessageActions;
   sendInstruction: (text: string, agentId: string) => Promise<void>;
+  // DALTON-HOOK(team-sharing): read-only state for colleague/foreign threads in subagent panel tabs
+  readOnly?: boolean;
+  allowFiles?: boolean;
 }
 
 export interface TranscriptReader {

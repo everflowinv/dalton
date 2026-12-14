@@ -89,6 +89,11 @@ import { SubagentTelemetryContext } from './SubagentTelemetryContext';
 import { WorkflowRunContext } from './WorkflowRunContext';
 import WorkflowRunDetail from './WorkflowRunDetail';
 import { WORKFLOW_TASK_TYPE } from '../session/subagents/workflowRunState';
+import {
+  resolveSubagentTelemetry as resolveSubagentTelemetryPure,
+  type SubagentDataLike,
+  type SubagentHistoryLike,
+} from '../session/subagents/resolveSubagentTelemetry'; // DALTON-HOOK(subagent-actual-model)
 import { isTaskLive } from '../session/subagents/subagentStatus';
 import { threadPath } from '../utils/chatRoutes';
 import { resolveSubagentDisplayModel } from '../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
@@ -790,6 +795,16 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       : nextStandIn;
   const { data: standInComputer } = useComputer(standInId ?? null);
   const browserOn = useFeatureEnabled(BROWSER_FEATURE);
+  // DALTON-HOOK(subagent-actual-model): surface each task's actual model (preferring finalModel, falling back to admission model) in DetailPanel.
+  const resolveSubagentModel = useCallback((toolCallId: string) => {
+    const agentId = resolveSubagentIdToAgentId(toolCallId);
+    const card = cards[`subagent-${agentId}`];
+    const sd = card?.subagentData as SubagentDataLike | undefined;
+    const history = getSubagentHistory?.(toolCallId) as SubagentHistoryLike | undefined;
+    return resolveSubagentDisplayModel(
+      resolveSubagentTelemetryPure(sd, history, getTaskRuns?.(toolCallId) ?? [], toolCallId, card ? agentId : undefined),
+    );
+  }, [cards, resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns]);
   const {
     panelTarget,
     handleTargetHandled,
@@ -817,7 +832,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     handleToggleFilePanel,
     handleFilesLeaveGuardChange,
     handleActiveTabKindChange,
-    activeTabKind,
+    // DALTON-HOOK(mobile-web): activeTabKind no longer needed for mobile FilePanel drag toggle
     leaveFiles,
     handleOpenPreview,
     handleBrowserUse,
@@ -833,6 +848,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     isMobile,
     workspaceId,
     folders: chatFolders,
+    foldersReady: chatFoldersReady, // DALTON-HOOK(channel-links): defer rooted ?file= deep link consumption until folder queries settle
     threadId: panelThreadId,
     isActive,
     containerRef,
@@ -844,6 +860,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     computer: chatComputer ?? null,
     shared: sharedWorkspace,
     browserOn,
+    // DALTON-HOOK(workspace-sharing-settings): suppress preview sandbox startup for colleagues (ro and rw)
+    readOnly: teamReadOnly.isColleague,
+    isColleague: teamReadOnly.isColleague,
+    resolveSubagentModel,
   });
 
   // Subagent tab registry + card refresh (chatView/useSubagentTabs).
@@ -1279,89 +1299,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
 
 
 
-<<<<<<< HEAD
-  // Right-panel controller (chatView/useRightPanel).
-  const { data: chatComputer } = useComputer(workspaceRecord?.computer_id ?? null);
-  // The bar under the composer names and acts on the computer Home's turn
-  // runs on: a running turn's own, as its stream said, since it stays there
-  // whatever becomes of Home's machine; else, and until the stream says,
-  // where the next turn would run, the stand-in while Home's machine can't
-  // be reached.
-  const { data: homePlacement } = useHomePlacement({ enabled: isHome });
-  const nextStandIn = homePlacement?.unreachable ? homePlacement.stand_in?.computer_id : undefined;
-  const standInId = !isHome
-    ? undefined
-    : isLoading && turnStatus.homeStandIn !== undefined
-      ? turnStatus.homeStandIn ?? undefined
-      : nextStandIn;
-  const { data: standInComputer } = useComputer(standInId ?? null);
-  const browserOn = useFeatureEnabled(BROWSER_FEATURE);
-  // DALTON-HOOK(subagent-actual-model): surface each task's actual model (preferring finalModel, falling back to admission model) in DetailPanel.
-  const resolveSubagentModel = useCallback(
-    (toolCallId: string) => resolveSubagentDisplayModel(resolveSubagentTelemetry(toolCallId)),
-    [resolveSubagentTelemetry],
-  );
-  const {
-    panelTarget,
-    handleTargetHandled,
-    handleTargetMemoryHandled,
-    rightPanelType,
-    setRightPanelType,
-    rightPanelWidth,
-    panelExpanded,
-    handleTogglePanelExpanded,
-    previewData,
-    panelWrapperRef,
-    isDragging,
-    dragJustEnded,
-    handleDividerMouseDown,
-    popPanelHistory,
-    handleOpenFileFromChat,
-    handleOpenSourcesFromChat,
-    handleOpenAgentMessage,
-    handleOpenStatusFromChat,
-    handleToolCallDetailClick,
-    handleCloseDetailPanel,
-    handleClosePreview,
-    handleRefreshPreview,
-    handleToggleFilePanel,
-    handleFilesLeaveGuardChange,
-    handleActiveTabKindChange,
-    // DALTON-HOOK(mobile-web): activeTabKind no longer needed for mobile FilePanel drag toggle
-    leaveFiles,
-    handleOpenPreview,
-    handleBrowserUse,
-    browserViewFor,
-    linkActions,
-    handleOpenArtifactComment,
-    handleOpenPackTab,
-    handleOpenPage,
-    detailToolCall,
-    transcript,
-    getRecentWritePaths,
-  } = useRightPanel({
-    isMobile,
-    workspaceId,
-    folders: chatFolders,
-    foldersReady: chatFoldersReady, // DALTON-HOOK(channel-links): defer rooted ?file= deep link consumption until folder queries settle
-    threadId: panelThreadId,
-    isActive,
-    containerRef,
-    setFilePanelWorkspaceId,
-    filePanelWorkspaceId,
-    messages,
-    subagentTranscripts,
-    watching: showWatchChip,
-    computer: chatComputer ?? null,
-    shared: sharedWorkspace,
-    browserOn,
-    // DALTON-HOOK(workspace-sharing-settings): suppress preview sandbox startup for colleagues (ro and rw)
-    readOnly: teamReadOnly.isColleague,
-    isColleague: teamReadOnly.isColleague,
-    resolveSubagentModel,
-  });
-=======
->>>>>>> upstream/main
   // A reader without a Drive sees its links as text.
   const driveOn = useFeatureEnabled('drive');
 
@@ -1397,7 +1334,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     const timer = setTimeout(() => { void loadFilePanel(); }, 1500);
     return () => clearTimeout(timer);
   }, []);
-<<<<<<< HEAD
 
   // DALTON-HOOK(channel-deep-links): parse ?chart=&layer= (open chart panel & focus layer) and ?widget= (scroll/highlight widget)
   const handleOpenChartDeepLink = useCallback(
@@ -1412,12 +1348,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onOpenChart: handleOpenChartDeepLink,
     messagesDeps: messages,
   });
-  // The file panel's props are one compiled scope, so this handler's per-chunk
-  // identity would re-create every inline prop beside it and re-render the panel.
-  const openSubagentTaskFromPanel = useStableHandler(handleOpenSubagentTask);
-
-=======
->>>>>>> upstream/main
   // The dispatcher's deep-link context for hand-off proposal cards. Memoized:
   // a fresh object per render would defeat the bubble memo in Home.
   const dispatcherContext = useMemo(
@@ -1711,10 +1641,19 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // Panel resizes and composer edits should not rescan every open tool tab.
   const transcriptSource = useMemo(() => ({
     messages, subagentTranscripts, collectWrites, getAgent,
+    // DALTON-HOOK(subagent-actual-model): preserve actual model in desktop DetailPanel via transcriptStore.toolCall
+    resolveSubagentModel,
     replaying: isLoadingHistory || isReconnecting,
-    chatActions: { threadId: savedThreadId, navigation: subagentMessageActions, sendInstruction: handleSubagentInstruction },
-  }), [messages, subagentTranscripts, collectWrites, getAgent, isLoadingHistory, isReconnecting,
-    savedThreadId, subagentMessageActions, handleSubagentInstruction]);
+    chatActions: {
+      threadId: savedThreadId,
+      navigation: subagentMessageActions,
+      sendInstruction: handleSubagentInstruction,
+      // DALTON-HOOK(team-sharing): forward read-only state into panel subagent tabs
+      readOnly: isThreadReadOnly,
+      allowFiles: isThreadReadOnly,
+    },
+  }), [messages, subagentTranscripts, collectWrites, getAgent, resolveSubagentModel, isLoadingHistory, isReconnecting,
+    savedThreadId, subagentMessageActions, handleSubagentInstruction, isThreadReadOnly]);
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
@@ -2047,31 +1986,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         <div data-chrome="drag" data-handoff="header" className={cn('flex items-center justify-between py-2 border-b min-w-0 shrink-0', isMobile ? 'px-2 gap-2' : 'px-4')} style={{ borderColor: 'var(--color-border-muted)', cursor: isMobile ? 'pointer' : undefined }} onClick={handleTopBarTap}>
           <div className={cn('flex items-center min-w-0', isMobile ? 'gap-2 flex-1' : 'gap-4 shrink')}>
             <SidebarReveal titlebar />
-<<<<<<< HEAD
             {/* DALTON-HOOK(mobile-web): 12px gap between 32px Back & Drawer buttons keeps their 44px tap-targets edge-to-edge without overlap */}
             <div className={cn('flex items-center shrink-0', isMobile && 'gap-3')}>
-=======
-            <button
-              onClick={up}
-              className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
-              style={{ color: 'var(--color-text-primary)' }}
-              title={
-                activeAgentId !== 'main'
-                  ? activeAgent?.ownerTaskId
-                    ? t('chat.backToWorkflow', 'Back to workflow')
-                    : t('chat.backToMain', 'Back to main')
-                  : state?.fromThreadId
-                    ? (state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
-                    : t('workspace.backToThreads')
-              }
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            {isMobile && (
->>>>>>> upstream/main
               <button
                 onClick={up}
-                className={cn('rounded-md transition-colors shrink-0', isMobile ? 'p-1.5 tap-target' : 'p-2')}
+                className={cn('rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)', isMobile ? 'p-1.5 tap-target' : 'p-2')}
                 style={{ color: 'var(--color-text-primary)' }}
                 title={
                   activeAgentId !== 'main'
@@ -2082,15 +2001,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       ? (state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
                       : t('workspace.backToThreads')
                 }
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
               {isMobile && (
                 <button
                   onClick={() => setNavPanelVisible(true)}
-                  className="p-1.5 tap-target rounded-md transition-colors shrink-0"
+                  className="p-1.5 tap-target rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
                   style={{ color: 'var(--color-text-primary)' }}
                   title={t('sidebar.menu')}
                 >
@@ -2162,11 +2079,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 onPointerEnter={() => { void loadFilePanel(); }}
                 onFocus={() => { void loadFilePanel(); }}
                 aria-pressed={rightPanelType === 'file'}
-<<<<<<< HEAD
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-1.5 tap-target rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
-=======
-                className="transition-colors hover:bg-(--color-border-muted) p-2 rounded-md md:p-1.5 md:-mr-2 md:rounded-[4px]"
->>>>>>> upstream/main
                 style={{ color: 'var(--color-text-primary)' }}
                 title={t('chat.workspaceFiles')}
                 aria-label={t('chat.workspaceFiles')}
@@ -2177,7 +2090,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           </div>
         </div>
 
-<<<<<<< HEAD
         {/* DALTON-HOOK(mobile-web): dedicated sub-row for colleague access banner on phones */}
         {isMobile && teamReadOnly.isColleague && (
           <div className="px-3 py-1.5 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
@@ -2185,10 +2097,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           </div>
         )}
 
-        {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} isMobile={isMobile} />}
-=======
         {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} />}
->>>>>>> upstream/main
         {shareDialog}
 
         {/* Content area: Chat Window (+ nav drawer on mobile — desktop nav
@@ -2348,57 +2257,17 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 </ScrollArea>
               ) : activeAgent ? (
                 <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
-<<<<<<< HEAD
-                  <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
-                    <div className="w-full max-w-3xl space-y-2.5">
-                      {/* Task description as header */}
-                      {activeAgent.description && (
-                        <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.8125rem', fontWeight: 500 }}>
-                          {activeAgent.description}
-                        </div>
-                      )}
-                      {/* The prompt as a user bubble, the one the transcript draws.
-                          Only until the transcript's own epoch-opening user bubble
-                          arrives: new task streams open with the run's instruction as
-                          a user_message, so rendering both would duplicate it. Legacy
-                          tasks (no opener) keep the static bubble. */}
-                      {activeAgent.prompt && activeAgent.messages?.[0]?.role !== 'user' && (
-                        <div className="flex justify-end">
-                          <UserBubble provenance={MAIN_AGENT_PROVENANCE} isMobile={isMobile} className="max-w-[80%]">
-                            <Markdown
-                              variant="chat"
-                              content={normalizeSubagentText(activeAgent.prompt)}
-                              className="text-sm leading-relaxed"
-                            />
-                          </UserBubble>
-                        </div>
-                      )}
-                      {/* Messages — reuse MessageList */}
-                      {(activeAgent.messages?.length ?? 0) > 0 && (
-                        <div style={{ borderTop: '0.5px solid var(--color-border-muted)', paddingTop: '8px' }}>
-                          <MessageActionsProvider actions={subagentMessageActions}>
-                            {/* Keyed per agent: which folds are open is one
-                                transcript's state, and every subagent numbers
-                                its turns from 0. */}
-                            <DispatchStatusProvider key={activeAgentId}><AgentLaneContext value={activeAgentId}>
-                              <MessageList
-                                messages={activeAgent.messages as MessageRecord[]}
-                                isSubagentView={true}
-                                isLoading={subagentTurnLive}
-                                // DALTON-HOOK(workspace-sharing-settings): render subagent message cards in read-only mode for colleagues while preserving file cards
-                                // DALTON-HOOK(colleague-dispatch): also render subagent message cards read-only on foreign-owned threads
-                                readOnly={isThreadReadOnly}
-                                allowFiles={isThreadReadOnly}
-                              />
-                            </AgentLaneContext></DispatchStatusProvider>
-                          </MessageActionsProvider>
-                        </div>
-                      )}
-                    </div>
-=======
                   <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
-                    <SubagentTranscript agent={activeAgent} threadId={savedThreadId} navigation={subagentMessageActions} live={subagentTurnLive} />
->>>>>>> upstream/main
+                    <SubagentTranscript
+                      agent={activeAgent}
+                      threadId={savedThreadId}
+                      navigation={subagentMessageActions}
+                      live={subagentTurnLive}
+                      // DALTON-HOOK(workspace-sharing-settings): render subagent message cards in read-only mode for colleagues while preserving file cards
+                      // DALTON-HOOK(colleague-dispatch): also render subagent message cards read-only on foreign-owned threads
+                      readOnly={isThreadReadOnly}
+                      allowFiles={isThreadReadOnly}
+                    />
                   </div>
                 </ScrollArea>
               ) : (
@@ -2554,12 +2423,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   // the run detail above is their whole surface.
                   <SubagentStatusBar
                     agent={activeAgent}
-<<<<<<< HEAD
-                    // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel (or workflow child drill-in), falling back to upstream admission model when absent.
-                    model={resolveSubagentDisplayModel(latestRun(getTaskRuns(activeAgent.id)), activeAgent.finalModel)}
-=======
                     model={activeAgent.model}
->>>>>>> upstream/main
                     onSendInstruction={handleSubagentInstruction}
                   />
                 ) : null}

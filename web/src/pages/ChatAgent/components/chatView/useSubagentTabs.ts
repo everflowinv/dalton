@@ -99,78 +99,7 @@ export function useSubagentTabs({
     }
   }, [saveScrollPosition, threadId, workspaceId, navigate, activeAgentIdRef, resolvedThreadIdRef, setActiveAgentId]);
 
-<<<<<<< HEAD
-  // Ensure new active agents are visible (remove from hidden list)
-  useEffect(() => {
-    Object.entries(cards).forEach(([cardId, card]) => {
-      if (cardId.startsWith('subagent-')) {
-        const agentId = cardId.replace('subagent-', '');
-        const isNewActiveAgent = card.subagentData?.isActive !== false && !card.subagentData?.isHistory;
-
-        // If this is a new active agent, remove it from hidden list
-        if (isNewActiveAgent && hiddenAgentIds.has(agentId)) {
-          setHiddenAgentIds((prev) => {
-            const newSet = new Set(prev);
-            newSet.delete(agentId);
-            return newSet;
-          });
-        }
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards]);
-
-  // Convert cards to agents array for sidebar (memoized to avoid re-renders)
-  const { allSubagents, subagentAgents, excessSubagents } = useMemo(() => {
-    const maxSubagents = 11;
-    const all = Object.entries(cards)
-      .filter(([cardId]) => cardId.startsWith('subagent-'))
-      .map(([cardId, card]): AgentInfo => {
-        const sd = card.subagentData;
-        const id = cardId.replace('subagent-', '');
-        // Only the live stream stamps a display id; a card opened from history
-        // has none, and its id still names the task.
-        const taskId = taskIdFromAgentId(id);
-        return {
-          id,
-          name: sd?.displayId || (taskId ? `Task-${taskId}` : t('chat.worker')),
-          taskId: sd?.taskId || sd?.agentId || '',
-          description: sd?.description || '',
-          prompt: sd?.prompt || '',
-          type: sd?.type || 'general-purpose',
-          // Missing status = not-yet-known → 'initializing' (deriveSubagentStatus
-          // promotes it to running once messages exist); never default to a live
-          // 'active' that would paint a status-less card as Running.
-          status: sd?.status || 'initializing',
-          error: sd?.error,
-          toolCalls: countToolCalls(sd?.messages),
-          tokenUsage: sd?.tokenUsage ?? ZERO_USAGE,
-          currentTool: sd?.currentTool || '',
-          messages: sd?.messages || [],
-          isActive: sd?.isActive !== false,
-          isMainAgent: false,
-          ownerTaskId: sd?.ownerTaskId,
-          workflowRun: sd?.workflowRun,
-          // DALTON-HOOK(subagent-actual-model): workflow child drill-in fallback when getTaskRuns has no entry.
-          finalModel: sd?.finalModel as import('@/types/chat').RunModel | undefined,
-        };
-      })
-      .reverse();
-    // Workflow-owned children stay out of the sidebar — the run's card is
-    // their surface; they open via its drill-in (activeAgent falls back to
-    // the unfiltered list so a hidden child can still be the active tab).
-    const visible = all.filter(
-      agent => !hiddenAgentIds.has(agent.id) && !agent.ownerTaskId
-    );
-    return {
-      allSubagents: all,
-      subagentAgents: visible.slice(0, maxSubagents),
-      excessSubagents: visible.slice(maxSubagents),
-    };
-  }, [cards, hiddenAgentIds, t]);
-=======
   const getAgent = useAgentReader(cards, historyEntries, getTaskRuns);
->>>>>>> upstream/main
 
   // Per-subagent telemetry resolver consumed by MessageList. Maps a message
   // segment's `subagentId` (a toolCallId) through `resolveSubagentIdToAgentId`
@@ -229,22 +158,6 @@ export function useSubagentTabs({
     // 3. Override description (from inline card click — only used when card has
     //    no description yet, e.g., first open of a newly spawned task)
     const cardId = `subagent-${agentId}`;
-<<<<<<< HEAD
-    const existingDescription = cards[cardId]?.subagentData?.description;
-    const existingPrompt = cards[cardId]?.subagentData?.prompt;
-    const existingType = cards[cardId]?.subagentData?.type;
-    const existingStatus = cards[cardId]?.subagentData?.status;
-    const existingOwner = cards[cardId]?.subagentData?.ownerTaskId;
-    const existingFinalModel = cards[cardId]?.subagentData?.finalModel as import('@/types/chat').RunModel | undefined;
-    const finalDescription = history?.description || existingDescription || overrides.description || '';
-    const finalPrompt = history?.prompt || existingPrompt || overrides.prompt || '';
-    const finalType = history?.type || existingType || overrides.type || 'general-purpose';
-    // Workflow ownership: history is authoritative, but the drill-in click
-    // (overrides) covers replayed threads whose child lanes have no history
-    // entry — the owner drives back-navigation and sidebar hiding.
-    const finalOwner = history?.ownerTaskId || existingOwner || overrides.ownerTaskId;
-    const finalModel = overrides.finalModel || existingFinalModel; // DALTON-HOOK(subagent-actual-model)
-=======
     const existingCard = cards[cardId]?.subagentData;
     const existingStatus = existingCard?.status;
     const finalDescription = history?.description || existingCard?.description || overrides.description || '';
@@ -254,7 +167,8 @@ export function useSubagentTabs({
     // (overrides) covers replayed threads whose child lanes have no history
     // entry — the owner drives back-navigation.
     const finalOwner = history?.ownerTaskId || existingCard?.ownerTaskId || overrides.ownerTaskId;
->>>>>>> upstream/main
+    const existingFinalModel = existingCard?.finalModel as import('@/types/chat').RunModel | undefined;
+    const finalModel = overrides.finalModel || existingFinalModel; // DALTON-HOOK(subagent-actual-model)
     // A card that already settled terminal is authoritative: never downgrade it to
     // a stale non-terminal history value (a history entry can still read 'running'
     // when the ledger hasn't refreshed locally yet). A genuine resume — a separate
@@ -285,16 +199,9 @@ export function useSubagentTabs({
       isActive: !history && (isLive || !isTerminalStatus(finalStatus)),
     };
     if (finalOwner) updateData.ownerTaskId = finalOwner;
-<<<<<<< HEAD
     if (finalModel) updateData.finalModel = finalModel; // DALTON-HOOK(subagent-actual-model)
-    if (isLive) {
-      // Card is actively streaming — preserve its current status and currentTool.
-      // Overwriting these causes a brief "completed" flash in the SubagentStatusBar.
-    } else {
-=======
     // Preserve the live status and tool while the task is streaming.
     if (!isLive) {
->>>>>>> upstream/main
       updateData.status = finalStatus;
       updateData.currentTool = '';
       if (finalError) updateData.error = finalError;
@@ -385,45 +292,6 @@ export function useSubagentTabs({
     return task;
   });
 
-<<<<<<< HEAD
-  // Open subagent task (navigate to subagent tab) - shared between MessageList and DetailPanel
-  const handleOpenSubagentTask = useCallback((subagentInfo: SubagentInfo) => {
-    const { subagentId, description, prompt, type, status, ownerTaskId, finalModel } = subagentInfo; // DALTON-HOOK(subagent-actual-model)
-    // Resolve subagentId (may be toolCallId from segment) to stable agent_id for card operations
-    const agentId = resolveSubagentIdToAgentId
-      ? resolveSubagentIdToAgentId(subagentId)
-      : subagentId;
-
-    if (!updateSubagentCard) {
-      console.error('[ChatView] updateSubagentCard is not defined!');
-      return;
-    }
-
-    refreshSubagentCard(agentId, { description, prompt, type, status, ownerTaskId, finalModel });
-    void hydrateTaskStatusIfStale(agentId);
-    hydrateTranscriptThenRefresh(agentId, { description, prompt, type, status, ownerTaskId });
-
-    // Drill-down from the owning workflow's tab pushes history so browser
-    // back returns to the workflow view, not the main chat.
-    const isDrillDown = !!ownerTaskId && ownerTaskId === activeAgentIdRef.current;
-    switchAgent(agentId, { push: isDrillDown });
-  }, [resolveSubagentIdToAgentId, updateSubagentCard, refreshSubagentCard, hydrateTaskStatusIfStale, hydrateTranscriptThenRefresh, switchAgent, activeAgentIdRef]);
-
-  // Handle removing an agent from sidebar (just hide from display, don't
-  // affect state). Stable for the same bridge reason as handleSelectAgent.
-  const handleRemoveAgent = useStableHandler((agentId: string) => {
-    // Add to hidden set
-    setHiddenAgentIds((prev) => {
-      const newSet = new Set(prev);
-      newSet.add(agentId);
-      return newSet;
-    });
-
-    // If the removed agent was active, fallback to main (preserving main's scroll position)
-    if (activeAgentIdRef.current === agentId) {
-      switchAgent('main');
-    }
-=======
   const handleOpenSubagentTask = useStableHandler((info: SubagentInfo) => {
     const agentId = resolveSubagentIdToAgentId(info.subagentId);
     const task = prepareTask(agentId, info);
@@ -434,7 +302,6 @@ export function useSubagentTabs({
       return;
     }
     switchAgent(agentId, { push: info.ownerTaskId === activeAgentIdRef.current });
->>>>>>> upstream/main
   });
 
   // Sync activeAgentId with URL-derived initialTaskId (browser back/forward)

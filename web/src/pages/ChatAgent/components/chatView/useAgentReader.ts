@@ -5,6 +5,7 @@ import type { SubagentHistorySnapshot } from '../../session/subagents/historySto
 import { countToolCalls } from '../../session/subagents/subagentMetrics';
 import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
+import { resolveSubagentDisplayModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
 import { taskIdFromAgentId } from '../../utils/agentId';
 import { ZERO_USAGE } from '../../utils/tokenUsage';
 import type { AgentInfo, SubagentMessage } from './types';
@@ -19,13 +20,24 @@ export function useAgentReader(
   const { t } = useTranslation();
   const worker = t('chat.worker');
   const project = useMemo(() => createAgentProjector(worker), [worker]);
-  return useCallback((id: string) => project(
-    id, cards[`subagent-${id}`]?.subagentData, history?.[id], latestRun(runsOf?.(id) ?? [])?.model,
-  ), [cards, history, runsOf, project]);
+  return useCallback((id: string) => {
+    const card = cards[`subagent-${id}`]?.subagentData;
+    // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel (or card drill-in fallback) over admission model
+    const model = resolveSubagentDisplayModel(
+      latestRun(runsOf?.(id) ?? []),
+      card?.finalModel as AgentInfo['model'] | undefined,
+    );
+    return project(id, card, history?.[id], model);
+  }, [cards, history, runsOf, project]);
 }
 
 type CardData = UseCardStateResult['cards'][string]['subagentData'];
 type HistoryEntry = SubagentHistorySnapshot['entries'][string];
+
+// DALTON-HOOK(subagent-actual-model): value equality for RunModel so cached AgentInfo stays stable
+function sameRunModel(a: AgentInfo['model'], b: AgentInfo['model']): boolean {
+  return a?.id === b?.id && a?.provider === b?.provider && a?.effort === b?.effort && a?.displayName === b?.displayName;
+}
 
 function createAgentProjector(worker: string) {
   const cache = new WeakMap<object, { source: object; agent: AgentInfo }>();
@@ -36,7 +48,7 @@ function createAgentProjector(worker: string) {
     if (!source) return undefined;
     const key = card ?? source;
     const kept = cache.get(key);
-    if (kept?.source === source && kept.agent.model === model) return kept.agent;
+    if (kept?.source === source && sameRunModel(kept.agent.model, model)) return kept.agent;
     const taskId = taskIdFromAgentId(id);
     const messages = (source.messages ?? []) as SubagentMessage[];
     const sameOutcome = !card || card.status === source.status;

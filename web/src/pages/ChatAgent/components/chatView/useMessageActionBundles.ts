@@ -170,12 +170,7 @@ export function useMessageActionBundles(src: MessageActionSources): {
     downloadKeyFor: stable.downloadKeyFor,
     onToolCallDetailClick: stable.onToolCallDetailClick,
     onOpenPackTab: stable.onOpenPackTab,
-<<<<<<< HEAD
-    ...(!readOnly ? { onSendNow: task.onSendNow } : {}), // DALTON-HOOK(team-sharing)
-  }), [stable, task, publishAllowed, readOnly]);
-=======
-  }), [stable]);
->>>>>>> upstream/main
+  }), [stable, publishAllowed]);
 
   return { messageActions, subagentMessageActions };
 }

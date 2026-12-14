@@ -205,13 +205,8 @@ export function taskRoster({
       name: draft.name,
       description: draft.description,
       type: draft.type,
-<<<<<<< HEAD
       // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel, falling back to upstream admission model when absent.
       model: resolveSubagentDisplayModel(latestRun(runsOf(id))),
-      isMainAgent: false,
-=======
-      model: latestRun(runsOf(id))?.model,
->>>>>>> upstream/main
       status: draft.status,
       running,
       lastActivityMs: draft.lastActivityMs,
