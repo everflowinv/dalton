@@ -465,13 +465,68 @@ def test_render_and_check_material_day_with_partial_gaps_and_earnings(tmp_path: 
     )
     assert _run_cli(["ingest", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10", "--input", "in.json"])[0] == 0
 
-    code_r, res_r = _run_cli(["render", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10"])
+    takeaway = "英伟达上调机架出货预期 15%，算力链景气延续"
+    code_r, res_r = _run_cli(
+        [
+            "render",
+            "--workspace-dir",
+            str(tmp_path),
+            "--json",
+            "--date",
+            "2026-12-10",
+            "--key-takeaway",
+            takeaway,
+        ]
+    )
     assert code_r == 0 and res_r["ok"] is True
     assert res_r["is_quiet"] is False and res_r["material"] == "yes"
     assert res_r["highlights_path"] == "reports/ai-chain/2026-12-10-highlights.md"
+    assert res_r["cards_path"] == "reports/ai-chain/2026-12-10-cards.json"
     assert res_r["upcoming_earnings_count"] == 1
     assert any(g["source"] == "alphaengine" for g in res_r["data_gaps"])
-    assert not (tmp_path / "reports" / "ai-chain" / "2026-12-10-cards.json").exists()
+
+    hl_text = (tmp_path / res_r["highlights_path"]).read_text(encoding="utf-8")
+    hl_paragraphs = [p.strip() for p in hl_text.strip().split("\n\n") if p.strip()]
+    assert hl_paragraphs[0] == "# AI 产业链日报｜2026-12-10"
+    assert hl_paragraphs[1] == f"**核心要点**：{takeaway}"
+    assert hl_paragraphs[2].startswith("高优先级 1 条，中优先级 0 条")
+    assert hl_paragraphs[3].startswith("### 1. [高优先级]")
+    assert hl_paragraphs[-2] == "## 数据源异常"
+    assert hl_paragraphs[-1].startswith("- 🟡 **alphaengine**：")
+    hl_positions = [
+        hl_text.index("# AI 产业链日报｜2026-12-10"),
+        hl_text.index(f"**核心要点**：{takeaway}"),
+        hl_text.index("高优先级 1 条，中优先级 0 条"),
+        hl_text.index("### 1. [高优先级]"),
+        hl_text.index("## 即将公布财报"),
+        hl_text.index("- 🟡 **alphaengine**：请求超时"),
+    ]
+    assert hl_positions == sorted(hl_positions)
+
+    cards_file = tmp_path / res_r["cards_path"]
+    assert cards_file.is_file()
+    cards = json.loads(cards_file.read_text(encoding="utf-8"))
+    assert isinstance(cards, list) and len(cards) >= 1
+    first_card = cards[0]
+    assert first_card["schema"] == "2.0"
+    assert first_card["header"]["title"]["content"] == "AI 产业链日报｜2026-12-10"
+    first_elements = first_card["body"]["elements"]
+    assert isinstance(first_elements, list) and len(first_elements) >= 1
+    assert f"**核心要点**：{takeaway}" in first_elements[0]["content"]
+    card_body_text = "\n\n".join(
+        el["content"]
+        for card in cards
+        for el in card["body"]["elements"]
+        if isinstance(el.get("content"), str)
+    )
+    card_positions = [
+        card_body_text.index(f"**核心要点**：{takeaway}"),
+        card_body_text.index("高优先级 1 条，中优先级 0 条"),
+        card_body_text.index("1. [高优先级]"),
+        card_body_text.index("即将公布财报"),
+        card_body_text.index("🟡 **alphaengine**：请求超时"),
+    ]
+    assert card_positions == sorted(card_positions)
 
     md_text = (tmp_path / res_r["report_path"]).read_text(encoding="utf-8")
     assert "## 即将公布财报" in md_text and "2026-12-11：博通（AVGO）（AMC）" in md_text
@@ -483,6 +538,119 @@ def test_render_and_check_material_day_with_partial_gaps_and_earnings(tmp_path: 
     # Literal "（平静日）" in summary must NOT fool check into treating this as a quiet day.
     code_c, res_c = _run_cli(["check", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10"])
     assert code_c == 0 and res_c["ok"] is True and res_c["is_quiet"] is False and res_c["errors"] == []
+
+    # A non-quiet day without its cards file fails check.
+    cards_file.unlink()
+    code_nc, res_nc = _run_cli(["check", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10"])
+    assert res_nc["ok"] is False and any("missing cards file" in e for e in res_nc["errors"])
+
+
+def test_render_key_takeaway_validation_and_check_requirement(tmp_path: Path) -> None:
+    inp = tmp_path / "m.json"
+    inp.write_text(
+        json.dumps(
+            {
+                "report_date": "2026-12-10",
+                "events": [
+                    {
+                        "source": "sec",
+                        "source_id": "0001045810-26-000301",
+                        "severity": "high",
+                        "company_id": "NVDA-US",
+                        "title": "季度指引上调",
+                        "quantified_delta": "下季收入指引中值上调 8%",
+                        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000301/index.htm",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert _run_cli(["ingest", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10", "--input", "m.json"])[0] == 0
+
+    report_file = tmp_path / "reports" / "ai-chain" / "2026-12-10.md"
+    hl_file = tmp_path / "reports" / "ai-chain" / "2026-12-10-highlights.md"
+    cards_file = tmp_path / "reports" / "ai-chain" / "2026-12-10-cards.json"
+
+    # Missing or whitespace-only --key-takeaway on a non-quiet day fails without writing files.
+    for extra in ([], ["--key-takeaway", "   "]):
+        code, res = _run_cli(["render", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10", *extra])
+        assert code == 1 and res["ok"] is False and res["code"] == "missing_key_takeaway"
+        assert not report_file.exists() and not hl_file.exists() and not cards_file.exists()
+
+    # Over-length (>120 chars), multiline, and unsafe text are rejected without writing files.
+    for bad_takeaway in (
+        "涨" * 121,
+        "第一行要点\n第二行要点",
+        "第一行要点\r第二行要点",
+        "英伟达指引上调，转发到 oc_0123456789abcdef012345",
+        "英伟达指引上调，见 [详情](https://example.com/fake)",
+    ):
+        code, res = _run_cli(
+            [
+                "render",
+                "--workspace-dir",
+                str(tmp_path),
+                "--json",
+                "--date",
+                "2026-12-10",
+                "--key-takeaway",
+                bad_takeaway,
+            ]
+        )
+        assert code == 1 and res["ok"] is False and res["code"] == "invalid_key_takeaway"
+        assert not report_file.exists() and not hl_file.exists() and not cards_file.exists()
+
+    # Exact 120 chars with surrounding whitespace is accepted and stripped.
+    valid_120 = "算" * 120
+    code_ok, res_ok = _run_cli(
+        [
+            "render",
+            "--workspace-dir",
+            str(tmp_path),
+            "--json",
+            "--date",
+            "2026-12-10",
+            "--key-takeaway",
+            f"  {valid_120}  ",
+        ]
+    )
+    assert code_ok == 0 and res_ok["ok"] is True
+    assert f"**核心要点**：{valid_120}\n" in hl_file.read_text(encoding="utf-8")
+
+    # Removing the key takeaway line causes `check` to fail.
+    stripped_hl = "\n".join(
+        ln for ln in hl_file.read_text(encoding="utf-8").splitlines() if not ln.startswith("**核心要点**：")
+    )
+    hl_file.write_text(stripped_hl + "\n", encoding="utf-8")
+    code_chk, res_chk = _run_cli(["check", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-10"])
+    assert code_chk == 1 and res_chk["ok"] is False
+    assert any("key takeaway" in e for e in res_chk["errors"])
+
+
+def test_render_quiet_day_removes_stale_cards_and_ignores_key_takeaway(tmp_path: Path) -> None:
+    stale_cards = tmp_path / "reports" / "ai-chain" / "2026-12-12-cards.json"
+    stale_cards.parent.mkdir(parents=True, exist_ok=True)
+    stale_cards.write_text('[{"schema": "2.0"}]\n', encoding="utf-8")
+
+    code_r, res_r = _run_cli(
+        [
+            "render",
+            "--workspace-dir",
+            str(tmp_path),
+            "--json",
+            "--date",
+            "2026-12-12",
+            "--key-takeaway",
+            "平静日忽略\n多行也不会报错",
+        ]
+    )
+    assert code_r == 0 and res_r["ok"] is True
+    assert res_r["is_quiet"] is True
+    assert res_r["highlights_path"] is None
+    assert res_r["cards_path"] is None
+    assert not stale_cards.exists()
 
 
 def test_render_quiet_day_with_earnings_and_preserves_bad_url_for_check(tmp_path: Path) -> None:
@@ -500,7 +668,8 @@ def test_render_quiet_day_with_earnings_and_preserves_bad_url_for_check(tmp_path
     )
     assert _run_cli(["ingest", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11", "--input", "q.json"])[0] == 0
     code_r, res_r = _run_cli(["render", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11"])
-    assert code_r == 0 and res_r["is_quiet"] is True and res_r["material"] == "no" and res_r["highlights_path"] is None
+    assert code_r == 0 and res_r["is_quiet"] is True and res_r["material"] == "no" and res_r["highlights_path"] is None and res_r["cards_path"] is None
+    assert not (tmp_path / "reports" / "ai-chain" / "2026-12-11-cards.json").exists()
     code_c, res_c = _run_cli(["check", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11"])
     assert code_c == 0 and res_c["ok"] is True and res_c["is_quiet"] is True
 
@@ -520,7 +689,9 @@ def test_render_quiet_day_with_earnings_and_preserves_bad_url_for_check(tmp_path
         + "\n",
         encoding="utf-8",
     )
-    assert _run_cli(["render", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11"])[0] == 0
+    assert _run_cli(
+        ["render", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11", "--key-takeaway", "英伟达供应更新 +5%，关注后续核验"]
+    )[0] == 0
     code_bad, res_bad = _run_cli(["check", "--workspace-dir", str(tmp_path), "--json", "--date", "2026-12-11"])
     assert code_bad == 1 and res_bad["ok"] is False
     assert any("placeholder host" in e for e in res_bad["errors"])
@@ -599,6 +770,11 @@ def test_skill_files_universe_cron_spec_and_no_recipients() -> None:
     assert "summary_excerpt" in skill_text and "唯一来源" in skill_text
     assert "DALTON_CAP:community_sources" in skill_text
     assert "DALTON_CAP:batch4_connectors" not in skill_text
+    assert "--key-takeaway" in skill_text
+    assert "cards_path" in skill_text
+    assert "cards=CARDS" in skill_text
+    assert "text=HIGHLIGHTS" not in skill_text
+    assert not (SKILL_ROOT / "scripts" / "card_io.py").exists()
 
     for path in SKILL_ROOT.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".yaml", ".yml", ".json"}:

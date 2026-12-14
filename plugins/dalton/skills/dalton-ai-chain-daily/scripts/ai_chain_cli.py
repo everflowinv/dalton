@@ -41,11 +41,14 @@ PRICE_ANOMALY_GATE: dict[str, Any] = {
     "cooldown_trading_days": 5, "severity": "low",
 }
 STALE_ZERO_DAYS_THRESHOLD = 3
+KEY_TAKEAWAY_MAX_CHARS = 120
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
 _REPORT_PROFILES_RE = re.compile(r"""^["']?report_profiles["']?:\s*\[([^\]]*)\]""", re.MULTILINE)
+_REPORT_LABEL_ZH_RE = re.compile(r"""^["']?report_profile_labels["']?:.*?zh-CN:\s*["']([^"']+)["']""", re.MULTILINE)
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]*)\)")
+_KEY_TAKEAWAY_RE = re.compile(r"^\*\*核心要点\*\*：.*\S", re.MULTILINE)
 _FORBIDDEN_PATTERNS = (
     ("feishu_chat_id", re.compile(r"(?<![A-Za-z0-9_])oc_[0-9a-f]{10,}", re.IGNORECASE)),
     ("feishu_user_id", re.compile(r"(?<![A-Za-z0-9_])ou_[0-9a-f]{10,}", re.IGNORECASE)),
@@ -67,14 +70,22 @@ def _s(mapping: dict[str, Any], key: str, default: str = "") -> str:
     return str(mapping.get(key) or default).strip()
 
 
-def _read_report_profile() -> str:
+def _read_report_meta() -> tuple[str, str]:
     skill_md = SKILL_ROOT / "SKILL.md"
     m = _FRONTMATTER_RE.match(skill_md.read_text(encoding="utf-8")) if skill_md.is_file() else None
-    p = _REPORT_PROFILES_RE.search(m.group(1)) if m else None
+    fm = m.group(1) if m else ""
+    p = _REPORT_PROFILES_RE.search(fm) if fm else None
     profiles = [x.strip().strip("\"'") for x in p.group(1).split(",") if x.strip()] if p else []
     if not profiles:
         raise CliError("report_profiles missing from SKILL.md frontmatter.", code="missing_report_profile")
-    return profiles[0]
+    lbl = _REPORT_LABEL_ZH_RE.search(fm)
+    if not lbl:
+        raise CliError("report_profile_labels zh-CN missing from SKILL.md frontmatter.", code="missing_report_label")
+    return profiles[0], lbl.group(1).strip()
+
+
+def _read_report_profile() -> str:
+    return _read_report_meta()[0]
 
 def _resolve_workspace(raw: str | None) -> Path:
     if not raw or not raw.strip():
@@ -194,6 +205,35 @@ def _check_text_safety(text: str, label: str, errors: list[str]) -> int:
     return len(matches)
 
 
+def _load_card_renderer() -> Any:
+    # dalton-conventions is installed next to this skill (declared in depends_on_skills).
+    path = SKILL_ROOT.parent / "dalton-conventions" / "scripts" / "render_card.py"
+    spec = importlib.util.spec_from_file_location("dalton_conventions_render_card", path)
+    if not path.is_file() or spec is None or spec.loader is None:
+        raise CliError(f"Shared card renderer not found: {path}", code="missing_card_renderer")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _validate_key_takeaway(raw: str | None) -> str:
+    if raw is None or not raw.strip():
+        raise CliError("Non-quiet report requires non-empty --key-takeaway.", code="missing_key_takeaway")
+    if "\n" in raw or "\r" in raw:
+        raise CliError("--key-takeaway must be a single line without newlines.", code="invalid_key_takeaway")
+    text = raw.strip()
+    if len(text) > KEY_TAKEAWAY_MAX_CHARS:
+        raise CliError(
+            f"--key-takeaway exceeds {KEY_TAKEAWAY_MAX_CHARS} characters ({len(text)}).",
+            code="invalid_key_takeaway",
+        )
+    errors: list[str] = []
+    _check_text_safety(text, "key_takeaway", errors)
+    if errors:
+        raise CliError("; ".join(errors), code="invalid_key_takeaway")
+    return text
+
+
 def _read_json(workspace: Path, rel: Path) -> dict[str, Any]:
     path = _resolve_in_workspace(workspace, rel)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -256,7 +296,7 @@ def cmd_plan(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "ok": True, "command": "plan", "workspace_dir": str(workspace), "report_profile": profile, "report_run_id": f"{profile}-{report_date}",
         "window": {"tz": "America/New_York", "report_date": report_date, "weekday": _WEEKDAY_ZH[report_day.weekday()], "lookback_days": lookback, "start_date": start_date, "end_date": report_date, "start_iso": start_dt.isoformat(), "end_iso": end_dt.isoformat(), "start_time_utc": start_utc, "end_time_utc": end_utc, "window_note": window_note},
-        "paths": {"events_ledger": str(EVENTS_REL), "source_health": str(HEALTH_REL), "upcoming_earnings": str(EARNINGS_REL), "input_bundle": f"state/ai-chain/runs/{report_date}-input.json", "report_md": str(REPORTS_DIR_REL / f"{report_date}.md"), "highlights_md": str(REPORTS_DIR_REL / f"{report_date}-highlights.md")},
+        "paths": {"events_ledger": str(EVENTS_REL), "source_health": str(HEALTH_REL), "upcoming_earnings": str(EARNINGS_REL), "input_bundle": f"state/ai-chain/runs/{report_date}-input.json", "report_md": str(REPORTS_DIR_REL / f"{report_date}.md"), "highlights_md": str(REPORTS_DIR_REL / f"{report_date}-highlights.md"), "cards_json": str(REPORTS_DIR_REL / f"{report_date}-cards.json")},
         "queries": {
             "sec": {"plugin": "dalton_sec", "tool": "dalton_sec.list_filings", "forms": "8-K,6-K,10-Q,10-K,20-F", "limit": 10, "start_date": start_date, "end_date": report_date, "tickers": sec_tickers},
             "research_all": {"plugin": "dalton_research_all", "tool": "dalton_research_all.search", "read_tool": "dalton_research_all.read", "start": start_date, "end": report_date, "limit": 20, "queries": ["AI supply chain CoWoS HBM4 packaging capacity", "hyperscaler AI capex data center buildout GPU allocation", "AI optical transceiver 1.6T CPO switch networking", "AI server PCB substrate ABF power cooling", "semicap WFE EUV lithography foundry expansion"]},
@@ -490,9 +530,10 @@ def _collect_data_gaps(health: dict[str, dict[str, Any]], report_date: str, stal
 
 def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     workspace = _resolve_workspace(args.workspace_dir)
-    profile = _read_report_profile()
+    profile, report_label = _read_report_meta()
     report_date = args.date or datetime.now(ET_TZ).date().isoformat()
     _parse_date(report_date)
+    report_title = f"{report_label}｜{report_date}"
 
     sev_rank = {"high": 0, "medium": 1, "low": 2}
     day_records = sorted(
@@ -505,6 +546,7 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     price_moves = [e for e in low if e.get("source") == "price" or e.get("kind") == "price_move"]
     other_low = [e for e in low if e not in price_moves]
     material_events, is_quiet = high + medium, not (high or medium)
+    key_takeaway = "" if is_quiet else _validate_key_takeaway(getattr(args, "key_takeaway", None))
 
     health = _read_json(workspace, HEALTH_REL)
     stale = _compute_stale_sources(health, as_of_date=report_date)
@@ -517,7 +559,7 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
         for i in upcoming
     ]
 
-    md: list[str] = [f"# AI 产业链日报｜{report_date}", ""]
+    md: list[str] = [f"# {report_title}", ""]
     if data_gaps:
         md += ["## 数据源异常", "", *(f"- 🟡 **{g['source']}**：{g['reason']}" for g in data_gaps), ""]
     verdict = "- 判定结果：平静日（无重要事件，提交 material=no）" if is_quiet else f"- 判定结果：有重要事件（重要事件 {len(material_events)} 条）"
@@ -562,25 +604,50 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
 
     report_path = _resolve_in_workspace(workspace, REPORTS_DIR_REL / f"{report_date}.md")
     hl_path = _resolve_in_workspace(workspace, REPORTS_DIR_REL / f"{report_date}-highlights.md")
+    cards_path = _resolve_in_workspace(workspace, REPORTS_DIR_REL / f"{report_date}-cards.json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text("\n".join(md), encoding="utf-8")
     if is_quiet:
         hl_path.unlink(missing_ok=True)
+        cards_path.unlink(missing_ok=True)
         hl_rel: str | None = None
+        cards_rel: str | None = None
     else:
-        hl_lines = [f"# AI 产业链日报｜{report_date}", "", f"高优先级 {len(high)} 条，中优先级 {len(medium)} 条，低优先级记账 {len(low)} 条（含价格异动 {len(price_moves)} 条）。", ""]
-        if data_gaps:
-            hl_lines += ["🟡 数据源异常：" + "；".join(f"{g['source']}：{g['reason']}" for g in data_gaps), ""]
-        hl_lines.append("\n\n".join(hl_blocks))
+        hl_lines = [
+            f"# {report_title}",
+            "",
+            f"**核心要点**：{key_takeaway}",
+            "",
+            f"高优先级 {len(high)} 条，中优先级 {len(medium)} 条，低优先级记账 {len(low)} 条（含价格异动 {len(price_moves)} 条）。",
+            "",
+            "\n\n".join(hl_blocks),
+        ]
         if earnings_lines:
             hl_lines += ["", "## 即将公布财报", "", *earnings_lines]
-        hl_path.write_text("\n".join(hl_lines) + "\n", encoding="utf-8")
+        if data_gaps:
+            hl_lines += ["", "## 数据源异常", "", *(f"- 🟡 **{g['source']}**：{g['reason']}" for g in data_gaps)]
+        hl_text = "\n".join(hl_lines) + "\n"
+        hl_path.write_text(hl_text, encoding="utf-8")
         hl_rel = str(hl_path.relative_to(workspace))
+        cards_rel = str(cards_path.relative_to(workspace))
+        cards_path.unlink(missing_ok=True)
+        try:
+            renderer = _load_card_renderer()
+            cards = renderer.markdown_to_card_chunks(
+                markdown=renderer.card_markdown(hl_text),
+                title=report_title,
+                header_template="indigo",
+            )
+            cards_path.write_text(renderer.dump_card(cards), encoding="utf-8")
+        except CliError:
+            raise
+        except Exception as exc:
+            raise CliError(f"Failed to render Feishu cards: {exc}", code="card_render_failed") from exc
 
     return {
         "ok": True, "command": "render", "report_date": report_date, "report_run_id": f"{profile}-{report_date}",
         "is_quiet": is_quiet, "material": "no" if is_quiet else "yes",
-        "report_path": str(report_path.relative_to(workspace)), "highlights_path": hl_rel,
+        "report_path": str(report_path.relative_to(workspace)), "highlights_path": hl_rel, "cards_path": cards_rel,
         "counts": {"total": len(day_records), "high": len(high), "medium": len(medium), "low": len(low), "price_move": len(price_moves)},
         "upcoming_earnings_count": len(upcoming), "data_gaps": data_gaps, "stale_sources": stale,
     }
@@ -588,6 +655,7 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     workspace = _resolve_workspace(args.workspace_dir)
+    _, report_label = _read_report_meta()
     report_date = args.date or datetime.now(ET_TZ).date().isoformat()
     _parse_date(report_date)
     report_path = _resolve_in_workspace(workspace, REPORTS_DIR_REL / f"{report_date}.md")
@@ -599,7 +667,7 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     elif not (report_text := report_path.read_text(encoding="utf-8")).strip():
         errors.append("Report markdown is empty.")
     else:
-        errors.extend(f"Missing required heading: {h}" for h in ("# AI 产业链日报｜", "## 运行汇总", "## 重要事件", "## 即将公布财报", "## 接入明细") if h not in report_text)
+        errors.extend(f"Missing required heading: {h}" for h in (f"# {report_label}｜", "## 运行汇总", "## 重要事件", "## 即将公布财报", "## 接入明细") if h not in report_text)
         links_checked += _check_text_safety(report_text, "report", errors)
 
     is_quiet = "- 判定结果：平静日" in report_text
@@ -611,6 +679,10 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
         elif not is_quiet and not (hl_text := hl_path.read_text(encoding="utf-8")).strip():
             errors.append("Highlights markdown is empty.")
         elif not is_quiet:
+            if not _resolve_in_workspace(workspace, REPORTS_DIR_REL / f"{report_date}-cards.json").is_file():
+                errors.append(f"Non-quiet report missing cards file: {REPORTS_DIR_REL / f'{report_date}-cards.json'}")
+            if not _KEY_TAKEAWAY_RE.search(hl_text):
+                errors.append("Highlights markdown missing key takeaway (**核心要点**：...).")
             links_checked += _check_text_safety(hl_text, "highlights", errors)
 
     return {
@@ -633,6 +705,8 @@ def _build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--date", default=None)
         if name == "ingest":
             sp.add_argument("--input", required=True)
+        elif name == "render":
+            sp.add_argument("--key-takeaway", default=None)
     return parser
 
 

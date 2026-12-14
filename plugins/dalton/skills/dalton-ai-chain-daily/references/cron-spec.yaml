@@ -1,4 +1,4 @@
-# Dalton 对话型自动任务规格。以 Markdown 正文提交，接收方由报告配置决定。
+# Dalton 对话型自动任务规格。投递方式见 SKILL.md 第 5 步，接收方由报告配置决定。
 automations:
   - name: ai-chain-daily
     schedule: "50 8 * * 1-5"
