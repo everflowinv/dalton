@@ -19,6 +19,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OPS_DIR = REPO_ROOT / "scripts" / "dalton" / "ops"
+PROD_DIR = OPS_DIR / "prod"
 sys.path.insert(0, str(OPS_DIR))
 
 import backup_lib  # noqa: E402
@@ -501,7 +502,7 @@ def test_verify_external_mount_and_unmounted_script_refusal(tmp_path: Path) -> N
             mount_root, tmp_path / "internal" / "weekly", is_mount_fn=mock_mounted
         )
 
-    # Subprocess test against real dalton_data_backup.sh with unmounted tmp_path dir.
+    # Subprocess test against real prod/data_backup.sh with unmounted tmp_path dir.
     home_dir = tmp_path / "home"
     home_dir.mkdir()
     alerts_file = home_dir / "Library" / "Logs" / "dalton-offsite-backup-alerts.log"
@@ -523,7 +524,7 @@ def test_verify_external_mount_and_unmounted_script_refusal(tmp_path: Path) -> N
         ext_mount=mount_root,
     )
     res = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(home_dir),
@@ -1127,7 +1128,7 @@ def test_dalton_db_offsite_subprocess_mount_partial_hash_and_cleanup(
 
     # Case 0 (R3): With REAL sys.executable and unmounted ext_mount, DB script MUST fail and NOT fall back to /tmp.
     res_unmounted = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env={
             "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "HOME": str(home_dir),
@@ -1156,7 +1157,7 @@ def test_dalton_db_offsite_subprocess_mount_partial_hash_and_cleanup(
     # Case 1: Drive free space < 2x backup size -> skip upload and emit DRIVE_LOW_SPACE alert.
     about_file.write_text('{"free": 100}\n', encoding="utf-8")
     res_low = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env=sub_env,
         capture_output=True,
         text=True,
@@ -1171,7 +1172,7 @@ def test_dalton_db_offsite_subprocess_mount_partial_hash_and_cleanup(
     # Case 2: Mid-stream rcat failure -> alert emitted AND partial object deleted from remote.
     about_file.write_text('{"free": 100000000}\n', encoding="utf-8")
     res_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env={**sub_env, "FAKE_RCLONE_FAIL": "rcat"},
         capture_output=True,
         text=True,
@@ -1184,7 +1185,7 @@ def test_dalton_db_offsite_subprocess_mount_partial_hash_and_cleanup(
 
     # Case 3: Hash mismatch during verify -> DB_HASH_MISMATCH alert AND partial object deleted.
     res_bad_hash = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env={**sub_env, "FAKE_RCLONE_BAD_HASH": "1"},
         capture_output=True,
         text=True,
@@ -1198,7 +1199,7 @@ def test_dalton_db_offsite_subprocess_mount_partial_hash_and_cleanup(
     # Case 4: Sufficient free space -> rcat --size to .partial-, lsjson + md5 match, moveto final .enc, prune to 7.
     rcat_sizes_log.unlink(missing_ok=True)
     res_ok = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env=sub_env,
         capture_output=True,
         text=True,
@@ -1788,7 +1789,7 @@ sys.exit(1)
 
     # Case 1: docker ps -a failure must abort with DOCKER_LIST_FAILED instead of skipping sandboxes silently.
     res_ps_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={**sub_env, "FAKE_DOCKER_PS_FAIL": "1"},
         capture_output=True,
         text=True,
@@ -1799,7 +1800,7 @@ sys.exit(1)
 
     # Case 2: Hash mismatch on Drive deletes partial and fails.
     res_hash_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={**sub_env, "FAKE_RCLONE_BAD_HASH": "1"},
         capture_output=True,
         text=True,
@@ -1814,7 +1815,7 @@ sys.exit(1)
     # Case 3: Happy path streams MinIO + Sandbox + Redis directly, Redis password only via stdin, 0 local archives.
     try:
         res_ok = subprocess.run(
-            ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+            ["bash", str(PROD_DIR / "data_backup.sh")],
             env=sub_env,
             capture_output=True,
             text=True,
@@ -1938,7 +1939,7 @@ sys.exit(1)
     )
     missing_var_env = {**sub_env, "DALTON_OFFSITE_BACKUP_ENV_FILE": str(missing_env_file)}
     res_missing_var = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env=missing_var_env,
         capture_output=True,
         text=True,
@@ -2227,19 +2228,20 @@ def test_key_rotation_reencrypts_all_files_on_replace_and_delete_rebuild(
     "script_name",
     [
         "dalton_config_git_backup.sh",
-        "dalton_data_backup.sh",
-        "dalton_db_offsite.sh",
+        "prod/data_backup.sh",
+        "prod/db_offsite.sh",
     ],
 )
 def test_early_failure_trap_on_unreadable_or_syntax_error_env_file(
     tmp_path: Path, script_name: str
 ) -> None:
     script = OPS_DIR / script_name
+    safe_name = Path(script_name).name
 
     # Case 1: syntax error in offsite-backup.env -> default alerts log still receives ERROR alert.
-    home1 = tmp_path / f"home_syntax_{script_name}"
+    home1 = tmp_path / f"home_syntax_{safe_name}"
     home1.mkdir()
-    bad_env = tmp_path / f"bad_syntax_{script_name}.env"
+    bad_env = tmp_path / f"bad_syntax_{safe_name}.env"
     bad_env.write_text('DALTON_BROKEN="unterminated quote\n', encoding="utf-8")
 
     res_syntax = subprocess.run(
@@ -2263,11 +2265,11 @@ def test_early_failure_trap_on_unreadable_or_syntax_error_env_file(
     assert "ENV_SYNTAX_ERROR" in alerts1_text
 
     # Case 2: symlink env file -> rejected before sourcing, writes INVALID_ENV_FILE alert.
-    home2 = tmp_path / f"home_symlink_{script_name}"
+    home2 = tmp_path / f"home_symlink_{safe_name}"
     home2.mkdir()
-    real_env = tmp_path / f"real_{script_name}.env"
+    real_env = tmp_path / f"real_{safe_name}.env"
     real_env.write_text("DALTON_FOO=bar\n", encoding="utf-8")
-    sym_env = tmp_path / f"sym_{script_name}.env"
+    sym_env = tmp_path / f"sym_{safe_name}.env"
     sym_env.symlink_to(real_env)
 
     res_sym = subprocess.run(
@@ -2292,9 +2294,9 @@ def test_early_failure_trap_on_unreadable_or_syntax_error_env_file(
 
     # Case 3: unreadable env file (chmod 0000 for non-root user) -> writes ENV_LOAD_FAILED alert.
     if os.geteuid() != 0:
-        home3 = tmp_path / f"home_unreadable_{script_name}"
+        home3 = tmp_path / f"home_unreadable_{safe_name}"
         home3.mkdir()
-        unreadable_env = tmp_path / f"unreadable_{script_name}.env"
+        unreadable_env = tmp_path / f"unreadable_{safe_name}.env"
         unreadable_env.write_text("DALTON_FOO=bar\n", encoding="utf-8")
         os.chmod(unreadable_env, 0o000)
         try:
@@ -2844,7 +2846,7 @@ os.execv({real_tar!r}, ["tar", *sys.argv[1:]])
 
     # Case 1: First tar fails, second succeeds -> zero alerts, .partial deleted once, retry reason logged.
     res_retry_ok = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={**base_env, "FAKE_TAR_FAIL_COUNT": "1"},
         capture_output=True,
         text=True,
@@ -2867,7 +2869,7 @@ os.execv({real_tar!r}, ["tar", *sys.argv[1:]])
     tar_counter.unlink(missing_ok=True)
     delete_log.unlink(missing_ok=True)
     res_retry_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={**base_env, "FAKE_TAR_FAIL_COUNT": "2"},
         capture_output=True,
         text=True,
@@ -2884,7 +2886,7 @@ os.execv({real_tar!r}, ["tar", *sys.argv[1:]])
     tar_counter.unlink(missing_ok=True)
     delete_log.unlink(missing_ok=True)
     res_rcat_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={
             **base_env,
             "FAKE_TAR_FAIL_COUNT": "0",
@@ -2906,7 +2908,7 @@ os.execv({real_tar!r}, ["tar", *sys.argv[1:]])
     tar_counter.unlink(missing_ok=True)
     (prod_var / "corrupt.sqlite").write_bytes(backup_lib.SQLITE_FILE_HEADER + b"\xff" * 200)
     res_snap_fail = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_data_backup.sh")],
+        ["bash", str(PROD_DIR / "data_backup.sh")],
         env={**base_env, "FAKE_TAR_FAIL_COUNT": "0"},
         capture_output=True,
         text=True,
