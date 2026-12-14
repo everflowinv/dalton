@@ -998,6 +998,12 @@ def _classify_exception(
             # outdated client version), so it is a clean failure, not an unknown outcome.
             return "failed", f"http_{status_code}"
         if status_code == 429:
+            from src.dalton.llm.providers.antigravity.client import (
+                is_antigravity_pre_stream_http_429,
+            )
+
+            if is_antigravity_pre_stream_http_429(exc):
+                return "failed", "http_429"
             return "indeterminate", "http_429"
         if status_code >= 500:
             return "indeterminate", f"http_{status_code}"

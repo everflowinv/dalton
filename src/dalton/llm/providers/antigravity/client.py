@@ -219,12 +219,18 @@ class AntigravityApiError(RuntimeError):
         body: str | None = None,
         *,
         mid_stream: bool = False,
+        stream_started: bool | None = None,
+        chunks_received: int | None = None,
     ):
         super().__init__(message)
         self.status = status
         self.status_code = status
         self.body = body
         self.mid_stream = bool(mid_stream)
+        if stream_started is not None:
+            self.stream_started = bool(stream_started)
+        if chunks_received is not None:
+            self.chunks_received = int(chunks_received)
 
 
 # The subscription's quota refusal, as the backend words it (seen 34× on
@@ -352,6 +358,16 @@ def _chunk_carries_output(chunk: AIMessageChunk) -> bool:
         or chunk.tool_call_chunks
         or extra.get("reasoning_content")
         or extra.get("tool_call_chunks")
+    )
+
+
+def is_antigravity_pre_stream_http_429(exc: BaseException | None) -> bool:
+    """Return True only when Antigravity rejected the HTTP request with 429 before SSE reading."""
+    return (
+        isinstance(exc, AntigravityApiError)
+        and exc.status_code == 429
+        and getattr(exc, "stream_started", None) is False
+        and not getattr(exc, "mid_stream", False)
     )
 
 
@@ -581,6 +597,23 @@ def _part_from_block(block: Any) -> dict | None:
     return {"text": _undelivered_placeholder(block)}
 
 
+def _parse_function_call_args(raw_args: Any) -> dict[str, Any]:
+    """Parse an OpenAI Responses ``function_call.arguments`` the way LangChain parses ``tool_calls``."""
+    if isinstance(raw_args, dict):
+        return raw_args
+    if not isinstance(raw_args, str) or not raw_args.strip():
+        return {}
+    from langchain_core.exceptions import OutputParserException
+    from langchain_core.output_parsers.openai_tools import parse_tool_call
+
+    try:
+        parsed = parse_tool_call({"function": {"name": "", "arguments": raw_args}}, return_id=False)
+    except OutputParserException:
+        return {"raw": raw_args}
+    args = (parsed or {}).get("args")
+    return args if isinstance(args, dict) else {"value": args}
+
+
 def _messages_to_gemini(
     messages: Sequence[BaseMessage],
     *,
@@ -701,22 +734,65 @@ def _messages_to_gemini(
         _flush_tool_batch()
         role = "model" if isinstance(message, AIMessage) else "user"
         parts: list[dict] = []
-        # An Anthropic-SDK message names each call twice, as a tool_use block
-        # and in tool_calls; the tool_calls loop below sends it once, signed.
-        listed_ids = {str(c.get("id")) for c in (getattr(message, "tool_calls", None) or []) if c.get("id")}
+        # An Anthropic-SDK or OpenAI Responses message names each call twice, as a
+        # tool_use / function_call block and in tool_calls; the tool_calls loop below
+        # sends each call once, signed. Raw-only function_call blocks fold into that
+        # same tool_calls path in their original block order so call order,
+        # ToolMessage pairing, and signatures stay unified.
+        tool_calls_list = list(getattr(message, "tool_calls", None) or [])
+        listed_by_id: dict[str, dict[str, Any]] = {}
+        for c in tool_calls_list:
+            cid = c.get("id")
+            if cid and str(cid) not in listed_by_id:
+                listed_by_id[str(cid)] = c
+        listed_ids = set(listed_by_id)
         block_calls: list[dict] = []
+        ordered_tool_calls: list[dict[str, Any]] = []
+        placed_tool_call_ids: set[str] = set()
+        seen_raw_fc_ids: set[str] = set()
         for block in _content_blocks(message):
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 if block.get("id") and block.get("name"):
                     tool_call_names[str(block["id"])] = str(block["name"])
                 if str(block.get("id")) in listed_ids:
                     continue
+            if (
+                isinstance(message, AIMessage)
+                and isinstance(block, dict)
+                and block.get("type") == "function_call"
+            ):
+                raw_call_id = block.get("call_id") or block.get("id")
+                call_id_str = str(raw_call_id) if raw_call_id else ""
+                if call_id_str and block.get("name"):
+                    tool_call_names[call_id_str] = str(block["name"])
+                if call_id_str and call_id_str in listed_by_id:
+                    if call_id_str not in placed_tool_call_ids:
+                        ordered_tool_calls.append(listed_by_id[call_id_str])
+                        placed_tool_call_ids.add(call_id_str)
+                    continue
+                if call_id_str and call_id_str in seen_raw_fc_ids:
+                    continue
+                raw_args = block["arguments"] if "arguments" in block else block.get("args")
+                normalized_call: dict[str, Any] = {
+                    "name": str(block.get("name") or ""),
+                    "args": _parse_function_call_args(raw_args),
+                }
+                if call_id_str:
+                    normalized_call["id"] = call_id_str
+                    seen_raw_fc_ids.add(call_id_str)
+                ordered_tool_calls.append(normalized_call)
+                continue
             part = _part_from_block(block)
             if part:
                 if "functionCall" in part:
                     block_calls.append(part)
                 parts.append(part)
         if isinstance(message, AIMessage):
+            for call in tool_calls_list:
+                cid = call.get("id")
+                if cid and str(cid) in placed_tool_call_ids:
+                    continue
+                ordered_tool_calls.append(call)
             last_call_order = {}
             for part_fc in block_calls:
                 block_id = str(part_fc["functionCall"].get("id") or "")
@@ -744,7 +820,7 @@ def _messages_to_gemini(
                 signatures = [sig for sig in signatures if sig not in by_call.values()]
             elif gemini_target:
                 signatures = []
-            for call in message.tool_calls or []:
+            for call in ordered_tool_calls:
                 call_id = call.get("id")
                 call_name = call.get("name", "")
                 if call_id and call_name:
@@ -1216,6 +1292,8 @@ class ChatAntigravity(BaseChatModel):
                     "Reconnect the Google account in Settings.",
                     sub_status,
                     body,
+                    stream_started=False,
+                    chunks_received=0,
                 )
         except json.JSONDecodeError:
             pass
@@ -1223,6 +1301,8 @@ class ChatAntigravity(BaseChatModel):
             f"Antigravity API error {effective_status}: {detail or body[:200]}",
             effective_status,
             body,
+            stream_started=False,
+            chunks_received=0,
         )
 
     # -- streaming core ----------------------------------------------------
