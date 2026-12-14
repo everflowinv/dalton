@@ -40,9 +40,7 @@ from .yahoo import (
     yahoo_ticker,
 )
 from src.dalton.extended_hours import enrich_yfinance_snapshot_extended_hours  # DALTON-HOOK(extended-hours-quotes)
-from src.dalton.yfinance_throttle import (  # DALTON-HOOK(market-data-fallback)
-    fetch_history_frame, fetch_snapshots_throttled, is_rate_limited, note_rate_limit,
-)
+from src.dalton.yfinance_throttle import fetch_snapshots_throttled  # DALTON-HOOK(market-data-fallback)
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +155,6 @@ def _fetch_history(
     midnight in its own exchange zone, London for FX, which in summer is the
     previous evening in the UTC an FX date is read in.
     """
-    if is_rate_limited():  # DALTON-HOOK(market-data-fallback)
-        return []
     ticker = yahoo_ticker(symbol)
 
     # auto_adjust=False: Yahoo's Close is split-adjusted only (dividends live
@@ -176,7 +172,7 @@ def _fetch_history(
         lookback = _DEFAULT_LOOKBACK.get(interval, timedelta(days=730))
         kwargs["start"] = (datetime.now(_ET) - lookback).strftime("%Y-%m-%d")
 
-    df = fetch_history_frame(ticker, kwargs)  # DALTON-HOOK(market-data-fallback)
+    df = ticker.history(**kwargs)
     if df is None or df.empty:
         return []
 
@@ -281,8 +277,6 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
     sub-cent coin). yfinance's ``fast_info`` takes the last hourly bar,
     extended hours included, of the previous calendar day: no session's close.
     """
-    if is_rate_limited():  # DALTON-HOOK(market-data-fallback)
-        return None
     try:
         ref = to_canonical(sym)
     except ValueError:
@@ -383,9 +377,8 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
             snap["previous_close_date"] = prev_close_date
             snap["previous_close_confirmed"] = prev_close_confirmed
         return enrich_yfinance_snapshot_extended_hours(snap, sym, ticker)  # DALTON-HOOK(extended-hours-quotes)
-    except Exception as exc:  # DALTON-HOOK(market-data-fallback)
-        if not note_rate_limit(exc):
-            logger.warning("yfinance.snapshot.failed | symbol=%s", sym, exc_info=True)
+    except Exception:
+        logger.warning("yfinance.snapshot.failed | symbol=%s", sym, exc_info=True)
         return None
 
 
