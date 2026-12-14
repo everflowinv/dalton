@@ -266,3 +266,74 @@ def test_a_sub_cent_bar_keeps_its_digits():
     row = {"Open": widened, "High": widened, "Low": widened, "Close": widened, "Volume": 7}
     bar = _normalize_bar(datetime(2026, 11, 4, tzinfo=ZoneInfo("UTC")), row)
     assert bar["close"] == 4.631e-06
+
+
+# DALTON-HOOK(extended-hours-quotes): _get_realtime_quote uses upstream's pre-market batch overlay and falls back to normal quote on failure.
+def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypatch):
+    from unittest.mock import create_autospec
+    import yfinance as yf
+    from src.data_client.yfinance import financial_source
+
+    stale_chart = dict(
+        _CHART,
+        price=132.82,
+        previous_close=128.0,
+        change=4.82,
+        change_percent=3.7656,
+        open=130.0,
+        high=140.0,
+        low=129.0,
+        as_of=(_CLOSE - 86400) * 1000,
+        regular_as_of=(_CLOSE - 86400) * 1000,
+        regular_trading_date="2026-12-09",
+    )
+    quote_row = dict(_QUOTE, regularMarketPreviousClose=132.82, regularMarketVolume=1500)
+
+    ticker = create_autospec(yf.Ticker, instance=True)
+    ticker.info = {"longName": "NVIDIA Corp", "marketCap": 3_000_000_000_000}
+
+    class _PinnedNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _NOW.astimezone(tz)
+
+    monkeypatch.setattr(data_source, "datetime", _PinnedNow)
+    monkeypatch.setattr(
+        data_source,
+        "_fetch_single_snapshot",
+        create_autospec(data_source._fetch_single_snapshot, return_value=dict(stale_chart)),
+    )
+    monkeypatch.setattr(
+        financial_source,
+        "yahoo_ticker",
+        create_autospec(financial_source.yahoo_ticker, return_value=ticker),
+    )
+
+    # 1) Overlay succeeds: stale chart is refreshed with Dec 10 regular close and regular_trading_date.
+    monkeypatch.setattr(
+        data_source,
+        "yahoo_quotes",
+        create_autospec(data_source.yahoo_quotes, return_value={"NVDA": quote_row}),
+    )
+    overlaid = data_source._fetch_single_snapshot_with_pre_market("NVDA")
+    assert overlaid is not None
+    assert overlaid["regular_trading_date"] == "2026-12-10"
+    assert overlaid["market_status"] == "early_trading"
+    rows = financial_source._get_realtime_quote("NVDA")
+    assert len(rows) == 1
+    assert rows[0]["price"] == 125.57
+    assert rows[0]["previousClose"] == 132.82
+    assert rows[0]["change"] == -7.25
+    assert rows[0]["volume"] == 1500
+
+    # 2) Overlay fails (raises): returns the normal chart quote cleanly.
+    monkeypatch.setattr(
+        data_source,
+        "yahoo_quotes",
+        create_autospec(data_source.yahoo_quotes, side_effect=RuntimeError("quote down")),
+    )
+    fallback_rows = financial_source._get_realtime_quote("NVDA")
+    assert len(fallback_rows) == 1
+    assert fallback_rows[0]["price"] == 132.82
+    assert fallback_rows[0]["previousClose"] == 128.0
+    assert fallback_rows[0]["volume"] == 7000

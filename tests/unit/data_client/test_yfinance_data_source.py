@@ -12,6 +12,7 @@ import pytest
 import yfinance as yf
 
 from src.dalton.extended_hours import _now_utc  # DALTON-HOOK(extended-hours-quotes)
+from src.data_client.normalize import route_ref  # DALTON-HOOK(extended-hours-quotes)
 from src.data_client.yfinance.data_source import (
     YFinanceDataSource,
     _fetch_history,
@@ -210,8 +211,9 @@ def _confirming_daily_frame(
     )
 
 
-def test_fetch_single_snapshot_maps_pre_market_fields():
-    # DALTON-HOOK(extended-hours-quotes): Pre-market aligns previous_close/price/regular_close to yesterday's close.
+def test_fetch_single_snapshot_skips_pre_market_info_and_leaves_overlay_to_upstream():
+    # DALTON-HOOK(extended-hours-quotes): Pre-market is owned by upstream's batch overlay (#1013);
+    # _fetch_single_snapshot skips ticker.info during PRE and preserves regular-session labels.
     # 2026-10-21 16:00 ET = 1792612800; 2026-10-22 08:04 ET = 1792670640.
     pre_now = datetime.fromtimestamp(1792670640, tz=timezone.utc)
     stub_ticker, info_prop = _make_stub_ticker(
@@ -226,8 +228,6 @@ def test_fetch_single_snapshot_maps_pre_market_fields():
         info={
             "marketState": "PRE",
             "preMarketPrice": 328.50,
-            # Pass an intentionally off preMarketChangePercent to verify we compute from prices.
-            "preMarketChangePercent": -99.0,
             "preMarketTime": 1792670640,
         },
         regular_market_time=1792612800,
@@ -238,25 +238,18 @@ def test_fetch_single_snapshot_maps_pre_market_fields():
         patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_yahoo_ticker),
         patch("src.dalton.extended_hours._now_utc", new=mock_now),
     ):
-        snap = _fetch_single_snapshot("GOOG")
+        snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
-    assert info_prop.call_count == 1
+    assert info_prop.call_count == 0
     assert snap is not None
     assert snap["price"] == 330.95
     assert snap["regular_close"] == 330.95
-    assert snap["previous_close"] == 330.95
-    assert snap["last_trade_price"] == 328.50
-    assert snap["early_trading_change"] == -2.45
-    assert snap["early_trading_change_percent"] == -0.7403
+    assert snap["previous_close"] == 336.40
     assert snap["regular_trading_change"] == -5.45
     assert snap["regular_trading_change_percent"] == -1.6201
-    assert snap["change"] == -2.45
-    assert snap["change_percent"] == -0.7403
-    assert snap["late_trading_change"] is None
-    assert snap["late_trading_change_percent"] is None
-    assert snap["market_status"] == "early_trading"
-    assert snap["regular_only"] is False
-    assert snap["as_of"] == 1792670640 * 1000
+    assert snap["market_status"] is None
+    assert snap["regular_only"] is True
+    assert snap["as_of"] == 1792612800 * 1000
     assert snap["regular_as_of"] == 1792612800 * 1000
     assert snap["regular_trading_date"] == "2026-10-21"
 
@@ -292,7 +285,7 @@ def test_fetch_single_snapshot_maps_post_market_fields():
             patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_yahoo_ticker),
             patch("src.dalton.extended_hours._now_utc", new=mock_now),
         ):
-            snap = _fetch_single_snapshot("GOOG")
+            snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
         assert info_prop.call_count == 1
         assert snap is not None
@@ -339,7 +332,7 @@ def test_fetch_single_snapshot_maps_post_market_fields():
             patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_sat_ticker),
             patch("src.dalton.extended_hours._now_utc", new=mock_sat_now),
         ):
-            sat_snap = _fetch_single_snapshot("GOOG")
+            sat_snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
         assert sat_info_prop.call_count == 1
         assert sat_snap is not None
@@ -366,7 +359,7 @@ def test_fetch_single_snapshot_keeps_regular_only_when_no_extended_data_or_info_
         patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_yahoo_ticker),
         patch("src.dalton.extended_hours._now_utc", new=mock_reg_now),
     ):
-        reg_snap = _fetch_single_snapshot("GOOG")
+        reg_snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
     assert reg_info_prop.call_count == 0
     assert reg_snap is not None
@@ -376,7 +369,7 @@ def test_fetch_single_snapshot_keeps_regular_only_when_no_extended_data_or_info_
     assert reg_snap["regular_only"] is True
     assert "last_trade_price" not in reg_snap
 
-    # 2) Pre-market where info returns a valid dict but preMarketTime is not after regular close: rejected.
+    # 2) Pre-market skips ticker.info in _fetch_single_snapshot (handled by upstream batch overlay).
     pre_now = datetime.fromtimestamp(1792670640, tz=timezone.utc)
     stale_pre_ticker, stale_pre_prop = _make_stub_ticker(
         fast_info={"lastPrice": 330.95, "regularMarketPreviousClose": 336.40, "lastVolume": 100},
@@ -389,9 +382,9 @@ def test_fetch_single_snapshot_keeps_regular_only_when_no_extended_data_or_info_
         patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_stale_pre),
         patch("src.dalton.extended_hours._now_utc", new=mock_pre_now),
     ):
-        stale_pre_snap = _fetch_single_snapshot("GOOG")
+        stale_pre_snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
-    assert stale_pre_prop.call_count == 1
+    assert stale_pre_prop.call_count == 0
     assert stale_pre_snap is not None
     assert stale_pre_snap["regular_only"] is True
     assert stale_pre_snap["as_of"] == 1792612800 * 1000
@@ -409,25 +402,25 @@ def test_fetch_single_snapshot_keeps_regular_only_when_no_extended_data_or_info_
         patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_stale_post),
         patch("src.dalton.extended_hours._now_utc", new=mock_post_now),
     ):
-        stale_post_snap = _fetch_single_snapshot("GOOG")
+        stale_post_snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
     assert stale_post_prop.call_count == 1
     assert stale_post_snap is not None
     assert stale_post_snap["regular_only"] is True
     assert stale_post_snap["as_of"] == 1792699200 * 1000
 
-    # 4) Pre-market where ticker.info raises: falls back to regular snapshot, never None.
+    # 4) Post-market where ticker.info raises: falls back to regular snapshot, never None.
     err_ticker, err_prop = _make_stub_ticker(
         fast_info={"lastPrice": 330.95, "regularMarketPreviousClose": 336.40, "lastVolume": 100},
         info=RuntimeError("Yahoo quoteSummary HTTP 500"),
-        regular_market_time=1792612800,
+        regular_market_time=1792699200,
     )
     mock_err_ticker = create_autospec(yahoo_ticker, return_value=err_ticker)
     with (
         patch("src.data_client.yfinance.data_source.yahoo_ticker", new=mock_err_ticker),
-        patch("src.dalton.extended_hours._now_utc", new=mock_pre_now),
+        patch("src.dalton.extended_hours._now_utc", new=mock_post_now),
     ):
-        fallback_snap = _fetch_single_snapshot("GOOG")
+        fallback_snap = _fetch_single_snapshot("GOOG", route_ref("GOOG", is_index=False))
 
     assert err_prop.call_count == 1
     assert fallback_snap is not None

@@ -787,7 +787,7 @@ def test_single_oversized_series_keeps_newest_and_can_page(ticker, mock_history_
     monkeypatch.setattr(server, "_HISTORY_BYTES", 600)
     reply = tools.get_multiple_stocks_history(["AAPL", "IBM"], start="2024-01-01", end="2024-01-06")
     ticker.return_value.history.assert_called_once_with(
-        start="2024-01-01", end="2024-01-06", interval="1d"
+        start="2024-01-01", end="2024-01-06", interval="1d", auto_adjust=True  # DALTON-HOOK(stock-move-upgrade)
     )
     assert reply["truncated"] and reply["remaining_tickers"] == ["IBM"]
     assert reply["partial_symbol"] == "AAPL"

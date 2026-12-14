@@ -23,11 +23,8 @@ from src.data_client.normalize import (
     change_from,
     declared_venue,
     minor_unit_places,
-<<<<<<< HEAD
     restamp_daily_index,  # DALTON-HOOK(market-data-fallback)
-=======
     route_ref,
->>>>>>> upstream/main
     scale_snapshot_prices,
     symbol_timezone,
 )
@@ -37,18 +34,15 @@ from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
 from src.packs.finance.market_hours import interval_seconds, is_pre_market_print
 
-<<<<<<< HEAD
 from .yahoo import (
     _recent_daily_rows_cached,  # DALTON-HOOK(yfinance-prev-close)
     quote_type_from_history_metadata,  # DALTON-HOOK(yfinance-prev-close)
     validated_previous_close_with_date,  # DALTON-HOOK(non-us-prev-close-date)
+    yahoo_quotes,
     yahoo_symbol,
     yahoo_ticker,
 )
 from src.dalton.extended_hours import enrich_yfinance_snapshot_extended_hours  # DALTON-HOOK(extended-hours-quotes)
-=======
-from .yahoo import yahoo_quotes, yahoo_symbol, yahoo_ticker
->>>>>>> upstream/main
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +270,9 @@ def _pre_market_snapshot(
             "low": _finite(quote.get("regularMarketDayLow")),
             "volume": int(volume) if volume is not None else 0,
         }
+        if "regular_as_of" in chart or "regular_trading_date" in chart:  # DALTON-HOOK(extended-hours-quotes)
+            chart["regular_as_of"] = regular
+            chart["regular_trading_date"] = session.isoformat()
     change, pct = change_from(close, previous)
     early_change, early_pct = change_from(early, close)
     return {
@@ -372,13 +369,9 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
             # failure; either can be an outage, so it stays a warning.
             logger.warning("yfinance.snapshot.no_chart | symbol=%s", sym)
             return None
-<<<<<<< HEAD
-        printed = _print_time_ms(meta)
+        printed = _print_time_ms(meta.get("regularMarketTime"))
         prev_close_date: str | None = None  # DALTON-HOOK(non-us-prev-close-date)
         prev_close_confirmed: float | None = None  # DALTON-HOOK(non-us-prev-close-date)
-=======
-        printed = _print_time_ms(meta.get("regularMarketTime"))
->>>>>>> upstream/main
         if continuous:
             bar = days.iloc[-1] if not days.empty else None
             prev = _finite(meta.get("chartPreviousClose"))
@@ -448,6 +441,31 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
     except Exception:
         logger.warning("yfinance.snapshot.failed | symbol=%s", sym, exc_info=True)
         return None
+
+
+def _fetch_single_snapshot_with_pre_market(
+    symbol: str, *, is_index: bool = False
+) -> dict[str, Any] | None:  # DALTON-HOOK(extended-hours-quotes)
+    """Fetch one snapshot and apply upstream's pre-market overlay; return normal quote on overlay failure."""
+    api = yahoo_symbol(symbol, is_index=is_index)
+    ref = route_ref(symbol, is_index=is_index)
+    snap = _fetch_single_snapshot(api, ref)
+    if snap is None:
+        return None
+    if (
+        ref is not None
+        and ref.asset_class is not AssetClass.INDEX
+        and declared_venue(ref) == "XNYS"
+    ):
+        now = datetime.now(_ET)
+        if get_calendar("XNYS").phase_at(now) is MarketPhase.PRE:
+            try:
+                quotes = yahoo_quotes([api])
+            except Exception:
+                quotes = {}
+            if api in quotes:
+                snap = _pre_market_snapshot(snap, quotes[api], now)
+    return snap
 
 
 class YFinanceDataSource:

@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 import yfinance as yf
 
+from src.data_client.normalize import route_ref
 from src.data_client.yfinance.data_source import (
     _fetch_single_snapshot,
 )
@@ -268,7 +269,7 @@ def test_fetch_single_snapshot_reports_unknown_on_frozen_conflict():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 12.90
     assert snap["previous_close"] is None
@@ -310,7 +311,7 @@ def test_fetch_single_snapshot_resumption_day_reports_unknown():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 13.57
     assert snap["previous_close"] is None
@@ -348,7 +349,7 @@ def test_fetch_single_snapshot_normal_day_unchanged():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["previous_close"] == 13.57
     assert snap["change"] == pytest.approx(-0.67)
@@ -387,7 +388,7 @@ def test_fetch_single_snapshot_equity_long_suspension_reports_unknown():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 12.90
     assert snap["previous_close"] is None
@@ -426,7 +427,7 @@ def test_fetch_single_snapshot_unavailable_history_reports_unknown():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 12.90
     assert snap["previous_close"] is None
@@ -465,7 +466,7 @@ def test_snapshot_from_history_skips_frozen_previous_row():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 13.57
     assert snap["previous_close"] is None
@@ -504,7 +505,7 @@ def test_fetch_single_snapshot_resumption_day_only_today_bar_validates_fallback(
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 13.57
     assert snap["previous_close"] is None
@@ -552,7 +553,7 @@ def test_fetch_single_snapshot_5d_zero_volume_window_uses_1mo_for_validation():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["price"] == 12.90
     assert snap["previous_close"] is None
@@ -952,7 +953,7 @@ async def test_sector_etf_extended_hours_uses_regular_session_change():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("XLK")
+        snap = _fetch_single_snapshot("XLK", route_ref("XLK", is_index=False))
         content, artifact = await mo_mod.fetch_sector_performance(date="2026-10-27")
 
     assert snap is not None
@@ -1094,7 +1095,7 @@ def test_fetch_single_snapshot_quote_type_survives_fallback_history_call():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2525.HK")
+        snap = _fetch_single_snapshot("2525.HK", route_ref("2525.HK", is_index=False))
     assert snap is not None
     assert snap["previous_close"] is None
     assert snap["change"] is None
@@ -1130,7 +1131,7 @@ def test_fetch_single_snapshot_stamps_previous_close_date_for_hk_and_cn_only():
             ),
         ),
     ):
-        snap_cn = _fetch_single_snapshot("300750.SZ")
+        snap_cn = _fetch_single_snapshot("300750.SZ", route_ref("300750.SZ", is_index=False))
     assert snap_cn is not None
     assert snap_cn["previous_close"] == 211.65
     assert snap_cn["previous_close_date"] == "2026-12-03"
@@ -1158,7 +1159,7 @@ def test_fetch_single_snapshot_stamps_previous_close_date_for_hk_and_cn_only():
             ),
         ),
     ):
-        snap_hk = _fetch_single_snapshot("2338.HK")
+        snap_hk = _fetch_single_snapshot("2338.HK", route_ref("2338.HK", is_index=False))
     assert snap_hk is not None
     assert snap_hk["previous_close"] == 22.30
     assert snap_hk["previous_close_date"] == "2026-12-04"
@@ -1186,7 +1187,7 @@ def test_fetch_single_snapshot_stamps_previous_close_date_for_hk_and_cn_only():
             ),
         ),
     ):
-        snap_us = _fetch_single_snapshot("NVDA")
+        snap_us = _fetch_single_snapshot("NVDA", route_ref("NVDA", is_index=False))
     assert snap_us is not None
     assert snap_us["previous_close"] == 100.0
     assert "previous_close_date" not in snap_us
@@ -1213,7 +1214,7 @@ def test_fetch_single_snapshot_stamps_previous_close_date_for_hk_and_cn_only():
             ),
         ),
     ):
-        snap_jp = _fetch_single_snapshot("7203.T")
+        snap_jp = _fetch_single_snapshot("7203.T", route_ref("7203.T", is_index=False))
     assert snap_jp is not None
     assert snap_jp["previous_close"] == 2500.0
     assert "previous_close_date" not in snap_jp
@@ -1250,7 +1251,7 @@ def test_fetch_single_snapshot_zero_volume_fill_omits_previous_close_date():
             ),
         ),
     ):
-        snap = _fetch_single_snapshot("2338.HK")
+        snap = _fetch_single_snapshot("2338.HK", route_ref("2338.HK", is_index=False))
     assert snap is not None
     assert snap["previous_close"] == 22.30
     assert "previous_close_date" not in snap

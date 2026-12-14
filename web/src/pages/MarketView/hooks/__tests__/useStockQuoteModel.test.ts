@@ -194,6 +194,10 @@ describe('deriveStockQuote', () => {
     expect(preQ.headline.tone).toBe('negative');
     expect(preQ.ext?.price).toBe(322.26);
     expect(preQ.ext?.pct).toBeCloseTo(0.4676, 4);
+    expect(preQ.price).toBe(322.26);
+    expect(preQ.change).toBeCloseTo(1.5, 4);
+    expect(preQ.changePercent).toBeCloseTo(0.4676, 4);
+    expect(preQ.tone).toBe('positive');
 
     // DALTON-HOOK(extended-hours-quotes): Verify after-hours GOOG derivation remains unchanged.
     const postQ = deriveStockQuote({

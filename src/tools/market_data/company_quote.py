@@ -186,47 +186,40 @@ def _running_price_lines(snap: Dict[str, Any], ref: Optional[InstrumentRef], cur
     return [f"**{label} Price:** {fmt_price(price, cur)}", *_day_change_line(change, change_pct, cur), ""]
 
 
-<<<<<<< HEAD
-def _settled_price_lines(
-    snap: Dict[str, Any], ref: Optional[InstrumentRef], reg_close: float, cur: DisplaySpec,
+def _regular_close_line(
+    snap: Dict[str, Any],
+    reg_close: float,
+    cur: DisplaySpec,
+    ref: Optional[InstrumentRef] = None,  # DALTON-HOOK(extended-hours-quotes)
     raw_snap: Optional[Dict[str, Any]] = None,  # DALTON-HOOK(extended-hours-quotes)
-) -> List[str]:
-    """The regular close, any extended-hours trade off it, and the day's move."""
-    out = []
-    last_price = snap.get("last_trade_price")  # actual current price
-=======
-def _regular_close_line(snap: Dict[str, Any], reg_close: float, cur: DisplaySpec) -> str:
-    line = f"**Regular Close:** {fmt_quote(reg_close, cur)}"
->>>>>>> upstream/main
-    reg_change = snap.get("regular_trading_change")
-    reg_change_pct = snap.get("regular_trading_change_percent")
+) -> str:
     # DALTON-HOOK(extended-hours-quotes): Label Regular Close with its trading date (MM-DD)
-    # and compute the exchange-local print time from the original (pre-_as_served) row.
+    # from the original (pre-_as_served) row when available.
     label_snap = raw_snap if raw_snap is not None else snap
-    reg_date_mmdd, ext_time_str, _ = snapshot_quote_time_labels(
+    reg_date_mmdd, _, _ = snapshot_quote_time_labels(
         label_snap, label_snap.get("market_status") or "", ref
     )
     reg_label = f"Regular Close ({reg_date_mmdd})" if reg_date_mmdd else "Regular Close"
+    line = f"**{reg_label}:** {fmt_quote(reg_close, cur)}"
+    reg_change = snap.get("regular_trading_change")
+    reg_change_pct = snap.get("regular_trading_change_percent")
     if reg_change is not None and reg_change_pct is not None:
         sign = plus(reg_change)
-<<<<<<< HEAD
-        out.append(
-            f"**{reg_label}:** {fmt_quote(reg_close, cur)} ({sign}{reg_change:.{cur.decimals}f} / {sign}{reg_change_pct:.3f}%)"
-        )
-    else:
-        out.append(f"**{reg_label}:** {fmt_quote(reg_close, cur)}")
-=======
         line += f" ({sign}{reg_change:.{cur.decimals}f} / {sign}{reg_change_pct:.3f}%)"
     return line
 
 
 def _settled_price_lines(
     snap: Dict[str, Any], ref: Optional[InstrumentRef], reg_close: float, cur: DisplaySpec,
+    raw_snap: Optional[Dict[str, Any]] = None,  # DALTON-HOOK(extended-hours-quotes)
 ) -> List[str]:
     """The regular close, any extended-hours trade off it, and the day's move."""
-    out = [_regular_close_line(snap, reg_close, cur)]
+    label_snap = raw_snap if raw_snap is not None else snap  # DALTON-HOOK(extended-hours-quotes)
+    _, ext_time_str, _ = snapshot_quote_time_labels(  # DALTON-HOOK(extended-hours-quotes)
+        label_snap, label_snap.get("market_status") or "", ref
+    )
+    out = [_regular_close_line(snap, reg_close, cur, ref=ref, raw_snap=label_snap)]  # DALTON-HOOK(extended-hours-quotes)
     last_price = snap.get("last_trade_price")
->>>>>>> upstream/main
 
     extended = _extended_session(snap, ref, reg_close)
     if extended is not None:
@@ -336,19 +329,11 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
     out.append("")
 
     if snap is not None:
-<<<<<<< HEAD
         # DALTON-HOOK(extended-hours-quotes): Read date/time labels from the original row before _as_served.
         label_snap = raw_snap if raw_snap is not None else snap
-        _, _, prev_close_date = snapshot_quote_time_labels(
+        reg_date_mmdd, _, prev_close_date = snapshot_quote_time_labels(
             label_snap, label_snap.get("market_status") or "", inp.ref
         )
-        reg_close = _official_close(snap, phase)
-        settled = reg_close is not None and close_settled(phase, freshness)
-        out += (
-            _settled_price_lines(snap, inp.ref, reg_close, cur, raw_snap=label_snap) if settled
-            else _running_price_lines(snap, inp.ref, cur)
-        )
-=======
         early = pre_market_move(snap, current_time_et)
         reg_close = _official_close(snap, phase)
         if early:
@@ -357,18 +342,21 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
                 *_day_change_line(early.change, early.percent, cur), "",
             ]
             if not early.rolled:
-                out += ["**Last regular session**", _regular_close_line(snap, early.close, cur), ""]
+                out += [
+                    "**Last regular session**",
+                    _regular_close_line(snap, early.close, cur, ref=inp.ref, raw_snap=label_snap),  # DALTON-HOOK(extended-hours-quotes)
+                    "",
+                ]
         elif reg_close is not None and close_settled(phase, freshness):
-            out += _settled_price_lines(snap, inp.ref, reg_close, cur)
+            out += _settled_price_lines(snap, inp.ref, reg_close, cur, raw_snap=label_snap)
         else:
             out += _running_price_lines(snap, inp.ref, cur)
->>>>>>> upstream/main
         # The snapshot has no 52-week range or average volume; the provider quote does.
         fmp = fmp or {}
         rows = _quote_detail_rows(
             base, snap.get("open"), early.close if early else snap.get("previous_close"), snap.get("low"), snap.get("high"),
             fmp.get("yearLow"), fmp.get("yearHigh"), snap.get("volume"), fmp.get("avgVolume"),
-            prev_close_date=prev_close_date,
+            prev_close_date=reg_date_mmdd if early else prev_close_date,  # DALTON-HOOK(extended-hours-quotes)
         )
     else:
         price_line = _provider_price_line(fmp, cur)

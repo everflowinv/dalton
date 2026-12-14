@@ -426,8 +426,7 @@ def _rolled_before_open(row: _Row, at: Optional[datetime]) -> bool:
 def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str:
     snap = row.snap
     parts = [_symbol_label(snap)]
-<<<<<<< HEAD
-    price = current_price(snap)
+    price, _, pct = current_figures(snap, at)
     # A coin's vendors close its day at 00:00 UTC and report its volume as
     # money in the quote currency, not as a count of coins.
     coin = row.ref is not None and row.ref.asset_class is AssetClass.CRYPTO
@@ -437,7 +436,6 @@ def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str
     if phase is MarketPhase.OVERNIGHT:
         if price is not None:
             parts.append(price_text(price, row.ref))
-        pct = finite_or_none(snap.get("change_percent"))
         if pct is not None:
             # A print from an earlier venue day carries that session's move,
             # unless the row has rolled and measures it from that session's close.
@@ -458,19 +456,6 @@ def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str
             parts.append(
                 main_price if isinstance(main_price, str) else price_text(main_price, row.ref)
             )
-=======
-    price, _, pct = current_figures(snap, at)
-    if price is not None:
-        parts.append(price_text(price, row.ref))
-    # A coin's vendors close its day at 00:00 UTC and report its volume as
-    # money in the quote currency, not as a count of coins.
-    coin = row.ref is not None and row.ref.asset_class is AssetClass.CRYPTO
-    if pct is not None:
-        # A print from an earlier venue day carries that session's move,
-        # unless the row has rolled and measures it from that session's close.
-        printed = _session_day(row.ref, print_time(snap) or at)
-        today = _session_day(row.ref, at)
->>>>>>> upstream/main
         if coin:
             change_parts = [p.replace(" today", " since 00:00 UTC") for p in change_parts]
         parts.extend(change_parts)

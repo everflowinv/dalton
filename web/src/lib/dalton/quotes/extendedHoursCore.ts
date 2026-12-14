@@ -135,12 +135,12 @@ export function getExtendedHoursInfo(
 ): ExtendedHoursInfo {
   // Only use the snapshot/row's own previousClose (never fallbackPreviousClose) when synthesizing regularClose.
   const prevClose = data?.previousClose ?? data?.previous_close ?? null;
+  const explicitRegularClose = data?.regularClose ?? data?.regular_close ?? null;
   // Prefer the provider-exact close; the change fields are served at reduced
   // precision (1dp), so deriving the close from them is off by cents.
   const regularChange = data?.regularTradingChange ?? data?.regular_trading_change ?? null;
   const regularClose =
-    data?.regularClose ??
-    data?.regular_close ??
+    explicitRegularClose ??
     (prevClose != null && regularChange != null
       ? Math.round((prevClose + regularChange) * 100) / 100
       : null);
@@ -199,9 +199,17 @@ export function getExtendedHoursInfo(
     : null;
 
   // The extended moves are declared against different closes: early
-  // (pre-market) vs the previous daily close, late (after-hours) vs today's
-  // regular close. Anchoring both on prevClose produced nonsense post prices.
-  const extAnchor = extType === 'post' ? (regularClose ?? prevClose) : prevClose;
+  // (pre-market) vs the previous daily close (or explicit regular_close on an
+  // unrolled Yahoo #1013 row), late (after-hours) vs today's regular close.
+  // Anchoring both on prevClose produced nonsense post prices.
+  const isUnrolledPre =
+    extType === 'pre' &&
+    explicitRegularClose != null &&
+    (regularChange != null || data?.regularOnly === true || data?.regular_only === true || prevClose == null);
+  const extAnchor =
+    extType === 'post' ? (regularClose ?? prevClose)
+    : isUnrolledPre ? explicitRegularClose
+    : prevClose;
 
   // Extended price precedence: minute-aggregate close (the consolidated last
   // sale — what the chart's bars show; the provider's last_trade and the

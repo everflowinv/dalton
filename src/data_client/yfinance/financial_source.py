@@ -21,9 +21,9 @@ from market_protocol import display_spelling, to_major_units
 from market_protocol.symbology import MINOR_UNIT_PLACES
 
 from src.data_client.base import SCREEN_HOME_EXCHANGES
-from src.data_client.normalize import minor_unit_places, route_ref, scale_price, scale_quote_prices
+from src.data_client.normalize import minor_unit_places, scale_price, scale_quote_prices
 
-from .data_source import _fetch_single_snapshot
+from .data_source import _fetch_single_snapshot_with_pre_market  # DALTON-HOOK(extended-hours-quotes)
 from .yahoo import yahoo_ticker
 
 logger = logging.getLogger(__name__)
@@ -197,7 +197,7 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
 
 
 def _get_realtime_quote(symbol: str) -> list[dict[str, Any]]:
-    snap = _fetch_single_snapshot(symbol, route_ref(symbol, is_index=False))
+    snap = _fetch_single_snapshot_with_pre_market(symbol)  # DALTON-HOOK(extended-hours-quotes)
     if snap is None:
         return []
     ticker = yahoo_ticker(symbol)

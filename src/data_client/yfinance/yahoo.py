@@ -8,15 +8,11 @@ goes back through ``display_spelling`` before it leaves the package.
 
 from __future__ import annotations
 
-<<<<<<< HEAD
+import logging
 import math  # DALTON-HOOK(yfinance-prev-close)
 import threading  # DALTON-HOOK(yfinance-prev-close)
 import time  # DALTON-HOOK(yfinance-prev-close)
-from typing import Any  # DALTON-HOOK(yfinance-prev-close)
-=======
-import logging
 from typing import Any
->>>>>>> upstream/main
 
 import yfinance as yf
 from market_protocol import AssetClass, to_canonical, vendor_spelling

@@ -1,11 +1,12 @@
 """Extended-hours quote enrichment and formatting helpers for Dalton (extended-hours-quotes).
 
 Populates langalpha-data-compatible extended-hours fields on yfinance snapshots
-from ``ticker.info`` when our own exchange calendar places the US equity in
-pre-market or between the regular close and the next pre-market open (with
-strict trade-time validation and graceful fallback to regular-only on any
-error), and formats regular vs. extended-hours price/percentage segments in
-``quote_format`` so previous-session closes are never mislabeled ``today``.
+from ``ticker.info`` when our own exchange calendar places the US equity
+between the regular close and the next pre-market open (with strict trade-time
+validation and graceful fallback to regular-only on any error; pre-market is
+handled by upstream's batch overlay), and formats regular vs. extended-hours
+price/percentage segments in ``quote_format`` so previous-session closes are
+never mislabeled ``today``.
 """
 
 from __future__ import annotations
@@ -67,11 +68,12 @@ def _us_extended_window(
 ) -> tuple[str, Any, date, int, int] | None:
     """Return ``(mode, cal, session_date, window_start_ms, window_end_ms)`` for US extended hours.
 
-    *mode* is ``"pre"`` during today's pre-market ``[pre_open_ms, reg_open_ms)``,
-    or ``"post"`` from the most recent regular close until the next trading day's
-    pre-market open ``[last_reg_close_ms, next_pre_open_ms)`` (covering 16:00–20:00 ET,
-    after 20:00 ET, overnight before 04:00 ET, and weekends/holidays).
-    Returns ``None`` during ``REGULAR``/``LUNCH`` or for non-US / index symbols.
+    *mode* is ``"post"`` from the most recent regular close until the next
+    trading day's pre-market open ``[last_reg_close_ms, next_pre_open_ms)``
+    (covering 16:00–20:00 ET, after 20:00 ET, overnight before 04:00 ET, and
+    weekends/holidays). Returns ``None`` during ``PRE``/``REGULAR``/``LUNCH``
+    (pre-market is handled by upstream's batch overlay) or for non-US / index
+    symbols.
     """
     if not sym or sym.startswith("^"):
         return None
@@ -82,16 +84,8 @@ def _us_extended_window(
         return None
     cal = get_calendar("XNYS")
     phase = cal.phase_at(moment)
-    if phase in (MarketPhase.REGULAR, MarketPhase.LUNCH):
+    if phase in (MarketPhase.PRE, MarketPhase.REGULAR, MarketPhase.LUNCH):
         return None
-
-    if phase == MarketPhase.PRE:
-        today_date = moment.astimezone(cal.tz).date()
-        ext_bounds = cal.extended_bounds_ms(today_date)
-        reg_open_ms = cal.session_open_ms(today_date)
-        if ext_bounds is None or reg_open_ms is None:
-            return None
-        return ("pre", cal, today_date, ext_bounds[0], reg_open_ms)
 
     moment_ms = int(moment.timestamp() * 1000)
     last_session_date = cal.expected_latest_daily_date(moment)
@@ -119,11 +113,12 @@ def enrich_yfinance_snapshot_extended_hours(
 ) -> dict[str, Any]:
     """Populate ginlix-compatible extended-hours fields on a yfinance snapshot.
 
-    Only fetches ``ticker.info`` when our own ``XNYS`` calendar places *sym* in
-    pre-market or between the most recent regular close and the next pre-market
-    open. Validates that Yahoo's ``marketState`` and ``preMarketTime`` /
-    ``postMarketTime`` match that window. Any error or validation mismatch falls
-    back cleanly to the regular snapshot without failing the quote.
+    Only fetches ``ticker.info`` when our own ``XNYS`` calendar places *sym*
+    between the most recent regular close and the next pre-market open
+    (pre-market is handled by upstream's batch overlay). Validates that Yahoo's
+    ``marketState`` and ``postMarketTime`` match that window. Any error or
+    validation mismatch falls back cleanly to the regular snapshot without
+    failing the quote.
     """
     base_snap = dict(snap)
     try:
@@ -157,7 +152,7 @@ def enrich_yfinance_snapshot_extended_hours(
         window = _us_extended_window(sym, moment)
         if window is None:
             return base_snap
-        mode, cal, session_date, window_start_ms, window_end_ms = window
+        mode, _cal, _session_date, window_start_ms, window_end_ms = window
 
         info = ticker.info
         if not isinstance(info, Mapping):
@@ -170,54 +165,6 @@ def enrich_yfinance_snapshot_extended_hours(
             base_snap["regular_trading_date"] = reg_trading_date
 
         state = str(info.get("marketState") or "").strip().upper()
-
-        if mode == "pre":
-            if state != "PRE":
-                return base_snap
-            pre_price = _finite(info.get("preMarketPrice"))
-            if pre_price is None or pre_price <= 0:
-                return base_snap
-            pre_time_ms = _epoch_sec_to_ms(info.get("preMarketTime"))
-            if pre_time_ms is None:
-                return base_snap
-            prev_session_close_ms = cal.session_close_ms(cal.previous_session(session_date))
-            if prev_session_close_ms is not None and pre_time_ms <= prev_session_close_ms:
-                return base_snap
-            if reg_as_of is not None and pre_time_ms <= reg_as_of:
-                return base_snap
-            if not (window_start_ms <= pre_time_ms < window_end_ms):
-                return base_snap
-
-            # In pre-market, Yahoo's fast_info.lastPrice (price) is the most
-            # recent regular close (yesterday's close). Align previous_close,
-            # price, and regular_close to that close so early_trading_change is
-            # anchored against previous_close identically to langalpha-data.
-            settled_close = price
-            early_change = pre_price - settled_close
-            early_pct = (early_change / settled_close) * 100.0
-            enriched = dict(base_snap)
-            enriched.update(
-                {
-                    "price": round(settled_close, 4),
-                    "regular_close": round(settled_close, 4),
-                    "previous_close": round(settled_close, 4),
-                    "last_trade_price": round(pre_price, 4),
-                    "change": round(early_change, 4),
-                    "change_percent": round(early_pct, 4),
-                    "regular_trading_change": reg_change,
-                    "regular_trading_change_percent": reg_change_pct,
-                    "early_trading_change": round(early_change, 4),
-                    "early_trading_change_percent": round(early_pct, 4),
-                    "late_trading_change": None,
-                    "late_trading_change_percent": None,
-                    "market_status": "early_trading",
-                    "as_of": pre_time_ms,
-                    "regular_as_of": reg_as_of,
-                    "regular_trading_date": reg_trading_date,
-                    "regular_only": False,
-                }
-            )
-            return enriched
 
         if mode == "post":
             # Yahoo marks every US quote CLOSED (or PREPRE overnight) soon after
