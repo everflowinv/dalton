@@ -859,6 +859,10 @@ class DockerRuntime(ExecSessionRuntime):
         return self._host_port_map.get(container_port, container_port)
 
     async def get_preview_url(self, port: int, expires_in: int = 3600) -> PreviewInfo:
+        # DALTON-HOOK(docker-preview-proxy): through the preview proxy when the deployment has one.
+        from src.dalton.docker_preview_proxy import proxied_docker_preview
+        if (proxied := await proxied_docker_preview(self, port)) is not None:
+            return proxied
         proxy_port = await self._allocate_proxy_port(port)
         host_port = self._host_port_for(proxy_port)
         base = (self._preview_base_url or "http://localhost").rstrip("/")
@@ -1034,6 +1038,10 @@ class DockerProvider(SandboxProvider):
         config = self._config
         told = (config.publish_address, config.preview_base_url)
         if told in _LOOPBACK_PREVIEWS_TOLD or not _is_loopback(config.publish_address):
+            return
+        # DALTON-HOOK(docker-preview-proxy): previews go through the preview proxy instead.
+        from src.dalton.docker_preview_proxy import uses_preview_proxy
+        if uses_preview_proxy(config.preview_base_url):
             return
         host = urlsplit(config.preview_base_url).hostname if config.preview_base_url else None
         if multi_user() or (host is not None and not _is_loopback(host)):
