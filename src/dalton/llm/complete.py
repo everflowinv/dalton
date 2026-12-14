@@ -100,6 +100,37 @@ def ensure_agent_runtime() -> None:
         install_agent_runtime()
 
 
+_standalone_agent_config: Any = None
+
+
+async def _resolve_llm_service(llm_service: Any) -> Any:
+    """Return the ``LLMService`` for a one-shot call without rebuilding config.
+
+    Uses, in order: the caller's service, the server process's shared service,
+    one wrapping the server's loaded config, or (scripts and CLIs) a config
+    loaded once per process.
+    """
+    global _standalone_agent_config
+
+    if llm_service is not None:
+        return llm_service
+
+    from src.server import runtime as server_runtime
+    from src.server.services.llm.service import LLMService
+
+    if server_runtime.llm_service is not None:
+        return server_runtime.llm_service
+    agent_cfg = server_runtime.agent_config
+    if agent_cfg is None:
+        if _standalone_agent_config is None:
+            from harness.config import load_from_files
+
+            ensure_agent_runtime()
+            _standalone_agent_config = await load_from_files()
+        agent_cfg = _standalone_agent_config
+    return LLMService(agent_config=agent_cfg, logger=logger)
+
+
 @dataclass
 class DaltonCompleteResult:
     """Result envelope returned by `dalton_complete` / `journaled_complete`."""
@@ -2292,13 +2323,7 @@ async def _dalton_complete_impl(
         if not llm_user_id and model_requires_user_oauth(effective_model):
             raise ValueError("OAuth model requires a credential user")
 
-        if llm_service is None:
-            from harness.config import load_from_files
-            from src.server.services.llm.service import LLMService
-
-            ensure_agent_runtime()
-            agent_cfg = await load_from_files()
-            llm_service = LLMService(agent_config=agent_cfg, logger=logger)
+        llm_service = await _resolve_llm_service(llm_service)
 
         pydantic_schema: Type[BaseModel] | None = (
             response_schema
