@@ -151,11 +151,11 @@ async def test_guard_returns_false_for_invalid_saved_from_thread_id() -> None:
     cur.execute.assert_not_awaited()
 
 
-def test_automations_readme_omits_message_agent_and_qualifies_stop_notice() -> None:
+def test_automations_readme_includes_message_agent_and_qualifies_stop_notice() -> None:
     readme = " ".join(render_automations_readme().split())
-    assert "message_agent" not in readme
-    assert "Reporting to a conversation" not in readme
-    assert "- reporting:" not in readme
+    assert "message_agent" in readme
+    assert "Reporting to a conversation" in readme
+    assert "- reporting:" in readme
     assert (
         "If failures stop the automation, the conversation that saved it is told, "
         "unless that conversation is connected to a chat app."

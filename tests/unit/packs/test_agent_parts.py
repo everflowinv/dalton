@@ -401,7 +401,6 @@ def _dalton_expected_default_tools() -> list[str]:
     from src.tools.web.search import get_web_search_tool
 
     tools = list(DEFAULT_TOOLS)
-    tools.remove("message_agent")  # DALTON-HOOK(disable-message-agent)
     if not is_artifact_publishing_enabled():
         tools.remove("reply_to_comment")
     if not is_feature_enabled_system("wakeups"):
@@ -1036,7 +1035,7 @@ def test_a_set_at_each_place_binds_beside_the_servers_own(installing):
 
     assert beside("probe_lead") == ["ShowWidget", "probe_lead", "Read"]
     assert beside("probe_before_plan") == ["schedule_wakeup", "probe_before_plan", "UpdatePlan"]
-    assert beside("probe_after_plan")[:2] == ["ThreadStatus", "probe_after_plan"]  # DALTON-HOOK(disable-message-agent)
+    assert beside("probe_after_plan")[:2] == ["message_agent", "probe_after_plan"]
     # DALTON-HOOK(sync17-contract): Dalton tools append after LAST; probe_last is last among upstream tools.
     upstream_tools = [t for t in build.tools if t not in _dalton_tool_names()]
     assert upstream_tools[-1] == "probe_last"
