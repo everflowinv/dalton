@@ -47,6 +47,12 @@ ARG VITE_BRAND_NAME
 ARG VITE_DOCS_URL
 ARG VITE_DOWNLOAD_URL
 ARG VITE_OPENING
+# DALTON-HOOK(standalone-core): Dalton/Core frontend build arguments
+ARG VITE_BRAND_MARK
+ARG VITE_DALTON_UI
+ARG VITE_DALTON_AUTH
+ARG VITE_DALTON_INVITE_EMAIL_DOMAIN
+ARG VITE_DALTON_PROFILE
 RUN pnpm run build
 
 # The build served over HTTP by Caddy, for a cluster or any host that runs

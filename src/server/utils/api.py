@@ -19,6 +19,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID
 from src.observability.private_errors import failure
+from src.server.auth import owner_requests
 from src.server.auth.jwt_bearer import _decode_token
 from src.utils.refusals import refused
 
@@ -82,7 +83,7 @@ def is_server_request(request: Request | None) -> bool:
     from src.dalton.auth.dispatch import is_dalton_server_request
 
     token = os.getenv("INTERNAL_SERVICE_TOKEN", "")
-<<<<<<< HEAD
+    rollover = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
     sent = request.headers.get("X-Service-Token", "") if request is not None else ""
     dalton_verdict = is_dalton_server_request(
         sent,
@@ -92,17 +93,12 @@ def is_server_request(request: Request | None) -> bool:
     )
     if dalton_verdict is not None:
         return dalton_verdict
-    return service_token_matches(sent, token)
-=======
-    rollover = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
-    sent = request.headers.get("X-Service-Token", "") if request else ""
     trusted = (
         settings.HOST_MODE == "oss"
         and not token.strip()
         and (request is None or owner_requests.is_owner(request.scope))
     )
     return service_token_matches(sent, token, rollover, request=request) or trusted
->>>>>>> upstream/main
 
 
 def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
@@ -122,15 +118,18 @@ def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
     """
     if not _SERVICE_TOKEN.strip():
         return False, None
-    # DALTON-HOOK(standalone-core): unified service-token minimum length check across Dalton auth modes
+    # DALTON-HOOK(standalone-core): unified service-token minimum length check across Dalton auth modes; disable rollover under Dalton auth
     from src.dalton.auth.dispatch import is_service_token_rejected_by_dalton_auth
+    from src.dalton.settings import is_dalton_auth_enabled
+
     if is_service_token_rejected_by_dalton_auth(_SERVICE_TOKEN):
         return False, None
     token = request.headers.get("X-Service-Token")
     if not token:
         return False, None
+    rollover = "" if is_dalton_auth_enabled() else _SERVICE_ROLLOVER_TOKEN
     if not service_token_matches(
-        token, _SERVICE_TOKEN, _SERVICE_ROLLOVER_TOKEN, request=request
+        token, _SERVICE_TOKEN, rollover, request=request
     ):
         raise HTTPException(status_code=401, detail="Invalid service token")
     # DALTON-HOOK(company-automations): refuse X-Service-Token impersonating system:dalton-company

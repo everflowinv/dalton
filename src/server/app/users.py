@@ -229,86 +229,10 @@ async def sync_user(
             key=user_id,
         )
 
-<<<<<<< HEAD
     # DALTON-HOOK(member-removal): serialize /auth/sync writes against Phase 1 removal under account_advisory_lock_key and re-check ledger inside the write tx
     from src.dalton.services.member_removal_state import (
         require_member_sync_not_revoked,
         serialized_auth_sync_tx,
-=======
-    # 1. Already exists by UUID?
-    existing = await db_get_user(user_id)
-    if existing:
-        updates = {}
-
-        # Lazy-backfill NULL fields. Deliberately skip `locale` — that column
-        # encodes the user's explicit Settings preference. A NULL row means
-        # "no preference; use browser locale via the frontend detector".
-        if body.timezone and not existing.get("timezone"):
-            updates["timezone"] = body.timezone
-        # The sign-in server owns the address of an account it signed up, so
-        # a change made there arrives here; the provider is backfilled where
-        # the row has none. An account a pack wrote under a provider it
-        # declares got its address from the pack, and keeps it. The read
-        # above only skips a write that would change nothing: the write
-        # decides on the row as it stands, so a pack's write that lands
-        # in between is never overwritten.
-        kept = kept_email_providers()
-        if (auth_provider and not existing.get("auth_provider")) or (
-            email
-            and email != existing.get("email")
-            and existing.get("auth_provider") not in kept
-        ):
-            written = await db_refresh_sign_in(
-                user_id,
-                email=email or None,
-                auth_provider=auth_provider or None,
-                email_kept_for=kept,
-            )
-            _note_replaced_email(user_id, auth_provider, existing, written, kept)
-
-        # Throttle last_login_at writes — only update if stale (>1 hour)
-        last_login = existing.get("last_login_at")
-        now = datetime.now(tz=last_login.tzinfo if last_login else None)
-        if not last_login or (now - last_login).total_seconds() > 3600:
-            updates["last_login_at"] = now
-
-        if updates:
-            await db_update_user(user_id=user_id, **updates)
-
-        result = await get_user_with_preferences(user_id)
-        if not result:
-            raise_not_found("User")
-        user_resp = UserResponse.model_validate(result["user"])
-        pref_resp = None
-        if result.get("preferences"):
-            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
-
-    # 2. A pre-sign-in account registered under the token's email?
-    if email and await claim_legacy_user(email, user_id, auth_provider):
-        result = await get_user_with_preferences(user_id)
-        if not result:
-            raise_not_found("User")
-        user_resp = UserResponse.model_validate(result["user"])
-        pref_resp = None
-        if result.get("preferences"):
-            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
-
-    # 3. Brand-new user. `locale` is left NULL — only set when the user
-    # explicitly picks a language in Settings. The frontend detector handles
-    # browser-locale and English-fallback at render time.
-    user = await create_user_from_auth(
-        user_id=user_id,
-        email=email,
-        name=body.name,
-        avatar_url=body.avatar_url,
-        auth_provider=auth_provider,
-        timezone=body.timezone,
-        locale=None,
-        # A row a pack wrote since the read above keeps its address.
-        email_kept_for=kept_email_providers(),
->>>>>>> upstream/main
     )
 
     created_user = None
@@ -326,14 +250,29 @@ async def sync_user(
             # Lazy-backfill NULL fields. Deliberately skip `locale` — that column
             # encodes the user's explicit Settings preference. A NULL row means
             # "no preference; use browser locale via the frontend detector".
-            if auth_provider and not existing.get("auth_provider"):
-                updates["auth_provider"] = auth_provider
             if body.timezone and not existing.get("timezone"):
                 updates["timezone"] = body.timezone
-            # The sign-in identity owns the address (no route edits it), so a
-            # change made there arrives here.
-            if sync_email and sync_email != existing.get("email"):
-                updates["email"] = sync_email
+            # The sign-in server owns the address of an account it signed up, so
+            # a change made there arrives here; the provider is backfilled where
+            # the row has none. An account a pack wrote under a provider it
+            # declares got its address from the pack, and keeps it. The read
+            # above only skips a write that would change nothing: the write
+            # decides on the row as it stands, so a pack's write that lands
+            # in between is never overwritten.
+            kept = kept_email_providers()
+            if (auth_provider and not existing.get("auth_provider")) or (
+                sync_email
+                and sync_email != existing.get("email")
+                and existing.get("auth_provider") not in kept
+            ):
+                written = await db_refresh_sign_in(
+                    user_id,
+                    email=sync_email or None,
+                    auth_provider=auth_provider or None,
+                    email_kept_for=kept,
+                    **conn_kw,
+                )
+                _note_replaced_email(user_id, auth_provider, existing, written, kept)
 
             # Throttle last_login_at writes — only update if stale (>1 hour)
             last_login = existing.get("last_login_at")
@@ -371,6 +310,8 @@ async def sync_user(
                 auth_provider=auth_provider,
                 timezone=body.timezone,
                 locale=None,
+                # A row a pack wrote since the read above keeps its address.
+                email_kept_for=kept_email_providers(),
                 **conn_kw,
             )
             synced_branch = "created"

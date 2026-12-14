@@ -30,19 +30,12 @@ Endpoints:
 import logging
 from typing import Any
 
-<<<<<<< HEAD
 from fastapi import APIRouter, Depends, HTTPException, Query, Response  # DALTON-HOOK(external-share-guard)
+from pydantic import BaseModel
 
 from src.dalton.share_media import NoStorePublicAPIRoute  # DALTON-HOOK(share-redaction)
 from src.observability import observe_replay_stream  # noqa: F401
-=======
-from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-
-from src.observability import observe_replay_stream
 from src.packs import load_packs
->>>>>>> upstream/main
 
 from src.server.app.share_access import (  # DALTON-HOOK(monitors): enforce admin file access on shared threads
     LINK_NOT_FOUND,

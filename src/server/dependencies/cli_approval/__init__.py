@@ -51,6 +51,7 @@ from src.server.dependencies.cli_approval.core import (
 )
 from src.server.dependencies.cli_approval.irreversible import (
     automation_delete,
+    computer_archive,  # DALTON-HOOK(cos-settings-tools)
     computer_remove,
     thread_delete,
     workspace_create,
@@ -83,6 +84,7 @@ __all__ = [
     "admit_turn",
     "automation_delete",
     "automation_runs",
+    "computer_archive",  # DALTON-HOOK(cos-settings-tools)
     "computer_remove",
     "gate",
     "held_for_approval",
