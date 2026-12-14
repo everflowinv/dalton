@@ -2,17 +2,31 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  canShowDaltonTeamBudgetCard,
+  canShowDaltonTeamBudgetInMembers,
+  canShowDaltonTeamBudgetInPersonal,
+  teamBudgetSection,
+} from '@/lib/dalton/budgetSettings';
+import { searchableSettings } from '../../../sections';
 import type { DaltonBudgetSettings } from '../../../utils/daltonApi';
+import type { DaltonSettingVisibilityContext } from '../DaltonCosSharingCard';
 import { DaltonBudgetCard } from '../DaltonBudgetCard';
+import { DaltonTeamBudgetCard } from '../DaltonTeamBudgetCard';
 
 const h = vi.hoisted(() => ({
+  isDaltonAuth: true,
   isAdmin: true,
+  isSingleUserOss: false,
+  budgetGateEnabled: true,
   mutateAsync: vi.fn(async (_payload: unknown): Promise<unknown> => ({})),
   budgetData: {
     daily_cap_usd: 100,
+    team_default_daily_cap_usd: 40,
     default_task_cap_usd: null,
     unattended_cash_daily_cap_usd: 2,
     company_unattended_cash_daily_cap_usd: 10,
+    new_member_daily_cap_usd: 40,
     unattended_cash_fallback_enabled: true,
     timezone: 'Asia/Shanghai',
     configured: true,
@@ -20,8 +34,21 @@ const h = vi.hoisted(() => ({
   } as DaltonBudgetSettings,
 }));
 
+vi.mock('@/config/daltonAuth', () => ({
+  get isDaltonAuth() {
+    return h.isDaltonAuth;
+  },
+  isDaltonLocalAuth: false,
+  get isDaltonSupabaseAuth() {
+    return h.isDaltonAuth;
+  },
+}));
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
 }));
 
 vi.mock('@/hooks/useLocale', () => ({
@@ -31,6 +58,7 @@ vi.mock('@/hooks/useLocale', () => ({
 vi.mock('@/hooks/useCallerIdentity', () => ({
   useCallerIdentity: () => ({
     isAdmin: h.isAdmin,
+    isSingleUserOss: h.isSingleUserOss,
   }),
 }));
 
@@ -51,10 +79,10 @@ vi.mock('../../../hooks/useOpenClaw', () => ({
   useDaltonBudgetToday: () => ({
     data: {
       day: '2026-12-01',
-      cap_usd: 100,
+      cap_usd: h.budgetData.daily_cap_usd ?? h.budgetData.team_default_daily_cap_usd ?? 0,
       spent_usd: 0.06,
       subscription_notional_usd: 1.5,
-      budget_gate_enabled: true,
+      budget_gate_enabled: h.budgetGateEnabled,
       runs: [],
     },
     isLoading: false,
@@ -80,7 +108,7 @@ vi.mock('../../../hooks/useOpenClaw', () => ({
   }),
 }));
 
-function renderCard() {
+function renderPersonalCard() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -91,15 +119,38 @@ function renderCard() {
   );
 }
 
-describe('DaltonBudgetCard unattended cash fallback daily cap', () => {
+function renderTeamCard(ctx: DaltonSettingVisibilityContext | null, cardId?: string) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <DaltonTeamBudgetCard ctx={ctx} cardId={cardId} />
+    </QueryClientProvider>,
+  );
+}
+
+function setBadNumberInput(input: HTMLInputElement, badInput: boolean) {
+  Object.defineProperty(input, 'validity', {
+    configurable: true,
+    value: { badInput },
+  });
+}
+
+describe('DaltonBudgetCard personal budget controls', () => {
   beforeEach(() => {
+    h.isDaltonAuth = true;
     h.isAdmin = true;
+    h.isSingleUserOss = false;
+    h.budgetGateEnabled = true;
     h.mutateAsync.mockClear();
     h.budgetData = {
       daily_cap_usd: 100,
+      team_default_daily_cap_usd: 40,
       default_task_cap_usd: null,
       unattended_cash_daily_cap_usd: 2,
       company_unattended_cash_daily_cap_usd: 10,
+      new_member_daily_cap_usd: 40,
       unattended_cash_fallback_enabled: true,
       timezone: 'Asia/Shanghai',
       configured: true,
@@ -107,49 +158,97 @@ describe('DaltonBudgetCard unattended cash fallback daily cap', () => {
     };
   });
 
-  it('hides and does not submit cash fallback caps when the switch is disabled (matches main)', async () => {
+  it('loads empty personal daily cap as empty input with team default placeholder', () => {
     h.budgetData = {
-      daily_cap_usd: 100,
-      default_task_cap_usd: null,
-      unattended_cash_daily_cap_usd: 2,
-      company_unattended_cash_daily_cap_usd: 10,
-      unattended_cash_fallback_enabled: false,
-      timezone: 'Asia/Shanghai',
-      configured: true,
-      task_caps: [],
+      ...h.budgetData,
+      daily_cap_usd: null,
+      team_default_daily_cap_usd: 40,
     };
-    renderCard();
+    renderPersonalCard();
+
+    const input = document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement;
+    expect(input).toHaveValue(null);
+    expect(input.value).toBe('');
+    expect(input.placeholder).toContain('dailyCapPlaceholderTeam');
+    expect(input.placeholder).toContain('$40.00');
+    expect(
+      screen.queryByTestId('dalton-budget-daily-cap-zero-warning'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('clears personal daily cap to null when emptied and saved', async () => {
+    renderPersonalCard();
+
+    const input = document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement;
+    expect(input).toHaveValue(100);
+
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({ daily_cap_usd: null });
+    });
+    expect(input.value).toBe('');
+  });
+
+  it('rejects incomplete badInput number entry instead of submitting null', async () => {
+    renderPersonalCard();
+
+    const input = document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement;
+    setBadNumberInput(input, true);
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
 
     expect(
-      screen.queryByTestId('dalton-budget-unattended-cash-cap-input'),
-    ).not.toBeInTheDocument();
+      await screen.findByText('settings:dalton.budget.errors.invalidCap'),
+    ).toBeInTheDocument();
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('shows inline warning when user enters 0 (gate on vs gate off) and saves 0 without confirm dialog', async () => {
+    h.budgetData = {
+      ...h.budgetData,
+      daily_cap_usd: null,
+    };
+    const { unmount } = renderPersonalCard();
+
+    const input = document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '0' } });
+
+    expect(screen.getByTestId('dalton-budget-daily-cap-zero-warning')).toHaveTextContent(
+      /^settings:dalton\.budget\.dailyCapZeroWarning$/,
+    );
+
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({ daily_cap_usd: 0 });
+    });
+    unmount();
+
+    // When the gate is off, the zero warning notes that enforcement is currently tracking-only.
+    h.budgetGateEnabled = false;
+    renderPersonalCard();
+    fireEvent.change(document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement, {
+      target: { value: '0' },
+    });
+    expect(screen.getByTestId('dalton-budget-daily-cap-zero-warning')).toHaveTextContent(
+      'settings:dalton.budget.dailyCapZeroWarningGateOff',
+    );
+  });
+
+  it('does not render or submit team budget fields on the personal card even for admins', async () => {
+    renderPersonalCard();
+
     expect(
       screen.queryByTestId('dalton-budget-company-unattended-cash-cap-input'),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('dalton-budget-new-member-cap-input'),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({});
+    fireEvent.change(document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement, {
+      target: { value: '80' },
     });
-  });
-
-  it('does not submit untouched cash fallback caps when switch is enabled and saving without edits', async () => {
-    renderCard();
-
-    expect(screen.getByTestId('dalton-budget-unattended-cash-cap-input')).toHaveValue(2);
-    expect(screen.getByTestId('dalton-budget-company-unattended-cash-cap-input')).toHaveValue(10);
-
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({});
-    });
-  });
-
-  it('submits only the modified personal cash cap without overwriting company cap', async () => {
-    renderCard();
-
     fireEvent.change(screen.getByTestId('dalton-budget-unattended-cash-cap-input'), {
       target: { value: '3.5' },
     });
@@ -157,187 +256,251 @@ describe('DaltonBudgetCard unattended cash fallback daily cap', () => {
 
     await waitFor(() => {
       expect(h.mutateAsync).toHaveBeenCalledWith({
+        daily_cap_usd: 80,
         unattended_cash_daily_cap_usd: 3.5,
       });
     });
+    const payload = h.mutateAsync.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('company_unattended_cash_daily_cap_usd');
+    expect(payload).not.toHaveProperty('new_member_daily_cap_usd');
   });
 
-  it('submits only the modified company cash cap without overwriting personal cap', async () => {
-    renderCard();
-
-    fireEvent.change(screen.getByTestId('dalton-budget-company-unattended-cash-cap-input'), {
-      target: { value: '15' },
-    });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({
-        company_unattended_cash_daily_cap_usd: 15,
-      });
-    });
-  });
-
-  it('renders personal and company cash fallback caps for admins and saves them together when both change', async () => {
-    renderCard();
-
-    const personalInput = screen.getByTestId('dalton-budget-unattended-cash-cap-input');
-    const companyInput = screen.getByTestId('dalton-budget-company-unattended-cash-cap-input');
-
-    expect(personalInput).toHaveValue(2);
-    expect(companyInput).toHaveValue(10);
-
-    fireEvent.change(personalInput, { target: { value: '3.5' } });
-    fireEvent.change(companyInput, { target: { value: '15' } });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({
-        unattended_cash_daily_cap_usd: 3.5,
-        company_unattended_cash_daily_cap_usd: 15,
-      });
-    });
-  });
-
-  it('hides company cash fallback cap input for non-admin members', async () => {
-    h.isAdmin = false;
+  it('hides personal cash fallback cap when switch is disabled and sends empty payload when unchanged', async () => {
     h.budgetData = {
-      daily_cap_usd: 100,
-      default_task_cap_usd: null,
-      unattended_cash_daily_cap_usd: 2,
-      company_unattended_cash_daily_cap_usd: undefined,
-      unattended_cash_fallback_enabled: true,
-      timezone: 'Asia/Shanghai',
-      configured: true,
-      task_caps: [],
+      ...h.budgetData,
+      unattended_cash_fallback_enabled: false,
     };
-    renderCard();
+    renderPersonalCard();
 
-    expect(screen.getByTestId('dalton-budget-unattended-cash-cap-input')).toHaveValue(2);
     expect(
-      screen.queryByTestId('dalton-budget-company-unattended-cash-cap-input'),
+      screen.queryByTestId('dalton-budget-unattended-cash-cap-input'),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId('dalton-budget-unattended-cash-cap-input'), {
-      target: { value: '0' },
-    });
     fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({
-        unattended_cash_daily_cap_usd: 0,
-      });
-    });
-  });
-});
-
-describe('DaltonBudgetCard new member default daily budget', () => {
-  beforeEach(() => {
-    h.mutateAsync.mockClear();
-    h.budgetData = {
-      daily_cap_usd: 100,
-      default_task_cap_usd: null,
-      unattended_cash_daily_cap_usd: 2,
-      unattended_cash_fallback_enabled: false,
-      new_member_daily_cap_usd: 100,
-      timezone: 'Asia/Shanghai',
-      configured: true,
-      task_caps: [],
-    };
-  });
-
-  it('shows the team value when the backend returns it and saves only after an edit', async () => {
-    renderCard();
-
-    const input = screen.getByTestId('dalton-budget-new-member-cap-input');
-    expect(input).toHaveValue(100);
-
-    fireEvent.change(input, { target: { value: '50' } });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({
-        new_member_daily_cap_usd: 50,
-      });
-    });
-  });
-
-  it('does not send the value when the admin edits it back to where it started', async () => {
-    renderCard();
-
-    const input = screen.getByTestId('dalton-budget-new-member-cap-input');
-    fireEvent.change(input, { target: { value: '50' } });
-    fireEvent.change(input, { target: { value: '100' } });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
     await waitFor(() => {
       expect(h.mutateAsync).toHaveBeenCalledWith({});
     });
   });
 
-  it('sends only the personal daily cap when only that changed', async () => {
-    renderCard();
+  it('maps structured 400 error codes to localized copy instead of raw server strings', async () => {
+    h.mutateAsync.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: { detail: { code: 'invalid_budget_value', message: 'raw python ValueError' } },
+      },
+    });
+    renderPersonalCard();
 
     fireEvent.change(document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement, {
       target: { value: '80' },
     });
     fireEvent.click(screen.getByTestId('dalton-budget-save'));
 
-    await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({ daily_cap_usd: 80 });
-    });
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.invalidCap'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('raw python ValueError')).not.toBeInTheDocument();
   });
 
-  it('compares a second save against the first save\'s response, not the stale load', async () => {
-    renderCard();
+  it('shows admin, single-user OSS, and member gate-off notice copy', () => {
+    h.budgetGateEnabled = false;
+    h.isAdmin = true;
+    h.isSingleUserOss = false;
+    const first = renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-gate-off')).toHaveTextContent(
+      'settings:dalton.budget.gateOffAdminDesc',
+    );
+    first.unmount();
 
-    fireEvent.change(screen.getByTestId('dalton-budget-new-member-cap-input'), {
-      target: { value: '50' },
-    });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    h.isSingleUserOss = true;
+    const second = renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-gate-off')).toHaveTextContent(
+      'settings:dalton.budget.gateOffOssDesc',
+    );
+    second.unmount();
+
+    h.isSingleUserOss = false;
+    h.isAdmin = false;
+    renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-gate-off')).toHaveTextContent(
+      'settings:dalton.budget.gateOffMemberDesc',
+    );
+  });
+});
+
+describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
+  const adminCtx: DaltonSettingVisibilityContext = {
+    callerTier: 'admin',
+    isSingleUserOss: false,
+  };
+  const internalCtx: DaltonSettingVisibilityContext = {
+    callerTier: 'internal',
+    isSingleUserOss: false,
+  };
+  const ossOwnerCtx: DaltonSettingVisibilityContext = {
+    callerTier: 'admin',
+    isSingleUserOss: true,
+  };
+  const ossUnresolvedCtx: DaltonSettingVisibilityContext = {
+    callerTier: null,
+    isSingleUserOss: false,
+  };
+
+  beforeEach(() => {
+    h.isDaltonAuth = true;
+    h.isAdmin = true;
+    h.isSingleUserOss = false;
+    h.mutateAsync.mockClear();
+    h.budgetData = {
+      daily_cap_usd: 100,
+      team_default_daily_cap_usd: 100,
+      default_task_cap_usd: null,
+      unattended_cash_daily_cap_usd: 2,
+      company_unattended_cash_daily_cap_usd: 10,
+      new_member_daily_cap_usd: 100,
+      unattended_cash_fallback_enabled: true,
+      timezone: 'Asia/Shanghai',
+      configured: true,
+      task_caps: [],
+    };
+  });
+
+  it('renders team fields for multi-user admins via ctx and saves only modified team fields', async () => {
+    renderTeamCard(adminCtx);
+
+    const newMemberInput = screen.getByTestId('dalton-budget-new-member-cap-input');
+    const companyInput = screen.getByTestId('dalton-budget-company-unattended-cash-cap-input');
+    expect(newMemberInput).toHaveValue(100);
+    expect(companyInput).toHaveValue(10);
+
+    fireEvent.change(newMemberInput, { target: { value: '50' } });
+    fireEvent.change(companyInput, { target: { value: '15' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
     await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({ new_member_daily_cap_usd: 50 });
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        company_unattended_cash_daily_cap_usd: 15,
+        new_member_daily_cap_usd: 50,
+      });
     });
 
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    // A second save without further edits compares against the previous response.
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
     await waitFor(() => {
       expect(h.mutateAsync).toHaveBeenCalledTimes(2);
     });
     expect(h.mutateAsync).toHaveBeenLastCalledWith({});
   });
 
-  it('shows the server\'s message when a save is refused', async () => {
-    h.mutateAsync.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: '服务器未配置加密密钥，无法保存「新成员默认日预算」' } },
-    });
-    renderCard();
+  it('warns when new member default is set to 0 (gate on vs gate off) and rejects badInput instead of submitting null', async () => {
+    h.budgetData = { ...h.budgetData, budget_gate_enabled: true };
+    const first = renderTeamCard(adminCtx);
 
+    const newMemberInput = screen.getByTestId(
+      'dalton-budget-new-member-cap-input',
+    ) as HTMLInputElement;
+    fireEvent.change(newMemberInput, { target: { value: '0' } });
+    expect(
+      screen.getByTestId('dalton-budget-new-member-cap-zero-warning'),
+    ).toHaveTextContent(/^settings:dalton\.budget\.newMemberDailyCapZeroWarning$/);
+
+    // Incomplete number input (badInput=true, value='') must not submit null.
+    setBadNumberInput(newMemberInput, true);
+    fireEvent.change(newMemberInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.invalidCap'),
+    ).toBeInTheDocument();
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+
+    // Bad input on company cash cap also blocks submit.
+    setBadNumberInput(newMemberInput, false);
+    const companyInput = screen.getByTestId(
+      'dalton-budget-company-unattended-cash-cap-input',
+    ) as HTMLInputElement;
+    setBadNumberInput(companyInput, true);
+    fireEvent.change(companyInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+    first.unmount();
+
+    // When the budget gate is off, the team zero-cap notice uses the tracking-only copy.
+    h.budgetData = { ...h.budgetData, budget_gate_enabled: false };
+    renderTeamCard(adminCtx);
     fireEvent.change(screen.getByTestId('dalton-budget-new-member-cap-input'), {
-      target: { value: '50' },
+      target: { value: '0' },
     });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
-
-    expect(await screen.findByText('服务器未配置加密密钥，无法保存「新成员默认日预算」')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('dalton-budget-new-member-cap-zero-warning'),
+    ).toHaveTextContent('settings:dalton.budget.newMemberDailyCapZeroWarningGateOff');
   });
 
-  it('sends null when the admin clears the field, so the deployment default applies', async () => {
-    renderCard();
+  it('clears new member default to null and maps encryption errors to localized copy', async () => {
+    h.mutateAsync.mockRejectedValueOnce({
+      response: {
+        status: 503,
+        data: { detail: { code: 'encryption_key_unconfigured', message: 'raw detail' } },
+      },
+    });
+    renderTeamCard(adminCtx);
 
     fireEvent.change(screen.getByTestId('dalton-budget-new-member-cap-input'), {
       target: { value: '' },
     });
-    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
 
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.encryptionMissing'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
     await waitFor(() => {
-      expect(h.mutateAsync).toHaveBeenCalledWith({
+      expect(h.mutateAsync).toHaveBeenLastCalledWith({
         new_member_daily_cap_usd: null,
       });
     });
   });
 
-  it('hides the field when the backend leaves it out (non-admin)', () => {
-    delete h.budgetData.new_member_daily_cap_usd;
-    renderCard();
+  it('enforces ctx-based single-entry visibility across multi-user and single-user OSS modes', () => {
+    // Multi-user admin: mounts only in teamMembers, never in budget.
+    h.isDaltonAuth = true;
+    expect(teamBudgetSection(adminCtx)).toBe('teamMembers');
+    expect(canShowDaltonTeamBudgetInMembers(adminCtx)).toBe(true);
+    expect(canShowDaltonTeamBudgetInPersonal(adminCtx)).toBe(false);
+    expect(canShowDaltonTeamBudgetCard(adminCtx)).toBe(true);
 
-    expect(screen.queryByTestId('dalton-budget-new-member-cap-input')).not.toBeInTheDocument();
+    const multiAdminAnchors = searchableSettings(false, adminCtx).map((e) => e.anchor);
+    expect(multiAdminAnchors).toContain('dalton-team-budget');
+    expect(multiAdminAnchors).not.toContain('dalton-team-budget-oss');
+
+    // Multi-user non-admin: hidden even if isAdmin mock were true (no isAdmin shortcut when ctx is passed).
+    h.isAdmin = true;
+    expect(teamBudgetSection(internalCtx)).toBeNull();
+    const internalRender = renderTeamCard(internalCtx);
+    expect(screen.queryByTestId('dalton-team-budget-card')).not.toBeInTheDocument();
+    internalRender.unmount();
+
+    // Single-user OSS owner: mounts only in budget (below personal card), never in teamMembers.
+    h.isDaltonAuth = false;
+    expect(teamBudgetSection(ossOwnerCtx)).toBe('budget');
+    expect(canShowDaltonTeamBudgetInMembers(ossOwnerCtx)).toBe(false);
+    expect(canShowDaltonTeamBudgetInPersonal(ossOwnerCtx)).toBe(true);
+
+    const ossAnchors = searchableSettings(false, ossOwnerCtx).map((e) => e.anchor);
+    expect(ossAnchors).toContain('dalton-team-budget-oss');
+    expect(ossAnchors).not.toContain('dalton-team-budget');
+
+    const ossRender = renderTeamCard(ossOwnerCtx, 'dalton-team-budget-oss');
+    expect(screen.getByTestId('dalton-team-budget-card')).toHaveAttribute(
+      'id',
+      'dalton-team-budget-oss',
+    );
+    ossRender.unmount();
+
+    // Single-user OSS unresolved/non-owner: fail-closed.
+    expect(teamBudgetSection(ossUnresolvedCtx)).toBeNull();
+    renderTeamCard(ossUnresolvedCtx);
+    expect(screen.queryByTestId('dalton-team-budget-card')).not.toBeInTheDocument();
   });
 });

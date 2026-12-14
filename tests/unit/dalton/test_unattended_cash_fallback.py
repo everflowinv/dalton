@@ -1885,11 +1885,14 @@ async def test_get_budget_settings_exposes_unattended_cash_fallback_enabled_flag
     monkeypatch: pytest.MonkeyPatch,
 ):
     """R5 Fix 2 (Codex Medium 3): get_budget_settings exposes unattended_cash_fallback_enabled so Settings UI hides cash caps when switch is OFF."""
+    from src.dalton.budget import service as budget_service_mod
     from src.dalton.budget.service import get_budget_settings
 
     cfg = {
         "user_id": "user-1",
         "daily_cap_usd": Decimal("100.00"),
+        "personal_daily_cap_usd": Decimal("100.00"),
+        "team_default_daily_cap_usd": Decimal("100.00"),
         "default_task_cap_usd": None,
         "unattended_cash_daily_cap_usd": Decimal("2.00"),
         "timezone": "Asia/Shanghai",
@@ -1903,11 +1906,17 @@ async def test_get_budget_settings_exposes_unattended_cash_fallback_enabled_flag
         patch("src.dalton.budget.service.get_db_connection", db_ctx),
         patch(
             "src.dalton.budget.service.resolve_user_budget_config",
-            new=AsyncMock(return_value=cfg),
+            new=create_autospec(
+                budget_service_mod.resolve_user_budget_config,
+                return_value=cfg,
+            ),
         ),
         patch(
             "src.dalton.budget.service.list_task_caps",
-            new=AsyncMock(return_value=[]),
+            new=create_autospec(
+                budget_service_mod.list_task_caps,
+                return_value=[],
+            ),
         ),
     ):
         out_off = await get_budget_settings("user-1")
@@ -1919,11 +1928,17 @@ async def test_get_budget_settings_exposes_unattended_cash_fallback_enabled_flag
         patch("src.dalton.budget.service.get_db_connection", db_ctx),
         patch(
             "src.dalton.budget.service.resolve_user_budget_config",
-            new=AsyncMock(return_value=cfg),
+            new=create_autospec(
+                budget_service_mod.resolve_user_budget_config,
+                return_value=cfg,
+            ),
         ),
         patch(
             "src.dalton.budget.service.list_task_caps",
-            new=AsyncMock(return_value=[]),
+            new=create_autospec(
+                budget_service_mod.list_task_caps,
+                return_value=[],
+            ),
         ),
     ):
         out_on = await get_budget_settings("user-1")

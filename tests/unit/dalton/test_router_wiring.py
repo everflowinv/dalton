@@ -140,6 +140,15 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
             },
         ),
     )
+    # The fake connection returns no rows; the budget write itself is covered by its DB tests.
+    monkeypatch.setattr(
+        budget_svc,
+        "upsert_budget_config",
+        create_autospec(
+            budget_svc.upsert_budget_config,
+            return_value={"user_id": "local-dev-user", "daily_cap_usd": 25.0},
+        ),
+    )
     monkeypatch.setattr(
         auto_db,
         "list_automations",

@@ -917,8 +917,8 @@ settings:
 
   - key: dalton.budget.unattended_cash_daily_cap
     stored_in: dalton_budget_config（unattended_cash_daily_cap_usd；个人与公司主体 system:dalton-company）
-    web_entry: 设置 → 用量与预算 → 个人每日美元预算 → 订阅额度用完后，自动任务每天最多花多少现金
-    cos: excluded:涉及现金花费，由本人在设置页修改（公司自动任务的上限由管理员修改）
+    web_entry: 设置 → 用量与预算 → 个人每日美元预算 → 订阅额度用完后，自动任务每天最多花多少现金（公司自动任务上限位于 设置 → 团队管理 → 成员与权限 → 团队预算，单人 OSS 模式位于 设置 → 用量与预算 → 团队预算，仅管理员/本机所有者可见）
+    cos: excluded:涉及现金花费，由本人在设置页修改（公司自动任务的上限由管理员在团队管理页修改，单人模式在「用量与预算 → 团队预算」）
     note: 研究总监用 dalton_system_jobs(action="get_cash_fallback_cap") 只读查看，修改时告诉用户设置页位置
     profiles: [everflow, core]
     routes:
@@ -929,7 +929,7 @@ settings:
 
   - key: dalton.budget.new_member_daily_cap
     stored_in: deployment_settings（DALTON_BUDGET_NEW_MEMBER_DAILY_CAP_USD；未保存时用 src/dalton/dalton.yaml budget.default_daily_cap_usd）
-    web_entry: 设置 → 用量与预算 → 个人每日美元预算 → 新成员默认日预算（仅管理员可见）
+    web_entry: 设置 → 团队管理 → 成员与权限 → 团队预算 → 新成员默认日预算（仅管理员可见；单人 OSS 模式位于 设置 → 用量与预算 → 团队预算）
     cos: excluded:涉及团队花费上限，由管理员在设置页修改
     profiles: [everflow, core]
     routes:

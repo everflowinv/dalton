@@ -953,6 +953,9 @@ async def update_budget_endpoint(
 ) -> dict[str, Any]:
     from src.dalton.access_tiers import is_admin_user
     from src.dalton.database.budget import _UNSET
+    from src.dalton.deployment_credentials.store import (
+        DeploymentSettingEncryptionUnavailableError,
+    )
     from src.dalton.settings import is_dalton_auth_enabled, is_dalton_single_user_oss_mode
 
     caller_is_admin = (
@@ -988,7 +991,7 @@ async def update_budget_endpoint(
             user_id,
             daily_cap_usd=(
                 body.daily_cap_usd
-                if "daily_cap_usd" in fields_set and body.daily_cap_usd is not None
+                if "daily_cap_usd" in fields_set
                 else _UNSET
             ),
             default_task_cap_usd=(
@@ -1003,8 +1006,22 @@ async def update_budget_endpoint(
         )
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DeploymentSettingEncryptionUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": exc.code,
+                "message": "Server encryption key is not configured.",
+            },
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_budget_value",
+                "message": "Invalid budget value.",
+            },
+        ) from exc
 
 
 @router.put("/budget/task-caps/{scope_kind}/{scope_id}")
@@ -1018,7 +1035,13 @@ async def upsert_task_cap_endpoint(
     try:
         return await put_scoped_task_cap(user_id, scope_kind, scope_id, body.cap_usd)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_task_cap",
+                "message": "Invalid task cap.",
+            },
+        ) from exc
 
 
 @router.delete("/budget/task-caps/{scope_kind}/{scope_id}")

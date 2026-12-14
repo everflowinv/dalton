@@ -17,13 +17,17 @@ export interface DaltonTaskCapEntry {
 }
 
 export interface DaltonBudgetSettings {
+  /** User's own saved personal daily cap; null means following the team default. */
   daily_cap_usd: number | null;
+  /** Read-only current team default daily cap for placeholder display. */
+  team_default_daily_cap_usd?: number | null;
   default_task_cap_usd: number | null;
   unattended_cash_daily_cap_usd?: number | null;
   company_unattended_cash_daily_cap_usd?: number | null;
   /** Returned to admins only. */
   new_member_daily_cap_usd?: number | null;
   unattended_cash_fallback_enabled?: boolean;
+  budget_gate_enabled?: boolean;
   timezone: string;
   configured: boolean;
   task_caps: DaltonTaskCapEntry[];
@@ -323,7 +327,7 @@ export async function fetchDaltonBudget(): Promise<DaltonBudgetSettings> {
 
 /** Fields left out keep their saved values. */
 export async function updateDaltonBudget(payload: {
-  daily_cap_usd?: number;
+  daily_cap_usd?: number | null;
   default_task_cap_usd?: number | null;
   unattended_cash_daily_cap_usd?: number | null;
   company_unattended_cash_daily_cap_usd?: number | null;

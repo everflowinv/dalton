@@ -495,12 +495,13 @@ def _restore_budget_state(
     """Restore `user_id`'s budget state after `check_conversation_transport`; return error string on failure."""
     try:
         if was_configured:
-            if not isinstance(prior_budget, dict) or prior_budget.get("daily_cap_usd") is None:
+            if not isinstance(prior_budget, dict) or "daily_cap_usd" not in prior_budget:
                 return "budget_restore_missing_prior_daily_cap_usd"
+            prior_daily = prior_budget["daily_cap_usd"]
             st_put, _ = cleanup_client.put(
                 "/api/v1/dalton/budget",
                 json_body={
-                    "daily_cap_usd": float(prior_budget["daily_cap_usd"]),
+                    "daily_cap_usd": None if prior_daily is None else float(prior_daily),
                     "default_task_cap_usd": prior_budget.get("default_task_cap_usd"),
                 },
             )
