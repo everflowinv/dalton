@@ -2017,6 +2017,31 @@ export function isBackendAlertsOnlyError(
   );
 }
 
+const SOCKET_RESET_ERROR_CODES: ReadonlySet<string> = new Set([
+  "UND_ERR_SOCKET",
+  "ECONNRESET",
+]);
+
+function readErrorCode(err: unknown): string | undefined {
+  if (typeof err !== "object" || err === null) {
+    return undefined;
+  }
+  const code = (err as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
+export function isSocketResetError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const directCode = readErrorCode(err);
+  if (directCode && SOCKET_RESET_ERROR_CODES.has(directCode)) {
+    return true;
+  }
+  const causeCode = readErrorCode((err as { cause?: unknown }).cause);
+  return causeCode !== undefined && SOCKET_RESET_ERROR_CODES.has(causeCode);
+}
+
 export class HttpBackendClient implements BackendClient {
   private readonly baseUrl: string;
   private readonly serviceToken: string;
@@ -2070,6 +2095,7 @@ export class HttpBackendClient implements BackendClient {
   private async backendFetch(
     input: URL | RequestInfo,
     init?: RequestInit,
+    options?: { retryOnSocketReset?: boolean },
   ): Promise<Response> {
     if (this.alertsOnlyMode) {
       const target =
@@ -2080,7 +2106,20 @@ export class HttpBackendClient implements BackendClient {
             : input.url;
       throw new BackendAlertsOnlyError(target);
     }
-    return this.fetchImpl(input, init);
+    const canRetry = Boolean(options?.retryOnSocketReset);
+    try {
+      return await this.fetchImpl(input, init);
+    } catch (err) {
+      if (
+        !canRetry ||
+        this.alertsOnlyMode ||
+        init?.signal?.aborted ||
+        !isSocketResetError(err)
+      ) {
+        throw err;
+      }
+      return await this.fetchImpl(input, init);
+    }
   }
 
   private headers(
@@ -2153,6 +2192,7 @@ export class HttpBackendClient implements BackendClient {
       strictJson?: boolean;
       operationLabel?: string;
       includeGatewayEpoch?: boolean;
+      retryOnSocketReset?: boolean;
     },
   ): Promise<{ status: number; data: T }> {
     const url = new URL(`${this.baseUrl}${path}`);
@@ -2183,7 +2223,9 @@ export class HttpBackendClient implements BackendClient {
       ...(options?.cache ? { cache: options.cache } : {}),
       ...(effectiveSignal ? { signal: effectiveSignal } : {}),
     };
-    const resp = await this.backendFetch(url, init);
+    const resp = await this.backendFetch(url, init, {
+      retryOnSocketReset: options?.retryOnSocketReset,
+    });
     const text = await resp.text();
     if (resp.status === 409 && text.trim()) {
       try {
@@ -2336,7 +2378,7 @@ export class HttpBackendClient implements BackendClient {
     const { status, data } = await this.jsonRequest<GatewayLeaseHeartbeatResponse>(
       "POST",
       "/api/v1/dalton/channels/internal/gateway-lease/heartbeat",
-      { body: req, timeoutMs: 15_000 },
+      { body: req, timeoutMs: 15_000, retryOnSocketReset: true },
     );
     if (status >= 400) {
       throw new BackendHttpError(
@@ -2787,6 +2829,7 @@ export class HttpBackendClient implements BackendClient {
           includeGatewayEpoch: true,
           strictJson: true,
           operationLabel: "weixin/accounts/reconcile",
+          retryOnSocketReset: true,
         },
       );
       status = res.status;

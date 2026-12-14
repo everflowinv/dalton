@@ -29,7 +29,16 @@ import {
   prepareGatewayRuntime,
 } from "../src/main.js";
 import { createGatewayApp } from "../src/server.js";
+import { retryAsync } from "../src/shared/async.js";
 import { createSubsystemLogger, type LoggerSink } from "../src/shared/logger.js";
+
+vi.mock("../src/shared/async.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/shared/async.js")>();
+  return {
+    ...actual,
+    retryAsync: vi.fn((fn, opts) => actual.retryAsync(fn, opts)),
+  };
+});
 import type { ChannelPlatform } from "../src/types.js";
 import {
   loadFeishuCredentialsFromVault,
@@ -2030,6 +2039,9 @@ describe("Dalton data-task report delivery via channel gateway", () => {
 
       for (const tc of failureCases) {
         serverBehavior = tc.behavior;
+        if (tc.behavior === "timeout") {
+          vi.mocked(retryAsync).mockImplementationOnce((fn) => fn());
+        }
         let caught: unknown;
         try {
           await prepareGatewayRuntime({
@@ -2296,6 +2308,7 @@ describe("Dalton data-task report delivery via channel gateway", () => {
       scenario = "headers_flushed_delayed_body";
       const t0 = performance.now();
       let delayedErr: unknown;
+      vi.mocked(retryAsync).mockImplementationOnce((fn) => fn());
       try {
         await withHardTestGuard(
           prepareGatewayRuntime({
@@ -2326,6 +2339,7 @@ describe("Dalton data-task report delivery via channel gateway", () => {
       // 2. Partial body begins streaming then stalls indefinitely -> `vault_timeout` without leaking partial chunk
       scenario = "partial_body_stalled_indefinitely";
       let stalledErr: unknown;
+      vi.mocked(retryAsync).mockImplementationOnce((fn) => fn());
       try {
         await withHardTestGuard(
           prepareGatewayRuntime({
