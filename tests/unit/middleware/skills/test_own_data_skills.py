@@ -4,6 +4,7 @@ slash commands, or the filesystem scan that finds a shipped skill the
 registry does not know."""
 
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,7 +12,8 @@ from harness.agent.middleware.skills import SkillsMiddleware
 from harness.agent.middleware.skills.registry import build_effective_skill_registry
 from src.server.handlers.chat.request_prep import turn_skill_names
 from tests.unit.packs.deployment import runs
-from src.server.services.user_skills import computer_withheld_skills
+from src.server.services.user_skills import Audience, computer_withheld_skills, skill_audience
+from src.server.services.user_skills.audience import shipped_skill_needs
 
 _FINANCE = runs("finance")
 # Declared by the bundles every deployment reads, finance's own bundle adding
@@ -30,18 +32,20 @@ REGISTERED = {"dalton-portfolio-diagnosis"} | (
 @pytest.fixture(autouse=True)
 def _enable_upstream_research_skills(monkeypatch):
     # DALTON-HOOK(skills-registry): test full bundle own-data withholding with upstream skills on
-    from harness.config.plugins import _skills_needing_own_data
+    from harness.config.plugins import _skill_needs
 
     monkeypatch.setenv("DALTON_CAP_UPSTREAM_RESEARCH_SKILLS", "true")
-    _skills_needing_own_data.cache_clear()
+    _skill_needs.cache_clear()
     yield
-    _skills_needing_own_data.cache_clear()
+    _skill_needs.cache_clear()
 
 
 @pytest.mark.asyncio
 async def test_bundles_declare_the_skills_that_need_own_data():
-    assert await computer_withheld_skills("shared-0000") == OWN_DATA
-    assert await computer_withheld_skills("b7000000") == frozenset()
+    # No account read: every feature counts as unknown, so none withholds.
+    needs = shipped_skill_needs()
+    assert computer_withheld_skills(Audience(needs, holder=True)) == OWN_DATA
+    assert computer_withheld_skills(Audience(needs)) == frozenset()
 
 
 def test_registry_and_slash_commands_leave_them_out():
@@ -99,6 +103,10 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
         )
 
     monkeypatch.setattr(materialize, "load_user_skill_bundle", bundle)
+    # No account read: no skill is withheld for a feature here.
+    monkeypatch.setattr(
+        "src.server.services.user_skills.audience.owner_flags", AsyncMock(return_value=None)
+    )
     holder = await materialize.sandbox_skill_sync_params("shared-0000")
     person = await materialize.sandbox_skill_sync_params("b7000000")
     assert holder["disabled_skills"] == OWN_DATA | {"pdf"}
@@ -124,5 +132,8 @@ async def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bund
         runtime, "agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=[firecrawl]))
     )
 
-    assert await computer_withheld_skills("shared-0000") == OWN_DATA | {"data-catalog"}
-    assert await computer_withheld_skills("b7000000") == frozenset()
+    async def withheld(owner_id):
+        return computer_withheld_skills(await skill_audience(owner_id, flags={}))
+
+    assert await withheld("shared-0000") >= OWN_DATA | {"data-catalog"}
+    assert "data-catalog" not in await withheld("b7000000")

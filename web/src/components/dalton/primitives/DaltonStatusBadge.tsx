@@ -1,7 +1,22 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Loader } from '@/components/ui/loader';
 import { cn } from '@/lib/utils';
+
+// The look of upstream TagBadge `soft`, drawn here: importing McpPrimitives would put
+// the "mcp" i18n namespace on every lazy chunk that shows one of these badges.
+export function SoftTag({ warning = false, children }: { warning?: boolean; children: ReactNode }) {
+  return (
+    <span
+      className="text-[0.625rem] px-1.5 py-0.5 rounded"
+      style={{
+        color: warning ? 'var(--color-warning)' : 'var(--color-text-tertiary)',
+        backgroundColor: 'var(--tag-badge-fill, var(--color-bg-tag))',
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 export type DaltonStatusTone = 'success' | 'warning' | 'danger' | 'neutral' | 'accent';
 
@@ -13,14 +28,6 @@ const TONE_COLOR_VAR: Record<DaltonStatusTone, string> = {
   accent: 'var(--color-accent-primary)',
 };
 
-const TONE_BADGE_VARIANT: Record<DaltonStatusTone, BadgeProps['variant']> = {
-  success: 'success',
-  warning: 'warning',
-  danger: 'destructive',
-  neutral: 'muted',
-  accent: 'info',
-};
-
 export interface DaltonStatusBadgeProps {
   tone?: DaltonStatusTone;
   label: ReactNode;
@@ -29,7 +36,7 @@ export interface DaltonStatusBadgeProps {
   testId?: string;
 }
 
-/** Token-backed status badge built on upstream Badge without raw colors or dark:* overrides. */
+/** Token-backed status badge in the style of upstream TagBadge without raw colors or dark:* overrides. */
 export function DaltonStatusBadge({
   tone = 'neutral',
   label,
@@ -38,31 +45,33 @@ export function DaltonStatusBadge({
   testId,
 }: DaltonStatusBadgeProps) {
   const colorVar = TONE_COLOR_VAR[tone];
-  const style: CSSProperties = {
-    color: tone === 'neutral' ? 'var(--color-text-secondary)' : colorVar,
-    borderColor: `color-mix(in srgb, ${colorVar} 30%, transparent)`,
-    backgroundColor: `color-mix(in srgb, ${colorVar} 10%, transparent)`,
-  };
+  const contentColor = tone === 'neutral' ? 'var(--color-text-secondary)' : colorVar;
+  const wrapperStyle = {
+    '--tag-badge-fill': `color-mix(in srgb, ${colorVar} 10%, transparent)`,
+  } as CSSProperties;
 
   return (
-    <Badge
-      variant={TONE_BADGE_VARIANT[tone]}
+    <span
       data-testid={testId}
-      style={style}
-      className={cn(
-        'gap-1.5 border px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap max-w-full max-md:whitespace-normal',
-        className,
-      )}
+      style={wrapperStyle}
+      className={cn('inline-flex max-w-full', className)}
     >
-      {dot && (
+      <SoftTag warning={tone === 'warning'}>
         <span
-          aria-hidden="true"
-          className="h-1.5 w-1.5 rounded-full shrink-0"
-          style={{ backgroundColor: colorVar }}
-        />
-      )}
-      <span>{label}</span>
-    </Badge>
+          className="inline-flex items-center gap-1.5 font-medium leading-4 whitespace-nowrap max-w-full max-md:whitespace-normal"
+          style={{ color: contentColor }}
+        >
+          {dot && (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: colorVar }}
+            />
+          )}
+          <span>{label}</span>
+        </span>
+      </SoftTag>
+    </span>
   );
 }
 

@@ -4,7 +4,6 @@ import type { QueryClient } from '@tanstack/react-query';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
 import NetworkBanner from '@/components/NetworkBanner/NetworkBanner';
@@ -19,6 +18,10 @@ import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
 const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['mcp', 'plugins', 'settings', 'vault']);
+// The knowledge bases are read in the Drive, so its page carries their copy.
+const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
+  'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
+]);
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
 // is deduped by the module system, so a preload and the lazy mount share one
@@ -33,10 +36,10 @@ const routeChunks = {
   ]),
   // DALTON-HOOK(monitors): Monitors primary section chunk (also reaches providerLabels/freshness & McpPrimitives)
   monitors: withCopy(() => import('../../pages/Monitors/Monitors'), ['marketView', 'mcp', 'monitors']),
-  library: withCopy(() => import('../../pages/Library/Library'), ['mcp']),
-  drive: withCopy(() => import('../../pages/Drive/Drive'), [
-    'drive', 'filePanel', 'mcp', 'pageViewer', 'toolArtifact',
-  ]),
+  // The knowledge base's former addresses, which forward to the Drive.
+  knowledge: driveChunk,
+  library: driveChunk,
+  drive: driveChunk,
   plugins: pluginsChunk,
   // DALTON-HOOK(i18n): Settings reaches McpPrimitives ('mcp') and Dalton-owned integrations copy ('daltonIntegrations') in Dalton chunk graph
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
@@ -49,20 +52,23 @@ const routeChunks = {
 const ChatAgent = lazyWithMotion(routeChunks.chat);
 const Automations = lazyWithMotion(routeChunks.automations);
 const Monitors = lazyWithMotion(routeChunks.monitors); // DALTON-HOOK(monitors)
-const Library = lazyWithMotion(routeChunks.library);
 const Drive = lazyWithMotion(routeChunks.drive);
+// The knowledge base's former addresses, which read the bases to forward into the Drive.
+const KnowledgeRedirect = preloadableLazy(() => import('../../pages/Knowledge/KnowledgeRedirect'));
 
 /**
  * A page that exists only where its feature is on for the user: the
- * organization library, the Drive. Anywhere else its address is unknown and
- * goes where every unknown one goes.
+ * Drive, and the knowledge bases in it. Anywhere else its address is
+ * unknown and goes where every unknown one goes.
  */
-export function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
+export function FeatureRoute({ features, children }: { features: readonly string[]; children: ReactNode }) {
   const { data, isPending } = useFeatures();
   const away = turnAwayPathFor(useServerPacks(), useLocation().pathname);
   if (isPending) return <PageLoading variant="pane" />;
-  return isFeatureEnabled(data, feature) ? children : <Navigate to={away} replace />;
+  return features.every((f) => isFeatureEnabled(data, f)) ? children : <Navigate to={away} replace />;
 }
+
+const KNOWLEDGE_FEATURES = ['org_library', 'drive'] as const;
 
 /** An address no route of the app takes, or none of a pack the server runs. */
 export function UnknownAddress() {
@@ -77,6 +83,10 @@ const packPages = PACK_ROUTES.map((route) => ({
   Page: route.motion === false ? preloadableLazy(route.load) : lazyWithMotion(route.load),
 }));
 
+/** The knowledge base's former addresses: the redirect, and the Drive it lands on. */
+const warmKnowledgeRedirect = () =>
+  Promise.all([KnowledgeRedirect.preload(), Drive.preload()]).then((warmed) => warmed.every(Boolean));
+
 // What a preload warms for each section: the page itself, not only its chunk,
 // so a page warmed ahead renders on its first mount rather than behind the
 // pane's spinner (see lib/lazyWithMotion).
@@ -84,7 +94,8 @@ const basePreloads = {
   chat: ChatAgent.preload,
   automations: Automations.preload,
   monitors: Monitors.preload, // DALTON-HOOK(monitors)
-  library: Library.preload,
+  knowledge: warmKnowledgeRedirect,
+  library: warmKnowledgeRedirect,
   drive: Drive.preload,
   plugins: Plugins.preload,
   settings: Settings.preload,
@@ -110,9 +121,7 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
- * competes with what the page in view is still loading. A section's first
- * visit then renders at once: its keyed Suspense mounts fresh, with nothing of
- * its own to hold, so a chunk still in flight showed the pane's loader. */
+ * competes with what the page in view is still loading. */
 function useWarmSections(): void {
   const order = warmOrderFor(useServerPacks());
   useEffect(() => {
@@ -144,31 +153,18 @@ export function LegacyConnectorsRedirect() {
 
 function Main() {
   const location = useLocation();
-  const isMobile = useIsMobile();
   useSyncUserLocale();
   usePreferencesSync();
   useWarmSections();
   // A pack the server does not run has no pages here: its addresses go where unknown ones go.
   const offered = useServerPacks();
-  // Key by top-level path segment so /chat sub-routes share a key (no re-animation)
+  // Leave the previous section immediately, even if the next one suspends.
+  // Chat subroutes and viewport changes keep their mounted state.
   const pageKey = location.pathname.split('/')[1] || OPENING_SECTION;
 
-  // A chunk a deploy deleted rejects rather than stays pending, so Suspense
-  // hands the throw straight up; without a boundary it reaches the root and
-  // takes the sidebar with it, and the pane's spinner hangs forever.
-  //
-  // Inside Suspense, not around it, even though both placements catch the
-  // rejection (pinned in src/lib/__tests__/staleBuild.test.tsx). The boundary is keyed by
-  // route so navigating away from a dead chunk clears the error, and a key on
-  // the outside remounts Suspense along with it. Desktop already remounts this
-  // subtree through the keyed fade wrapper, but mobile renders it directly, and a
-  // freshly mounted Suspense boundary has no previous content to hold — so it
-  // must show its fallback, and with the router's transition-wrapped updates
-  // every first navigation to a route flashed the pane spinner where it used to
-  // switch in place.
   const routes = (
-    <Suspense fallback={<PageLoading variant="pane" />}>
-      <StaleBuildBoundary key={pageKey} variant="pane">
+    <Suspense key={pageKey} fallback={<PageLoading variant="pane" />}>
+      <StaleBuildBoundary variant="pane">
         <Routes location={location}>
           <Route path="/chat" element={<ChatAgent />} />
           <Route path="/chat/t/:threadId/:taskId" element={<ChatAgent />} />
@@ -179,8 +175,10 @@ function Main() {
           <Route path="/monitors" element={<Monitors />} />
           <Route path="/monitors/:slug" element={<Monitors />} />
           <Route path="/orders" element={<Navigate to="/dashboard" replace />} /> {/* DALTON-HOOK(hide-trading) */}
-          <Route path="/library" element={<FeatureRoute feature="org_library"><Library /></FeatureRoute>} />
-          <Route path="/drive" element={<FeatureRoute feature="drive"><Drive /></FeatureRoute>} />
+          {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
+          <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
+          <Route path="/library" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
+          <Route path="/drive" element={<FeatureRoute features={['drive']}><Drive /></FeatureRoute>} />
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
@@ -190,7 +188,7 @@ function Main() {
               <Route
                 key={path}
                 path={path}
-                element={feature ? <FeatureRoute feature={feature}><Page /></FeatureRoute> : <Page />}
+                element={feature ? <FeatureRoute features={[feature]}><Page /></FeatureRoute> : <Page />}
               />
             )),
           )}
@@ -200,50 +198,14 @@ function Main() {
     </Suspense>
   );
 
-  // On mobile, skip the fade: instant page switches feel snappier. The
-  // wrapper is not cosmetic symmetry with the desktop branch below: it carries
-  // the same `minHeight: 0`, which is the only thing that lets the route shrink
-  // when the banner takes part of the column. Without it a route root pinned
-  // with `min-height: 100%` (the dashboard) keeps the full column height and
-  // its last banner's-worth of scroll area slides under the bottom tab bar —
-  // invisible to an `.app-main` overflow check, because `.app-main` reserves
-  // exactly that strip as padding for the tab bar. It must also stay a flex
-  // column: the mobile dashboard is `height: auto` and relies on being a flex
-  // item for its height, so a plain block wrapper would let it grow to its full
-  // scroll height instead.
-  if (isMobile) {
-    return (
-      <div className="main" style={{ height: '100%' }}>
-        <NetworkBanner />
-        <RulesUnknownBanner />
-        <ClaudeCodeAnnouncement />
-        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-          {routes}
-        </div>
-        <ContextOverflowPill />
-      </div>
-    );
-  }
-
   return (
     <div className="main">
       <NetworkBanner />
       <RulesUnknownBanner />
       <ClaudeCodeAnnouncement />
-      {/* Keyed on the section so a new one mounts fresh. It swaps in at once:
-          the page under it draws in its final frame, and a fade over that
-          only delays it. */}
-      <div
-        key={pageKey}
-        // `minHeight: 0` is what lets flex actually shrink this when the
-        // banner takes part of the column. A flex item defaults to
-        // `min-height: auto`, so without it a tall route (the dashboard grid)
-        // refuses to go below its min-content height and hangs out of the
-        // shell instead. It only sizes THIS wrapper though: a route root that
-        // pins itself to the viewport instead of its container overflows the
-        // shrunken column by exactly the banner's height (see AGENTS.md).
-        style={{ height: '100%', minHeight: 0 }}
-      >
+      {/* Keep the route mounted across resizes. It must shrink under banners,
+          and the mobile dashboard needs a flex column to constrain its height. */}
+      <div className="h-full min-h-0 max-md:flex max-md:flex-col">
         {routes}
       </div>
       <ContextOverflowPill />

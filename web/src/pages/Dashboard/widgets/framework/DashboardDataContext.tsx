@@ -1,11 +1,10 @@
 import { createContext, useContext, useMemo, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useDashboardData } from '../../hooks/useDashboardData';
+import { useDashboardMarketStatus } from '../../hooks/useDashboardData';
 import { useWatchlistData } from '../../hooks/useWatchlistData';
 // DALTON-HOOK(watchlist): expose personal coverage watchlist data (capped at 50 live quotes) on Dashboard context
 import { useCoverageWatchlistData } from '../../hooks/useCoverageWatchlistData';
 import { usePortfolioData } from '../../hooks/usePortfolioData';
-import { useTickerNews } from '../../hooks/useTickerNews';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
 
 export interface DeleteConfirmState {
@@ -15,11 +14,9 @@ export interface DeleteConfirmState {
   onConfirm: (() => Promise<void>) | null;
 }
 
-type DashboardData = ReturnType<typeof useDashboardData>;
 type WatchlistData = ReturnType<typeof useWatchlistData>;
 type CoverageWatchlistData = ReturnType<typeof useCoverageWatchlistData>;
 type PortfolioData = ReturnType<typeof usePortfolioData>;
-type TickerNews = ReturnType<typeof useTickerNews>;
 
 interface NewsModalSentiment {
   ticker: string;
@@ -44,7 +41,11 @@ export interface NewsModalFallback {
   favicon?: string | null;
 }
 
+type AddDialog = 'portfolio' | 'watchlist' | null;
+
 interface ModalActions {
+  addDialog: AddDialog;
+  closeAddDialog: () => void;
   selectedNewsId: string | null;
   selectedNewsFallback: NewsModalFallback | null;
   openNews: (id: string | number, fallback?: NewsModalFallback) => void;
@@ -59,13 +60,11 @@ interface ModalActions {
 }
 
 export interface DashboardDataContextValue {
-  dashboard: DashboardData;
+  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
   // DALTON-HOOK(watchlist): personal three-tier watchlist data for the PortfolioWatchlistWidget coverage tab
   coverage?: CoverageWatchlistData;
   watchlist: WatchlistData;
   portfolio: PortfolioData;
-  portfolioNews: TickerNews;
-  watchlistNews: TickerNews;
   portfolioHandlers: {
     onAdd: () => void;
     onDelete: (id: string) => void;
@@ -81,14 +80,14 @@ export interface DashboardDataContextValue {
 const Ctx = createContext<DashboardDataContextValue | null>(null);
 
 export function DashboardDataProvider({ children }: { children: ReactNode }) {
-  const dashboard = useDashboardData();
+  const marketStatus = useDashboardMarketStatus();
   // DALTON-HOOK(watchlist): load personal coverage watchlist (<=50 live quotes)
   const coverage = useCoverageWatchlistData();
   const watchlist = useWatchlistData();
   const portfolio = usePortfolioData();
-  const portfolioNews = useTickerNews(portfolio.rows, 'portfolio', 'tickertick');
-  const watchlistNews = useTickerNews(watchlist.rows, 'watchlist', 'tickertick');
 
+  const [addDialog, setAddDialog] = useState<AddDialog>(null);
+  const closeAddDialog = useCallback(() => setAddDialog(null), []);
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [selectedNewsFallback, setSelectedNewsFallback] = useState<NewsModalFallback | null>(null);
   const [selectedMarketInsightId, setSelectedMarketInsightId] = useState<string | null>(null);
@@ -122,7 +121,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const portfolioHandlers = useMemo(
     () => ({
-      onAdd: () => portfolio.setModalOpen(true),
+      onAdd: () => setAddDialog('portfolio'),
       onDelete: (id: string) => {
         const state = portfolio.handleDelete(id) as Omit<DeleteConfirmState, 'open'>;
         if (state) requestDeleteConfirm(state);
@@ -134,7 +133,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const watchlistHandlers = useMemo(
     () => ({
-      onAdd: () => watchlist.setModalOpen(true),
+      onAdd: () => setAddDialog('watchlist'),
       onDelete: (id: string) => watchlist.handleDelete(id),
     }),
     [watchlist]
@@ -144,6 +143,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
 
   const modals = useMemo<ModalActions>(
     () => ({
+      addDialog,
+      closeAddDialog,
       selectedNewsId,
       selectedNewsFallback,
       openNews,
@@ -157,6 +158,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
       cancelDeleteConfirm,
     }),
     [
+      addDialog,
+      closeAddDialog,
       selectedNewsId,
       selectedNewsFallback,
       openNews,
@@ -174,23 +177,19 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
   // invalidate every consuming widget.
   const value = useMemo<DashboardDataContextValue>(
     () => ({
-      dashboard,
+      marketStatus,
       coverage,
       watchlist,
       portfolio,
-      portfolioNews,
-      watchlistNews,
       portfolioHandlers,
       watchlistHandlers,
       modals,
     }),
     [
-      dashboard,
+      marketStatus,
       coverage,
       watchlist,
       portfolio,
-      portfolioNews,
-      watchlistNews,
       portfolioHandlers,
       watchlistHandlers,
       modals,

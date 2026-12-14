@@ -1449,6 +1449,7 @@ class Sandbox:
         manifest: dict[str, Any] | None = None,
         existing_lock: dict[str, Any] | None = None,
         disabled: frozenset[str] = frozenset(),
+        managed_root: str | None = None,
         failed_prunes: set[str] | frozenset[str] = frozenset(),  # DALTON-HOOK(standalone-core)
     ) -> tuple[dict[str, Any] | None, set[str]]:
         return await _assets._upload_skills(
@@ -1457,7 +1458,8 @@ class Sandbox:
             manifest=manifest,
             existing_lock=existing_lock,
             disabled=disabled,
-            failed_prunes=failed_prunes,
+            managed_root=managed_root,
+            failed_prunes=failed_prunes,  # DALTON-HOOK(standalone-core)
         )
 
 

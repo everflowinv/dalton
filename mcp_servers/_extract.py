@@ -14,7 +14,7 @@ observe the decision.
 from __future__ import annotations
 
 import re
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 #: Sink for one-line decision notes. The MCP servers run over stdio and have
 #: no logger; the crawler passes ``logger.debug``.
@@ -37,11 +37,10 @@ _STUB_MIN_FULL_LEN = 5000     # ...on a non-trivial page => listing/index stub
 _FIGURE_MIN_SAMPLE = 8        # only trust the figure ratio above this many figures
 _FIGURE_KEEP_RATIO = 0.65     # retaining fewer than this fraction => body dropped
 
-# Context-safety ceiling on the full-page fallback. The fallback returns the
-# entire noisy page, which on liveblog/hub layouts runs to hundreds of KB; cap
-# it to ~100K tokens (~4 chars/token) so a single crawl can't swamp the agent's
-# context. The clean trafilatura extraction is small and never hits this.
-_MAX_FULL_PAGE_CHARS = 400_000
+# DALTON-HOOK(heavy-compute-isolation): cap raw HTML input before trafilatura or html-to-markdown parses it.
+# Well above the 400K-char output cap, so a long page still converts in full and
+# the caller's continuation (offset) reads the rest.
+_MAX_INPUT_HTML_CHARS = 2_000_000
 
 # Images that carry no text yet run to tens of KB once converted: an inline
 # <svg> (icon sprites), which html-to-markdown re-encodes as a base64 data: URI
@@ -113,33 +112,30 @@ def _try_full_page(html: str, trace: Trace) -> Optional[str]:
         return None
 
 
-def _cap_full_page(text: str, trace: Trace) -> str:
-    """Truncate an oversized full-page fallback to the context-safety ceiling."""
-    if len(text) <= _MAX_FULL_PAGE_CHARS:
-        return text
-    trace(
-        f"full-page fallback {len(text)} chars exceeds cap — truncating to "
-        f"{_MAX_FULL_PAGE_CHARS}"
-    )
-    return text[:_MAX_FULL_PAGE_CHARS] + "\n\n[... truncated: page exceeded ~100K tokens ...]"
+class Markdown(NamedTuple):
+    text: str
+    full_page: bool = False
 
 
 def _cap_input_html(html: str, trace: Trace) -> str:
     # DALTON-HOOK(heavy-compute-isolation): truncate the INPUT before any
     # parser sees it. A cap applied only to the converted output let a huge
     # page drive unbounded parse cost first (trafilatura and the full-page
-    # converter both walk the whole DOM); 400K source chars bound that work
-    # while staying far above any real article body.
-    if len(html) <= _MAX_FULL_PAGE_CHARS:
+    # converter both walk the whole DOM); 2M source chars bound that work.
+    if len(html) <= _MAX_INPUT_HTML_CHARS:
         return html
     trace(
         f"input HTML {len(html)} chars exceeds cap — truncating to "
-        f"{_MAX_FULL_PAGE_CHARS} before parsing"
+        f"{_MAX_INPUT_HTML_CHARS} before parsing"
     )
-    return html[:_MAX_FULL_PAGE_CHARS]
+    return html[:_MAX_INPUT_HTML_CHARS]
 
 
 def to_markdown(html: str, *, trace: Trace = _silent) -> str:
+    return extract_markdown(html, trace=trace).text
+
+
+def extract_markdown(html: str, *, trace: Trace = _silent) -> Markdown:
     """Convert fetched HTML to markdown for the LLM.
 
     trafilatura extracts the main article and strips nav/ads/boilerplate (cleaner,
@@ -149,17 +145,17 @@ def to_markdown(html: str, *, trace: Trace = _silent) -> str:
     trafilatura returns an index/listing stub or drops most of the page's financial
     figures. A stdlib text extractor is the last resort.
     """
-    html = _cap_input_html(html, trace)
+    html = _cap_input_html(html, trace)  # DALTON-HOOK(heavy-compute-isolation)
     extracted = _try_trafilatura(html, trace)
     full = _try_full_page(html, trace)
 
     # trafilatura found no main content (e.g. legacy table-only filings).
     if not (extracted and extracted.strip()):
-        return _cap_full_page(full, trace) if (full and full.strip()) else _plain_text(html)
+        return Markdown(full, full_page=True) if (full and full.strip()) else Markdown(_plain_text(html))
 
     # No full-page baseline to compare against — trust trafilatura.
     if not (full and full.strip()):
-        return extracted
+        return Markdown(extracted)
 
     # Index/listing stub: trafilatura kept an intro blurb and dropped the link
     # list (SEC/Fed newsrooms). The full page preserves the headlines.
@@ -168,7 +164,7 @@ def to_markdown(html: str, *, trace: Trace = _silent) -> str:
             f"trafilatura output {len(extracted)} chars vs full {len(full)} — "
             "treating as listing stub, using full page"
         )
-        return _cap_full_page(full, trace)
+        return Markdown(full, full_page=True)
 
     # Card/liveblog layout: trafilatura kept the lead card and dropped the body's
     # figures (CNBC). Compare $/% figure sets; prefer the full page on heavy loss.
@@ -180,15 +176,16 @@ def to_markdown(html: str, *, trace: Trace = _silent) -> str:
                 f"trafilatura retained {kept:.0%} of {len(full_figs)} figures — "
                 "treating as dropped body, using full page"
             )
-            return _cap_full_page(full, trace)
+            return Markdown(full, full_page=True)
 
-    return extracted
+    return Markdown(extracted)
 
 
 def to_text(html: str) -> str:
     """Plain-text extraction of the main article (no markdown formatting)."""
     import trafilatura
 
+    html = _cap_input_html(html, _silent)  # DALTON-HOOK(heavy-compute-isolation)
     return trafilatura.extract(html, output_format="txt") or ""
 
 

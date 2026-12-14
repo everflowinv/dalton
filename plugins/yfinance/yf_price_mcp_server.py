@@ -22,7 +22,9 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
+import json
 import math
+from datetime import date
 from typing import Any, List, Optional
 
 import pandas as pd
@@ -32,6 +34,7 @@ from market_protocol import InstrumentRef, PriceTreatment, to_canonical
 
 from mcp_servers._envelope import make_error, make_response, normalize_interval
 from mcp_servers._schemas import (
+    BOOL,
     ERRORS,
     IN_PROGRESS,
     INT,
@@ -40,6 +43,8 @@ from mcp_servers._schemas import (
     PRICE_TREATMENT,
     RECORDS,
     STR,
+    STR_LIST,
+    described,
     envelope_schema,
     output_model,
 )
@@ -243,6 +248,45 @@ def _serialize_history(df: pd.DataFrame, price_divisor: float = 1.0) -> list[dic
 mcp = MCPServer("YFinancePriceMCP")
 
 
+def _read_history(
+    ticker: str,
+    yf_interval: str,
+    interval: str,
+    window: dict,
+    *,
+    extended_hours: bool = False,  # DALTON-HOOK(stock-move-upgrade)
+    adjusted: bool = True,  # DALTON-HOOK(stock-move-upgrade)
+) -> tuple[str, dict]:
+    """Both history tools use the same exchange-local bars and price scale."""
+    symbol, yf_symbol, currency = boundary(ticker)
+    try:
+        stock = yf.Ticker(yf_symbol)
+        hist_kwargs: dict[str, Any] = {
+            **window,
+            "interval": yf_interval,
+            "auto_adjust": adjusted,  # DALTON-HOOK(stock-move-upgrade)
+        }
+        if extended_hours and yf_interval in _YF_INTRADAY_INTERVALS:  # DALTON-HOOK(stock-move-upgrade)
+            hist_kwargs["prepost"] = True
+        df = stock.history(**hist_kwargs)
+        currency, divisor = _price_scale(stock, currency)
+        bars = _serialize_history(df, divisor)
+        entry = {
+            "count": len(bars),
+            "data": bars,
+            **_series_labels(ticker, bars, interval, adjusted=adjusted),  # DALTON-HOOK(stock-move-upgrade)
+        }
+        if currency:
+            entry["currency"] = currency
+        if tz := _index_tz(df.index):
+            entry["timezone"] = tz
+        return symbol, entry
+    except Exception as exc:  # noqa: BLE001
+        return symbol, make_error(
+            "upstream_error", safe_detail("Price history request", exc), symbol=symbol
+        )
+
+
 _OUT_GET_STOCK_HISTORY = output_model(
     "GetStockHistoryOut",
     envelope_schema(
@@ -282,44 +326,114 @@ def get_stock_history(
         last bar while it forms.
         On error: {error, detail} — not_found|unsupported_interval|upstream_error.
     """
-    symbol, yf_symbol, currency = boundary(ticker)
     yf_interval, echo_interval, err = _resolve_interval(interval)
     if err is not None:
-        err["symbol"] = symbol
-        return err
-    try:
-        stock = yf.Ticker(yf_symbol)
-        hist_kwargs: dict[str, Any] = {
-            "period": period,
-            "interval": yf_interval,
-            "auto_adjust": adjusted,
-        }
-        if extended_hours and yf_interval in _YF_INTRADAY_INTERVALS:  # DALTON-HOOK(stock-move-upgrade)
-            hist_kwargs["prepost"] = True
-        df = stock.history(**hist_kwargs)
-        resp_currency, divisor = _price_scale(stock, currency)
-        history = _serialize_history(df, divisor)
-        if not history:
-            return make_error(
-                "not_found",
-                f"No price history for {symbol} (period={period}, "
-                f"interval={echo_interval}).",
-                symbol=symbol,
-            )
-        return make_response(
-            history,
-            source=SOURCE,
-            symbol=symbol,
-            interval=echo_interval,
-            currency=resp_currency,
-            timezone=_index_tz(df.index),
-            period=period,
-            **_series_labels(ticker, history, echo_interval, adjusted=adjusted),
-        )
-    except Exception as e:  # noqa: BLE001
+        return {**err, "symbol": boundary(ticker)[0]}
+    symbol, entry = _read_history(
+        ticker,
+        yf_interval,
+        echo_interval,
+        {"period": period},
+        extended_hours=extended_hours,  # DALTON-HOOK(stock-move-upgrade)
+        adjusted=adjusted,  # DALTON-HOOK(stock-move-upgrade)
+    )
+    if "error" in entry:
+        return entry
+    if not entry["count"]:
         return make_error(
-            "upstream_error", safe_detail("Price history request", e), symbol=symbol
+            "not_found", f"No price history for {symbol} (period={period}, interval={echo_interval}).",
+            symbol=symbol,
         )
+    return make_response(source=SOURCE, symbol=symbol, interval=echo_interval, period=period, **entry)
+
+
+# MCP sends the data twice (structured and escaped text). Leave room for
+# formatting, metadata and the retry list under the client's 16 MiB ceiling.
+_HISTORY_BYTES = 4 * 1024 * 1024
+
+
+def _newest_that_fit(entry: dict, excess: int) -> dict | None:
+    """Drop the shortest prefix that covers the excess, including JSON separators."""
+    bars = entry["data"]
+    for dropped, bar in enumerate(bars, 1):
+        count = len(bars) - dropped
+        if not count:
+            break
+        excess -= len(json.dumps(bar)) + 2
+        if excess <= len(str(len(bars))) - len(str(count)):
+            return {**entry, "count": count, "data": bars[dropped:]}
+    return None
+
+
+def _history_batch(
+    tickers: list[str],
+    yf_interval: str,
+    interval: str,
+    window: dict,
+    *,
+    extended_hours: bool = False,  # DALTON-HOOK(stock-move-upgrade)
+    adjusted: bool = True,  # DALTON-HOOK(stock-move-upgrade)
+) -> dict:
+    # Keep the first request spelling for each canonical key, including on retries.
+    unique = {}
+    for ticker in tickers:
+        unique.setdefault(boundary(ticker)[0], ticker)
+    tickers = list(unique.values())
+    data, errors, cut = {}, [], {}
+    budget = _HISTORY_BYTES
+    for i, ticker in enumerate(tickers):
+        symbol, entry = _read_history(
+            ticker,
+            yf_interval,
+            interval,
+            window,
+            extended_hours=extended_hours,  # DALTON-HOOK(stock-move-upgrade)
+            adjusted=adjusted,  # DALTON-HOOK(stock-move-upgrade)
+        )
+        failed = "error" in entry
+        # json.dumps escapes non-ASCII, so its length is the encoded byte count.
+        size = len(json.dumps(entry if failed else {symbol: entry}))
+        if size > budget:
+            cut = {
+                "remaining_tickers": tickers[i:],
+                "hint": "Retry remaining_tickers with the same interval and dates or period.",
+            }
+            if not data and not failed and (partial := _newest_that_fit(entry, size - budget)):
+                data[symbol] = partial
+                cut = {
+                    "remaining_tickers": tickers[i + 1:],
+                    "partial_symbol": symbol,
+                    "earliest_returned": partial["data"][0]["date"],
+                    "hint": (
+                        f"Fetch older {ticker} bars in shorter start/end ranges. "
+                        "Retry remaining_tickers separately with the original arguments."
+                    ),
+                }
+            break
+        budget -= size
+        if failed:
+            errors.append(entry)
+        else:
+            data[symbol] = entry
+
+    price_treatment = (  # DALTON-HOOK(stock-move-upgrade)
+        PriceTreatment.DIVIDEND_ADJUSTED.value
+        if adjusted
+        else PriceTreatment.RAW.value
+    )
+    result = make_response(
+        data,
+        source=SOURCE,
+        interval=interval,
+        count=sum(v["count"] for v in data.values()),
+        price_treatment=price_treatment,  # DALTON-HOOK(stock-move-upgrade)
+        truncated=bool(cut),
+        **window,
+        **cut,
+    )
+    if errors:
+        result["errors"] = errors
+    return result
 
 
 _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
@@ -327,7 +441,16 @@ _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
     envelope_schema(
         OBJECTS_BY_KEY,
         frame=("interval",),
-        echo={"period": STR, "price_treatment": PRICE_TREATMENT, "errors": ERRORS},
+        echo={
+            "period": STR, "start": STR, "end": STR,
+            "price_treatment": PRICE_TREATMENT,  # DALTON-HOOK(stock-move-upgrade)
+            "errors": ERRORS,
+            "truncated": described(BOOL, "True when the reply size cut the batch."),
+            "remaining_tickers": described(STR_LIST, "Input tickers still to fetch."),
+            "partial_symbol": described(STR, "Canonical key of the series with older bars omitted."),
+            "earliest_returned": described(STR, "First exchange-local timestamp kept for partial_symbol."),
+            "hint": STR,
+        },
     ),
 )
 
@@ -337,10 +460,12 @@ def get_multiple_stocks_history(
     tickers: List[str],
     period: str = "1y",
     interval: str = "1d",
+    start: Optional[str] = None,
+    end: Optional[str] = None,
     extended_hours: bool = False,  # DALTON-HOOK(stock-move-upgrade)
-    adjusted: bool = True,
+    adjusted: bool = True,  # DALTON-HOOK(stock-move-upgrade)
 ) -> _OUT_GET_MULTIPLE_STOCKS_HISTORY:
-    """Historical OHLCV bars for several stocks.
+    """OHLCV history for several stocks.
     Adjusted prices cannot be divided by historical EPS for historical P/E;
     use adjusted=False for historical P/E.
 
@@ -349,80 +474,46 @@ def get_multiple_stocks_history(
         period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.
         interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native
             2m|90m|5d|3mo accepted; 4hour unsupported).
+        start: Inclusive YYYY-MM-DD. Set both dates to override period.
+        end: Exclusive YYYY-MM-DD.
         extended_hours: Include pre/post-market intraday bars (default False).
         adjusted: Split/dividend-adjusted (default True); False for raw.
 
     Returns:
-        dict: {interval, count, data, source, period, errors?}. data maps
-        canonical symbol → {count, currency?, timezone?, price_treatment,
-        in_progress?, data}; inner data: list of {date, open, high, low, close,
-        volume, dividends?, splits?} ascending (oldest first), exchange-local
-        "YYYY-MM-DD[ HH:MM:SS]"; count is total bars. Prices in major units.
-        price_treatment: raw|dividend_adjusted. in_progress: date of the last
-        bar while it forms. Failed symbols are listed in errors as {error,
-        detail, symbol}; a bad interval returns {error: unsupported_interval,
-        detail, supported}.
+        dict: {interval, count (total bars), data, source, period or start/end,
+        price_treatment}.
+        data maps canonical symbol to {count, currency?, timezone?, price_treatment,
+        in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,
+        splits?} oldest first, exchange-local YYYY-MM-DD[ HH:MM:SS], major units.
+        If truncated, retry remaining_tickers. partial_symbol keeps newest bars
+        from earliest_returned. See hint. errors lists {symbol, error, detail}.
+        Invalid interval: {error, detail, supported}.
     """
     yf_interval, echo_interval, err = _resolve_interval(interval)
     if err is not None:
         return err
 
-    price_treatment = (
-        PriceTreatment.DIVIDEND_ADJUSTED.value
-        if adjusted
-        else PriceTreatment.RAW.value
-    )
-    per_ticker: dict[str, Any] = {}
-    errors: list[dict] = []
-    total = 0
-
-    for t in tickers:
-        symbol, yf_symbol, currency = boundary(t)
+    if start is None and end is None:
+        window = {"period": period}
+    else:
         try:
-            stock = yf.Ticker(yf_symbol)
-            hist_kwargs: dict[str, Any] = {
-                "period": period,
-                "interval": yf_interval,
-                "auto_adjust": adjusted,
-            }
-            if extended_hours and yf_interval in _YF_INTRADAY_INTERVALS:  # DALTON-HOOK(stock-move-upgrade)
-                hist_kwargs["prepost"] = True
-            df = stock.history(**hist_kwargs)
-            resp_currency, divisor = _price_scale(stock, currency)
-            history = _serialize_history(df, divisor)
-            entry: dict[str, Any] = {
-                "count": len(history),
-                "price_treatment": price_treatment,
-            }
-            if resp_currency:
-                entry["currency"] = resp_currency
-            tz = _index_tz(df.index)
-            if tz:
-                entry["timezone"] = tz
-            entry.update(_series_labels(t, history, echo_interval, adjusted=adjusted))
-            entry["data"] = history
-            per_ticker[symbol] = entry
-            total += len(history)
-        except Exception as e:  # noqa: BLE001
-            errors.append(
-                make_error(
-                    "upstream_error",
-                    safe_detail("Price history request", e),
-                    symbol=symbol,
-                )
-            )
+            if not start or not end or date.fromisoformat(start) >= date.fromisoformat(end):
+                raise ValueError
+        except ValueError:
+            return make_error("invalid_argument", "Supply YYYY-MM-DD dates with start before end.")
+        window = {"start": start, "end": end}
 
-    result = make_response(
-        per_ticker,
-        source=SOURCE,
-        interval=echo_interval,
-        count=total,
-        period=period,
-        price_treatment=price_treatment,  # DALTON-HOOK(stock-move-upgrade)
+    # Even a retry list must fit if the first series fills the budget.
+    if len(json.dumps([tickers, window])) > 256 * 1024:
+        return make_error("invalid_argument", "Split tickers into smaller batches.")
+    return _history_batch(
+        tickers,
+        yf_interval,
+        echo_interval,
+        window,
+        extended_hours=extended_hours,  # DALTON-HOOK(stock-move-upgrade)
+        adjusted=adjusted,  # DALTON-HOOK(stock-move-upgrade)
     )
-    if errors:
-        result["errors"] = errors
-    return result
 
 
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(

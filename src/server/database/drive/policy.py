@@ -3,7 +3,9 @@
 ``HISTORY_SQL`` is the one statement of which versions a file keeps. Each
 version takes one role: the ``head``; the memo's pinned ``final``; its
 ``record`` (every version of a live memo, and of a former memo every
-version at or below ``kept_through_seq``, the head when it was un-marked);
+version at or below ``kept_through_seq``, the head when it was un-marked;
+in a knowledge base every published version smaller than the rule's
+``max_bytes``, so a larger file keeps only its latest);
 the ``undo`` copy, the newest version below the head and above that floor,
 while it is smaller than the rule's ``max_bytes``; or ``spare``. The undo
 copy stays while a sitting's saves pass back through its bytes, so the
@@ -29,7 +31,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from harness.core.paths import DRIVE_PERSONAL
-from src.server.database.drive.records import Actor, DriveError, Entry, MemoChange
+from src.server.database.drive.records import KB_KINDS_SQL, Actor, DriveError, Entry, MemoChange
 
 
 def shared(folder: str) -> bool:
@@ -48,18 +50,19 @@ def la_drive(folder: str, *words: str) -> str:
 #: the rule's ``max_bytes``; null keeps every size). Used as a CTE.
 # DALTON-HOOK(drive-long-history): ordinary Drive files retain pre-#890 long history
 # (every version for text; up to keep_max versions under max_bytes for keep_days for binary)
-# instead of upstream #890's 7-day single-copy undo window.
-HISTORY_SQL = """
+# instead of upstream #890's 7-day single-copy undo window; knowledge bases follow upstream's
+# rule before ordinary files.
+HISTORY_SQL = f"""
     _ranked AS (
-        SELECT v.entry_id, v.seq, v.sha256, v.is_text,
-               (%(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint) AS small,
+        SELECT v.entry_id, v.seq, v.sha256, v.is_text, z.small,
                COALESCE(m.is_memo, false) AS memo,
+               s.kind IN {KB_KINDS_SQL} AS kb,
                e.head_seq, m.final_seq, COALESCE(m.kept_through_seq, 0) AS kept_through_seq,
                lead(v.created_at) OVER (PARTITION BY v.entry_id ORDER BY v.seq) AS replaced_at,
                count(*) FILTER (
                    WHERE v.seq <> e.head_seq
                      AND NOT v.is_text
-                     AND (%(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint)
+                     AND z.small
                      AND NOT COALESCE(m.is_memo, false)
                      AND v.seq > COALESCE(m.kept_through_seq, 0)
                ) OVER (
@@ -68,14 +71,18 @@ HISTORY_SQL = """
                ) AS bin_rank
           FROM drive_versions v
           JOIN drive_entries e ON e.entry_id = v.entry_id
+          JOIN drive_spaces s ON s.space_id = v.space_id
           LEFT JOIN drive_memos m ON m.entry_id = v.entry_id
+          CROSS JOIN LATERAL (
+              SELECT %(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint AS small) z
          WHERE v.entry_id = ANY(%(ids)s::uuid[])),
     history AS (
         SELECT entry_id, seq, sha256, small, memo, replaced_at,
                CASE
                    WHEN seq = head_seq THEN 'head'
                    WHEN seq = final_seq THEN 'final'
-                   WHEN memo OR seq <= kept_through_seq THEN 'record'
+                   WHEN memo OR seq <= kept_through_seq OR (kb AND small) THEN 'record'
+                   WHEN kb THEN 'spare'
                    WHEN is_text THEN 'history'
                    WHEN small
                         AND (%(keep)s::int IS NULL OR bin_rank <= %(keep)s::int)

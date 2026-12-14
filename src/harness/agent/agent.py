@@ -95,6 +95,7 @@ from harness.agent.middleware.wakeups import (
 from harness.agent.context_stack import build_context_middleware
 from harness.agent.roles import AgentRole
 from harness.agent.filesystem_routes import (
+    DriveView,
     build_filesystem_backend,
     resolve_identity_gates,
     subagent_backend,
@@ -175,6 +176,7 @@ from harness.agent.parts import (
     web_tools,
 )
 from harness.agent.parts import installed as installed_parts
+from src.config.features import knows_kb
 from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import ClaudeCodeTarget
 from harness.agent.tools.plan import build_update_plan_tool
@@ -263,8 +265,7 @@ class AgentBuilder:
         memory_enabled: bool = True,
         user_memory_enabled: bool = True,
         user_data_enabled: bool = True,
-        drive_enabled: bool = False,
-        drive_shared: bool = False,
+        drive: DriveView | None = None,
         plan_enabled: bool = False,
         web_enabled: bool = True,
         crawl_enabled: bool = False,
@@ -311,8 +312,9 @@ class AgentBuilder:
         ``langalpha_doc_enabled`` follows the user's switch for that skill:
         its section names files only a workspace with the skill holds.
         ``web_enabled`` is whether the build binds the web tools.
-        ``drive_shared`` names the Drive's team and organization spaces, which
-        only a user in an organization has.
+        ``drive`` is what of the Drive the section names: the team and
+        organization spaces only a user in an organization has, and the
+        knowledge bases.
         ``part_build`` is what the installed parts read to set their
         variables (``part_prompt_vars``), passed beside the agent's own; None
         renders none of theirs.
@@ -332,8 +334,7 @@ class AgentBuilder:
             memory_enabled=memory_enabled,
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
-            drive_enabled=drive_enabled,
-            drive_shared=drive_shared,
+            **(drive or DriveView()).prompt_vars(),
             plan_enabled=plan_enabled,
             web_enabled=web_enabled,
             crawl_enabled=crawl_enabled,
@@ -564,6 +565,10 @@ class AgentBuilder:
         is_cross_user_turn = bool(
             user_id and fs_owner_id and str(user_id) != str(fs_owner_id)
         )
+        # A shared workspace's knowledge bases are its holder's, open as its
+        # organization grants them, as the Drive reaches them for it: not as
+        # the sender set their own Drive.
+        kb_flags = self.config.features if own_data else self.config.holder_features
         gates = resolve_identity_gates(
             store=store,
             user_id=owner_id,
@@ -571,11 +576,22 @@ class AgentBuilder:
             workspace_id=workspace_id_for_memory,
             disable_subagents=disable_subagents,
             channels=channel_gateway_configured(),
-            drive=self.config.feature_enabled("drive") and not is_cross_user_turn,
+            drive=(
+                self.config.feature_enabled("drive") if own_data else knows_kb(kb_flags)
+            )
+            and not is_cross_user_turn,
         )
         # ``teams`` is on exactly when the user's account has an organization,
         # and with it the Drive's team and organization spaces.
         drive_shared = gates.drive and self.config.feature_enabled("teams")
+        # Every member of an organization with the knowledge base reaches its
+        # organization's, made on the first listing, and so does a shared
+        # workspace's holder, which has the knowledge bases alone.
+        drive_view = DriveView(
+            personal=gates.drive,
+            shared=drive_shared,
+            knowledge=(drive_shared or gates.knowledge) and knows_kb(kb_flags),
+        )
         if store is not None and not gates.memory:
             logger.warning(
                 "memory disabled due to missing identity",
@@ -1155,8 +1171,7 @@ class AgentBuilder:
                 model=turn.label,
                 prompt_vars=gates.prompt_vars(),
                 shared=not own_data,
-                drive=gates.drive,
-                drive_shared=drive_shared,
+                drive=drive_view,
             )
             subagents = create_subagents(turn_roster(self.config.subagents), compiler, role)
             # DALTON-HOOK(dalton-tools): Dalton workflows drive the two
@@ -1420,8 +1435,7 @@ class AgentBuilder:
             thread_id=short_thread_id,
             memory_enabled=gates.memory,
             **gates.prompt_vars(),
-            drive_enabled=gates.drive,
-            drive_shared=drive_shared,
+            drive=drive_view,
             plan_enabled=plan_on,
             web_enabled=bool(web_main_tools),
             crawl_enabled=bool(crawl_tools),

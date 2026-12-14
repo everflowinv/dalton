@@ -229,7 +229,6 @@
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
     "menu": "菜单",
-    "library": "资料库",
     "drive": "Drive",
     "search": "搜索研究 ({{shortcut}})",
     "monitors": "监控面板"
@@ -276,10 +275,7 @@
     "forkPreparingHint": "正在把对话复制到新会话，较长的对话需要一点时间。",
     "onComputer": "位于 {{name}} · {{kind}}",
     "noConversations": "暂无会话",
-    "workspaceFallback": "工作区",
-    "collapseAgents": "收起 Agent",
-    "expandAgents": "展开 Agent",
-    "removeAgent": "移除 Agent"
+    "workspaceFallback": "工作区"
   },
   "workspace": {
     "workspaces": "工作区",
@@ -590,7 +586,7 @@
     "removeBodyOwnMachine": "我们将停止使用这台机器，并移除在上面为它设置的内容。{{folder}} 中的文件会保留。",
     "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 {{brand}} 放在上面的内容。",
     "alsoDeleteFiles": "同时从这台机器上删除 {{brand}} 的文件",
-    "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
+    "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。不勾选时，这个运行环境也会在该登录用户的其他计算机下次更新运行环境时删除。",
     "filesDeleted": "已从这台机器上删除它的文件。",
     "filesRootKept": "{{folder}} 中有你自己的文件，因此保留。",
     "filesRuntimeKept": "~/.langalpha 仍被其他计算机使用，因此保留。",
@@ -959,6 +955,12 @@
       "title": "重新连接 {{name}}",
       "desc": "将这台计算机重新连接到它的机器。它的文件夹和工作区保持不变。",
       "pairIntro": "以 {{username}} 身份在该机器上运行：",
+      "helperIntro": "重新配对它的辅助程序。请以 {{username}} 身份在那台机器上运行：",
+      "helperPair": "让它重新配对：",
+      "helperStart": "确认它的服务正在运行：",
+      "helperNote": "{{placeholder}} 指辅助程序服务里 --dir 后面的那个目录（见服务的 ExecStart 行），不是存放工作区的目录。除非当初设置时换了名字，服务名就是 {{service}}。",
+      "helperUnavailable": "无法为这台机器发起配对。",
+      "helperRetry": "重试",
       "folderKept": "工作区仍保存在 {{folder}} 中。",
       "onThatMac": "{{name}} 由其 Mac 上的 {{brand}} 应用连接。请在那台 Mac 上打开 {{brand}}，并在那里选择重新连接。",
       "otherMac": "这台 Mac 已是 {{other}}。要重新连接 {{name}}，请在它所在的 Mac 上打开 {{brand}}，并在那里选择重新连接。",
@@ -1000,6 +1002,126 @@
       "changed": "保存时文件被修改，下次备份会重试。",
       "unreadable": "无法在沙箱中读取，请检查权限。",
       "failed": "上传失败，下次备份会重试。"
+    },
+    "health": {
+      "lead": {
+        "asleep": "睡眠中。",
+        "shut_down": "已关机。",
+        "stopped": "已离线。",
+        "silent": "一直没有它的消息。",
+        "updating": "正在更新辅助程序。",
+        "removed": "辅助程序已移除。",
+        "blocked": "连接被拦截。",
+        "failing": "无法连接。"
+      },
+      "leadAt": {
+        "asleep": "自 {{time}} 起进入睡眠。",
+        "shut_down": "已于 {{time}} 关机。",
+        "stopped": "已于 {{time}} 离线。",
+        "silent": "自 {{time}} 起没有消息。"
+      },
+      "detail": {
+        "asleep": "唤醒后会自动重新连接。",
+        "shut_down": "开机后会自动重新连接。",
+        "stopped": "它的辅助程序停止了，辅助程序重新运行后会自动连接。",
+        "silent": "它可能已关机或离线。如果它开着，请在那台机器上运行 {{command}} 查看。",
+        "updating": "更新完成后会自动重新连接。",
+        "removed": "它的辅助程序已被移除，所以无法连接。",
+        "blocked": "它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 {{command}}。",
+        "failing": "辅助程序报告：{{why}}。请在那台机器上运行 {{command}}。",
+        "failingError": "上次尝试失败（{{error}}）。请在那台机器上运行 {{command}}。",
+        "failingNoWhy": "请在那台机器上运行 {{command}} 查看原因。"
+      },
+      "folderPlaceholder": "目录",
+      "detailRemoteControl": {
+        "stopped": "它的辅助程序停止了：这台 Mac 重启或关机了，或者远程控制被关闭了。有人在这台 Mac 上登录且远程控制开启后，它会自动连接。",
+        "silent": "它可能已关机或离线。请确认它已开机联网，并且 {{brand}} 仍装在上面、远程控制已开启。",
+        "blocked": "它连不上连接服务器，可能被网络拦截了。可在这台计算机的详情中查看检查结果。",
+        "failing": "辅助程序报告：{{why}}。可在这台计算机的详情中查看检查结果。",
+        "failingError": "上次尝试失败（{{error}}）。可在这台计算机的详情中查看检查结果。",
+        "failingNoWhy": "可在这台计算机的详情中查看检查结果，找出原因。"
+      },
+      "detailScript": {
+        "silent": "它可能已关机或离线。如果它开着，请确认隧道服务正在运行，并在那台机器上查看 {{log}}，了解它连不上的原因。"
+      },
+      "outdatedMac": "这台 Mac 上的 {{brand}} 版本过旧，无法说明断开原因、保持唤醒或运行诊断。请在这台 Mac 上更新 {{brand}}。",
+      "outdated": "它的辅助程序版本过旧，无法说明断开原因或运行诊断。请在那台机器上更新辅助程序。",
+      "keepAwakeLink": "保持唤醒",
+      "crashed_other": "过去 24 小时内，它的辅助程序意外停止了 {{count}} 次，已自动重启。",
+      "crashedAtLeast": "过去 24 小时内，它的辅助程序意外停止了至少 {{max}} 次，已自动重启。",
+      "label": {
+        "asleep": "睡眠中",
+        "shut_down": "已关机",
+        "stopped": "辅助程序已停止",
+        "updating": "正在更新",
+        "removed": "辅助程序已移除",
+        "blocked": "连接被拦截",
+        "failing": "无法连接",
+        "silent": "离线"
+      },
+      "check": {
+        "dns_gateway": "连接服务器地址",
+        "tcp_gateway": "连接服务器",
+        "https_api": "{{brand}} 服务器",
+        "gateway_host_key": "连接服务器密钥",
+        "clock": "系统时钟",
+        "service": "辅助程序服务",
+        "sftp": "文件传输",
+        "xvfb": "浏览器显示环境"
+      },
+      "failure": {
+        "timed_out": "超时",
+        "refused": "被拒绝",
+        "reset": "连接被重置",
+        "dns": "无法解析域名",
+        "tls": "安全连接失败",
+        "http": "返回 HTTP {{status}}",
+        "mismatch": "与配对信息不符",
+        "missing": "未安装",
+        "skew": "与服务器时间不一致",
+        "error": "失败"
+      },
+      "why": {
+        "dns_gateway": "无法解析连接服务器的地址",
+        "tcp_gateway": "无法访问连接服务器",
+        "https_api": "无法访问 {{brand}} 服务器",
+        "gateway_host_key": "连接服务器的密钥与配对信息不符",
+        "clock": "系统时钟不准",
+        "service": "辅助程序服务未设置好",
+        "sftp": "没有 SFTP 服务",
+        "xvfb": "没有供浏览器使用的显示环境",
+        "other": "{{check}}检查未通过（{{failure}}）"
+      }
+    },
+    "connectionDetails": {
+      "title": "连接",
+      "helper": "辅助程序",
+      "transport": "连接方式",
+      "transportSsh": "SSH",
+      "transportSshPort": "SSH（端口 {{port}}）",
+      "transportHttps": "HTTPS（端口 443）",
+      "diagnose": "获取诊断信息",
+      "diagnosing": "正在询问 {{name}}…",
+      "includeLogs": "附带最近的日志",
+      "logsHint": "不勾选时，日志只保留在那台机器上。",
+      "needsConnection": "{{name}} 连接后才能获取诊断信息。",
+      "timedOut": "{{name}} 没有返回诊断信息，可能刚刚断开了连接，请重试。",
+      "failed": "无法获取诊断信息。",
+      "collected": "检查于 {{time}}",
+      "checks": "检查项",
+      "passed": "通过",
+      "logLines_other": "{{count}} 行日志"
+    },
+    "keepAwake": {
+      "question": "接通电源时让这台 Mac 保持唤醒，以便 Agent 随时连接？",
+      "questionHint": "除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "changeLater": "之后可以在这台计算机的详情中更改。",
+      "yes": "保持唤醒",
+      "no": "允许睡眠",
+      "label": "接通电源时保持唤醒",
+      "onHint": "{{name}} 接通电源时会保持唤醒，Agent 可以随时连接。除非接了外接显示器，合上盖子仍会让它睡眠。",
+      "offHint": "{{name}} 会按 macOS 的设置进入睡眠，睡眠期间 Agent 无法连接。",
+      "failed": "无法更改保持唤醒设置"
     },
     "connection": {
       "connected": "已连接。",
@@ -3704,43 +3826,24 @@
     },
     "twoSentences": "{{first}}{{next}}",
     "library": {
-      "title": "资料库",
-      "description": "{{organization}} 成员发布给彼此的对话、文件和技能。",
-      "descriptionUnnamed": "组织成员发布给彼此的对话、文件和技能。",
-      "filterLabel": "显示",
-      "filterAll": "全部",
-      "filterThreads": "对话",
-      "filterFiles": "文件",
-      "kindThread": "对话",
-      "kindFile": "文件",
-      "empty": "还没有人发布内容。可以在对话或文件的分享面板里发布，也可以在技能页面发布技能。",
-      "emptyFiltered": "这一类还没有发布的内容。",
-      "loadFailed": "无法加载资料库。",
       "loadMore": "加载更多",
       "loading": "加载中…",
       "byYou": "由你发布 · {{date}}",
       "byName": "由 {{name}} 发布 · {{date}}",
       "byUnnamed": "发布于 {{date}}",
-      "membersOnly": "仅限成员",
-      "open": "打开",
-      "actions": "{{title}} 的操作",
-      "remove": "从资料库移除",
       "removeShort": "移除",
-      "removeConfirm": "从资料库移除「{{title}}」？它的链接保持不变。",
-      "removed": "已从资料库移除",
+      "remove": "从组织移除",
+      "removeConfirm": "从组织技能中移除「{{title}}」？已安装的成员会保留自己的副本。",
+      "removed": "已从组织技能中移除「{{title}}」",
+      "actions": "{{title}} 的操作",
       "removeFailed": "移除失败，请重试。",
       "sectionLabel": "资料库",
       "publish": "发布到资料库",
       "publishing": "发布中…",
       "publishFailed": "发布失败，请重试。",
       "inLibrary": "已在 {{organization}} 资料库中",
-      "inLibraryUnnamed": "已在组织资料库中",
-      "publishThreadHint": "成员可以在资料库里找到它，并通过这个链接打开。",
-      "publishFileHint": "成员可以在资料库里找到它，并通过这个链接打开。",
       "publishNotAllowed": "{{who}}不允许你发布到资料库。",
-      "view": "查看资料库",
-      "filterSkills": "技能",
-      "kindSkill": "技能",
+      "view": "在发现中查看",
       "install": "安装",
       "installing": "安装中…",
       "update": "更新",
@@ -3749,7 +3852,7 @@
       "updatedToast": "已更新 {{name}}",
       "installFailed": "安装失败，请重试。",
       "nameTaken": "你已经有一个名为 {{name}} 的技能。重命名或移除你的技能后才能安装这个。",
-      "publishSkillHint": "成员可以在资料库里找到它并安装自己的副本。修改后再发布一次即可更新。"
+      "publishSkillHint": "成员可以在插件的「发现」中找到它并安装自己的副本。修改后再发布一次即可更新。"
     }
   },
   "sharedWorkspace": {
@@ -3880,9 +3983,7 @@
       "noneBody": "链接只对这个工作区里的人开放。",
       "managersLink": "只有这个工作区的管理者可以把它分享给 {{organization}}。",
       "noneLink_other": "只有这个工作区里的 {{count}} 个人可以打开这个链接。",
-      "noneLinkUncounted": "只有这个工作区里的人可以打开这个链接。",
-      "libraryManagers": "只有这个工作区的管理者可以把它发布到资料库。",
-      "libraryNone": "这个工作区里的内容不能发布到资料库。管理者可以在“成员”里更改。"
+      "noneLinkUncounted": "只有这个工作区里的人可以打开这个链接。"
     },
     "privacy": {
       "onlyYou": "仅自己可见",
@@ -3947,6 +4048,10 @@
       "secretDelete": "删除密钥“{{name}}”？",
       "secretImport_other": "从“{{file}}”导入 {{count}} 个密钥？",
       "secretImportUnnamed_other": "导入 {{count}} 个密钥？",
+      "knowledgePublish": "发布“{{title}}”到“{{base}}”？",
+      "knowledgePublishUnnamed": "发布到“{{base}}”？",
+      "knowledgePublishUpdate": "发布“{{title}}”的更新到“{{base}}”？",
+      "knowledgeUnpublish": "从“{{base}}”取消发布“{{name}}”？",
       "unknown": "允许“{{name}}”？",
       "unknownUnnamed": "允许这项操作？"
     },
@@ -3979,6 +4084,9 @@
       "secretReplace": "替换这个密钥的值",
       "secretDelete": "删除这个密钥",
       "secretImport": "导入这些密钥",
+      "knowledgePublish": "把这个发布到知识库“{{base}}”",
+      "knowledgePublishUpdate": "把“{{title}}”的更新发布到知识库“{{base}}”",
+      "knowledgeUnpublish": "从知识库“{{base}}”取消发布这个条目",
       "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容"
     },
     "where": {
@@ -4007,6 +4115,11 @@
       "secretReplaces": "保存后会替换当前存储的值。",
       "secretReadable": "你任何一台电脑上运行的代码都能读到这个值。如果你没有预料到这个请求，请不要保存。",
       "secretsFromFile": "这些值来自这台电脑上的一个文件，Agent 可以改写这个文件。你任何一台电脑上运行的代码都能读到它们。",
+      "readers": {
+        "org": "组织成员都能读到它。",
+        "team": "团队成员都能读到它。"
+      },
+      "unpublished": "成员将不再看到它。",
       "cannotUndo": "此操作无法撤销。"
     },
     "expiresIn": "{{time}} 后失效",
@@ -4022,6 +4135,8 @@
     "alwaysApproveHint": "这次及以后创建工作区都不再询问，可在设置中关闭。",
     "allow": "允许",
     "import": "导入",
+    "publish": "发布",
+    "unpublish": "取消发布",
     "secretPlaceholder": "粘贴或输入值",
     "secretFailed": "未能保存密钥，请重试。",
     "secretNotWaiting": "这个请求已经结束，密钥没有保存。",

@@ -876,11 +876,9 @@ export default function SharedChatView({
           <div className={cn('flex items-center min-w-0', isMobile ? 'gap-2 flex-1' : 'gap-4 shrink')}>
             <Link
               to="/"
-              className="p-2 rounded-md transition-colors shrink-0"
+              className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
               title={`Back to ${BRAND_NAME}`}
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>

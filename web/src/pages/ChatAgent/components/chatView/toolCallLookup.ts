@@ -1,4 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import type { UseCardStateResult } from '../../hooks/useCardState';
+import type { SubagentHistorySnapshot } from '../../session/subagents/historyStore';
+import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import type { MessageProvenance, ProvenanceRecord, RunModel, SubagentTaskRecord } from '@/types/chat'; // DALTON-HOOK(subagent-actual-model)
 import type { ToolCallLike } from '../../utils/fileRefResolver';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
@@ -24,13 +27,34 @@ export interface LaneTranscript {
   messages: readonly TranscriptMessage[];
 }
 
+/** A tool in a replayed conversation stays clickable after reconnect clears
+ * its card. Search the live lanes first and never mix two versions of a task. */
+export function useTaskTranscripts(
+  cards: UseCardStateResult['cards'],
+  history: SubagentHistorySnapshot['entries'],
+): LaneTranscript[] {
+  const replay = useMemo(() => Object.entries(history ?? {}).map(([agent, entry]) => ({
+    agent, messages: entry.messages,
+  })), [history]);
+  return useMemo(() => {
+    const lanes: LaneTranscript[] = [];
+    for (const [id, card] of Object.entries(cards)) {
+      if (card.subagentData?.messages?.length) lanes.push({ agent: id.slice('subagent-'.length), messages: card.subagentData.messages });
+    }
+    for (const lane of replay) {
+      if (shouldReadTaskReplay(cards[`subagent-${lane.agent}`]?.subagentData)) lanes.push(lane);
+    }
+    return lanes;
+  }, [cards, replay]);
+}
+
 // A spawn's record with its task's outcome (and actual model) on it, and a
 // subagent's with its lane, one copy per record, status, and model key or lane:
 // a reader comparing reads then sees a change only when there is one.
 const withTaskStatus = new WeakMap<
   ToolCallProcessRecord,
   { status: string | null; modelKey: string; proc: ToolCallProcessRecord }
->();
+>(); // DALTON-HOOK(subagent-actual-model)
 const withLane = new WeakMap<ToolCallProcessRecord, ToolCallProcessRecord>();
 
 function modelCacheKey(model: RunModel | undefined): string { // DALTON-HOOK(subagent-actual-model)
@@ -74,29 +98,24 @@ function findToolCallProcess(
   return undefined;
 }
 
-/**
- * A call's record, from the main transcript first, else from a subagent's
- * with that subagent's lane on it as `_agent`, since call ids repeat across
- * lanes and the call's job is found by its lane.
- */
+// Provider call ids repeat across tasks. If the originating transcript goes
+// away, the detail view must show a missing record, never another task's call.
 export function findInTranscripts(
   messages: readonly TranscriptMessage[],
   subagentTranscripts: readonly LaneTranscript[],
   toolCallId: string,
+  agentId?: string,
   resolveSubagentModel?: (toolCallId: string) => RunModel | undefined, // DALTON-HOOK(subagent-actual-model)
 ): ToolCallProcessRecord | undefined {
-  const own = findToolCallProcess(messages, toolCallId, resolveSubagentModel);
-  if (own) return own;
-  for (const { agent, messages: transcript } of subagentTranscripts) {
-    const proc = findToolCallProcess(transcript, toolCallId, resolveSubagentModel);
-    if (!proc) continue;
-    const kept = withLane.get(proc);
-    if (kept?._agent === agent) return kept;
-    const next = { ...proc, _agent: agent };
-    withLane.set(proc, next);
-    return next;
-  }
-  return undefined;
+  if (!agentId) return findToolCallProcess(messages, toolCallId, resolveSubagentModel);
+  const lane = subagentTranscripts.find(({ agent }) => agent === agentId);
+  const proc = lane && findToolCallProcess(lane.messages, toolCallId, resolveSubagentModel);
+  if (!proc) return undefined;
+  const kept = withLane.get(proc);
+  if (kept?._agent === agentId) return kept;
+  const next = { ...proc, _agent: agentId };
+  withLane.set(proc, next);
+  return next;
 }
 
 export const NO_TRANSCRIPTS: readonly LaneTranscript[] = [];
@@ -106,16 +125,15 @@ export const NO_TRANSCRIPTS: readonly LaneTranscript[] = [];
  * transcript change and read at render, so the surface shows a call's result
  * as it lands without holding a copy; a copy taken at click time would show a
  * running call forever, because the stream handlers replace a record rather
- * than mutate it. The main transcript is searched first, then each subagent's
- * own messages, so a row clicked inside a subagent transcript resolves too.
+ * than mutate it.
  */
 export function useToolCallLookup(
   messages: readonly TranscriptMessage[],
   subagentTranscripts: readonly LaneTranscript[] = NO_TRANSCRIPTS,
   resolveSubagentModel?: (toolCallId: string) => RunModel | undefined, // DALTON-HOOK(subagent-actual-model)
-): (toolCallId: string) => ToolCallProcessRecord | undefined {
+) {
   return useCallback(
-    (toolCallId: string) => findInTranscripts(messages, subagentTranscripts, toolCallId, resolveSubagentModel),
+    (toolCallId: string, agentId?: string) => findInTranscripts(messages, subagentTranscripts, toolCallId, agentId, resolveSubagentModel),
     [messages, subagentTranscripts, resolveSubagentModel],
   );
 }

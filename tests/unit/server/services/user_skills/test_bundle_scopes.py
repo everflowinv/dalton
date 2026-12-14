@@ -19,7 +19,7 @@ import pytest
 
 from src.server.database.account_disables import AccountDisables
 from src.server.services.plugins import bundled
-from src.server.services.user_skills import materialize
+from src.server.services.user_skills import audience, materialize
 
 # DALTON-HOOK(wakeups): listings read the reader's feature flags; no prefs database here
 pytestmark = pytest.mark.usefixtures("deployment_feature_gate")
@@ -79,6 +79,13 @@ def db(monkeypatch):
         "bundle_owns": {},
         "disabled_bundles": set(),
     }
+
+    # The owner's features as no account read answers them: no skill is
+    # withheld for a feature here.
+    # DALTON-HOOK(wakeups): use create_autospec instead of AsyncMock for audience.owner_flags stub
+    monkeypatch.setattr(
+        audience, "owner_flags", create_autospec(audience.owner_flags, return_value=None)
+    )
 
     async def _rows(user_id, workspace_id=None):
         return state["rows"]
@@ -297,6 +304,11 @@ class TestTheListingAgreesWithDelivery:
         from src.server.app import skills as skills_app
 
         state = {"platform": ["alpha", "beta"], "disabled_bundles": set()}
+        # The owner's features as no account read answers them: no skill is
+        # withheld for a feature here.
+        monkeypatch.setattr(
+            audience, "owner_flags", create_autospec(audience.owner_flags, return_value=None)
+        )
 
         async def _none(user_id):
             return set()

@@ -229,7 +229,6 @@
     "resize": "Resize sidebar",
     "plugins": "Plugins",
     "menu": "Menu",
-    "library": "Library",
     "drive": "Drive",
     "search": "Search research ({{shortcut}})",
     "monitors": "Monitors"
@@ -276,10 +275,7 @@
     "forkPreparingHint": "Copying the chat into a new one. A long chat takes a little while.",
     "onComputer": "On {{name}} · {{kind}}",
     "noConversations": "No conversations yet",
-    "workspaceFallback": "Workspace",
-    "collapseAgents": "Collapse agents",
-    "expandAgents": "Expand agents",
-    "removeAgent": "Remove agent"
+    "workspaceFallback": "Workspace"
   },
   "workspace": {
     "workspaces": "Workspaces",
@@ -593,7 +589,7 @@
     "removeBodyOwnMachine": "We stop using this machine and remove what we set up there for it. Your files in {{folder}} stay.",
     "removeBodyOwnMachineDelete": "We stop using this machine and delete what {{brand}} put there.",
     "alsoDeleteFiles": "Also delete {{brand}}'s files from this machine",
-    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected.",
+    "alsoDeleteFilesHint": "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
     "filesDeleted": "Its files were deleted from the machine.",
     "filesRootKept": "{{folder}} stays, since it holds files of yours.",
     "filesRuntimeKept": "~/.langalpha stays, since another computer uses it.",
@@ -963,6 +959,12 @@
       "title": "Reconnect {{name}}",
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",
       "pairIntro": "Run this on the machine, as {{username}}:",
+      "helperIntro": "Pair its helper again. Run these on the machine, as {{username}}:",
+      "helperPair": "Ask it to pair again:",
+      "helperStart": "Make sure its service is running:",
+      "helperNote": "{{placeholder}} is the folder after --dir in the helper's service (its ExecStart line), not the one workspaces stay in. The service is named {{service}} unless it was set up under another name.",
+      "helperUnavailable": "Could not get a pairing for this machine.",
+      "helperRetry": "Try again",
       "folderKept": "Workspaces stay in {{folder}}.",
       "onThatMac": "{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.",
       "otherMac": "This Mac is already {{other}}. To reconnect {{name}}, open {{brand}} on the Mac it runs on and choose Reconnect there.",
@@ -1004,6 +1006,128 @@
       "changed": "Changed while saving. The next backup retries.",
       "unreadable": "Couldn't be read in the sandbox. Check its permissions.",
       "failed": "Didn't upload. The next backup retries."
+    },
+    "health": {
+      "lead": {
+        "asleep": "Asleep.",
+        "shut_down": "Shut down.",
+        "stopped": "Went offline.",
+        "silent": "No word from it.",
+        "updating": "Updating its helper.",
+        "removed": "Helper removed.",
+        "blocked": "Blocked.",
+        "failing": "Can't connect."
+      },
+      "leadAt": {
+        "asleep": "Asleep since {{time}}.",
+        "shut_down": "Shut down at {{time}}.",
+        "stopped": "Went offline at {{time}}.",
+        "silent": "No word since {{time}}."
+      },
+      "detail": {
+        "asleep": "It reconnects when it wakes.",
+        "shut_down": "It reconnects once it's turned on.",
+        "stopped": "Its helper stopped. It reconnects once the helper runs again.",
+        "silent": "It may be off or offline. If it's on, run {{command}} there.",
+        "updating": "It reconnects once the update finishes.",
+        "removed": "Its helper was removed, so it can't connect.",
+        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} there.",
+        "failing": "Its helper says {{why}}. Run {{command}} there.",
+        "failingError": "Its last try failed ({{error}}). Run {{command}} there.",
+        "failingNoWhy": "Run {{command}} there to see why."
+      },
+      "folderPlaceholder": "folder",
+      "detailRemoteControl": {
+        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
+        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
+        "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
+        "failing": "Its helper says {{why}}. See its checks in the computer's details.",
+        "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
+        "failingNoWhy": "See its checks in the computer's details to find out why."
+      },
+      "detailScript": {
+        "silent": "It may be off or offline. If it's on, check that its tunnel's service is running, and see {{log}} there for why it can't connect."
+      },
+      "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
+      "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
+      "keepAwakeLink": "Keep it awake",
+      "crashed_one": "Its helper stopped unexpectedly {{count}} time in the last day and restarted.",
+      "crashed_other": "Its helper stopped unexpectedly {{count}} times in the last day and restarted.",
+      "crashedAtLeast": "Its helper stopped unexpectedly {{max}} or more times in the last day and restarted.",
+      "label": {
+        "asleep": "Asleep",
+        "shut_down": "Shut down",
+        "stopped": "Helper stopped",
+        "updating": "Updating",
+        "removed": "Helper removed",
+        "blocked": "Blocked",
+        "failing": "Can't connect",
+        "silent": "Offline"
+      },
+      "check": {
+        "dns_gateway": "Connection server's address",
+        "tcp_gateway": "Connection server",
+        "https_api": "{{brand}}'s server",
+        "gateway_host_key": "Connection server's key",
+        "clock": "Clock",
+        "service": "Helper service",
+        "sftp": "File transfer",
+        "xvfb": "Screen for the browser"
+      },
+      "failure": {
+        "timed_out": "Timed out",
+        "refused": "Refused",
+        "reset": "Connection reset",
+        "dns": "Name doesn't resolve",
+        "tls": "Secure connection failed",
+        "http": "Answered with HTTP {{status}}",
+        "mismatch": "Doesn't match the pairing",
+        "missing": "Not installed",
+        "skew": "Off from the server's time",
+        "error": "Failed"
+      },
+      "why": {
+        "dns_gateway": "the connection server's address doesn't resolve",
+        "tcp_gateway": "the connection server can't be reached",
+        "https_api": "{{brand}}'s server can't be reached",
+        "gateway_host_key": "the connection server's key doesn't match the pairing",
+        "clock": "its clock is off",
+        "service": "the helper's service isn't set up",
+        "sftp": "it has no SFTP server",
+        "xvfb": "it has no screen for the browser",
+        "other": "the {{check}} check failed ({{failure}})"
+      }
+    },
+    "connectionDetails": {
+      "title": "Connection",
+      "helper": "Helper",
+      "transport": "Transport",
+      "transportSsh": "SSH",
+      "transportSshPort": "SSH (port {{port}})",
+      "transportHttps": "HTTPS (port 443)",
+      "diagnose": "Get diagnostics",
+      "diagnosing": "Asking {{name}}…",
+      "includeLogs": "Include recent log lines",
+      "logsHint": "Log lines stay on the machine unless this is checked.",
+      "needsConnection": "Diagnostics need {{name}} connected.",
+      "timedOut": "{{name}} didn't send diagnostics back. It may have just disconnected. Try again.",
+      "failed": "Couldn't get diagnostics.",
+      "collected": "Checked {{time}}",
+      "checks": "Checks",
+      "passed": "Passed",
+      "logLines_one": "{{count}} log line",
+      "logLines_other": "{{count}} log lines"
+    },
+    "keepAwake": {
+      "question": "Keep this Mac awake while it's plugged in, so the agent can reach it?",
+      "questionHint": "Closing the lid still puts it to sleep unless a display is attached.",
+      "changeLater": "You can change this later in the computer's details.",
+      "yes": "Keep awake",
+      "no": "Let it sleep",
+      "label": "Keep awake on power",
+      "onHint": "{{name}} stays awake while it's plugged in, so the agent can reach it. Closing the lid still puts it to sleep unless a display is attached.",
+      "offHint": "{{name}} sleeps when macOS decides, and the agent can't reach it while it does.",
+      "failed": "Couldn't change keep awake"
     },
     "connection": {
       "connected": "Connected.",
@@ -3730,43 +3854,24 @@
     },
     "twoSentences": "{{first}} {{next}}",
     "library": {
-      "title": "Library",
-      "description": "Conversations, files and skills members of {{organization}} have published for each other.",
-      "descriptionUnnamed": "Conversations, files and skills members of your organization have published for each other.",
-      "filterLabel": "Show",
-      "filterAll": "All",
-      "filterThreads": "Conversations",
-      "filterFiles": "Files",
-      "kindThread": "Conversation",
-      "kindFile": "File",
-      "empty": "Nothing has been published yet. Publish a conversation or a file from its Share dialog, or a skill from its page.",
-      "emptyFiltered": "Nothing of this kind has been published yet.",
-      "loadFailed": "Couldn't load the library.",
       "loadMore": "Load more",
       "loading": "Loading…",
       "byYou": "Published by you · {{date}}",
       "byName": "Published by {{name}} · {{date}}",
       "byUnnamed": "Published {{date}}",
-      "membersOnly": "Members only",
-      "open": "Open",
-      "actions": "Actions for {{title}}",
-      "remove": "Remove from library",
       "removeShort": "Remove",
-      "removeConfirm": "Remove “{{title}}” from the library? Its link stays as it is.",
-      "removed": "Removed from the library",
+      "remove": "Remove from organization",
+      "removeConfirm": "Remove “{{title}}” from your organization’s skills? Anyone who installed it keeps their copy.",
+      "removed": "Removed “{{title}}” from your organization’s skills",
+      "actions": "Actions for {{title}}",
       "removeFailed": "Couldn't remove it. Try again.",
       "sectionLabel": "Library",
       "publish": "Publish to library",
       "publishing": "Publishing…",
       "publishFailed": "Couldn't publish it. Try again.",
       "inLibrary": "In the {{organization}} library",
-      "inLibraryUnnamed": "In your organization's library",
-      "publishThreadHint": "Members find it in the Library and open it with this link.",
-      "publishFileHint": "Members find it in the Library and open it with this link.",
       "publishNotAllowed": "{{who}} doesn't allow you to publish to the library.",
-      "view": "View library",
-      "filterSkills": "Skills",
-      "kindSkill": "Skill",
+      "view": "See in Discover",
       "install": "Install",
       "installing": "Installing…",
       "update": "Update",
@@ -3775,7 +3880,7 @@
       "updatedToast": "Updated {{name}}",
       "installFailed": "Couldn't install it. Try again.",
       "nameTaken": "You already have a skill named {{name}}. Rename or remove yours to install this one.",
-      "publishSkillHint": "Members find it in the Library and install their own copy. Publish again after you change it."
+      "publishSkillHint": "Members find it in Plugins, under Discover, and install their own copy. Publish again after you change it."
     }
   },
   "sharedWorkspace": {
@@ -3908,9 +4013,7 @@
       "managersLink": "Only a manager of this workspace can share it with {{organization}}.",
       "noneLink_one": "Only the {{count}} person in this workspace can open the link.",
       "noneLink_other": "Only the {{count}} people in this workspace can open the link.",
-      "noneLinkUncounted": "Only the people in this workspace can open the link.",
-      "libraryManagers": "Only a manager of this workspace can publish it to the library.",
-      "libraryNone": "Nothing in this workspace can be published to the library. A manager can change that under People."
+      "noneLinkUncounted": "Only the people in this workspace can open the link."
     },
     "privacy": {
       "onlyYou": "Only you",
@@ -3977,6 +4080,10 @@
       "secretImport_other": "Import {{count}} secrets from “{{file}}”?",
       "secretImportUnnamed_one": "Import {{count}} secret?",
       "secretImportUnnamed_other": "Import {{count}} secrets?",
+      "knowledgePublish": "Publish “{{title}}” to “{{base}}”?",
+      "knowledgePublishUnnamed": "Publish to “{{base}}”?",
+      "knowledgePublishUpdate": "Publish an update of “{{title}}” to “{{base}}”?",
+      "knowledgeUnpublish": "Unpublish “{{name}}” from “{{base}}”?",
       "unknown": "Allow “{{name}}”?",
       "unknownUnnamed": "Allow this action?"
     },
@@ -4009,6 +4116,9 @@
       "secretReplace": "replace this secret's value",
       "secretDelete": "delete this secret",
       "secretImport": "import these secrets into Secrets",
+      "knowledgePublish": "publish this to the knowledge base “{{base}}”",
+      "knowledgePublishUpdate": "publish an update of “{{title}}” to the knowledge base “{{base}}”",
+      "knowledgeUnpublish": "unpublish this entry from the knowledge base “{{base}}”",
       "unknown": "do something this version of the app cannot describe. Reload the page to see what it is"
     },
     "where": {
@@ -4037,6 +4147,11 @@
       "secretReplaces": "This replaces the value saved now.",
       "secretReadable": "Code on any of your computers can read this value. Save it only if you expected this request.",
       "secretsFromFile": "These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.",
+      "readers": {
+        "org": "Members of your organization will read it.",
+        "team": "Members of the team will read it."
+      },
+      "unpublished": "Members will no longer see it.",
       "cannotUndo": "This can't be undone."
     },
     "expiresIn": "Expires in {{time}}",
@@ -4052,6 +4167,8 @@
     "alwaysApproveHint": "Create this and later workspaces without asking. Turn it off in Settings.",
     "allow": "Allow",
     "import": "Import",
+    "publish": "Publish",
+    "unpublish": "Unpublish",
     "secretPlaceholder": "Paste or type the value",
     "secretFailed": "Couldn't save the secret. Try again.",
     "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",

@@ -19,6 +19,7 @@ import BottomTabBar from './components/BottomTabBar/BottomTabBar';
 import Main, { preloadRouteChunk } from './components/Main/Main';
 import PageLoading from './components/PageLoading/PageLoading';
 import AuthConfirm from './pages/Login/AuthConfirm';
+import { usePackPublicRoutes } from './pages/PackPublicPages';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -550,6 +551,7 @@ function AppearanceSync() {
 
 function App() {
   const { isLoggedIn, isInitialized, userId, needsBootstrap } = useAuth(); // DALTON-HOOK(standalone-core): route unbootstrapped local deployments to /setup/admin
+  const packPublicRoutes = usePackPublicRoutes();
   // DALTON-HOOK(channel-links): preserve validated in-app deep link (?redirect=) across login redirect
   const location = useLocation();
   const requestedPath = inAppPath(`${location.pathname}${location.search}${location.hash}`);
@@ -691,6 +693,8 @@ function App() {
           <DesktopMenubar />
         </Suspense>
       } />
+      {/* The pages packs serve signed in or out (`ShellPart.publicPages`). */}
+      {packPublicRoutes}
       <Route path="/*" element={
         /* DALTON-HOOK(standalone-core): redirect unauthenticated users to bootstrap or login target */
         isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={unauthenticatedTarget} replace />

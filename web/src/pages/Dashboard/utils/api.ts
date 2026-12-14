@@ -7,17 +7,16 @@ import i18n from '@/i18n';
 import type { Profile } from '@/packs/finance/appBridge/protocol';
 import { INDEX_SYMBOLS as US_INDEX_SYMBOLS } from '@/lib/indices';
 import { normalizeIndexKey } from '@/lib/marketUtils';
-import { snapshotRowSpellings, snapshotToStockPrice } from '@/lib/quotes/quoteAdapters';
-import { getSnapshotIndexes, getSnapshotStocks } from '@/lib/quotes/snapshotApi';
+import { getSnapshotIndexes } from '@/lib/quotes/snapshotApi';
 import type { SnapshotEntry, SnapshotResponse } from '@/lib/quotes/snapshotApi';
-import type { IndexData, SparklinePoint, StockPrice } from '@/types/market';
+import type { IndexData, SparklinePoint } from '@/types/market';
 import * as portfolioApi from './portfolio';
 import * as watchlistApi from './watchlist';
 import * as watchlistItemsApi from './watchlistItems';
 
 // Snapshot batch primitives moved to lib/quotes (breaking the lib→page cycle);
 // re-exported here for back-compat with existing Dashboard callers/tests.
-export { getSnapshotIndexes, getSnapshotStocks };
+export { getSnapshotIndexes };
 export type { SnapshotEntry, SnapshotResponse };
 
 // --- Interfaces ---
@@ -132,47 +131,12 @@ export async function getWatchlistItems(): Promise<unknown> {
   return watchlistItemsApi.listWatchlistItems('default');
 }
 
-/**
- * Adds a stock to a watchlist with full details
- * @param {Object} itemData - Stock item data: { symbol, instrument_type, exchange, name, notes, alert_settings }
- * @param {string} watchlistId - The watchlist ID (UUID or 'default')
- * @returns {Promise<Object>} Created watchlist item
- */
-export async function addWatchlistItem(itemData: Record<string, unknown>, watchlistId: string = 'default'): Promise<unknown> {
-  return watchlistItemsApi.addWatchlistItem(watchlistId, itemData as unknown as watchlistItemsApi.AddWatchlistItemPayload);
-}
-
-/**
- * Deletes a watchlist item by ID
- * @param {string} itemId - The item ID to delete
- * @param {string} watchlistId - The watchlist ID (UUID or 'default')
- */
-export async function deleteWatchlistItem(itemId: string, watchlistId: string = 'default'): Promise<void> {
-  return watchlistItemsApi.deleteWatchlistItem(watchlistId, itemId);
-}
-
-// --- Stock prices (batch, for watchlist) ---
+// --- Watchlist defaults and company profiles ---
 
 const DEFAULT_WATCHLIST_SYMBOLS: string[] = ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'TSLA'];
 const DEFAULT_WATCHLIST_NAMES: Record<string, string> = { AAPL: 'Apple', MSFT: 'Microsoft', NVDA: 'NVIDIA', AMZN: 'Amazon', TSLA: 'Tesla' };
 
 export { DEFAULT_WATCHLIST_SYMBOLS, DEFAULT_WATCHLIST_NAMES };
-
-/**
- * Get company names for a list of stock symbols (FMP profile companyName).
- * @param {string[]} symbols - e.g. ['AAPL', 'MSFT']
- * @returns {Promise<Record<string, string>>} symbol -> company name
- */
-export async function getStockCompanyNames(symbols: string[]): Promise<Record<string, string>> {
-  const list = [...(symbols || [])].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean);
-  if (!list.length) return {};
-  try {
-    const { data } = await api.post('/api/v1/market-data/stocks/names', { symbols: list });
-    return data?.names ?? {};
-  } catch {
-    return {};
-  }
-}
 
 /** One listing's profile as `POST /market-data/profiles` sends it: the shape a framed app reads, field for field. */
 export type CompanyProfileRow = Profile;
@@ -183,30 +147,10 @@ export interface CompanyProfilesResponse {
   errors: Record<string, string>;
 }
 
-/** Profiles for up to 50 listings; a failed request rejects, unlike the name lookup above. */
+/** Profiles for up to 50 listings; a failed request rejects. */
 export async function getCompanyProfiles(symbols: string[]): Promise<CompanyProfilesResponse> {
   const { data } = await api.post('/api/v1/market-data/profiles', { symbols });
   return { results: data?.results ?? {}, errors: data?.errors ?? {} };
-}
-
-export async function getStockPrices(symbols: string[]): Promise<StockPrice[]> {
-  const list = [...(symbols || [])].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean);
-  if (!list.length) return [];
-  try {
-    const snapshots = await getSnapshotStocks(list);
-    const snapList: SnapshotEntry[] = snapshots?.snapshots || snapshots?.results || snapshots?.data || [];
-    const snapMap: Record<string, SnapshotEntry> = Array.isArray(snapList)
-      ? Object.fromEntries(snapList.flatMap((s: SnapshotEntry) =>
-          snapshotRowSpellings(s).map((k) => [String(k).toUpperCase(), s])))
-      : {};
-
-    // snapshotToStockPrice is the byte-for-byte equivalent of the old inline
-    // transform — the one source for raw-snapshot → StockPrice.
-    return list.map((sym: string) => snapshotToStockPrice(sym, snapMap[sym]));
-  } catch (e: unknown) {
-    console.error('[API] getStockPrices failed:', e instanceof Error ? e.message : String(e));
-    return list.map((sym: string) => snapshotToStockPrice(sym, null));
-  }
 }
 
 // --- Portfolio (use CRUD module) ---
@@ -310,7 +254,6 @@ export async function fetchEarningsCalendar({ from, to }: EarningsParams = {}): 
   const { data } = await api.get('/api/v1/calendar/earnings', { params });
   return data || { data: [], count: 0 };
 }
-
 /** As `fetchEarningsCalendar`, but a failure reads as an empty calendar. */
 export async function getEarningsCalendar(params: EarningsParams = {}): Promise<EarningsResponse> {
   try {

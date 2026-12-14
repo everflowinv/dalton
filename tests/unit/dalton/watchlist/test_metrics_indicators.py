@@ -1306,6 +1306,7 @@ def test_r7_snapshot_data_preserves_regular_only_for_yahoo_premarket_and_fallbac
     import yfinance as yf
 
     from src.dalton.extended_hours import enrich_yfinance_snapshot_extended_hours
+    from src.data_client.yfinance.data_source import _pre_market_snapshot
     from src.server.models.market_data import SnapshotData
 
     # 2026-10-21 16:00 ET = 1792612800; 2026-10-22 08:31 ET = 1792672260.
@@ -1326,17 +1327,24 @@ def test_r7_snapshot_data_preserves_regular_only_for_yahoo_premarket_and_fallbac
         "regular_only": True,
     }
 
-    # 1. Yahoo pre-market enriched row serialized through REST SnapshotData keeps regular_only=False
-    #    so price (yesterday's close 100) is timestamped by regular_as_of, never 8:31 pre-market as_of.
+    # 1. Yahoo pre-market overlaid row (upstream #1013 batch overlay over base regular snapshot)
+    #    serialized through REST SnapshotData keeps regular_only=False so price (yesterday's close 100)
+    #    is timestamped by regular_as_of, never 8:31 pre-market as_of.
     pm_ticker = create_autospec(yf.Ticker, instance=True)
-    pm_ticker.info = {
-        "marketState": "PRE",
-        "preMarketPrice": 101.0,
-        "preMarketTime": pre_trade_sec,
-        "regularMarketTime": reg_close_sec,
-    }
-    enriched = enrich_yfinance_snapshot_extended_hours(
+    pm_ticker.info = {}
+    base_with_reg = enrich_yfinance_snapshot_extended_hours(
         base_yahoo_snap, "GOOG", pm_ticker, now=pre_now
+    )
+    enriched = _pre_market_snapshot(
+        base_with_reg,
+        {
+            "regularMarketPrice": 100.0,
+            "regularMarketPreviousClose": 98.0,
+            "regularMarketTime": reg_close_sec,
+            "preMarketPrice": 101.0,
+            "preMarketTime": pre_trade_sec,
+        },
+        pre_now,
     )
     serialized_pm = SnapshotData(**enriched).model_dump()
     assert serialized_pm["regular_only"] is False
@@ -1351,15 +1359,15 @@ def test_r7_snapshot_data_preserves_regular_only_for_yahoo_premarket_and_fallbac
 
     # 2. Core-install Yahoo pre-market fallback (no pre-market print yet) serialized through SnapshotData
     #    keeps regular_only=True, price=100 (yesterday close), regular_close=100, previous_close=98.
-    fallback_ticker = create_autospec(yf.Ticker, instance=True)
-    fallback_ticker.info = {
-        "marketState": "PRE",
-        "preMarketPrice": None,
-        "preMarketTime": None,
-        "regularMarketTime": reg_close_sec,
-    }
-    fallback = enrich_yfinance_snapshot_extended_hours(
-        base_yahoo_snap, "GOOG", fallback_ticker, now=pre_now
+    fallback = _pre_market_snapshot(
+        base_with_reg,
+        {
+            "regularMarketPrice": 100.0,
+            "regularMarketTime": reg_close_sec,
+            "preMarketPrice": None,
+            "preMarketTime": None,
+        },
+        pre_now,
     )
     serialized_fb = SnapshotData(**fallback).model_dump()
     assert serialized_fb["regular_only"] is True

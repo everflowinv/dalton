@@ -8,7 +8,7 @@ import type { ChatMessage, RunModel } from '@/types/chat';
 import {
   deriveSubagentStatus,
   isTerminalStatus,
-  type SidebarAgentRow,
+  type SubagentDisplayStatus,
 } from '../../session/subagents/subagentStatus';
 import type { ReportBackOwedThread } from '../../utils/api';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
@@ -72,7 +72,11 @@ function latest(...times: (number | null | undefined)[]): number | null {
   return best;
 }
 
-export interface RosterTask extends SidebarAgentRow {
+export interface RosterTask {
+  id: string;
+  name: string;
+  description: string;
+  status: SubagentDisplayStatus;
   running: boolean;
   /** The subagent's role (`research`, `data-prep`, …), when one is known. */
   type?: string;
@@ -108,7 +112,7 @@ interface TaskDraft {
   name: string;
   description: string;
   type?: string;
-  status: SidebarAgentRow['status'];
+  status: SubagentDisplayStatus;
   lastActivityMs: number | null;
 }
 
@@ -203,7 +207,6 @@ export function taskRoster({
       type: draft.type,
       // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel, falling back to upstream admission model when absent.
       model: resolveSubagentDisplayModel(latestRun(runsOf(id))),
-      isMainAgent: false,
       status: draft.status,
       running,
       lastActivityMs: draft.lastActivityMs,

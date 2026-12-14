@@ -78,7 +78,11 @@ export interface FileView {
  * with itself, or with a version `kept` no longer holds, is that default. An
  * open editor is the document.
  */
-export function resolveFileView(entry: DriveEntry | undefined, at: FileAddress, editing: boolean, kept?: readonly number[] | null): FileView {
+export function resolveFileView(
+  entry: DriveEntry | undefined, at: FileAddress, editing: boolean, kept?: readonly number[] | null,
+  /** Kept for upstream signature parity; DALTON-HOOK(drive-long-history) retains versions on ordinary files too. */
+  _keepsVersions = false,
+): FileView {
   const state = memoState(entry);
   const head = entry?.version ?? null;
   let view: MemoView = 'document';

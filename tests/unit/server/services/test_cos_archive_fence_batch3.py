@@ -1474,7 +1474,7 @@ async def test_cli_approval_computer_archive_binds_snapshot_into_digest_and_unbo
     async def _fake_gate(request, principal, build):
         captured_asks.append(await build(None))
 
-    monkeypatch.setattr(cli_approval, "gate", _fake_gate)
+    monkeypatch.setattr(cli_approval.core, "gate", _fake_gate)
     snap_a = [
         {"workspace_id": WS_1, "name": "NVDA", "dir_name": "NVDA", "status": "stopped", "is_stand_in": False},
     ]

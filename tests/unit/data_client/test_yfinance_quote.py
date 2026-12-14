@@ -10,7 +10,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data_client.yfinance.data_source import _fetch_single_snapshot, _normalize_bar, _quoted
+from market_protocol import to_canonical
+from src.data_client.yfinance import data_source
+from src.packs.finance.quote_session import pre_market_move
+from src.data_client.yfinance.data_source import (
+    YFinanceDataSource, _fetch_single_snapshot, _normalize_bar, _pre_market_snapshot, _quoted,
+)
 
 
 def _snapshot(
@@ -30,13 +35,132 @@ def _snapshot(
     else:
         ticker.info = info or {}
     with patch("src.data_client.yfinance.yahoo.yf.Ticker", return_value=ticker):
-        snap = _fetch_single_snapshot(sym)
+        snap = _fetch_single_snapshot(sym, to_canonical(sym))
     assert snap is not None
     return snap
 
 
 def _at(stamp: str, tz: str) -> pd.Timestamp:
     return pd.Timestamp(stamp, tz=tz)
+
+
+_NY = "America/New_York"
+_NOW = _at("2026-12-11 08:01", _NY)
+_CLOSE = int(_at("2026-12-10 16:00", _NY).timestamp())
+_EARLY = int(_at("2026-12-11 07:46", _NY).timestamp())
+_QUOTE = {
+    "symbol": "NVDA", "regularMarketPrice": 125.57, "regularMarketTime": _CLOSE,
+    "preMarketPrice": 125.71, "preMarketTime": _EARLY,
+}
+_CHART = {
+    "symbol": "NVDA", "price": 125.57, "previous_close": 132.82, "as_of": _CLOSE * 1000,
+    "regular_only": True, "volume": 7000,
+}
+
+
+def test_pre_market_trade_is_measured_from_the_regular_close():
+    snap = _pre_market_snapshot(_CHART, _QUOTE, _NOW)
+    assert snap["price"] == snap["regular_close"] == 125.57
+    assert snap["previous_close"] == 132.82
+    assert snap["change"] == snap["regular_trading_change"] == -7.25
+    assert snap["market_status"] == "early_trading"
+    assert snap["regular_only"] is False
+    assert snap["last_trade_price"] == 125.71
+    assert snap["as_of"] == snap["last_trade_at"] == _EARLY * 1000
+    assert snap["early_trading_change"] == pytest.approx(0.14)
+    assert snap["early_trading_change_percent"] == pytest.approx(0.14 / 125.57 * 100)
+    assert snap["volume"] == 7000
+
+
+def test_a_stale_chart_cannot_supply_the_close_or_daily_bar():
+    chart = dict(_CHART, price=132.82, previous_close=128, as_of=(_CLOSE - 86400) * 1000, high=140)
+    quote = dict(_QUOTE, regularMarketPreviousClose=132.82, regularMarketVolume=1500)
+    snap = _pre_market_snapshot(chart, quote, _NOW)
+    assert (snap["price"], snap["previous_close"], snap["change"]) == (125.57, 132.82, -7.25)
+    assert snap["early_trading_change"] == pytest.approx(0.14)
+    assert snap["volume"] == 1500 and snap["high"] is None
+
+
+def test_flat_opening_print_does_not_manufacture_an_older_close():
+    quote = dict(_QUOTE, preMarketPrice=125.57, preMarketTime=int(_at("2026-12-11 04:00", _NY).timestamp()))
+    snap = _pre_market_snapshot(dict(_CHART, previous_close=None), quote, _NOW)
+    assert snap["previous_close"] is snap["regular_trading_change"] is None
+    assert snap["regular_close"] == 125.57
+    assert snap["early_trading_change"] == snap["early_trading_change_percent"] == 0
+    assert pre_market_move(dict(snap, source="yfinance"), _NOW).close == 125.57
+    # A rolled feed may use the trade itself for regular_close.
+    assert pre_market_move(dict(snap, source="langalpha-data"), _NOW) is None
+
+
+# DALTON-HOOK(extended-hours-quotes): same-session chart with rejected previous_close=None must not refill from quote.regularMarketPreviousClose
+def test_pre_market_overlay_does_not_refill_rejected_previous_close():
+    quote = dict(_QUOTE, regularMarketPreviousClose=132.82)
+    snap = _pre_market_snapshot(dict(_CHART, previous_close=None), quote, _NOW)
+    assert snap["previous_close"] is None
+    assert snap["change"] is None
+    assert snap["change_percent"] is None
+    assert snap["regular_trading_change"] is None
+    assert snap["regular_trading_change_percent"] is None
+    assert snap["regular_close"] == 125.57
+    assert snap["early_trading_change"] == pytest.approx(0.14)
+    assert snap["early_trading_change_percent"] == pytest.approx(0.14 / 125.57 * 100)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"regularMarketTime": _CLOSE - 86400}, {"regularMarketTime": None}, {"regularMarketPrice": None},
+    {"preMarketTime": _EARLY - 86400}, {"preMarketTime": int(_at("2026-12-11 03:59", _NY).timestamp())},
+    {"preMarketTime": _NOW.timestamp() + 60}, {"preMarketTime": None},
+    {"preMarketPrice": float("nan")}, {"preMarketPrice": 0}, {"preMarketPrice": True},
+])
+def test_bad_or_stale_pair_keeps_the_regular_quote(invalid):
+    assert _pre_market_snapshot(_CHART, {**_QUOTE, **invalid}, _NOW) == _CHART
+
+
+def test_an_opening_bell_during_the_fetch_discards_the_early_trade():
+    assert _pre_market_snapshot(_CHART, _QUOTE, _at("2026-12-11 09:30", _NY)) == _CHART
+
+
+@pytest.fixture
+def chart(monkeypatch):
+    def fetch(symbol, ref):
+        return dict(_CHART, symbol=symbol)
+
+    monkeypatch.setattr(data_source, "_fetch_single_snapshot", fetch)
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _NOW.astimezone(tz)
+
+    monkeypatch.setattr(data_source, "datetime", Pinned)
+
+
+@pytest.mark.asyncio
+async def test_one_quote_request_matches_stocks_by_symbol_and_skips_indices_and_foreign_listings(chart):
+    rows = [dict(_QUOTE, symbol="COMP", preMarketPrice=126), _QUOTE]
+    with patch("yfinance.data.YfData.get_raw_json", return_value={"quoteResponse": {"result": rows}}) as read:
+        source = YFinanceDataSource()
+        snaps = await source.get_snapshots(["NVDA", "MSFT", "COMP", "VOD.L", "NVDA"])
+        index, = await source.get_snapshots(["COMP"], asset_type="indices")
+    read.assert_called_once()
+    assert read.call_args.kwargs["params"]["symbols"] == "NVDA,MSFT,COMP"
+    assert [s.get("last_trade_price") for s in snaps] == [125.71, None, 126, None, 125.71]
+    assert index["regular_only"] is True
+
+
+@pytest.mark.asyncio
+async def test_failed_quote_batch_still_returns_the_chart(chart):
+    with patch("yfinance.data.YfData.get_raw_json", side_effect=RuntimeError("unavailable")):
+        assert await YFinanceDataSource().get_snapshots(["NVDA"]) == [_CHART]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stamp", ["2026-12-11 09:30", "2026-12-25 07:46"])
+async def test_outside_pre_market_never_requests_quotes(chart, monkeypatch, stamp):
+    monkeypatch.setattr(data_source.datetime, "now", lambda tz: _at(stamp, _NY))
+    with patch("yfinance.data.YfData.get_raw_json") as read:
+        assert await YFinanceDataSource().get_snapshots(["NVDA"]) == [_CHART]
+    read.assert_not_called()
 
 
 def test_previous_close_is_the_prior_sessions_bar_not_a_stale_chart_close():
@@ -156,3 +280,76 @@ def test_a_sub_cent_bar_keeps_its_digits():
     row = {"Open": widened, "High": widened, "Low": widened, "Close": widened, "Volume": 7}
     bar = _normalize_bar(datetime(2026, 11, 4, tzinfo=ZoneInfo("UTC")), row)
     assert bar["close"] == 4.631e-06
+
+
+# DALTON-HOOK(extended-hours-quotes): _get_realtime_quote uses upstream's pre-market batch overlay and falls back to normal quote on failure.
+def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypatch):
+    from unittest.mock import create_autospec
+    import yfinance as yf
+    from src.data_client.yfinance import financial_source
+
+    stale_chart = dict(
+        _CHART,
+        price=132.82,
+        previous_close=128.0,
+        change=4.82,
+        change_percent=3.7656,
+        open=130.0,
+        high=140.0,
+        low=129.0,
+        as_of=(_CLOSE - 86400) * 1000,
+        regular_as_of=(_CLOSE - 86400) * 1000,
+        regular_trading_date="2026-12-09",
+    )
+    quote_row = dict(_QUOTE, regularMarketPreviousClose=132.82, regularMarketVolume=1500)
+
+    ticker = create_autospec(yf.Ticker, instance=True)
+    ticker.info = {"longName": "NVIDIA Corp", "marketCap": 3_000_000_000_000}
+
+    class _PinnedNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _NOW.astimezone(tz)
+
+    monkeypatch.setattr(data_source, "datetime", _PinnedNow)
+    monkeypatch.setattr(
+        data_source,
+        "_fetch_single_snapshot",
+        create_autospec(data_source._fetch_single_snapshot, return_value=dict(stale_chart)),
+    )
+    monkeypatch.setattr(
+        financial_source,
+        "yahoo_ticker",
+        create_autospec(financial_source.yahoo_ticker, return_value=ticker),
+    )
+
+    real_yahoo_quotes = data_source.yahoo_quotes
+
+    # 1) Overlay succeeds: stale chart is refreshed with Dec 10 regular close and regular_trading_date.
+    monkeypatch.setattr(
+        data_source,
+        "yahoo_quotes",
+        create_autospec(real_yahoo_quotes, return_value={"NVDA": quote_row}),
+    )
+    overlaid = data_source._fetch_single_snapshot_with_pre_market("NVDA")
+    assert overlaid is not None
+    assert overlaid["regular_trading_date"] == "2026-12-10"
+    assert overlaid["market_status"] == "early_trading"
+    rows = financial_source._get_realtime_quote("NVDA")
+    assert len(rows) == 1
+    assert rows[0]["price"] == 125.57
+    assert rows[0]["previousClose"] == 132.82
+    assert rows[0]["change"] == -7.25
+    assert rows[0]["volume"] == 1500
+
+    # 2) Overlay fails (raises): returns the normal chart quote cleanly.
+    monkeypatch.setattr(
+        data_source,
+        "yahoo_quotes",
+        create_autospec(real_yahoo_quotes, side_effect=RuntimeError("quote down")),
+    )
+    fallback_rows = financial_source._get_realtime_quote("NVDA")
+    assert len(fallback_rows) == 1
+    assert fallback_rows[0]["price"] == 132.82
+    assert fallback_rows[0]["previousClose"] == 128.0
+    assert fallback_rows[0]["volume"] == 7000

@@ -3076,8 +3076,19 @@ async def test_research_source_undeclared_host_connector_rejected_on_toggle_and_
     monkeypatch.setattr(plugins_app, "list_plugins", _fake_list_plugins)
     monkeypatch.setattr(plugins_app, "_components_by_plugin", _fake_components)
     monkeypatch.setattr(plugins_app, "list_account_disables", _fake_disables)
+    from src.server.services.user_skills import Audience
+
     monkeypatch.setattr(plugins_app, "withheld_for", _fake_withheld)
-    monkeypatch.setattr(plugins_app, "bundle_skills", lambda _names: frozenset())
+    monkeypatch.setattr(
+        plugins_app,
+        "skill_audience",
+        create_autospec(plugins_app.skill_audience, return_value=Audience(needs={})),
+    )
+    monkeypatch.setattr(
+        plugins_app,
+        "computer_withheld_skills",
+        create_autospec(plugins_app.computer_withheld_skills, return_value=frozenset()),
+    )
     monkeypatch.setattr(plugins_app, "list_bundled", _fake_list_bundled)
 
     ext_list = await plugins_app.list_plugins_endpoint(user_id="ext-user")
@@ -3503,10 +3514,10 @@ async def test_warm_sandbox_cooldown_bypassed_on_demotion_consecutive_acquires(
             create_autospec(cm_lifecycle.refuse_machine_use, return_value=None),
         )
         monkeypatch.setattr(
-            "src.server.services.ssh_computers.refuse_if_tunnel_down",
+            "src.server.services.ssh_tunnel_reach.refuse_if_tunnel_down",
             create_autospec(
                 __import__(
-                    "src.server.services.ssh_computers",
+                    "src.server.services.ssh_tunnel_reach",
                     fromlist=["refuse_if_tunnel_down"],
                 ).refuse_if_tunnel_down,
                 return_value=None,

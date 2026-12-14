@@ -112,7 +112,7 @@ export function deriveStockQuote({
   const price = realTimePrice?.price ?? stockInfo?.Price ?? null;
   const change = realTimePrice?.change ?? null;
   const changePercent = realTimePrice?.changePercent ?? null;
-  const tone = toneOf(change);
+  const tone = toneOf(change); // DALTON-HOOK(extended-hours-quotes)
   const previousClose = snapshot?.previous_close ?? quoteData?.previousClose ?? null;
 
   // Extended hours (market convention): the big number is the last official
@@ -186,6 +186,7 @@ export function deriveStockQuote({
   const quoteFreshness = snapshot?.freshness ?? null;
   const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
 
+  // DALTON-HOOK(extended-hours-quotes): keep outer price/change/changePercent/tone on regular values in pre-market; pre-market trade stays in `ext`.
   return {
     price,
     change,

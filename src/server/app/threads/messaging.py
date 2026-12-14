@@ -71,7 +71,13 @@ from src.observability import (
 from src.server import runtime
 from src.utils.refusals import refused
 
-from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
+from ._deps import (
+    SSE_HEADERS,
+    _get_service_token,
+    _track_task,
+    logger,
+    router,
+)
 
 _DEFAULT_THREAD_ACCESS = thread_access  # DALTON-HOOK(colleague-dispatch)
 

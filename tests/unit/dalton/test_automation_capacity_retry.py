@@ -41,7 +41,7 @@ from src.server.services import automation_delivery as delivery_mod
 from src.server.services import automation_executor as exec_mod
 from src.server.services import automation_settlement as settle_mod
 from src.server.services import home_placement
-from src.server.services import ssh_computers
+from src.server.services import ssh_tunnel_reach
 from src.server.services.automation_executor import AutomationExecutor
 from src.server.services.automation_outcomes import Outcome
 from src.server.services.automation_scheduler import AutomationScheduler
@@ -349,7 +349,7 @@ def _bind_executor_mocks(
         patch.object(conv_db_mod, "create_thread", new=create_autospec(conv_db_mod.create_thread, return_value=_THREAD)),
         patch.object(conv_db_mod, "get_thread_auth_meta", new=create_autospec(conv_db_mod.get_thread_auth_meta, return_value={"workspace_id": _HOME, "user_id": _USER})),
         patch.object(WorkspaceManager, "get_instance", new=ws_mgr_get),
-        patch.object(ssh_computers, "computer_away", new=create_autospec(ssh_computers.computer_away, return_value=None)),
+        patch.object(ssh_tunnel_reach, "computer_away", new=create_autospec(ssh_tunnel_reach.computer_away, return_value=None)),
         patch.object(home_placement, "place_home_turn", new=create_autospec(home_placement.place_home_turn, return_value=None)),
         patch.object(exec_mod, "WebhookClient", new=webhook_cls),
         patch.object(exec_mod, "publish_automation_wait", new=create_autospec(publish_automation_wait, return_value=None)),

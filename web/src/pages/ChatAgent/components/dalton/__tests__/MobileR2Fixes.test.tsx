@@ -142,7 +142,6 @@ describe('Mobile R2 fixes: colleague_sharing capability gate & CommandPalette ke
         isActive
         workspaceId="ws-1"
         threadId="th-1"
-        agents={{ active: 'main', subagents: [], workflows: [] } as unknown as Parameters<typeof MobileNavDrawer>[0]['agents']}
         workspaceName="Semis"
       />,
       { queryClient: qcOff },
@@ -161,7 +160,6 @@ describe('Mobile R2 fixes: colleague_sharing capability gate & CommandPalette ke
         isActive
         workspaceId="ws-1"
         threadId="th-1"
-        agents={{ active: 'main', subagents: [], workflows: [] } as unknown as Parameters<typeof MobileNavDrawer>[0]['agents']}
         workspaceName="Semis"
       />,
       { queryClient: qcOn },

@@ -11,7 +11,7 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { formatMoney } from '@/lib/bars';
 import { TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
-import { getEarningsCalendar, type EarningsScope } from '../../utils/api';
+import { fetchEarningsCalendar, type EarningsScope } from '../../utils/api';
 // DALTON-HOOK(user-coverage): per-user coverage earnings — scope tabs, user-isolated cache, badges, 90-day view
 import {
   EarningsScopeTabs,
@@ -185,9 +185,10 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   // user's coverage calendar through its own user-isolated cache key
   // (scope + user + window), so switching tabs never races another user's rows.
   const market = useQuery<EarningsEntry[]>({
+    retry: false,
     queryKey: ['earnings-calendar', todayStr, toStr],
     queryFn: async () => {
-      const result = await getEarningsCalendar({ from: todayStr, to: toStr });
+      const result = await fetchEarningsCalendar({ from: todayStr, to: toStr });
       return ((result?.data || []) as EarningsEntry[]).filter(
         (e) => e.symbol && !e.symbol.includes('.')
       );
@@ -198,6 +199,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
 
   const earnings = scope === 'mine' ? mine.data ?? [] : market.data ?? [];
   const loading = scope === 'mine' ? mine.isLoading : market.isLoading;
+  const isLoadingError = scope === 'mine' ? mine.isLoadingError : market.isLoadingError;
 
   const next90Items = useMemo(
     () =>
@@ -347,7 +349,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   });
 
   return (
-    <div className="widget-term dash-fill">
+    <div className="widget-term dash-fill" data-fit-error={isLoadingError || undefined}>
       <WidgetCardMeta>
         {!(loading && shownRows.length === 0) && <span>{shownRows.length}</span>}
         {!next90 && <span>{t('dashboard:widgets.earningsCalendar.windowLabel', { days: windowDays })}</span>}
@@ -442,6 +444,7 @@ registerWidget<EarningsConfig>({
   minSize: { w: 3, h: 6 },
   maxSize: { w: 12, h: 26 },
   fitToContent: true,
+  rememberHeight: (config) => config.window ?? '2w',
 });
 
 export default EarningsCalendarWidget;

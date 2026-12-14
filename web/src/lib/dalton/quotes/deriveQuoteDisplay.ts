@@ -247,17 +247,23 @@ export function deriveQuoteDisplay(
     row?.regularTradingChangePercent ?? row?.regular_trading_change_percent ?? null;
   const isRegularOnlySnapshot = row?.regularOnly === true || row?.regular_only === true;
 
-  // In pre-market with current-session prints (`extType === 'pre'`), the snapshot has
-  // rolled to today so `prevClose` is yesterday's close (the PM anchor). When pre-market
-  // has no prints yet (`isUnprintedPreMarket`), core-install Yahoo/FMP fallback rows and
-  // prior-session AH rows still hold yesterday's close in `regular_close` / `price` and
-  // the session-before-yesterday in `previous_close` — pick the latest regular close.
+  // In pre-market with current-session prints (`extType === 'pre'`), a rolled row
+  // holds yesterday's close in `prevClose`, while an unrolled row (e.g. Yahoo #1013)
+  // holds yesterday's close in `regular_close` and the prior session in `previous_close`.
+  // When pre-market has no prints yet (`isUnprintedPreMarket`), core-install Yahoo/FMP
+  // fallback rows and prior-session AH rows also hold yesterday's close in `regular_close` / `price`.
+  const isUnrolledPre =
+    session === 'pre' &&
+    explicitRegularClose != null &&
+    (regChangeField != null || isRegularOnlySnapshot || prevClose == null);
   const settledClose =
     session === 'post'
       ? regularClose
-      : isUnprintedPreMarket
-        ? (explicitRegularClose ?? (isRegularOnlySnapshot ? rowPrice : null) ?? prevClose)
-        : (prevClose ?? explicitRegularClose);
+      : isUnrolledPre
+        ? explicitRegularClose
+        : isUnprintedPreMarket
+          ? (explicitRegularClose ?? (isRegularOnlySnapshot ? rowPrice : null) ?? prevClose)
+          : (prevClose ?? explicitRegularClose);
 
   const unprintedRegularFallbackChange =
     isUnprintedPreMarket && isRegularOnlySnapshot

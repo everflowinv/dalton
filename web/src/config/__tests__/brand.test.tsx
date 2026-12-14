@@ -64,9 +64,6 @@ vi.mock('@/components/Sidebar/AccountMenu', () => ({
 vi.mock('@/components/Sidebar/useChatRoute', () => ({
   useChatRoute: () => ({ currentWorkspaceId: null, currentThreadId: null }),
 }));
-vi.mock('@/pages/ChatAgent/components/sidebarAgentsBridge', () => ({
-  useSidebarAgents: () => null,
-}));
 vi.mock('@/hooks/useWorkspaceLabel', () => ({
   useWorkspaceLabel: () => () => 'Workspace',
 }));

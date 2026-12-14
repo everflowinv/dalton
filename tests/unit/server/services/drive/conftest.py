@@ -55,6 +55,15 @@ def drive_client(monkeypatch) -> Callable[..., AsyncClient]:
     from tests.conftest import create_test_app
 
     monkeypatch.setattr(drive, "enabled", AsyncMock(return_value=True))
+    # DALTON-HOOK(drive-kill-switch): Drive defaults off in Dalton; opt Drive on when exercising upstream Drive routes.
+    from src.config import features as feature_catalog
+    from src.config.models import FeatureFlagOverride, InfrastructureConfig
+
+    monkeypatch.setattr(
+        feature_catalog,
+        "get_infrastructure_config",
+        lambda: InfrastructureConfig(features={"drive": FeatureFlagOverride(enabled=True)}),
+    )
 
     def client(principal) -> AsyncClient:
         app = create_test_app(router)

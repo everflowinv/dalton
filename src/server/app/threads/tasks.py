@@ -189,7 +189,13 @@ async def send_subagent_message(
 ):
     """Send a message/instruction to a running background subagent. In a
     shared workspace, only the member whose turn launched it instructs it."""
-    access = await thread_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-dispatch): verify current workspace write permission before steering subagent
+    from src.server.database.conversation import get_thread_auth_meta
+    from src.server.services.forks.service import check_colleague_workspace_write
+
+    meta = await get_thread_auth_meta(thread_id)
+    access = await thread_access(thread_id, x_user_id, meta=meta)
+    await check_colleague_workspace_write(meta, x_user_id)
     written_by = None
     if access.is_shared:
         await refuse_others_task(thread_id, task_id, x_user_id)

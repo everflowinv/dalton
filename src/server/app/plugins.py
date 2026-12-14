@@ -108,7 +108,8 @@ from src.server.services.plugins.bundled import (
     enforcement_owners,
     list_bundled,
 )
-from src.server.services.mcp_audience import bundle_skills, withheld_for
+from src.server.services.mcp_audience import withheld_for
+from src.server.services.user_skills import computer_withheld_skills, skill_audience
 from src.server.services.plugins.icons import plugin_mark
 
 logger = logging.getLogger(__name__)
@@ -267,6 +268,7 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     disables, gone_without = await asyncio.gather(
         list_account_disables(user_id), withheld_for(user_id)
     )
+    audience = await skill_audience(user_id, without=gone_without)
     # DALTON-HOOK(research-source-access): hide bundled research plugins that are not readable by external members
     from src.dalton.research_source_access import filter_bundled_plugins_for_user
     from src.server import runtime
@@ -274,13 +276,13 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     # DALTON-HOOK(wakeups): a skill whose feature is off for this user leaves its bundle's card
     from src.dalton.skill_feature_gate import skills_off_for_reader
 
-    feature_off = await skills_off_for_reader(user_id)
+    feature_off = await skills_off_for_reader(user_id, flags=audience.flags)
     bundled_plugins = await filter_bundled_plugins_for_user(
         await list_bundled(
             disables.bundles,
             {
                 "mcp": gone_without.names,
-                "skill": bundle_skills(gone_without.names) | feature_off,
+                "skill": computer_withheld_skills(audience) | feature_off,
             },
         ),
         user_id,

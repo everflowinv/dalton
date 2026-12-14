@@ -19,7 +19,7 @@ import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
   HoldingsSkeleton,
-  useHoldingsSkeletonRows,
+  useHoldingsSkeleton,
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
@@ -28,15 +28,14 @@ type WatchlistConfig = Record<string, never>;
 
 function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   const { t } = useTranslation();
-  const { watchlist, watchlistHandlers, dashboard } = useDashboardContext();
-  const showSkeleton = watchlist.loading && watchlist.rows.length === 0;
-  const skeletonRows = useHoldingsSkeletonRows('watchlist', watchlist.loaded ? watchlist.rows.length : null);
+  const { watchlist, watchlistHandlers, marketStatus } = useDashboardContext();
+  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('watchlist', watchlist);
 
   // Register snapshot exporters: full table + per-row.
   useWidgetContextExport(instance.id, {
     full: () => {
       // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so full watchlist export includes extended-hours quotes.
-      const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, dashboard.marketStatus));
+      const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, marketStatus));
       const body = serializeQuoteRowsToMarkdown(rows);
       const text = wrapWidgetContext('watchlist.list', { count: rows.length }, body);
       return {
@@ -52,9 +51,9 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
     rows: (rowId: string) => {
       const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
       if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus so watchlistQuoteRow exports
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so watchlistQuoteRow exports
       // the settled close and regular change alongside the pre/post-market price and move from getExtendedHoursInfo.
-      const cleaned = watchlistQuoteRow(row, dashboard.marketStatus);
+      const cleaned = watchlistQuoteRow(row, marketStatus);
       const body = serializeQuoteRowToMarkdown(cleaned);
       const text = wrapWidgetContext('watchlist.list/row', { symbol: row.symbol }, body);
       const labelPct = cleaned.changePercent;
@@ -83,7 +82,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
         {/* The skeleton crossfades to the rows in place. Rows present when the
             list first renders just are; only one added later enters. */}
         <SwapCell as="div" className="items-start" swapKey={showSkeleton ? 'loading' : 'ready'}>
-          <div>
+          <div {...fitProps}>
             <WatchlistTable>
               {showSkeleton ? (
                 <HoldingsSkeleton count={skeletonRows} />
@@ -93,7 +92,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
                     <WatchlistRowItem
                       key={row.watchlist_item_id ?? row.symbol}
                       item={row}
-                      marketStatus={dashboard.marketStatus}
+                      marketStatus={marketStatus}
                       onDelete={watchlistHandlers.onDelete}
                       attach={
                         <RowAttachButton
@@ -128,6 +127,7 @@ registerWidget<WatchlistConfig>({
   minSize: { w: 3, h: 10 },
   maxSize: { w: 12, h: 30 },
   fitToContent: true,
+  rememberHeight: true,
 });
 
 export default WatchlistWidget;

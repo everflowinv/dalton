@@ -206,12 +206,25 @@ async def held_bytes(space_id: str, sha256: str, offset: int, length: int) -> by
     return bytes(row[0])
 
 
-async def content_by_sha(space_id: str, sha256: str) -> Content | None:
-    """Content the space holds under ``sha256``, whichever version has it."""
+async def content_by_sha(
+    space_id: str, sha256: str, *, live_only: bool = False
+) -> Content | None:
+    """Content the space holds under ``sha256``, whichever version has it.
+    ``live_only``: only while a version of a live entry references it, so
+    bytes only the trash, a withdrawn file or a released copy holds are
+    not found (a knowledge base's reader, who may not see what was taken
+    down)."""
+    live = (
+        " AND EXISTS (SELECT 1 FROM drive_versions v"
+        " JOIN drive_entries e ON e.entry_id = v.entry_id AND e.deleted_at IS NULL"
+        " WHERE v.space_id = c.space_id AND v.sha256 = c.sha256)"
+        if live_only
+        else ""
+    )
     found = await fetch(
         "SELECT c.space_id::text AS space_id, c.sha256, c.byte_len AS size, c.is_text,"
         " 'application/octet-stream' AS content_type, c.blob_user_id FROM drive_contents c"
-        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s",
+        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s" + live,
         {"space": space_id, "sha": sha256},
     )
     return Content(**found[0]) if found else None
@@ -388,24 +401,33 @@ async def changes(space_id: str, since: int, limit: int | None = None) -> Change
     return Changes(entries=[entry_from_row(r) for r in rows], cursor=cursor, resync=False)
 
 
+#: The space kinds this build maintains; the sweep passes over any other.
+_KNOWN_KIND = "s.kind IN ('personal', 'org', 'team', 'kb_org', 'kb_team')"
+
+
 async def spaces_to_maintain(trash_days: int, grace_seconds: int, limit: int) -> list[str]:
     """Spaces the sweep has work in: trash or tombstones past their days,
     released copies past their grace, or undo copies whose time is up
     (``ix_drive_entries_undo``), at most ``limit`` of each. Of the last,
     those whose copy has been due longest: a pass ends a batch of each
     space's windows, so with more spaces due than a pass takes, one left
-    out is first in a later pass."""
+    out is first in a later pass. A space of a kind this build does not know
+    is left alone, and is passed over before each limit, so it never takes a
+    known space's place in a pass."""
     rows = await fetch(
         f"""
         (SELECT DISTINCT e.space_id::text AS space_id FROM drive_entries e
-          WHERE {EXPIRED_SQL} LIMIT %(limit)s)
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND {EXPIRED_SQL} LIMIT %(limit)s)
         UNION
-        (SELECT DISTINCT space_id::text FROM drive_contents
-          WHERE released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
+        (SELECT DISTINCT c.space_id::text FROM drive_contents c
+           JOIN drive_spaces s ON s.space_id = c.space_id
+          WHERE {_KNOWN_KIND} AND c.released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
         UNION
-        (SELECT space_id::text FROM drive_entries
-          WHERE undo_until <= now() AND deleted_at IS NULL
-          GROUP BY space_id ORDER BY min(undo_until) LIMIT %(limit)s)
+        (SELECT e.space_id::text FROM drive_entries e
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND e.undo_until <= now() AND e.deleted_at IS NULL
+          GROUP BY e.space_id ORDER BY min(e.undo_until) LIMIT %(limit)s)
         """,
         {"days": trash_days, "hours": TOMBSTONE_HOURS, "grace": grace_seconds, "limit": limit},
     )

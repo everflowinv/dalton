@@ -1,6 +1,6 @@
 /**
  * Row components for the nav tree (NavigationPanel): one workspace section,
- * one thread, one agent, plus the drag chip. Lifted out of the panel so each
+ * one thread, plus the drag chip. Lifted out of the panel so each
  * row is a real component — hooks can live per row (title fade, per-thread
  * liveness), and the panel keeps only tree-level state and handlers.
  *
@@ -15,7 +15,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useUser } from '@/hooks/useUser';
 import {
   ChevronRight, Folder, FolderOpen, Pin,
-  X, ChevronsDown, MoreHorizontal, SquarePen, Archive,
+  ChevronsDown, MoreHorizontal, SquarePen, Archive,
   ExternalLink, Pencil, Share2, Link2, Trash2, Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -50,8 +50,6 @@ import type { TeamWorkspacesResponse } from './dalton/TeamSharing';
 //(resolved per row in NavigationPanel; no coverage import needed here)
 import { usePendingForks } from '../hooks/forkMutation';
 import { PendingForkRow } from './PendingForkRow';
-import { sidebarAgentRowLabel, type SidebarAgentRow } from '../session/subagents/subagentStatus';
-import { SubagentStatusIcon } from './taskStatusUi';
 import type { NavWorkspace } from '../hooks/useNavigationData';
 import { WorkspaceMenuItems } from './workspaceActions';
 import type { WorkspaceActions } from './workspaceActions';
@@ -141,7 +139,7 @@ const CHEVRON_CLASS = 'h-4 w-4 transition-transform duration-fold';
 // hover card carries the full title (a browser tooltip would double up).
 /* The row's keyboard stop: Enter opens the thread, and Shift+F10 or the Menu
    key opens the row's menu. The title takes it, not the row, so no control
-   sits inside a button (the row holds the pin, archive and agents buttons). */
+   sits inside a button (the row holds the pin and archive buttons). */
 function ThreadRowTitle({ tid, title, active, onActivate }: {
   tid: string; title: string; active: boolean; onActivate: () => void;
 }) {
@@ -253,69 +251,6 @@ function ThreadMetaRows({ thread, t }: { thread: ThreadEntry; t: (key: string) =
           <span className="text-right" style={{ color: 'var(--color-text-secondary)' }}>{value}</span>
         </div>
       ))}
-    </div>
-  );
-}
-
-export interface AgentRowProps {
-  agent: SidebarAgentRow;
-  isSelected: boolean;
-  isMobile: boolean;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
-}
-
-export function AgentRow({ agent, isSelected, isMobile, onSelectAgent, onRemoveAgent }: AgentRowProps) {
-  const { t } = useTranslation();
-  const isMainAgent = agent.isMainAgent;
-  const status = agent.status;
-
-  const rowLabel = sidebarAgentRowLabel(agent);
-
-  return (
-    <div
-      data-testid="agent-row"
-      data-nav-key={`agent:${agent.id}`}
-      data-agent-role={isMainAgent ? 'main' : 'sub'}
-      className={`nav-panel-agent-row group${isSelected ? ' is-selected' : ''}`}
-      style={{ backgroundColor: isSelected ? 'var(--color-border-muted)' : undefined }}
-      onClick={() => onSelectAgent(agent.id)}
-    >
-      {/* Hierarchy indicator: subagents render `└─` to descend visually under the main agent's text column */}
-      {!isMainAgent && (
-        <span aria-hidden="true" className="nav-panel-agent-glyph text-xs">
-          └─
-        </span>
-      )}
-      {/* Agent label: subagent description when available, else fallback name */}
-      <span
-        className="text-xs truncate"
-        style={{ color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)' }}
-        title={rowLabel}
-      >
-        {rowLabel}
-      </span>
-      {/* Status badge — the shared SubagentStatusIcon table (taskStatusUi):
-          exceptional outcomes read at a glance, a running task shows the ascii
-          liveness glyph (amber = live agent work), a silent one an idle circle.
-          Completed renders nothing — no glyph IS the done state. */}
-      {!isMainAgent && (
-        <span className="shrink-0 ml-auto flex items-center">
-          <SubagentStatusIcon status={status} className="h-3 w-3" />
-        </span>
-      )}
-      {/* Remove button -- non-main agents only, on hover */}
-      {!isMainAgent && (
-        <button
-          data-nav-key={`agent:${agent.id}:remove`}
-          onClick={(e) => { e.stopPropagation(); onRemoveAgent?.(agent.id); }}
-          // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on subagent remove icon
-          className={`tap-target shrink-0 p-0 bg-transparent border-none cursor-pointer transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100'}`}
-          title={t('nav.removeAgent')}
-        >
-          <X className="h-3 w-3" style={{ color: 'var(--color-text-tertiary)' }} />
-        </button>
-      )}
     </div>
   );
 }
@@ -572,25 +507,17 @@ export function useNavAccessContext(
     teamMembers: cachedTeam?.members,
   };
 }
-
 export interface ThreadTreeRowProps {
   wsId: string;
   // DALTON-HOOK(colleague-dispatch): pass workspace and caller identity into thread rows
   ws?: NavWorkspace;
   thread: ThreadEntry;
   isCurrentThread: boolean;
-  isExpanded: boolean;
   isMobile: boolean;
-  /** Subagent rows for the CURRENT thread only; absent on every other row. */
-  agents?: SidebarAgentRow[];
-  activeAgentId?: string | null;
-  // DALTON-HOOK(colleague-dispatch): pass caller identity and tier into WorkspaceTreeRow
+  // DALTON-HOOK(colleague-dispatch): pass caller identity and tier into ThreadTreeRow
   currentUserId?: string | null;
   callerTier?: string | null;
-  onToggleThread: (threadId: string) => void;
   onNavigateThread: (wsId: string, threadId: string) => void;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
   onPinThread?: (wsId: string, threadId: string, pinned: boolean) => void;
   onArchiveThread?: (wsId: string, threadId: string) => void;
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
@@ -678,17 +605,11 @@ function ThreadTreeRowImpl({
   ws,
   thread,
   isCurrentThread,
-  isExpanded,
   isMobile,
-  agents,
-  activeAgentId,
-  // DALTON-HOOK(colleague-dispatch): accept caller identity and tier on WorkspaceTreeRowImpl
+  // DALTON-HOOK(colleague-dispatch): accept caller identity and tier on ThreadTreeRowImpl
   currentUserId,
   callerTier,
-  onToggleThread,
   onNavigateThread,
-  onSelectAgent,
-  onRemoveAgent,
   onPinThread,
   onArchiveThread,
   onRenameThread,
@@ -701,8 +622,6 @@ function ThreadTreeRowImpl({
   // Only a shared workspace's thread carries `shared`.
   const colleague = colleagueName(thread.shared, useUser().user?.user_id ?? null, t('sharedWorkspace.someone'));
   const sharedMark = !!thread.shared?.shared_with_workspace;
-  const subagents = agents?.filter((a) => !a.isMainAgent) || [];
-  const hasSubagents = isCurrentThread && subagents.length > 0;
   const seedTitle = thread.title || thread.first_query_content?.slice(0, 40) || '';
   const title = seedTitle || t('nav.untitledThread');
   const isPinned = Boolean(thread.is_pinned);
@@ -772,10 +691,7 @@ function ThreadTreeRowImpl({
     // DALTON-HOOK(colleague-dispatch): block row activation for isolated external callers
     // A touch long-press opens the menu; the tap that ends it is not a navigation.
     if (renaming || menuOpen || threadPerms.isIsolatedExternal) return;
-    // Toggle agents expand for current thread. Without agents to show it is still
-    // a pick, which the mobile drawer closes on.
-    if (hasSubagents) onToggleThread(tid);
-    else onNavigateThread(wsId, tid);
+    onNavigateThread(wsId, tid);
   };
 
   const copyLink = () => {
@@ -783,150 +699,112 @@ function ThreadTreeRowImpl({
   };
 
   return (
-    <>
-      {/* Thread row */}
-      <ContextMenu onOpenChange={handleMenuOpenChange}>
-        <HoverCard openDelay={500} closeDelay={100} open={cardOpen && !menuOpen && !renaming} onOpenChange={setCardOpen}>
-          <HoverCardTrigger asChild>
-            <ContextMenuTrigger asChild disabled={renaming || !canOpenMenu}>
-              <div
-                // DALTON-HOOK(mobile-web): mark thread rows so touch layout shows inline actions and hides resting pins
-                className={`nav-panel-row nav-panel-thread-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
-                style={{ paddingLeft: 28 }}
-                onClick={activateRow}
-              >
-                <ThreadRowGlyph tid={tid} isCurrentThread={isCurrentThread} />
-                {renaming ? (
-                  <input
-                    data-nav-key={`thread:${tid}:rename`}
-                    ref={renameInputRef}
-                    className="text-sm bg-transparent border-b flex-1 min-w-0"
-                    style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-muted)' }}
-                    value={draft}
-                    maxLength={255}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      if (isImeComposing(e)) return;
-                      if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
-                      else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
-                    }}
-                    onBlur={() => endRename(true)}
-                    aria-label={t('nav.threadTitle')}
+    <ContextMenu onOpenChange={handleMenuOpenChange}>
+      <HoverCard openDelay={500} closeDelay={100} open={cardOpen && !menuOpen && !renaming} onOpenChange={setCardOpen}>
+        <HoverCardTrigger asChild>
+          <ContextMenuTrigger asChild disabled={renaming || !canOpenMenu}>
+            <div
+              // DALTON-HOOK(mobile-web): mark thread rows so touch layout shows inline actions and hides resting pins
+              className={`nav-panel-row nav-panel-thread-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+              style={{ paddingLeft: 28 }}
+              onClick={activateRow}
+            >
+              <ThreadRowGlyph tid={tid} isCurrentThread={isCurrentThread} />
+              {renaming ? (
+                <input
+                  data-nav-key={`thread:${tid}:rename`}
+                  ref={renameInputRef}
+                  className="text-sm bg-transparent border-b flex-1 min-w-0"
+                  style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-muted)' }}
+                  value={draft}
+                  maxLength={255}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
+                    else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
+                  }}
+                  onBlur={() => endRename(true)}
+                  aria-label={t('nav.threadTitle')}
+                />
+              ) : (<>
+                <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
+                {(colleague || sharedMark) && (
+                  <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
+                )}
+                {/* Resting pinned marker — fades (never display-toggles, which
+                    would reflow the title) while the hover overlay carries the
+                    interactive pin (desktop; mobile shows the in-flow cluster,
+                    whose Pin fill carries state). */}
+                {isPinned && !isMobile && (
+                  <Pin
+                    aria-hidden
+                    // DALTON-HOOK(mobile-web): hide resting pin marker when touch row actions stay visible inline
+                    className={`nav-panel-resting-pin h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
+                    fill="currentColor"
+                    style={{ color: 'var(--color-text-quaternary)' }}
                   />
-                ) : (<>
-                  <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
-                  {(colleague || sharedMark) && (
-                    <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
-                  )}
-                  {/* Expand-agents chevron — immediately right of the thread name,
-                      mirroring the workspace row. Only on the current thread when it
-                      has subagents. Hover-revealed (always shown on touch); rotates
-                      90° when expanded. */}
-                  {hasSubagents && (
-                    <button
-                      type="button"
-                      data-nav-key={`thread:${tid}:agents`}
-                      onClick={(e) => { e.stopPropagation(); onToggleThread(tid); }}
-                      // DALTON-HOOK(mobile-web): size coarse-pointer touch target on thread agents toggle to 36px and keep visible on touch tablets without hover
-                      className={`nav-panel-action-btn nav-panel-agents-toggle tap-target shrink-0 flex items-center justify-center p-0 bg-transparent border-none cursor-pointer ${isMobile ? '' : 'opacity-0 group-hover:opacity-100 transition-opacity'}`}
-                      aria-label={t(isExpanded ? 'nav.collapseAgents' : 'nav.expandAgents')}
-                    >
-                      <ChevronRight
-                        className={`${CHEVRON_CLASS}${isExpanded ? ' rotate-90' : ''}`}
-                        style={{ color: 'var(--color-text-tertiary)' }}
-                      />
-                    </button>
-                  )}
-                  {/* Resting pinned marker — fades (never display-toggles, which
-                      would reflow the title) while the hover overlay carries the
-                      interactive pin (desktop; mobile shows the in-flow cluster,
-                      whose Pin fill carries state). */}
-                  {isPinned && !isMobile && (
-                    <Pin
-                      aria-hidden
-                      // DALTON-HOOK(mobile-web): hide resting pin marker when touch row actions stay visible inline
-                      className={`nav-panel-resting-pin h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
-                      fill="currentColor"
-                      style={{ color: 'var(--color-text-quaternary)' }}
-                    />
-                  )}
-                  {/* DALTON-HOOK(colleague-dispatch): gate hover pin and archive buttons by thread permission */}
-                  {/* DALTON-HOOK(mobile-web): non-overlapping touch action cluster on mobile and coarse pointers */}
-                  {(effectivePinThread || effectiveArchiveThread) && (
-                    <div className={isMobile ? 'nav-panel-row-actions-mobile nav-panel-row-action-pair flex items-center gap-0.5 ml-auto shrink-0' : 'nav-panel-row-actions nav-panel-row-action-pair'}>
-                      {effectivePinThread && (
-                        <button
-                          type="button"
-                          data-nav-key={`thread:${tid}:pin`}
-                          onClick={(e) => { e.stopPropagation(); effectivePinThread(wsId, tid, !isPinned); }}
-                          // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on thread pin button without overlapping archive
-                          className="nav-panel-action-btn tap-target flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
-                          title={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
-                          aria-label={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
-                        >
-                          <kit.PinGlyph pinned={isPinned}>
-                            <Pin
-                              className="h-3.5 w-3.5"
-                              fill={isPinned ? 'currentColor' : 'none'}
-                              style={{ color: 'var(--color-text-tertiary)' }}
-                            />
-                          </kit.PinGlyph>
-                        </button>
-                      )}
-                      {effectiveArchiveThread && (
-                        <button
-                          type="button"
-                          data-nav-key={`thread:${tid}:archive`}
-                          onClick={(e) => { e.stopPropagation(); effectiveArchiveThread(wsId, tid); }}
-                          // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on thread archive button without overlapping pin
-                          className="nav-panel-action-btn tap-target flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
-                          title={t('nav.archiveThread')}
-                          aria-label={t('nav.archiveThread')}
-                        >
-                          <Archive className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </>)}
-              </div>
-            </ContextMenuTrigger>
-          </HoverCardTrigger>
-          <ThreadMetaCard thread={thread} title={title} t={t} />
-        </HoverCard>
-        {/* DALTON-HOOK(colleague-dispatch): pass permission-filtered handlers to ThreadRowMenu */}
-        {canOpenMenu && (
-          <ThreadRowMenu
-            isPinned={isPinned}
-            onCloseAutoFocus={handleMenuCloseAutoFocus}
-            threadPath={threadPath(tid)}
-            onCopyLink={copyLink}
-            onTogglePin={effectivePinThread ? () => effectivePinThread(wsId, tid, !isPinned) : undefined}
-            onRename={effectiveRenameThread ? () => { renameAfterMenuRef.current = true; } : undefined}
-            onShare={effectiveShareThread ? () => effectiveShareThread(wsId, tid) : undefined}
-            onArchive={effectiveArchiveThread ? () => effectiveArchiveThread(wsId, tid) : undefined}
-            onDelete={effectiveDeleteThread ? () => effectiveDeleteThread(wsId, tid, title) : undefined}
-          />
-        )}
-      </ContextMenu>
-
-      {/* Agent rows -- only when subagents exist, for current thread when expanded */}
-      {hasSubagents && isExpanded && (
-        <div className="nav-panel-agent-group">
-          {agents!.map((agent) => (
-            <AgentRow
-              key={agent.id}
-              agent={agent}
-              isSelected={activeAgentId === agent.id}
-              isMobile={isMobile}
-              onSelectAgent={onSelectAgent}
-              onRemoveAgent={onRemoveAgent}
-            />
-          ))}
-        </div>
+                )}
+                {/* DALTON-HOOK(colleague-dispatch): gate hover pin and archive buttons by thread permission */}
+                {/* DALTON-HOOK(mobile-web): non-overlapping touch action cluster on mobile and coarse pointers */}
+                {(effectivePinThread || effectiveArchiveThread) && (
+                  <div className={isMobile ? 'nav-panel-row-actions-mobile nav-panel-row-action-pair flex items-center gap-0.5 ml-auto shrink-0' : 'nav-panel-row-actions nav-panel-row-action-pair'}>
+                    {effectivePinThread && (
+                      <button
+                        type="button"
+                        data-nav-key={`thread:${tid}:pin`}
+                        onClick={(e) => { e.stopPropagation(); effectivePinThread(wsId, tid, !isPinned); }}
+                        // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on thread pin button without overlapping archive
+                        className="nav-panel-action-btn tap-target flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                        title={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                        aria-label={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                      >
+                        <kit.PinGlyph pinned={isPinned}>
+                          <Pin
+                            className="h-3.5 w-3.5"
+                            fill={isPinned ? 'currentColor' : 'none'}
+                            style={{ color: 'var(--color-text-tertiary)' }}
+                          />
+                        </kit.PinGlyph>
+                      </button>
+                    )}
+                    {effectiveArchiveThread && (
+                      <button
+                        type="button"
+                        data-nav-key={`thread:${tid}:archive`}
+                        onClick={(e) => { e.stopPropagation(); effectiveArchiveThread(wsId, tid); }}
+                        // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on thread archive button without overlapping pin
+                        className="nav-panel-action-btn tap-target flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                        title={t('nav.archiveThread')}
+                        aria-label={t('nav.archiveThread')}
+                      >
+                        <Archive className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>)}
+            </div>
+          </ContextMenuTrigger>
+        </HoverCardTrigger>
+        <ThreadMetaCard thread={thread} title={title} t={t} />
+      </HoverCard>
+      {/* DALTON-HOOK(colleague-dispatch): pass permission-filtered handlers to ThreadRowMenu */}
+      {canOpenMenu && (
+        <ThreadRowMenu
+          isPinned={isPinned}
+          onCloseAutoFocus={handleMenuCloseAutoFocus}
+          threadPath={threadPath(tid)}
+          onCopyLink={copyLink}
+          onTogglePin={effectivePinThread ? () => effectivePinThread(wsId, tid, !isPinned) : undefined}
+          onRename={effectiveRenameThread ? () => { renameAfterMenuRef.current = true; } : undefined}
+          onShare={effectiveShareThread ? () => effectiveShareThread(wsId, tid) : undefined}
+          onArchive={effectiveArchiveThread ? () => effectiveArchiveThread(wsId, tid) : undefined}
+          onDelete={effectiveDeleteThread ? () => effectiveDeleteThread(wsId, tid, title) : undefined}
+        />
       )}
-    </>
+    </ContextMenu>
   );
 }
 
@@ -939,9 +817,6 @@ export interface WorkspaceTreeRowProps {
   dragDisabled: DragGate;
   threadsData?: ThreadsData;
   currentThreadId?: string | null;
-  expandedThreadIds: Set<string>;
-  agents?: SidebarAgentRow[];
-  activeAgentId?: string | null;
   // DALTON-HOOK(colleague-dispatch): pass caller identity and tier into WorkspaceTreeRow
   currentUserId?: string | null;
   callerTier?: string | null;
@@ -963,10 +838,7 @@ export interface WorkspaceTreeRowProps {
     enabled: boolean;
   };
   onToggleWorkspace: (wsId: string) => void;
-  onToggleThread: (threadId: string) => void;
   onNavigateThread: (wsId: string, threadId: string) => void;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
   onLoadMoreThreads?: (wsId: string) => void;
   onPinWorkspace?: (wsId: string, pinned: boolean) => void;
   onNewThread?: (wsId: string) => void;
@@ -987,9 +859,6 @@ function WorkspaceTreeRowImpl({
   dragDisabled,
   threadsData,
   currentThreadId,
-  expandedThreadIds,
-  agents,
-  activeAgentId,
   // DALTON-HOOK(colleague-dispatch): accept caller identity and tier on WorkspaceTreeRowImpl
   currentUserId,
   callerTier,
@@ -998,10 +867,7 @@ function WorkspaceTreeRowImpl({
   wsActions,
   rename,
   onToggleWorkspace,
-  onToggleThread,
   onNavigateThread,
-  onSelectAgent,
-  onRemoveAgent,
   onLoadMoreThreads,
   onPinWorkspace,
   onNewThread,
@@ -1257,16 +1123,10 @@ function WorkspaceTreeRowImpl({
                   ws={ws}
                   thread={thread}
                   isCurrentThread={thread.thread_id === currentThreadId}
-                  isExpanded={expandedThreadIds.has(thread.thread_id)}
                   isMobile={isMobile}
-                  agents={thread.thread_id === currentThreadId ? agents : undefined}
-                  activeAgentId={activeAgentId}
                   currentUserId={accessCtx.currentUserId}
                   callerTier={accessCtx.callerTier}
-                  onToggleThread={onToggleThread}
                   onNavigateThread={onNavigateThread}
-                  onSelectAgent={onSelectAgent}
-                  onRemoveAgent={onRemoveAgent}
                   onPinThread={onPinThread}
                   onArchiveThread={onArchiveThread}
                   onRenameThread={onRenameThread}

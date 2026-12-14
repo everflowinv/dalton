@@ -206,6 +206,14 @@ def _patch_resolve_llm_config_deps(
     )
     monkeypatch.setattr(
         user_skills_svc,
+        "skill_audience",
+        create_autospec(
+            user_skills_svc.skill_audience,
+            return_value=user_skills_svc.Audience(needs={}),
+        ),
+    )
+    monkeypatch.setattr(
+        user_skills_svc,
         "computer_withheld_skills",
         create_autospec(user_skills_svc.computer_withheld_skills, return_value=frozenset()),
     )

@@ -118,7 +118,8 @@ class _SpyDriveService:
             created_at=T0,
         )
 
-    async def spaces(self, user_id: str) -> list[Space]:
+    async def spaces(self, user_id: str, purpose: str = "files") -> list[Space]:
+        _ = purpose
         return [Space(space_id="space-owner", kind="personal", user_id=user_id, created_at=T0)]
 
     async def stat(self, space: Space, path: str | None = None) -> Entry:

@@ -3543,10 +3543,17 @@ class TestUpstreamResearchSkillsGate:
             "get_user_skill",
             create_autospec(skills_app.get_user_skill, return_value=None),
         )
+        from src.server.services.user_skills import Audience
+
         monkeypatch.setattr(
             skills_app,
-            "withheld_skills",
-            create_autospec(skills_app.withheld_skills, return_value=frozenset()),
+            "skill_audience",
+            create_autospec(skills_app.skill_audience, return_value=Audience(needs={})),
+        )
+        monkeypatch.setattr(
+            skills_app,
+            "computer_withheld_skills",
+            create_autospec(skills_app.computer_withheld_skills, return_value=frozenset()),
         )
         monkeypatch.setattr(
             skills_app,

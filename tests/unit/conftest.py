@@ -12,6 +12,12 @@ from pathlib import Path
 import pytest
 import pytest_socket
 
+# uvloop binds ``socket.socket`` once, when it is imported. Imported first by
+# a test with sockets blocked, it keeps the blocking class for the life of the
+# worker and refuses a listener to every later test that is allowed one.
+with contextlib.suppress(ImportError):  # Windows has no uvloop
+    import uvloop  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _no_real_sockets(request, monkeypatch):  # DALTON-HOOK(test-isolation): monkeypatch for keepalive env
@@ -213,7 +219,7 @@ def deployment_feature_gate(monkeypatch: pytest.MonkeyPatch):
     import src.dalton.skill_feature_gate as gate
     import src.server.app.skills as skills_app
 
-    async def _resolver(user_id: str):
+    async def _resolver(user_id: str, *, flags=None):
         return is_feature_enabled_system
 
     stand_in = create_autospec(gate.reader_feature_gate, side_effect=_resolver)

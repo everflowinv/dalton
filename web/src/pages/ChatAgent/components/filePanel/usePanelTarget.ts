@@ -104,6 +104,11 @@ export function usePanelTarget({
         }
         onTargetHandled?.(target.seq);
         return;
+      case 'chat':
+        cancelPending();
+        tabs.openChat(target);
+        onTargetHandled?.(target.seq);
+        return;
       case 'tool':
         cancelPending();
         tabs.openTool(target);

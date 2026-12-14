@@ -19,6 +19,7 @@ import src.server.services.features as features_svc
 from harness.agent.middleware.skills import list_skills
 from src.dalton import sharing
 from src.dalton.skill_feature_gate import skills_off_for_reader
+from src.server.services.user_skills import Audience
 
 SKILL = "dalton-market-watch"
 OWNER = "owner-1"
@@ -37,8 +38,15 @@ def _called_with(stand_in) -> list[str]:
     return [c.args[0] for c in stand_in.call_args_list]
 
 
-async def _nothing_withheld(user_id: str | None) -> frozenset[str]:
-    return frozenset()
+async def _open_audience(
+    owner_id: str | None,
+    *,
+    flags: Any = None,
+    shared: Any = None,
+    sender: str | None = None,
+    without: Any = None,
+) -> Audience:
+    return Audience(needs={})
 
 
 @pytest.mark.asyncio
@@ -50,8 +58,8 @@ async def test_the_listing_follows_the_readers_wakeups_flag(
     monkeypatch.setattr(features_svc, "effective_flags_for_user", flags)
     monkeypatch.setattr(
         skills_app,
-        "withheld_skills",
-        create_autospec(skills_app.withheld_skills, side_effect=_nothing_withheld),
+        "skill_audience",
+        create_autospec(skills_app.skill_audience, side_effect=_open_audience),
     )
 
     # The deployment offers it, so only the reader's flag decides.
@@ -108,7 +116,7 @@ async def test_a_shared_workspace_lists_by_the_visitors_flag(
 
     for target, name, effect in (
         (sharing, "require_workspace_access", _access),
-        (skills_app, "withheld_skills", _nothing_withheld),
+        (skills_app, "skill_audience", _open_audience),
         (skills_app, "get_disabled_builtin_skills", _empty_set),
         (skills_app, "get_skill_command_overrides", _empty_map),
         (skills_app, "_bundle_state", _bundles),

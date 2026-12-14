@@ -59,6 +59,7 @@ from src.dalton.workflows.journal import worker_lost_failure
 from src.data_client.base import NewsDataSource
 from src.data_client.fmp.fmp_client import FmpQuotaExhausted
 from src.data_client.news_data_provider import NewsDataProvider
+from src.data_client.normalize import route_ref
 from src.data_client.yfinance import data_source as yf_ds_mod
 from src.server.app import workspace_sandbox
 from src.server.app.workspace_sandbox import PackageInstallRequest
@@ -295,7 +296,7 @@ async def test_yfinance_keyerror_current_trading_period_falls_back_to_history_cl
         create_autospec(yf_ds_mod.yahoo_ticker, return_value=ticker),
     )
 
-    snap = yf_ds_mod._fetch_single_snapshot("META")
+    snap = yf_ds_mod._fetch_single_snapshot("META", route_ref("META", is_index=False))
     assert snap is not None
     assert snap["symbol"] == "META"
     assert snap["price"] == 582.5
@@ -370,7 +371,7 @@ async def test_yfinance_keyerror_during_intraday_drops_unfinished_today_bar(
         create_autospec(yf_ds_mod.yahoo_ticker, return_value=ticker),
     )
 
-    snap = yf_ds_mod._fetch_single_snapshot("META")
+    snap = yf_ds_mod._fetch_single_snapshot("META", route_ref("META", is_index=False))
     assert snap is not None
     assert snap["regular_trading_date"] == "2026-10-22"
     assert snap["price"] == 575.0
@@ -437,7 +438,7 @@ async def test_yfinance_keyerror_keeps_today_bar_once_its_session_closed(
         create_autospec(yf_ds_mod.yahoo_ticker, return_value=ticker),
     )
 
-    snap = yf_ds_mod._fetch_single_snapshot(sym)
+    snap = yf_ds_mod._fetch_single_snapshot(sym, route_ref(sym, is_index=False))
     assert snap is not None
     assert snap["regular_trading_date"] == dates[-1]
     assert snap["price"] == 103.0

@@ -1,4 +1,4 @@
-import { Blocks, HardDrive, LibraryBig, MessagesSquare, Monitor, Settings, SquarePen, Timer } from 'lucide-react'; // DALTON-HOOK(monitors)
+import { Blocks, HardDrive, MessagesSquare, Monitor, Settings, SquarePen, Timer } from 'lucide-react'; // DALTON-HOOK(monitors)
 import type { LucideIcon } from 'lucide-react';
 import shellParts from 'virtual:packs/shell';
 import { mergeSlot } from '@/packs/merge';
@@ -19,9 +19,10 @@ export interface NavItem {
    * Declared here rather than in a nav surface because three of them draw this
    * list, and a gate that lives in one is a gate the other two do not have.
    * Never a route guard: the route stays reachable by URL, and the page it
-   * leads to is the one that explains an empty answer.
+   * leads to is the one that explains an empty answer. Every feature listed
+   * must be on.
    */
-  requires?: 'org_library' | 'drive';
+  requires?: readonly ('org_library' | 'drive')[];
   /** The pack that adds the item, which is drawn only while the server runs it. */
   pack?: string;
   /** A pack's own condition for drawing the item, answered by that pack's `useGates`. */
@@ -34,10 +35,10 @@ const BASE_NAV_ITEMS: NavItem[] = [
   { key: '/chat', icon: MessagesSquare, labelKey: 'sidebar.chatAgent', match: 'prefix', state: RESUME_CHAT },
   { key: '/automations', icon: Timer, labelKey: 'sidebar.automations', match: 'exact-or-sub' },
   { key: '/monitors', icon: Monitor, labelKey: 'sidebar.monitors', match: 'exact-or-sub' }, // DALTON-HOOK(monitors)
-  { key: '/drive', icon: HardDrive, labelKey: 'sidebar.drive', match: 'exact-or-sub', requires: 'drive' },
-  { key: '/library', icon: LibraryBig, labelKey: 'sidebar.library', match: 'exact-or-sub', requires: 'org_library' },
   // DALTON-HOOK(hide-trading): remove '/orders' from primary navigation
   { key: '/plugins', icon: Blocks, labelKey: 'sidebar.plugins', match: 'exact-or-sub' },
+  // The knowledge bases are spaces of the Drive, picked from its space menu.
+  { key: '/drive', icon: HardDrive, labelKey: 'sidebar.drive', match: 'exact-or-sub', requires: ['drive'] },
 ];
 
 // Single source of truth for primary navigation (rail + mobile tab bar).

@@ -1,5 +1,6 @@
 """
-Public Share Router — Unauthenticated endpoints for shared thread access.
+Public Router — Unauthenticated endpoints: shared thread access, and the
+packs this server runs, for pages a signed-out visitor sees.
 
 All endpoints use an opaque share_token instead of thread/workspace IDs.
 No auth required. workspace_id is resolved server-side and never exposed.
@@ -23,15 +24,18 @@ Endpoints:
 - GET /api/v1/public/shared/{share_token}/files/read     — Read file content (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/serve/{path} — Serve file inline with sandboxed CSP (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/download — Download raw file (requires allow_download)
+- GET /api/v1/public/packs                           — The packs this server runs
 """
 
 import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response  # DALTON-HOOK(external-share-guard)
+from pydantic import BaseModel
 
 from src.dalton.share_media import NoStorePublicAPIRoute  # DALTON-HOOK(share-redaction)
 from src.observability import observe_replay_stream  # noqa: F401
+from src.packs import load_packs
 
 from src.server.app.share_access import (  # DALTON-HOOK(monitors): enforce admin file access on shared threads
     LINK_NOT_FOUND,
@@ -85,6 +89,26 @@ router.include_router(share_files_router)
 from src.dalton.share_media import public_media_router as _dalton_public_media_router
 
 router.include_router(_dalton_public_media_router)
+
+# =============================================================================
+# PACKS
+# =============================================================================
+
+
+class PublicPacksResponse(BaseModel):
+    # The list ``/api/v1/features`` gives a signed-in app, for a page that
+    # renders signed out: it offers only what this server runs.
+    packs: list[str]
+
+
+@router.get("/packs", response_model=PublicPacksResponse)
+async def get_public_packs(response: Response) -> PublicPacksResponse:
+    """The packs this server runs, by name, in the order it runs them. Not
+    stored by any cache in front of the server, so a deploy that changes
+    them is seen at once."""
+    response.headers["Cache-Control"] = "no-store"
+    return PublicPacksResponse(packs=[pack.name for pack in load_packs()])
+
 
 # =============================================================================
 # METADATA

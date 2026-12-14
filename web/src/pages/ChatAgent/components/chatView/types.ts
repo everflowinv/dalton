@@ -105,6 +105,7 @@ export interface SubagentMessage {
 }
 
 export interface AgentInfo {
+  model?: import('@/types/chat').RunModel;
   id: string;
   name: string;
   displayName?: string;
@@ -123,7 +124,6 @@ export interface AgentInfo {
   currentTool: string;
   messages: SubagentMessage[];
   isActive: boolean;
-  isMainAgent: boolean;
   /** Owning workflow run's agent id (`task:<id>`) for workflow-owned children. */
   ownerTaskId?: string;
   /** Reduced workflow-run progress, present only on a workflow run task. */

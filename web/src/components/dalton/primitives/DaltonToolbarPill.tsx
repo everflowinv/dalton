@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { SoftTag } from './DaltonStatusBadge';
+
 
 export type DaltonToolbarChipTone = 'neutral' | 'success' | 'warning' | 'danger';
 
@@ -100,7 +101,7 @@ export interface DaltonToolbarPillProps {
   className?: string;
 }
 
-/** Selectable tab pill backed by upstream Button + Badge primitives. */
+/** Selectable tab pill backed by upstream Button. */
 export function DaltonToolbarPill({
   id,
   label,
@@ -126,20 +127,25 @@ export function DaltonToolbarPill({
     >
       <span>{label}</span>
       {count !== undefined && (
-        <Badge
-          variant="muted"
-          className="px-1.5 py-0 text-[11px] tabular-nums"
+        <span
+          className="inline-flex"
           style={
             active
-              ? {
-                  backgroundColor: 'color-mix(in srgb, currentColor 18%, transparent)',
-                  color: 'inherit',
-                }
+              ? ({
+                  '--tag-badge-fill': 'color-mix(in srgb, var(--color-btn-primary-text) 18%, transparent)',
+                } as CSSProperties)
               : undefined
           }
         >
-          {count}
-        </Badge>
+          <SoftTag>
+            <span
+              className="tabular-nums"
+              style={active ? { color: 'var(--color-btn-primary-text)' } : undefined}
+            >
+              {count}
+            </span>
+          </SoftTag>
+        </span>
       )}
     </Button>
   );

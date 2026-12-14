@@ -328,14 +328,28 @@ async def create_user_from_auth(
     auth_provider: Optional[str] = None,
     timezone: Optional[str] = None,
     locale: Optional[str] = None,
+    *,
+    email_kept_for: Collection[str] = (),
+    own_rows_only: bool = False,
     conn: Any = None,  # DALTON-HOOK(member-removal): allow /auth/sync to reuse its account-locked transaction conn
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     """Create a new user from Supabase auth data.
 
     Uses ON CONFLICT DO UPDATE so it's idempotent — if the user already
-    exists it just refreshes their profile fields.  ``auth_provider``,
-    ``timezone``, and ``locale`` are only written when the existing value
-    is NULL (lazy backfill on next login).
+    exists it just refreshes their profile fields.  ``auth_provider`` is
+    only written when the existing value is NULL or empty (lazy backfill on
+    next login); ``timezone`` and ``locale`` replace what is stored when
+    given.
+
+    ``email_kept_for`` names the providers whose rows keep their email: a row
+    that already exists under one of them takes everything here but the
+    address (``src.server.services.account_providers``).
+
+    ``own_rows_only`` writes an existing row only where it records this
+    provider, or records none (NULL or empty) and holds no email (a stub no sign-in has
+    given an address); any other row is left as it is and None returned. A
+    pack writes only accounts of its own provider. ``conn`` is a connection
+    of the caller's to write on.
     """
     # DALTON-HOOK(user-defaults): the timezone default feeds the INSERT only —
     # the conflict-update keeps reading the raw value, so a login never writes
@@ -363,13 +377,20 @@ async def create_user_from_auth(
                         VALUES (%s, %s, %s, %s, %s, """ + _TZ_INSERT + """, %s, FALSE, NOW(), NOW())
                         ON CONFLICT (user_id) DO UPDATE
                         SET
-                            email = COALESCE(EXCLUDED.email, users.email),
+                            timezone = """ + _TZ_REFRESH + """,
+                            email = CASE
+                                WHEN users.auth_provider = ANY(%s::text[]) THEN users.email
+                                ELSE COALESCE(EXCLUDED.email, users.email)
+                            END,
                             name = COALESCE(EXCLUDED.name, users.name),
                             avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                            auth_provider = COALESCE(users.auth_provider, EXCLUDED.auth_provider),
-                            timezone = """ + _TZ_REFRESH + """,
+                            auth_provider = COALESCE(NULLIF(users.auth_provider, ''), EXCLUDED.auth_provider),
                             locale = COALESCE(EXCLUDED.locale, users.locale),
                             updated_at = NOW()
+                        WHERE NOT %s
+                           OR users.auth_provider = EXCLUDED.auth_provider
+                           OR (NULLIF(users.auth_provider, '') IS NULL
+                               AND """ + _BLANK.format("users.email") + """)
                         RETURNING
                             user_id, email, name, avatar_url, timezone, locale,
                             onboarding_completed,
@@ -379,7 +400,10 @@ async def create_user_from_auth(
                             (xmax = 0) AS inserted_now,
                             """ + _HAS_API_KEY_CRED + """,
                             """ + _HAS_OAUTH_CRED + """
-                    """, (user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale, timezone, cred_user_id, cred_user_id))
+                    """, (
+                        user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale,
+                        timezone, list(email_kept_for), own_rows_only, cred_user_id, cred_user_id,
+                    ))
                 else:
                     await cur.execute("""
                         INSERT INTO users (
@@ -390,13 +414,20 @@ async def create_user_from_auth(
                         VALUES (%s, %s, %s, %s, %s, """ + _TZ_INSERT + """, %s, FALSE, NOW(), NOW())
                         ON CONFLICT (user_id) DO UPDATE
                         SET
-                            email = COALESCE(EXCLUDED.email, users.email),
+                            timezone = """ + _TZ_REFRESH + """,
+                            email = CASE
+                                WHEN users.auth_provider = ANY(%s::text[]) THEN users.email
+                                ELSE COALESCE(EXCLUDED.email, users.email)
+                            END,
                             name = COALESCE(EXCLUDED.name, users.name),
                             avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                            auth_provider = COALESCE(users.auth_provider, EXCLUDED.auth_provider),
-                            timezone = """ + _TZ_REFRESH + """,
+                            auth_provider = COALESCE(NULLIF(users.auth_provider, ''), EXCLUDED.auth_provider),
                             locale = COALESCE(EXCLUDED.locale, users.locale),
                             updated_at = NOW()
+                        WHERE NOT %s
+                           OR users.auth_provider = EXCLUDED.auth_provider
+                           OR (NULLIF(users.auth_provider, '') IS NULL
+                               AND """ + _BLANK.format("users.email") + """)
                         RETURNING
                             user_id, email, name, avatar_url, timezone, locale,
                             onboarding_completed,
@@ -406,8 +437,14 @@ async def create_user_from_auth(
                             (xmax = 0) AS inserted_now,
                             """ + _HAS_API_KEY + """,
                             """ + _HAS_OAUTH + """
-                    """, (user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale, timezone))
+                    """, (
+                        user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale,
+                        timezone, list(email_kept_for), own_rows_only,
+                    ))
                 result = await cur.fetchone()
+                if result is None:
+                    # ``own_rows_only``, and the row is another provider's.
+                    return None
 
                 # Ensure a preferences row exists so the user can configure
                 # models/BYOK without completing onboarding first. The merge
@@ -582,6 +619,54 @@ async def update_user(
                     user_out["credential_status_unavailable"] = True
                 return user_out
             return None
+
+
+async def refresh_sign_in(
+    user_id: str,
+    *,
+    email: Optional[str],
+    auth_provider: Optional[str],
+    email_kept_for: Collection[str],
+    conn: Any = None,  # DALTON-HOOK(member-removal): reuse caller transaction conn when provided
+) -> Optional[Dict[str, Any]]:
+    """Give an existing account what a sign-in carries: the token's email,
+    unless the row's provider, as it stands when this writes, is one of
+    ``email_kept_for``; and the token's provider where the row records none.
+    Decided at write time, so a pack's write that lands after the caller read
+    the row is never overwritten. The row's ``email`` and ``auth_provider``
+    once written, or None where nothing changed (or there is no row).
+    """
+    async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:  # DALTON-HOOK(member-removal): reuse caller transaction conn when provided
+        await cur.execute(
+            """
+            UPDATE users SET
+                email = CASE
+                    WHEN %(email)s::text IS NULL
+                      OR auth_provider = ANY(%(kept)s::text[]) THEN email
+                    ELSE %(email)s
+                END,
+                auth_provider = COALESCE(NULLIF(auth_provider, ''), %(auth_provider)s),
+                updated_at = NOW()
+            WHERE user_id = %(user_id)s
+              AND (
+                (%(auth_provider)s::text IS NOT NULL AND NULLIF(auth_provider, '') IS NULL)
+                OR (
+                    %(email)s::text IS NOT NULL
+                    AND email IS DISTINCT FROM %(email)s
+                    AND (auth_provider IS NULL OR NOT auth_provider = ANY(%(kept)s::text[]))
+                )
+              )
+            RETURNING email, auth_provider
+            """,
+            {
+                "user_id": user_id,
+                "email": email,
+                "auth_provider": auth_provider,
+                "kept": list(email_kept_for),
+            },
+        )
+        row = await cur.fetchone()
+    return dict(row) if row else None
 
 
 async def upsert_user(
@@ -1291,3 +1376,67 @@ async def user_by_email(email: str) -> Optional[dict[str, Any]]:
         rows = await cur.fetchall()
     # Two accounts under one address cannot be told apart by it.
     return dict(rows[0]) if len(rows) == 1 else None
+
+
+#: A column holding no character but whitespace, or none at all.
+_BLANK = "COALESCE({0}, '') !~ '\\S'"
+
+
+async def fill_profile(
+    user_id: str,
+    *,
+    auth_provider: str,
+    name: str | None,
+    avatar_url: str | None,
+    email: str | None = None,
+    conn=None,
+) -> bool | None:
+    """Set the name, picture and email given, each only where the row has
+    none (NULL or blank), so a value already there is never replaced, on a
+    row recorded under ``auth_provider``; whether the row changed. False for
+    no row, and None, writing nothing, for a row recorded under another
+    provider or none (``src.server.services.account_providers``). ``conn``
+    is a connection of the caller's to write on.
+
+    The cached profile the agent's prompt reads the name from is dropped
+    whenever the row is under ``auth_provider``, changed or not, so a call
+    repeated after one cut short before its drop still drops it. On a
+    ``conn`` in a transaction of the caller's, that is before the caller's
+    commit.
+    """
+    columns = {"name": name, "avatar_url": avatar_url, "email": email}
+    sets = ",\n".join(
+        f"{c} = CASE WHEN {_BLANK.format(c)} THEN COALESCE(%({c})s, {c}) ELSE {c} END"
+        for c in columns
+    )
+    wanted = " OR ".join(
+        f"(%({c})s::text IS NOT NULL AND {_BLANK.format(c)})" for c in columns
+    )
+    # One statement: the provider is checked by the write itself, and the
+    # row read beside it only says why nothing was written.
+    async with get_db_connection(conn) as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            WITH filled AS (
+                UPDATE users SET {sets}, updated_at = NOW()
+                WHERE user_id = %(user_id)s
+                  AND auth_provider = %(auth_provider)s
+                  AND ({wanted})
+                RETURNING 1
+            )
+            SELECT
+                EXISTS (SELECT 1 FROM filled),
+                EXISTS (SELECT 1 FROM users WHERE user_id = %(user_id)s),
+                EXISTS (
+                    SELECT 1 FROM users
+                    WHERE user_id = %(user_id)s AND auth_provider = %(auth_provider)s
+                )
+            """,
+            {"user_id": user_id, "auth_provider": auth_provider, **columns},
+        )
+        changed, found, owned = await cur.fetchone()
+    if found and not owned:
+        return None
+    if owned:
+        await invalidate_user_profile_cache(user_id)
+    return changed

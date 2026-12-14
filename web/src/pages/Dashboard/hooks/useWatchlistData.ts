@@ -1,12 +1,8 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
-import {
-  addWatchlistItem,
-  deleteWatchlistItem,
-  listWatchlists,
-} from '../utils/api';
-import { watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
+import { addWatchlistItem, deleteWatchlistItem, type AddWatchlistItemPayload } from '../utils/watchlistItems';
+import { watchlistItemsQuery, watchlistsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import {
@@ -68,11 +64,6 @@ export function watchlistQuoteRow(r: WatchlistRow, marketStatus?: MarketStatusDa
   return buildSerializedQuoteRow(r.symbol, currency, deriveQuoteDisplay(r, marketStatus));
 }
 
-interface WatchlistItemData {
-  symbol: string;
-  [key: string]: unknown;
-}
-
 interface ApiError {
   response?: {
     status?: number;
@@ -94,25 +85,23 @@ export function useWatchlistData() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [modalOpen, setModalOpen] = useState(false);
-
   // Watchlist membership (items) is its own query so add/delete invalidation and
   // polling still key on ['watchlistData']; the per-symbol quotes come from the
   // shared quote layer so overlapping watchlists/portfolios share one fetch.
-  const { data: itemsData = { items: [], currentWatchlistId: null }, isLoading: itemsLoading, isSuccess: loaded, refetch: refetchItems } = useQuery({
+  const { data: itemsData, isLoading: itemsLoading } = useQuery({
     ...watchlistItemsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
   });
 
-  const { items, currentWatchlistId } = itemsData;
+  const { items, currentWatchlistId } = itemsData ?? { items: [], currentWatchlistId: null };
 
   const symbols = useMemo(
     () => items.map((i) => String(i.symbol || '').trim().toUpperCase()).filter(Boolean),
     [items]
   );
 
-  const { quotes, isLoading: quotesLoading, refetch: refetchQuotes } = useQuotes(symbols, {
+  const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
   });
@@ -162,22 +151,15 @@ export function useWatchlistData() {
   // preserves the single-query loading semantics widgets relied on.
   const loading = itemsLoading || (symbols.length > 0 && quotesLoading);
 
-  const fetchWatchlist = useCallback(async () => {
-    await Promise.all([refetchItems(), Promise.resolve(refetchQuotes())]);
-  }, [refetchItems, refetchQuotes]);
-
   const handleAdd = useCallback(
-    async (itemData: WatchlistItemData, watchlistId?: string | null): Promise<boolean> => {
+    async (itemData: AddWatchlistItemPayload): Promise<boolean> => {
       try {
-        let targetWatchlistId = watchlistId || currentWatchlistId;
-        if (!targetWatchlistId) {
-          const { watchlists } = await listWatchlists() as { watchlists?: Array<{ watchlist_id: string }> };
-          targetWatchlistId = watchlists?.[0]?.watchlist_id || 'default';
-        }
-
-        await addWatchlistItem(itemData, targetWatchlistId);
-        setModalOpen(false);
-        queryClient.invalidateQueries({ queryKey: ['watchlistData'] });
+        const watchlistId = currentWatchlistId
+          ?? (await queryClient.fetchQuery({ ...watchlistsQuery(), staleTime: 0 }))[0]?.id;
+        await addWatchlistItem(watchlistId, itemData);
+        // Invalidation alone can join a first read that predates this write.
+        await queryClient.cancelQueries({ queryKey: watchlistItemsQuery.queryKey });
+        queryClient.invalidateQueries({ queryKey: watchlistItemsQuery.queryKey });
 
         toast({
           title: 'Stock added',
@@ -215,14 +197,8 @@ export function useWatchlistData() {
   const handleDelete = useCallback(
     async (itemId: string) => {
       try {
-        let watchlistId = currentWatchlistId;
-        if (!watchlistId) {
-          const { watchlists } = await listWatchlists() as { watchlists?: Array<{ watchlist_id: string }> };
-          watchlistId = watchlists?.[0]?.watchlist_id || 'default';
-        }
-
-        await deleteWatchlistItem(itemId, watchlistId);
-        queryClient.invalidateQueries({ queryKey: ['watchlistData'] });
+        await deleteWatchlistItem(currentWatchlistId, itemId);
+        queryClient.invalidateQueries({ queryKey: watchlistItemsQuery.queryKey });
       } catch (e: unknown) {
         const err = e as ApiError;
         console.error('Delete watchlist item failed:', err?.response?.status, err?.response?.data, err?.message);
@@ -234,12 +210,8 @@ export function useWatchlistData() {
   return {
     rows,
     loading,
-    /** The items arrived, as opposed to a read that failed or never ran. */
-    loaded,
-    modalOpen,
-    setModalOpen,
-    currentWatchlistId,
-    fetchWatchlist,
+    // A failed refresh can leave a usable list in the cache.
+    loaded: itemsData !== undefined,
     handleAdd,
     handleDelete,
   };

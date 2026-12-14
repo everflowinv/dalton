@@ -322,6 +322,42 @@ def test_a_pre_market_snapshot_shows_its_trade_not_the_prior_session(monkeypatch
     assert "**Price:**" not in text and "325.58" not in text and "338.32" not in text
 
 
+@pytest.mark.parametrize("label", ["delayed", "live"])
+def test_pre_market_and_summary_use_the_same_last_close(monkeypatch, label):
+    from unittest.mock import patch
+
+    from src.tools.market_data.quote_format import format_quote_line
+
+    at = datetime(2026, 12, 11, 8, 1, tzinfo=_ET)
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
+    monkeypatch.setattr(company_quote, "get_market_session", lambda: ("PRE_MARKET", at))
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": label, "measured": True, "closed": False}})
+    snapshot = {
+        "symbol": "NVDA", "market_status": "early_trading", "tier": "delayed_15m",
+        "last_trade_price": 125.71, "last_trade_at": _ms(at) - 900_000,
+        "regular_close": 125.57, "previous_close": 132.82, "regular_trading_change": -7.25,
+        "regular_trading_change_percent": -5.4585, "open": 130.74,
+        "price": 125.57, "change": -7.25, "change_percent": -5.46,
+    }
+    text = _quote_text("NVDA", snapshot=snapshot)
+    assert "**Pre-Market Price:** $125.71" in text
+    assert "+0.14 / +0.111%" in text
+    assert "**Last regular session**" in text
+    assert "**Regular Close:** $125.57 (-7.25 / -5.458%)" in text
+    assert "| Open | $130.74 |" in text
+    assert "| Previous Close | $125.57 |" in text
+    # DALTON-HOOK(extended-hours-quotes): Pre-market quote lines route to Dalton's format_quote_change_parts wording.
+    assert "last close $125.57 -5.46% vs prev close $132.82" in format_quote_line(snapshot, at=at)
+    with patch.object(company, "datetime") as clock:
+        clock.now.return_value = at
+        quote = company._artifact_quote(_inputs("NVDA", snapshot=snapshot))
+    assert quote["price"] == 125.71
+    assert quote["change"] == pytest.approx(0.14)
+    assert quote["changePct"] == pytest.approx(0.14 / 125.57 * 100)
+    assert (quote["regularClose"], quote["regularChange"]) == (125.57, -7.25)
+
+
 def test_a_pre_market_status_with_no_pre_market_trade_yet_is_no_pre_market_price(monkeypatch):
     # Right after the pre-market opens, the last trade can still be the day before's.
     monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
@@ -660,3 +696,133 @@ def test_overnight_yahoo_late_trading_keeps_time_label_and_closed_without_change
     }
     assert company_quote._extended_session(closed_no_close_no_change, ref, close=None) is None
     assert company_quote._extended_session({**closed_no_close_no_change, "market_status": "overnight_trading"}, ref, close=None) is None
+
+
+# DALTON-HOOK(extended-hours-quotes): Lock company overview Previous Close date following early.close
+# and current_figures behaviour across company._artifact_quote and quotes.fetch_quote.
+@pytest.mark.asyncio
+async def test_pre_market_overview_date_follows_early_close_and_current_figures_locked(monkeypatch):
+    from unittest.mock import create_autospec, patch
+    from src.server.services.cache.quote_cache_service import QuoteCacheService
+    from src.tools.market_data import quotes as quotes_mod
+
+    at = datetime(2026, 12, 11, 8, 1, tzinfo=_ET)
+    close_ms = _ms(datetime(2026, 12, 10, 16, 0, tzinfo=_ET))
+    early_ms = _ms(datetime(2026, 12, 11, 7, 46, tzinfo=_ET))
+    monkeypatch.setattr(company_quote, "venue_phase", lambda ref: MarketPhase.PRE)
+    monkeypatch.setattr(company_quote, "get_market_session", lambda: ("PRE_MARKET", at))
+    monkeypatch.setattr(company_quote, "stamp_quote", lambda snap, ref=None: {
+        "freshness": {"label": "delayed", "measured": True, "closed": False}})
+
+    # Unrolled Yahoo #1013 pre-market snapshot: regular_close is 12-10 ($125.57), previous_close is 12-09 ($132.82).
+    pre_snap = {
+        "symbol": "NVDA",
+        "source": "yfinance",
+        "tier": "delayed_15m",
+        "market_status": "early_trading",
+        "regular_only": False,
+        "price": 125.57,
+        "regular_close": 125.57,
+        "previous_close": 132.82,
+        "change": -7.25,
+        "change_percent": -5.4585,
+        "regular_trading_change": -7.25,
+        "regular_trading_change_percent": -5.4585,
+        "early_trading_change": 0.14,
+        "early_trading_change_percent": 0.11149,
+        "last_trade_price": 125.71,
+        "last_trade_at": early_ms,
+        "as_of": early_ms,
+        "regular_as_of": close_ms,
+        "regular_trading_date": "2026-12-10",
+        "open": 130.74,
+        "volume": 7000,
+    }
+    text = _quote_text("NVDA", snapshot=pre_snap)
+    assert "**Regular Close (12-10):** $125.57 (-7.25 / -5.458%)" in text
+    assert "| Previous Close | $125.57 (12-10 close) |" in text
+    assert "12-09 close" not in text
+
+    # company._artifact_quote uses current_figures: pre-market trade + move on pre_snap, regular close on fallback.
+    fallback_snap = {
+        "symbol": "NVDA",
+        "source": "yfinance",
+        "tier": "delayed_15m",
+        "market_status": None,
+        "regular_only": True,
+        "price": 125.57,
+        "regular_close": 125.57,
+        "previous_close": 132.82,
+        "change": -7.25,
+        "change_percent": -5.4585,
+        "regular_trading_change": -7.25,
+        "regular_trading_change_percent": -5.4585,
+        "as_of": close_ms,
+        "regular_as_of": close_ms,
+        "regular_trading_date": "2026-12-10",
+    }
+
+    class _PinnedCompanyDt(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz) if tz is not None else at.replace(tzinfo=None)
+
+    with patch.object(company, "datetime", _PinnedCompanyDt):
+        pre_art = company._artifact_quote(_inputs("NVDA", snapshot=pre_snap))
+        fb_art = company._artifact_quote(_inputs("NVDA", snapshot=fallback_snap))
+
+    assert pre_art is not None
+    assert pre_art["price"] == 125.71
+    assert pre_art["change"] == pytest.approx(0.14)
+    assert pre_art["changePct"] == pytest.approx(0.14 / 125.57 * 100)
+    assert pre_art["regularClose"] == 125.57
+    assert pre_art["previousClose"] == 132.82
+
+    assert fb_art is not None
+    assert fb_art["price"] == 125.57
+    assert fb_art["change"] == -7.25
+    assert fb_art["changePct"] == -5.4585
+
+    # quotes.fetch_quote uses current_figures for artifact price/change/change_percent while preserving regular_close.
+    ref, _ = resolve_listing("NVDA")
+    cache_svc = create_autospec(QuoteCacheService, instance=True)
+    cache_svc.fetch_quotes.return_value = ([(ref, dict(pre_snap))], None)
+
+    class _PinnedQuotesDt(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz) if tz is not None else at.replace(tzinfo=None)
+
+    with (
+        patch.object(quotes_mod, "datetime", _PinnedQuotesDt),
+        patch.object(
+            QuoteCacheService,
+            "get_instance",
+            create_autospec(QuoteCacheService.get_instance, return_value=cache_svc),
+        ),
+    ):
+        content, artifact = await quotes_mod.fetch_quote(["NVDA"])
+
+    q_row = artifact["quotes"][0]
+    assert q_row["price"] == 125.71
+    assert q_row["change"] == pytest.approx(0.14)
+    assert q_row["change_percent"] == pytest.approx(0.14 / 125.57 * 100)
+    assert q_row["regular_close"] == 125.57
+    assert "last close 12-10 $125.57 -5.46% vs prev close $132.82" in content
+    assert "pre-market $125.71 +0.11% vs last close @ 07:46 ET" in content
+
+    cache_svc.fetch_quotes.return_value = ([(ref, dict(fallback_snap))], None)
+    with (
+        patch.object(quotes_mod, "datetime", _PinnedQuotesDt),
+        patch.object(
+            QuoteCacheService,
+            "get_instance",
+            create_autospec(QuoteCacheService.get_instance, return_value=cache_svc),
+        ),
+    ):
+        _, fb_artifact = await quotes_mod.fetch_quote(["NVDA"])
+    fb_row = fb_artifact["quotes"][0]
+    assert fb_row["price"] == 125.57
+    assert fb_row["change"] == -7.25
+    assert fb_row["change_percent"] == -5.4585
+    assert fb_row["regular_close"] == 125.57

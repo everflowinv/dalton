@@ -10,6 +10,8 @@ export const BASE_SECTIONS = [
   'chat',
   'automations',
   'monitors', // DALTON-HOOK(monitors)
+  // The knowledge base page's former addresses, which forward to the Drive.
+  'knowledge',
   'library',
   'drive',
   'plugins',
