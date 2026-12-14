@@ -290,6 +290,11 @@ def check_preview_proxy_config(
         if not (_is_local(base.host) or _is_local(host)) and _shares_site(
             base.host, host
         ):
+            # DALTON-HOOK(preview-same-site): an operator may accept one named preview host on the app's site
+            from src.dalton.preview_same_site import same_site_preview_accepted
+
+            if same_site_preview_accepted(base.host, host):
+                continue
             raise PreviewProxyConfigurationError(
                 f"PREVIEW_PROXY_BASE_URL ({base.host}) is on the same site as "
                 f"the app ({host}), so preview code could reach the app's "

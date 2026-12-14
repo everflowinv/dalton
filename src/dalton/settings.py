@@ -670,6 +670,11 @@ def is_artifact_publishing_enabled() -> bool:
     return resolve_runtime_boolean_setting("DALTON_ARTIFACT_PUBLISHING_ENABLED")
 
 
+def get_preview_same_site_accepted_host() -> str:
+    """The one preview host an operator accepts on the app's own site ('' when unset)."""
+    return os.getenv("DALTON_PREVIEW_SAME_SITE_ACCEPTED", "").strip().lower().rstrip(".")
+
+
 def is_widget_ssr_enabled() -> bool:
     """Whether #893's ShowWidget server-side Chromium render check is enabled (default False)."""
     env_flag = os.getenv("DALTON_WIDGET_SSR_ENABLED")

@@ -629,9 +629,9 @@
 
 ---
 
-### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 271 项）
+### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 256 项）
 
-针对 §7 复核项 2 与静态对账单测 `tests/unit/dalton/test_deployment_credentials_env_inventory.py` 中的待复核集合，本节完成全仓 `scripts/standalone/*.sh`、`scripts/standalone/*.py`、`scripts/dalton/ops/**/*.sh`、`scripts/dalton/ops/prod/export_ops_status.py`、`src/` 增量代码、渠道网关 `integrations/dalton-channel-gateway/src/` 及插件 `mcp.json` 的逐项清点归档（本节独立列于 §1.6 之后，使基线表 §1.2–§1.5 的 463 项与单测保持一致，静态单测正式计数为 271 项〔§1.7.2 208 项 + §1.7.3 63 项〕，全仓合计 734 项）。
+针对 §7 复核项 2 与静态对账单测 `tests/unit/dalton/test_deployment_credentials_env_inventory.py` 中的待复核集合，本节完成全仓 `scripts/standalone/*.sh`、`scripts/standalone/*.py`、`scripts/dalton/ops/**/*.sh`、`scripts/dalton/ops/prod/export_ops_status.py`、`src/` 增量代码、渠道网关 `integrations/dalton-channel-gateway/src/` 及插件 `mcp.json` 的逐项清点归档（本节独立列于 §1.6 之后，使基线表 §1.2–§1.5 的 463 项与单测保持一致，静态单测正式计数为 256 项〔§1.7.2 186 项 + §1.7.3 70 项〕，与基线 453 项合计 709 项）。
 
 #### 1.7.1 §7 复核项 2 点名脚本变量定类明细
 
@@ -641,7 +641,7 @@
 | `DALTON_GATEWAY_WAIT_TIMEOUT` | `scripts/dalton/ops/prod/deploy_main.sh:35` | 默认 `60`（秒）；Everflow 生产发布脚本切换渠道网关后等待 `/health` 就绪时限 | **C3**（Mac 宿主机守护与灾备脚本） | 仅 Everflow 宿主机发布脚本读取，核心安装隐去 |
 | `DALTON_PG_BACKUP_DIR` | `scripts/dalton/ops/prod/db_offsite.sh:67`、`offsite-backup.env.example:66` | 默认 `${BACKUP_ROOT}/pg`；Everflow 异地灾备外置磁盘的 PostgreSQL 转储目录 | **C3**（Mac 宿主机守护与灾备脚本） | 仅宿主机异地备份脚本读取，核心安装隐去 |
 
-#### 1.7.2 全仓 Shell 脚本参数覆写变量完整归档（共 210 项：A6 29 项 + C3 181 项）
+#### 1.7.2 全仓 Shell 脚本参数覆写变量完整归档（共 186 项：A6 29 项 + C3 157 项）
 
 1. **独立核心安装维护脚本调优覆写项（`scripts/standalone/*.sh`、`scripts/standalone/*.py`，共 29 项 → 归入 A6）**：
    - 升级排空与健康探测（`upgrade.sh`，同时被生产 `deploy_main.sh` 共用）：`DALTON_DRAIN_DEADLINE_MIN`（默认 `15` 分钟，后端排空模式最长等待时限）、`DALTON_DRAIN_POLL_S`（默认 `30` 秒，后端排空状态轮询间隔）、`DALTON_MIGRATE_DRAIN_TIMEOUT_S`、`DALTON_MIGRATE_DRAIN_EXEC_TIMEOUT_S`、`DALTON_ALEMBIC_QUERY_TIMEOUT_S`、`DALTON_POST_UPGRADE_HEALTH_RETRIES`、`DALTON_POST_UPGRADE_HEALTH_SLEEP_S`、`DALTON_RECOVERY_HEALTH_RETRIES`、`DALTON_RECOVERY_HEALTH_SLEEP_S`；
@@ -654,13 +654,13 @@
    - 宿主数据任务守护进程的发布管理（`prod/deploy_main.sh --bridge`，守护进程已加载时生效）：`DALTON_HOST_TASK_DAEMON_ENV_FILE`、`DALTON_HOST_TASK_DAEMON_PLIST_FILE`、`DALTON_HOST_TASK_DAEMON_PORT`（默认 `8952`）、`DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT`（默认 `60` 秒）、`DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT`（默认 `30` 秒）、`DALTON_HOST_TASK_DAEMON_POLL_INTERVAL`（默认 `1` 秒）。
    - 部署前等待进行中的研究任务（`prod/deploy_main.sh`：重启宿主机服务之前等待运行中的定时任务，进入后端排空之前等待长时间研究对话；`--no-wait-long-tasks` 跳过，用于紧急部署）：`DALTON_DRAIN_LONG_TASK_MIN`（默认 `30` 分钟，对话当前工作已运行超过该时长且子智能体仍在活动时先等待）、`DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 `60` 分钟，每处等待的上限，到时照常继续）。
 
-#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 69 项）
+#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 70 项）
 
 | 归档子表 | 变量名清单 | 代码读取位置与归档理由 |
 |---|---|---|
 | **A1**（+1） | `PYTHON_DOTENV_DISABLED` | `src/dalton/config_env.py`：进程启动期控制是否跳过隐式 `.env` 文件扫描 |
 | **A2**（+1） | `DALTON_MEDIA_SIGNING_SECRET` | `src/dalton/share_media.py`：受控会话与公开分享媒体令牌的对称签名主密钥 |
-| **A3**（+1） | `DALTON_TRUSTED_APP_ORIGINS` | `src/dalton/auth/dispatch.py`、`src/dalton/share_media.py`：额外授信的前端访问源白名单 |
+| **A3**（+2） | `DALTON_TRUSTED_APP_ORIGINS`、`DALTON_PREVIEW_SAME_SITE_ACCEPTED` | `src/dalton/auth/dispatch.py`、`src/dalton/share_media.py`：额外授信的前端访问源白名单；`src/dalton/settings.py`（`src/dalton/preview_same_site.py` 使用）：运维接受与主站同属一个注册域名的那一个预览域名 |
 | **A5**（+6） | `DALTON_ASR_STORAGE_PUBLIC_URL_BASE`、`DALTON_CHAT_UPLOAD_STORAGE_PUBLIC_URL_BASE`、`OSS_PUBLIC_URL_BASE`、`STORAGE_PROVIDER`、`DALTON_STORAGE_OBJECT_ACL`、`DALTON_UPLOADS_EXPIRE_DAYS` | `src/dalton/share_media.py`、`src/dalton/storage_bucket_rules.py`：对象存储桶策略、生命周期过期天数（`1` 或 `2` 天）与媒体回源基础地址 |
 | **A6**（+11） | `DALTON_EXTRA_PLUGINS_DIR`、`DALTON_MAINTENANCE_ADMISSION_FILE`、`DALTON_MODEL_DEFAULT_TEMPLATE_PATH`、`DALTON_REDIS_DIAG_DIR`、`DALTON_MONITOR_MULTI_BINDING_PUBLISH_MODE`、`DALTON_INTEGRATION_LOCK_HTTP_GUARD`、`DALTON_CHANNEL_QUOTA_FALLBACK_ENABLED`、`DALTON_UNATTENDED_CASH_FALLBACK_ENABLED`、`DALTON_DRAIN_TARGET`、`DALTON_PENDING_FINALIZE_FLUSH_INTERVAL_MS`、`FRED_API_KEY` | `src/dalton/{plugin_loader,maintenance_gate,settings}.py`、`src/server/database/backend_drain.py`、`scripts/{dalton/ops/prod/deploy_main.sh,standalone/upgrade.sh}`、`integrations/lock_guard.py`、`integrations/dalton-channel-gateway/src/config.ts:226`、`plugins/dalton_macro/mcp.json`：宿主机挂载路径、维护门禁状态文件、咨询锁调试开关、渠道人工聊天订阅池单轮换模开关（Everflow 默认开、核心安装默认关，受 `channel_gateway` 能力门控）、后端排空目标槽位标识（默认 `default`，预留蓝绿轮换如 `blue`/`green`）、渠道网关待完成队列周期刷新间隔毫秒数（默认 `30000`，`0` 关闭定时刷新，属网关进程运行调优参数），以及 `dalton_macro` 的 `mcp.json` 预留键（`dalton_macro_mcp_server.py` 现行直连 FRED/ALFRED 免密钥公开 CSV 接口，零密钥依赖） |
 | **C2**（+6） | `DALTON_DATA_TASKS_CONFIG`、`DALTON_DATA_TASK_CONTAINER_HOME`、`DALTON_DATA_TASK_CONTAINER_WORKSPACE`、`DALTON_GCAL_BACKEND`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_TRACKER_CALENDAR_OWNER_ID` | `src/dalton/data_jobs/`、`src/dalton/settings.py`：Everflow 内部确定性数据任务容器挂载路径与内部财报日历自动化通道绑定 |
