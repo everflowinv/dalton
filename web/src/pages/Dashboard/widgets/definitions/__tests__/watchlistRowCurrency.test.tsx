@@ -13,7 +13,7 @@ const { mockDashboardCtx } = vi.hoisted(() => ({
     watchlistHandlers: { onAdd: () => {}, onDelete: () => {} },
     portfolio: { rows: [] as PortfolioRow[], loading: false, hasRealHoldings: true },
     portfolioHandlers: { onAdd: () => {}, onEdit: () => {}, onDelete: () => {} },
-    dashboard: { marketStatus: null as Record<string, unknown> | null },
+    marketStatus: null as Record<string, unknown> | null,
   },
 }));
 vi.mock('../../framework/DashboardDataContext', () => ({
@@ -108,7 +108,7 @@ describe('WatchlistRowItem price', () => {
     // DALTON-HOOK(extended-hours-quotes): Assert the widget's after-hours values
     // (the old PortfolioWatchlistCard's rendering now lives in this widget).
     mockDashboardCtx.watchlist = { rows: [watchlistItem], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: afterHoursStatus };
+    mockDashboardCtx.marketStatus = afterHoursStatus;
     const { container: cardEl, unmount } = render(
       <MemoryRouter>
         <PortfolioWatchlistWidget
@@ -125,7 +125,7 @@ describe('WatchlistRowItem price', () => {
     expect(cardEl).toHaveTextContent('+0.26%');
     unmount();
     mockDashboardCtx.watchlist = { rows: [], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: null };
+    mockDashboardCtx.marketStatus = null;
 
     const { container } = render(
       <MemoryRouter>
@@ -174,7 +174,7 @@ describe('WatchlistRowItem price', () => {
 
     // DALTON-HOOK(extended-hours-quotes): Assert the widget's pre-market values.
     mockDashboardCtx.watchlist = { rows: [watchlistItem], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: preMarketStatus };
+    mockDashboardCtx.marketStatus = preMarketStatus;
     const { container: cardEl, unmount } = render(
       <MemoryRouter>
         <PortfolioWatchlistWidget
@@ -190,7 +190,7 @@ describe('WatchlistRowItem price', () => {
     expect(cardEl).toHaveTextContent('+0.47%');
     unmount();
     mockDashboardCtx.watchlist = { rows: [], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: null };
+    mockDashboardCtx.marketStatus = null;
 
     const { container } = render(
       <MemoryRouter>
@@ -309,7 +309,7 @@ describe('WatchlistRowItem price', () => {
     const openStatus = { market: 'open', afterHours: false, earlyHours: false };
 
     mockDashboardCtx.watchlist = { rows: [regularItem], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: openStatus };
+    mockDashboardCtx.marketStatus = openStatus;
     const { container: cardEl, unmount } = render(
       <MemoryRouter>
         <PortfolioWatchlistWidget
@@ -326,7 +326,7 @@ describe('WatchlistRowItem price', () => {
     expect(cardEl).not.toHaveTextContent('$318.10');
     unmount();
     mockDashboardCtx.watchlist = { rows: [], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: null };
+    mockDashboardCtx.marketStatus = null;
 
     const { container } = render(
       <MemoryRouter>
@@ -420,7 +420,7 @@ describe('WatchlistRowItem price', () => {
     });
 
     mockDashboardCtx.watchlist = { rows: [afterHoursRow], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: afterHoursStatus };
+    mockDashboardCtx.marketStatus = afterHoursStatus;
 
     const { unmount } = render(
       <MemoryRouter>
@@ -479,7 +479,7 @@ describe('WatchlistRowItem price', () => {
 
     // DALTON-HOOK(extended-hours-quotes): Verify pre-market row snapshot label and markdown.
     mockDashboardCtx.watchlist = { rows: [preMarketRow], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: preMarketStatus };
+    mockDashboardCtx.marketStatus = preMarketStatus;
 
     const { unmount: unmountPre } = render(
       <MemoryRouter>
@@ -518,7 +518,7 @@ describe('WatchlistRowItem price', () => {
     });
 
     mockDashboardCtx.watchlist = { rows: [regularRow], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: openStatus };
+    mockDashboardCtx.marketStatus = openStatus;
 
     const { unmount: unmountReg } = render(
       <MemoryRouter>
@@ -584,7 +584,7 @@ describe('WatchlistRowItem price', () => {
     });
 
     mockDashboardCtx.watchlist = { rows: [openRow], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: openStatus };
+    mockDashboardCtx.marketStatus = openStatus;
     const { unmount } = render(
       <MemoryRouter>
         <WatchlistWidget
@@ -669,7 +669,7 @@ describe('WatchlistRowItem price', () => {
 
     mockDashboardCtx.watchlist = { rows: [missingRegCloseWatchlist], loading: false };
     mockDashboardCtx.portfolio = { rows: [missingRegClosePortfolio], loading: false, hasRealHoldings: true };
-    mockDashboardCtx.dashboard = { marketStatus: afterHoursStatus };
+    mockDashboardCtx.marketStatus = afterHoursStatus;
     const { container: cardWlEl, unmount: unmountCardWl } = render(
       <MemoryRouter>
         <PortfolioWatchlistWidget
@@ -695,7 +695,7 @@ describe('WatchlistRowItem price', () => {
     expect(cardPfEl).not.toHaveTextContent('+0.26%');
     unmountCardPf();
     mockDashboardCtx.watchlist = { rows: [], loading: false };
-    mockDashboardCtx.dashboard = { marketStatus: null };
+    mockDashboardCtx.marketStatus = null;
 
     const { container: primWlEl, unmount: unmountPrimWl } = render(
       <MemoryRouter>
@@ -783,7 +783,7 @@ describe('WatchlistRowItem price', () => {
     expect(portfolioRowData(holdingPostRow, afterHoursStatus)).toEqual(expectedHoldingQuote);
 
     mockDashboardCtx.portfolio = { rows: [holdingPostRow, holdingLseRow], loading: false, hasRealHoldings: true };
-    mockDashboardCtx.dashboard = { marketStatus: afterHoursStatus };
+    mockDashboardCtx.marketStatus = afterHoursStatus;
 
     const { unmount: unmountPfWidget } = render(
       <MemoryRouter>

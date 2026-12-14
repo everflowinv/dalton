@@ -6,12 +6,13 @@ drove the full parse cost (trafilatura + whole-page conversion) first.
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import create_autospec
 
 import pytest
 
 import mcp_servers._extract as extract_mod
-from mcp_servers._extract import _MAX_FULL_PAGE_CHARS, to_markdown
+from src.tools.web.inhouse.scrapling_crawler import _MAX_FULL_PAGE_CHARS, _html_to_markdown
 
 
 def _fake_parsers(monkeypatch: pytest.MonkeyPatch, seen: dict[str, int]) -> None:
@@ -37,21 +38,22 @@ def _fake_parsers(monkeypatch: pytest.MonkeyPatch, seen: dict[str, int]) -> None
 
 def test_oversized_input_is_truncated_before_parsing(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     seen: dict[str, int] = {}
     _fake_parsers(monkeypatch, seen)
     huge = "<html>" + ("x" * (_MAX_FULL_PAGE_CHARS + 50_000)) + "</html>"
-    notes: list[str] = []
-    to_markdown(huge, trace=notes.append)
+    with caplog.at_level(logging.DEBUG, logger="src.tools.web.inhouse.scrapling_crawler"):
+        _html_to_markdown(huge)
     assert seen["trafilatura"] == _MAX_FULL_PAGE_CHARS
     assert seen["full"] == _MAX_FULL_PAGE_CHARS
-    assert any("exceeds cap" in n for n in notes)
+    assert any("exceeds cap" in r.message for r in caplog.records)
 
 
 def test_normal_input_reaches_parsers_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, int] = {}
     _fake_parsers(monkeypatch, seen)
     page = "<html>" + ("y" * 1000) + "</html>"
-    assert to_markdown(page) == "extracted body"
+    assert _html_to_markdown(page) == "extracted body"
     assert seen["trafilatura"] == len(page)
     assert seen["full"] == len(page)

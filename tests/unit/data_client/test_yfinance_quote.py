@@ -309,11 +309,13 @@ def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypa
         create_autospec(financial_source.yahoo_ticker, return_value=ticker),
     )
 
+    real_yahoo_quotes = data_source.yahoo_quotes
+
     # 1) Overlay succeeds: stale chart is refreshed with Dec 10 regular close and regular_trading_date.
     monkeypatch.setattr(
         data_source,
         "yahoo_quotes",
-        create_autospec(data_source.yahoo_quotes, return_value={"NVDA": quote_row}),
+        create_autospec(real_yahoo_quotes, return_value={"NVDA": quote_row}),
     )
     overlaid = data_source._fetch_single_snapshot_with_pre_market("NVDA")
     assert overlaid is not None
@@ -330,7 +332,7 @@ def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypa
     monkeypatch.setattr(
         data_source,
         "yahoo_quotes",
-        create_autospec(data_source.yahoo_quotes, side_effect=RuntimeError("quote down")),
+        create_autospec(real_yahoo_quotes, side_effect=RuntimeError("quote down")),
     )
     fallback_rows = financial_source._get_realtime_quote("NVDA")
     assert len(fallback_rows) == 1

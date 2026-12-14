@@ -514,6 +514,16 @@ class TestPluginToggleThreeWayConsistency:
             "list_user_plugin_subagent_names",
             create_autospec(plugin_subagents_db.list_user_plugin_subagent_names, return_value=[]),
         )
+        from src.server.services.user_skills.audience import Audience
+
+        monkeypatch.setattr(
+            plugins_app,
+            "skill_audience",
+            create_autospec(
+                plugins_app.skill_audience,
+                return_value=Audience(needs={}, flags={}),
+            ),
+        )
         revoke_spy = create_autospec(oauth_lifecycle_mod.revoke_live_grants, return_value=None)
         monkeypatch.setattr(oauth_lifecycle_mod, "revoke_live_grants", revoke_spy)
 

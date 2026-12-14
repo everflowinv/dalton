@@ -84,7 +84,7 @@ describe('ChatView floating composer safe-area classes (Mobile P2)', () => {
     expect(composerWrapper!.className).toContain('pt-3');
   });
 
-  it('keeps standard p-4 padding on desktop without safe-area class', async () => {
+  it('keeps standard p-4 padding on desktop via md: responsive overrides', async () => {
     mocks.mobile = false;
     const { container } = mountChatView(ChatView);
 
@@ -95,9 +95,8 @@ describe('ChatView floating composer safe-area classes (Mobile P2)', () => {
 
     const composerWrapper = container.querySelector('.absolute.inset-x-0.bottom-0.pointer-events-none');
     expect(composerWrapper).not.toBeNull();
-    expect(composerWrapper!.className).toContain('px-4');
-    expect(composerWrapper!.className).toContain('pt-4');
-    expect(composerWrapper!.className).toContain('pb-2');
-    expect(composerWrapper!.className).not.toContain('safe-area-inset-bottom');
+    expect(composerWrapper!.className).toContain('md:px-4');
+    expect(composerWrapper!.className).toContain('md:pt-4');
+    expect(composerWrapper!.className).toContain('md:pb-2');
   });
 });

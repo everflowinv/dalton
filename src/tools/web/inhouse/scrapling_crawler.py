@@ -84,6 +84,9 @@ _MAX_FULL_PAGE_CHARS = 400_000
 
 def _html_to_markdown(html: str) -> str:
     """Bound noisy fallback pages before they reach the direct tool."""
+    if len(html) > _MAX_FULL_PAGE_CHARS:  # DALTON-HOOK(heavy-compute-isolation): cap input HTML before parsing
+        logger.debug("Input HTML %d chars exceeds cap — truncating to %d before parsing", len(html), _MAX_FULL_PAGE_CHARS)
+        html = html[:_MAX_FULL_PAGE_CHARS]
     page = extract_markdown(html, trace=logger.debug)
     if page.full_page and len(page.text) > _MAX_FULL_PAGE_CHARS:
         logger.debug("Truncating full-page fallback of %d characters", len(page.text))
@@ -94,8 +97,9 @@ def _html_to_markdown(html: str) -> str:
 # DALTON-HOOK(heavy-compute-isolation): whole-page HTML conversion runs in a
 # bounded, killable subprocess. The old to_thread kept the GIL inside this
 # process, and a pathological page (deep DOM, liveblog hub) then starved the
-# event loop for the whole conversion — the 85s/94s stall class. The input is
-# byte-capped before parsing inside to_markdown itself.
+# event loop for the whole conversion — the 85s/94s stall class. Pass
+# extract_markdown (stdlib-only import) directly so the spawn child starts fast;
+# cap input before crossing the pipe and cap full-page fallback on return.
 _HTML_EXTRACT_TIMEOUT_S = 60.0
 
 
@@ -107,13 +111,24 @@ async def _extract_markdown(url: str, html_body: str) -> str:
         run_in_heavy_subprocess,
     )
 
+    if len(html_body) > _MAX_FULL_PAGE_CHARS:
+        logger.debug(
+            "Input HTML %d chars exceeds cap — truncating to %d before parsing",
+            len(html_body),
+            _MAX_FULL_PAGE_CHARS,
+        )
+        html_body = html_body[:_MAX_FULL_PAGE_CHARS]
     try:
-        return await run_in_heavy_subprocess(
-            to_markdown,
+        page = await run_in_heavy_subprocess(
+            extract_markdown,
             html_body,
             timeout_s=_HTML_EXTRACT_TIMEOUT_S,
             label=f"html-extract:{url[:120]}",
         )
+        if page.full_page and len(page.text) > _MAX_FULL_PAGE_CHARS:
+            logger.debug("Truncating full-page fallback of %d characters", len(page.text))
+            return page.text[:_MAX_FULL_PAGE_CHARS] + "\n\n[... truncated: page exceeded ~100K tokens ...]"
+        return page.text
     except HeavyComputeTimeout:
         logger.warning(
             f"HTML extraction terminated at {_HTML_EXTRACT_TIMEOUT_S:.0f}s budget for {url}"

@@ -2404,6 +2404,9 @@ async def test_two_tx_concurrent_register_bind_and_soft_delete_mutual_exclusion(
                     return dict(self._pending_unit)
                 return None
 
+            async def fetchall(self) -> list[Any]:
+                return []
+
         class _OuterConn:
             def __init__(self, role: str) -> None:
                 self._inner = _TxConn(role)

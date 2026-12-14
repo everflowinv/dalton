@@ -654,7 +654,7 @@
    - 宿主数据任务守护进程的发布管理（`prod/deploy_main.sh --bridge`，守护进程已加载时生效）：`DALTON_HOST_TASK_DAEMON_ENV_FILE`、`DALTON_HOST_TASK_DAEMON_PLIST_FILE`、`DALTON_HOST_TASK_DAEMON_PORT`（默认 `8952`）、`DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT`（默认 `60` 秒）、`DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT`（默认 `30` 秒）、`DALTON_HOST_TASK_DAEMON_POLL_INTERVAL`（默认 `1` 秒）。
    - 部署前等待进行中的研究任务（`prod/deploy_main.sh`：重启宿主机服务之前等待运行中的定时任务，进入后端排空之前等待长时间研究对话；`--no-wait-long-tasks` 跳过，用于紧急部署）：`DALTON_DRAIN_LONG_TASK_MIN`（默认 `30` 分钟，对话当前工作已运行超过该时长且子智能体仍在活动时先等待）、`DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 `60` 分钟，每处等待的上限，到时照常继续）。
 
-#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 68 项）
+#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 69 项）
 
 | 归档子表 | 变量名清单 | 代码读取位置与归档理由 |
 |---|---|---|
@@ -680,6 +680,7 @@
 | **A2**（+2，上游 sync20 密钥轮换与中继签名） | `EGRESS_RELAY_JWT_SIGNING`、`OLD_BYOK_ENCRYPTION_KEY` | `src/config/env.py`、`src/server/services/egress/relay_keys.py`、`scripts/ops/reencrypt_secrets.py`、`.env.example`：egress relay JWT 签名模式（`secret` / `derived`）与离线重加密轮换脚本读取的旧加密密钥 |
 | **A3**（+2，上游 sync20 数据库 TLS 与 Host 校验） | `DB_SSLROOTCERT`、`SERVER_ALLOWED_HOSTS` | `src/utils/postgres_conninfo.py`、`src/config/env.py`、`src/server/app/loopback_guard.py`、`.env.example`：PostgreSQL TLS CA 证书包路径（`verify-full` / `system`）与 Host 头校验允许的额外主机名列表 |
 | **A6**（+1，上游 sync20 渲染浏览器沙箱开关） | `LANGALPHA_RENDER_BROWSER_SANDBOX` | `src/config/settings.py`、`src/server/services/headless_browser.py`、`deploy/Dockerfile.backend`、`deploy/Dockerfile.dev`、`scripts/dalton/Dockerfile.dalton`、`.env.example`：无头 Chromium 渲染是否启用内核沙箱（容器以 root 运行时镜像设为 `0`） |
+| **A2**（+1，上游 sync21 内部服务令牌轮换） | `INTERNAL_SERVICE_ROLLOVER_TOKEN` | `src/server/utils/api.py`、`src/server/app/threads/_deps.py`、`.env.example`：上游轮换 `INTERNAL_SERVICE_TOKEN` 过渡期接受的第二个内部服务令牌（已列入 `SERVER_ONLY_CREDENTIAL_ENV_NAMES` 防沙箱注入；Dalton 登录形态暂不启用） |
 
 ---
 

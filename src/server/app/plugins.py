@@ -276,7 +276,7 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     # DALTON-HOOK(wakeups): a skill whose feature is off for this user leaves its bundle's card
     from src.dalton.skill_feature_gate import skills_off_for_reader
 
-    feature_off = await skills_off_for_reader(user_id)
+    feature_off = await skills_off_for_reader(user_id, flags=audience.flags)
     bundled_plugins = await filter_bundled_plugins_for_user(
         await list_bundled(
             disables.bundles,

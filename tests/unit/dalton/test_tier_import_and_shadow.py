@@ -473,6 +473,33 @@ class FakeRosterDB:
                     elif do_merge:
                         db.preferences[uid] = {**db.preferences[uid], **merge_pref}
                     return cur
+                if "UPDATE users SET" in sql and "RETURNING email, auth_provider" in sql:
+                    uid = str(params["user_id"])
+                    urow = db.users.get(uid)
+                    if urow is not None:
+                        kept = set(params.get("kept") or ())
+                        cur_provider = urow.get("auth_provider") or ""
+                        new_email = params.get("email")
+                        new_provider = params.get("auth_provider")
+                        need_provider = new_provider is not None and not cur_provider
+                        need_email = (
+                            new_email is not None
+                            and urow.get("email") != new_email
+                            and (urow.get("auth_provider") is None or cur_provider not in kept)
+                        )
+                        if need_provider or need_email:
+                            if need_email:
+                                urow["email"] = new_email
+                            if need_provider:
+                                urow["auth_provider"] = new_provider
+                            urow["updated_at"] = datetime.now(timezone.utc)
+                            cur._rows = [
+                                {
+                                    "email": urow.get("email"),
+                                    "auth_provider": urow.get("auth_provider"),
+                                }
+                            ]
+                    return cur
                 if "UPDATE users SET email = %s" in sql and "WHERE user_id = %s" in sql:
                     email_val, uid = p[0], str(p[1])
                     urow = db.users.get(uid)

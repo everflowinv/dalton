@@ -242,9 +242,10 @@ async def _offered_platform_skills(user_id: str | None) -> list[dict]:
     is not given (``computer_withheld_skills``: those shipped beside a
     built-in server they go without, and those needing a feature they lack;
     with no user, every skill an audience or a feature limits)."""
-    withheld = computer_withheld_skills(await skill_audience(user_id))
+    audience = await skill_audience(user_id)
+    withheld = computer_withheld_skills(audience)
     # DALTON-HOOK(wakeups): the reader's own feature gate, as their turns apply it
-    resolver = await reader_feature_gate(user_id) if user_id else None
+    resolver = await reader_feature_gate(user_id, flags=audience.flags) if user_id else None
     return [
         entry
         for entry in list_skills(feature_resolver=resolver)
@@ -773,11 +774,12 @@ async def _skill_folder(
     # source for management, and a workspace deny-list scopes where a skill
     # runs, not whether its owner may look at it.
     # One withheld from the reader answers as a name that is no skill.
+    audience = await skill_audience(user_id)
     registry = build_effective_skill_registry(
         # DALTON-HOOK(wakeups): the reader's own feature gate, as their turns apply it
-        feature_resolver=await reader_feature_gate(user_id),
+        feature_resolver=await reader_feature_gate(user_id, flags=audience.flags),
         disabled_skills=await get_disabled_builtin_skills(effective_user_id)
-        | computer_withheld_skills(await skill_audience(user_id)),
+        | computer_withheld_skills(audience),
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who

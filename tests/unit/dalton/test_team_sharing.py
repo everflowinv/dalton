@@ -2128,8 +2128,19 @@ class TestSkillsListingAccess:
                 create_autospec(getattr(skills_app, name), return_value=returns),
             )
 
+        from src.server.services.user_skills.audience import Audience
+
+        monkeypatch.setattr(
+            skills_app,
+            "skill_audience",
+            create_autospec(
+                skills_app.skill_audience,
+                return_value=Audience(needs={}, flags={}),
+            ),
+        )
+
         def _component_owners():
-            return SimpleNamespace(skills={})
+            return SimpleNamespace(skills={}, servers={})
 
         monkeypatch.setattr(
             "src.server.services.plugins.bundled.component_owners",
@@ -2290,6 +2301,16 @@ class TestSkillContentAccess:
             skills_app,
             "configured_skill_dirs",
             create_autospec(skills_app.configured_skill_dirs, return_value=[tmp_path]),
+        )
+        from src.server.services.user_skills.audience import Audience
+
+        monkeypatch.setattr(
+            skills_app,
+            "skill_audience",
+            create_autospec(
+                skills_app.skill_audience,
+                return_value=Audience(needs={}, flags={}),
+            ),
         )
         monkeypatch.setattr(
             skills_app,
@@ -2876,8 +2897,19 @@ class TestSkillsOwnerIdentityReads:
                 create_autospec(getattr(skills_app, name), return_value=returns),
             )
 
+        from src.server.services.user_skills.audience import Audience
+
+        monkeypatch.setattr(
+            skills_app,
+            "skill_audience",
+            create_autospec(
+                skills_app.skill_audience,
+                return_value=Audience(needs={}, flags={}),
+            ),
+        )
+
         def _component_owners():
-            return SimpleNamespace(skills={})
+            return SimpleNamespace(skills={}, servers={})
 
         monkeypatch.setattr(
             "src.server.services.plugins.bundled.component_owners",

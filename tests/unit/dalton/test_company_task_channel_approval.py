@@ -628,7 +628,7 @@ def _setup_web_messaging_harness(
     monkeypatch.setattr(
         messaging_mod,
         "_get_service_token",
-        create_autospec(_REAL_GET_SERVICE_TOKEN, return_value=None),
+        create_autospec(_REAL_GET_SERVICE_TOKEN, return_value=""),
     )
     monkeypatch.setattr(
         messaging_mod,
