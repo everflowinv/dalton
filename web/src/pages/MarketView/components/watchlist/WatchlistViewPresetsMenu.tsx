@@ -83,7 +83,8 @@ export function WatchlistViewPresetsMenu({
         onCloseAutoFocus={handleCloseAutoFocus}
         collisionPadding={8}
         aria-label={t('marketView:watchlist.presets.title')}
-        className="w-64 max-w-[calc(100vw-16px)] rounded-lg p-2.5 shadow-lg space-y-2"
+        // DALTON-HOOK(mobile-web): cap height and allow scroll only below md so desktop menu stays unconstrained
+        className="w-64 max-w-[calc(100vw-16px)] max-md:max-h-(--radix-popover-content-available-height) max-md:overflow-y-auto rounded-lg p-2.5 shadow-lg space-y-2"
         style={{
           backgroundColor: 'var(--color-bg-elevated)',
           borderColor: 'var(--color-border-muted)',
@@ -163,6 +164,7 @@ export function WatchlistViewPresetsMenu({
             className="pt-2 border-t flex items-center gap-1.5"
             style={{ borderColor: 'var(--color-border-muted)' }}
           >
+            {/* DALTON-HOOK(mobile-web): mobile-only h-9 / 16px input and button sizing; desktop matches original layout */}
             <input
               type="text"
               data-testid="watchlist-preset-name-input"
@@ -170,7 +172,7 @@ export function WatchlistViewPresetsMenu({
               onChange={(e) => setDraftName(e.target.value)}
               maxLength={80}
               placeholder={t('marketView:watchlist.presets.namePlaceholder')}
-              className="flex-1 min-w-0 px-2 py-1 text-xs placeholder:text-xs rounded border focus:outline-none"
+              className="flex-1 min-w-0 h-9 md:h-auto px-2 py-1 text-base md:text-xs placeholder:text-xs rounded border focus:outline-none"
               style={{
                 backgroundColor: 'var(--color-bg-input)',
                 borderColor: 'var(--color-border-muted)',
@@ -181,7 +183,7 @@ export function WatchlistViewPresetsMenu({
               type="submit"
               data-testid="watchlist-preset-save-btn"
               disabled={busy || !draftName.trim()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-1 h-9 md:h-auto px-2 py-1 rounded text-xs font-medium disabled:opacity-50 shrink-0"
               style={{
                 backgroundColor: 'var(--color-btn-primary-bg)',
                 color: 'var(--color-btn-primary-text)',

@@ -16,6 +16,8 @@ import { MAX_FILES } from '../../components/ui/chat-input.helpers'; // DALTON-HO
 import type { ComposerScope, ComposerSend, ReadyAttachment } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
 import { QuoteList } from './components/quoteList/QuoteList';
+import { ADD_PANEL_ATTR } from './components/quoteList/QuoteListAdd'; // DALTON-HOOK(mobile-web)
+import { MobileWatchlistDrawer } from '@/lib/dalton/MobileWatchlistDrawer'; // DALTON-HOOK(mobile-web)
 import { QuoteListDrawer } from './components/quoteList/QuoteListDrawer';
 import { INTERVALS } from './utils/chartConstants';
 import { MARKET_VIEW_ROUTE_PARAMS } from './utils/marketRoute';
@@ -33,8 +35,6 @@ import { useThreadSubagents } from '../ChatAgent/hooks/useThreadSubagents';
 import { useThreadTuning } from '../ChatAgent/hooks/useThreadTuning';
 import { RetiredModelNotice } from '../ChatAgent/components/chatView/RetiredModelNotice';
 import { useComposerNotices } from '../ChatAgent/components/chatView/useComposerNotices';
-import { motion, AnimatePresence } from '@/lib/framer';
-import { SPRING_DRAG, TWEEN } from '@/lib/motion';
 import CompanyOverviewPanel from './components/CompanyOverviewPanel';
 import { MobileBottomSheet } from '../../components/ui/mobile-bottom-sheet';
 import { MobileFabChat } from '../../components/ui/mobile-fab-chat';
@@ -865,43 +865,10 @@ function MarketViewInner() {
             />
           </MobileFabChat>
 
-          {/* Watchlist — left drawer overlay */}
-          <AnimatePresence>
-            {mobileTab === 'watchlist' && (
-              <>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: TWEEN.exit }}
-                  transition={TWEEN.quick}
-                  className="fixed inset-0 z-40"
-                  style={{ backgroundColor: 'var(--color-bg-overlay)' }}
-                  onClick={() => setMobileTab(null)}
-                />
-                <motion.div
-                  initial={{ x: '100%' }}
-                  animate={{ x: 0 }}
-                  exit={{ x: '100%', transition: TWEEN.exit }}
-                  transition={SPRING_DRAG}
-                  className="fixed top-0 right-0 bottom-0 z-50 border-l"
-                  style={{
-                    width: '80vw',
-                    maxWidth: '320px',
-                    backgroundColor: 'var(--color-bg-card)',
-                    borderColor: 'var(--color-border-muted)',
-                  }}
-                >
-                  <QuoteList
-                    activeSymbol={selectedStock}
-                    onPick={(symbol) => {
-                      handleListPick(symbol);
-                      setMobileTab(null);
-                    }}
-                  />
-                </motion.div>
-              </>
-            )}
-          </AnimatePresence>
+          {/* DALTON-HOOK(mobile-web): render mobile watchlist in Dialog sheet above BottomTabBar (z-1000) */}
+          <MobileWatchlistDrawer open={mobileTab === 'watchlist'} title={t('marketView:quoteList.openList')} escapeGuardAttr={ADD_PANEL_ATTR} onClose={() => setMobileTab(null)}>
+            <QuoteList activeSymbol={selectedStock} onPick={(symbol) => { handleListPick(symbol); setMobileTab(null); }} />
+          </MobileWatchlistDrawer>
 
           {/* Company Overview — bottom drawer sheet */}
           <MobileBottomSheet

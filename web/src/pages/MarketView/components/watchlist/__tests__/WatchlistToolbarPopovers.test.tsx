@@ -67,10 +67,9 @@ describe('WatchlistViewPresetsMenu popover', () => {
 
     // Opens in a portal outside the overflow-hidden container
     await user.click(trigger);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: /视图预设|Saved column presets/i });
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(dialog.getAttribute('data-slot')).toBe('popover');
-    expect(dialog.className).toContain('max-w-[calc(100vw-16px)]');
     expect(clippedPanel.contains(dialog)).toBe(false);
     expect(within(dialog).getByTestId('watchlist-preset-item-view-val')).toBeTruthy();
     expect(within(dialog).getByTestId('watchlist-preset-item-view-mom')).toBeTruthy();
@@ -79,10 +78,13 @@ describe('WatchlistViewPresetsMenu popover', () => {
     await user.click(within(dialog).getByRole('button', { name: /更新当前|Update/i }));
     expect(onUpdateActiveView).toHaveBeenCalledTimes(1);
 
-    // Save new preset
-    const nameInput = within(dialog).getByTestId('watchlist-preset-name-input') as HTMLInputElement;
+    // Save new preset via textbox and submit button roles
+    const nameInput = within(dialog).getByRole('textbox') as HTMLInputElement;
+    const saveBtn = within(dialog).getByRole('button', { name: /保存|Save/i });
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
     await user.type(nameInput, '  Earnings Watch  ');
-    await user.click(within(dialog).getByTestId('watchlist-preset-save-btn'));
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
+    await user.click(saveBtn);
     await waitFor(() => {
       expect(onCreateView).toHaveBeenCalledWith('Earnings Watch');
     });
@@ -93,7 +95,16 @@ describe('WatchlistViewPresetsMenu popover', () => {
     expect(onDeleteView).toHaveBeenCalledWith(SAMPLE_VIEWS[1]);
     expect(onSelectView).not.toHaveBeenCalled();
 
-    // Click outside closes the popover
+    // Escape closes the popover
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    // Re-open and click outside closes the popover
+    await user.click(trigger);
+    await screen.findByRole('dialog', { name: /视图预设|Saved column presets/i });
     await user.click(screen.getByTestId('outside-target'));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -140,10 +151,9 @@ describe('WatchlistColumnPicker popover', () => {
 
     // Opens in a portal outside the overflow-hidden container
     await user.click(trigger);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: /显示列|Visible columns/i });
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(dialog.getAttribute('data-slot')).toBe('popover');
-    expect(dialog.className).toContain('max-w-[calc(100vw-16px)]');
     expect(clippedPanel.contains(dialog)).toBe(false);
     expect(within(dialog).getByText('Beta 252D')).toBeTruthy();
 

@@ -280,7 +280,17 @@ vi.mock('../../ChatAgent/components/dalton/TeamSharing', () => ({
   useTeamReadOnly: () => ({ isColleague: mocks.isColleague, isReadOnly: mocks.isColleague }),
 }));
 
-vi.mock('../components/StockHeader', () => ({ default: () => <div data-testid="stock-header" /> }));
+vi.mock('../components/StockHeader', () => ({
+  default: ({ onOpenWatchlist }: { onOpenWatchlist?: () => void }) => (
+    <div data-testid="stock-header">
+      {onOpenWatchlist && (
+        <button type="button" data-testid="mobile-open-watchlist" onClick={onOpenWatchlist}>
+          Watchlist
+        </button>
+      )}
+    </div>
+  ),
+}));
 vi.mock('../components/MarketChart', () => ({
   default: ({
     symbol,
@@ -341,7 +351,18 @@ vi.mock('../components/MarketChatPanel', () => ({
     );
   },
 }));
-vi.mock('../components/quoteList/QuoteList', () => ({ QuoteList: () => null }));
+vi.mock('../components/quoteList/QuoteList', () => ({
+  QuoteList: ({ activeSymbol, onPick }: { activeSymbol?: string | null; onPick?: (symbol: string) => void }) => (
+    <div data-testid="quote-list" data-active-symbol={activeSymbol ?? ''}>
+      <button type="button" data-testid="quote-list-pick-aapl" onClick={() => onPick?.('AAPL')}>
+        AAPL
+      </button>
+      <div data-quote-list-add="">
+        <input type="text" aria-label="Search symbol" />
+      </div>
+    </div>
+  ),
+}));
 vi.mock('../components/quoteList/QuoteListDrawer', () => ({ QuoteListDrawer: () => null }));
 vi.mock('../components/CompanyOverviewPanel', () => ({ default: () => null }));
 vi.mock('../contexts/MarketDataWSContext', () => ({
@@ -3020,5 +3041,196 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
       });
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('H-06: on phones WatchlistWorkspace renders the chat layer with role=dialog and visualViewport height, and closes via Close button', async () => {
+    mocks.isMobile = true;
+    const user = userEvent.setup();
+    renderAt(['/market']);
+    const workspace = await screen.findByTestId('watchlist-workspace');
+
+    // Closed by default on phones
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByTestId('market-chat-panel')).toBeNull();
+
+    const toggleChatBtn = within(workspace).getByRole('button', { name: /切换右侧对话助手|Toggle assistant panel/i });
+    await user.click(toggleChatBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: /对话助手|Assistant/i });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.className).toContain('h-[var(--visual-viewport-height,100dvh)]');
+    expect(dialog.className).toContain('z-1010');
+    expect(within(dialog).getByTestId('market-chat-panel')).toBeTruthy();
+
+    // Explicit Close button dismisses the overlay
+    await user.click(within(dialog).getByRole('button', { name: /^(关闭|Close)$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  it('M-18: on phones MarketView opens the watchlist drawer as a portaled sheet dialog with a focusable Close button, Escape handling, and close-on-pick', async () => {
+    mocks.isMobile = true;
+    const user = userEvent.setup();
+    renderAt(['/market?symbol=NVDA']);
+
+    expect(await screen.findByTestId('market-chart')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const openBtn = screen.getByTestId('mobile-open-watchlist');
+    await user.click(openBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.getAttribute('data-slot')).toBe('dialog');
+    expect(dialog.hasAttribute('data-sheet')).toBe(true);
+    expect(document.querySelector('.market-mobile-layout')?.contains(dialog)).toBe(false);
+    expect(within(dialog).getByTestId('quote-list')).toBeTruthy();
+
+    // Focusable localized Close button (shared Button) is reachable by keyboard and screen readers
+    const closeBtn = within(dialog).getByRole('button', { name: /^(关闭|Close)$/i });
+    expect(closeBtn.getAttribute('data-slot')).toBe('button');
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Drag handle remains swipeable while inner list touches do not bubble to sheet swipe
+    const handle = dialog.querySelector('[data-slot="sheet-handle"]') as HTMLElement;
+    const scrollArea = dialog.querySelector('[data-slot="sheet-body"]') as HTMLElement;
+    expect(handle).toBeTruthy();
+    expect(scrollArea).toBeTruthy();
+    const handleSeen = vi.fn();
+    const scrollSeen = vi.fn();
+    handle.addEventListener('touchstart', handleSeen);
+    scrollArea.addEventListener('touchstart', scrollSeen);
+    fireEvent.touchStart(handle, { touches: [{ clientX: 0, clientY: 10 }], changedTouches: [{ clientX: 0, clientY: 10 }] });
+    fireEvent.touchStart(within(dialog).getByTestId('quote-list-pick-aapl'), {
+      touches: [{ clientX: 0, clientY: 10 }],
+      changedTouches: [{ clientX: 0, clientY: 10 }],
+    });
+    expect(handleSeen).toHaveBeenCalledTimes(1);
+    expect(scrollSeen).not.toHaveBeenCalled();
+
+    // Escape inside QuoteListAdd stays in the search panel without dismissing the drawer
+    const addInput = within(dialog).getByRole('textbox', { name: 'Search symbol' });
+    addInput.focus();
+    fireEvent.keyDown(addInput, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    // Close button closes the drawer
+    await user.click(closeBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    // Re-open -> Escape outside QuoteListAdd closes the drawer
+    await user.click(openBtn);
+    const reopenedForEsc = await screen.findByRole('dialog');
+    const pickBtn = within(reopenedForEsc).getByTestId('quote-list-pick-aapl');
+    pickBtn.focus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    // Re-open and pick AAPL -> switches chart and closes drawer immediately
+    await user.click(openBtn);
+    const reopened = await screen.findByRole('dialog');
+    await user.click(within(reopened).getByTestId('quote-list-pick-aapl'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByTestId('market-chart').getAttribute('data-symbol')).toBe('AAPL');
+    });
+  });
+
+  it('M-05: WatchlistFullTable keeps ticker, holding badge, workspace action, and company name functional in the narrowed first column', () => {
+    const onSelectSymbol = vi.fn<WatchlistFullTableProps['onSelectSymbol']>();
+    const onOpenWorkspace = vi.fn();
+    render(
+      <WatchlistFullTable
+        companies={[
+          {
+            ticker: 'NVDA',
+            name: 'NVIDIA Corporation Long Display Name',
+            tier: 'core',
+            workspace_id: 'ws-nvda',
+            is_pinned: true,
+            is_private: false,
+          },
+          {
+            ticker: 'AVGO',
+            name: 'Broadcom Inc.',
+            tier: 'watch',
+            workspace_id: null,
+            is_pinned: false,
+            is_private: false,
+          },
+        ]}
+        metrics={{}}
+        metricsLoading={false}
+        visibleColumns={['price', 'chg_1d']}
+        groupedByTier={false}
+        holdingSymbols={new Set(['NVDA'])}
+        sortField={null}
+        sortDir="desc"
+        onSortChange={vi.fn<NonNullable<WatchlistFullTableProps['onSortChange']>>()}
+        onSelectSymbol={onSelectSymbol}
+        onRequestTierChange={vi.fn<WatchlistFullTableProps['onRequestTierChange']>()}
+        onRequestRemove={vi.fn<WatchlistFullTableProps['onRequestRemove']>()}
+        onOpenWorkspace={onOpenWorkspace}
+      />,
+    );
+
+    const nvdaRow = screen.getByTestId('watchlist-row-NVDA');
+    expect(within(nvdaRow).getByText('NVDA')).toBeTruthy();
+    expect(within(nvdaRow).getByText('NVIDIA Corporation Long Display Name')).toBeTruthy();
+    expect(within(nvdaRow).getByText(/持仓|Held/i)).toBeTruthy();
+
+    // Open-workspace button works without triggering row selection
+    fireEvent.click(within(nvdaRow).getByRole('button', { name: /打开工作区|Open research workspace/i }));
+    expect(onOpenWorkspace).toHaveBeenCalledWith('ws-nvda');
+    expect(onSelectSymbol).not.toHaveBeenCalled();
+
+    // Clicking the company name still selects the symbol
+    fireEvent.click(within(nvdaRow).getByText('NVIDIA Corporation Long Display Name'));
+    expect(onSelectSymbol).toHaveBeenCalledWith('NVDA');
+
+    // On phones, workspace button sits beside the text column instead of inside the ticker row
+    mocks.isMobile = true;
+    const onMobileSelect = vi.fn<WatchlistFullTableProps['onSelectSymbol']>();
+    const onMobileOpenWorkspace = vi.fn();
+    const { container: mobileContainer } = render(
+      <WatchlistFullTable
+        companies={[
+          {
+            ticker: 'NVDA',
+            name: 'NVIDIA Corporation Long Display Name',
+            tier: 'core',
+            workspace_id: 'ws-nvda',
+            is_pinned: true,
+            is_private: false,
+          },
+        ]}
+        metrics={{}}
+        metricsLoading={false}
+        visibleColumns={['price', 'chg_1d']}
+        groupedByTier={false}
+        holdingSymbols={new Set(['NVDA'])}
+        sortField={null}
+        sortDir="desc"
+        onSortChange={vi.fn<NonNullable<WatchlistFullTableProps['onSortChange']>>()}
+        onSelectSymbol={onMobileSelect}
+        onRequestTierChange={vi.fn<WatchlistFullTableProps['onRequestTierChange']>()}
+        onRequestRemove={vi.fn<WatchlistFullTableProps['onRequestRemove']>()}
+        onOpenWorkspace={onMobileOpenWorkspace}
+      />,
+    );
+    const mobileRow = within(mobileContainer).getByTestId('watchlist-row-NVDA');
+    const mobileWsBtn = within(mobileRow).getByRole('button', { name: /打开工作区|Open research workspace/i });
+    const mobileTicker = within(mobileRow).getByText('NVDA');
+    expect(mobileTicker.parentElement?.contains(mobileWsBtn)).toBe(false);
+    fireEvent.click(mobileWsBtn);
+    expect(onMobileOpenWorkspace).toHaveBeenCalledWith('ws-nvda');
+    expect(onMobileSelect).not.toHaveBeenCalled();
+    fireEvent.click(within(mobileRow).getByText('NVIDIA Corporation Long Display Name'));
+    expect(onMobileSelect).toHaveBeenCalledWith('NVDA');
   });
 });

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, FolderOpen, RefreshCw, Star, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, RefreshCw, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
+import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
+import { WatchlistOpenWorkspaceButton } from '@/lib/dalton/WatchlistOpenWorkspaceButton'; // DALTON-HOOK(mobile-web)
 import { DASH } from '@/lib/format';
 import { formatMoney, quoteCurrency } from '@/lib/bars';
 import { quoteKey, roundQuote2, type MarketStatusInput, type QuoteRow } from '@/lib/quotes';
@@ -148,6 +150,7 @@ export function WatchlistFullTable({
   onOpenWorkspace,
 }: WatchlistFullTableProps): React.ReactElement {
   const { t } = useTranslation();
+  const isMobile = useIsMobile(); // DALTON-HOOK(mobile-web)
   const locale = useLocale();
   const [internalSortField, setInternalSortField] = useState<WatchlistSortField | null>(null);
   const [internalSortDir, setInternalSortDir] = useState<'asc' | 'desc'>('desc');
@@ -829,8 +832,9 @@ export function WatchlistFullTable({
           }}
         >
           <tr>
+            {/* DALTON-HOOK(mobile-web): tighten sticky symbol column padding below md */}
             <th
-              className="sticky left-0 z-20 px-3 py-2 text-[11px] font-medium whitespace-nowrap cursor-pointer select-none"
+              className="sticky left-0 z-20 px-2 md:px-3 py-2 text-[11px] font-medium whitespace-nowrap cursor-pointer select-none"
               style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-tertiary)' }}
               onClick={() => toggleSort('ticker')}
             >
@@ -887,6 +891,10 @@ export function WatchlistFullTable({
               )}
               {section.rows.map((company) => {
                 const isHeld = holdingSymbols.has(company.ticker.toUpperCase());
+                // DALTON-HOOK(mobile-web): one open-workspace button; phones give it its own tap-sized slot
+                const workspaceButton = company.workspace_id ? (
+                  <WatchlistOpenWorkspaceButton ticker={company.ticker} workspaceId={company.workspace_id} mobile={isMobile} onOpenWorkspace={onOpenWorkspace} />
+                ) : null;
                 return (
                   <tr
                     key={company.ticker}
@@ -895,24 +903,25 @@ export function WatchlistFullTable({
                     className="border-b cursor-pointer transition-colors hover:bg-(--color-bg-hover)"
                     style={{ borderColor: 'var(--color-border-muted)' }}
                   >
+                    {/* DALTON-HOOK(mobile-web): narrow sticky symbol column below md with wrapping name/badges and dedicated workspace button slot */}
                     <td
-                      className="sticky left-0 z-10 px-3 py-2 whitespace-nowrap"
+                      className="sticky left-0 z-10 px-2 md:px-3 py-2 whitespace-normal md:whitespace-nowrap"
                       style={{ backgroundColor: 'var(--color-bg-card)' }}
                     >
-                      <div className="flex items-center gap-1.5 min-w-[160px]">
+                      <div className="flex items-start md:items-center gap-1 md:gap-1.5 min-w-[108px] max-w-[136px] md:min-w-[160px] md:max-w-none">
                         {company.is_pinned ? (
-                          <Star className="h-3.5 w-3.5 shrink-0 fill-current" style={{ color: 'var(--color-warning)' }} />
+                          <Star className="h-3.5 w-3.5 shrink-0 fill-current mt-0.5 md:mt-0" style={{ color: 'var(--color-warning)' }} />
                         ) : (
                           <span className="w-3.5 shrink-0" />
                         )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold" style={{ color: 'var(--color-text-primary)' }}>
+                        <div className="min-w-0 max-md:flex-1">
+                          <div className="flex flex-wrap md:flex-nowrap items-center gap-x-1 gap-y-0.5 md:gap-1.5 min-w-0">
+                            <span className="font-mono text-xs font-semibold shrink-0" style={{ color: 'var(--color-text-primary)' }}>
                               {company.ticker}
                             </span>
                             {isHeld && (
                               <span
-                                className="text-[10px] px-1.5 py-0.2 rounded font-medium"
+                                className="text-[10px] px-1.5 py-0.2 rounded font-medium whitespace-normal break-words md:whitespace-nowrap"
                                 style={{
                                   backgroundColor: 'var(--color-bg-elevated)',
                                   color: 'var(--color-accent-light)',
@@ -922,35 +931,25 @@ export function WatchlistFullTable({
                               </span>
                             )}
                             {company.workspace_id ? (
-                              <button
-                                type="button"
-                                data-testid={`watchlist-open-workspace-${company.ticker}`}
-                                aria-label={t('marketView:watchlist.openWorkspace')}
-                                title={t('marketView:watchlist.openWorkspace')}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenWorkspace?.(company.workspace_id!);
-                                }}
-                                className="p-0.5 rounded hover:bg-(--color-bg-hover)"
-                                style={{ color: 'var(--color-text-tertiary)' }}
-                              >
-                                <FolderOpen className="h-3 w-3" />
-                              </button>
+                              // DALTON-HOOK(mobile-web): desktop keeps the button beside the ticker
+                              !isMobile && workspaceButton
                             ) : (
-                              <span className="text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                              <span className="text-[10px] whitespace-normal break-words md:whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
                                 {t('marketView:watchlist.noWorkspaceBadge')}
                               </span>
                             )}
                           </div>
                           {company.name && company.name !== company.ticker && (
                             <div
-                              className="text-[11px] truncate max-w-[180px]"
+                              className="text-[11px] whitespace-normal break-words md:whitespace-nowrap md:truncate md:max-w-[180px]"
                               style={{ color: 'var(--color-text-tertiary)' }}
                             >
                               {company.name}
                             </div>
                           )}
                         </div>
+                        {/* DALTON-HOOK(mobile-web): phones place it in its own tap slot */}
+                        {isMobile && workspaceButton}
                       </div>
                     </td>
                     {visibleColumns.map((col) => renderMetricCell(company, col))}
