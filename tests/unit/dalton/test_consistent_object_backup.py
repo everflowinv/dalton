@@ -1306,16 +1306,10 @@ def test_offsite_sync_weekly_baseline_daily_delta_and_baseline_prune_exemption(t
     assert to_prune == ["2026-10-25", "2026-11-08"]
 
 
-def test_thin_forwarders_launchd_templates_deploy_main_compat_and_standalone_wrapper(
+def test_launchd_templates_deploy_main_compat_and_standalone_wrapper(
     tmp_path: Path,
 ) -> None:
-    # 1. Thin forwarders exec into prod/
-    db_fwd = (OPS_DIR / "dalton_db_offsite.sh").read_text(encoding="utf-8")
-    data_fwd = (OPS_DIR / "dalton_data_backup.sh").read_text(encoding="utf-8")
-    assert 'exec "${OPS_DIR}/prod/db_offsite.sh" "$@"' in db_fwd
-    assert 'exec "${OPS_DIR}/prod/data_backup.sh" "$@"' in data_fwd
-
-    # 2. All three launchd templates are valid XML plists referencing external mount & prod scripts
+    # 1. All three launchd templates are valid XML plists referencing external mount & prod scripts
     pg_plist = plistlib.loads(
         (PROD_DIR / "launchd" / "com.dalton.pg-backup.plist.template").read_bytes()
     )
@@ -1334,7 +1328,7 @@ def test_thin_forwarders_launchd_templates_deploy_main_compat_and_standalone_wra
     )
     assert data_plist["ProgramArguments"][1].endswith("/scripts/dalton/ops/prod/data_backup.sh")
 
-    # 3. deploy_main.sh recent_ok_backup reads both dump log format and physical basebackup log format
+    # 2. deploy_main.sh recent_ok_backup reads both dump log format and physical basebackup log format
     log_file = tmp_path / "dalton-pg-backup.log"
     line = "2026-11-27 03:05:12 ok  4.2G /Volumes/EveSSD/Dalton/backups/pg/dalton-pg-20261127-030000.dump set=20261127-030000"
     log_file.write_text(line + "\n", encoding="utf-8")
@@ -1547,7 +1541,7 @@ def test_prod_db_offsite_backup_set_mode_subprocess_e2e(tmp_path: Path) -> None:
     mounted_py = _make_mounted_python_wrapper(tmp_path, ext_mount)
 
     res = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_db_offsite.sh")],
+        ["bash", str(PROD_DIR / "db_offsite.sh")],
         env={
             "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "HOME": str(home_dir),

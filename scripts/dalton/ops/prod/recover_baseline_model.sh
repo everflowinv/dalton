@@ -99,7 +99,7 @@ if [[ "${HAS_DOCKER_IMG_FLAG}" -eq 0 ]] && [[ -n "${PG_RESTORE_DOCKER_IMAGE}" ]]
     EXTRA_ARGS+=(--pg-restore-docker-image "${PG_RESTORE_DOCKER_IMAGE}")
 fi
 
-# Strip proxy env vars when invoking rclone (consistent with dalton_data_backup.sh / _common.sh).
+# Strip proxy env vars when invoking rclone (consistent with prod/data_backup.sh / _common.sh).
 exec env \
     -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
     -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY \

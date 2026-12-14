@@ -2372,7 +2372,7 @@ def append_alert(
 
 
 # ---------------------------------------------------------------------------
-# CLI entrypoints invoked by dalton_config_git_backup.sh & dalton_data_backup.sh
+# CLI entrypoints invoked by dalton_config_git_backup.sh & prod/data_backup.sh
 # ---------------------------------------------------------------------------
 
 
