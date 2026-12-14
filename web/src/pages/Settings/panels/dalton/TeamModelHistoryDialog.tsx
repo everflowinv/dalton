@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import {
   DaltonInlineNotice,
   DaltonLoadingRow,
@@ -234,13 +235,15 @@ export function TeamModelHistoryDialog({
   );
 
   return (
-    <ModalShell
-      labelId={labelId}
+    <OverlayPortal>
+      <ModalShell
+        labelId={labelId}
       title={t('settings:dalton.teamCatalog.historyDialogTitle')}
       subtitle={t('settings:dalton.teamCatalog.historyDialogSubtitle', {
         revision: liveRevision,
       })}
       width="table"
+      keyboardAware
       closeDisabled={rollbackMutation.isPending}
       onClose={onClose}
       footer={
@@ -532,6 +535,7 @@ export function TeamModelHistoryDialog({
           </div>
         )}
       </div>
-    </ModalShell>
+      </ModalShell>
+    </OverlayPortal>
   );
 }

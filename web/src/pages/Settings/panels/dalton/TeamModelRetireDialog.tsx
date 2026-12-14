@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { DaltonInlineNotice, DaltonStatusBadge } from '@/components/dalton/primitives';
@@ -98,13 +99,15 @@ export function TeamModelRetireDialog({
   };
 
   return (
-    <ModalShell
-      labelId={labelId}
+    <OverlayPortal>
+      <ModalShell
+        labelId={labelId}
       title={t('settings:dalton.teamCatalog.retireDialogTitle', {
         name: model.display_name || model.model_key,
       })}
       subtitle={t('settings:dalton.teamCatalog.retireDialogSubtitle')}
       width="wide"
+      keyboardAware
       closeDisabled={retireMutation.isPending}
       onClose={onClose}
       footer={
@@ -343,6 +346,7 @@ export function TeamModelRetireDialog({
           />
         </div>
       </div>
-    </ModalShell>
+      </ModalShell>
+    </OverlayPortal>
   );
 }

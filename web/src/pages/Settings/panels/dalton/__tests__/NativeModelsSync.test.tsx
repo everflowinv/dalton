@@ -298,4 +298,44 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
       'dalton.nativeModels.retireNotDeprecatedItem:model=keep/m',
     );
   });
+
+  it('portals NativeSyncDiffDialog to document.body and marks it covered while stacked retire confirmation is open', async () => {
+    const { container } = render(
+      <NativeSyncDiffDialog
+        open
+        onClose={vi.fn()}
+        added={[]}
+        deprecated={[
+          { key: 'legacy/m', display_name: 'Legacy M', provider: 'anthropic', in_use_by: [] },
+        ]}
+        unchangedCount={3}
+        onSync={vi.fn(async () => undefined)}
+        onRetire={vi.fn(async () => undefined)}
+      />,
+    );
+
+    const diffDialog = screen.getByRole('dialog', { name: 'dalton.nativeModels.diffTitle' });
+    expect(container.contains(diffDialog)).toBe(false);
+    expect(document.body.contains(diffDialog)).toBe(true);
+    expect(diffDialog).not.toHaveAttribute('inert');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Legacy M' }));
+    fireEvent.click(screen.getByTestId('native-models-retire-btn'));
+
+    const confirmDialog = await screen.findByRole('dialog', {
+      name: 'dalton.nativeModels.retireConfirmTitle',
+    });
+    expect(container.contains(confirmDialog)).toBe(false);
+    expect(document.body.contains(confirmDialog)).toBe(true);
+    expect(diffDialog).toHaveAttribute('inert');
+    expect(confirmDialog.parentElement?.style.backgroundColor).toBe('transparent');
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'dalton.nativeModels.retireConfirmTitle' }),
+      ).toBeNull(),
+    );
+    expect(diffDialog).not.toHaveAttribute('inert');
+  });
 });

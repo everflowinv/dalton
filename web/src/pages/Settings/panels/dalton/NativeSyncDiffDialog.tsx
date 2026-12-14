@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { ToggleSwitch } from '@/components/ui/switch';
-import ConfirmDialog from '@/components/ui/confirm-dialog';
 import type {
   NativeModelAddedItem,
   NativeModelDeprecatedItem,
@@ -49,6 +49,7 @@ export function NativeSyncDiffDialog({
 }: NativeSyncDiffDialogProps) {
   const { t } = useTranslation();
   const labelId = useId();
+  const confirmRetireLabelId = useId();
 
   const [selectedAdded, setSelectedAdded] = useState<Set<string>>(() =>
     defaultSelectedAdded(added),
@@ -127,12 +128,14 @@ export function NativeSyncDiffDialog({
 
   return (
     <>
-      <ModalShell
-        labelId={labelId}
-        title={t('dalton.nativeModels.diffTitle')}
-        subtitle={t('dalton.nativeModels.diffSummary')}
-        width="wide"
-        onClose={onClose}
+      <OverlayPortal>
+        <ModalShell
+          labelId={labelId}
+          title={t('dalton.nativeModels.diffTitle')}
+          subtitle={t('dalton.nativeModels.diffSummary')}
+          width="wide"
+          covered={confirmRetireOpen}
+          onClose={onClose}
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2 w-full">
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -285,23 +288,54 @@ export function NativeSyncDiffDialog({
             </div>
           )}
         </div>
-      </ModalShell>
+        </ModalShell>
+      </OverlayPortal>
 
-      <ConfirmDialog
-        open={confirmRetireOpen}
-        title={t('dalton.nativeModels.retireConfirmTitle')}
-        message={t('dalton.nativeModels.retireConfirmBody', {
-          count: selectedRetire.size,
-        })}
-        confirmLabel={t('dalton.nativeModels.retireConfirm')}
-        onOpenChange={setConfirmRetireOpen}
-        onConfirm={() => {
-          setConfirmRetireOpen(false);
-          if (onRetire && selectedRetire.size > 0) {
-            void onRetire(Array.from(selectedRetire));
-          }
-        }}
-      />
+      {confirmRetireOpen && (
+        <OverlayPortal>
+          <ModalShell
+            labelId={confirmRetireLabelId}
+            title={t('dalton.nativeModels.retireConfirmTitle')}
+            width="narrow"
+            stacked
+            closeDisabled={retiring}
+            onClose={() => setConfirmRetireOpen(false)}
+            footer={
+              <div className="flex items-center justify-end gap-2 w-full">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={retiring}
+                  onClick={() => setConfirmRetireOpen(false)}
+                >
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={retiring}
+                  onClick={() => {
+                    setConfirmRetireOpen(false);
+                    if (onRetire && selectedRetire.size > 0) {
+                      void onRetire(Array.from(selectedRetire));
+                    }
+                  }}
+                >
+                  {t('dalton.nativeModels.retireConfirm')}
+                </Button>
+              </div>
+            }
+          >
+            <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+              {t('dalton.nativeModels.retireConfirmBody', {
+                count: selectedRetire.size,
+              })}
+            </p>
+          </ModalShell>
+        </OverlayPortal>
+      )}
     </>
   );
 }
