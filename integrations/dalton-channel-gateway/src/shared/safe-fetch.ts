@@ -8,6 +8,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { MAX_ATTACHMENT_BYTES } from "../types.js";
+import { dispatchFetch } from "./dispatch-fetch.js";
 
 export const MAX_CIPHERTEXT_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES + 16;
 export const DEFAULT_SAFE_FETCH_TIMEOUT_MS = 30_000;
@@ -857,7 +858,7 @@ export async function safeFetchResponse(
 
   const initialOrigin = currentUrl.origin;
   const timeoutMs = options.timeoutMs ?? DEFAULT_SAFE_FETCH_TIMEOUT_MS;
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const fetchFn = options.fetchImpl ?? dispatchFetch;
   const maxRedirects = options.maxRedirects ?? MAX_SAFE_FETCH_REDIRECTS;
   let method = options.method ?? "GET";
   let body = options.body;
@@ -1052,7 +1053,7 @@ export async function safeFetchBuffer(
 
   const initialOrigin = currentUrl.origin;
   const timeoutMs = options.timeoutMs ?? DEFAULT_SAFE_FETCH_TIMEOUT_MS;
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const fetchFn = options.fetchImpl ?? dispatchFetch;
 
   const controller = new AbortController();
   const onParentAbort = (): void => controller.abort();
@@ -1277,7 +1278,7 @@ export async function safeFetchStream(
 
   const initialOrigin = currentUrl.origin;
   const timeoutMs = options.timeoutMs ?? DEFAULT_SAFE_FETCH_TIMEOUT_MS;
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const fetchFn = options.fetchImpl ?? dispatchFetch;
 
   const controller = new AbortController();
   const onParentAbort = (): void => controller.abort();

@@ -24,6 +24,7 @@ import {
   isPlainRecord,
   sanitizeFeishuResponsePreview,
 } from "./client.js";
+import { dispatchFetch } from "../shared/dispatch-fetch.js";
 
 export const FEISHU_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FEISHU_IMAGE_TOTAL_MAX_BYTES = 20 * 1024 * 1024;
@@ -223,7 +224,7 @@ export async function fetchRemoteFeishuImage(
   options: FeishuRemoteImageFetchOptions = {},
 ): Promise<{ data: Buffer; finalUrl: string }> {
   const resolveHostIps = options.resolveHostIps ?? defaultResolveHostIps;
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const fetchFn = options.fetchImpl ?? dispatchFetch;
   const createDispatcher =
     options.createDispatcher ?? ((ip: string) => createPinnedIpDispatcher(ip));
   const timeoutMs = options.timeoutMs ?? FEISHU_IMAGE_FETCH_TIMEOUT_MS;

@@ -38,6 +38,7 @@ import {
   type SendTypingResp,
   SESSION_EXPIRED_ERRCODE,
 } from "./types.js";
+import { dispatchFetch } from "../../shared/dispatch-fetch.js";
 
 export const DEFAULT_LONG_POLL_TIMEOUT_MS = 35_000;
 export const DEFAULT_API_TIMEOUT_MS = 15_000;
@@ -351,7 +352,7 @@ async function executeIlinkJsonRequest<T extends { ret?: number; errcode?: numbe
   const wrappedFetch: typeof fetch = async (input, init) => {
     params.assertLeaseValid?.();
     requestDispatched = true;
-    const fn = params.fetchImpl ?? globalThis.fetch;
+    const fn = params.fetchImpl ?? dispatchFetch;
     return fn(input, init);
   };
 

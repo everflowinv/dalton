@@ -8,7 +8,7 @@
     "dalton-native-commands": "./dist/native-commands.mjs"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -21,7 +21,7 @@
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-gfm-table": "2.0.0",
     "micromark-extension-gfm-table": "2.1.2",
-    "undici": "6.21.0",
+    "undici": "8.10.2",
     "ws": "8.22.0"
   },
   "devDependencies": {

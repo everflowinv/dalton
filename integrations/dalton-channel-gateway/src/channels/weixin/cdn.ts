@@ -34,6 +34,7 @@ import {
   UploadMediaType,
   type WeixinPersistedAttachmentMeta,
 } from "./types.js";
+import { dispatchFetch } from "../../shared/dispatch-fetch.js";
 
 export const WEIXIN_CDN_UPLOAD_MAX_RETRIES = 3;
 export const WEIXIN_CDN_DOWNLOAD_TIMEOUT_MS = 30_000;
@@ -377,7 +378,7 @@ export async function downloadWeixinCdnAttachment(
   const wrappedDownloadFetch: typeof fetch | undefined = options.assertLeaseValid
     ? async (input, init) => {
         options.assertLeaseValid?.();
-        const fn = options.fetchImpl ?? globalThis.fetch;
+        const fn = options.fetchImpl ?? dispatchFetch;
         return fn(input, init);
       }
     : options.fetchImpl;
@@ -577,7 +578,7 @@ export async function uploadBufferToWeixinCdn(
   const wrappedUploadFetch: typeof fetch | undefined = options.assertLeaseValid
     ? async (input, init) => {
         options.assertLeaseValid?.();
-        const fn = options.fetchImpl ?? globalThis.fetch;
+        const fn = options.fetchImpl ?? dispatchFetch;
         return fn(input, init);
       }
     : options.fetchImpl;
