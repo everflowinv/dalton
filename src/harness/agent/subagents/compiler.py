@@ -41,6 +41,7 @@ from harness.agent.prompts import (
     workspace_path_vars,
 )
 from harness.agent.subagents.definition import SubagentDefinition
+from harness.config.plugins import unavailable_skills
 from src.dalton.content_assembly import resolve_discovered_servers_for_assembly  # DALTON-HOOK(standalone-core)
 from src.llms.model_identity import client_label, model_label
 
@@ -213,6 +214,7 @@ class SubagentCompiler:
         thread_id: str = "",
         config: AgentConfig | None = None,
         skill_registry: dict[str, SkillDefinition] | None = None,
+        skill_servers: Mapping[str, frozenset[str]] | None = None,
         skill_dirs: list[str] | None = None,
         project: ProjectContext | None = None,
         search_tool: Callable[..., Any] | None = None,
@@ -261,6 +263,11 @@ class SubagentCompiler:
         # authoritative when provided; None (bare/test construction) keeps the
         # global-registry behavior.
         self._skill_registry = skill_registry
+        own = {name for name, skill in (skill_registry or {}).items() if skill.origin == "user"}
+        self._skill_servers = {
+            name: servers for name, servers in (skill_servers or {}).items()
+            if name not in own
+        }
         self._skill_dirs = skill_dirs
         # A subagent whose search or connector access differs from the main
         # agent's runs its own copy of those tools. The builders take the
@@ -309,6 +316,7 @@ class SubagentCompiler:
             else None
         )
         model = resolved if resolved is not None else definition.model
+        withheld = self._withheld_skills(definition)
         sections = self._compute_sections(definition)
         roster = (
             self._build_tool_summary(definition)
@@ -330,6 +338,7 @@ class SubagentCompiler:
                 user_profile=self._user_profile,
                 memory=definition.memory,
                 mcp_servers=roster,
+                withheld_skills=withheld,
                 # File tools reach the memory files whether or not the file
                 # mount serves; code and shell reach them only through it.
                 files="filesystem" in bound or (runs_code and self._files_mounted),
@@ -361,8 +370,8 @@ class SubagentCompiler:
             assembled_desc = definition.description
         result: dict[str, Any] = {
             "name": definition.name,
-            "description": assembled_desc,
-            "system_prompt": self._resolve_prompt(definition, sections, guidance=guidance),
+            "description": assembled_desc,  # DALTON-HOOK(standalone-core)
+            "system_prompt": self._resolve_prompt(definition, sections, guidance=guidance, withheld=withheld),
             "tools": self._resolve_tools(definition),
         }
         if model is not None:
@@ -378,7 +387,8 @@ class SubagentCompiler:
     # ── Prompt resolution ─────────────────────────────────────────────
 
     def _resolve_prompt(
-        self, defn: SubagentDefinition, sections: dict[str, bool], *, guidance: str
+        self, defn: SubagentDefinition, sections: dict[str, bool], *, guidance: str,
+        withheld: frozenset[str] = frozenset(),
     ) -> str:
         """Resolve the system prompt based on priority.
 
@@ -393,7 +403,7 @@ class SubagentCompiler:
         prompt is one cached prefix for every user of a definition.
         """
         loader = get_loader()
-        preloaded = self._load_preloaded_skills(defn)
+        preloaded = self._load_preloaded_skills(defn, withheld)
 
         # 1. Raw custom prompt — bypass all rendering
         # DALTON-HOOK(subagent-workspace-root): route all three prompt branches to a shared exit.
@@ -422,7 +432,7 @@ class SubagentCompiler:
                 feature_enabled=(
                     self._config.feature_enabled if self._config is not None else _no_feature_on
                 ),
-                skills=frozenset(self._skill_registry or ()),
+                skills=frozenset(self._skill_registry or ()) - withheld,
                 research_writing=self._research_writing_enabled,  # DALTON-HOOK(research-writing)
             )
             template_kwargs.update(
@@ -625,13 +635,28 @@ class SubagentCompiler:
             registry, mode="full", servers=allowed, preferred=defn.preferred_connectors
         )
 
-    def _load_preloaded_skills(self, defn: SubagentDefinition) -> str:
+    def _withheld_skills(self, defn: SubagentDefinition) -> frozenset[str]:
+        if not self._skill_servers:
+            return frozenset()
+        available = set()
+        if "execute_code" in defn.tools and self._registry is not None:
+            available.update(self._registry.tools_by_server)
+            allowed = self._allowed_servers(defn)
+            if allowed is not None:
+                available.intersection_update(allowed)
+        return unavailable_skills(self._skill_servers, available)
+
+    def _load_preloaded_skills(
+        self, defn: SubagentDefinition, withheld: frozenset[str]
+    ) -> str:
         """Load SKILL.md content for preloaded skills."""
         if not defn.preload_skills:
             return ""
         discovered_servers = resolve_discovered_servers_for_assembly(self._skill_assembly_mcp_registry)  # DALTON-HOOK(standalone-core)
         parts: list[str] = []
         for skill_name in defn.preload_skills:
+            if skill_name in withheld:
+                continue
             content = load_skill_content(
                 skill_name, self._skill_dirs, registry=self._skill_registry, discovered_servers=discovered_servers  # DALTON-HOOK(standalone-core)
             )

@@ -37,6 +37,8 @@ features:
     enabled: false
   drive:
     enabled: false
+  finder_sync:
+    enabled: false
   teams:
     enabled: false
   shared_workspaces:

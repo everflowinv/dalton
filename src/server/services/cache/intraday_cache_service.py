@@ -7,7 +7,7 @@ Key improvements over the previous flat-TTL, full-refetch approach:
 - **Market hours gating** skips refresh when market is closed.
 - **Date-free cache keys** for live queries enable cross-request sharing.
 
-The delta-refresh / pinning / dual-read core is shared with DailyCacheService
+The delta-refresh / pinning / canonical-read core is shared with DailyCacheService
 via :class:`_SeriesCacheCore`; this module owns the intraday specifics —
 interval-aware TTL, the structural discard classifier, and the batch API.
 """
@@ -24,8 +24,10 @@ from src.data_client.instrument_clock import clock_for
 from src.server.services.cache._ohlcv_envelope import (
     _is_stale_date,
     _needs_refresh,
-    bars_from,
+    bars_in_window,
+    hole_due,
     is_watermark_stale,
+    series_publisher,
     window_covers,
 )
 from src.server.services.cache._series_cache_core import (
@@ -71,6 +73,10 @@ def _should_discard_envelope(
       stagnation or overnight freeze).
     - Day-boundary: cached as ``complete`` but market is now active.
     - Coverage gap: first bar is significantly after market open.
+
+    A hole a backfill left (``refetch``) is not among them: a read whose
+    series is otherwise fine fetches whole for it (:func:`hole_due`) and
+    serves the series as it is when that fetch fails.
 
     ``is_live`` gates the stale-date + stale-watermark + day-boundary checks.
     Pass ``False`` for historical envelopes (cache keys with explicit
@@ -120,7 +126,12 @@ logger = logging.getLogger(__name__)
 
 
 def _publisher(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
-    """The publisher a stored series names; None for no series."""
+    """Who published a stored series (:func:`series_publisher`); None for no series."""
+    return series_publisher((envelope or {}).get("header"))
+
+
+def _entry(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The chain entry a stored series came through; None for no series."""
     return ((envelope or {}).get("header") or {}).get("publisher")
 
 
@@ -196,6 +207,7 @@ class IntradayFetchResult:
     # the wire Series header without a second cache read.
     header: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+    end_trimmed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -262,13 +274,6 @@ class IntradayCacheService(_SeriesCacheCore):
             is_index=is_index, user_id=user_id,
         )
 
-    def _legacy_key(
-        self, symbol, interval, from_date, to_date, source, is_index,
-    ) -> str:
-        if is_index:
-            return IntradayCacheKeyBuilder.index_key(symbol, interval, from_date, to_date, source=source)
-        return IntradayCacheKeyBuilder.stock_key(symbol, interval, from_date, to_date, source=source)
-
     # -- public API -------------------------------------------------------
 
     async def get_stock_intraday(
@@ -321,7 +326,7 @@ class IntradayCacheService(_SeriesCacheCore):
         cache_key, envelope = await self._find_cached(
             normalized, interval, from_date, to_date, is_index, live=live,
         )
-        clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
+        clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope), _entry(envelope))
         is_live = IntradayCacheKeyBuilder._is_live(to_date) if live is None else live
         if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info(
@@ -330,6 +335,8 @@ class IntradayCacheService(_SeriesCacheCore):
             )
             envelope = None
 
+        # The series a read fetches whole for a hole, served if that fails.
+        warm = None
         if envelope is not None:
             bars = envelope["bars"]
             watermark = envelope.get("watermark")
@@ -350,7 +357,11 @@ class IntradayCacheService(_SeriesCacheCore):
             # partial/stale envelopes are discarded promptly even if the soft
             # TTL hasn't elapsed yet. Historical envelopes skip the live-only
             # checks via is_live=False.
-            if _should_discard_envelope(envelope, interval=interval, elapsed=elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock):
+            discard = _should_discard_envelope(envelope, interval=interval, elapsed=elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock)
+            # A hole live ticks keep fresh asks for a whole fetch once per
+            # cooldown; the series stays servable if that fetch fails.
+            repair = not discard and hole_due(envelope, interval)
+            if discard or repair:
                 # Use per-key lock to prevent concurrent sync re-fetches
                 # (multiple requests seeing the same stale envelope).
                 lock = self._get_refresh_lock(cache_key)
@@ -362,17 +373,15 @@ class IntradayCacheService(_SeriesCacheCore):
                     )
                     # Judged on its own publisher's clock: another source may have filled it.
                     fresh_clock = (
-                        await self._series_clock(normalized, interval, is_index, _publisher(fresh))
+                        await self._series_clock(normalized, interval, is_index, _publisher(fresh), _entry(fresh))
                         if fresh is not None else None
                     )
                     if fresh_clock is not None and (not is_live or window_covers(fresh, from_date, fresh_clock)):
                         fresh_elapsed = time.time() - fresh.get("fetched_at", 0)
-                        if not _should_discard_envelope(fresh, interval=interval, elapsed=fresh_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=fresh_clock):
+                        if not _should_discard_envelope(fresh, interval=interval, elapsed=fresh_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=fresh_clock) and not hole_due(fresh, interval):
                             envelope = fresh
                             clock = fresh_clock
                             bars = fresh["bars"]
-                            watermark = fresh.get("watermark")
-                            complete = fresh.get("complete", False)
                             refreshed = True
                     if not refreshed:
                         logger.info(
@@ -380,6 +389,8 @@ class IntradayCacheService(_SeriesCacheCore):
                             normalized, interval, len(bars),
                             bars[0].get("time") if bars else None,
                         )
+                        if repair:
+                            warm = (cache_key, envelope, clock)
                         envelope = None
             elif _needs_refresh(envelope, base_ttl, interval=interval, is_live=is_live, symbol=normalized, is_index=is_index, clock=clock):
                 if is_live:
@@ -397,19 +408,24 @@ class IntradayCacheService(_SeriesCacheCore):
                     envelope = None
 
             if envelope is not None:
+                window = bars_in_window(
+                    bars, from_date, to_date, clock,
+                    header=envelope.get("header"), complete=envelope.get("complete", False),
+                )
                 return IntradayFetchResult(
                     symbol=normalized,
                     interval=interval,
-                    data=bars_from(bars, from_date, clock),
+                    data=window.data,
+                    watermark=window.watermark,
+                    complete=window.complete,
+                    header=window.header,
+                    end_trimmed=window.end_trimmed,
                     cached=True,
                     ttl_remaining=ttl_remaining,
                     background_refresh_triggered=bg_triggered,
                     cache_key=cache_key,
-                    watermark=watermark,
-                    complete=complete,
                     market_phase=phase,
                     truncated=envelope.get("truncated"),
-                    header=envelope.get("header"),
                 )
 
         # --- Cache miss: full fetch (pinned publisher first) ---
@@ -427,22 +443,48 @@ class IntradayCacheService(_SeriesCacheCore):
                 normalized, interval, len(data), new_envelope["header"]["publisher"],
                 first_t, last_t, cache_key,
             )
+            window = bars_in_window(
+                data, from_date, to_date, clock,
+                header=new_envelope.get("header"), complete=new_envelope.get("complete", False),
+            )
             return IntradayFetchResult(
                 symbol=normalized,
                 interval=interval,
-                data=bars_from(data, from_date, clock),
+                data=window.data,
+                watermark=window.watermark,
+                complete=window.complete,
+                header=window.header,
+                end_trimmed=window.end_trimmed,
                 cached=False,
                 ttl_remaining=new_envelope["stored_ttl"],
                 background_refresh_triggered=False,
                 cache_key=cache_key,
-                watermark=new_envelope["header"]["watermark"],
-                complete=new_envelope["complete"],
                 market_phase=phase,
                 truncated=truncated,
-                header=new_envelope["header"],
             )
 
         except Exception as e:
+            if warm is not None:
+                # The whole fetch for a hole failed: the series is served as
+                # it was, and the attempt starts the hole's cooldown.
+                warm_key, kept, kept_clock = warm
+                logger.warning("Cache %s %s: whole fetch for a hole failed (%s); serving the cached series", normalized, interval, e)
+                await self._note_repair(warm_key)
+                window = bars_in_window(
+                    kept["bars"], from_date, to_date, kept_clock,
+                    header=kept.get("header"), complete=kept.get("complete", False),
+                )
+                return IntradayFetchResult(
+                    symbol=normalized, interval=interval,
+                    data=window.data,
+                    watermark=window.watermark,
+                    complete=window.complete,
+                    header=window.header,
+                    end_trimmed=window.end_trimmed,
+                    cached=True,
+                    ttl_remaining=None, background_refresh_triggered=False, cache_key=warm_key,
+                    market_phase=phase, truncated=kept.get("truncated"),
+                )
             logger.error(f"Failed to fetch intraday data for {symbol}: {e}")
             return IntradayFetchResult(
                 symbol=normalized,
@@ -504,6 +546,9 @@ class IntradayCacheService(_SeriesCacheCore):
 
         # Phase 1: parallel cache lookups (try all source-namespaced keys)
         cache_misses: List[str] = []
+        # Symbols whose cached series is fetched whole for a hole, kept to
+        # serve if that fetch fails.
+        warm: Dict[str, Tuple[str, Dict[str, Any], Any]] = {}
         # cache_key resolved per symbol (set during hit or fetch)
         resolved_keys: Dict[str, str] = {}
 
@@ -533,14 +578,19 @@ class IntradayCacheService(_SeriesCacheCore):
 
             if envelope is not None:
                 env_elapsed = time.time() - envelope.get("fetched_at", 0)
-                clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
+                clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope), _entry(envelope))
                 if (
                     (is_live and not window_covers(envelope, from_date, clock))
                     or _should_discard_envelope(envelope, interval=interval, elapsed=env_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock)
                 ):
                     cache_misses.append(sym)
                     return
-                results[normalized] = bars_from(envelope["bars"], from_date, clock)
+                if hole_due(envelope, interval):
+                    # Fetched whole below, and served as it is if that fails.
+                    warm[sym] = (key, envelope, clock)
+                    cache_misses.append(sym)
+                    return
+                results[normalized] = bars_in_window(envelope["bars"], from_date, to_date, clock).data
                 resolved_keys[sym] = key
                 cache_hits += 1
                 # Historical windows never background-delta-refresh: the delta
@@ -570,9 +620,15 @@ class IntradayCacheService(_SeriesCacheCore):
                             key, normalized, interval, from_date, to_date, is_index, user_id,
                             phase=phase, clock=clock, base_ttl=base_ttl,
                         )
-                        results[normalized] = bars_from(data, from_date, clock)
+                        results[normalized] = bars_in_window(data, from_date, to_date, clock).data
 
                     except Exception as e:
+                        if sym in warm:
+                            warm_key, kept, kept_clock = warm[sym]
+                            logger.warning("Whole fetch for a hole in %s failed (%s); serving the cached series", sym, e)
+                            await self._note_repair(warm_key)
+                            results[normalized] = bars_in_window(kept["bars"], from_date, to_date, kept_clock).data
+                            return
                         logger.error(f"Failed to fetch {sym}: {e}")
                         errors[sym.lstrip("^").upper()] = str(e)
 

@@ -9,6 +9,7 @@ import pytest
 
 from harness.config.plugins import SkillNeeds
 from src.server.app import skills as skills_app
+from src.server.database.account_disables import AccountDisables
 from src.server.services.user_skills import Audience
 
 # DALTON-HOOK(wakeups): listings read the reader's feature flags; no prefs database here
@@ -30,6 +31,8 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         "disabled_builtins": [],
         "overrides": [],
         "bundle_state": [],
+        "account_disables": [],
+        "disabled_servers": [],
         "user_skills": [],
     }
 
@@ -47,8 +50,10 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         flags: Any = None,
         shared: Any = None,
         sender: str | None = None,
-        without: Any = None,
+        access: Any = None,
+        disabled_servers: Any = None,
     ) -> Audience:
+        recorded_calls["disabled_servers"].append(disabled_servers)
         recorded_calls["skill_audience"].append(owner_id_arg)
         return Audience(
             needs={
@@ -67,13 +72,21 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         recorded_calls["overrides"].append(uid)
         return {"shared-platform-skill": "owner-cmd"} if uid == owner_id else {}
 
+    visitor_disables = AccountDisables(bundles=frozenset(), servers=frozenset({"scrape"}))
+
+    async def _fake_account_disables(uid: str) -> AccountDisables:
+        recorded_calls["account_disables"].append(uid)
+        return visitor_disables
+
     async def _fake_bundle_state(uid: str) -> skills_app._BundleState:
         recorded_calls["bundle_state"].append(uid)
-        return skills_app._BundleState(owners={}, disabled=frozenset())
+        return skills_app._BundleState(
+            owners={}, disables=AccountDisables(bundles=frozenset(), servers=frozenset())
+        )
 
-    async def _fake_ws_disables(ws_id: str) -> set[str]:
+    async def _fake_ws_exclusions(ws_id: str) -> tuple[set[str], frozenset[str]]:
         assert ws_id == workspace_id
-        return set()
+        return set(), frozenset()
 
     async def _fake_list_user_skills(uid: str, *, workspace_id: str | None = None) -> list[dict[str, Any]]:
         recorded_calls["user_skills"].append((uid, workspace_id))
@@ -122,7 +135,8 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
     monkeypatch.setattr(skills_app, "get_disabled_builtin_skills", create_autospec(skills_app.get_disabled_builtin_skills, side_effect=_fake_disabled_builtins))
     monkeypatch.setattr(skills_app, "get_skill_command_overrides", create_autospec(skills_app.get_skill_command_overrides, side_effect=_fake_overrides))
     monkeypatch.setattr(skills_app, "_bundle_state", create_autospec(skills_app._bundle_state, side_effect=_fake_bundle_state))
-    monkeypatch.setattr(skills_app, "list_workspace_skill_disables", create_autospec(skills_app.list_workspace_skill_disables, side_effect=_fake_ws_disables))
+    monkeypatch.setattr(skills_app, "list_account_disables", create_autospec(skills_app.list_account_disables, side_effect=_fake_account_disables))
+    monkeypatch.setattr(skills_app, "workspace_skill_exclusions", create_autospec(skills_app.workspace_skill_exclusions, side_effect=_fake_ws_exclusions))
     monkeypatch.setattr(skills_app, "list_user_skills", create_autospec(skills_app.list_user_skills, side_effect=_fake_list_user_skills))
     monkeypatch.setattr(skills_app, "list_enabled_user_skills", create_autospec(skills_app.list_enabled_user_skills, side_effect=_fake_list_enabled_user_skills))
 
@@ -159,4 +173,7 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
     assert recorded_calls["disabled_builtins"] == [owner_id, owner_id]
     assert recorded_calls["overrides"] == [owner_id, owner_id]
     assert recorded_calls["bundle_state"] == [owner_id, owner_id]
+    # MCP availability uses the visitor's own account disables, not the owner's
+    assert recorded_calls["account_disables"] == [visitor_id, visitor_id]
+    assert all("scrape" in set(off or ()) for off in recorded_calls["disabled_servers"])
     assert all(uid == owner_id for uid, _ws in recorded_calls["user_skills"])

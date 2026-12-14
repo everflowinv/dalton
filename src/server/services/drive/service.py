@@ -91,6 +91,7 @@ __all__ = [
     "maintain",
     "holding",
     "list_dir",
+    "live_paths",
     "mkdir",
     "move",
     "move_between",
@@ -357,6 +358,13 @@ async def listed(user_id: str, listing: Listing = "files") -> list[tuple[Space, 
 # --- reads ----------------------------------------------------------------
 
 
+async def live_paths(space: Space, entry_ids: list[str]) -> dict[str, str | None]:
+    """Only an explicit null confirms that the ID is no longer live in this space."""
+    ids = [canonical_id(value, "No such entry") for value in entry_ids]
+    paths = await reads.live_paths(space.space_id, ids)
+    return {key: paths.get(key) for key in ids}
+
+
 async def stat(
     space: Space, path: str | None = None, *, entry_id: str | None = None, conn=None
 ) -> Entry:
@@ -399,8 +407,18 @@ async def _folder(space: Space, path: str) -> str:
     return folder.path
 
 
-async def list_dir(space: Space, path: str = "") -> list[Entry]:
-    return await reads.children(space.space_id, await _folder(space, path))
+async def list_dir(
+    space: Space, path: str = "", *, expected_parent_id: str | None = None
+) -> list[Entry]:
+    if expected_parent_id is None:
+        return await reads.children(space.space_id, await _folder(space, path))
+    # A move can replace a folder between stat and the children query.
+    # Both reads must describe the same committed version of the tree.
+    async with reads.snapshot() as conn:
+        folder = await stat(space, path, conn=conn)
+        if folder.kind != "folder" or folder.entry_id != expected_parent_id:
+            raise DriveError("changed", "This path no longer names the folder you opened")
+        return await reads.children(space.space_id, folder.path, conn=conn)
 
 
 async def tree(space: Space, path: str = "") -> list[Entry]:
@@ -671,6 +689,8 @@ async def write(
     data: bytes,
     *,
     actor: Actor,
+    expected_entry_id: str | None = None,
+    expected_parent_id: str | None = None,
     if_match: str | None = None,
     if_none_match: bool = False,
     note: str | None = None,
@@ -716,6 +736,8 @@ async def write(
                 path,
                 ref,
                 actor,
+                expected_entry_id=expected_entry_id,
+                expected_parent_id=expected_parent_id,
                 if_match=if_match,
                 if_none_match=if_none_match,
                 bounds=bounds,
@@ -729,6 +751,8 @@ async def write(
         actor,
         data=None if stored else data,
         blob_user_id=blob_user_id,
+        expected_entry_id=expected_entry_id,
+        expected_parent_id=expected_parent_id,
         if_match=if_match,
         if_none_match=if_none_match,
         note=note,
@@ -752,6 +776,8 @@ async def save(
     *,
     data: bytes | None = None,
     blob_user_id: str | None = None,
+    expected_entry_id: str | None = None,
+    expected_parent_id: str | None = None,
     if_match: str | None = None,
     if_none_match: bool = False,
     note: str | None = None,
@@ -769,6 +795,8 @@ async def save(
             actor,
             data=data,
             blob_user_id=blob_user_id,
+            expected_entry_id=expected_entry_id,
+            expected_parent_id=expected_parent_id,
             if_match=if_match,
             if_none_match=if_none_match,
             note=note_of(note),
@@ -785,6 +813,8 @@ async def room_for(
     ref: ContentRef,
     actor: Actor,
     *,
+    expected_entry_id: str | None = None,
+    expected_parent_id: str | None = None,
     if_match: str | None,
     if_none_match: bool,
     bounds: Limits,
@@ -805,6 +835,8 @@ async def room_for(
             ref,
             actor,
             blob_user_id=space.bytes_owner,
+            expected_entry_id=expected_entry_id,
+            expected_parent_id=expected_parent_id,
             if_match=if_match,
             if_none_match=if_none_match,
             note=note_of(note),
@@ -812,9 +844,9 @@ async def room_for(
     )
 
 
-async def mkdir(space: Space, path: str) -> Entry:
+async def mkdir(space: Space, path: str, *, expected_parent_id: str | None = None) -> Entry:
     async with changing(space) as tx:
-        return await tx.mkdir(normalize(path))
+        return await tx.mkdir(normalize(path), expected_parent_id=expected_parent_id)
 
 
 async def move(space: Space, src: str, dst: str) -> Entry:

@@ -39,7 +39,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("LangAlpha", "You are LangAlpha Agent, created by Ginlix AI."),
         "the default name and first sentence themselves",
     ),
-    "src/data_client/langalpha_data/cn_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
+    "src/data_client/langalpha_data/bars_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
     "src/data_client/langalpha_data/mcp_client.py": (
         (
             "LangAlpha Data client not initialized",
@@ -74,8 +74,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
             "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).",
             "Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``.",
             "LangAlpha Data refused the credential for %s: %s",
-            "LangAlpha Data CN daily unavailable for %s: %s",
-            "LangAlpha Data CN daily failed for %s",
+            "LangAlpha Data CN daily",
         ),
         _DATA_SERVICE,
     ),
@@ -197,16 +196,13 @@ WAITING: dict[str, int] = {
 # intentionally mention LangAlpha as the upstream base or User-Agent.
 _DALTON_BRAND_KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
     # market-data-fallback: the OHLCV tool's docstring names the yfinance step
-    # Dalton inserts between LangAlpha Data and FMP; the rest is upstream's list.
+    # Dalton inserts between LangAlpha Data and FMP; the rest is derived from upstream's KEEPS.
     "plugins/langalpha_market_data/price_data_mcp_server.py": (
-        (
-            _NOT_CONFIGURED.format("Short"),
-            "LangAlpha Data request failed",
-            "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → yfinance → FMP fallback (global).",
-            "Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``.",
-            "LangAlpha Data refused the credential for %s: %s",
-            "LangAlpha Data CN daily unavailable for %s: %s",
-            "LangAlpha Data CN daily failed for %s",
+        tuple(
+            "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → yfinance → FMP fallback (global)."
+            if s == "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global)."
+            else s
+            for s in KEEPS["plugins/langalpha_market_data/price_data_mcp_server.py"][0]
         ),
         _DATA_SERVICE,
     ),

@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   updateThread: vi.fn(),
   toast: vi.fn(),
   defaultModel: 'model-default' as string | null,
+  saved: 'model-default',
   /** The Default a Chief of Staff turn starts on, where it is not the account's. */
   chiefOfStaffDefault: null as string | null,
   /** The thread the Default was last asked for, where the row follows it. */
@@ -57,7 +58,7 @@ vi.mock('../../utils/api', () => ({
 }));
 
 vi.mock('@/hooks/useSlotDefaultModels', () => ({
-  useDefaultModel: () => mocks.defaultModel,
+  useAccountDefaultModels: () => ({ saved: mocks.saved, effective: mocks.defaultModel }),
 }));
 
 vi.mock('@/hooks/useTurnModels', () => ({
@@ -189,6 +190,7 @@ describe('useThreadModel', () => {
     mocks.updateThread.mockReset();
     mocks.toast.mockReset();
     mocks.defaultModel = 'model-default';
+    mocks.saved = 'model-default';
     mocks.chiefOfStaffDefault = null;
     mocks.catalogModelNames = new Set();
     mocks.metadata = undefined;
@@ -303,6 +305,7 @@ describe('useThreadModel', () => {
       expect(own.result.current.model).toBe('model-thread');
 
       mocks.defaultModel = 'model-default';
+    mocks.saved = 'model-default';
       const following = setup({}, row(null));
       expect(following.result.current.model).toBe('model-default');
       mocks.defaultModel = 'model-gamma';
@@ -553,6 +556,16 @@ describe('useThreadModel', () => {
   });
 
   describe('the default offer', () => {
+    it('names the saved default when a plan change temporarily replaces it', () => {
+      mocks.saved = 'model-paid';
+      mocks.defaultModel = 'model-deployment';
+      const picked = setup({ initialModel: 'model-beta' }, null);
+      expect(picked.result.current.offer).toEqual({ model: 'model-beta', defaultModel: 'model-paid' });
+      for (const initialModel of [mocks.saved, mocks.defaultModel]) {
+        expect(setup({ initialModel }, null).result.current.offer).toBeNull();
+      }
+    });
+
     it('follows a pick while the composer shows it, until dismissed for the thread', async () => {
       mocks.updateThread.mockResolvedValue(row('model-beta'));
       const { result, queryClient } = setup();
@@ -1141,6 +1154,7 @@ describe('useThreadModel', () => {
       mocks.seriesCatalog = NEON_CATALOG;
       mocks.rawMetadata = NEON_RAW_META;
       mocks.defaultModel = 'gemini-4-neon-high-oauth';
+      mocks.saved = 'gemini-4-neon-high-oauth';
       mocks.updateThread.mockResolvedValueOnce({
         thread_id: THREAD,
         llm_model: 'gemini-4-neon-low-oauth',
@@ -1172,6 +1186,7 @@ describe('useThreadModel', () => {
       mocks.seriesCatalog = NEON_CATALOG;
       mocks.rawMetadata = NEON_RAW_META;
       mocks.defaultModel = 'other-model';
+      mocks.saved = 'other-model';
       mocks.updateThread.mockResolvedValueOnce(row('gemini-4-neon-medium-oauth'));
       mocks.updateThread.mockResolvedValueOnce(row('gemini-4-neon-low-oauth'));
 

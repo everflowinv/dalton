@@ -32,7 +32,7 @@ import {
   inspectSavedAntigravityModel,
   sameAntigravitySeries,
 } from '@/lib/antigravitySeries';
-import { useDefaultModel } from '@/hooks/useSlotDefaultModels';
+import { useAccountDefaultModels } from '@/hooks/useSlotDefaultModels';
 import { useSeededModel } from '@/hooks/useSeededModel';
 import { useTurnDefaultModel } from '@/hooks/useTurnModels';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
@@ -130,7 +130,7 @@ export function useThreadModel({
   const queryClient = useQueryClient();
   const { catalogModelNames, metadata, customModels, rawApiResponse, seriesCatalog } = useAllModels();
   const rawMetadata = rawApiResponse?.model_metadata ?? metadata;
-  const defaultModel = useDefaultModel();
+  const { saved, effective: defaultModel } = useAccountDefaultModels();
   const lapsedOf = useLapsedSignIn();
   const liveThreadId = threadId && threadId !== '__default__' ? threadId : null;
 
@@ -1127,8 +1127,11 @@ export function useThreadModel({
     : null;
   const gap = lapsedOf(model);
   const lapsed: LapsedSignIn | null = model && gap ? { model, ...gap } : null;
-  const offer: DefaultModelOffer | null = offered && offered === model && defaultModel && offered !== defaultModel
-    ? { model: offered, defaultModel }
+  // A plan or account rule can temporarily replace the starting model. A
+  // default change still replaces the saved slot and moves threads on it.
+  const offer: DefaultModelOffer | null = offered && offered === model
+    && defaultModel && offered !== defaultModel && saved && offered !== saved
+    ? { model: offered, defaultModel: saved }
     : null;
 
   // Said while the composer shows the Default it fell back to in its place,

@@ -2114,13 +2114,15 @@ class TestSkillsListingAccess:
     skill write keeps the strict owner check."""
 
     def _listing_patches(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.server.database.account_disables import AccountDisables
+
         for name, returns in (
             ("get_disabled_builtin_skills", set()),
             ("get_skill_command_overrides", {}),
-            ("list_workspace_skill_disables", set()),
+            ("workspace_skill_exclusions", (set(), frozenset())),
             ("list_user_skills", []),
             ("list_enabled_user_skills", []),
-            ("list_account_disables", SimpleNamespace(bundles=set())),
+            ("list_account_disables", AccountDisables(bundles=frozenset(), servers=frozenset())),
         ):
             monkeypatch.setattr(
                 skills_app,
@@ -2885,11 +2887,13 @@ class TestSkillsOwnerIdentityReads:
             mock = create_autospec(getattr(skills_app, fn_name), side_effect=_list)
             mocks[fn_name] = mock
             monkeypatch.setattr(skills_app, fn_name, mock)
+        from src.server.database.account_disables import AccountDisables
+
         for name, returns in (
             ("get_disabled_builtin_skills", set()),
             ("get_skill_command_overrides", {}),
-            ("list_workspace_skill_disables", set()),
-            ("list_account_disables", SimpleNamespace(bundles=set())),
+            ("workspace_skill_exclusions", (set(), frozenset())),
+            ("list_account_disables", AccountDisables(bundles=frozenset(), servers=frozenset())),
         ):
             monkeypatch.setattr(
                 skills_app,

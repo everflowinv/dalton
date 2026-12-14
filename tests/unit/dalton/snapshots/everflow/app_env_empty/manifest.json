@@ -1102,6 +1102,8 @@
       "enabled": true,
       "env_keys": [
         "FMP_API_KEY",
+        "LANGALPHA_DATA_BARS_DAILY_MARKETS",
+        "LANGALPHA_DATA_BARS_INTRADAY_MARKETS",
         "LANGALPHA_DATA_URL"
       ],
       "header_keys": [],

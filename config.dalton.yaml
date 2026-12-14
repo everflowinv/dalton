@@ -99,6 +99,9 @@ features:
   # docs/dalton/OPERATIONS.md.
   drive:
     enabled: false
+  # SYNC22a (#1012/#1028): keep macOS Finder sync off alongside Drive.
+  finder_sync:
+    enabled: false
   # Keep upstream teams / shared workspaces / org libraries / org connectors off
   # in Dalton production; Dalton uses colleague sharing instead.
   teams:

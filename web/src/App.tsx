@@ -29,6 +29,7 @@ import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
 import { setupSkipped } from './hooks/useSetupGate';
 import { shellTarget } from './pages/Setup/answers/gate';
+import { useFinderSync } from './lib/finder';
 import { canAddThisMac, isDesktopShell } from './lib/desktop';
 import { ExternalRedirect } from './components/ExternalRedirect';
 import { isPlatformMode, APP_ENTRY_PATH } from './config/hostMode';
@@ -551,6 +552,7 @@ function AppearanceSync() {
 
 function App() {
   const { isLoggedIn, isInitialized, userId, needsBootstrap } = useAuth(); // DALTON-HOOK(standalone-core): route unbootstrapped local deployments to /setup/admin
+  useFinderSync(isInitialized, isLoggedIn ? userId : null);
   const packPublicRoutes = usePackPublicRoutes();
   // DALTON-HOOK(channel-links): preserve validated in-app deep link (?redirect=) across login redirect
   const location = useLocation();

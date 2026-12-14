@@ -92,6 +92,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async () => {
 
 vi.mock('@/hooks/useSlotDefaultModels', () => ({
   useDefaultModel: () => 'model-default',
+  useAccountDefaultModels: () => ({ saved: 'model-default', effective: 'model-default' }),
 }));
 
 vi.mock('@/hooks/useTurnModels', () => ({

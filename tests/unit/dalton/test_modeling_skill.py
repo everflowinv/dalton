@@ -154,12 +154,14 @@ async def test_dalton_model_stays_enabled_when_dependents_are_enabled(tmp_path: 
     """Modeling Batch 2 r2 (#2): dalton-full-coverage and dalton-earnings-deep
     declare `dalton-model` in `requires`, so disabling `dalton-model` alone
     keeps it synced in the sandbox while either dependent stays enabled."""
+    from unittest.mock import create_autospec
+
     from harness.agent.middleware.skills.dalton_registry import DALTON_SKILL_DEFINITIONS
     from harness.agent.middleware.skills.registry import (
         builtin_skills,
         resolve_disabled_skills,
     )
-    from harness.core.sandbox.assets import _collect_local_skill_names
+    from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
     layer = "dalton-model"
     expected_dependents = {"dalton-full-coverage", "dalton-earnings-deep"}
@@ -184,13 +186,21 @@ async def test_dalton_model_stays_enabled_when_dependents_are_enabled(tmp_path: 
         skill_dir.mkdir()
         (skill_dir / "SKILL.md").write_text("body", encoding="utf-8")
 
-    kept = await _collect_local_skill_names([str(tmp_path)], disabled=frozenset({layer}))
+    async def _delivered(disabled: frozenset[str]) -> set[str]:
+        sandbox = _make_sandbox()
+        sandbox._read_unified_manifest = create_autospec(
+            sandbox._read_unified_manifest,
+            return_value=await _setup_manifest(sandbox),
+        )
+        await sandbox.sync_sandbox_assets(
+            skill_dirs=[str(tmp_path)], disabled_skills=disabled
+        )
+        return sandbox._prune_remote_skills.await_args.args[0]
+
+    kept = await _delivered(frozenset({layer}))
     assert kept == {layer, *expected_dependents}
 
-    removed = await _collect_local_skill_names(
-        [str(tmp_path)],
-        disabled=frozenset({layer, *dependents}),
-    )
+    removed = await _delivered(frozenset({layer, *dependents}))
     assert layer not in removed
     assert not (expected_dependents & removed)
 

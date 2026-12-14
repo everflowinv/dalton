@@ -23,8 +23,14 @@ from .utils import finite_or_none, format_percentage
 from src.data_client import get_market_data_provider
 from src.data_client.fallbacks import unrecorded
 from src.data_client.freshness import Freshness, FreshnessLabel, measure_bars, measure_daily
+from src.data_client.base import credited_to, stated_of
 from src.data_client.market_data_provider import symbol_market  # DALTON-HOOK(stock-move-upgrade)
-from src.data_client.normalize import listing_currency, series_in_progress, series_lineage
+from src.data_client.normalize import (
+    StatedLineage,
+    listing_currency,
+    series_in_progress,
+    series_lineage,
+)
 from src.data_client.langalpha_data.directory import display_names
 from src.packs.finance.market_hours import interval_seconds  # DALTON-HOOK(stock-move-upgrade)
 from market_protocol import AssetClass, PriceTreatment, market_of  # DALTON-HOOK(stock-move-upgrade)
@@ -400,9 +406,9 @@ def _chart_freshness_line(ref, freshness: Freshness) -> Optional[str]:
     return line
 
 
-# A CN daily series is Tushare's forward-adjusted one where it serves and a
-# fallback's unadjusted or split-only one where it does not. They differ by
-# every dividend since, so the agent must know which it holds before comparing.
+# A CN daily series may be forward-adjusted, split-only or unadjusted, by what
+# its series states or its source declares, and the treatments differ by every
+# dividend since, so the agent must know which it holds before comparing.
 _TREATMENT_WORDS = {
     PriceTreatment.RAW: "unadjusted",
     PriceTreatment.SPLIT_ADJUSTED: "adjusted for splits only",
@@ -410,11 +416,12 @@ _TREATMENT_WORDS = {
 }
 
 
-def _treatment_line(source: Optional[str], ref) -> str:
-    """The header line naming the daily rows' price treatment; empty with no source."""
+def _treatment_line(source: Optional[str], ref, stated: Optional[StatedLineage]) -> str:
+    """The header line naming the daily rows' price treatment, as the series
+    *stated* it else as *source* declares it; empty with no source."""
     if not source:
         return ""
-    words = _TREATMENT_WORDS.get(series_lineage(source, ref)[0])
+    words = _TREATMENT_WORDS.get(series_lineage(source, ref, stated)[0])
     return f"**Prices:** {words}, from {source}\n" if words else ""
 
 
@@ -509,10 +516,11 @@ async def fetch_daily_prices(
 
         # Fetch daily bars via provider chain (LangAlpha Data → FMP fallback)
         if start_date or end_date:
-            raw_bars, daily_source, _ = await provider.get_daily_with_source(
+            daily = await provider.get_daily_with_source(
                 symbol, from_date=start_date, to_date=end_date,
                 is_index=is_index, user_id=user_id,
             )
+            raw_bars = daily[0]
             results = _normalize_market_bars(raw_bars, symbol)
         else:
             if limit:
@@ -522,23 +530,28 @@ async def fetch_daily_prices(
                 days_back = int(limit * 1.5) + 14
                 start = end - timedelta(days=days_back)
 
-                raw_bars, daily_source, _ = await provider.get_daily_with_source(
+                daily = await provider.get_daily_with_source(
                     symbol, from_date=start.isoformat(), to_date=end.isoformat(),
                     is_index=is_index, user_id=user_id,
                 )
+                raw_bars = daily[0]
                 results = _normalize_market_bars(raw_bars, symbol)
 
                 # Apply limit after fetching (results are newest-first)
                 if results and len(results) > limit:
                     results = results[:limit]
             else:
-                raw_bars, daily_source, _ = await provider.get_daily_with_source(
+                daily = await provider.get_daily_with_source(
                     symbol, is_index=is_index, user_id=user_id
                 )
+                raw_bars = daily[0]
                 results = _normalize_market_bars(raw_bars, symbol)
 
+        # Credit who published the series, where a source carries several.
+        daily_source = credited_to(daily)
         stamp_tool_provider(daily_source)
-        if results and series_in_progress(daily_source, ref, results[0].get("date"), "1day"):
+        daily_stated = stated_of(daily)
+        if results and series_in_progress(daily_source, ref, results[0].get("date"), "1day", daily_stated):
             results[0] = {**results[0], "in_progress": True}
         if not results:
             logger.warning(f"No price data found for {symbol}")
@@ -580,7 +593,7 @@ No price data available for the specified period."""
 **Market:** {_market_label(ref)}
 **Period:** {actual_start} to {actual_end}
 **Data Points:** {num_days} trading days
-{_treatment_line(daily_source, ref)}
+{_treatment_line(daily_source, ref, daily_stated)}
 """
 
         # Build OHLCV artifact data (sorted oldest first for charting)
@@ -629,7 +642,7 @@ No price data available for the specified period."""
                 venue_today = (venue_local_time(ref) or datetime.now()).date().isoformat()
                 intraday_to = end_date or max(actual_end, venue_today)
                 with unrecorded():
-                    intraday_bars, intraday_source, _ = await provider.get_intraday_with_source(
+                    intraday = await provider.get_intraday_with_source(
                         symbol,
                         interval=intraday_interval,
                         from_date=actual_start,
@@ -638,6 +651,8 @@ No price data available for the specified period."""
                         user_id=user_id,
                         **({"extended_hours": True} if extended_hours else {}),  # DALTON-HOOK(stock-move-upgrade)
                     )
+                intraday_bars, _, _ = intraday
+                intraday_source = credited_to(intraday)
                 if intraday_bars and len(intraday_bars) > 5:
                     # Normalize and sort oldest-first for charting
                     intraday_norm = _normalize_market_bars(
@@ -665,7 +680,7 @@ No price data available for the specified period."""
                     chart_freshness = measure_bars(
                         symbol, intraday_interval, intraday_bars,
                         is_index=is_index, source=intraday_source,
-                        tier=series_lineage(intraday_source, ref)[1].value,
+                        tier=series_lineage(intraday_source, ref, stated_of(intraday))[1].value,
                     )
                     if extended_hours and (market_of(ref) if ref is not None else symbol_market(symbol)) == "us":  # DALTON-HOOK(stock-move-upgrade)
                         chart_freshness = _apply_extended_hours_freshness(
