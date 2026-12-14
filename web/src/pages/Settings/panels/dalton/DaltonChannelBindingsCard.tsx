@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -8,16 +8,19 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { apiErrorStatus, formatApiErrorDetail } from '@/api/errors';
 import { copyText } from '@/lib/clipboard';
+import { isChannelDmAddress } from '@/lib/dalton/channelAddress';
 import { formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import {
   createDaltonChannelBindCode,
   fetchDaltonChannelBindings,
+  unbindDaltonChannel,
   type DaltonChannelBindingState,
   type DaltonChannelBindCodeCreateResponse,
   type DaltonChannelPlatform,
 } from '@/pages/Settings/utils/daltonApi';
 import {
+  DaltonActionConfirmButton,
   DaltonInlineNotice,
   DaltonLoadingRow,
   DaltonRefreshButton,
@@ -31,6 +34,21 @@ const PLATFORMS: BindPlatform[] = ['feishu', 'discord'];
 
 export const CHANNEL_BINDINGS_POLL_MS = 5000;
 export const CHANNEL_BINDINGS_MAX_WAIT_MS = 5 * 60 * 1000;
+
+function hasRegisteredGroupChats(
+  apps: Record<string, unknown> | undefined,
+  platform: BindPlatform,
+): boolean {
+  if (!apps || typeof apps !== 'object' || Array.isArray(apps)) return false;
+  const appCfg = apps[platform];
+  if (!appCfg || typeof appCfg !== 'object' || Array.isArray(appCfg)) return false;
+  const chats = (appCfg as Record<string, unknown>).chats;
+  if (!chats || typeof chats !== 'object' || Array.isArray(chats)) return false;
+  return Object.keys(chats).some((addr) => {
+    const trimmed = addr.trim();
+    return Boolean(trimmed) && !isChannelDmAddress(trimmed);
+  });
+}
 
 export interface IssuedBindCodeState {
   code: string;
@@ -78,10 +96,60 @@ export function DaltonChannelBindingsCard() {
   const [codes, setCodes] = useState<Partial<Record<BindPlatform, IssuedBindCodeState>>>({});
   const [pendingPlatforms, setPendingPlatforms] = useState<Partial<Record<BindPlatform, boolean>>>({});
   const [generateError, setGenerateError] = useState<Partial<Record<BindPlatform, string>>>({});
+  const [unbindingPlatform, setUnbindingPlatform] = useState<BindPlatform | null>(null);
+  const [unbindError, setUnbindError] = useState<Partial<Record<BindPlatform, string>>>({});
+  const [unlinkedNotice, setUnlinkedNotice] = useState<Partial<Record<BindPlatform, boolean>>>({});
   const [copiedPlatform, setCopiedPlatform] = useState<BindPlatform | null>(null);
   const [copyError, setCopyError] = useState<Partial<Record<BindPlatform, string>>>({});
   const requestSeqRef = useRef<Record<BindPlatform, number>>({ feishu: 0, discord: 0 });
   const inFlightRef = useRef<Record<BindPlatform, boolean>>({ feishu: false, discord: false });
+
+  const unbindMutation = useMutation({
+    mutationFn: (platform: BindPlatform) => unbindDaltonChannel(platform),
+    onMutate: (platform) => {
+      setUnbindingPlatform(platform);
+      setUnbindError((prev) => {
+        const next = { ...prev };
+        delete next[platform];
+        return next;
+      });
+      setUnlinkedNotice((prev) => {
+        const next = { ...prev };
+        delete next[platform];
+        return next;
+      });
+    },
+    onSuccess: (_data, platform) => {
+      setCodes((prev) => {
+        if (!prev[platform]) return prev;
+        const next = { ...prev };
+        delete next[platform];
+        return next;
+      });
+      setUnlinkedNotice((prev) => ({ ...prev, [platform]: true }));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.channelBindings() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.user.preferences() });
+    },
+    onError: (_err, platform) => {
+      const label =
+        platform === 'feishu'
+          ? t('settings:dalton.channelPlatformFeishu')
+          : t('settings:dalton.channelPlatformDiscord');
+      setUnbindError((prev) => ({
+        ...prev,
+        [platform]: t('settings:dalton.channelBindingsUnbindFailed', { platform: label }),
+      }));
+    },
+    onSettled: () => {
+      setUnbindingPlatform(null);
+    },
+  });
+
+  const handleUnbindConfirm = (platform: BindPlatform) =>
+    unbindMutation.mutateAsync(platform).then(
+      () => undefined,
+      () => undefined,
+    );
 
   const hasActiveCode = Object.values(codes).some((c) => Boolean(c));
   const now = useNow(CHANNEL_BINDINGS_POLL_MS, hasActiveCode);
@@ -153,6 +221,16 @@ export function DaltonChannelBindingsCard() {
       return next;
     });
     setGenerateError((prev) => {
+      const next = { ...prev };
+      delete next[platform];
+      return next;
+    });
+    setUnbindError((prev) => {
+      const next = { ...prev };
+      delete next[platform];
+      return next;
+    });
+    setUnlinkedNotice((prev) => {
       const next = { ...prev };
       delete next[platform];
       return next;
@@ -318,9 +396,14 @@ export function DaltonChannelBindingsCard() {
           const knownLinked = typeof state?.linked === 'boolean' ? state.linked : null;
           const unavailable = knownLinked === null;
           const linked = knownLinked === true;
+          const hasTeamChats = hasRegisteredGroupChats(
+            bindingsQuery.data?.settings?.apps,
+            platform,
+          );
           const generated = codes[platform];
           const isExpired = Boolean(generated && generated.expiresAtMs <= now);
           const isGenerating = pendingPlatforms[platform] === true;
+          const isUnbinding = unbindingPlatform === platform && unbindMutation.isPending;
           const isCopied = copiedPlatform === platform;
           const accountName = state?.platform_username?.trim() || null;
           const accountId = state?.platform_user_id?.trim() || null;
@@ -372,24 +455,74 @@ export function DaltonChannelBindingsCard() {
                 </div>
 
                 {!unavailable && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs"
-                    disabled={isGenerating}
-                    onClick={() => void handleGenerate(platform)}
-                    data-testid={`dalton-channel-generate-${platform}`}
-                  >
-                    {isGenerating
-                      ? t('settings:dalton.channelBindingsGenerating', { platform: label })
-                      : t('settings:dalton.channelBindingsGenerate', { platform: label })}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs tap-target"
+                      disabled={isGenerating || isUnbinding}
+                      onClick={() => void handleGenerate(platform)}
+                      data-testid={`dalton-channel-generate-${platform}`}
+                    >
+                      {isGenerating
+                        ? t('settings:dalton.channelBindingsGenerating', { platform: label })
+                        : t('settings:dalton.channelBindingsGenerate', { platform: label })}
+                    </Button>
+                    {linked && !hasTeamChats && (
+                      <DaltonActionConfirmButton
+                        label={
+                          isUnbinding
+                            ? t('settings:dalton.channelBindingsUnbinding')
+                            : t('settings:dalton.channelBindingsUnbind')
+                        }
+                        confirmTitle={t('settings:dalton.channelBindingsUnbindTitle', {
+                          platform: label,
+                        })}
+                        confirmMessage={t('settings:dalton.channelBindingsUnbindConfirm', {
+                          platform: label,
+                        })}
+                        confirmLabel={t('settings:dalton.channelBindingsUnbind')}
+                        busy={isUnbinding}
+                        disabled={isGenerating || unbindMutation.isPending}
+                        onConfirm={() => handleUnbindConfirm(platform)}
+                        className="h-8 text-xs gap-1 tap-target"
+                        testId={`dalton-channel-unbind-${platform}`}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
 
+              {linked && hasTeamChats && (
+                <p
+                  className="text-xs"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                  data-testid={`dalton-channel-unbind-blocked-${platform}`}
+                >
+                  {t('settings:dalton.channelBindingsUnbindBlockedByGroups', {
+                    platform: label,
+                  })}
+                </p>
+              )}
+
               {generateError[platform] && (
                 <DaltonInlineNotice tone="error">{generateError[platform]}</DaltonInlineNotice>
+              )}
+
+              {unbindError[platform] && (
+                <DaltonInlineNotice tone="error" testId={`dalton-channel-unbind-error-${platform}`}>
+                  {unbindError[platform]}
+                </DaltonInlineNotice>
+              )}
+
+              {unlinkedNotice[platform] && (
+                <DaltonInlineNotice
+                  tone="success"
+                  testId={`dalton-channel-unlinked-success-${platform}`}
+                >
+                  {t('settings:dalton.channelBindingsUnbindSuccess', { platform: label })}
+                </DaltonInlineNotice>
               )}
 
               {generated && (

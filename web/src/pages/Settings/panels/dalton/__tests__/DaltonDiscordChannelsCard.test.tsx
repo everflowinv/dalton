@@ -23,6 +23,7 @@ import type {
   DaltonChannelSettingsUpdateResponse,
   DaltonDiscordChannelEntryRequest,
   DaltonDiscordChannelVerifyResponse,
+  DaltonNotifyTestResponse,
 } from '@/pages/Settings/utils/daltonApi';
 import { CAPABILITY_IDS, type CapabilityId } from '@/hooks/useCapabilities';
 // Capabilities as an Everflow deployment reports them (every capability except the opt-in ones).
@@ -36,6 +37,7 @@ const h = vi.hoisted(() => ({
   mutateDiscordChannel: vi.fn<
     (payload: DaltonDiscordChannelEntryRequest) => Promise<DaltonChannelSettingsUpdateResponse>
   >(),
+  sendTest: vi.fn<(target: string) => Promise<DaltonNotifyTestResponse>>(),
   isDaltonAuth: true,
   userId: 'u-admin' as string | null,
   callerTier: 'admin' as string | null,
@@ -96,7 +98,7 @@ vi.mock('@/pages/Settings/utils/daltonApi', async (importOriginal) => {
       h.mutateDiscordChannel(payload),
     fetchDaltonFeishuGroups: async () => ({ ok: true, groups: [] }),
     fetchDaltonSystemJobs: async () => ({ ok: true, jobs: [] }),
-    sendDaltonNotifyTest: async () => ({ ok: true, detail: null, error_code: null }),
+    sendDaltonNotifyTest: (target: string) => h.sendTest(target),
   };
 });
 
@@ -340,6 +342,9 @@ describe('DaltonDiscordChannelsCard', () => {
     expect(
       screen.queryByTestId('dalton-discord-channel-remove-1528743490555740230'),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('dalton-discord-channel-test-1528743490555740230'),
+    ).toBeInTheDocument();
   });
 
   it('renders empty state when no Discord channels are registered', async () => {
@@ -976,5 +981,127 @@ describe('DaltonDiscordChannelsCard', () => {
     h.callerTier = 'internal';
     fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
     expect(h.mutateDiscordChannel).not.toHaveBeenCalled();
+  });
+
+  it('sends a test notification to a registered Discord channel', async () => {
+    h.fetchBindings.mockResolvedValue(makeBindings());
+    h.sendTest.mockReset().mockResolvedValueOnce({
+      ok: true,
+      detail: null,
+      error_code: null,
+    });
+
+    renderCard();
+    const testBtn = await screen.findByTestId('dalton-discord-channel-test-1528743490555740230');
+    fireEvent.click(testBtn);
+
+    await waitFor(() =>
+      expect(h.sendTest).toHaveBeenCalledWith('discord:channel:1528743490555740230'),
+    );
+    expect(
+      await screen.findByTestId('dalton-discord-channel-test-ok-1528743490555740230'),
+    ).toBeInTheDocument();
+  });
+
+  it('maps Discord test notification failures by error code and HTTP status without rendering raw backend detail', async () => {
+    h.fetchBindings.mockResolvedValue(makeBindings());
+    h.sendTest
+      .mockReset()
+      .mockRejectedValueOnce(
+        new ApiError('Not Found', 'ERR_BAD_REQUEST', {
+          status: 404,
+          statusText: 'Not Found',
+          headers: {},
+          data: {
+            detail: {
+              code: 'discord_channel_not_registered',
+              message: '后端中文未登记原文',
+            },
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('Forbidden', 'ERR_BAD_REQUEST', {
+          status: 403,
+          statusText: 'Forbidden',
+          headers: {},
+          data: {
+            detail: {
+              code: 'discord_channel_forbidden',
+              message: '后端中文权限原文',
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        detail: '后端中文推送关闭原文',
+        error_code: 'capability_disabled',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        detail: '后端中文网关不可用原文',
+        error_code: 'unavailable',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        detail: '后端中文总开关关闭原文',
+        error_code: 'toggle_off',
+      });
+
+    renderCard();
+    const testBtn = await screen.findByTestId('dalton-discord-channel-test-1528743490555740230');
+
+    // 404 / discord_channel_not_registered
+    fireEvent.click(testBtn);
+    const err404 = await screen.findByTestId(
+      'dalton-discord-channel-test-err-1528743490555740230',
+    );
+    expect(err404).toHaveTextContent('settings:dalton.discordChannelsTestNotRegistered');
+    expect(err404).not.toHaveTextContent('后端中文未登记原文');
+
+    // 403 / discord_channel_forbidden
+    fireEvent.click(testBtn);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      ).toHaveTextContent('settings:dalton.discordChannelsTestForbidden'),
+    );
+    expect(
+      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+    ).not.toHaveTextContent('后端中文权限原文');
+
+    // 200 ok=false with error_code=capability_disabled
+    fireEvent.click(testBtn);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      ).toHaveTextContent('settings:dalton.discordChannelsTestPushDisabled'),
+    );
+    expect(
+      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+    ).not.toHaveTextContent('后端中文推送关闭原文');
+
+    // 200 ok=false with error_code=unavailable
+    fireEvent.click(testBtn);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      ).toHaveTextContent('settings:dalton.discordChannelsTestServiceUnavailable'),
+    );
+    expect(
+      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+    ).not.toHaveTextContent('后端中文网关不可用原文');
+
+    // 200 ok=false with error_code=toggle_off
+    fireEvent.click(testBtn);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      ).toHaveTextContent('settings:dalton.discordChannelsTestPushDisabled'),
+    );
+    expect(
+      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+    ).not.toHaveTextContent('后端中文总开关关闭原文');
   });
 });

@@ -3640,6 +3640,37 @@ async def send_dalton_notify_test(
                 detail="群不在机器人已加入的群列表中（请先把机器人拉进群，再刷新群列表）",
             )
         display = by_id[chat_id] or cleaned
+    elif _model_prefs.is_dalton_discord_channel_target(cleaned):
+        uid = str(user_id or "").strip()
+        if not uid:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "auth_required", "message": "Authentication required"},
+            )
+        if not await is_internal_or_admin(uid):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "discord_channel_forbidden",
+                    "message": "External members cannot test Discord channels.",
+                },
+            )
+        from src.dalton.services.report_delivery import list_authorized_group_bindings
+
+        bindings = await list_authorized_group_bindings(platform="discord")
+        by_target = {
+            str(item.get("target") or "").strip(): str(item.get("chat_name") or "").strip()
+            for item in bindings
+        }
+        if cleaned not in by_target:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "discord_channel_not_registered",
+                    "message": "Discord channel is not registered.",
+                },
+            )
+        display = by_target[cleaned] or cleaned
     else:
         targets = await _model_prefs.resolve_dalton_notify_targets(user_id)
         if cleaned not in targets:

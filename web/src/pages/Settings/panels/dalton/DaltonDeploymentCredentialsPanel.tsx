@@ -122,7 +122,6 @@ const DALTON_FEISHU_STATUS_FEEDBACK_ENABLED_KEY = 'DALTON_FEISHU_STATUS_FEEDBACK
 const DALTON_DISCORD_STATUS_FEEDBACK_ENABLED_KEY = 'DALTON_DISCORD_STATUS_FEEDBACK_ENABLED';
 const DALTON_WEIXIN_STATUS_FEEDBACK_ENABLED_KEY = 'DALTON_WEIXIN_STATUS_FEEDBACK_ENABLED';
 
-const GATEWAY_RESTART_COMMAND = 'launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway';
 const TRANSCRIPTION_RESTART_COMMAND = 'docker compose --profile transcription restart transcription';
 
 // ── Batch 4 keys (B6: fallback LLMs, embeddings, and Whisper transcription) ──
@@ -2951,12 +2950,6 @@ export default function DaltonDeploymentCredentialsPanel() {
                   {t('settings:dalton.deploymentCredentials.gatewayRestartBannerTitle')}
                 </div>
                 <p>{t('settings:dalton.deploymentCredentials.gatewayRestartBannerDesc')}</p>
-                <pre
-                  className="overflow-x-auto rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--color-text-primary)] select-all"
-                  data-testid="gateway-restart-command"
-                >
-                  {GATEWAY_RESTART_COMMAND}
-                </pre>
                 <p className="text-[11px] text-[var(--color-text-tertiary)]">
                   {t('settings:dalton.deploymentCredentials.gatewayRestartBannerDeploymentNote')}
                 </p>

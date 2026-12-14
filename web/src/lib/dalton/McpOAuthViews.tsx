@@ -20,6 +20,7 @@ import { Select } from '@/components/ui/select';
 import { BRAND_NAME } from '@/config/brand';
 import { useAuth } from '@/contexts/AuthContext';
 import { copyText } from '@/lib/clipboard';
+import { formatTimestamp } from '@/lib/format';
 import '@/pages/Login/AuthPage.css';
 import '@/pages/Login/LoginPage.css';
 
@@ -92,14 +93,6 @@ interface McpGrantsListResponse {
   grants: McpGrantRecord[];
 }
 
-const SCOPE_SHORT_LABELS: Record<string, string> = {
-  'agent:read': '读取工作区与任务',
-  'data:read': '检索研究与市场数据',
-  'agent:run': '提交后台研究与建模',
-  'workspace:write': '创建工作区与写文件',
-  offline_access: '连续使用自动续期',
-};
-
 const TIER_LABELS: Record<string, string> = {
   admin: '管理员',
   internal: '内部成员',
@@ -169,15 +162,6 @@ function resolveApiErrorMessage(
     return options.byStatus[status];
   }
   return fallback;
-}
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) return '尚未使用';
-  try {
-    return new Date(iso).toLocaleString();
-  } catch {
-    return iso;
-  }
 }
 
 function isSafeRedirectUrl(raw: string): boolean {
@@ -560,7 +544,7 @@ export function OAuthMcpConsentPage() {
  * Settings → Integrations card listing active remote MCP OAuth grants with instant disconnect.
  */
 export function DaltonMcpGrantsCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -580,7 +564,7 @@ export function DaltonMcpGrantsCard() {
       await api.delete(`/api/v1/dalton/integrations/mcp-grants/${encodeURIComponent(grantId)}`);
     },
     onSuccess: () => {
-      setNotice({ tone: 'success', text: '已断开该客户端授权，旧访问令牌将立即失效。' });
+      setNotice({ tone: 'success', text: t('settings:dalton.mcpGrants.revokedNotice') });
       void queryClient.invalidateQueries({ queryKey: MCP_GRANTS_QUERY_KEY });
     },
     onError: (err: unknown) => {
@@ -608,9 +592,10 @@ export function DaltonMcpGrantsCard() {
 
   return (
     <DaltonSettingsCard
+      id="dalton-mcp-grants"
       testId="dalton-mcp-grants-card"
-      title="外部 MCP 客户端授权"
-      description="管理通过 OAuth 2.1 连接本账号的外部 MCP 客户端。连续使用会自动续期，可随时在此断开。"
+      title={t('settings:dalton.mcpGrants.title')}
+      description={t('settings:dalton.mcpGrants.description')}
       layout="rows"
       action={
         <DaltonRefreshButton
@@ -620,7 +605,9 @@ export function DaltonMcpGrantsCard() {
       }
       below={notice ? <DaltonInlineNotice tone={notice.tone}>{notice.text}</DaltonInlineNotice> : undefined}
     >
-      {grantsQuery.isPending && <DaltonLoadingRow label="正在加载授权记录…" />}
+      {grantsQuery.isPending && (
+        <DaltonLoadingRow label={t('settings:dalton.mcpGrants.loading')} />
+      )}
 
       {grantsQuery.isError && (
         <div className="px-4 py-3">
@@ -644,14 +631,20 @@ export function DaltonMcpGrantsCard() {
           className="px-[18px] py-3.5 text-xs"
           style={{ color: 'var(--color-text-tertiary)' }}
         >
-          暂无已授权的外部 MCP 客户端。
+          {t('settings:dalton.mcpGrants.empty')}
         </div>
       )}
 
       {grants.map((grant) => {
         const scopeSummary = grant.scopes
-          .map((s) => SCOPE_SHORT_LABELS[s] ?? s)
+          .map((s) => (GRANT_SCOPE_I18N_KEYS[s] ? t(GRANT_SCOPE_I18N_KEYS[s]) : s))
           .join(' · ');
+        const meta = t('settings:dalton.mcpGrants.metaLine', {
+          created: formatTimestamp(grant.created_at, i18n.language) || '—',
+          lastUsed:
+            formatTimestamp(grant.last_used_at, i18n.language) ||
+            t('settings:dalton.mcpGrants.awaitingFirstUse'),
+        });
         const busy = revokingId === grant.grant_id;
         return (
           <DaltonItemRow
@@ -660,23 +653,32 @@ export function DaltonMcpGrantsCard() {
             title={
               <>
                 <span>{grant.client_name}</span>
-                <DaltonStatusBadge tone="success" label="已连接" />
+                <DaltonStatusBadge
+                  tone="success"
+                  label={t('settings:dalton.mcpGrants.statusConnected')}
+                />
               </>
             }
             subtitle={scopeSummary || grant.scopes.join(', ')}
-            meta={`授权时间：${formatDateTime(grant.created_at)} · 最近使用：${formatDateTime(grant.last_used_at)}`}
+            meta={meta}
             trailing={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => revokeMutation.mutate(grant.grant_id)}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <Unlink className="h-3.5 w-3.5" />
-                <span>{busy ? '断开中…' : '断开连接'}</span>
-              </Button>
+              <DaltonActionConfirmButton
+                label={
+                  busy
+                    ? t('settings:dalton.mcpGrants.revoking')
+                    : t('settings:dalton.mcpGrants.revoke')
+                }
+                confirmTitle={t('settings:dalton.mcpGrants.revokeConfirmTitle')}
+                confirmMessage={t('settings:dalton.mcpGrants.revokeConfirmMessage', {
+                  name: grant.client_name,
+                })}
+                confirmLabel={t('settings:dalton.mcpGrants.revokeConfirmAction')}
+                icon={<Unlink className="h-3.5 w-3.5" />}
+                busy={busy}
+                onConfirm={() => revokeMutation.mutate(grant.grant_id)}
+                className="h-8 gap-1.5 text-xs tap-target"
+                testId={`mcp-grant-revoke-${grant.grant_id}`}
+              />
             }
           />
         );
@@ -692,14 +694,10 @@ const PAT_SCOPE_I18N_KEYS: Record<string, string> = {
   'workspace:write': 'settings:dalton.mcpPats.scopeWorkspaceWrite',
 };
 
-function formatPatTimestamp(iso: string | null, fallback: string): string {
-  if (!iso) return fallback;
-  try {
-    return new Date(iso).toLocaleString();
-  } catch {
-    return iso;
-  }
-}
+const GRANT_SCOPE_I18N_KEYS: Record<string, string> = {
+  ...PAT_SCOPE_I18N_KEYS,
+  offline_access: 'settings:dalton.mcpGrants.scopeOfflineAccess',
+};
 
 function isPatExpired(expiresAt: string | null): boolean {
   if (!expiresAt) return false;
@@ -711,7 +709,7 @@ function isPatExpired(expiresAt: string | null): boolean {
  * Settings → Integrations card for generating, viewing, and revoking MCP Personal Access Tokens.
  */
 export function DaltonMcpPatsCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState('');
@@ -857,6 +855,7 @@ export function DaltonMcpPatsCard() {
 
   return (
     <DaltonSettingsCard
+      id="dalton-mcp-pats"
       testId="dalton-mcp-pats-card"
       title={t('settings:dalton.mcpPats.title')}
       description={t('settings:dalton.mcpPats.description')}
@@ -1108,13 +1107,12 @@ export function DaltonMcpPatsCard() {
           .map((s) => (PAT_SCOPE_I18N_KEYS[s] ? t(PAT_SCOPE_I18N_KEYS[s]) : s))
           .join(' · ');
         const meta = t('settings:dalton.mcpPats.metaLine', {
-          created: formatPatTimestamp(pat.created_at, '—'),
-          lastUsed: formatPatTimestamp(
-            pat.last_used_at,
+          created: formatTimestamp(pat.created_at, i18n.language) || '—',
+          lastUsed:
+            formatTimestamp(pat.last_used_at, i18n.language) ||
             t('settings:dalton.mcpPats.awaitingFirstUse'),
-          ),
           expires: pat.expires_at
-            ? formatPatTimestamp(pat.expires_at, '—')
+            ? formatTimestamp(pat.expires_at, i18n.language) || '—'
             : t('settings:dalton.mcpPats.expiryNever'),
         });
         return (

@@ -17,13 +17,16 @@ import type {
   DaltonChannelBindingsResponse,
   DaltonChannelBindingState,
   DaltonChannelPlatform,
+  DaltonChannelUnbindResponse,
 } from '@/pages/Settings/utils/daltonApi';
+import { queryKeys } from '@/lib/queryKeys';
 
 const h = vi.hoisted(() => ({
   fetchBindings: vi.fn<() => Promise<DaltonChannelBindingsResponse>>(),
   createCode: vi.fn<
     (platform: DaltonChannelPlatform) => Promise<DaltonChannelBindCodeCreateResponse>
   >(),
+  unbind: vi.fn<(platform: DaltonChannelPlatform) => Promise<DaltonChannelUnbindResponse>>(),
   copyText: vi.fn<(text: string) => Promise<void>>(),
   locale: 'en-US',
 }));
@@ -65,6 +68,7 @@ vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
 vi.mock('@/pages/Settings/utils/daltonApi', () => ({
   fetchDaltonChannelBindings: () => h.fetchBindings(),
   createDaltonChannelBindCode: (platform: DaltonChannelPlatform) => h.createCode(platform),
+  unbindDaltonChannel: (platform: DaltonChannelPlatform) => h.unbind(platform),
 }));
 
 vi.mock('@/lib/clipboard', () => ({
@@ -155,6 +159,7 @@ describe('DaltonChannelBindingsCard', () => {
     h.locale = 'en-US';
     h.fetchBindings.mockReset();
     h.createCode.mockReset();
+    h.unbind.mockReset();
     h.copyText.mockReset().mockResolvedValue(undefined);
   });
 
@@ -337,5 +342,97 @@ describe('DaltonChannelBindingsCard', () => {
     expect(integrations).toContain('DaltonNotifyTargetsCard');
     expect(models).not.toContain('DaltonSection');
     expect(zhSettings.dalton.channelBindingsLabel).toBe('飞书与 Discord 账号绑定');
+  });
+
+  it('unbinds a linked platform after confirmation and invalidates bindings and preferences caches', async () => {
+    h.fetchBindings.mockResolvedValue(
+      makeBindings({
+        feishu: makeState('feishu', true, 'Ada', 'ou_ada'),
+        discord: makeState('discord', false),
+      }),
+    );
+    h.unbind.mockResolvedValueOnce({
+      ok: true,
+      unbound: true,
+      platform: 'feishu',
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    render(
+      <QueryClientProvider client={client}>
+        <DaltonChannelBindingsCard />
+      </QueryClientProvider>,
+    );
+
+    const unbindBtn = await screen.findByTestId('dalton-channel-unbind-feishu');
+    expect(screen.queryByTestId('dalton-channel-unbind-discord')).not.toBeInTheDocument();
+
+    fireEvent.click(unbindBtn);
+    expect(h.unbind).not.toHaveBeenCalled();
+
+    const confirmBtn = await screen.findByRole('button', { name: 'Unbind' });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(h.unbind).toHaveBeenCalledWith('feishu'));
+    expect(await screen.findByTestId('dalton-channel-unlinked-success-feishu')).toBeInTheDocument();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.dalton.channelBindings() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.user.preferences() });
+  });
+
+  it('hides unbind button and shows guidance when the account has team groups or channels registered on that platform', async () => {
+    const data = makeBindings({
+      feishu: makeState('feishu', true, 'Ada', 'ou_ada'),
+      discord: makeState('discord', true, 'ada#0001', '123456789012345678'),
+    });
+    data.settings = {
+      version: 'v2',
+      apps: {
+        feishu: {
+          preferred: 'feishu:@me',
+          chats: { 'feishu:oc_team_group': { workspace_id: null, name: 'Research Group' } },
+        },
+        discord: {
+          preferred: 'discord:@me',
+          chats: {},
+        },
+      },
+    };
+    h.fetchBindings.mockResolvedValueOnce(data);
+
+    renderCard();
+
+    expect(
+      await screen.findByTestId('dalton-channel-unbind-blocked-feishu'),
+    ).toHaveTextContent(/team groups or channels registered on Feishu/i);
+    expect(screen.queryByTestId('dalton-channel-unbind-feishu')).not.toBeInTheDocument();
+
+    // Platform without registered team chats still shows unbind button
+    expect(screen.getByTestId('dalton-channel-unbind-discord')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('dalton-channel-unbind-blocked-discord'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('always shows the localized unbind failure message without leaking raw network or backend errors', async () => {
+    h.fetchBindings.mockResolvedValue(
+      makeBindings({
+        feishu: makeState('feishu', true, 'Ada', 'ou_ada'),
+      }),
+    );
+    h.unbind.mockRejectedValueOnce(new Error('Network Error: raw backend detail'));
+
+    renderCard();
+
+    fireEvent.click(await screen.findByTestId('dalton-channel-unbind-feishu'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Unbind' }));
+
+    const errNotice = await screen.findByTestId('dalton-channel-unbind-error-feishu');
+    expect(errNotice).toHaveTextContent('Could not unbind Feishu. Please try again.');
+    expect(errNotice).not.toHaveTextContent('Network Error');
+    expect(errNotice).not.toHaveTextContent('raw backend detail');
   });
 });
