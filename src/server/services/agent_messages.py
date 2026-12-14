@@ -66,6 +66,7 @@ Refusal = Literal[
     "analyst_thread",
     "loop_limit",
     "failed",
+    "channel_bound",  # DALTON-HOOK(message-agent-channel-guard)
 ]
 
 
@@ -258,6 +259,11 @@ async def send(
         workspace_name=None if home else target.get("workspace_name"),
         home=home,
     )
+    # DALTON-HOOK(message-agent-channel-guard): refuse sends to channel-bound threads
+    from src.dalton.automations.stop_notice_guard import is_channel_bound
+
+    if await is_channel_bound(target_thread_id):
+        return SendResult(target_thread_id, "channel_bound", **read)
     if target.get("archived_at") is not None or target.get("workspace_status") == "deleted":
         return SendResult(target_thread_id, "archived", **read)
 

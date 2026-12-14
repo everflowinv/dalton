@@ -19,6 +19,9 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
+from src.dalton.automations.stop_notice_guard import (
+    CHANNEL_BOUND_NOT_SENT,  # DALTON-HOOK(message-agent-channel-guard)
+)
 from src.tools.agent_messages.target import parse_thread_target
 
 logger = logging.getLogger(__name__)
@@ -69,6 +72,7 @@ _NOT_SENT = {
         "last wrote in either, the most allowed. Leave the rest to the user."
     ),
     "failed": "Not sent: the message could not be stored. Try again.",
+    "channel_bound": CHANNEL_BOUND_NOT_SENT,  # DALTON-HOOK(message-agent-channel-guard)
 }
 
 # A call's message id, so a call run again sends once.
