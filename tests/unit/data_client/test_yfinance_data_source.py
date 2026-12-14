@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 import yfinance as yf
 
-from src.dalton.extended_hours import _now_utc  # DALTON-HOOK(extended-hours-quotes)
+from src.dalton.extended_hours import _now_utc, yahoo_chart_pre_market_quotes  # DALTON-HOOK(extended-hours-quotes)
 from src.data_client.normalize import route_ref  # DALTON-HOOK(extended-hours-quotes)
 from src.data_client.yfinance.data_source import (
     YFinanceDataSource,
@@ -25,6 +25,10 @@ from src.data_client.yfinance.yahoo import yahoo_symbol, yahoo_ticker
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
     monkeypatch.setattr("src.data_client.yfinance.data_source.yahoo_quotes", lambda symbols: {})
+    monkeypatch.setattr(  # DALTON-HOOK(extended-hours-quotes)
+        "src.dalton.extended_hours.yahoo_chart_pre_market_quotes",
+        create_autospec(yahoo_chart_pre_market_quotes, return_value={}),
+    )
 
 
 def _history_kwargs(**call_kwargs) -> dict:
@@ -133,7 +137,7 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
             await YFinanceDataSource().get_snapshots(["EUR/USD"])
 
     assert [r["symbol"] for r in result] == ["AAPL", "MSFT"]
-    assert [c.args[0] for c in fetch.call_args_list] == ["AAPL", "MSFT"]
+    assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]  # DALTON-HOOK(extended-hours-quotes): threads start in any order beside the pre-market quote thread
 
 
 @pytest.mark.asyncio
