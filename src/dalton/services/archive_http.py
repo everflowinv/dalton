@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import HTTPException
 
@@ -20,6 +20,12 @@ from src.server.contracts.computer_errors import (
     NeedsComputer,
 )
 from src.server.utils.error_sanitization import sandbox_failure_http
+
+if TYPE_CHECKING:
+    from fastapi import Request
+
+    from src.server.dependencies.cli_approval.core import Ask
+    from src.server.dependencies.principal import CliCall, Principal
 
 logger = logging.getLogger(__name__)
 
@@ -401,3 +407,54 @@ async def execute_computer_archive_route(
                 else "Computer archived successfully"
             ),
         )
+
+
+async def computer_archive(
+    request: Request,
+    principal: Principal,
+    computer: dict[str, Any],
+    *,
+    workspace_id: str | None = None,
+    body: Any = None,
+    expected_workspaces: Any = None,
+) -> None:
+    """Before a computer's token archives another computer (whole-computer confirmation)."""
+    from src.server.database.computer import (
+        get_live_workspaces_for_archive_snapshot,
+        normalize_archive_workspace_snapshot,
+    )
+    from src.server.dependencies.cli_approval import core
+    from src.server.dependencies.cli_approval.core import _ask
+
+    computer_id = str(computer["computer_id"])
+
+    async def build(call: CliCall | None) -> Ask:
+        snapshot = (
+            normalize_archive_workspace_snapshot(expected_workspaces)
+            if expected_workspaces is not None
+            else await get_live_workspaces_for_archive_snapshot(computer_id)
+        )
+        visible = [w for w in snapshot if not w.get("is_stand_in")]
+        path: dict[str, Any] = (
+            {"workspace_id": workspace_id}
+            if workspace_id is not None
+            else {"computer_id": computer_id}
+        )
+        return _ask(
+            "computer_archive",
+            path=path,
+            body=body,
+            target={"id": computer_id, "name": computer.get("name")},
+            details={
+                "workspace_id": workspace_id,
+                "workspace_ids": [w["workspace_id"] for w in visible],
+                "workspace_names": [w["name"] for w in visible],
+            },
+            computer_id=computer_id,
+            acts_on={
+                "computer_id": computer_id,
+                "expected_workspaces": snapshot,
+            },
+        )
+
+    await core.gate(request, principal, build)
