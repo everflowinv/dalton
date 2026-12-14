@@ -15,9 +15,8 @@ export function useOpenDriveFile(space: string | null, file: string | null, at: 
   const fileEntry = entry.data?.kind === 'file' ? entry.data : undefined;
   // DALTON-HOOK(drive-long-history): the address as the open file reads it;
   // ordinary files also retain long history, old-version deep links (?v=), and
-  // the restore bar. What the file cannot show (the head as a version, a
-  // comparison against the same or an unkept version, a tab it has no view
-  // for) is dropped from the address by the caller.
+  // the restore bar. Whatever the file or its tab cannot show is dropped from
+  // the address by the caller, by the rules in resolveFileView.
   const versions = useDriveVersions(space, fileEntry?.id ?? null, !!fileEntry);
   const kept = versions.data?.versions.map((v) => v.seq);
   const shown = resolveFileView(fileEntry, at, false, kept, keepsVersions);
