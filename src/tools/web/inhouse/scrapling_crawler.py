@@ -96,7 +96,7 @@ def _html_to_markdown(html: str) -> str:
 # process, and a pathological page (deep DOM, liveblog hub) then starved the
 # event loop for the whole conversion — the 85s/94s stall class. Pass
 # extract_markdown (stdlib-only import) directly so the spawn child starts fast;
-# cap input before crossing the pipe and cap full-page fallback on return.
+# extract_markdown caps the input HTML itself; cap full-page fallback on return.
 _HTML_EXTRACT_TIMEOUT_S = 60.0
 
 
@@ -108,13 +108,6 @@ async def _extract_markdown(url: str, html_body: str) -> str:
         run_in_heavy_subprocess,
     )
 
-    if len(html_body) > _MAX_FULL_PAGE_CHARS:
-        logger.debug(
-            "Input HTML %d chars exceeds cap — truncating to %d before parsing",
-            len(html_body),
-            _MAX_FULL_PAGE_CHARS,
-        )
-        html_body = html_body[:_MAX_FULL_PAGE_CHARS]
     try:
         page = await run_in_heavy_subprocess(
             extract_markdown,
