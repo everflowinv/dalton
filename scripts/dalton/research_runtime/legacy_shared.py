@@ -20,6 +20,7 @@ import re
 import shutil
 import signal
 import sys
+import threading
 import time
 from typing import Any
 import urllib.parse
@@ -1497,23 +1498,9 @@ def resolve_company_names_and_aliases(
 
     # 3. Optional yfinance fallback when offline tables have no hit
     if not found and allow_yfinance:
-        from concurrent.futures import ThreadPoolExecutor
-
-        def _yf_lookup() -> str | None:
-            import yfinance as yf  # type: ignore[import-untyped]
-
-            info = yf.Ticker(raw_ticker).get_info()
-            return info.get("longName") or info.get("shortName")
-
-        pool = ThreadPoolExecutor(max_workers=1)
-        try:
-            yf_name = pool.submit(_yf_lookup).result(timeout=12)
-            if isinstance(yf_name, str) and yf_name.strip():
-                _add_name(yf_name)
-        except Exception:
-            pass
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+        yf_name = _default_yfinance_company_name(raw_ticker, timeout_s=12.0)
+        if yf_name:
+            _add_name(yf_name)
 
     return found
 
@@ -1531,27 +1518,51 @@ TRANSCRIPT_NOTE: str = (
 )
 
 
+_YFINANCE_EXECUTOR_LOCK = threading.Lock()
+_YFINANCE_EXECUTOR: Any | None = None
+
+
+def _yfinance_executor() -> Any:
+    """Return the process-wide single-worker executor for yfinance lookups.
+
+    yfinance's singleton ``YfData`` uses a ``curl_cffi.requests.Session`` with
+    thread-local ``Curl`` handles and caches ``Response`` objects (holding
+    ``response.curl``) in an ``lru_cache``. Running every lookup on one reused
+    worker thread keeps it to a single ``libcurl`` handle process-wide.
+    """
+    global _YFINANCE_EXECUTOR
+    if _YFINANCE_EXECUTOR is None:
+        with _YFINANCE_EXECUTOR_LOCK:
+            if _YFINANCE_EXECUTOR is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _YFINANCE_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="dalton-yfinance",
+                )
+    return _YFINANCE_EXECUTOR
+
+
 def _default_yfinance_company_name(ticker: str, *, timeout_s: float = 12.0) -> str | None:
     """Resolve `ticker` via yfinance (12s ceiling) matching legacy `data_gateway._ticker_company_name`."""
-    from concurrent.futures import ThreadPoolExecutor
 
     def _lookup() -> str | None:
         import yfinance as yf  # type: ignore[import-untyped]
+        from yfinance.data import YfData  # type: ignore[import-untyped]
 
-        info = yf.Ticker(ticker).get_info()
+        info = yf.Ticker(ticker, session=YfData()._session).get_info()
         if isinstance(info, Mapping):
             val = info.get("longName") or info.get("shortName")
             return str(val).strip() if isinstance(val, str) and val.strip() else None
         return None
 
-    pool = ThreadPoolExecutor(max_workers=1)
+    future = _yfinance_executor().submit(_lookup)
     try:
-        name = pool.submit(_lookup).result(timeout=timeout_s)
+        name = future.result(timeout=timeout_s)
         return name if name else None
     except Exception:
+        future.cancel()
         return None
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def ticker_company_name(

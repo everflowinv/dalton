@@ -283,8 +283,7 @@ def get_genai_client():
     if not api_key:
         fail("GEMINI_API_KEY not set", "Export GEMINI_API_KEY in your shell profile")
 
-    from google import genai
-    _genai_client = genai.Client(api_key=api_key)
+    _genai_client = image_helpers().get_genai_client(api_key=api_key, timeout_ms=None)
     return _genai_client
 
 
@@ -5193,8 +5192,7 @@ def cmd_self_test(args, config=None):
         # 4. Check Gemini embedding (never emit raw SDK exception text)
         if api_key and eff_config is not None:
             try:
-                from google import genai
-                client = genai.Client(api_key=api_key)
+                client = get_genai_client()
                 r = client.models.embed_content(
                     model=api_model(eff_config["embedding"]["model"]),
                     contents="test",

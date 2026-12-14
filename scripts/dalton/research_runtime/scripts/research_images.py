@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 from datetime import datetime, timezone
 
 _DEFAULT_CODE_ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +75,29 @@ def atomic_json(path,data):
     os.replace(tmp,path)
 
 
+_GENAI_CLIENT_LOCK = threading.Lock()
+_GENAI_CLIENTS = {}
+
+
+def get_genai_client(api_key=None, *, timeout_ms=30000):
+    cached = _GENAI_CLIENTS.get(timeout_ms)
+    if cached is not None:
+        return cached
+    with _GENAI_CLIENT_LOCK:
+        cached = _GENAI_CLIENTS.get(timeout_ms)
+        if cached is not None:
+            return cached
+        key = os.environ['GEMINI_API_KEY'] if api_key is None else api_key
+        from google import genai
+        kwargs = {'api_key': key}
+        if timeout_ms is not None:
+            from google.genai import types
+            kwargs['http_options'] = types.HttpOptions(timeout=timeout_ms)
+        client = genai.Client(**kwargs)
+        _GENAI_CLIENTS[timeout_ms] = client
+        return client
+
+
 class ImageStore:
     def __init__(self, root=None, *, code_root=None):
         if root is not None:
@@ -113,9 +137,7 @@ class ImageStore:
 
     def client(self):
         if self._client is None:
-            from google import genai
-            from google.genai import types
-            self._client=genai.Client(api_key=os.environ['GEMINI_API_KEY'],http_options=types.HttpOptions(timeout=30000))
+            self._client = get_genai_client()
         return self._client
 
     def embed(self,*,data=None,mime=None,query=None):
