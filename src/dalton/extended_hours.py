@@ -14,8 +14,10 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote as _url_quote
 
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, to_canonical
 from market_protocol.calendars import get_calendar
@@ -26,6 +28,176 @@ logger = logging.getLogger(__name__)
 
 # Yahoo marketState values seen between a regular close and the next pre-market open.
 _POST_WINDOW_STATES = frozenset({"POST", "POSTPOST", "PREPRE", "CLOSED"})
+_YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+_CHART_REQUEST_TIMEOUT_S = 2.0
+_CHART_BATCH_DEADLINE_S = 2.5
+_CHART_FALLBACK_MAX_WORKERS = 8
+
+
+def _fetch_yahoo_chart_1m(symbol: str) -> Mapping[str, Any] | None:
+    """Fetch one symbol's crumb-free Yahoo 1m chart payload with pre-market bars."""
+    from curl_cffi import requests as cf_requests
+
+    resp = cf_requests.get(
+        _YAHOO_CHART_URL.format(symbol=_url_quote(symbol, safe="")),
+        params={"interval": "1m", "range": "1d", "includePrePost": "true"},
+        timeout=_CHART_REQUEST_TIMEOUT_S,
+        impersonate="chrome",
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, Mapping):
+        return None
+    chart = payload.get("chart")
+    if not isinstance(chart, Mapping):
+        return None
+    results = chart.get("result")
+    if not isinstance(results, list) or not results or not isinstance(results[0], Mapping):
+        return None
+    return results[0]
+
+
+def _extract_chart_pre_market_quote(
+    symbol: str,
+    result: Mapping[str, Any],
+    *,
+    quote_price: Callable[[float], float] | None = None,
+) -> dict[str, Any] | None:
+    """Build a ``yahoo_quotes``-shaped pre-market row from the last non-null 1m bar and chart meta."""
+    timestamps = result.get("timestamp")
+    indicators = result.get("indicators")
+    quote_list = indicators.get("quote") if isinstance(indicators, Mapping) else None
+    quote_block = (
+        quote_list[0]
+        if isinstance(quote_list, list) and quote_list and isinstance(quote_list[0], Mapping)
+        else None
+    )
+    closes = quote_block.get("close") if quote_block is not None else None
+    if not isinstance(timestamps, list) or not isinstance(closes, list):
+        return None
+
+    norm = quote_price or (lambda v: v)
+    last_price: float | None = None
+    last_time: int | None = None
+    for idx in range(min(len(timestamps), len(closes)) - 1, -1, -1):
+        price = _finite(closes[idx])
+        ts_sec = _finite(timestamps[idx])
+        if price is not None and price > 0 and ts_sec is not None and ts_sec > 0:
+            last_price = norm(price)
+            last_time = int(ts_sec)
+            break
+    if last_price is None or last_time is None:
+        return None
+
+    row: dict[str, Any] = {
+        "symbol": symbol,
+        "preMarketPrice": last_price,
+        "preMarketTime": last_time,
+    }
+    meta = result.get("meta")
+    if isinstance(meta, Mapping):
+        reg_price = _finite(meta.get("regularMarketPrice"))
+        if reg_price is not None and reg_price > 0:
+            row["regularMarketPrice"] = norm(reg_price)
+        reg_time = _finite(meta.get("regularMarketTime"))
+        if reg_time is not None and reg_time > 0:
+            row["regularMarketTime"] = int(reg_time)
+    return row
+
+
+def yahoo_chart_pre_market_quotes(
+    symbols: list[str],
+    *,
+    quote_price: Callable[[float], float] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Batch pre-market fallback reading prints from Yahoo's crumb-free 1m chart endpoint.
+
+    Returns ``{symbol: quote_row}`` in the same field shape as ``yahoo_quotes``
+    (pre-market and regular price/time only), capped by ``_CHART_BATCH_DEADLINE_S``
+    so slow symbols drop back to regular snapshots.
+    """
+    if not symbols:
+        return {}
+
+    def _one(sym: str) -> dict[str, Any] | None:
+        try:
+            result = _fetch_yahoo_chart_1m(sym)
+            if result is None:
+                return None
+            return _extract_chart_pre_market_quote(sym, result, quote_price=quote_price)
+        except Exception:
+            logger.debug(
+                "yfinance.extended_hours.chart_fallback_failed | symbol=%s", sym, exc_info=True
+            )
+            return None
+
+    out: dict[str, dict[str, Any]] = {}
+    pool = ThreadPoolExecutor(max_workers=min(_CHART_FALLBACK_MAX_WORKERS, len(symbols)))
+    try:
+        futures = {pool.submit(_one, sym): sym for sym in symbols}
+        done, pending = wait(futures, timeout=_CHART_BATCH_DEADLINE_S)
+        for fut in done:
+            sym = futures[fut]
+            try:
+                row = fut.result()
+            except Exception:
+                row = None
+            if row is not None:
+                out[sym] = row
+        for fut in pending:
+            fut.cancel()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return out
+
+
+def is_pre_market_eligible(
+    ref: InstrumentRef | None,
+    venue_of: Callable[[InstrumentRef | None], str | None],
+) -> bool:
+    """Whether *ref* is a US equity eligible for Yahoo's pre-market quote overlay."""
+    return ref is not None and ref.asset_class is not AssetClass.INDEX and venue_of(ref) == "XNYS"
+
+
+def fetch_pre_market_quotes_with_fallback(
+    symbols: list[str],
+    primary_fetcher: Callable[[list[str]], dict[str, dict[str, Any]]],
+    *,
+    quote_price: Callable[[float], float] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Fetch pre-market quotes via *primary_fetcher*; fall back to 1m chart if the batch fails or returns empty."""
+    if not symbols:
+        return {}
+    try:
+        raw = primary_fetcher(symbols)
+        quotes = dict(raw) if isinstance(raw, Mapping) else {}
+    except Exception:
+        logger.warning(
+            "yfinance.pre_market.primary_failed | count=%d", len(symbols), exc_info=True
+        )
+        quotes = {}
+    if not quotes:
+        return yahoo_chart_pre_market_quotes(symbols, quote_price=quote_price)
+    return quotes
+
+
+def apply_single_pre_market_overlay(
+    snap: dict[str, Any] | None,
+    api: str,
+    ref: InstrumentRef | None,
+    now: datetime,
+    venue_of: Callable[[InstrumentRef | None], str | None],
+    primary_fetcher: Callable[[list[str]], dict[str, dict[str, Any]]],
+    overlay: Callable[[dict[str, Any], dict[str, Any], datetime], dict[str, Any]],
+    quote_price: Callable[[float], float] | None = None,
+) -> dict[str, Any] | None:
+    """Apply the pre-market quote overlay to a single snapshot using the same rules as batch."""
+    if snap is None or not is_pre_market_eligible(ref, venue_of):
+        return snap
+    if get_calendar("XNYS").phase_at(now) is not MarketPhase.PRE:
+        return snap
+    quotes = fetch_pre_market_quotes_with_fallback([api], primary_fetcher, quote_price=quote_price)
+    return overlay(snap, quotes[api], now) if api in quotes else snap
 
 
 def _now_utc() -> datetime:
