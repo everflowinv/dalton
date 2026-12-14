@@ -11444,3 +11444,85 @@ def test_docker_upload_tar_uses_zero_copy_reader_without_bytesio_chunk_copy(
         f_b = tar.extractfile(m_b)
         assert f_b is not None and f_b.read() == bytes(payload_ba)
 
+
+def test_channel_deliver_content_rejected_stops_reclaim_while_unavailable_retries(
+    channel_test_env: dict[str, Any],
+) -> None:
+    """I-6 denies reclaiming a failed delivery marked content_rejected, preserving attempt=1."""
+    client: TestClient = channel_test_env["client"]
+    headers = channel_test_env["headers"]
+    store: InMemoryChannelStore = channel_test_env["store"]
+    ws_id, thread_id = str(uuid4()), str(uuid4())
+    run_id_perm, run_id_retry = str(uuid4()), str(uuid4())
+    channel_test_env["writable_by_user"]["u-alice"] = {ws_id: "Alice Workspace"}
+    store.workspaces[ws_id] = {
+        "workspace_id": UUID(ws_id), "user_id": "u-alice",
+        "name": "Alice Workspace", "status": "running", "is_home": False,
+    }
+    code = client.post("/api/v1/dalton/channels/bind-codes", json={"platform": "feishu"}).json()["code"]
+    client.post(
+        "/api/v1/dalton/channels/internal/bind-code/consume",
+        headers=headers,
+        json={"action": "bind", "platform": "feishu", "platform_user_id": "ou_alice_rej",
+              "platform_username": "Alice", "code": code, "is_group": False},
+    )
+
+    def _register_and_claim(msg_id: str, run_id: str, turn_index: int) -> str:
+        assert client.post(
+            "/api/v1/dalton/channels/internal/inbound/register-and-resolve",
+            headers=headers,
+            json={"platform": "feishu", "platform_user_id": "ou_alice_rej", "chat_type": "dm",
+                  "chat_address": "feishu:@me", "thread_scope_key": "dm:ou_alice_rej", "message_id": msg_id},
+        ).json()["allowed"] is True
+        client.post(
+            "/api/v1/dalton/channels/internal/inbound/progress",
+            headers=headers,
+            json={"platform": "feishu", "message_id": msg_id, "status": "streaming",
+                  "thread_id": thread_id, "run_id": run_id, "turn_index": turn_index, "fallback_pending": True},
+        )
+        key = f"fallback:{run_id}"
+        res = _claim(key, run_id, "conversation", "dm:ou_alice_rej", 1)
+        assert res["claim_status"] == "claimed" and res["delivery_attempt"] == 1
+        return key
+
+    def _claim(key: str, run_id: str, origin: str, scope: str, gen: int) -> dict[str, Any]:
+        return client.post(
+            "/api/v1/dalton/channels/internal/deliveries/authorize-and-claim",
+            headers=headers,
+            json={"delivery_key": key, "kind": "fallback", "user_id": "u-alice", "thread_id": thread_id,
+                  "run_id": run_id, "platform": "feishu", "target": "feishu:@me", "has_non_empty_text": True,
+                  "total_chunks": 1, "source_scope_key": scope, "source_generation": gen, "activity_origin": origin},
+        ).json()
+
+    perm_key = _register_and_claim("om_rej_1", run_id_perm, 1)
+    assert client.post(
+        "/api/v1/dalton/channels/internal/deliveries/progress",
+        headers=headers,
+        json={"delivery_key": perm_key, "status": "failed", "sent_chunks": 0, "total_chunks": 1,
+              "error_code": "content_rejected", "error_message": "230099 err_code: 200570", "delivery_attempt": 1},
+    ).status_code == 200
+
+    # Same origin, replay recovery, or mismatched source/generation all return minimal content_rejected denial.
+    for next_origin, next_scope, next_gen in (
+        ("conversation", "dm:ou_alice_rej", 1),
+        ("replay", "dm:ou_alice_rej", 1),
+        ("replay", "dm:other_scope", 2),
+    ):
+        assert _claim(perm_key, run_id_perm, next_origin, next_scope, next_gen) == {
+            "claim_status": "denied",
+            "status": "failed",
+            "code": "content_rejected",
+        }
+    assert store.deliveries[perm_key]["delivery_attempt"] == 1
+
+    # Contrast: retryable failure (`unavailable`) remains reclaimable.
+    retry_key = _register_and_claim("om_rej_2", run_id_retry, 2)
+    assert client.post(
+        "/api/v1/dalton/channels/internal/deliveries/progress",
+        headers=headers,
+        json={"delivery_key": retry_key, "status": "failed", "sent_chunks": 0, "total_chunks": 1,
+              "error_code": "unavailable", "error_message": "temporary upstream error", "delivery_attempt": 1},
+    ).status_code == 200
+    reclaimed = _claim(retry_key, run_id_retry, "replay", "dm:ou_alice_rej", 1)
+    assert reclaimed["claim_status"] == "claimed" and reclaimed["delivery_attempt"] == 2
+

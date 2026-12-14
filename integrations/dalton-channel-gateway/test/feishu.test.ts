@@ -7192,6 +7192,101 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
     expect(md).toContain("`\\<ANT\\>`");
     expect(md).not.toContain("`&lt;ANT&gt;`");
   });
+
+  it("buildMinimalMarkdownFallbackCardWithMeta strips inline images, reference images + definitions, and HTML <img> with no URL or ticket retained", async () => {
+    const { buildMinimalMarkdownFallbackCardWithMeta } = await import(
+      "../src/channels/feishu/card-normalize.js"
+    );
+    const { card } = buildMinimalMarkdownFallbackCardWithMeta(
+      {
+        schema: "2.0",
+        body: {
+          elements: [{
+            tag: "markdown",
+            content: [
+              "内联：![账单](/api/v1/dalton/workspace-files/download?ticket=sec-1)",
+              "空替代：![](/api/v1/threads/t-1/media/raw?ticket=sec-2)",
+              "引用：![趋势图][chart-ref] 与 ![][empty-ref]",
+              '标签：<img src="https://app.example.com/api/v1/files/a?ticket=sec-5" alt="x" />保留正文',
+              "",
+              "[chart-ref]: /api/v1/files/chart.png?ticket=sec-3",
+              "[empty-ref]: https://cdn.example.com/pic.png?ticket=sec-4",
+            ].join("\n"),
+          }],
+        },
+      },
+      { webBaseUrl: "https://app.example.com", threadId: "t-1" },
+    );
+    const serialized = JSON.stringify(card);
+    for (const leaked of ["sec-1", "sec-2", "sec-3", "sec-4", "sec-5", "/api/v1/", "cdn.example.com", "<img", "[chart-ref]:", "[empty-ref]:"]) {
+      expect(serialized).not.toContain(leaked);
+    }
+    const md = card.body.elements[0]!.content;
+    expect(md).toContain("内联：账单");
+    expect(md).toContain("空替代：（图片）");
+    expect(md).toContain("引用：趋势图 与 （图片）");
+    expect(md).toContain("标签：保留正文");
+  });
+
+  it("sendCardFeishu reads structured inner 200570/200861 under outer 230099, reads an ErrCode: N stated in msg, falls back once, and preserves 200621 semantics", async () => {
+    const { sendCardFeishu } = await import("../src/channels/feishu/send.js");
+    const simpleCard = { schema: "2.0", body: { elements: [{ tag: "markdown", content: "正文" }] } };
+
+    // 1. Outer 230099 + error.code=230099 + error.ext.err_code=200570 -> inner code not masked -> minimal fallback strips images & succeeds
+    let attempt = 0;
+    const recoverFake = createFakeLarkClient({
+      onMessageCreate: async () =>
+        ++attempt === 1
+          ? ({ code: 230099, msg: "Failed to create card content", error: { code: 230099, ext: { err_code: 200570 } } } as unknown as { code: number; msg: string })
+          : { code: 0, data: { message_id: "om_200570_fb_ok" } },
+    });
+    const recovered = await sendCardFeishu(recoverFake.client, {
+      to: "chat:oc_200570_ok",
+      webBaseUrl: "https://app.example.com",
+      card: { schema: "2.0", header: { title: { tag: "plain_text", content: "测试卡片" } }, body: { elements: [{ tag: "markdown", content: "正文 ![图](/api/v1/files/img?ticket=tok-fallback)" }] } },
+    });
+    expect(recovered.messageId).toBe("om_200570_fb_ok");
+    expect(recovered.usedMarkdownFallback).toBe(true);
+    expect(recoverFake.calls.messageCreate).toHaveLength(2);
+    expect(recoverFake.calls.messageCreate[1]!.data.content).not.toContain("tok-fallback");
+
+    // 2. Outer 230099 + error.err_code=200861 on both attempts -> 2 calls, terminal content_rejected
+    const terminalFake = createFakeLarkClient({
+      onMessageCreate: async () => ({ code: 230099, msg: "Failed to create card content", error: { code: 230099, err_code: 200861 } } as unknown as { code: number; msg: string }),
+    });
+    await expect(sendCardFeishu(terminalFake.client, { to: "chat:oc_200861_term", card: simpleCard })).rejects.toMatchObject({
+      name: "ChannelDeliveryError", outcome: "failed", code: "content_rejected", retryable: false, platformErrorCode: 230099,
+    } satisfies Partial<ChannelDeliveryError>);
+    expect(terminalFake.calls.messageCreate).toHaveLength(2);
+
+    // 3. 200621 still downgrades once and keeps original `unavailable` classification
+    const parseErrFake = createFakeLarkClient({ onMessageCreate: async () => ({ code: 200621, msg: "parse card json err" }) });
+    await expect(sendCardFeishu(parseErrFake.client, { to: "chat:oc_200621_orig", card: simpleCard })).rejects.toMatchObject({
+      name: "ChannelDeliveryError", outcome: "failed", code: "unavailable", platformErrorCode: 200621,
+    } satisfies Partial<ChannelDeliveryError>);
+    expect(parseErrFake.calls.messageCreate).toHaveLength(2);
+
+    // 4. Outer 230099 with no structured inner code field (msg has no "ErrCode:" text) -> 1 call, unavailable
+    const msgOnly230099 = createFakeLarkClient({
+      onMessageCreate: async () => ({ code: 230099, msg: 'Failed to create card content, ext={"err_code":200570}' }),
+    });
+    await expect(sendCardFeishu(msgOnly230099.client, { to: "chat:oc_230099_msg_only", card: simpleCard })).rejects.toMatchObject({
+      name: "ChannelDeliveryError", outcome: "failed", code: "unavailable", platformErrorCode: 230099,
+    } satisfies Partial<ChannelDeliveryError>);
+    expect(msgOnly230099.calls.messageCreate).toHaveLength(1);
+
+    // 5. The shape production actually returns: the inner code is stated as "ErrCode: N" in msg -> fallback once, then terminal
+    const prodShape = createFakeLarkClient({
+      onMessageCreate: async () => ({
+        code: 230099,
+        msg: "Failed to create card content, ext=ErrCode: 200570; ErrMsg: card contains invalid image keys; ErrorValue: image key /api/v1/threads/t/media/x;",
+      }),
+    });
+    await expect(sendCardFeishu(prodShape.client, { to: "chat:oc_230099_prod", card: simpleCard })).rejects.toMatchObject({
+      name: "ChannelDeliveryError", outcome: "failed", code: "content_rejected", retryable: false, platformErrorCode: 230099,
+    } satisfies Partial<ChannelDeliveryError>);
+    expect(prodShape.calls.messageCreate).toHaveLength(2);
+  });
 });
 
 describe("Channel attachment limits and Feishu streaming inbound (Step 1)", () => {

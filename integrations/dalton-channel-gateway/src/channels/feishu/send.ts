@@ -44,8 +44,18 @@ export const WITHDRAWN_REPLY_ERROR_CODES = new Set<number>([
 ]);
 export const FEISHU_SEND_RATE_LIMIT_CODES = new Set<number>([230020, 11232]);
 export const FEISHU_CARD_PARSE_ERROR_CODE = 200621;
+export const FEISHU_CARD_CONTENT_REJECTED_CODES = new Set<number>([
+  200570,
+  200861,
+]);
+const FEISHU_CARD_FALLBACK_CODES = new Set<number>([
+  FEISHU_CARD_PARSE_ERROR_CODE,
+  ...FEISHU_CARD_CONTENT_REJECTED_CODES,
+]);
+const FEISHU_CREATE_CARD_CONTENT_ERROR_CODE = 230099;
 
 const DELIVERY_ERROR_FEISHU_CODES = new WeakMap<Error, number>();
+const DELIVERY_ERROR_CARD_CONTENT_CODES = new WeakMap<Error, number>();
 const feishuSendLogger = createSubsystemLogger("feishu/send");
 
 /** Default Feishu emoji types for processing status feedback (configurable via adapter options). */
@@ -195,27 +205,97 @@ export function isWithdrawnReplyError(err: unknown): boolean {
   return false;
 }
 
-export function isFeishuCardParseError(err: unknown): boolean {
-  if (err instanceof Error) {
-    if (DELIVERY_ERROR_FEISHU_CODES.get(err) === FEISHU_CARD_PARSE_ERROR_CODE) {
-      return true;
+function parseNumericFeishuCode(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    return Number.parseInt(raw.trim(), 10);
+  }
+  return undefined;
+}
+
+function readStructuredFeishuCode(value: unknown): number | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        return readStructuredFeishuCode(JSON.parse(trimmed));
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  for (const key of ["err_code", "errCode"] as const) {
+    const parsed = parseNumericFeishuCode(value[key]);
+    if (
+      parsed !== undefined &&
+      parsed !== 0 &&
+      parsed !== FEISHU_CREATE_CARD_CONTENT_ERROR_CODE
+    ) {
+      return parsed;
     }
   }
+  if ("ext" in value) {
+    const fromExt = readStructuredFeishuCode(value.ext);
+    if (fromExt !== undefined) return fromExt;
+  }
+  const code = parseNumericFeishuCode(value.code);
+  return code !== undefined &&
+    code !== 0 &&
+    code !== FEISHU_CREATE_CARD_CONTENT_ERROR_CODE
+    ? code
+    : undefined;
+}
+
+function readFeishuInnerErrorCode(err: unknown): number | undefined {
+  if (!isRecord(err)) return undefined;
+  const responseData =
+    isRecord(err.response) && isRecord(err.response.data)
+      ? err.response.data
+      : undefined;
+  for (const c of [responseData?.ext, responseData?.error, err.ext, err.error]) {
+    const parsed = readStructuredFeishuCode(c);
+    if (parsed !== undefined) return parsed;
+  }
+  // Feishu states the inner code in the message itself: "…, ext=ErrCode: 200570; ErrMsg: …".
+  for (const text of [responseData?.msg, err.message]) {
+    const m = typeof text === "string" ? /\bErrCode:\s*(\d+)/.exec(text) : null;
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}
+
+function getFeishuCardFallbackErrorCode(err: unknown): number | undefined {
+  if (err instanceof Error) {
+    const cachedCard = DELIVERY_ERROR_CARD_CONTENT_CODES.get(err);
+    if (cachedCard !== undefined) return cachedCard;
+    const cached = DELIVERY_ERROR_FEISHU_CODES.get(err);
+    if (cached !== undefined && FEISHU_CARD_FALLBACK_CODES.has(cached)) return cached;
+  }
   const meta = extractFeishuApiErrorMeta(err);
-  if (meta.feishuCode === FEISHU_CARD_PARSE_ERROR_CODE) {
-    return true;
+  const code =
+    parseNumericFeishuCode(meta.feishuCode) ??
+    (err instanceof ChannelDeliveryError ? parseNumericFeishuCode(err.platformErrorCode) : undefined);
+  if (code !== undefined && FEISHU_CARD_FALLBACK_CODES.has(code)) return code;
+  if (code === FEISHU_CREATE_CARD_CONTENT_ERROR_CODE) {
+    const inner = readFeishuInnerErrorCode(err);
+    if (inner !== undefined && FEISHU_CARD_FALLBACK_CODES.has(inner)) return inner;
   }
-  if (
-    typeof meta.feishuCode === "string" &&
-    meta.feishuCode.trim() === String(FEISHU_CARD_PARSE_ERROR_CODE)
-  ) {
-    return true;
-  }
-  return false;
+  return undefined;
+}
+
+export function getFeishuCardContentRejectionCode(
+  err: unknown,
+): number | undefined {
+  const code = getFeishuCardFallbackErrorCode(err);
+  return code !== undefined && FEISHU_CARD_CONTENT_REJECTED_CODES.has(code)
+    ? code
+    : undefined;
 }
 
 export function shouldFallbackFromReplyTarget(err: unknown): boolean {
-  if (isFeishuCardParseError(err)) {
+  if (getFeishuCardFallbackErrorCode(err) !== undefined) {
     return false;
   }
   if (isWithdrawnReplyError(err)) {
@@ -425,6 +505,10 @@ export function classifyFeishuDeliveryError(
       if (existingCode !== undefined) {
         DELIVERY_ERROR_FEISHU_CODES.set(wrapped, existingCode);
       }
+      const existingCardCode = DELIVERY_ERROR_CARD_CONTENT_CODES.get(err);
+      if (existingCardCode !== undefined) {
+        DELIVERY_ERROR_CARD_CONTENT_CODES.set(wrapped, existingCardCode);
+      }
       return wrapped;
     }
     return err;
@@ -518,6 +602,21 @@ export function classifyFeishuDeliveryError(
         platformErrorCode,
       }),
     );
+  }
+
+  const cardContentRejectionCode = getFeishuCardContentRejectionCode(err);
+  if (cardContentRejectionCode !== undefined) {
+    const deliveryErr = new ChannelDeliveryError(formattedMsg, {
+      outcome: "failed",
+      code: "content_rejected",
+      retryable: false,
+      platformErrorCode,
+    });
+    DELIVERY_ERROR_CARD_CONTENT_CODES.set(
+      deliveryErr,
+      cardContentRejectionCode,
+    );
+    return attachFeishuCode(deliveryErr);
   }
 
   if (
@@ -896,7 +995,8 @@ export async function sendCardFeishu(
     });
     return toFeishuMessageSendResult(response, target);
   } catch (err) {
-    if (!isFeishuCardParseError(err)) {
+    const rejectionCode = getFeishuCardFallbackErrorCode(err);
+    if (rejectionCode === undefined) {
       throw err;
     }
     const { card: fallbackCard, retainedLinkCount } =
@@ -908,10 +1008,15 @@ export async function sendCardFeishu(
           workspaceId: params.workspaceId,
         },
       );
-    log.warn("feishu_card_200621_fallback", {
-      feishu_code: FEISHU_CARD_PARSE_ERROR_CODE,
-      target_type: receiveIdType,
-    });
+    log.warn(
+      rejectionCode === FEISHU_CARD_PARSE_ERROR_CODE
+        ? "feishu_card_200621_fallback"
+        : "feishu_card_content_rejected_fallback",
+      {
+        feishu_code: rejectionCode,
+        target_type: receiveIdType,
+      },
+    );
     const fallbackResponse =
       failedRoute?.kind === "reply"
         ? await sendReplyOrFallbackDirect(client, {
@@ -976,7 +1081,7 @@ export async function sendStructuredCardFeishu(
 const UNEDITABLE_CARD_PATCH_ERROR_CODES = new Set<number>([
   230072,
   230073,
-  230099,
+  FEISHU_CREATE_CARD_CONTENT_ERROR_CODE,
   FEISHU_CARD_PARSE_ERROR_CODE,
 ]);
 

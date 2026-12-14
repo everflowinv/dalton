@@ -19,8 +19,9 @@
       },
       { "tag": "hr" },
       {
-        "tag": "note",
-        "elements": [{ "tag": "plain_text", "content": "来源：…｜时间：YYYY-MM-DD HH:MM" }]
+        "tag": "markdown",
+        "text_size": "notation",
+        "content": "来源：…｜时间：YYYY-MM-DD HH:MM"
       }
     ]
   }

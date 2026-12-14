@@ -26,7 +26,8 @@ export type ChannelErrorCode =
   | "target_not_found"
   | "rate_limited"
   | "unavailable"
-  | "not_allowed";
+  | "not_allowed"
+  | "content_rejected";
 
 export class ChannelDeliveryError extends Error {
   readonly outcome: ChannelErrorOutcome;

@@ -45,7 +45,6 @@ BODY_ALLOWED_CHILD_TAGS = frozenset(
         "person_list",
         "table",
         "chart",
-        "note",
         "audio",
         "video",
         # Container components
@@ -88,10 +87,6 @@ INTERACTIVE_CONTAINER_ALLOWED_CHILD_TAGS = (
     BODY_ALLOWED_CHILD_TAGS - _INTERACTIVE_CONTAINER_FORBIDDEN_CHILD_TAGS
 )
 FORM_ALLOWED_CHILD_TAGS = BODY_ALLOWED_CHILD_TAGS - _FORM_FORBIDDEN_CHILD_TAGS
-
-_NOTE_CHILD_TAGS = frozenset(
-    {"plain_text", "lark_md", "markdown", "img", "standard_icon", "custom_icon"}
-)
 
 _ACTION_CHILD_TAGS = frozenset(
     {
@@ -196,12 +191,6 @@ TAG_RULES: dict[str, TagRule] = {
             "url": "请改用已上传图片的 img_key（或 i18n_img_key）；若要放网页链接，请改用 markdown 元素。",
             "src": "请改用已上传图片的 img_key（或 i18n_img_key）；若要放网页链接，请改用 markdown 元素。",
         },
-    ),
-    "note": TagRule(
-        label_zh="备注栏",
-        required_properties=frozenset({"elements"}),
-        allowed_child_tags=_NOTE_CHILD_TAGS,
-        child_list_keys=("elements",),
     ),
     "action": TagRule(
         label_zh="操作栏",
@@ -600,6 +589,8 @@ def _validate_element(
             hint = "请把 header 放到卡片顶层。"
         elif tag == "text_tag":
             hint = "请把 text_tag 放到 header.text_tag_list 列表内。"
+        elif tag == "note":
+            hint = 'Schema 2.0 卡片不支持 note 组件，请改用 markdown 组件（如 {"tag": "markdown", "text_size": "notation", "content": "..."}）。'
         else:
             common = sorted(
                 allowed_tags
@@ -610,7 +601,6 @@ def _validate_element(
                     "column_set",
                     "collapsible_panel",
                     "img",
-                    "note",
                     "action",
                     "button",
                     "table",

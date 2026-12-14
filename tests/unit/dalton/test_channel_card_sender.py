@@ -302,7 +302,7 @@ def test_card_invalid_output_matches_pre_change_bytes() -> None:
     errors = FEISHU_SENDER.prepare_cards(bad).errors
     assert len(errors) == 3
     out = report_tools._card_invalid(report_run_id="r-1", errors=errors)
-    # Computed with the earlier summary helper from the Feishu validation module.
+    # Recomputed after `note` left the suggested-tag list (Schema 2.0 has no note component).
     assert hashlib.sha256(out.encode()).hexdigest() == (
-        "b4e31ae46211d9ddd7c2da16c478c48ed5434a95606367b07b6c9e813d05b9cc"
+        "e2f4744d0780ec03f85e87714999d670c6e96ed83f8d4bbda011244fc8e4f32c"
     )

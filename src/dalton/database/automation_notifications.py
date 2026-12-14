@@ -22,7 +22,10 @@ from src.dalton.data_jobs.manifest import automation_skip_chat_id
 from src.dalton.database.channel_gateway import (
     _lock_weixin_account_for_key_share_in_tx,
 )
-from src.dalton.notify.channel_transport import UNCERTAIN_NOTIFY_ERROR_CODES
+from src.dalton.notify.channel_transport import (
+    NON_RETRYABLE_DELIVERY_FAILURE_CODES,
+    UNCERTAIN_NOTIFY_ERROR_CODES,
+)
 from src.dalton.notify.dispatch import (
     _build_feishu_personal_redirect_notice_card,
     _default_notify_admin,
@@ -212,10 +215,13 @@ async def _load_delivery_row(cur: Any, delivery_id: str) -> dict[str, Any] | Non
     return dict(row) if isinstance(row, Mapping) else None
 
 
-async def _existing_channel_status(cur: Any, delivery_key: str) -> str | None:
+async def _existing_channel_outcome(
+    cur: Any,
+    delivery_key: str,
+) -> tuple[str | None, str | None]:
     await cur.execute(
         """
-        SELECT status
+        SELECT status, error_code
         FROM dalton_channel_deliveries
         WHERE delivery_key = %s
         """,
@@ -223,9 +229,15 @@ async def _existing_channel_status(cur: Any, delivery_key: str) -> str | None:
     )
     row = await cur.fetchone()
     if not isinstance(row, Mapping):
-        return None
-    status = str(row.get("status") or "").strip()
-    return status or None
+        return None, None
+    status = str(row.get("status") or "").strip() or None
+    error_code = str(row.get("error_code") or "").strip().lower() or None
+    return status, error_code
+
+
+async def _existing_channel_status(cur: Any, delivery_key: str) -> str | None:
+    status, _ = await _existing_channel_outcome(cur, delivery_key)
+    return status
 
 
 def _gateway_notification_block(
@@ -835,6 +847,16 @@ async def authorize_and_claim_automation_notify_delivery(
                             platform="weixin",
                         )
                     ex_status = str(existing["status"])
+                    ex_error_code = str(existing.get("error_code") or "").strip().lower()
+                    if (
+                        ex_status == "failed"
+                        and ex_error_code in NON_RETRYABLE_DELIVERY_FAILURE_CODES
+                    ):
+                        return {
+                            "claim_status": "denied",
+                            "status": "failed",
+                            "code": ex_error_code,
+                        }
                     if ex_status in ("sent", "partial"):
                         return {
                             "claim_status": "already_completed",
@@ -1106,17 +1128,25 @@ async def _apply_channel_reconcile(
     row: Mapping[str, Any],
     *,
     channel_status: str,
-) -> str | None:
+    channel_error_code: str | None = None,
+) -> tuple[str, str | None] | None:
     """Conditionally project one platform status onto the outer row.
 
-    ``sent`` clears the uncertain error. ``failed`` becomes a retryable
-    ``failed`` and leaves ``attempt_count`` unchanged, so the existing retry
-    cap still applies. Any other platform status is left untouched.
+    ``sent`` clears the uncertain error. Non-retryable platform failures keep
+    their terminal error code; other ``failed`` outcomes become retryable
+    ``target_failed`` and leave ``attempt_count`` unchanged. Any other platform
+    status is left untouched.
     """
     if channel_status == "sent":
         new_status, new_code = "sent", None
     elif channel_status == "failed":
-        new_status, new_code = "failed", _RETRYABLE_CHANNEL_FAILURE
+        cleaned_code = str(channel_error_code or "").strip().lower()
+        new_status = "failed"
+        new_code = (
+            cleaned_code
+            if cleaned_code in NON_RETRYABLE_DELIVERY_FAILURE_CODES
+            else _RETRYABLE_CHANNEL_FAILURE
+        )
     else:
         return None
     attempt_count = _outer_attempt_count(row)
@@ -1139,7 +1169,7 @@ async def _apply_channel_reconcile(
     )
     if not (isinstance(cur.rowcount, int) and cur.rowcount > 0):
         return None
-    return new_status
+    return new_status, new_code
 
 
 async def reconcile_uncertain_automation_notify_deliveries(
@@ -1217,9 +1247,11 @@ async def reconcile_uncertain_automation_notify_deliveries(
                 async with connection_factory(conn) as row_conn:
                     async with row_conn.transaction():
                         async with row_conn.cursor(row_factory=dict_row) as tx_cur:
-                            channel_status = await _existing_channel_status(
-                                tx_cur,
-                                automation_notify_delivery_key(delivery_id),
+                            channel_status, channel_error_code = (
+                                await _existing_channel_outcome(
+                                    tx_cur,
+                                    automation_notify_delivery_key(delivery_id),
+                                )
                             )
                             if channel_status not in ("sent", "failed"):
                                 continue
@@ -1227,20 +1259,22 @@ async def reconcile_uncertain_automation_notify_deliveries(
                                 tx_cur,
                                 row,
                                 channel_status=channel_status,
+                                channel_error_code=channel_error_code,
                             )
                 if applied is None:
                     continue
+                applied_status, applied_code = applied
                 if mark_delivery_fn is not None:
                     await mark_delivery_fn(
                         str(row.get("execution_id") or "").strip(),
                         str(row.get("channel") or "").strip().lower(),
                         str(row.get("target") or "").strip(),
-                        status=applied,
-                        error_code=None if applied == "sent" else _RETRYABLE_CHANNEL_FAILURE,
+                        status=applied_status,
+                        error_code=applied_code,
                         expected_status="pending",
                         expected_attempt_count=_outer_attempt_count(row),
                     )
-                if applied == "sent":
+                if applied_status == "sent":
                     sent_count += 1
             except Exception:
                 logger.warning(

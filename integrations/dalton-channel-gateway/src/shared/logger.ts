@@ -71,6 +71,7 @@ export const KNOWN_LOG_ERROR_CODES: ReadonlySet<string> = new Set([
   "external_access_disabled",
   "not_linked",
   "not_allowed",
+  "content_rejected",
   "unavailable",
   "rate_limited",
   "target_not_found",

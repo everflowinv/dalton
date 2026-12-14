@@ -41,7 +41,9 @@ from src.dalton.notify.card_validate import (
     sanitize_rejection_error_text,
 )
 from src.dalton.notify.channel_transport import (
+    CARD_LIMIT_EXCEEDED_ERROR_CODE,
     GATEWAY_DELIVERY_READ_TIMEOUT_S,
+    NON_RETRYABLE_TERMINAL_ERROR_CODES,
     UNCERTAIN_NOTIFY_ERROR_CODES,
     extract_target_uncertain_code,
     is_uncertain_notify_error_code,
@@ -61,10 +63,6 @@ logger = logging.getLogger(__name__)
 MAX_CARD_SECTION_CHARS = 320
 MAX_CARD_TOTAL_BODY_CHARS = 3000
 
-CARD_LIMIT_EXCEEDED_ERROR_CODE = "card_limit_exceeded"
-NON_RETRYABLE_TERMINAL_ERROR_CODES = frozenset(
-    {"attempts_exhausted", CARD_LIMIT_EXCEEDED_ERROR_CODE}
-)
 _CARD_LIMIT_MESSAGE_RE = re.compile(
     r"(?:byte\s+card\s+limit|element\s+card\s+limit|exceeds\s+\d+\s+(?:byte|element)\s+card\s+limit|card\s+too\s+large)",
     re.IGNORECASE,
@@ -4645,7 +4643,7 @@ async def _catch_up_terminal_report_failure_alerts(
                   AND d.status = 'failed'
                   AND (
                       d.attempt_count >= %s
-                      OR COALESCE(d.error_code, '') IN ('attempts_exhausted', 'card_limit_exceeded')
+                      OR COALESCE(d.error_code, '') = ANY(%s)
                   )
                   AND COALESCE(d.error_code, '') <> ''
                   AND COALESCE(d.error_code, '') NOT IN (
@@ -4699,6 +4697,7 @@ async def _catch_up_terminal_report_failure_alerts(
                 """,
                 (
                     max(1, int(max_attempts)),
+                    sorted(NON_RETRYABLE_TERMINAL_ERROR_CODES),
                     list(uncertain_codes),
                     int(lookback_hours),
                     max(1, int(limit)),
@@ -4874,6 +4873,7 @@ async def retry_failed_notify_deliveries(
         )
         query_params: list[Any] = [
             max_attempts,
+            sorted(NON_RETRYABLE_TERMINAL_ERROR_CODES),
             uncertain_codes_list,
             stale_pending_minutes,
             lookback_hours,
@@ -4927,7 +4927,7 @@ async def retry_failed_notify_deliveries(
                         (
                             d.status = 'failed'
                             AND d.attempt_count < %s
-                            AND COALESCE(d.error_code, '') NOT IN ('attempts_exhausted', 'card_limit_exceeded')
+                            AND COALESCE(d.error_code, '') <> ALL(%s)
                         )
                         OR (
                             d.status = 'pending'

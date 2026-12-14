@@ -56,6 +56,17 @@ UNCERTAIN_NOTIFY_ERROR_CODES: frozenset[str] = frozenset(
     }
 )
 
+CARD_LIMIT_EXCEEDED_ERROR_CODE = "card_limit_exceeded"
+NON_RETRYABLE_DELIVERY_FAILURE_CODES: frozenset[str] = frozenset(
+    {
+        "content_rejected",
+    }
+)
+NON_RETRYABLE_TERMINAL_ERROR_CODES: frozenset[str] = (
+    frozenset({"attempts_exhausted", CARD_LIMIT_EXCEEDED_ERROR_CODE})
+    | NON_RETRYABLE_DELIVERY_FAILURE_CODES
+)
+
 
 def is_uncertain_notify_error_code(error_code: str | None) -> bool:
     """Return ``True`` when ``error_code`` represents an indeterminate send that must not auto-resend."""

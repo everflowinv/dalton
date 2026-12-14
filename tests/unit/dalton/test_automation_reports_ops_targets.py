@@ -1667,3 +1667,45 @@ async def test_company_automation_global_weixin_claim_writes_holder_user_id_for_
     assert reconciled is True
     assert db.deliveries[0]["status"] == "sent"
 
+
+@pytest.mark.asyncio
+async def test_ensure_report_failure_alert_triggers_on_content_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """content_rejected is terminal on attempt 1 and triggers ensure_report_failure_alert (not not_terminal)."""
+    owner, ws_id, auto_id, exec_id = "u-owner-cr", str(uuid4()), str(uuid4()), str(uuid4())
+    thread_id, run_id, override_group = str(uuid4()), str(uuid4()), "feishu:chat:oc_override_alert_cr"
+    db = _InMemoryReportOpsDB(
+        automation={
+            "automation_id": auto_id, "user_id": owner, "workspace_id": ws_id, "name": "Daily Digest",
+            "metadata": {"report_profile": {"profile": "market-digest-am", "report_targets": [_REPORT_GROUP], "failure_targets": [override_group]}},
+            "delivery_config": None, "scope": "personal", "notify_storage_mode": "user_prefs",
+            "notify_enabled": True, "notify_routes": [_REPORT_GROUP, override_group],
+        },
+        execution={
+            "automation_execution_id": exec_id, "automation_id": auto_id, "status": "running",
+            "conversation_thread_id": thread_id, "conversation_response_id": run_id,
+            "coverage_unit_id": None, "coverage_unit_version": None, "execution_delivery": None, "execution_delivery_result": None,
+        },
+        ops_targets=[_OPS_FEISHU_GROUP],
+    )
+    conn = db.make_conn()
+    monkeypatch.setattr(channel_gateway_db, "get_user_tier", create_autospec(channel_gateway_db.get_user_tier, return_value="internal"))
+    monkeypatch.setattr(channel_gateway_db, "_verify_group_target_deliverable", create_autospec(channel_gateway_db._verify_group_target_deliverable, return_value=(True, None, "Team Alert")))
+    monkeypatch.setattr(dispatch_mod, "evaluate_user_notify_eligibility", create_autospec(dispatch_mod.evaluate_user_notify_eligibility, return_value=(True, None, [_REPORT_GROUP, override_group])))
+
+    assert (await reports_db.submit_automation_report(
+        user_id=owner, workspace_id=ws_id, thread_id=thread_id, run_id=run_id,
+        automation_id=auto_id, execution_id=exec_id, report_run_id="cr-2026-12-14",
+        material="yes", cards=[_card()], conn=conn,
+    ))["ok"] is True
+
+    db.deliveries[0].update({"status": "failed", "error_code": "content_rejected", "attempt_count": 1})
+
+    async def _noop_reconcile(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    alert_res = await reports_db.ensure_report_failure_alert(exec_id, conn=conn, reconcile_row_fn=_noop_reconcile)
+    assert alert_res["ok"] is True and alert_res.get("reason") != "not_terminal"
+    assert alert_res["targets"] == [override_group]
+

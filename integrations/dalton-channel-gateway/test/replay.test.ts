@@ -2136,4 +2136,84 @@ describe("Unbounded `/messages/replay` Pagination, Reasoning/Subagent Filter & T
       ),
     ).toBe(true);
   });
+
+  for (const redirectPersonalDm of [false, true]) {
+    it(
+      redirectPersonalDm
+        ? "clears fallback_pending when group-to-personal_dm redirect fails with content_rejected"
+        : "clears fallback_pending and stops retrying when Feishu rejects card content with content_rejected",
+      async () => {
+        const runId = redirectPersonalDm ? "run_group_personal_dm_rejected" : "run_content_rejected_1";
+        const inboundMessageId = redirectPersonalDm ? "m_group_dm_rejected_1" : "m_content_rejected_1";
+        const replayEvents = [
+          { event: "replay_start", data: { thread_id: THREAD_ID, turn_index: 1 } },
+          { event: "message_chunk", data: { content: "正文内容", content_type: "text", turn_index: 1, run_id: runId, response_id: runId } },
+          { event: "run_end", data: { thread_id: THREAD_ID, turn_index: 1, run_id: runId, status: "completed" } },
+          { event: "replay_done", data: { thread_id: THREAD_ID, turn_index: 1 } },
+        ];
+        vi.mocked(h.backend.replayThreadMessages).mockImplementation(async () => ({ status: 200, isSse: true, events: makeSseEventsFromFixture(replayEvents) }));
+        vi.mocked(h.backend.getThreadStatus).mockResolvedValue({ thread_id: THREAD_ID, status: "completed", run_id: runId, latest_turn_index: 1 });
+        if (redirectPersonalDm) {
+          const origClaim = vi.mocked(h.backend.authorizeAndClaimDelivery).getMockImplementation()!;
+          vi.mocked(h.backend.authorizeAndClaimDelivery).mockImplementation(async (req) =>
+            req.delivery_key === `fallback:${runId}`
+              ? { claim_status: "denied", status: "failed", code: "personal_integration_private_only", message: "Redirect to DM." }
+              : origClaim(req),
+          );
+        }
+        vi.spyOn(h.feishuAdapter, "sendTextChunk").mockRejectedValue(
+          new ChannelDeliveryError("Feishu send failed", { outcome: "failed", code: "content_rejected", retryable: false, platformErrorCode: 230099 }),
+        );
+        const settled = await h.app.orchestrator.deliverReplayFallback({
+          userId: USER_ID, threadId: THREAD_ID, runId, turnIndex: 1, platform: "feishu",
+          targetAddress: redirectPersonalDm ? "feishu:oc_group_cal_1" : "feishu:@me",
+          inboundMessageId, scopeKey: redirectPersonalDm ? "group:oc_group_cal_1" : "dm:ou_alice", generation: 1,
+        });
+        const expectedKey = redirectPersonalDm ? `fallback:${runId}:personal_dm` : `fallback:${runId}`;
+        expect(settled).toBe(true);
+        expect(h.feishuAdapter.sendTextChunk).toHaveBeenCalledTimes(1);
+        expect(h.backend.deliveryUpdates.some((u) => u.delivery_key === expectedKey && u.status === "failed" && u.error_code === "content_rejected")).toBe(true);
+        expect(h.backend.progressUpdates.some((u) => u.message_id === inboundMessageId && u.fallback_pending === false)).toBe(true);
+      },
+    );
+  }
+
+  it("continues processing remaining :imgfix items when an earlier :imgfix fails with content_rejected", async () => {
+    const runId = "run_imgfix_two_items";
+    vi.mocked(h.backend.replayThreadMessages).mockImplementation(async () => ({
+      status: 200, isSse: true,
+      events: makeSseEventsFromFixture([
+        { event: "user_message", data: { turn_index: 1, run_id: runId, run_completed_at: "2026-12-14T00:00:00Z", content: "两张图" } },
+        { event: "replay_done", data: { thread_id: THREAD_ID, latest_run_id: runId, has_more: false } },
+      ]),
+    }));
+    vi.mocked(h.backend.updateInboundProgress).mockResolvedValue({
+      ok: true, run_id: runId, has_in_flight_current_text: false, has_unknown_current_text: false,
+      has_in_flight_or_unknown_current_text: false, sent_to_current_count: 1,
+      has_delivered_current_agent_send: true, has_failed_current_agent_send: false,
+      has_unresolved_current_agent_send_images: true, strict_deliverable_text_enabled: true,
+      unresolved_current_agent_sends: [
+        { delivery_key: `${runId}:send-1`, delivered_text: "图一：\n![a](charts/a.png)", unresolved_image_paths: ["charts/a.png"] },
+        { delivery_key: `${runId}:send-2`, delivered_text: "图二：\n![b](charts/b.png)", unresolved_image_paths: ["charts/b.png"] },
+      ],
+      resolved_run_images: { "charts/a.png": "https://cdn.example/a.png", "charts/b.png": "https://cdn.example/b.png" },
+    });
+    const origSend = h.feishuAdapter.sendTextChunk.bind(h.feishuAdapter);
+    let sendCall = 0;
+    vi.spyOn(h.feishuAdapter, "sendTextChunk").mockImplementation(async (params) => {
+      if (++sendCall === 1) {
+        throw new ChannelDeliveryError("Feishu rejected first imgfix", { outcome: "failed", code: "content_rejected", retryable: false, platformErrorCode: 230099 });
+      }
+      return origSend(params);
+    });
+    const settled = await h.app.orchestrator.deliverReplayFallback({
+      userId: USER_ID, threadId: THREAD_ID, runId, turnIndex: 1, platform: "feishu",
+      targetAddress: "feishu:@me", inboundMessageId: "m_imgfix_two_1", scopeKey: "dm:ou_alice", generation: 1,
+    });
+    expect(settled).toBe(true);
+    expect(h.feishuAdapter.sendTextChunk).toHaveBeenCalledTimes(2);
+    expect(h.backend.deliveryUpdates.some((u) => u.delivery_key === `fallback:${runId}:imgfix` && u.status === "failed" && u.error_code === "content_rejected")).toBe(true);
+    expect(h.backend.deliveryUpdates.some((u) => u.delivery_key === `fallback:${runId}:imgfix:1` && u.status === "sent")).toBe(true);
+    expect(h.feishuAdapter.sentTexts.some((t) => t.text.includes("https://cdn.example/b.png"))).toBe(true);
+  });
 });
