@@ -1839,7 +1839,7 @@
   },
   "mcp:yf_price:get_multiple_stocks_history": {
     "doc_lines": [
-      "Historical OHLCV bars for several stocks.",
+      "OHLCV history for several stocks.",
       "Adjusted prices cannot be divided by historical EPS for historical P/E;",
       "use adjusted=False for historical P/E.",
       "",
@@ -1848,11 +1848,14 @@
       "    period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.",
       "    interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native",
       "        2m|90m|5d|3mo accepted; 4hour unsupported).",
+      "    start: Inclusive YYYY-MM-DD. Set both dates to override period.",
+      "    end: Exclusive YYYY-MM-DD.",
       "    extended_hours: Include pre/post-market intraday bars (default False).",
       "    adjusted: Split/dividend-adjusted (default True); False for raw.",
       "",
       "Returns:",
-      "    dict: {interval, count (total bars), data, source, period or start/end}.",
+      "    dict: {interval, count (total bars), data, source, period or start/end,",
+      "    price_treatment}.",
       "    data maps canonical symbol to {count, currency?, timezone?, price_treatment,",
       "    in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,",
       "    splits?} oldest first, exchange-local YYYY-MM-DD[ HH:MM:SS], major units.",
@@ -1862,6 +1865,7 @@
     ],
     "params": [
       "adjusted",
+      "end",
       "extended_hours",
       "interval",
       "period",

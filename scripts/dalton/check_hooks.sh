@@ -286,7 +286,7 @@ pinned_modified_sha256 = {
     # #715 fallback_from in Returns.
     "mcp:fundamentals:get_financial_statements": "ecbfe36be43cf746cca5061b49e2a4fbcb3752b86cdaac71fb40c2811e2122cc",
     # sync4 S4: upstream #694/#698 docstrings plus Dalton extended_hours
-    "mcp:yf_price:get_multiple_stocks_history": "819253765db263f4e6cd7f78aa65a0d37f9d1cb6637f80baa00eed7dd9803288",
+    "mcp:yf_price:get_multiple_stocks_history": "632c9e810970e3830b4baa77112e19c911625df50a2cc7e0c8c9c6c269d4f87f",
     "mcp:yf_price:get_stock_history": "969375a1cada68c0c684590a88b330e70b0b4cf55228be7d6ef8d3f6d0b40625",
 }
 errors = []
