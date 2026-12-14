@@ -21,6 +21,7 @@ import {
 } from "./config.js";
 import { FeishuOpenApiService } from "./feishu-openapi/read-routes.js";
 import { createGatewayApp, type GatewayApp } from "./server.js";
+import { retryAsync } from "./shared/async.js";
 import {
   createSubsystemLogger,
   type SubsystemLogger,
@@ -30,7 +31,50 @@ import {
   loadFeishuCredentialsFromVault,
   loadRuntimeCredentialsFromDeployment,
   VaultBootstrapError,
+  type VaultBootstrapErrorCode,
 } from "./vault-credentials.js";
+
+const VAULT_BOOTSTRAP_RETRY_ATTEMPTS = 3;
+const VAULT_BOOTSTRAP_RETRY_MIN_DELAY_MS = 2_000;
+const VAULT_BOOTSTRAP_RETRY_MAX_DELAY_MS = 4_000;
+const VAULT_BOOTSTRAP_RETRY_FACTOR = 2;
+
+const RETRYABLE_VAULT_BOOTSTRAP_CODES: ReadonlySet<VaultBootstrapErrorCode> =
+  new Set(["vault_unavailable", "vault_timeout"]);
+
+function isRetryableVaultBootstrapError(err: unknown): boolean {
+  return (
+    err instanceof VaultBootstrapError &&
+    RETRYABLE_VAULT_BOOTSTRAP_CODES.has(err.code)
+  );
+}
+
+function retryStartupCredentialBootstrap<T>(
+  operation: () => Promise<T>,
+  options: {
+    logger: SubsystemLogger;
+    label: string;
+  },
+): Promise<T> {
+  const { logger, label } = options;
+  return retryAsync(operation, {
+    attempts: VAULT_BOOTSTRAP_RETRY_ATTEMPTS,
+    minDelayMs: VAULT_BOOTSTRAP_RETRY_MIN_DELAY_MS,
+    maxDelayMs: VAULT_BOOTSTRAP_RETRY_MAX_DELAY_MS,
+    factor: VAULT_BOOTSTRAP_RETRY_FACTOR,
+    shouldRetry: (err, attempt) => {
+      if (!isRetryableVaultBootstrapError(err)) {
+        return false;
+      }
+      logger.warn(`${label} failed; retrying after backoff`, {
+        code: (err as VaultBootstrapError).code,
+        attempt,
+        maxRetries: VAULT_BOOTSTRAP_RETRY_ATTEMPTS - 1,
+      });
+      return true;
+    },
+  });
+}
 
 export function buildConfiguredAdapters(
   config: GatewayConfig,
@@ -178,13 +222,20 @@ export async function prepareGatewayRuntime(
 
   if (config.feishuCredentialSource === "deployment") {
     try {
-      const runtimeCreds = await loadRuntimeCredentialsFromDeployment({
-        backendUrl: config.backendUrl,
-        serviceToken: config.serviceToken,
-        fetchImpl: options.fetchImpl,
-        timeoutMs: options.vaultTimeoutMs,
-        logger,
-      });
+      const runtimeCreds = await retryStartupCredentialBootstrap(
+        () =>
+          loadRuntimeCredentialsFromDeployment({
+            backendUrl: config.backendUrl,
+            serviceToken: config.serviceToken,
+            fetchImpl: options.fetchImpl,
+            timeoutMs: options.vaultTimeoutMs,
+            logger,
+          }),
+        {
+          logger,
+          label: "Startup runtime credentials bootstrap",
+        },
+      );
       config = applyDeploymentRuntimeCredentials(
         config,
         runtimeCreds,
@@ -215,13 +266,20 @@ export async function prepareGatewayRuntime(
     config.feishuCredentialSource === "vault"
   ) {
     try {
-      feishuVaultOverrides = await loadFeishuCredentialsFromVault({
-        backendUrl: config.backendUrl,
-        serviceToken: config.serviceToken,
-        fetchImpl: options.fetchImpl,
-        timeoutMs: options.vaultTimeoutMs,
-        logger,
-      });
+      feishuVaultOverrides = await retryStartupCredentialBootstrap(
+        () =>
+          loadFeishuCredentialsFromVault({
+            backendUrl: config.backendUrl,
+            serviceToken: config.serviceToken,
+            fetchImpl: options.fetchImpl,
+            timeoutMs: options.vaultTimeoutMs,
+            logger,
+          }),
+        {
+          logger,
+          label: "Startup Vault Feishu credentials bootstrap",
+        },
+      );
     } catch (err) {
       if (err instanceof VaultBootstrapError) {
         logger.error("Failed to bootstrap dedicated Feishu credentials from Vault", {

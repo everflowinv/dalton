@@ -567,8 +567,9 @@ describe("Gateway alerts-only degraded keepalive during backend outage", () => {
 
   it("keeps existing exit behavior when credentials were never loaded (startup Vault failure and lease loss without loaded credentials)", async () => {
     // Part A: Startup with DALTON_FEISHU_CREDENTIAL_SOURCE=vault when backend is unavailable fails closed
-    await expect(
-      prepareGatewayRuntime({
+    vi.useFakeTimers();
+    try {
+      const startupPromise = prepareGatewayRuntime({
         env: {
           GATEWAY_HOST: "127.0.0.1",
           GATEWAY_PORT: "0",
@@ -581,11 +582,16 @@ describe("Gateway alerts-only degraded keepalive during backend outage", () => {
         fetchImpl: async () => {
           throw new Error("connect ECONNREFUSED 127.0.0.1:8000");
         },
-      }),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof VaultBootstrapError && err.code === "vault_unavailable",
-    );
+      });
+      const rejection = expect(startupPromise).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof VaultBootstrapError && err.code === "vault_unavailable",
+      );
+      await vi.advanceTimersByTimeAsync(14_000);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Part B: Running gateway with no loaded outbound alert credentials exits on lease expiry
     const backend = createMockBackend();

@@ -22,6 +22,18 @@ const ALLOWED_VAULT_KEY_SET: ReadonlySet<string> = new Set<string>(
   DEDICATED_FEISHU_VAULT_KEYS,
 );
 
+const REMOTE_CREDENTIALS_MISSING_CODES: ReadonlySet<string> = new Set([
+  "vault_credentials_missing",
+  "saved_credentials_missing",
+  "env_credentials_missing",
+]);
+
+const REMOTE_CREDENTIALS_INVALID_CODES: ReadonlySet<string> = new Set([
+  "vault_credentials_invalid",
+  "saved_credentials_invalid",
+  "env_credentials_invalid",
+]);
+
 const MAX_VAULT_RESPONSE_BYTES = 16 * 1024;
 const MAX_ENV_FILE_BYTES = 64 * 1024;
 
@@ -518,7 +530,7 @@ export async function loadFeishuCredentialsFromVault(
             // Ignore unparseable error body; never echo raw response text.
           }
         }
-        if (remoteCode === "vault_credentials_missing") {
+        if (REMOTE_CREDENTIALS_MISSING_CODES.has(remoteCode)) {
           const suffix =
             missingKeys.length > 0 ? `: ${missingKeys.join(", ")}` : "";
           throw new VaultBootstrapError(
@@ -527,7 +539,7 @@ export async function loadFeishuCredentialsFromVault(
             missingKeys,
           );
         }
-        if (remoteCode === "vault_credentials_invalid") {
+        if (REMOTE_CREDENTIALS_INVALID_CODES.has(remoteCode)) {
           const suffix =
             missingKeys.length > 0 ? `: ${missingKeys.join(", ")}` : "";
           throw new VaultBootstrapError(
