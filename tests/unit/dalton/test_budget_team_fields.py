@@ -280,3 +280,94 @@ async def test_member_saving_only_task_cap_keeps_following_team_default(monkeypa
     )
     cfg = await budget_service.resolve_user_budget_config(object(), "m-1")
     assert cfg["daily_cap_usd"] == Decimal("0") and cfg["configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_explicit_null_clears_personal_daily_cap_and_follows_team_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows: dict[str, dict[str, Any]] = {}
+    team_cap: list[Decimal | None] = [Decimal("40")]
+    _fake_db(monkeypatch, rows, team_cap)
+
+    # First verify router distinguishes explicit null from omitted field.
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=False)
+        await update_budget_endpoint(
+            BudgetSettingsUpdateRequest.model_validate({"daily_cap_usd": None}),
+            "m-2",
+            _request(),
+            _bearer(),
+        )
+        assert save.call_args.kwargs["daily_cap_usd"] is None
+
+        await update_budget_endpoint(
+            BudgetSettingsUpdateRequest.model_validate({"default_task_cap_usd": 3.0}),
+            "m-2",
+            _request(),
+            _bearer(),
+        )
+        assert save.call_args.kwargs["daily_cap_usd"] is budget_service._UNSET
+
+    # Service layer: save personal cap, then clear it with explicit None.
+    await budget_service.save_budget_settings("m-2", daily_cap_usd=25.0)
+    assert rows["m-2"]["daily_cap_usd"] == Decimal("25.0")
+    budget_service.read_team_new_member_daily_cap.reset_mock()
+    loaded_personal = await budget_service.get_budget_settings("m-2")
+    assert loaded_personal["daily_cap_usd"] == 25.0
+    assert loaded_personal["team_default_daily_cap_usd"] == 40.0
+    # Team default is resolved once per GET even when personal cap is set.
+    assert budget_service.read_team_new_member_daily_cap.await_count == 1
+
+    budget_service.read_team_new_member_daily_cap.reset_mock()
+    cleared = await budget_service.save_budget_settings("m-2", daily_cap_usd=None)
+    assert rows["m-2"]["daily_cap_usd"] is None
+    assert cleared["daily_cap_usd"] is None
+    assert cleared["team_default_daily_cap_usd"] == 40.0
+    assert cleared["configured"] is True
+    assert budget_service.read_team_new_member_daily_cap.await_count == 1
+
+    cfg = await budget_service.resolve_user_budget_config(object(), "m-2")
+    assert cfg["daily_cap_usd"] == Decimal("40") and cfg["configured"] is True
+
+    # Follow subsequent team default changes after clearing personal cap.
+    team_cap[0] = Decimal("60")
+    cfg_after = await budget_service.resolve_user_budget_config(object(), "m-2")
+    assert cfg_after["daily_cap_usd"] == Decimal("60")
+
+
+@pytest.mark.asyncio
+async def test_budget_save_errors_return_structured_code_without_raw_exception_text() -> None:
+    from src.dalton.deployment_credentials.store import (
+        DeploymentSettingEncryptionUnavailableError,
+    )
+
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=True)
+        save.side_effect = AsyncMock(side_effect=ValueError("secret internal stack hint"))
+        with pytest.raises(HTTPException) as exc:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest(daily_cap_usd=10.0),
+                "u-1",
+                _request(),
+                _bearer(),
+            )
+    assert exc.value.status_code == 400
+    assert exc.value.detail["code"] == "invalid_budget_value"
+    assert "secret internal stack hint" not in str(exc.value.detail)
+
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=True)
+        save.side_effect = AsyncMock(
+            side_effect=DeploymentSettingEncryptionUnavailableError("missing key detail")
+        )
+        with pytest.raises(HTTPException) as exc:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest(new_member_daily_cap_usd=30.0),
+                "u-1",
+                _request(),
+                _bearer(),
+            )
+    assert exc.value.status_code == 503
+    assert exc.value.detail["code"] == "encryption_key_unconfigured"
+    assert "missing key detail" not in str(exc.value.detail)

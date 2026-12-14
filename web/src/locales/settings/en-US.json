@@ -951,6 +951,12 @@
     "providersDesc": "Inspect shared model providers, data provider availability, and team default model assignments.",
     "budgetLabel": "Daily budget & spending limit",
     "budgetDesc": "View today's personal spend and adjust daily USD and per-workspace task limits.",
+    "teamBudgetLabel": "Team budget & defaults",
+    "teamBudgetDesc": "Configure the default daily budget for new members and the daily cash cap for company automated tasks.",
+    "teamBudget": {
+      "title": "Team budget",
+      "description": "Configure the default daily budget for members without a personal cap and the daily cash limit for company automated tasks (admins only)."
+    },
     "budget": {
       "saved": "Budget settings saved",
       "title": "Personal daily USD budget",
@@ -970,9 +976,15 @@
       "todayCashNote": "Includes all conversations and background tasks using pay-as-you-go and personal cash API keys.",
       "gateOnLabel": "Hard budget gate active",
       "gateOffLabel": "Tracking only (soft limit)",
-      "gateOffAdminDesc": "Hard blocking is currently off in deployment settings; limits still track spend and show warnings. Enable server-side budget enforcement to hard-block overages.",
-      "gateOffMemberDesc": "Hard blocking is off for the team right now; limits below track personal usage and issue reminders.",
-      "dailyCapHint": "Daily total cap (USD). Setting 0 leaves no available balance and rejects new billable requests.",
+      "gateOffAdminDesc": "Hard blocking is currently off in deployment settings; limits still track spend and show warnings. To enable hard blocking, turn on the budget gate switch under Team Management → Integration Credentials.",
+      "gateOffOssDesc": "Hard blocking is currently off in deployment settings; limits still track spend and show warnings. In single-user mode, set DALTON_BUDGET_GATE=1 in the server .env file and restart the backend to enable hard blocking.",
+      "gateOffMemberDesc": "Hard blocking is off for the team right now; limits below track personal usage and issue reminders. Contact an administrator if hard blocking is needed.",
+      "dailyCapHint": "Daily total cap (USD). Leave blank to follow the team default; enter 0 to pause all paid calls.",
+      "dailyCapPlaceholderTeam": "Team default {{amount}}",
+      "dailyCapZeroWarning": "Setting 0 pauses all paid calls. Leave blank and save to follow the team default.",
+      "dailyCapZeroWarningGateOff": "Setting 0 pauses all paid calls (currently tracking only; takes effect once the budget gate is enabled). Leave blank and save to follow the team default.",
+      "newMemberDailyCapZeroWarning": "Setting 0 pauses paid calls for members without a personal cap. Leave blank and save to use the deployment default.",
+      "newMemberDailyCapZeroWarningGateOff": "Setting 0 pauses paid calls for members without a personal cap (currently tracking only; takes effect once the budget gate is enabled). Leave blank and save to use the deployment default.",
       "defaultTaskCapHint": "Maximum allowed cost for a single research run or automation; leave blank for unlimited.",
       "workspaceCapsDesc": "Override the default per-task cap for heavy research workspaces.",
       "workspaceSelectPlaceholder": "Select a workspace…",
@@ -994,7 +1006,10 @@
         "saveFailed": "Could not save budget settings. Try again.",
         "deleteFailed": "Could not remove workspace cap. Try again.",
         "invalidTaskCap": "Enter a USD cap greater than 0",
-        "emptyCap": "Enter a workspace cap in USD"
+        "emptyCap": "Enter a workspace cap in USD",
+        "encryptionMissing": "The server encryption key is not configured, so the team default budget cannot be saved.",
+        "adminRequired": "Administrator privileges are required to update team budget settings.",
+        "adminSessionRequired": "An interactive administrator web session is required to update team budget settings."
       }
     },
     "notifyTargetsLabel": "Push notifications & recipients",

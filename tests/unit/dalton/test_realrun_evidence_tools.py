@@ -1067,6 +1067,39 @@ def test_check_env_oauth_provenance_budget_restore_and_g6_markdown(monkeypatch: 
     )
     assert err_conf_fail == "budget_restore_put_http_500"
 
+    # Restore configured budget that followed team default (daily_cap_usd=None) via PUT null
+    http_team_default = create_autospec(RealRunHttpClient, instance=True)
+    http_team_default.put.return_value = (200, {"configured": True, "daily_cap_usd": None})
+    err_team_default = check_env._restore_budget_state(
+        http_team_default,
+        user_id="realrun-pm-a",
+        was_configured=True,
+        prior_budget={
+            "configured": True,
+            "daily_cap_usd": None,
+            "team_default_daily_cap_usd": 40.0,
+            "default_task_cap_usd": 3.0,
+        },
+        dsn="postgresql://x",
+    )
+    assert err_team_default is None
+    http_team_default.put.assert_called_once_with(
+        "/api/v1/dalton/budget",
+        json_body={"daily_cap_usd": None, "default_task_cap_usd": 3.0},
+    )
+
+    # Missing daily_cap_usd key entirely still fails closed
+    http_missing_key = create_autospec(RealRunHttpClient, instance=True)
+    err_missing_key = check_env._restore_budget_state(
+        http_missing_key,
+        user_id="realrun-pm-a",
+        was_configured=True,
+        prior_budget={"configured": True},
+        dsn="postgresql://x",
+    )
+    assert err_missing_key == "budget_restore_missing_prior_daily_cap_usd"
+    http_missing_key.put.assert_not_called()
+
     # 3. G6 render_comparison_markdown has no Section 2 static table or hand-written legacy comparison claims
     sample_ticker = {
         "market_cap_usd_mn": 1000.0,

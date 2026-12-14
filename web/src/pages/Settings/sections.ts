@@ -28,6 +28,7 @@ import {
 import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
 import { canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonMembersCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
+import { DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
@@ -437,6 +438,7 @@ const BASE_SETTINGS = {
   // DALTON-HOOK(settings-section): admin-only team member tier management card
   daltonMembers: { section: 'teamMembers', anchor: 'dalton-members', labelKey: 'settings:dalton.membersLabel', descKey: 'settings:dalton.membersDesc', keywords: '成员管理 成员列表 权限档位 管理员 内部成员 外部成员 改档 members tier role admin internal external', visibleWhen: canShowDaltonMembersCard },
   daltonInvites: { section: 'teamMembers', anchor: 'dalton-invites', labelKey: 'settings:dalton.invitesLabel', descKey: 'settings:dalton.invitesDesc', keywords: '团队邀请 成员权限 邀请链接 team invites allowlist', visibleWhen: canShowDaltonInviteAdminCard },
+  ...DALTON_TEAM_BUDGET_SEARCH_ENTRIES, // DALTON-HOOK(team-budget)
   daltonFeishuScopes: { section: 'teamMembers', anchor: 'dalton-feishu-scopes', labelKey: 'settings:dalton.feishuScopesLabel', descKey: 'settings:dalton.feishuScopesDesc', keywords: '飞书读取权限 飞书授权 文档 知识库 多维表格 feishu read scopes', capability: 'feishu_docs', visibleWhen: canShowDaltonFeishuScopesCard },
 
   // DALTON-HOOK(settings-section): register global ops notify targets card under Team Channels & Ops

@@ -472,7 +472,7 @@ describe('Mobile P1 surfaces: PaletteField, GeneralPanel /help, FileHeaderAction
     expect(screen.getByTestId('dalton-budget-card')).toBeInTheDocument();
     const dailyCapInput = document.getElementById('dalton-budget-daily-cap-input');
     expect(dailyCapInput?.className).toContain('w-full');
-    expect(dailyCapInput?.className).toContain('md:w-36');
+    expect(dailyCapInput?.className).toContain('md:w-44');
     unmount();
 
     // Capabilities ALL ON: feishu scopes & notify cards mount with responsive wrapping / widths

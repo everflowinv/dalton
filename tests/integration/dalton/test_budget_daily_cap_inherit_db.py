@@ -14,8 +14,10 @@ from decimal import Decimal
 import psycopg
 import pytest
 from alembic import command
+from fastapi import HTTPException
 from psycopg.rows import dict_row
 
+import src.dalton.budget.gate as budget_gate
 import src.dalton.budget.service as budget_service
 import src.dalton.budget.team_defaults as team_defaults
 from src.config.encryption import get_encryption_key
@@ -88,8 +90,46 @@ async def test_member_without_daily_cap_follows_team_default_and_downgrade_fills
         assert await _effective_daily_cap(get_conn, pinned) == Decimal("25")
 
         settings = await budget_service.get_budget_settings(inherits)
-        assert settings["daily_cap_usd"] == 55.0
+        assert settings["daily_cap_usd"] is None
+        assert settings["team_default_daily_cap_usd"] == 55.0
         assert settings["configured"] is True
+
+        # Clearing an existing personal daily cap writes NULL and follows team default again.
+        cleared = await budget_service.save_budget_settings(pinned, daily_cap_usd=None)
+        assert (await _stored_row(get_conn, pinned))["daily_cap_usd"] is None
+        assert cleared["daily_cap_usd"] is None
+        assert cleared["team_default_daily_cap_usd"] == 55.0
+        assert cleared["configured"] is True
+        assert await _effective_daily_cap(get_conn, pinned) == Decimal("55")
+
+        await team_defaults.write_team_new_member_daily_cap(Decimal("65"), actor_user_id=admin)
+        assert await _effective_daily_cap(get_conn, pinned) == Decimal("65")
+
+        # Explicit $0 personal daily cap is rejected by the budget gate (HTTP 429).
+        await budget_service.save_budget_settings(pinned, daily_cap_usd=Decimal("0"))
+        assert Decimal(str((await _stored_row(get_conn, pinned))["daily_cap_usd"])) == Decimal("0")
+        with pytest.raises(HTTPException) as zero_exc:
+            await budget_gate.enforce_local_admission(pinned)
+        assert zero_exc.value.status_code == 429
+        assert zero_exc.value.detail["type"] == "dalton_daily_budget"
+
+        # With neither personal value nor team/YAML default, admission fails closed (HTTP 429).
+        await team_defaults.write_team_new_member_daily_cap(None, actor_user_id=admin)
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                budget_service.get_dalton_settings().budget,
+                "default_daily_cap_usd",
+                None,
+                raising=False,
+            )
+            no_default_settings = await budget_service.get_budget_settings(inherits)
+            assert no_default_settings["daily_cap_usd"] is None
+            assert no_default_settings["team_default_daily_cap_usd"] is None
+            assert no_default_settings["configured"] is False
+            with pytest.raises(HTTPException) as unconf_exc:
+                await budget_gate.enforce_local_admission(inherits)
+            assert unconf_exc.value.status_code == 429
+            assert unconf_exc.value.detail["type"] == "dalton_daily_budget"
 
         # Verify d079 -> d078 -> d079 downgrade fills empty caps with the team default in effect
         # and restores NOT NULL on an isolated DB (avoids crossing irreversible d082).

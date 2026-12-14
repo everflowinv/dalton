@@ -1042,6 +1042,12 @@
     "providersDesc": "查看团队共享的模型供应商、各岗位默认模型与接口连通状态。",
     "budgetLabel": "每日预算与花费上限",
     "budgetDesc": "查看今日个人费用消耗，设置每日美元上限与工作区单任务上限。",
+    "teamBudgetLabel": "团队预算与默认额度",
+    "teamBudgetDesc": "设置新成员默认日预算与公司自动任务的每日现金上限。",
+    "teamBudget": {
+      "title": "团队预算",
+      "description": "配置未单独设置个人上限的新成员默认日预算，以及公司自动任务的每日现金上限（仅管理员可见）。"
+    },
     "budget": {
       "saved": "预算配置已保存",
       "title": "个人每日美元预算",
@@ -1061,9 +1067,15 @@
       "todayCashNote": "统计你名下通过按量付费密钥与自带现金密钥产生的所有对话及后台花费。",
       "gateOnLabel": "预算限流已启用",
       "gateOffLabel": "当前仅记账不拦截",
-      "gateOffAdminDesc": "当前部署未开启强制预算拦截，以下上限仍会实时统计消耗并在超额时记录提醒；如需硬性拦截请联系管理员开启服务端预算开关。",
-      "gateOffMemberDesc": "当前团队尚未开启超额强制拦截，此处设置的预算将用于个人消费统计与提醒。",
-      "dailyCapHint": "每日总上限（USD），设为 0 表示当日不可用额度，无法再发起新的计费任务。",
+      "gateOffAdminDesc": "当前部署未开启强制预算拦截，以下上限仍会实时统计消耗并在超额时记录提醒；如需硬性拦截，请前往「团队管理 → 集成凭据」开启每日预算拦截开关。",
+      "gateOffOssDesc": "当前部署未开启强制预算拦截，以下上限仍会实时统计消耗并在超额时记录提醒；单人模式下请在服务端部署配置（.env）中设置 DALTON_BUDGET_GATE=1 并重启后端以开启硬性拦截。",
+      "gateOffMemberDesc": "当前团队尚未开启超额强制拦截，此处设置的预算将用于个人消费统计与提醒；如需开启请联系管理员。",
+      "dailyCapHint": "每日总上限（USD）。留空将跟随团队默认（新成员默认日预算）；填 0 会暂停所有付费调用。",
+      "dailyCapPlaceholderTeam": "团队默认 {{amount}}",
+      "dailyCapZeroWarning": "填 0 会暂停所有付费调用；留空保存则会跟随团队默认。",
+      "dailyCapZeroWarningGateOff": "填 0 会暂停所有付费调用（当前仅记账不拦截，开启预算拦截后即生效）；留空保存则会跟随团队默认。",
+      "newMemberDailyCapZeroWarning": "填 0 后，未设个人上限的成员会被暂停付费调用；留空保存则回退部署默认。",
+      "newMemberDailyCapZeroWarningGateOff": "填 0 后，未设个人上限的成员会被暂停付费调用（当前仅记账不拦截，开启预算拦截后即生效）；留空保存则回退部署默认。",
       "defaultTaskCapHint": "单次研究或自动化执行最多可花费的金额，留空表示不限制单次上限。",
       "workspaceCapsDesc": "为重要或耗时较长的工作区单独设置更高的单任务上限。",
       "workspaceSelectPlaceholder": "选择工作区…",
@@ -1085,7 +1097,10 @@
         "saveFailed": "保存预算设置失败，请重试",
         "deleteFailed": "移除工作区上限失败，请重试",
         "invalidTaskCap": "请输入大于 0 的美元上限金额",
-        "emptyCap": "请输入工作区单任务上限金额"
+        "emptyCap": "请输入工作区单任务上限金额",
+        "encryptionMissing": "服务器未配置加密密钥，无法保存团队默认预算。",
+        "adminRequired": "需要管理员权限才能修改团队预算。",
+        "adminSessionRequired": "请使用管理员网页登录会话修改团队预算。"
       }
     },
     "notifyTargetsLabel": "消息推送与接收账号",
