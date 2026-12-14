@@ -150,8 +150,12 @@ def get_genai_client():
     if not api_key:
         fail("GEMINI_API_KEY not set", "Export GEMINI_API_KEY in your environment")
 
-    from google import genai
-    _genai_client = genai.Client(api_key=api_key)
+    scripts_dir = str(CODE_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from research_images import get_genai_client as _shared_get_genai_client
+
+    _genai_client = _shared_get_genai_client(api_key=api_key, timeout_ms=None)
     return _genai_client
 
 

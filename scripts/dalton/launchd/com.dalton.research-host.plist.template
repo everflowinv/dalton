@@ -56,6 +56,16 @@
     <true/>
     <key>ThrottleInterval</key>
     <integer>5</integer>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
     <key>StandardOutPath</key>
     <string>__LOG_DIR__/dalton-research-host.log</string>
     <key>StandardErrorPath</key>

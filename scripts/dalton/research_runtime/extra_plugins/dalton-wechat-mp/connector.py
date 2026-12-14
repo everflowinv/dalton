@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import sys
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -38,6 +39,16 @@ _WORD_RE = re.compile(r"[\w.-]+")
 
 class _MissingGeminiKeyError(RuntimeError):
     """Raised internally when GEMINI_API_KEY is not configured."""
+
+
+def _get_genai_client(api_key: str, code_root: Path | None = None) -> Any:
+    """Return the shared process-wide Gemini client for query embeddings."""
+    scripts_dir = str((code_root or Path(__file__).resolve().parents[2]) / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from research_images import get_genai_client as _shared_get_genai_client
+
+    return _shared_get_genai_client(api_key=api_key, timeout_ms=15000)
 
 
 def _now_iso() -> str:
@@ -321,10 +332,7 @@ class WechatMpConnector:
         api_key = self._get_env("GEMINI_API_KEY")
         if not api_key:
             raise _MissingGeminiKeyError("GEMINI_API_KEY not set")
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=15000))
+        client = _get_genai_client(api_key, self.code_root)
         result = client.models.embed_content(
             model=API_MODEL,
             contents=query,

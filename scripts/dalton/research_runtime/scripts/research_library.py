@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -448,11 +449,25 @@ def readonly(path):
         conn.close()
 
 
+_MODULE_CACHE_LOCK = threading.Lock()
+_MODULE_CACHE = {}
+
+
 def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    resolved = Path(path).resolve()
+    key = (str(name), resolved)
+    cached = _MODULE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _MODULE_CACHE_LOCK:
+        cached = _MODULE_CACHE.get(key)
+        if cached is not None:
+            return cached
+        spec = importlib.util.spec_from_file_location(name, resolved)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MODULE_CACHE[key] = mod
+        return mod
 
 
 def page(text, p):
