@@ -39,9 +39,9 @@ create or delete one, summarize it and get a yes. Pin down:
 - the thread: a fresh one each run, one ongoing thread, or this conversation.
 """
     # DALTON-HOOK(prompt-audit-text): Dalton channels (Feishu, Discord, personal WeChat), recycle bin delete, managed-task split
-    # DALTON-HOOK(disable-message-agent): omit reporting-to-conversation bullet while message_agent is unbound
     """- delivery: in-app only, or also a connected chat app (Feishu, Discord, or
   personal WeChat), or one chat there.
+- reporting: whether a run should tell a conversation, and what should make it send.
 
 Change only what the user asked for; suggest any other edit instead of making
 it. These files are the record of the user's automations: Read them when you
@@ -90,12 +90,25 @@ Code sees these files at the same paths when the sandbox has the file mount,
 and the command's result lists each change or why a save was refused. Write a
 file in place: `sed -i` and write-then-rename helpers save a temporary file
 first, which is refused or becomes an automation of its own.
+
+## Reporting to a conversation
+
+A run's result stays in its own thread. For a run to tell a conversation, say in
+`instruction` what should make it send: "If the guidance is cut, message the
+conversation that saved this with the new figures and what changed; otherwise end
+without sending." A run's turn names the thread it was saved from. To report to
+another, put that thread's id in `instruction`; it must be one the run can reach:
+a Chief of Staff conversation, or, for an automation in a workspace, a
+conversation on that workspace's computer. The run sends with `message_agent`; a
+run that sends nothing interrupts no one.
+
+A run in a fresh thread has no record of earlier runs, so use
+`"thread": "persistent"` for one that must not report the same thing twice.
 """
-    # DALTON-HOOK(disable-message-agent): omit message_agent reporting guidance; stop notices skip chat-app origin threads
+    # DALTON-HOOK(automation-stopped-channel-guard): stop notices skip chat-app origin threads
     """
-A run's result stays in its own thread. If failures stop the automation, the
-conversation that saved it is told, unless that conversation is connected to a
-chat app.
+If failures stop the automation, the conversation that saved it is told, unless
+that conversation is connected to a chat app.
 
 ## Example
 

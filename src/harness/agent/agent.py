@@ -1826,13 +1826,15 @@ class AgentBuilder:
         # tables in its own body, so the HTTP-layer refusals cannot reach it —
         # not registering it is the whole guard.
         from src.dalton.settings import is_artifact_publishing_enabled
+        from src.dalton.sharing import should_omit_agent_messages_tool  # DALTON-HOOK(colleague-dispatch)
 
         _artifact_publishing_on = is_artifact_publishing_enabled()
         for tool_set in placed_tool_sets[AFTER_PLAN]:
             if tool_set.name == "comment_reply" and not _artifact_publishing_on:
                 continue
-            # DALTON-HOOK(disable-message-agent): omit message_agent from the main agent's tool table in both profiles
-            if tool_set.name == "agent_messages":
+            if should_omit_agent_messages_tool(
+                tool_set.name, own_data=own_data, sender_id=user_id, workspace_owner_id=workspace_owner_id, owner_id=owner_id
+            ):  # DALTON-HOOK(colleague-dispatch)
                 continue
             tools.extend(tool_set.tools)
             asset_gate.free_of_computer(tool_set.free_of_computer)

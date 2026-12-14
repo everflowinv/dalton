@@ -30,17 +30,17 @@ WS_B = "55555555-5555-5555-5555-555555555555"
 
 
 # ---------------------------------------------------------------------------
-# §10.1 #4 Condition ①: main agent omits message_agent in both profiles and on colleague turns
+# §10.1 #4 Condition ①: main agent binds message_agent in both profiles and omits on shared turns
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("profile", ["everflow", "core"])
-def test_main_agent_omits_message_agent_in_both_profiles_and_colleague_turns(
+def test_main_agent_binds_message_agent_in_both_profiles_and_omits_on_shared_turns(
     monkeypatch: pytest.MonkeyPatch,
     profile: str,
 ) -> None:
-    """Neither profile (everflow / core) binds ``message_agent`` on the main
-    agent — not on owner turns and not on cross-user colleague turns."""
+    """Both profiles (everflow / core) bind ``message_agent`` on owner turns
+    (``own_data=True``) and omit it on shared-workspace turns (``own_data=False``)."""
     import harness.agent.agent as agent_mod
     from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.compaction import compact as compact_mod
@@ -116,7 +116,7 @@ def test_main_agent_omits_message_agent_in_both_profiles_and_colleague_turns(
     project = ProjectContext(workspace_id=WS_B, dir_name="ws-b")
 
     try:
-        # Owner turn: message_agent is NOT bound in either profile.
+        # Owner turn: message_agent IS bound in both profiles.
         builder.build(
             sandbox=sandbox,
             mcp_registry=mcp_registry,
@@ -130,30 +130,31 @@ def test_main_agent_omits_message_agent_in_both_profiles_and_colleague_turns(
             project=project,
         )
         owner_tools = {t.name for t in captured[-1]["tools"]}
-        assert "message_agent" not in owner_tools
+        assert "message_agent" in owner_tools
 
-        # Colleague turn in owner's workspace: message_agent is NOT bound.
+        # Shared workspace turn (own_data=False): message_agent is NOT bound.
         builder.build(
             sandbox=sandbox,
             mcp_registry=mcp_registry,
             llm=llm,
-            thread_id="th-colleague-1",
+            thread_id="th-shared-1",
             user_id=COLLEAGUE_A,
             owner_id=OWNER_B,
             workspace_owner_id=OWNER_B,
-            own_data=True,
+            own_data=False,
             store=store,
             project=project,
         )
-        colleague_tools = {t.name for t in captured[-1]["tools"]}
-        assert "message_agent" not in colleague_tools
+        shared_tools = {t.name for t in captured[-1]["tools"]}
+        assert "message_agent" not in shared_tools
     finally:
         dalton_settings._clear_dalton_config_caches()
 
 
 def test_turn_origin_omits_message_agent_clause_when_own_data_false() -> None:
-    """When ``agent_run.py`` passes ``own_data=False`` on a colleague turn,
-    ``build_turn_context`` must omit the ``message_agent`` reports_back clause."""
+    """``build_turn_context`` omits the ``message_agent`` reports_back clause when
+    ``own_data=False`` (shared workspace or colleague turn) and includes it when
+    ``own_data=True`` (owner turn)."""
     from src.server.handlers.chat.request_prep import PriorThread, build_turn_context
     from src.server.models.chat import ChatRequest, ThreadOrigin
 
@@ -178,6 +179,342 @@ def test_turn_origin_omits_message_agent_clause_when_own_data_false() -> None:
     )
     assert ctx_owner.origin is not None
     assert ctx_owner.origin.reports_back is not None
+
+
+def test_colleague_turn_via_build_kwargs_omits_message_agent_while_keeping_own_data_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real ``AgentInputs.build_kwargs()`` -> ``AgentBuilder.build()`` keeps
+    ``own_data=True`` on colleague turns (so ``RunWorkflow``, read-only personal
+    memory route, and no ``SenderNamingMiddleware`` are preserved) while
+    omitting ``message_agent``; owner turns bind ``message_agent``."""
+    import harness.agent.agent as agent_mod
+    from harness.agent.agent import AgentBuilder
+    from harness.agent.middleware.compaction import compact as compact_mod
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+    from harness.core.mcp_registry import MCPRegistry
+    from harness.core.paths import SandboxLayout, WorkspaceLayout
+    from harness.core.project_context import ProjectContext
+    from harness.core.sandbox import Sandbox
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langgraph.graph.state import CompiledStateGraph
+    from langgraph.store.base import BaseStore
+    from src.server import runtime as app_runtime
+    from src.server.services.computer_manager._types import WorkspaceToolView
+    from src.server.services.egress.direct_tools import DirectMCPBinding
+    from src.server.services.shared_workspaces.turn import TurnIdentity
+    from src.server.services.thread_agent import AgentInputs
+
+    llm = GenericFakeChatModel(messages=iter([]))
+    monkeypatch.setattr(
+        AgentConfig,
+        "get_llm_client",
+        create_autospec(AgentConfig.get_llm_client, return_value=llm),
+    )
+    monkeypatch.setattr(
+        compact_mod,
+        "create_llm",
+        create_autospec(compact_mod.create_llm, return_value=llm),
+    )
+
+    captured: list[dict[str, Any]] = []
+    captured_fs: list[Any] = []
+    real_build_fs = agent_mod.build_filesystem_backend
+
+    def _capture_fs(*args: Any, **kwargs: Any) -> Any:
+        result = real_build_fs(*args, **kwargs)
+        captured_fs.append(result[0])
+        return result
+
+    monkeypatch.setattr(
+        agent_mod,
+        "build_filesystem_backend",
+        create_autospec(real_build_fs, side_effect=_capture_fs),
+    )
+
+    def _fake_create_agent(_model: Any, **built: Any) -> Any:
+        captured.append(built)
+        graph = create_autospec(CompiledStateGraph, instance=True)
+        graph.with_config.return_value = graph
+        return graph
+
+    monkeypatch.setattr(
+        agent_mod,
+        "create_agent",
+        create_autospec(agent_mod.create_agent, side_effect=_fake_create_agent),
+    )
+
+    cfg = AgentConfig(
+        llm=LLMConfig(name="gpt-5"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(enable_path_validation=False),
+    )
+    builder = AgentBuilder(cfg)
+    sandbox = create_autospec(Sandbox(cfg.to_core_config()), instance=True)
+    sandbox.config = cfg.to_core_config()
+    sandbox.working_dir = "/home/daytona"
+    sandbox.layout = SandboxLayout("/home/daytona")
+    sandbox.workspace.return_value = WorkspaceLayout("/home/daytona", "ws-b")
+    sandbox.skills_manifest = None
+    sandbox.livefs = None
+    sandbox.transcripts = None
+    mcp_registry = create_autospec(MCPRegistry(cfg.to_core_config()), instance=True)
+    mcp_registry.connectors = {}
+    mcp_registry.get_all_tools.return_value = {}
+    store = create_autospec(BaseStore, instance=True)
+    monkeypatch.setattr(app_runtime, "store", store)
+    project = ProjectContext(workspace_id=WS_B, dir_name="ws-b")
+    tool_view = create_autospec(WorkspaceToolView, instance=True)
+    direct_mcp = create_autospec(DirectMCPBinding, instance=True)
+
+    owner_inputs = AgentInputs(
+        identity=TurnIdentity(sender=OWNER_B, owner=OWNER_B, recorded_as=OWNER_B),
+        workspace_owner_id=OWNER_B,
+        thread_id="th-owner-kw",
+        workspace_id=WS_B,
+        role="analyst",
+        project=project,
+        tool_view=tool_view,
+        user_profile=None,
+        direct_mcp=direct_mcp,
+        computer_id="comp-1",
+    )
+    owner_kw = owner_inputs.build_kwargs()
+    assert owner_kw["own_data"] is True
+    assert "workspace_owner_id" not in owner_kw
+
+    builder.build(
+        sandbox=sandbox,
+        mcp_registry=mcp_registry,
+        llm=llm,
+        thread_id=owner_kw["thread_id"],
+        user_id=owner_kw["user_id"],
+        owner_id=owner_kw["owner_id"],
+        own_data=owner_kw["own_data"],
+        store=owner_kw["store"],
+        project=owner_kw["project"],
+    )
+    assert "message_agent" in {t.name for t in captured[-1]["tools"]}
+
+    colleague_inputs = AgentInputs(
+        identity=TurnIdentity(sender=COLLEAGUE_A, owner=OWNER_B, recorded_as=COLLEAGUE_A),
+        workspace_owner_id=OWNER_B,
+        thread_id="th-colleague-kw",
+        workspace_id=WS_B,
+        role="analyst",
+        project=project,
+        tool_view=tool_view,
+        user_profile=None,
+        direct_mcp=direct_mcp,
+        computer_id="comp-1",
+    )
+    colleague_kw = colleague_inputs.build_kwargs()
+    assert colleague_kw["own_data"] is True
+    assert colleague_kw["workspace_owner_id"] == OWNER_B
+
+    builder.build(
+        sandbox=sandbox,
+        mcp_registry=mcp_registry,
+        llm=llm,
+        thread_id=colleague_kw["thread_id"],
+        user_id=colleague_kw["user_id"],
+        owner_id=colleague_kw["owner_id"],
+        workspace_owner_id=colleague_kw["workspace_owner_id"],
+        own_data=colleague_kw["own_data"],
+        store=colleague_kw["store"],
+        project=colleague_kw["project"],
+    )
+    colleague_tools = {t.name for t in captured[-1]["tools"]}
+    colleague_middleware = [type(m).__name__ for m in captured[-1]["middleware"]]
+    assert "message_agent" not in colleague_tools
+    assert "RunWorkflow" in colleague_tools
+    assert "SenderNamingMiddleware" not in colleague_middleware
+
+    colleague_fs = captured_fs[-1]
+    user_memory_routes = [
+        route
+        for route in colleague_fs._routes
+        if route.root_prefix.rstrip("/").endswith("/.agents/user/memory")
+    ]
+    assert len(user_memory_routes) == 1
+    assert user_memory_routes[0]._read_only is True
+
+
+@pytest.mark.asyncio
+async def test_agent_run_passes_own_data_false_on_colleague_turn_and_true_on_owner_turn() -> None:
+    """``astream_agent_workflow`` passes ``own_data=False`` to ``build_turn_context``
+    on colleague turns (omitting ``reports_back``) and ``own_data=True`` on owner turns."""
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+    from src.server.handlers.chat import agent_run as ar
+    from src.server.handlers.chat.request_prep import PriorThread, build_turn_context
+    from src.server.models.chat import ChatRequest, ThreadOrigin
+    from src.server.services.report_back.handoff.carry import PriorAttempt
+    from src.server.services.shared_workspaces.turn import TurnIdentity
+    from src.server.services.turn_runtime import TurnRoute
+    from src.server.services.workspace_manager import WorkspaceManager
+
+    class _StopAfterTurnContext(Exception):
+        pass
+
+    async def _run_to_turn_context(
+        *,
+        sender_id: str,
+        workspace_owner_id: str,
+    ) -> tuple[bool | None, Any]:
+        recorded: list[tuple[bool | None, Any]] = []
+
+        def _capture_turn_context(*args: Any, **kwargs: Any) -> Any:
+            ctx = build_turn_context(*args, **kwargs)
+            recorded.append((kwargs.get("own_data"), ctx))
+            raise _StopAfterTurnContext()
+
+        cfg = AgentConfig(
+            llm=LLMConfig(name="gpt-5"),
+            security=SecurityConfig(),
+            logging=LoggingConfig(),
+            sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
+            mcp=MCPConfig(),
+            filesystem=FilesystemConfig(enable_path_validation=False),
+        )
+        wm = create_autospec(WorkspaceManager, instance=True)
+        wm.has_ready_session.return_value = True
+        req = ChatRequest(
+            workspace_id=WS_B,
+            origin=ThreadOrigin(type="agent", agent="chief_of_staff", id="cos-1"),
+            origin_home_thread_id="cos-1",
+        )
+        identity = TurnIdentity(
+            sender=sender_id,
+            owner=workspace_owner_id,
+            recorded_as=sender_id,
+        )
+        route = TurnRoute(WS_B, "analyst", workspace_owner_id)
+        with (
+            patch.object(ar.runtime, "agent_config", cfg),
+            patch.object(
+                ar.WorkspaceManager,
+                "get_instance",
+                create_autospec(ar.WorkspaceManager.get_instance, return_value=wm),
+            ),
+            patch.object(
+                ar,
+                "dedup_retransmit_or_raise",
+                create_autospec(ar.dedup_retransmit_or_raise, return_value=None),
+            ),
+            patch.object(
+                ar,
+                "wait_or_steer",
+                create_autospec(ar.wait_or_steer, return_value=(True, None)),
+            ),
+            patch.object(
+                ar,
+                "ensure_thread",
+                create_autospec(ar.ensure_thread, return_value=PriorThread()),
+            ),
+            patch.object(
+                ar,
+                "retried_on_its_surface",
+                create_autospec(ar.retried_on_its_surface, return_value=(req, False)),
+            ),
+            patch.object(
+                ar.carry,
+                "prior_attempt",
+                create_autospec(
+                    ar.carry.prior_attempt,
+                    return_value=PriorAttempt(latest=None, retried=None),
+                ),
+            ),
+            patch.object(
+                ar,
+                "read_disk_notice",
+                create_autospec(ar.read_disk_notice, return_value=(None, False)),
+            ),
+            patch(
+                "src.server.services.shared_workspaces.turn.get_user_profile_for_prompt",
+                create_autospec(
+                    __import__(
+                        "src.server.services.shared_workspaces.turn",
+                        fromlist=["get_user_profile_for_prompt"],
+                    ).get_user_profile_for_prompt,
+                    return_value=None,
+                ),
+            ),
+            patch.object(
+                ar.HomeTurnStart,
+                "read",
+                create_autospec(
+                    ar.HomeTurnStart.read,
+                    return_value=ar.HomeTurnStart(workspace_id=WS_B),
+                ),
+            ),
+            patch.object(
+                ar,
+                "read_saved_from_thread",
+                create_autospec(ar.read_saved_from_thread, return_value=None),
+            ),
+            patch.object(
+                ar,
+                "build_turn_context",
+                create_autospec(ar.build_turn_context, side_effect=_capture_turn_context),
+            ),
+        ):
+            gen = ar.astream_agent_workflow(
+                request=req,
+                thread_id=COLLEAGUE_THREAD,
+                run_id="r-colleague-ctx",
+                user_input="check filing",
+                user_id=sender_id,
+                route=route,
+                identity=identity,
+                is_byok=False,
+                config=cfg,
+                extra_configurable={"workspace_owner_id": workspace_owner_id},
+            )
+            try:
+                async for _ in gen:
+                    pass
+            except _StopAfterTurnContext:
+                pass
+            finally:
+                await gen.aclose()
+
+        assert len(recorded) == 1
+        return recorded[0]
+
+    colleague_own_data, colleague_ctx = await _run_to_turn_context(
+        sender_id=COLLEAGUE_A,
+        workspace_owner_id=OWNER_B,
+    )
+    assert colleague_own_data is False
+    assert colleague_ctx.origin is not None
+    assert colleague_ctx.origin.reports_back is None
+
+    owner_own_data, owner_ctx = await _run_to_turn_context(
+        sender_id=OWNER_B,
+        workspace_owner_id=OWNER_B,
+    )
+    assert owner_own_data is True
+    assert owner_ctx.origin is not None
+    assert owner_ctx.origin.reports_back is not None
 
 
 # ---------------------------------------------------------------------------

@@ -3132,3 +3132,52 @@ def is_agent_message_recipient_allowed(
             if disp_uid and disp_uid != uid:
                 return False
     return True
+
+
+def is_colleague_workspace_turn(
+    *,
+    shared: bool,
+    sender_id: str | None,
+    workspace_owner_id: str | None,
+) -> bool:
+    """Return True iff a non-shared turn runs in another user's personal workspace.
+
+    Shared by ``should_omit_agent_messages_tool`` and
+    ``turn_reports_back_own_data`` so colleague turns omit ``message_agent``
+    and its ``reports_back`` prompt clause under one rule.
+    """
+    if shared:
+        return False
+    sender = str(sender_id or "").strip()
+    owner = str(workspace_owner_id or "").strip()
+    return bool(owner and sender and owner != sender)
+
+
+def should_omit_agent_messages_tool(
+    tool_set_name: str,
+    *,
+    own_data: bool,
+    sender_id: str | None,
+    workspace_owner_id: str | None,
+    owner_id: str | None = None,
+) -> bool:
+    """Return True iff ``tool_set_name`` is ``agent_messages`` on a colleague turn."""
+    return tool_set_name == "agent_messages" and is_colleague_workspace_turn(
+        shared=not own_data,
+        sender_id=sender_id,
+        workspace_owner_id=workspace_owner_id or owner_id,
+    )
+
+
+def turn_reports_back_own_data(
+    identity: Any,
+    workspace_owner_id: str | None,
+    user_id: str | None,
+) -> bool:
+    """Return ``own_data`` for ``build_turn_context`` (False on shared or colleague turns)."""
+    shared = bool(getattr(identity, "shared", False))
+    return not shared and not is_colleague_workspace_turn(
+        shared=shared,
+        sender_id=user_id,
+        workspace_owner_id=workspace_owner_id,
+    )
