@@ -29,12 +29,12 @@ from src.dalton.watchlist.custom_columns import (
     list_custom_columns,
 )
 from src.dalton.watchlist.indicators import compute_symbol_metrics
+from src.dalton.yfinance_throttle import MAX_SNAPSHOT_SYMBOL_CONCURRENCY
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
-MAX_SNAPSHOT_SYMBOL_CONCURRENCY = 12
 MAX_SLOW_SNAPSHOT_INFLIGHT = 36
 SNAPSHOT_SLOW_HANDOFF_SECONDS = 0.25
 SNAPSHOT_SOURCE_TIMEOUT_SECONDS = 3.0

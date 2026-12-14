@@ -19,6 +19,7 @@ from typing import Any
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, to_canonical
 from market_protocol.calendars import get_calendar
 from market_protocol.symbology import UNKNOWN_MIC
+from src.dalton.yfinance_throttle import is_rate_limited, note_rate_limit
 from src.data_client.instrument_clock import clock_for, clock_for_ref
 
 logger = logging.getLogger(__name__)
@@ -159,6 +160,8 @@ def enrich_yfinance_snapshot_extended_hours(
             return base_snap
         mode, cal, session_date, window_start_ms, window_end_ms = window
 
+        if is_rate_limited():
+            return base_snap
         info = ticker.info
         if not isinstance(info, Mapping):
             return base_snap
@@ -269,7 +272,8 @@ def enrich_yfinance_snapshot_extended_hours(
             return enriched
 
         return base_snap
-    except Exception:
+    except Exception as exc:
+        note_rate_limit(exc)
         logger.debug("yfinance.extended_hours.enrich_failed | symbol=%s", sym, exc_info=True)
         return base_snap
 
