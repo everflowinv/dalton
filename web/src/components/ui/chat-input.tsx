@@ -72,6 +72,8 @@ import { useComposerDraft as useSendsInFlight, type DraftParts } from '@/lib/dal
 // DALTON-HOOK(automation-effort): draft-content & retry-intent helpers for effort picks and standalone actions
 import { hasComposerDraftContent, invalidateRetryIntent, recordEffortPickRetryIntent } from '@/lib/dalton/composerRetryGuard';
 import { useAccount } from '@/hooks/useAccount';
+// DALTON-HOOK(mobile-web)
+import { phonePanelContainer } from '@/lib/dalton/phonePanelContainer';
 import { modelRefusedBy, modelRuleRowKey } from '@/lib/accountRules';
 
 /** Autosize cap for the composer textarea; past this the box scrolls. */
@@ -227,6 +229,8 @@ export interface ChatInputProps {
   threadModels?: string[];
   dropdownDirection?: 'up' | 'down';
   minRows?: number;
+  /** DALTON-HOOK(mobile-web): a host whose box clips overflow (the dashboard workbench card) floats the composer's panels on the page. */
+  panelsOnPage?: boolean;
   /**
    * A status item the host shows at the end of the left tools (the chat view
    * docks its folded tray here). Outside the fold budget on purpose: a host's
@@ -326,6 +330,7 @@ function ChatInput({
   dropdownDirection = 'up',
   // Minimum visible rows for the textarea (default 1 = compact; pass 2 for roomier non-ChatView callsites)
   minRows = 1,
+  panelsOnPage = false, // DALTON-HOOK(mobile-web)
   toolbarStatus = null,
   draftKey = null,
   // DALTON-HOOK(automation-effort): failed reply id currently eligible for Retry (null when no failed reply is retryable)
@@ -1454,6 +1459,7 @@ function ChatInput({
       <div
         ref={attachChatContainer}
         data-composer-box
+        data-panels-on-page={panelsOnPage || undefined} // DALTON-HOOK(mobile-web)
         className={cn('chat-input-container owns-its-edge scroll-mb-2 flex flex-col items-stretch relative z-10 rounded-[var(--cs-composer-radius,16px)] cursor-text border border-[color:var(--color-shell-edge,var(--color-border-input))] bg-(--color-bg-card)', isListening && 'recording')}
         onClick={(event) => {
           // A press on a control in the box is that control's, and the deck
@@ -1695,7 +1701,7 @@ function ChatInput({
                 <ToolbarOverflowMenu
                   items={foldedItems}
                   side={dropdownDirection === 'down' ? 'bottom' : 'top'}
-                  container={isMobile ? chatContainer : undefined}
+                  container={phonePanelContainer(isMobile, chatContainer)} // DALTON-HOOK(mobile-web)
                   triggerRef={overflowRef}
                   onOpenChange={setOverflowOpen}
                 />

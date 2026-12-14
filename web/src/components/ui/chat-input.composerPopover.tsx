@@ -3,6 +3,8 @@ import { Dialog } from 'react-aria-components';
 import { Popover } from './aria-popover';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { lastInputWasPointer } from '@/lib/inputModality';
+// DALTON-HOOK(mobile-web)
+import { phonePanelContainer } from '@/lib/dalton/phonePanelContainer';
 import { cn } from '@/lib/utils';
 
 /** A row of a composer popover's list. */
@@ -87,7 +89,7 @@ export function ComposerPopover({
       shouldCloseOnInteractOutside={(el) => !(lastInputWasPointer() && triggerRef.current?.contains(el))}
       placement={direction === 'down' ? `bottom ${align}` : `top ${align}`}
       offset={6}
-      UNSTABLE_portalContainer={isMobile && container ? container : undefined}
+      UNSTABLE_portalContainer={phonePanelContainer(isMobile, container)} // DALTON-HOOK(mobile-web)
       className={cn('flex max-w-[calc(100vw-32px)] flex-col overflow-hidden', className)}
     >
       {/* A click here still bubbles through the portal to the composer, which

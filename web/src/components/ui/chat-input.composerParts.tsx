@@ -436,6 +436,7 @@ export function ToolbarOverflowMenu({
         side={side}
         className="w-52"
         container={container}
+        onClick={(e) => e.stopPropagation()} // DALTON-HOOK(mobile-web): a press in the menu is not a press on the composer, which would take focus and close it
       >
         {items.map((item, idx) => (
           <Fragment key={item.id}>
