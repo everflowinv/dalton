@@ -1,12 +1,4 @@
-"""Process-wide concurrency bound and 429 pause for Yahoo Finance (yfinance).
-
-Opening a watchlist page fires snapshot requests for hundreds of tickers at
-once across several concurrent HTTP calls. Bounding all Yahoo snapshot fetches
-in the process behind one shared semaphore prevents a single page load from
-bursting Yahoo into HTTP 429, and pausing process-wide for a short window on
-the first 429 stops the rest of the batch and chart fetches from hammering a
-rate-limited endpoint.
-"""
+"""Process-wide concurrency bound and 429 pause for Yahoo Finance (yfinance)."""
 
 from __future__ import annotations
 
@@ -17,6 +9,8 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from yfinance.exceptions import YFRateLimitError
+
 logger = logging.getLogger(__name__)
 
 # Single source of truth for per-process snapshot concurrency; also imported
@@ -25,23 +19,8 @@ MAX_SNAPSHOT_SYMBOL_CONCURRENCY = 12
 RATE_LIMIT_PAUSE_SECONDS = 60.0
 
 
-def _is_rate_limit_text(text: str) -> bool:
-    lower = text.lower()
-    return (
-        "too many requests" in lower
-        or "status_code = 429" in lower
-        or "http error 429" in lower
-        or "http 429" in lower
-    )
-
-
-def is_rate_limit_error(exc: BaseException) -> bool:
-    """True when *exc* (or its cause/context chain) signals a Yahoo HTTP 429."""
-    try:
-        from yfinance.exceptions import YFRateLimitError
-    except ImportError:
-        YFRateLimitError = None  # type: ignore[assignment]
-
+def _is_yf_rate_limit(exc: BaseException) -> bool:
+    """True when *exc* or its cause/context chain contains ``YFRateLimitError``."""
     seen: set[int] = set()
     stack: list[BaseException] = [exc]
     while stack:
@@ -49,14 +28,7 @@ def is_rate_limit_error(exc: BaseException) -> bool:
         if id(cur) in seen:
             continue
         seen.add(id(cur))
-        if YFRateLimitError is not None and isinstance(cur, YFRateLimitError):
-            return True
-        if getattr(cur, "status_code", None) == 429:
-            return True
-        response = getattr(cur, "response", None)
-        if response is not None and getattr(response, "status_code", None) == 429:
-            return True
-        if _is_rate_limit_text(str(cur)):
+        if isinstance(cur, YFRateLimitError):
             return True
         if cur.__cause__ is not None:
             stack.append(cur.__cause__)
@@ -87,11 +59,10 @@ class YFinanceThrottle:
         with self._lock:
             return self._paused_until is not None and self._clock() < self._paused_until
 
-    def trigger_pause(self, *, reason: str = "429") -> bool:
-        """Start the pause window if not already active; log once on start.
-
-        Returns True when this call started a new pause window.
-        """
+    def note_exception(self, exc: BaseException) -> bool:
+        """Start the pause (logging once) and return True on ``YFRateLimitError``."""
+        if not _is_yf_rate_limit(exc):
+            return False
         started = False
         with self._lock:
             now = self._clock()
@@ -100,17 +71,9 @@ class YFinanceThrottle:
                 started = True
         if started:
             logger.warning(
-                "yfinance.rate_limited | pausing Yahoo requests for %ds reason=%s",
+                "yfinance.rate_limited | pausing Yahoo requests for %ds",
                 int(self._pause_seconds),
-                reason,
             )
-        return started
-
-    def note_exception(self, exc: BaseException) -> bool:
-        """Return True and start the pause when *exc* is a Yahoo 429."""
-        if not is_rate_limit_error(exc):
-            return False
-        self.trigger_pause(reason=type(exc).__name__)
         return True
 
     def _get_semaphore(self) -> asyncio.Semaphore:
@@ -148,41 +111,18 @@ class YFinanceThrottle:
 _throttle = YFinanceThrottle()
 
 
-class _YFRateLimitLogWatcher(logging.Handler):
-    """Start the process-wide pause when yfinance logs a 429 without raising."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if record.levelno < logging.WARNING:
-            return
-        try:
-            msg = record.getMessage()
-        except Exception:
-            return
-        if _is_rate_limit_text(msg):
-            _throttle.trigger_pause(reason="yfinance_log_429")
-
-
-def _install_log_watcher() -> None:
-    yf_logger = logging.getLogger("yfinance")
-    if not any(isinstance(h, _YFRateLimitLogWatcher) for h in yf_logger.handlers):
-        yf_logger.addHandler(_YFRateLimitLogWatcher())
-
-
-_install_log_watcher()
-
-
 def is_rate_limited() -> bool:
     """True while the process-wide Yahoo 429 pause is active."""
     return _throttle.is_paused()
 
 
 def note_rate_limit(exc: BaseException) -> bool:
-    """Record a Yahoo 429 from *exc* and return True if it was rate-limited."""
+    """Record a ``YFRateLimitError`` and return True if *exc* was rate-limited."""
     return _throttle.note_exception(exc)
 
 
 def fetch_history_frame(ticker: Any, kwargs: dict[str, Any]) -> Any:
-    """Run ``ticker.history(**kwargs)``, tripping the pause on 429."""
+    """Run ``ticker.history(**kwargs)``, tripping the pause on ``YFRateLimitError``."""
     if _throttle.is_paused():
         return None
     try:

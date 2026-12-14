@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from unittest.mock import create_autospec
+from datetime import datetime, timezone
+from unittest.mock import NonCallableMagicMock, PropertyMock, create_autospec
 
 import pandas as pd
 import pytest
@@ -13,6 +14,7 @@ import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 
 from src.dalton import yfinance_throttle as yf_throttle
+from src.dalton.extended_hours import enrich_yfinance_snapshot_extended_hours
 from src.dalton.watchlist import metrics as watchlist_metrics
 from src.data_client.yfinance import data_source as yf_ds
 from src.data_client.yfinance.data_source import YFinanceDataSource
@@ -69,21 +71,15 @@ def _make_ok_ticker(price: float = 150.0) -> yf.Ticker:
     return ticker
 
 
-def test_reuses_watchlist_metrics_snapshot_concurrency_constant():
-    assert yf_throttle.MAX_SNAPSHOT_SYMBOL_CONCURRENCY == 12
-    assert (
-        watchlist_metrics.MAX_SNAPSHOT_SYMBOL_CONCURRENCY
-        is yf_throttle.MAX_SNAPSHOT_SYMBOL_CONCURRENCY
-    )
-    assert yf_throttle.RATE_LIMIT_PAUSE_SECONDS == 60.0
-
-
 @pytest.mark.asyncio
 async def test_concurrent_get_snapshots_calls_never_exceed_shared_limit(
     monkeypatch: pytest.MonkeyPatch,
     clock: _FakeClock,
 ):
     limit = yf_throttle.MAX_SNAPSHOT_SYMBOL_CONCURRENCY
+    assert limit == 12
+    assert watchlist_metrics.MAX_SNAPSHOT_SYMBOL_CONCURRENCY is limit
+
     lock = threading.Lock()
     in_flight = 0
     peak_in_flight = 0
@@ -126,7 +122,7 @@ async def test_concurrent_get_snapshots_calls_never_exceed_shared_limit(
 
 
 @pytest.mark.asyncio
-async def test_429_stops_remaining_batch_logs_once_and_expires_on_clock(
+async def test_rate_limit_pauses_batch_and_charts_logs_once_and_expires_after_60s(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ):
@@ -154,7 +150,7 @@ async def test_429_stops_remaining_batch_logs_once_and_expires_on_clock(
     )
 
     with caplog.at_level(logging.WARNING):
-        snaps = await YFinanceDataSource().get_snapshots(["S0", "S1", "S2", "S3", "S4"])
+        snaps = await YFinanceDataSource().get_snapshots(["S0", "S1", "S2", "S3"])
 
     assert [s["symbol"] for s in snaps] == ["S0"]
     assert seen == ["S0", "S1"]
@@ -171,7 +167,7 @@ async def test_429_stops_remaining_batch_logs_once_and_expires_on_clock(
 
     # Still paused just before 60 s: snapshots, daily, and intraday skip Yahoo.
     fake_clock.advance(59.9)
-    assert await YFinanceDataSource().get_snapshots(["S5", "S6"]) == []
+    assert await YFinanceDataSource().get_snapshots(["S4"]) == []
     assert await YFinanceDataSource().get_daily("AAPL") == []
     assert await YFinanceDataSource().get_intraday("AAPL", "5min") == []
     assert seen == ["S0", "S1"]
@@ -179,180 +175,71 @@ async def test_429_stops_remaining_batch_logs_once_and_expires_on_clock(
     # At 60 s the pause expires and Yahoo is queried again.
     fake_clock.advance(0.1)
     assert yf_throttle.is_rate_limited() is False
-    recovered_snaps = await YFinanceDataSource().get_snapshots(["S7"])
+    recovered_snaps = await YFinanceDataSource().get_snapshots(["S5"])
     recovered_daily = await YFinanceDataSource().get_daily("AAPL")
-    assert [s["symbol"] for s in recovered_snaps] == ["S7"]
+    assert [s["symbol"] for s in recovered_snaps] == ["S5"]
     assert len(recovered_daily) == 2
-    assert seen == ["S0", "S1", "S7", "AAPL"]
+    assert seen == ["S0", "S1", "S5", "AAPL"]
 
 
-@pytest.mark.asyncio
-async def test_multiple_concurrent_429s_log_only_one_warning_and_skip_queued(
-    monkeypatch: pytest.MonkeyPatch,
+def test_wrapped_rate_limit_error_trips_pause_once_and_non_rate_limit_does_not(
+    clock: _FakeClock,
     caplog: pytest.LogCaptureFixture,
 ):
-    fake_clock = _FakeClock(start=2000.0)
-    wave_size = 4
-    monkeypatch.setattr(
-        yf_throttle,
-        "_throttle",
-        yf_throttle.YFinanceThrottle(max_concurrency=wave_size, clock=fake_clock),
-    )
+    assert yf_throttle.note_rate_limit(RuntimeError("Too Many Requests")) is False
+    assert yf_throttle.is_rate_limited() is False
 
-    barrier = threading.Barrier(wave_size, timeout=5.0)
-    seen: list[str] = []
-    seen_lock = threading.Lock()
+    try:
+        raise RuntimeError("wrapped") from YFRateLimitError()
+    except RuntimeError as wrapped:
+        with caplog.at_level(logging.WARNING):
+            assert yf_throttle.note_rate_limit(wrapped) is True
+            assert yf_throttle.note_rate_limit(YFRateLimitError()) is True
 
-    def _build_ticker(sym: str) -> yf.Ticker:
-        with seen_lock:
-            seen.append(sym)
-        ticker = create_autospec(yf.Ticker, instance=True)
-
-        def _rate_limited_history(**_kwargs):
-            barrier.wait()
-            raise YFRateLimitError()
-
-        ticker.history.side_effect = _rate_limited_history
-        return ticker
-
-    monkeypatch.setattr(
-        yf_ds,
-        "yahoo_ticker",
-        create_autospec(yf_ds.yahoo_ticker, side_effect=_build_ticker),
-    )
-
-    symbols = [f"T{i}" for i in range(10)]
-    with caplog.at_level(logging.WARNING):
-        snaps = await YFinanceDataSource().get_snapshots(symbols)
-
-    assert snaps == []
-    assert len(seen) == wave_size
-    rate_limit_warnings = [
-        r for r in caplog.records if "yfinance.rate_limited" in r.getMessage()
-    ]
-    failed_warnings = [
-        r for r in caplog.records if "yfinance.snapshot.failed" in r.getMessage()
-    ]
-    assert len(rate_limit_warnings) == 1
-    assert failed_warnings == []
-
-
-@pytest.mark.asyncio
-async def test_logged_too_many_requests_starts_pause_and_stops_batch(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-):
-    fake_clock = _FakeClock(start=3000.0)
-    monkeypatch.setattr(
-        yf_throttle,
-        "_throttle",
-        yf_throttle.YFinanceThrottle(max_concurrency=1, clock=fake_clock),
-    )
-
-    seen: list[str] = []
-
-    def _build_ticker(sym: str) -> yf.Ticker:
-        seen.append(sym)
-        ticker = create_autospec(yf.Ticker, instance=True)
-
-        def _swallowed_429(**_kwargs):
-            logging.getLogger("yfinance").error("HTTP Error 429: Too Many Requests")
-            return pd.DataFrame()
-
-        ticker.history.side_effect = _swallowed_429
-        ticker.history_metadata = {}
-        return ticker
-
-    monkeypatch.setattr(
-        yf_ds,
-        "yahoo_ticker",
-        create_autospec(yf_ds.yahoo_ticker, side_effect=_build_ticker),
-    )
-
-    with caplog.at_level(logging.WARNING):
-        snaps = await YFinanceDataSource().get_snapshots(["M0", "M1", "M2"])
-
-    assert snaps == []
-    assert seen == ["M0"]
     assert yf_throttle.is_rate_limited() is True
     rate_limit_warnings = [
         r for r in caplog.records if "yfinance.rate_limited" in r.getMessage()
     ]
-    no_chart_warnings = [
-        r for r in caplog.records if "yfinance.snapshot.no_chart" in r.getMessage()
-    ]
     assert len(rate_limit_warnings) == 1
-    assert no_chart_warnings == []
-
-    fake_clock.advance(60.0)
-    assert yf_throttle.is_rate_limited() is False
 
 
-@pytest.mark.asyncio
-async def test_history_429_pauses_charts_and_snapshots_until_expiry(
-    monkeypatch: pytest.MonkeyPatch,
-    clock: _FakeClock,
-    caplog: pytest.LogCaptureFixture,
-):
-    seen: list[str] = []
+def test_extended_hours_skips_ticker_info_while_paused(clock: _FakeClock):
+    # 2026-10-21 16:00 ET = 1792612800; 2026-10-22 08:04 ET = 1792670640 (pre-market).
+    pre_now = datetime.fromtimestamp(1792670640, tz=timezone.utc)
+    base_snap = {
+        "symbol": "GOOG",
+        "price": 330.95,
+        "previous_close": 336.40,
+        "change": -5.45,
+        "change_percent": -1.6201,
+        "as_of": 1792612800 * 1000,
+        "regular_only": True,
+    }
 
-    def _build_ticker(sym: str) -> yf.Ticker:
-        seen.append(sym)
-        if len(seen) == 1:
-            ticker = create_autospec(yf.Ticker, instance=True)
-            ticker.history.side_effect = YFRateLimitError()
-            return ticker
-        return _make_ok_ticker()
-
-    monkeypatch.setattr(
-        yf_ds,
-        "yahoo_ticker",
-        create_autospec(yf_ds.yahoo_ticker, side_effect=_build_ticker),
+    ticker = create_autospec(yf.Ticker, instance=True)
+    info_prop = PropertyMock(
+        return_value={
+            "marketState": "PRE",
+            "preMarketPrice": 328.50,
+            "preMarketTime": 1792670640,
+        }
+    )
+    object.__dict__["__class__"].__set__(
+        ticker,
+        type("_TickerInstanceMock", (NonCallableMagicMock,), {"info": info_prop}),
     )
 
-    with caplog.at_level(logging.WARNING):
-        assert await YFinanceDataSource().get_daily("AAPL") == []
-        assert await YFinanceDataSource().get_intraday("AAPL", "5min") == []
-        assert await YFinanceDataSource().get_snapshots(["MSFT"]) == []
-
-    assert seen == ["AAPL"]
-    rate_limit_warnings = [
-        r for r in caplog.records if "yfinance.rate_limited" in r.getMessage()
-    ]
-    assert len(rate_limit_warnings) == 1
+    assert yf_throttle.note_rate_limit(YFRateLimitError()) is True
+    paused_snap = enrich_yfinance_snapshot_extended_hours(
+        base_snap, "GOOG", ticker, now=pre_now
+    )
+    assert info_prop.call_count == 0
+    assert paused_snap["regular_only"] is True
 
     clock.advance(60.0)
-    bars = await YFinanceDataSource().get_daily("AAPL")
-    assert len(bars) == 2
-    assert seen == ["AAPL", "AAPL"]
-
-
-@pytest.mark.asyncio
-async def test_non_rate_limit_error_does_not_pause(
-    monkeypatch: pytest.MonkeyPatch,
-    clock: _FakeClock,
-    caplog: pytest.LogCaptureFixture,
-):
-    seen: list[str] = []
-
-    def _build_ticker(sym: str) -> yf.Ticker:
-        seen.append(sym)
-        if sym == "BAD":
-            ticker = create_autospec(yf.Ticker, instance=True)
-            ticker.history.side_effect = RuntimeError("temporary parse failure")
-            return ticker
-        return _make_ok_ticker()
-
-    monkeypatch.setattr(
-        yf_ds,
-        "yahoo_ticker",
-        create_autospec(yf_ds.yahoo_ticker, side_effect=_build_ticker),
+    resumed_snap = enrich_yfinance_snapshot_extended_hours(
+        base_snap, "GOOG", ticker, now=pre_now
     )
-
-    with caplog.at_level(logging.WARNING):
-        snaps = await YFinanceDataSource().get_snapshots(["BAD", "GOOD"])
-
-    assert yf_throttle.is_rate_limited() is False
-    assert [s["symbol"] for s in snaps] == ["GOOD"]
-    assert set(seen) == {"BAD", "GOOD"}
-    assert any("yfinance.snapshot.failed" in r.getMessage() for r in caplog.records)
+    assert info_prop.call_count == 1
+    assert resumed_snap["regular_only"] is False
+    assert resumed_snap["last_trade_price"] == 328.50

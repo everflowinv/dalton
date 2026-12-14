@@ -311,8 +311,7 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
         if price is None:
             # Yahoo has no such symbol, or yfinance swallowed the request's own
             # failure; either can be an outage, so it stays a warning.
-            if not is_rate_limited():  # DALTON-HOOK(market-data-fallback)
-                logger.warning("yfinance.snapshot.no_chart | symbol=%s", sym)
+            logger.warning("yfinance.snapshot.no_chart | symbol=%s", sym)
             return None
         printed = _print_time_ms(meta)
         prev_close_date: str | None = None  # DALTON-HOOK(non-us-prev-close-date)
