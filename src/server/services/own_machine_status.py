@@ -38,33 +38,33 @@ from src.server.database.computer import (
     hold_stopped_computer_failure,
     update_computer_status,
 )
-from src.server.database.ssh_tunnels import computer_tunnel_down
 from src.server.models.computer import ComputerStatus
 from src.server.models.computer_cause import StopCause
 from src.server.services.computer_start_failure import (
     REPAIR_CODES,
+    START_FAILED,
     describe_start_failure,
 )
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.ssh_computers import (
-    SSH_KIND,
-    is_own_computer,
-    not_connected_error,
-    tunnel_of,
-)
+from src.server.services.ssh_computers import SSH_KIND, is_own_computer
+from src.server.services.ssh_tunnel_reach import tunnel_not_connected, tunnel_of
 
 # The owner may not use the machine (a suspended account, or own machines
 # the policy forbids), found while it was connected and stopped.
 USE_REFUSED = "use_refused"
 
-# The failed starts a machine's connection coming back undoes: it did not
-# answer, or its tunnel or the gateway was down. A machine stopped with one,
-# or with none, is running again once it connects. Any other (a refusal its
-# owner repairs, a use the policy refused, a start that reached the machine
-# and failed there) holds it stopped however it connects, until work starts
-# it and tries again; a start that succeeds clears the failure, and with it
-# the hold.
+# The failed starts a machine's connection explains: it did not answer, or
+# its tunnel or the gateway was down.
 RETURNS_WITH_CONNECTION: frozenset[str] = frozenset(UNANSWERED_CODES)
+
+# The failed starts a tunneled machine is started again for while its tunnel
+# is live, each once its backoff has passed (``ssh_tunnels.tunnel_starts``):
+# those its connection explains, and a start that failed for a reason no
+# check named, which a connection lost midway gives. Any other (a refusal its
+# owner repairs, a use the policy refused) would only fail again, and holds
+# it stopped however it connects, until work starts it and tries again; a
+# start that succeeds clears the failure, and with it the hold.
+RETRIED_WHILE_CONNECTED: frozenset[str] = RETURNS_WITH_CONNECTION | {START_FAILED}
 
 # A dial to a machine that did not answer, as the row recorded it.
 _UNANSWERED = frozenset({"unreachable", "timeout"})
@@ -187,10 +187,10 @@ async def away_error(
     if not is_own_computer(computer) or not computer.get("computer_id"):
         return None
     computer_id = str(computer["computer_id"])
-    label = name or "The machine"
-    tunneled = bool(tunnel_of(dict(computer)))
-    if tunneled and await computer_tunnel_down(computer_id):
-        return not_connected_error(label, computer_id=computer_id)
+    tunnel_id = tunnel_of(dict(computer))
+    tunneled = bool(tunnel_id)
+    if tunneled and (down := await tunnel_not_connected(computer_id, tunnel_id, name=name)):
+        return down
     row = await get_computer(computer_id)
     if row is None or row.get("status") != ComputerStatus.STOPPED:
         return None
@@ -211,6 +211,6 @@ async def away_error(
         return None
     return SSHConnectError(
         code,
-        f"{label} did not answer when it was last reached.",
+        f"{name or 'The machine'} did not answer when it was last reached.",
         computer_id=computer_id,
     )

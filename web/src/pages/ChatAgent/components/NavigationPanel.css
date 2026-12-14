@@ -128,6 +128,7 @@ button.nav-panel-row {
   }
 }
 
+<<<<<<< HEAD
 /* DALTON-HOOK(mobile-web): give adjacent row action buttons (pin/archive, new-thread/options, agents toggle) non-overlapping 36px touch boxes with 4px gap on mobile and coarse pointers */
 @media (max-width: 767px), (hover: none), (pointer: coarse) {
   .nav-panel-row-actions,
@@ -230,6 +231,8 @@ button.nav-panel-row {
   color: var(--color-text-secondary);
 }
 
+=======
+>>>>>>> upstream/main
 /* Drag lift preview — a single header row rendered in a DragOverlay portal so
    the dragged workspace follows the cursor at a fixed size instead of the tall
    expanded section distorting in place. Override the panel's right border (the
@@ -278,15 +281,13 @@ button.nav-panel-row {
 /* ====== Mobile touch targets ====== */
 @media (max-width: 767px) {
   .nav-panel-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
-  .nav-panel-agent-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
 }
 
 /* A finger's worth of row wherever the tree shows under a touch, the app
    sidebar on a tablet included: the rows touch, so each grows, and the
    desktop's padding stays. */
 @media (pointer: coarse) {
-  .nav-panel-row,
-  .nav-panel-agent-row { min-height: 44px; }
+  .nav-panel-row { min-height: 44px; }
 }
 
 /* Subagent avatar glyph: solid white on the charcoal tile; light theme flips

@@ -9,7 +9,12 @@ import type { PackRoute } from '@/packs/slots/shell';
 export const BASE_SECTIONS = [
   'chat',
   'automations',
+<<<<<<< HEAD
   'monitors', // DALTON-HOOK(monitors)
+=======
+  // The knowledge base page's former addresses, which forward to the Drive.
+  'knowledge',
+>>>>>>> upstream/main
   'library',
   'drive',
   'plugins',

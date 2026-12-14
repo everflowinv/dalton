@@ -81,6 +81,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("GET", "/api/v1/activity"),
     ("GET", "/api/v1/org-library/service"),
     ("DELETE", "/api/v1/org-library/service/{item_id}"),
+    ("DELETE", "/api/v1/knowledge/service/{publication_root}"),
     ("GET", "/api/v1/shared-workspaces/service"),
     ("GET", "/api/v1/shared-workspaces/service/{workspace_id}"),
     ("GET", "/api/v1/shared-workspaces/service/teams/{team_id}"),
@@ -92,6 +93,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
 NO_USER_CREDENTIAL = {
     # Public: configuration, health, icons, a public filing proxy.
     ("GET", "/api/v1/auth/cli"),
+    ("GET", "/api/v1/public/packs"),
     ("GET", "/api/v1/models"),
     ("GET", "/api/v1/skills/limits"),
     ("GET", "/api/v1/sec-proxy/document"),
@@ -134,6 +136,7 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),
+<<<<<<< HEAD
     # DALTON-HOOK(deployment-credentials): unauthenticated pre-login public config (profile, auth mode, brand, public Supabase/OSS params).
     ("GET", "/api/v1/dalton/public-config"),
     # DALTON-HOOK(invite-signup): pre-auth invite token validation and signup redemption.
@@ -217,6 +220,11 @@ NO_USER_CREDENTIAL = {
     ("POST", "/api/v1/dalton/internal/market-digest/mail-token"),
     # DALTON-HOOK(deployment-credentials): internal transcription startup-pull route guarded by DALTON_TRANSCRIPTION_TOKEN.
     ("POST", "/api/v1/dalton/transcriptions/internal/runtime-credentials"),
+=======
+    # A machine's failure report, signed with its tunnel's key; it writes
+    # only that tunnel's health.
+    ("POST", "/api/v1/computers/ssh/tunnels/{tunnel_id}/report"),
+>>>>>>> upstream/main
 }
 
 

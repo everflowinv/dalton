@@ -37,6 +37,31 @@ def test_which_failed_dial_takes_a_running_machine_down(code, kind, tunneled, st
         assert failure["code"] == code
 
 
+@pytest.mark.parametrize(
+    ("code", "started"),
+    [
+        ("not_connected", True),
+        ("gateway_unreachable", True),
+        ("unreachable", True),
+        ("timeout", True),
+        ("start_failed", True),
+        ("auth_failed", False),
+        ("host_key_mismatch", False),
+        ("paired_elsewhere", False),
+        ("refused", False),
+        ("key_line_refused", False),
+        ("folder_marked", False),
+        (own.USE_REFUSED, False),
+    ],
+)
+def test_which_failed_start_is_retried_while_connected(code, started):
+    """A start its connection explains, or one that failed for a reason no
+    check named, is tried again while the tunnel is live, once its backoff
+    has passed; one that needs its owner would only fail again, so it waits
+    for them."""
+    assert (code in own.RETRIED_WHILE_CONNECTED) == started
+
+
 def test_a_failure_that_is_not_the_machines_leaves_it_up():
     assert own.away_failure(RuntimeError("boom"), kind="ssh", tunneled=False) is None
 
@@ -63,7 +88,7 @@ def _row(code: str | None) -> dict:
 @pytest.mark.parametrize("tunnel", ["tun-1", None], ids=["tunneled", "dialed"])
 async def test_a_held_refusal_is_what_a_dial_gets_again(tunnel):
     with (
-        patch.object(own, "computer_tunnel_down", AsyncMock(return_value=False)),
+        patch.object(own, "tunnel_not_connected", AsyncMock(return_value=None)),
         patch.object(own, "get_computer", AsyncMock(return_value=_row("auth_failed"))),
     ):
         away = await own.away_error(_computer(tunnel))
@@ -75,7 +100,7 @@ async def test_a_held_refusal_is_what_a_dial_gets_again(tunnel):
 @pytest.mark.asyncio
 async def test_a_tunneled_machine_not_held_and_not_down_is_dialed():
     with (
-        patch.object(own, "computer_tunnel_down", AsyncMock(return_value=False)),
+        patch.object(own, "tunnel_not_connected", AsyncMock(return_value=None)),
         patch.object(own, "get_computer", AsyncMock(return_value=_row("not_connected"))),
     ):
         assert await own.away_error(_computer()) is None
@@ -86,7 +111,7 @@ async def test_a_use_still_refused_is_its_refusal_and_a_lifted_one_dials():
     refusal = Refusal(status_code=403, detail={"message": "No own machines."})
     refuse = AsyncMock(side_effect=refusal)
     with (
-        patch.object(own, "computer_tunnel_down", AsyncMock(return_value=False)),
+        patch.object(own, "tunnel_not_connected", AsyncMock(return_value=None)),
         patch.object(own, "get_computer", AsyncMock(return_value=_row(own.USE_REFUSED))),
         patch("src.server.services.account.refuse_machine_use", refuse),
     ):

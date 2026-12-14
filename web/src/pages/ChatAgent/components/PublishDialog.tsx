@@ -89,7 +89,6 @@ import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { RULE } from '@/lib/accountRules';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
 import type { ShareAudience } from '@/types/api';
 
 /** The server takes a label of 1 to 200 characters. */
@@ -1385,6 +1384,7 @@ function PublishReview({ open, workspaceId, path, busyRef, onClose, unshareOnly 
           />
         </label>
         )}
+<<<<<<< HEAD
         {/* DALTON-HOOK(external-share-guard): hide organization library publish row in unshareOnly or for external/unconfirmed callers */}
         {!unshareOnly && artifact && identity.status === 'ready' && identity.canActAsOwner && !isExternal && (
           <LibraryPublishRow
@@ -1393,6 +1393,8 @@ function PublishReview({ open, workspaceId, path, busyRef, onClose, unshareOnly 
             hint={t('organization.library.publishFileHint')}
           />
         )}
+=======
+>>>>>>> upstream/main
 
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 pt-1">

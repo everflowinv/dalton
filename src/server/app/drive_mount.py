@@ -284,15 +284,25 @@ async def _reach(identity: LivefsIdentity, space_ref: str) -> _Reach:
 @router.get("/spaces")
 async def list_spaces(request: Request, identity: LivefsIdentity = Depends(_caller)) -> Any:
     """Every space the user reaches, each by its id, which a team's rename
-    leaves as it is, and shown as its folder."""
+    leaves as it is, and shown as its folder; a knowledge base marked
+    ``read_only``, since every change to it is refused but a publish. A
+    shared workspace's holder reaches knowledge bases only."""
     try:
+<<<<<<< HEAD
         # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
         await _refuse_if_cross_user(request, identity)
         await drive.require(identity.user_id)
         found = await drive.spaces(identity.user_id)
+=======
+        found = await drive.open_spaces(identity.user_id, "all")
+>>>>>>> upstream/main
     except DriveError as exc:
         return _error(exc)
-    return {"spaces": [{"ref": s.space_id, "name": s.folder} for s in found]}
+    return {
+        "spaces": [
+            {"ref": s.space_id, "name": s.folder, "read_only": not s.writable} for s in found
+        ]
+    }
 
 
 @router.get("/manifest")

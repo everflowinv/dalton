@@ -74,9 +74,6 @@ export interface MessageActionSources {
   onForkFromTurn?: Action<'onForkFromTurn'>;
   /** Send now for a steer of the main transcript, by its request key. */
   onSendSteerNow?: Action<'onSendNow'>;
-  /** Send now for an instruction to the task the subagent transcript shows,
-   *  by its input id. */
-  onSendTaskMessageNow?: Action<'onSendNow'>;
   /** Created once by the session, so already identity-stable. */
   editDrafts: EditDraftStore;
   chatInputRef: RefObject<ChatInputHandle | null>;
@@ -102,7 +99,7 @@ export function useMessageActionBundles(src: MessageActionSources): {
     reportThreadId, feedbackLoading, editDrafts, widgetPrompts, chatInputRef,
     readOnly: readOnlyProp, publishAllowed: publishAllowedProp, // DALTON-HOOK(team-sharing) DALTON-HOOK(external-share-guard)
     onOpenArtifactComment, onEditMessage, onRegenerate, onRetry, pickThenRetry,
-    onSendSteerNow, onSendTaskMessageNow, ...handlers
+    onSendSteerNow, ...handlers
   } = src;
   const modelOptions = () => chatInputRef.current?.getModelOptions?.();
   const stable = useStableActions({
@@ -118,7 +115,6 @@ export function useMessageActionBundles(src: MessageActionSources): {
     onRetryOnPickedModel: pickThenRetry ? () => { pickThenRetry(() => onRetry(modelOptions())); } : undefined,
     onSendNow: onSendSteerNow,
   });
-  const task = useStableActions({ onSendNow: onSendTaskMessageNow });
   const openComment = stable.onOpenArtifactComment;
   const openArtifactComment = useMemo(
     () => (openComment ? { file: openComment, ...packCommentOpeners(openComment), drive: openComment } : undefined),
@@ -163,8 +159,8 @@ export function useMessageActionBundles(src: MessageActionSources): {
 
   // The subagent transcript is a DIFFERENT surface: its cards belong to a task,
   // not to the main thread's turn, so the main thread's approve/reject/edit
-  // handlers must not be reachable from it. Navigation only, and Send now for
-  // the reader's own instruction to that task.
+  // handlers must not be reachable from it. Each transcript binds Send now
+  // to its own task.
   // No onRevealFiles: it moves the main transcript, and the settle-aware
   // observer that follows an unfolding deck is only attached there.
   const subagentMessageActions = useMemo<MessageActions>(() => ({
@@ -174,8 +170,12 @@ export function useMessageActionBundles(src: MessageActionSources): {
     downloadKeyFor: stable.downloadKeyFor,
     onToolCallDetailClick: stable.onToolCallDetailClick,
     onOpenPackTab: stable.onOpenPackTab,
+<<<<<<< HEAD
     ...(!readOnly ? { onSendNow: task.onSendNow } : {}), // DALTON-HOOK(team-sharing)
   }), [stable, task, publishAllowed, readOnly]);
+=======
+  }), [stable]);
+>>>>>>> upstream/main
 
   return { messageActions, subagentMessageActions };
 }

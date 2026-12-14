@@ -18,6 +18,7 @@ import AccountRecoveryHint from './AccountRecoveryHint';
 import EmailOnlyView from './EmailOnlyView';
 import MarketScanlines from './MarketScanlines';
 import EdgeGrain from './EdgeGrain';
+import { PackSignInMethods, PackSignInNotices } from './PackSignInMethods';
 import './AuthPage.css';
 import './LoginPage.css';
 
@@ -283,6 +284,7 @@ function LoginPage() {
         {view === 'method' && (
           <div className="login-page__method">
             {error && <div className="login-page__error">{error.message}</div>}
+            <PackSignInNotices />
             <div className="login-page__method-stack">
               <button
                 type="button"
@@ -292,6 +294,7 @@ function LoginPage() {
                 <Mail size={18} strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('auth.continueWithEmail')}</span>
               </button>
+              <PackSignInMethods />
               <button
                 type="button"
                 className="login-page__method-btn"

@@ -234,6 +234,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
     <TileShell file={file} onRemove={onRemove}>
       <button
         type="button"
+<<<<<<< HEAD
         onClick={(e) => {
           // The composer's container focuses its textarea on any click that
           // reaches it, which would hand the next Enter to the send handler
@@ -257,6 +258,13 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
       </button>
       <UploadState file={file} variant="overlay" onRetry={onRetry} />
       {src && <ImageLightbox src={src} alt={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} trapFocus />}
+=======
+        onClick={() => setPreviewOpen(true)}
+        aria-label={t('chat.composer.attachment.preview', { name: file.file.name })}
+        className="absolute inset-x-0 top-0 bottom-10 cursor-zoom-in"
+      />
+      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
+>>>>>>> upstream/main
     </TileShell>
   );
 }
@@ -352,7 +360,6 @@ export function PillToggle({
     padding: '6px 10px',
     fontSize: '0.8125rem',
     fontWeight: 500,
-    background: 'transparent',
     color: blocked
       ? 'var(--color-text-quaternary, #9ca3af)'
       : active ? 'var(--color-accent-light)' : 'var(--color-text-muted, #8b8fa3)',
@@ -390,7 +397,7 @@ export function PillToggle({
   return (
     <button
       ref={buttonRef}
-      className={cn('inline-flex items-center rounded-lg border-none whitespace-nowrap transition-colors', className)}
+      className={cn('inline-flex items-center rounded-lg border-none whitespace-nowrap transition-colors', !blocked && 'hover:bg-(--color-border-muted)', className)}
       style={style}
       onClick={(e) => { e.stopPropagation(); if (!blocked) onToggle?.(); }}
       // A press leaves focus where it was, as a menu trigger's does: the picker
@@ -398,8 +405,6 @@ export function PillToggle({
       // be the draft, and a second press reaches the pill as a toggle rather
       // than as a blur that has already closed the picker.
       onMouseDown={opensPicker ? (e) => e.preventDefault() : undefined}
-      onMouseEnter={(e) => { if (!blocked) e.currentTarget.style.background = 'var(--color-border-muted)'; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
       type="button"
       title={disabledReason || title}
       aria-disabled={blocked || undefined}

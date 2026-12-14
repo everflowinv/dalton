@@ -591,10 +591,15 @@ class Sandbox:
                 continue
             if hasattr(server, "env") and server.env:
                 for key, value in server.env.items():
+<<<<<<< HEAD
                     # DALTON-HOOK(bridge-admin-token)
                     # DALTON-HOOK(deployment-credentials): block server-only credential target keys
                     if is_server_only_credential_env_name(key):
                         continue  # Never inject server-only credential into sandbox
+=======
+                    if key in ("INTERNAL_SERVICE_TOKEN", "INTERNAL_SERVICE_ROLLOVER_TOKEN"):
+                        continue  # Never inject platform token into sandbox
+>>>>>>> upstream/main
                     if key in settled:
                         continue  # Its part's to set, below
                     if key in platform_secret_bindings:
@@ -1449,6 +1454,7 @@ class Sandbox:
         manifest: dict[str, Any] | None = None,
         existing_lock: dict[str, Any] | None = None,
         disabled: frozenset[str] = frozenset(),
+<<<<<<< HEAD
         failed_prunes: set[str] | frozenset[str] = frozenset(),  # DALTON-HOOK(standalone-core)
     ) -> tuple[dict[str, Any] | None, set[str]]:
         return await _assets._upload_skills(
@@ -1459,6 +1465,11 @@ class Sandbox:
             disabled=disabled,
             failed_prunes=failed_prunes,
         )
+=======
+        managed_root: str | None = None,
+    ) -> tuple[dict[str, Any] | None, set[str]]:
+        return await _assets._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, disabled=disabled, managed_root=managed_root)
+>>>>>>> upstream/main
 
 
     # -- mcp_setup --

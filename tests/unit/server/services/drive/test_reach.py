@@ -411,15 +411,19 @@ HOLDER = "shared-00000000-0000-4000-8000-000000000000"
 async def test_a_shared_workspaces_holder_reaches_no_space(ref):
     """A holder is no person: its synthetic account is in the workspace's
     organization, which must not hand it that organization's space, nor a
-    personal space of its own."""
+    personal space of its own. By id it reads the row, which is no
+    knowledge base, and nothing else."""
     rows = {
         name: AsyncMock(side_effect=AssertionError(f"{name} read"))
-        for name in (
-            "personal_space", "org_space", "team_by_folder", "team_space", "team_spaces", "get_space"
-        )
+        for name in ("personal_space", "org_space", "team_by_folder", "team_space", "team_spaces")
     }
+    rows["get_space"] = AsyncMock(return_value=ORG)
     with (
         patch.multiple(READS, **rows),
+        patch(
+            "src.server.database.shared_workspaces.shared_of_holder",
+            AsyncMock(side_effect=AssertionError("shared row read")),
+        ),
         patch(MEMBER_OF, AsyncMock(return_value=_member())),
         patch(f"{SERVICE}.enabled", AsyncMock(return_value=True)),
     ):
@@ -568,3 +572,23 @@ async def test_a_listing_reads_no_titles_so_a_colleagues_thread_stays_off(drive_
         async with drive_client(Principal(USER, "session")) as c:
             listed = (await c.get("/api/v1/drive/team-alpha/entries")).json()["entries"]
     assert [e["modified_by"]["thread_id"] for e in listed] == [f"t-{USER}", None]
+
+
+def test_a_space_of_an_unknown_kind_is_reached_by_no_one():
+    """The kind decides what a caller may do there, so one this build does
+    not know is left alone, the owner's and a member's alike."""
+    odd = replace(ALPHA, kind="shelf")
+    assert reached(odd, USER, _member()) is None
+    assert reached(replace(MINE, kind="shelf"), USER, None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_space_of_an_unknown_kind_is_not_found_by_id():
+    odd = replace(ALPHA, kind="shelf")
+    with (
+        patch(f"{READS}.get_space", AsyncMock(return_value=odd)),
+        patch(MEMBER_OF, AsyncMock(return_value=_member())),
+    ):
+        with pytest.raises(DriveError) as refused:
+            await drive.reach(USER, odd.space_id)
+    assert refused.value.code == "not_found"

@@ -37,6 +37,7 @@ from src.dalton.channels.deliverable_text import record_agent_send_image_context
 
 from src.llms.content_normalizer import (
     normalize_text_content,
+    tool_result_fields,
     is_thinking_status_signal,
 )
 # DALTON-HOOK(thinking-leak): live assistant text is filtered before it is framed.
@@ -1939,6 +1940,7 @@ class RunSSEProducer:
 
         # Handle different message types
         if isinstance(message_chunk, ToolMessage):
+<<<<<<< HEAD
             # Tool Message - Return the result of the tool call
             event_stream_message["tool_call_id"] = message_chunk.tool_call_id
             # DALTON-HOOK(empty-turn-guard): remove executed tool_call_id from
@@ -1970,6 +1972,9 @@ class RunSSEProducer:
                     f"[TOOL_ARTIFACT] agent={agent_name} tool_call_id={message_chunk.tool_call_id} "
                     f"artifact_keys={list(message_chunk.artifact.keys()) if isinstance(message_chunk.artifact, dict) else 'non-dict'}"
                 )
+=======
+            event_stream_message.update(tool_result_fields(message_chunk))
+>>>>>>> upstream/main
 
             # Emit task artifact as a dedicated artifact SSE event
             task_artifact = message_chunk.additional_kwargs.get("task_artifact")

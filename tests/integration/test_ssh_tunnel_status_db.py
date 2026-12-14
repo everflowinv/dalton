@@ -122,7 +122,11 @@ async def machine(patched_get_db_connection, test_db_pool):
             ),
         ):
             yield SimpleNamespace(
-                computer_id=computer_id, set_row=set_row, dropped=dropped, started=started
+                computer_id=computer_id,
+                tunnel_id=tunnel_id,
+                set_row=set_row,
+                dropped=dropped,
+                started=started,
             )
     finally:
         async with test_db_pool.connection() as conn:
@@ -146,34 +150,145 @@ async def test_a_stopped_machine_whose_tunnel_is_live_comes_back_through_a_start
 
 
 @pytest.mark.parametrize(
-    "code", ["auth_failed", "folder_marked", own.USE_REFUSED, "start_failed", "refused"]
+    "code",
+    [
+        "auth_failed",
+        "host_key_mismatch",
+        "paired_elsewhere",
+        "folder_marked",
+        own.USE_REFUSED,
+        "refused",
+    ],
 )
 async def test_a_held_failure_keeps_it_stopped_however_it_connects(machine, code):
-    """Any failure its connection coming back does not undo, a start that
-    reached the machine and failed there included: running would erase it,
-    and the next use would only attach to a machine that cannot work."""
-    await machine.set_row(start_failure=f'{{"code": "{code}", "message": "m"}}')
-
-    await status.reconcile_once()
-
-    assert await _status(machine) == "stopped"
-
-
-@pytest.mark.parametrize("code", sorted(own.RETURNS_WITH_CONNECTION))
-async def test_a_failed_start_its_connection_explains_is_started_once_per_connection(
-    machine, code
-):
-    """One that failed on the current connection waits for the next, or for
-    work, rather than start again on every pass."""
-    await machine.set_row(
-        start_failure=f'{{"code": "{code}", "message": "m", "at": "2999-01-01T00:00:00Z"}}'
-    )
-    assert await status.reconcile_once() == 0
-    assert machine.started == []
-
+    """A failure that needs its owner, recorded before the tunnel last
+    connected: a start would only fail again, on every connection."""
     await machine.set_row(
         start_failure=f'{{"code": "{code}", "message": "m", "at": "2000-01-01T00:00:00Z"}}'
     )
+
+    await status.reconcile_once()
+
+    assert machine.started == []
+    assert await _status(machine) == "stopped"
+
+
+def _failure(code: str, *, ago: str, failures: int | None = None) -> str:
+    """A kept failed start, recorded ``ago`` (an SQL interval) ago."""
+    count = "" if failures is None else f", 'failures', {failures}"
+    return (
+        f"jsonb_build_object('code', '{code}', 'message', 'm',"
+        f" 'at', NOW() - interval '{ago}'{count})"
+    )
+
+
+async def _keep_failure(machine, pool, failure_sql: str) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            f"UPDATE computers SET start_failure = {failure_sql} WHERE computer_id = %s",
+            (machine.computer_id,),
+        )
+
+
+@pytest.mark.parametrize("code", sorted(own.RETRIED_WHILE_CONNECTED))
+async def test_a_failed_start_that_may_succeed_is_retried_once_its_backoff_passes(
+    machine, test_db_pool, code
+):
+    """Recorded after the tunnel last connected, as a start that failed while
+    it stayed up: no new connection is needed, only the backoff's wait."""
+    await _keep_failure(machine, test_db_pool, _failure(code, ago="20 seconds"))
+    assert await status.reconcile_once() == 0
+    assert machine.started == []
+
+    await _keep_failure(machine, test_db_pool, _failure(code, ago="31 seconds"))
+    assert await status.reconcile_once() == 1
+    assert machine.started == [machine.computer_id]
+    assert await _status(machine) == "running"
+
+
+@pytest.mark.parametrize(
+    ("failures", "waiting", "due"),
+    [
+        (1, "25 seconds", "35 seconds"),
+        (2, "55 seconds", "65 seconds"),
+        (4, "235 seconds", "245 seconds"),
+        # Capped at an hour, however many failed.
+        (8, "59 minutes", "61 minutes"),
+        (500, "59 minutes", "61 minutes"),
+    ],
+)
+async def test_the_backoff_doubles_with_each_start_failed_in_a_row(
+    machine, test_db_pool, failures, waiting, due
+):
+    """A start that keeps failing, one that crashes the helper and so
+    reconnects its tunnel each time included, is tried ever less often."""
+    await _keep_failure(
+        machine, test_db_pool, _failure("start_failed", ago=waiting, failures=failures)
+    )
+    assert await status.reconcile_once() == 0
+
+    await _keep_failure(
+        machine, test_db_pool, _failure("start_failed", ago=due, failures=failures)
+    )
+    assert await status.reconcile_once() == 1
+
+
+async def test_the_claim_rechecks_the_backoff(machine, test_db_pool):
+    """A pass on another worker that read the row before a start failed
+    again does not claim it while the new failure's backoff runs."""
+    from src.server.database.computer import try_claim_computer_for_start
+
+    await _keep_failure(
+        machine, test_db_pool, _failure("start_failed", ago="10 seconds", failures=3)
+    )
+    up = db.tunnel_moves(db.START, own.RETRIED_WHILE_CONNECTED)
+    assert await try_claim_computer_for_start(machine.computer_id, guard=up) is None
+    assert await _status(machine) == "stopped"
+
+
+async def test_each_failed_start_counts_and_one_that_succeeds_clears_the_count(
+    machine,
+):
+    from src.server.database.computer import (
+        try_claim_computer_for_start,
+        update_computer_status,
+    )
+
+    async def fail_a_start() -> dict:
+        claim = await try_claim_computer_for_start(machine.computer_id)
+        row = await update_computer_status(
+            machine.computer_id,
+            "stopped",
+            start_claim=claim["start_claim_id"],
+            start_failure={"code": "start_failed", "message": "m"},
+        )
+        return row["start_failure"]
+
+    assert (await fail_a_start())["failures"] == 1
+    assert (await fail_a_start())["failures"] == 2
+    second = (await get_computer(machine.computer_id))["start_failure"]
+    assert second["code"] == "start_failed" and second["at"]
+
+    claim = await try_claim_computer_for_start(machine.computer_id)
+    await update_computer_status(
+        machine.computer_id, "running", start_claim=claim["start_claim_id"]
+    )
+    assert (await get_computer(machine.computer_id))["start_failure"] is None
+    await update_computer_status(machine.computer_id, "stopped", expected="running")
+    assert (await fail_a_start())["failures"] == 1
+
+
+async def test_a_machine_whose_first_start_failed_is_started_when_its_tunnel_reconnects(
+    machine, test_db_pool
+):
+    """Nothing built yet is no reason to wait for its owner: the start builds
+    it, as the first one would have."""
+    await machine.set_row(provider_ref=None)
+    await _keep_failure(machine, test_db_pool, _failure("timeout", ago="1 second"))
+    assert await status.reconcile_once() == 0
+    assert machine.started == []
+
+    await _keep_failure(machine, test_db_pool, _failure("timeout", ago="1 hour"))
     assert await status.reconcile_once() == 1
     assert machine.started == [machine.computer_id]
     assert await _status(machine) == "running"
@@ -190,6 +305,69 @@ async def test_a_dropped_tunnel_takes_it_down_only_past_the_grace(machine):
     await status.reconcile_once()
     row = await get_computer(machine.computer_id)
     assert row["status"] == "stopped" and row["stopped_at"] is not None
+
+
+async def _said(test_db_pool, machine, health: str, ago: str) -> None:
+    """The machine's helper said ``health`` that long ago."""
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET health = %s, health_since = NOW() - %s::interval"
+            " WHERE tunnel_id = (SELECT (provider_config->>'tunnel')::uuid"
+            " FROM computers WHERE computer_id = %s)",
+            (health, ago, machine.computer_id),
+        )
+
+
+@pytest.mark.parametrize("health", ["asleep", "shut_down", "removed"])
+async def test_a_machine_that_said_it_was_going_goes_down_at_once(
+    machine, test_db_pool, health
+):
+    """Its drop is no blip: the grace would only show it connected while it sleeps."""
+    await machine.set_row(status="running")
+    await _said(test_db_pool, machine, health, "3 seconds")
+    await machine.dropped("2 seconds")
+
+    await status.reconcile_once()
+
+    assert await _status(machine) == "stopped"
+
+
+async def test_a_stopped_helper_gets_a_short_grace_a_restart_rides_out(
+    machine, test_db_pool
+):
+    await machine.set_row(status="running")
+    await _said(test_db_pool, machine, "stopped", "15 seconds")
+
+    await machine.dropped("14 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
+
+    await machine.dropped("16 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "stopped"
+
+
+async def test_an_update_and_an_old_word_still_wait_out_the_grace(machine, test_db_pool):
+    """An updating helper is back in seconds; a sleep said on a connection
+    before this one says nothing of this drop, as the connect cleared it."""
+    await machine.set_row(status="running")
+    await machine.dropped("2 seconds")
+
+    await _said(test_db_pool, machine, "updating", "3 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
+
+    await _said(test_db_pool, machine, "asleep", "3 seconds")
+    assert await db.mark_connected(machine.tunnel_id)
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ssh_tunnels SET connected_at = NOW() - interval '10 seconds'"
+            " WHERE tunnel_id = %s",
+            (machine.tunnel_id,),
+        )
+    await machine.dropped("2 seconds")
+    await status.reconcile_once()
+    assert await _status(machine) == "running"
 
 
 async def test_nothing_goes_down_while_the_gateway_settles(machine, test_db_pool):
@@ -226,12 +404,12 @@ async def test_the_move_rechecks_what_the_read_saw(machine):
     from src.server.database.computer import try_claim_computer_for_start
 
     await machine.set_row(start_failure='{"code": "auth_failed", "message": "m"}')
-    up = db.tunnel_moves(db.START, own.RETURNS_WITH_CONNECTION)
+    up = db.tunnel_moves(db.START, own.RETRIED_WHILE_CONNECTED)
     assert await try_claim_computer_for_start(machine.computer_id, guard=up) is None
     assert await _status(machine) == "stopped"
 
     await machine.set_row(status="running", start_failure=None)
-    down = db.tunnel_moves("stopped", own.RETURNS_WITH_CONNECTION)
+    down = db.tunnel_moves("stopped", own.RETRIED_WHILE_CONNECTED)
     assert await own.mark_away(machine.computer_id, expected="running", guard=down) is None
     assert await _status(machine) == "running"
 

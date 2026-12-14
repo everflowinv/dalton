@@ -17,7 +17,11 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
+<<<<<<< HEAD
 from harness.agent.host import host  # DALTON-HOOK(toolless-reviewer)
+=======
+from harness.agent.filesystem_routes import DriveView
+>>>>>>> upstream/main
 from harness.agent.middleware.runtime_context.profile import turn_keys
 from harness.agent.middleware.skills.content import load_skill_content
 from harness.agent.middleware.skills.registry import SkillDefinition
@@ -219,20 +223,16 @@ class SubagentCompiler:
         context: SubagentContext | None = None,
         research_writing_enabled: bool = False,  # DALTON-HOOK(research-writing)
         prompt_vars: Mapping[str, bool] | None = None,
-        drive: bool = False,
-        drive_shared: bool = False,
+        drive: DriveView | None = None,
     ) -> None:
         self._sandbox = sandbox
         # What the prompts may point at of the person's own
         # (``IdentityGates.prompt_vars``); a bare build leaves the templates'
         # defaults, which point at all of it.
         self._prompt_vars = dict(prompt_vars or {})
-        # Whether the build has the Drive route, which a subagent's prompt
-        # names only to one with the file tools.
-        self._drive = drive
-        # Whether that section names the team and organization spaces, as
-        # the main agent's does.
-        self._drive_shared = drive and drive_shared
+        # What of the Drive the main agent's prompt names; a subagent's names
+        # the same, and only to one with the file tools.
+        self._drive = drive or DriveView()
         # What each subagent's runtime-context baseline is built from. Without
         # it (bare and test construction) a subagent gets no baseline, and its
         # prompt says nothing that would point at one.
@@ -345,7 +345,7 @@ class SubagentCompiler:
             security_policy=runs_code,
             # The section tells it to use the file tools; the Drive is not on
             # the file mount that lets code and shell stand in for memory.
-            drive_system=self._drive and "filesystem" in bound,
+            drive_system=self._drive.any and "filesystem" in bound,
         )
         # DALTON-HOOK(standalone-core): assemble capability-conditional markers only on
         # deployment-shipped subagents (builtins, deployment YAML, bundled plugins) — never
@@ -408,9 +408,34 @@ class SubagentCompiler:
             if should_assemble:
                 from src.dalton.content_assembly import assemble_markdown_text
 
+<<<<<<< HEAD
                 body = assemble_markdown_text(
                     defn.custom_prompt,
                     path=f"agents/{defn.name}.md",
+=======
+        # Shared template variables
+        template_kwargs = subagent_template_vars(
+            defn,
+            guidance=guidance,
+            current_time=self._current_time,
+            thread_id=self._thread_id,
+            files_mounted=self._files_mounted,
+            feature_enabled=(
+                self._config.feature_enabled if self._config is not None else _no_feature_on
+            ),
+            skills=frozenset(self._skill_registry or ()),
+        )
+        template_kwargs.update(
+            self._prompt_vars,
+            **self._drive.prompt_vars(),
+        )
+        # Resolve the turn's own folder so workspace_paths renders it
+        if self._sandbox is not None and hasattr(self._sandbox, "config"):
+            template_kwargs.update(
+                workspace_path_vars(
+                    self._sandbox.workspace(self._project),
+                    root=self._sandbox.config.filesystem.working_directory,
+>>>>>>> upstream/main
                 )
             else:
                 body = defn.custom_prompt

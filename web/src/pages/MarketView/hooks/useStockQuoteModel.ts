@@ -112,7 +112,6 @@ export function deriveStockQuote({
   const price = realTimePrice?.price ?? stockInfo?.Price ?? null;
   const change = realTimePrice?.change ?? null;
   const changePercent = realTimePrice?.changePercent ?? null;
-  const tone = toneOf(change);
   const previousClose = snapshot?.previous_close ?? quoteData?.previousClose ?? null;
 
   // Extended hours (market convention): the big number is the last official
@@ -122,6 +121,7 @@ export function deriveStockQuote({
   // timestamp; quote rows don't) overrides the derived ext price.
   // DALTON-HOOK(extended-hours-quotes): Delegate headline and extended-hours derivation to shared deriveQuoteDisplay; company page only treats realTimePrice.timestamp as a live tick.
   const tickAt = (realTimePrice as PriceUpdate | null)?.timestamp ?? null;
+<<<<<<< HEAD
   const statusPhase = isUSEquity(symbol) ? marketStatusPhase(marketStatus) : 'unknown';
   const phase = effectivePhase(
     statusPhase !== 'unknown' ? (statusPhase === 'after' ? 'post' : statusPhase) : marketPhase,
@@ -171,6 +171,16 @@ export function deriveStockQuote({
       ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
       : { price, change, pct: changePercent, tone };
   }
+=======
+  const { headline: split, ext } = sessionQuote(marketStatus, { symbol, price, change, changePercent, session: snapshot ? sessionFields(snapshot) : null }, {
+    previousClose,
+    livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
+  });
+  const headline = { ...split, tone: toneOf(split.change) };
+  // Before the open, the row can still price yesterday's session. The
+  // change including extended hours follows this morning's trade.
+  const early = ext?.type === 'pre' ? ext : null;
+>>>>>>> upstream/main
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
   const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
@@ -187,10 +197,10 @@ export function deriveStockQuote({
   const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
 
   return {
-    price,
-    change,
-    changePercent,
-    tone,
+    price: early ? early.price : price,
+    change: early ? early.change : change,
+    changePercent: early ? early.pct : changePercent,
+    tone: toneOf(early ? early.change : change),
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,

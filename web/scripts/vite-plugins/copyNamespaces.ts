@@ -37,8 +37,12 @@ const NOT_KEYS = [
   /(["'`])settings:modelMode\1/g, // Settings/panels/ModelsPanel
   /`dashboard:brief\.height\.\$\{/g, // Dashboard/components/AIDailyBriefCard
   /`dashboard:\$\{[\w$]+\}\.rows`/g, // Dashboard/widgets/definitions/_holdingsPrimitives
+<<<<<<< HEAD
   // DALTON-HOOK(settings-section): Dalton notify override map key, not an i18n key
   /`automation:\$\{[^}]+\}`/g, // lib/modelPreferences, Settings/panels/dalton/AutomationNotify*
+=======
+  /`drive:\$\{[\w$.]+\}:/g, // hooks/useKnowledge targetKey
+>>>>>>> upstream/main
 ];
 
 type AstNode = { type: string; [key: string]: unknown };

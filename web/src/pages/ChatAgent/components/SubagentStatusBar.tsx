@@ -40,6 +40,9 @@ interface SubagentStatusBarProps {
   model?: RunModel;
   /** Shows the instruction pending, sends it, and takes it back if the send fails. */
   onSendInstruction?: (text: string) => Promise<void>;
+  /** A panel tab keeps its unfinished instruction when its body unmounts. */
+  initialDraft?: string | null;
+  onDraftChange?: (draft: string | null) => void;
 }
 
 const AVATAR_BOX = 'w-10 h-10 rounded-lg flex items-center justify-center shrink-0';
@@ -105,12 +108,24 @@ function ModelName({ model }: { model: RunModel }): React.ReactElement | null {
  * Shows agent avatar, name, description, status, and current tool.
  * Includes an expandable input for sending instructions to running subagents.
  */
-function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBarProps): React.ReactElement | null {
+function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = null, onDraftChange }: SubagentStatusBarProps): React.ReactElement | null {
   const { t } = useTranslation();
-  const [inputOpen, setInputOpen] = useState(false);
-  const [inputValue, setInputValue] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
+  const inputValue = draft ?? '';
+  const edit = useCallback((value: string | null) => {
+    setDraft(value);
+    onDraftChange?.(value);
+  }, [onDraftChange]);
   const [sending, setSending] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  // Only an explicit Instruct click should take focus. Restoring a tab
+  // with an unfinished draft should leave focus on the tab strip.
+  const focusOnOpen = useRef(false);
+  const attachInput = useCallback((input: HTMLInputElement | null) => {
+    if (input && focusOnOpen.current) {
+      focusOnOpen.current = false;
+      input.focus();
+    }
+  }, []);
 
   const handleSend = useCallback(async (): Promise<void> => {
     const text = inputValue.trim();
@@ -120,14 +135,13 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
     if (!text || sending || agent?.status === 'completed' || agent?.status === 'cancelled' || agent?.status === 'error') return;
 
     setSending(true);
-    setInputValue('');
-    setInputOpen(false);
+    edit(null);
     try {
       await onSendInstruction?.(text);
     } finally {
       setSending(false);
     }
-  }, [inputValue, sending, agent?.status, onSendInstruction]);
+  }, [inputValue, sending, agent?.status, onSendInstruction, edit]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (isImeComposing(e)) return;
@@ -136,10 +150,9 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
       handleSend();
     }
     if (e.key === 'Escape') {
-      setInputOpen(false);
-      setInputValue('');
+      edit(null);
     }
-  }, [handleSend]);
+  }, [handleSend, edit]);
 
   if (!agent) return null;
 
@@ -155,8 +168,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
     return inProgress?.toolName || '';
   })();
 
-  // Shared derivation (also used by the nav tree): terminal card statuses are
-  // authoritative, everything else displays as running.
+  // Terminal card statuses are authoritative.
   const effectiveStatus = deriveSubagentStatus(agent);
 
   const isActive = effectiveStatus === 'active';
@@ -259,23 +271,16 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
               {getStatusText()}
             </span>
           </div>
-          {canSend && !inputOpen && (
+          {canSend && draft === null && (
             <button
               onClick={() => {
-                setInputOpen(true);
-                setTimeout(() => inputRef.current?.focus(), 50);
+                focusOnOpen.current = true;
+                edit('');
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors text-(--color-text-tertiary) hover:text-(--color-text-primary)"
               style={{
                 backgroundColor: 'var(--color-bg-elevated)',
-                color: 'var(--color-text-tertiary)',
                 border: '1px solid var(--color-border-elevated)',
-              }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.currentTarget.style.color = 'var(--color-text-primary)';
-              }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.currentTarget.style.color = 'var(--color-text-tertiary)';
               }}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -316,7 +321,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
 
       {/* Expandable instruction input — canSend gates it so an input left
           open when the task reaches terminal (e.g. errors) disappears. */}
-      {inputOpen && canSend && (
+      {draft !== null && canSend && (
         // The field is borderless inside this box, so the box takes its focus
         // edge (owns-its-edge) and its keyboard ring (rings-within); left on
         // the field, both draw as a rectangle inside the card.
@@ -328,10 +333,10 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
           }}
         >
           <input
-            ref={inputRef}
+            ref={attachInput}
             type="text"
             value={inputValue}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setInputValue(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => edit(e.target.value)}
             onKeyDown={handleKeyDown}
             aria-label={t('chat.subagentBar.inputPlaceholder')}
             placeholder={t('chat.subagentBar.inputPlaceholder')}
@@ -341,13 +346,10 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
           />
           <div className="flex items-center gap-1">
             <button
-              onClick={() => { setInputOpen(false); setInputValue(''); }}
+              onClick={() => edit(null)}
               disabled={sending}
               aria-label={t('common.cancel')}
-              className="p-1 rounded transition-colors"
-              style={{ color: 'var(--color-text-tertiary)' }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.color = 'var(--color-text-primary)'; }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.color = 'var(--color-text-tertiary)'; }}
+              className="p-1 rounded transition-colors text-(--color-text-tertiary) hover:text-(--color-text-primary)"
             >
               <X className="h-4 w-4" />
             </button>
@@ -358,12 +360,6 @@ function SubagentStatusBar({ agent, model, onSendInstruction }: SubagentStatusBa
               className="p-1 rounded transition-colors"
               style={{
                 color: inputValue.trim() && !sending ? 'var(--color-accent-primary)' : 'var(--color-icon-muted)',
-              }}
-              onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                if (inputValue.trim() && !sending) e.currentTarget.style.color = 'var(--color-accent-primary)';
-              }}
-              onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-                if (inputValue.trim() && !sending) e.currentTarget.style.color = 'var(--color-accent-primary)';
               }}
             >
               {sending ? <Loader size={16} className="text-current" /> : <Send className="h-4 w-4" />}

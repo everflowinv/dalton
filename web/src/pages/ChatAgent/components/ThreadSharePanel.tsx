@@ -26,7 +26,7 @@ import { useAccount } from '@/hooks/useAccount';
 import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
+import { KnowledgePublishRow } from '@/components/knowledge/KnowledgePublishRow';
 import type { ShareAudience } from '@/types/api';
 
 function sharedLinkName(link: ShareLink): string {
@@ -539,11 +539,16 @@ export function ThreadSharePanel({
             </div>
             <button
               onClick={handleCopy}
+<<<<<<< HEAD
               disabled={isIdentityBlocked}
               className="p-1.5 rounded-md transition-colors shrink-0 disabled:opacity-50"
               style={{ color: copied ? 'var(--color-success)' : 'var(--color-text-secondary)' }}
               onMouseEnter={(e) => { if (!isIdentityBlocked) e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
+=======
+              className="p-1.5 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
+              style={{ color: copied ? 'var(--color-success)' : 'var(--color-text-secondary)' }}
+>>>>>>> upstream/main
               title={t('share.copyLink')}
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
@@ -594,6 +599,7 @@ export function ThreadSharePanel({
           </p>
           )}
           <LinkRuleNote note={standing.note} />
+<<<<<<< HEAD
           {/* DALTON-HOOK(external-share-guard): hide organization library publish row for external callers or while identity is unconfirmed */}
           {!isExternal && identity.status === 'ready' && identity.canActAsOwner && (
             <LibraryPublishRow
@@ -602,12 +608,20 @@ export function ThreadSharePanel({
               hint={t('organization.library.publishThreadHint')}
             />
           )}
+=======
+>>>>>>> upstream/main
           </>
           )}
         </>
       )}
+<<<<<<< HEAD
       {/* DALTON-HOOK(external-share-guard): pass unified identity to workspace shared links list */}
       {workspaceId && <SharedInWorkspace workspaceId={workspaceId} identity={identity} />}
+=======
+      {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
+      <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />
+      {workspaceId && <SharedInWorkspace workspaceId={workspaceId} />}
+>>>>>>> upstream/main
     </div>
   );
 }

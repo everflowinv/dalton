@@ -81,6 +81,13 @@ import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { useBrowserViews } from './filePanel/useBrowserView';
 import { draftKeys } from '@/lib/composerDrafts';
 
+function filePriority(path: string) {
+  if (!path.includes('/')) return 0;
+  if (path.startsWith('results/')) return 1;
+  if (path.startsWith('data/')) return 2;
+  return 3;
+}
+
 /** Placeholder rows while the list is read: the first screen's worth. */
 const THREAD_SKELETON_ROWS = 5;
 
@@ -257,7 +264,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const [showSystemFiles, setShowSystemFiles] = useState(
     () => localStorage.getItem('filePanel.showSystemFiles') === 'true'
   );
-  const [files, setFiles] = useState<string[]>([]);
   const isDraggingRef = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
   // Armed for the duration of a divider drag; unmount mid-drag would otherwise
@@ -294,6 +300,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     error: panelFilesError,
     refresh: refreshPanelFiles,
     mentionFiles: ownFiles,
+    mentionFilesLoading: ownFilesLoading,
     panelAccess,
   } = usePanelFiles({
     isHome,
@@ -306,6 +313,18 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     // DALTON-HOOK(external-share-guard): external and unknown-tier members cannot create public file share links
     callerTier: resolvedCallerTier,
   });
+  // The System filter changes the panel's query key, but the preview always
+  // excludes system files. Keep its rows in place until the new listing arrives.
+  const previewSource = ownFilesLoading
+    ? queryClient.getQueryData<{ files: string[] }>(
+        queryKeys.workspaceFiles.byWs(workspaceId, { includeSystem: !showSystemFiles }),
+      )?.files ?? ownFiles
+    : ownFiles;
+  const previewFiles = useMemo(() => previewSource
+    .filter((path) => !SYSTEM_DIR_PREFIXES.includes(path.split('/')[0]))
+    .sort((a, b) => filePriority(a) - filePriority(b) || a.localeCompare(b))
+    .slice(0, 2), [previewSource]);
+
   // A path names a sibling by its folder from the workspace it was written
   // in: the gallery's own for the link router, the shown one's for the
   // documents the panel renders.
@@ -361,23 +380,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     };
   }, [wsNotFound, accessDenied, navigate, wasShared, showsThisWorkspace, workspaceId]);
 
-  // Sort helper for file list display
-  const sortFiles = useCallback((fileList: string[]) => {
-    const dirPriority = (fp: string) => {
-      if (!fp.includes('/')) return 0;
-      const dir = fp.slice(0, fp.indexOf('/'));
-      if (dir === 'results') return 1;
-      if (dir === 'data') return 2;
-      return 3;
-    };
-    return [...fileList].sort((a, b) => {
-      const pa = dirPriority(a);
-      const pb = dirPriority(b);
-      if (pa !== pb) return pa - pb;
-      return a.localeCompare(b);
-    });
-  }, []);
-
   // Measured at the moment it opens when the observer has not reported yet:
   // a ?file= link opens the panel from the first commit's effects, before it does.
   const clampPanelWidth = useCallback(
@@ -410,14 +412,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-
-  // Derive sorted file list from hook data
-  useEffect(() => {
-    if (ownFiles.length > 0) {
-      const sorted = sortFiles(ownFiles);
-      setFiles(sorted);
-    }
-  }, [ownFiles, sortFiles]);
 
   // Save workspace-level session on unmount so tab switching restores to this workspace
   useEffect(() => {
@@ -734,11 +728,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             <SidebarReveal />
             <button
               onClick={onBack}
-              className="p-2 rounded-md transition-colors"
+              className="p-2 rounded-md transition-colors md:hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
               title={t('thread.backToWorkspaces')}
-              onMouseEnter={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; } : undefined}
-              onMouseLeave={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = ''; } : undefined}
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -877,18 +869,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                     {showFilePanel ? t('common.close') : t('thread.viewAll')}
                   </span>
                 </button>
-                {/* Show first two user file names -- system dirs (.agents/, code/, etc.) are excluded */}
-                {files.length > 0 && (
+                {previewFiles.length > 0 && (
                   <div className="flex flex-col gap-0.5">
-                    {files.filter((fp) => {
-                      const top = fp.split('/')[0];
-                      return !SYSTEM_DIR_PREFIXES.includes(top);
-                    }).slice(0, 2).map((filePath, index) => {
+                    {previewFiles.map((filePath) => {
                       const fileName = filePath.split('/').pop();
                       return (
                         <button
                           type="button"
-                          key={index}
+                          key={filePath}
                           className="flex items-center gap-2 text-left text-[0.8125rem] rounded-md px-1 py-1 -mx-1 transition-colors hover:bg-foreground/5"
                           style={{ color: 'var(--color-text-tertiary)' }}
                           onClick={(e) => {

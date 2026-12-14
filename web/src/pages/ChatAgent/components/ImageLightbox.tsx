@@ -2,11 +2,17 @@ import { useEffect, type Ref } from 'react';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
+<<<<<<< HEAD
 import { useBackdropDismiss, useDialogA11y } from '@/hooks/useDialogA11y';
+=======
+import { useBackdropDismiss } from '@/hooks/useDialogA11y';
+import { cn } from '@/lib/utils';
+>>>>>>> upstream/main
 
 interface ImageLightboxProps {
   src: string;
   alt?: string;
+  fileName?: string;
   open: boolean;
   onClose: () => void;
   /**
@@ -20,6 +26,7 @@ interface ImageLightboxProps {
   trapFocus?: boolean;
 }
 
+<<<<<<< HEAD
 // DALTON-HOOK(composer-attachment-preview): one frame behind both behaviors —
 // only the trap variant (the composer's preview) carries the dialog ref and
 // aria-modal.
@@ -33,6 +40,9 @@ function LightboxFrame({
   dialogRef?: Ref<HTMLDivElement>;
   ariaModal?: boolean;
 }) {
+=======
+function ImageLightbox({ src, alt, fileName, open, onClose }: ImageLightboxProps) {
+>>>>>>> upstream/main
   const { t } = useTranslation();
   const backdrop = useBackdropDismiss<HTMLDivElement>(onClose);
 
@@ -43,24 +53,33 @@ function LightboxFrame({
   return (
     <OverlayPortal everywhere>
       <div
+<<<<<<< HEAD
         ref={dialogRef}
         role="dialog"
         aria-modal={ariaModal || undefined}
         aria-label={alt ?? t('chat.composer.previewImage')}
         className="fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in"
+=======
+        className={cn('fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in', fileName && 'pt-12 pb-4')}
+>>>>>>> upstream/main
         {...backdrop}
       >
+        {fileName && (
+          <span className="absolute inset-x-16 top-3.5 truncate text-center text-sm leading-5 font-medium text-white/90" title={fileName}>
+            {fileName}
+          </span>
+        )}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 rounded-full p-2 text-white/70 hover:text-white hover:bg-white/10 transition-colors"
+          className={cn('tap-target absolute right-4 z-10 rounded-full p-2 text-white/70 hover:text-white hover:bg-white/10 transition-colors', fileName ? 'top-1' : 'top-4')}
           aria-label={t('common.close')}
         >
           <X className="h-6 w-6" />
         </button>
         <img
           src={src}
-          alt={alt}
-          className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg"
+          alt={alt ?? fileName}
+          className="max-w-[90vw] max-h-[min(90vh,100%)] object-contain rounded-lg"
           // Not for the backdrop, which checks its own target: the lightbox is a
           // portal, so a click on the image would otherwise bubble up the React
           // tree into the chat message that rendered it.

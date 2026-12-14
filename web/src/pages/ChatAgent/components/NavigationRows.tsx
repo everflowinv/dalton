@@ -1,6 +1,6 @@
 /**
  * Row components for the nav tree (NavigationPanel): one workspace section,
- * one thread, one agent, plus the drag chip. Lifted out of the panel so each
+ * one thread, plus the drag chip. Lifted out of the panel so each
  * row is a real component — hooks can live per row (title fade, per-thread
  * liveness), and the panel keeps only tree-level state and handlers.
  *
@@ -15,7 +15,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useUser } from '@/hooks/useUser';
 import {
   ChevronRight, Folder, FolderOpen, Pin,
-  X, ChevronsDown, MoreHorizontal, SquarePen, Archive,
+  ChevronsDown, MoreHorizontal, SquarePen, Archive,
   ExternalLink, Pencil, Share2, Link2, Trash2, Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -50,8 +50,6 @@ import type { TeamWorkspacesResponse } from './dalton/TeamSharing';
 //(resolved per row in NavigationPanel; no coverage import needed here)
 import { usePendingForks } from '../hooks/forkMutation';
 import { PendingForkRow } from './PendingForkRow';
-import { sidebarAgentRowLabel, type SidebarAgentRow } from '../session/subagents/subagentStatus';
-import { SubagentStatusIcon } from './taskStatusUi';
 import type { NavWorkspace } from '../hooks/useNavigationData';
 import { WorkspaceMenuItems } from './workspaceActions';
 import type { WorkspaceActions } from './workspaceActions';
@@ -141,7 +139,7 @@ const CHEVRON_CLASS = 'h-4 w-4 transition-transform duration-fold';
 // hover card carries the full title (a browser tooltip would double up).
 /* The row's keyboard stop: Enter opens the thread, and Shift+F10 or the Menu
    key opens the row's menu. The title takes it, not the row, so no control
-   sits inside a button (the row holds the pin, archive and agents buttons). */
+   sits inside a button (the row holds the pin and archive buttons). */
 function ThreadRowTitle({ tid, title, active, onActivate }: {
   tid: string; title: string; active: boolean; onActivate: () => void;
 }) {
@@ -257,6 +255,7 @@ function ThreadMetaRows({ thread, t }: { thread: ThreadEntry; t: (key: string) =
   );
 }
 
+<<<<<<< HEAD
 export interface AgentRowProps {
   agent: SidebarAgentRow;
   isSelected: boolean;
@@ -573,14 +572,16 @@ export function useNavAccessContext(
   };
 }
 
+=======
+>>>>>>> upstream/main
 export interface ThreadTreeRowProps {
   wsId: string;
   // DALTON-HOOK(colleague-dispatch): pass workspace and caller identity into thread rows
   ws?: NavWorkspace;
   thread: ThreadEntry;
   isCurrentThread: boolean;
-  isExpanded: boolean;
   isMobile: boolean;
+<<<<<<< HEAD
   /** Subagent rows for the CURRENT thread only; absent on every other row. */
   agents?: SidebarAgentRow[];
   activeAgentId?: string | null;
@@ -588,9 +589,9 @@ export interface ThreadTreeRowProps {
   currentUserId?: string | null;
   callerTier?: string | null;
   onToggleThread: (threadId: string) => void;
+=======
+>>>>>>> upstream/main
   onNavigateThread: (wsId: string, threadId: string) => void;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
   onPinThread?: (wsId: string, threadId: string, pinned: boolean) => void;
   onArchiveThread?: (wsId: string, threadId: string) => void;
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
@@ -678,17 +679,17 @@ function ThreadTreeRowImpl({
   ws,
   thread,
   isCurrentThread,
-  isExpanded,
   isMobile,
+<<<<<<< HEAD
   agents,
   activeAgentId,
   // DALTON-HOOK(colleague-dispatch): accept caller identity and tier on WorkspaceTreeRowImpl
   currentUserId,
   callerTier,
   onToggleThread,
+=======
+>>>>>>> upstream/main
   onNavigateThread,
-  onSelectAgent,
-  onRemoveAgent,
   onPinThread,
   onArchiveThread,
   onRenameThread,
@@ -701,8 +702,6 @@ function ThreadTreeRowImpl({
   // Only a shared workspace's thread carries `shared`.
   const colleague = colleagueName(thread.shared, useUser().user?.user_id ?? null, t('sharedWorkspace.someone'));
   const sharedMark = !!thread.shared?.shared_with_workspace;
-  const subagents = agents?.filter((a) => !a.isMainAgent) || [];
-  const hasSubagents = isCurrentThread && subagents.length > 0;
   const seedTitle = thread.title || thread.first_query_content?.slice(0, 40) || '';
   const title = seedTitle || t('nav.untitledThread');
   const isPinned = Boolean(thread.is_pinned);
@@ -771,11 +770,16 @@ function ThreadTreeRowImpl({
   const activateRow = () => {
     // DALTON-HOOK(colleague-dispatch): block row activation for isolated external callers
     // A touch long-press opens the menu; the tap that ends it is not a navigation.
+<<<<<<< HEAD
     if (renaming || menuOpen || threadPerms.isIsolatedExternal) return;
     // Toggle agents expand for current thread. Without agents to show it is still
     // a pick, which the mobile drawer closes on.
     if (hasSubagents) onToggleThread(tid);
     else onNavigateThread(wsId, tid);
+=======
+    if (renaming || menuOpen) return;
+    onNavigateThread(wsId, tid);
+>>>>>>> upstream/main
   };
 
   const copyLink = () => {
@@ -783,6 +787,7 @@ function ThreadTreeRowImpl({
   };
 
   return (
+<<<<<<< HEAD
     <>
       {/* Thread row */}
       <ContextMenu onOpenChange={handleMenuOpenChange}>
@@ -927,6 +932,105 @@ function ThreadTreeRowImpl({
         </div>
       )}
     </>
+=======
+    <ContextMenu onOpenChange={handleMenuOpenChange}>
+      <HoverCard openDelay={500} closeDelay={100} open={cardOpen && !menuOpen && !renaming} onOpenChange={setCardOpen}>
+        <HoverCardTrigger asChild>
+          <ContextMenuTrigger asChild disabled={renaming}>
+            <div
+              className={`nav-panel-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+              style={{ paddingLeft: 28 }}
+              onClick={activateRow}
+            >
+              <ThreadRowGlyph tid={tid} isCurrentThread={isCurrentThread} />
+              {renaming ? (
+                <input
+                  data-nav-key={`thread:${tid}:rename`}
+                  ref={renameInputRef}
+                  className="text-sm bg-transparent border-b flex-1 min-w-0"
+                  style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-muted)' }}
+                  value={draft}
+                  maxLength={255}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
+                    else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
+                  }}
+                  onBlur={() => endRename(true)}
+                  aria-label={t('nav.threadTitle')}
+                />
+              ) : (<>
+                <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
+                {(colleague || sharedMark) && (
+                  <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
+                )}
+                {/* Resting pinned marker — fades (never display-toggles, which
+                    would reflow the title) while the hover overlay carries the
+                    interactive pin (desktop; mobile shows the in-flow cluster,
+                    whose Pin fill carries state). */}
+                {isPinned && !isMobile && (
+                  <Pin
+                    aria-hidden
+                    className={`h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
+                    fill="currentColor"
+                    style={{ color: 'var(--color-text-quaternary)' }}
+                  />
+                )}
+                {(onPinThread || onArchiveThread) && (
+                  <div className={isMobile ? 'flex items-center gap-0.5 ml-auto shrink-0' : 'nav-panel-row-actions'}>
+                    {onPinThread && (
+                      <button
+                        type="button"
+                        data-nav-key={`thread:${tid}:pin`}
+                        onClick={(e) => { e.stopPropagation(); onPinThread(wsId, tid, !isPinned); }}
+                        className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                        title={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                        aria-label={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                      >
+                        <kit.PinGlyph pinned={isPinned}>
+                          <Pin
+                            className="h-3.5 w-3.5"
+                            fill={isPinned ? 'currentColor' : 'none'}
+                            style={{ color: 'var(--color-text-tertiary)' }}
+                          />
+                        </kit.PinGlyph>
+                      </button>
+                    )}
+                    {onArchiveThread && (
+                      <button
+                        type="button"
+                        data-nav-key={`thread:${tid}:archive`}
+                        onClick={(e) => { e.stopPropagation(); onArchiveThread(wsId, tid); }}
+                        className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                        title={t('nav.archiveThread')}
+                        aria-label={t('nav.archiveThread')}
+                      >
+                        <Archive className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>)}
+            </div>
+          </ContextMenuTrigger>
+        </HoverCardTrigger>
+        <ThreadMetaCard thread={thread} title={title} t={t} />
+      </HoverCard>
+      <ThreadRowMenu
+        isPinned={isPinned}
+        onCloseAutoFocus={handleMenuCloseAutoFocus}
+        threadPath={threadPath(tid)}
+        onCopyLink={copyLink}
+        onTogglePin={onPinThread ? () => onPinThread(wsId, tid, !isPinned) : undefined}
+        onRename={onRenameThread ? () => { renameAfterMenuRef.current = true; } : undefined}
+        onShare={onShareThread ? () => onShareThread(wsId, tid) : undefined}
+        onArchive={onArchiveThread ? () => onArchiveThread(wsId, tid) : undefined}
+        onDelete={onDeleteThread ? () => onDeleteThread(wsId, tid, title) : undefined}
+      />
+    </ContextMenu>
+>>>>>>> upstream/main
   );
 }
 
@@ -939,6 +1043,7 @@ export interface WorkspaceTreeRowProps {
   dragDisabled: DragGate;
   threadsData?: ThreadsData;
   currentThreadId?: string | null;
+<<<<<<< HEAD
   expandedThreadIds: Set<string>;
   agents?: SidebarAgentRow[];
   activeAgentId?: string | null;
@@ -949,6 +1054,8 @@ export interface WorkspaceTreeRowProps {
   // text, or undefined when the workspace holds no coverage role (flag off,
   // data missing, or an unclassified/standalone workspace) — memo-stable.
   coverageChip?: string;
+=======
+>>>>>>> upstream/main
   /** The shared duplicate / move / delete flows. */
   wsActions: Omit<WorkspaceActions, 'dialogs'>;
   rename: {
@@ -963,10 +1070,7 @@ export interface WorkspaceTreeRowProps {
     enabled: boolean;
   };
   onToggleWorkspace: (wsId: string) => void;
-  onToggleThread: (threadId: string) => void;
   onNavigateThread: (wsId: string, threadId: string) => void;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
   onLoadMoreThreads?: (wsId: string) => void;
   onPinWorkspace?: (wsId: string, pinned: boolean) => void;
   onNewThread?: (wsId: string) => void;
@@ -987,6 +1091,7 @@ function WorkspaceTreeRowImpl({
   dragDisabled,
   threadsData,
   currentThreadId,
+<<<<<<< HEAD
   expandedThreadIds,
   agents,
   activeAgentId,
@@ -995,13 +1100,12 @@ function WorkspaceTreeRowImpl({
   callerTier,
   // DALTON-HOOK(coverage-tree): accept the row's chip text
   coverageChip,
+=======
+>>>>>>> upstream/main
   wsActions,
   rename,
   onToggleWorkspace,
-  onToggleThread,
   onNavigateThread,
-  onSelectAgent,
-  onRemoveAgent,
   onLoadMoreThreads,
   onPinWorkspace,
   onNewThread,
@@ -1257,16 +1361,16 @@ function WorkspaceTreeRowImpl({
                   ws={ws}
                   thread={thread}
                   isCurrentThread={thread.thread_id === currentThreadId}
-                  isExpanded={expandedThreadIds.has(thread.thread_id)}
                   isMobile={isMobile}
+<<<<<<< HEAD
                   agents={thread.thread_id === currentThreadId ? agents : undefined}
                   activeAgentId={activeAgentId}
                   currentUserId={accessCtx.currentUserId}
                   callerTier={accessCtx.callerTier}
                   onToggleThread={onToggleThread}
+=======
+>>>>>>> upstream/main
                   onNavigateThread={onNavigateThread}
-                  onSelectAgent={onSelectAgent}
-                  onRemoveAgent={onRemoveAgent}
                   onPinThread={onPinThread}
                   onArchiveThread={onArchiveThread}
                   onRenameThread={onRenameThread}

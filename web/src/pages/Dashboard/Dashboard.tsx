@@ -53,7 +53,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { showPersonalizationBanner, setShowPersonalizationBanner } = useOnboarding();
-  const { prefs, update, applyPreset, resetToDefault, editable } = useDashboardPrefs();
+  const { prefs, update, applyPreset, resetToDefault, editable, isDefault } = useDashboardPrefs();
   // Editing is a desktop affordance, and needs the saved layout read: after a
   // failed read the page shows the default, which no edit may be saved over.
   const canEdit = !isMobile && editable;
@@ -190,6 +190,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
           ) : (
             <DashboardGrid
               prefs={prefs}
+              isDefault={isDefault}
               editMode={editMode}
               onChange={handleGridChange}
               onAdjust={handleGridAdjust}
@@ -426,15 +427,14 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
       </Dialog>
 
       <AddWatchlistItemDialog
-        open={watchlist.modalOpen}
-        onClose={() => watchlist.setModalOpen(false)}
-        onAdd={watchlist.handleAdd as (...args: unknown[]) => void}
-        watchlistId={watchlist.currentWatchlistId ?? undefined}
+        open={modals.addDialog === 'watchlist'}
+        onClose={modals.closeAddDialog}
+        onAdd={watchlist.handleAdd}
       />
       <AddPortfolioHoldingDialog
-        open={portfolio.modalOpen}
-        onClose={() => portfolio.setModalOpen(false)}
-        onAdd={portfolio.handleAdd as (...args: unknown[]) => void}
+        open={modals.addDialog === 'portfolio'}
+        onClose={modals.closeAddDialog}
+        onAdd={portfolio.handleAdd}
       />
     </div>
   );

@@ -71,7 +71,14 @@ from src.observability import (
 from src.server import runtime
 from src.utils.refusals import refused
 
-from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
+from ._deps import (
+    SSE_HEADERS,
+    _get_service_token,
+    _get_service_rollover_token,
+    _track_task,
+    logger,
+    router,
+)
 
 _DEFAULT_THREAD_ACCESS = thread_access  # DALTON-HOOK(colleague-dispatch)
 
@@ -730,6 +737,16 @@ async def _handle_send_message(
         # authenticate against, so the self-dispatch is trusted; a configured
         # token is enforced in every mode. Past this check a dispatch is
         # always the server's own, so ``is_dispatch`` alone says so below.
+<<<<<<< HEAD
+=======
+        _req_token = (raw_request.headers.get("X-Service-Token", "") if raw_request else "")
+        _svc_token = _get_service_token()
+        _svc_rollover = _get_service_rollover_token()
+        is_internal = is_server_request(raw_request)
+        is_dispatch = bool(
+            raw_request and raw_request.headers.get("X-Dispatch") == "background"
+        )
+>>>>>>> upstream/main
         if is_dispatch and not is_internal:
             raise HTTPException(
                 status_code=403,
@@ -944,12 +961,28 @@ async def _handle_send_message(
         # reconnect an account, and a refusal would drop it. A person's send
         # names no model while its client has not read the thread yet, and
         # gets the refusal rather than an answer from a model it never chose.
+<<<<<<< HEAD
         # DALTON-HOOK(dalton-auth): reuse is_server_request result (with >=32-char check) when Dalton auth is enabled
         # DALTON-HOOK(automation-thread-model): inherit automation execution's model for server notification turns with unservable fallback
         # DALTON-HOOK(automation-subscription-fallback): forward deferred flagged subscription and capture fallback notice metadata
         # DALTON-HOOK(automation-effort): capture inherited automation execution & effort context for continuation run_meta
         from src.dalton.services.automation_thread_model import (
             resolve_turn_config_with_automation_inheritance,
+=======
+        from_service = (
+            service_token_matches(
+                _req_token, _svc_token, _svc_rollover, request=raw_request
+            )
+            or is_dispatch
+        )
+        config = await thread_model.resolve_turn_config(
+            user_id,
+            thread_id,
+            named=requested_model,
+            held=held_model,
+            fall_back=from_service,
+            resolve=resolve,
+>>>>>>> upstream/main
         )
 
         # DALTON-HOOK(team-model-catalog): compare-and-reject resume guard — identify the

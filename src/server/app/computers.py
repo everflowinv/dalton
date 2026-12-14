@@ -126,10 +126,9 @@ from src.server.services.ssh_computers import (
     SSHCreatePlan,
     SSHUnavailable,
     plan_create,
-    ssh_info,
-    tunnel_of,
-    tunnels_for,
 )
+from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
 from src.server.services.ssh_tunnels import tunnels_enabled
@@ -435,7 +434,9 @@ def _intent(computer: Dict[str, Any], key: str, model: type[BaseModel]) -> Any:
         return None
 
 
-async def _owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
+async def owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
+    """The user's own computer *computer_id*, as the routes only its owner
+    may use take it: 404 when there is none, 403 when it is another's."""
     computer = await get_computer(computer_id)
     require_computer_owner(computer, user_id=user_id)
     return computer  # type: ignore[return-value]
@@ -444,7 +445,7 @@ async def _owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
 async def _reached_computer(
     computer_id: str, user_id: str, *, manage: bool = False
 ) -> Dict[str, Any]:
-    """:func:`_owned_computer`, or a shared workspace's computer for one of
+    """:func:`owned_computer`, or a shared workspace's computer for one of
     its members (a manager for ``manage``)."""
     computer = await get_computer(computer_id)
     await computer_access(computer, user_id, manage=manage)
@@ -863,7 +864,7 @@ async def rename_computer(
         raise HTTPException(status_code=403, detail=_RENAME_IN_THE_APP)
     x_user_id = principal.user_id
     async with _computer_action_errors("rename", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         # Under the lock a create holds from its last name check to its insert.
         async with computer_capacity_lock(x_user_id):
             updated = await db_rename_computer(
@@ -906,7 +907,9 @@ async def remove_computer(
         description=(
             f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
-            "and the runtime in ~/.langalpha when no other computer uses it"
+            "and the runtime it used in ~/.langalpha unless another computer uses it "
+            "(all of ~/.langalpha when no other computer is on the login). Left unset, "
+            "that runtime still goes, at the next runtime install on the login"
         ),
     ),
     body: Optional[ComputerRemoveRequest] = None,
@@ -940,7 +943,7 @@ async def remove_computer(
         raise HTTPException(status_code=403, detail=_PRIMARY_IN_THE_APP)
     named = list(dict.fromkeys([*delete_workspaces, *(body.delete_workspaces if body else ())]))
     async with _computer_action_errors("remove", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         manager = _computer_manager()
         home_leaves = bool(home_to) and bool(computer.get("is_primary"))
         # Read before anyone is asked, so the user never approves a removal
@@ -958,7 +961,7 @@ async def remove_computer(
             body=body,
         )
         if home_leaves:
-            await _owned_computer(home_to, x_user_id)
+            await owned_computer(home_to, x_user_id)
             with move_refusals():
                 move = await manager.move_home_then_remove(
                     computer,
@@ -1016,7 +1019,7 @@ async def get_computer_storage(computer_id: str, x_user_id: ReadUserId):
     breakdown taken in the last minute is answered again: the panel asks on
     every open, and each measurement is a du over the whole root.
     """
-    computer = await _owned_computer(computer_id, x_user_id)
+    computer = await owned_computer(computer_id, x_user_id)
     try:
         manager = _computer_manager()
     except ComputerRuntimeUnavailable:
@@ -1229,7 +1232,7 @@ async def set_computer_spec(
     count check so retries at quota remain valid, and answers 200 unchanged.
     """
     async with _computer_action_errors("set spec for", computer_id, spec=True):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         running = spec_change_from_row(computer)
         if running is not None and running.state == "in_progress":
             # Ahead of the same-tier shortcut: a running change persists its
@@ -1295,7 +1298,7 @@ async def make_primary_computer(
     x_user_id = principal.user_id
     request = request or MakePrimaryRequest()
     async with _computer_action_errors("make primary", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         if request.turn_on_backup and not computer.get("files_backup", True):
             if await set_computer_files_backup(computer_id, True) is None:
                 raise HTTPException(status_code=404, detail="Computer not found")
@@ -1326,7 +1329,7 @@ async def set_computer_files_backup_route(
     date. Nothing on the machine changes, so it answers at once.
     """
     async with _computer_action_errors("set file backup for", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         if not request.enabled and provider_class(computer["kind"]).recreatable:
             raise HTTPException(status_code=409, detail=_FILES_BACKUP_REQUIRED)
         updated = await set_computer_files_backup(computer_id, request.enabled)
@@ -1359,7 +1362,7 @@ async def set_computer_always_on(
     Start stopped machines in the background because always-on takes effect immediately.
     """
     async with _computer_action_errors("set always-on for", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         with computer_cause("always_on"):
             updated = await _computer_manager().set_computer_always_on(
                 computer_id, request.enabled, user_id=x_user_id
@@ -1470,7 +1473,7 @@ async def reinstall_computer(
     lands on the row.
     """
     async with _computer_action_errors("reinstall", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
         start = _RepairStart(computer_id)
         with _repair_refusals():
@@ -1518,7 +1521,7 @@ async def reconnect_computer(
     answer or a tunnel that is not the caller's.
     """
     async with _computer_action_errors("reconnect", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
         start = _RepairStart(computer_id)
         with _repair_refusals():

@@ -1,21 +1,22 @@
-"""Publishing to, installing from and removing from the organization
-library, each recorded in the organization's activity log. The routes
-(``app/org_library.py``) decide who the caller is and what they reach; these
-take that as given and answer an item's row."""
+"""Publishing skills to, installing them from and removing items from the
+organization library, each recorded in the organization's activity log. The
+routes (``app/org_library.py``) decide who the caller is; these take that as
+given and answer an item's row.
+
+Threads and files are published to the knowledge base now
+(``services/drive/knowledge.py``): a publish of either is refused ``gone``.
+"""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import HTTPException
 
 from src.server.database import org_library as library_db
-from src.server.database.conversation import get_thread_by_id
 from src.server.database.user_skills import get_user_skill
 from src.server.services import activity, skill_archive_storage
 from src.server.services.activity import Action
-from src.server.services.shared_workspaces import share_out
-from src.server.services.shared_workspaces.access import Access
 from src.server.services.user_skills.materialize import fetch_skill_archive
 from src.server.services.user_skills.store import store_skill_archive
 
@@ -26,10 +27,15 @@ def not_found() -> HTTPException:
     return HTTPException(status_code=404, detail="Not found")
 
 
-def _link_off() -> HTTPException:
+def gone() -> HTTPException:
+    """410 to a publish of a thread or file, which the knowledge base
+    publishes now; a client from before it reads the message."""
     return HTTPException(
-        status_code=409,
-        detail={"type": "link_off", "message": "Turn on the link before publishing."},
+        status_code=410,
+        detail={
+            "type": "gone",
+            "message": "Threads and files are now published to the knowledge base.",
+        },
     )
 
 
@@ -52,6 +58,7 @@ async def _item(item_id: str, viewer: str) -> dict[str, Any]:
     return row
 
 
+<<<<<<< HEAD
 async def publish_target(
     org_id: str,
     user_id: str,
@@ -121,6 +128,8 @@ async def publish_target(
     return row
 
 
+=======
+>>>>>>> upstream/main
 async def publish_skill(
     org_id: str,
     user_id: str,
@@ -232,7 +241,7 @@ async def install_skill(org_id: str, user_id: str, item_id: str) -> dict[str, An
 async def edit_item(
     org_id: str, user_id: str, item_id: str, title: str | None, summary: str | None
 ) -> dict[str, Any]:
-    """Change the title or summary of an item the caller published."""
+    """Change the title or summary of a skill item the caller published."""
     row = await library_db.get_item(item_id, viewer=user_id)
     if row is None or row["org_id"] != org_id or row["publisher_id"] != user_id:
         raise not_found()
@@ -259,8 +268,12 @@ async def edit_item(
         user_id,
         Action.LIBRARY_UPDATED,
         resource=("library_item", item_id),
+<<<<<<< HEAD
         thread_id=row.get("thread_id"),
         detail=detail,
+=======
+        detail={"kind": row["kind"], "title": (title or row["title"])[:256]},
+>>>>>>> upstream/main
     )
     return await _item(item_id, user_id)
 
@@ -270,7 +283,7 @@ async def remove_item(
 ) -> None:
     """Remove an item: the publisher's own (``publisher_id``), or any of the
     organization's, as the owner or admin ``actor_id`` asked in the console,
-    which the activity log records as theirs. The link itself stays."""
+    which the activity log records as theirs."""
     removed = await library_db.remove(item_id, publisher_id=publisher_id, org_id=org_id)
     if removed is None:
         raise not_found()
@@ -285,7 +298,6 @@ async def remove_item(
         actor_id,
         Action.LIBRARY_REMOVED,
         resource=("library_item", item_id),
-        thread_id=removed.get("thread_id"),
         detail=detail,
     )
 

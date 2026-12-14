@@ -67,10 +67,8 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
           <button
             type="button"
             onClick={() => onOpenChange?.(false)}
-            className="px-3 py-1.5 rounded text-sm border"
+            className="px-3 py-1.5 rounded text-sm border hover:bg-(--color-border-muted)"
             style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-default)' }}
-            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'}
-            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
           >
             {cancelLabel || t('common.cancel')}
           </button>
