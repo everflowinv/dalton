@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -150,7 +150,15 @@ async def test_one_quote_request_matches_stocks_by_symbol_and_skips_indices_and_
 
 @pytest.mark.asyncio
 async def test_failed_quote_batch_still_returns_the_chart(chart):
-    with patch("yfinance.data.YfData.get_raw_json", side_effect=RuntimeError("unavailable")):
+    from src.dalton import extended_hours  # DALTON-HOOK(extended-hours-quotes)
+
+    with (
+        patch("yfinance.data.YfData.get_raw_json", side_effect=RuntimeError("unavailable")),
+        patch(  # DALTON-HOOK(extended-hours-quotes)
+            "src.dalton.extended_hours.yahoo_chart_pre_market_quotes",
+            new=create_autospec(extended_hours.yahoo_chart_pre_market_quotes, return_value={}),
+        ),
+    ):
         assert await YFinanceDataSource().get_snapshots(["NVDA"]) == [_CHART]
 
 
@@ -284,7 +292,6 @@ def test_a_sub_cent_bar_keeps_its_digits():
 
 # DALTON-HOOK(extended-hours-quotes): _get_realtime_quote uses upstream's pre-market batch overlay and falls back to normal quote on failure.
 def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypatch):
-    from unittest.mock import create_autospec
     import yfinance as yf
     from src.data_client.yfinance import financial_source
 
@@ -342,11 +349,18 @@ def test_realtime_quote_uses_pre_market_overlay_and_falls_back_on_error(monkeypa
     assert rows[0]["change"] == -7.25
     assert rows[0]["volume"] == 1500
 
-    # 2) Overlay fails (raises): returns the normal chart quote cleanly.
+    # 2) Overlay fails (raises) and 1m chart fallback has no data: returns the normal chart quote cleanly.
+    from src.dalton import extended_hours
+
     monkeypatch.setattr(
         data_source,
         "yahoo_quotes",
         create_autospec(real_yahoo_quotes, side_effect=RuntimeError("quote down")),
+    )
+    monkeypatch.setattr(
+        extended_hours,
+        "yahoo_chart_pre_market_quotes",
+        create_autospec(extended_hours.yahoo_chart_pre_market_quotes, return_value={}),
     )
     fallback_rows = financial_source._get_realtime_quote("NVDA")
     assert len(fallback_rows) == 1

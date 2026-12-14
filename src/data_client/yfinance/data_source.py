@@ -42,7 +42,12 @@ from .yahoo import (
     yahoo_symbol,
     yahoo_ticker,
 )
-from src.dalton.extended_hours import enrich_yfinance_snapshot_extended_hours  # DALTON-HOOK(extended-hours-quotes)
+from src.dalton.extended_hours import (  # DALTON-HOOK(extended-hours-quotes)
+    apply_single_pre_market_overlay,
+    enrich_yfinance_snapshot_extended_hours,
+    fetch_pre_market_quotes_with_fallback,
+    is_pre_market_eligible,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -232,7 +237,9 @@ def _print_time_ms(t: Any) -> int | None:
 async def _pre_market_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     if not symbols or get_calendar("XNYS").phase_at(datetime.now(_ET)) is not MarketPhase.PRE:
         return {}
-    return await asyncio.to_thread(yahoo_quotes, list(dict.fromkeys(symbols)))
+    return await asyncio.to_thread(  # DALTON-HOOK(extended-hours-quotes)
+        fetch_pre_market_quotes_with_fallback, list(dict.fromkeys(symbols)), yahoo_quotes, quote_price=_quoted,
+    )
 
 
 def _pre_market_snapshot(
@@ -450,22 +457,9 @@ def _fetch_single_snapshot_with_pre_market(
     api = yahoo_symbol(symbol, is_index=is_index)
     ref = route_ref(symbol, is_index=is_index)
     snap = _fetch_single_snapshot(api, ref)
-    if snap is None:
-        return None
-    if (
-        ref is not None
-        and ref.asset_class is not AssetClass.INDEX
-        and declared_venue(ref) == "XNYS"
-    ):
-        now = datetime.now(_ET)
-        if get_calendar("XNYS").phase_at(now) is MarketPhase.PRE:
-            try:
-                quotes = yahoo_quotes([api])
-            except Exception:
-                quotes = {}
-            if api in quotes:
-                snap = _pre_market_snapshot(snap, quotes[api], now)
-    return snap
+    return apply_single_pre_market_overlay(  # DALTON-HOOK(extended-hours-quotes)
+        snap, api, ref, datetime.now(_ET), declared_venue, yahoo_quotes, _pre_market_snapshot, _quoted,
+    )
 
 
 class YFinanceDataSource:
@@ -539,7 +533,7 @@ class YFinanceDataSource:
             return []
         eligible = [
             api for _, api, ref in prepared
-            if ref is not None and ref.asset_class is not AssetClass.INDEX and declared_venue(ref) == "XNYS"
+            if is_pre_market_eligible(ref, declared_venue)  # DALTON-HOOK(extended-hours-quotes)
         ]
         quotes, *results = await asyncio.gather(
             _pre_market_quotes(eligible),

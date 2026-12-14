@@ -10,7 +10,7 @@ these tests pin single-conversion per path and that the two never double up.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -209,10 +209,27 @@ async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
 
 @pytest.mark.asyncio
 async def test_yfinance_snapshot_us_untouched():
-    with patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch(
-        "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym, ref: _yf_snapshot(
-            sym, price=190.0, previous_close=188.0, high=191.0, low=188.5,
+    from src.dalton.extended_hours import yahoo_chart_pre_market_quotes  # DALTON-HOOK(extended-hours-quotes)
+    from src.data_client.yfinance.data_source import _fetch_single_snapshot
+    from src.data_client.yfinance.yahoo import yahoo_quotes
+
+    with (
+        patch(
+            "src.data_client.yfinance.data_source.yahoo_quotes",
+            new=create_autospec(yahoo_quotes, return_value={}),
+        ),
+        patch(  # DALTON-HOOK(extended-hours-quotes)
+            "src.dalton.extended_hours.yahoo_chart_pre_market_quotes",
+            new=create_autospec(yahoo_chart_pre_market_quotes, return_value={}),
+        ),
+        patch(
+            "src.data_client.yfinance.data_source._fetch_single_snapshot",
+            new=create_autospec(
+                _fetch_single_snapshot,
+                side_effect=lambda sym, ref: _yf_snapshot(
+                    sym, price=190.0, previous_close=188.0, high=191.0, low=188.5,
+                ),
+            ),
         ),
     ):
         snaps = await YFinanceDataSource().get_snapshots([US])
