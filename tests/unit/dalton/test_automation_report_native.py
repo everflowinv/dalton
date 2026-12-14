@@ -1041,14 +1041,15 @@ async def test_retry_scan_includes_failure_alerts_and_a_separate_catchup(
     both = "IN ( 'automation_report', 'automation_report_failure_alert' )"
     assert both in send_sql
     assert "NOT IN ( 'automation_report', 'automation_report_failure_alert' )" in send_sql
-    assert send_sql.count("%s") == 6
+    assert send_sql.count("%s") == 7
+    terminal = sorted(notify_dispatch.NON_RETRYABLE_TERMINAL_ERROR_CODES)
     uncertain = sorted(UNCERTAIN_NOTIFY_ERROR_CODES)
-    assert send_params == (4, uncertain, 10, 24, 4, 5)
+    assert send_params == (4, terminal, uncertain, 10, 24, 4, 5)
     assert "content_kind" in catch_sql
     assert "NOT EXISTS" in catch_sql
     assert "automation_report_failure_alert" in catch_sql
     assert "error_code = 'attempts_exhausted'" not in catch_sql
-    assert catch_params == (4, uncertain, 24, 5)
+    assert catch_params == (4, terminal, uncertain, 24, 5)
 
 
 @pytest.mark.asyncio

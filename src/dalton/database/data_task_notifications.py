@@ -51,7 +51,10 @@ from src.dalton.database.channel_gateway import (
     _verify_group_target_deliverable,
 )
 from src.dalton.llm.model_prefs import resolve_dalton_notify_targets
-from src.dalton.notify.channel_transport import UNCERTAIN_NOTIFY_ERROR_CODES
+from src.dalton.notify.channel_transport import (
+    NON_RETRYABLE_DELIVERY_FAILURE_CODES,
+    UNCERTAIN_NOTIFY_ERROR_CODES,
+)
 from src.dalton.notify.dispatch import evaluate_user_notify_eligibility
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.pool import get_db_connection
@@ -1558,6 +1561,16 @@ async def authorize_and_claim_data_task_delivery(
                             platform="weixin",
                         )
                     ex_status = str(existing["status"])
+                    ex_error_code = str(existing.get("error_code") or "").strip().lower()
+                    if (
+                        ex_status == "failed"
+                        and ex_error_code in NON_RETRYABLE_DELIVERY_FAILURE_CODES
+                    ):
+                        return {
+                            "claim_status": "denied",
+                            "status": "failed",
+                            "code": ex_error_code,
+                        }
                     if ex_status in ("sent", "partial"):
                         return {
                             "claim_status": "already_completed",

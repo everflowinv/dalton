@@ -51,6 +51,7 @@ from src.dalton.capabilities import (
 )
 from src.dalton.company_identity import reject_company_system_auth
 from src.dalton.database import weixin_multi_account as wx_db
+from src.dalton.notify.channel_transport import NON_RETRYABLE_DELIVERY_FAILURE_CODES
 from src.dalton.settings import is_colleague_dispatch_enabled
 from src.server.database import pool as db_pool
 from src.server.database.conversation.threads_read import lookup_thread_by_external_id
@@ -1061,6 +1062,7 @@ BT2_TERMINAL_FAILURE_CODES: frozenset[str] = frozenset(
         "max_attempts_exceeded",
         "skipped_platform_disabled",
         "personal_integration_private_only",
+        *NON_RETRYABLE_DELIVERY_FAILURE_CODES,
     }
 )
 BT2_MAX_DELIVERY_ATTEMPTS: int = 8
@@ -10387,6 +10389,17 @@ async def authorize_and_claim_delivery(
                             platform="weixin",
                         )
                     reject_company_system_auth(existing.get("user_id"))
+                    ex_status_early = str(existing["status"])
+                    ex_err_early = str(existing.get("error_code") or "").strip().lower()
+                    if (
+                        ex_status_early == "failed"
+                        and ex_err_early in NON_RETRYABLE_DELIVERY_FAILURE_CODES
+                    ):
+                        return {
+                            "claim_status": "denied",
+                            "status": "failed",
+                            "code": ex_err_early,
+                        }
                     if is_legacy_links_parent and bool(existing.get("bt2_enrolled")):
                         # Legacy-format request hitting a BT2-enrolled parent row MUST NOT
                         # overwrite it via ordinary I-6 ON CONFLICT (§5.4 / r3 Item 1).

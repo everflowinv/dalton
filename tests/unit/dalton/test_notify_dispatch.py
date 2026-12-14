@@ -3118,7 +3118,9 @@ async def test_card_limit_not_allowed_stops_retrying_and_records_execution_undel
     ]
     assert main_scan_calls
     scan_sql, _scan_params = main_scan_calls[0]
-    assert "COALESCE(d.error_code, '') NOT IN ('attempts_exhausted', 'card_limit_exceeded')" in scan_sql
+    assert "COALESCE(d.error_code, '') <> ALL(%s)" in scan_sql
+    assert "content_rejected" in dispatch_mod.NON_RETRYABLE_TERMINAL_ERROR_CODES
+    assert sorted(dispatch_mod.NON_RETRYABLE_TERMINAL_ERROR_CODES) in _scan_params
 
 
 @pytest.mark.asyncio

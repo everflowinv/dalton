@@ -128,11 +128,9 @@ def _rich_valid_report_card() -> dict[str, Any]:
                     "preview": True,
                 },
                 {
-                    "tag": "note",
-                    "elements": [
-                        {"tag": "plain_text", "content": "备注说明"},
-                        {"tag": "lark_md", "content": "**补充**"},
-                    ],
+                    "tag": "markdown",
+                    "text_size": "notation",
+                    "content": "备注说明 **补充**",
                 },
                 {
                     "tag": "action",
@@ -291,10 +289,9 @@ def test_valid_feishu_schema2_unlisted_and_i18n_properties_are_not_blocked() -> 
                     "i18n_img_key": {"zh_cn": "img_v3_cn", "en_us": "img_v3_en"},
                 },
                 {
-                    "tag": "note",
-                    "elements": [
-                        {"tag": "lark_md", "i18n_content": {"zh_cn": "备注"}},
-                    ],
+                    "tag": "markdown",
+                    "text_size": "notation",
+                    "i18n_content": {"zh_cn": "备注"},
                 },
                 {
                     "tag": "collapsible_panel",
@@ -929,3 +926,49 @@ def test_card_limits_share_single_definition_with_feishu_cards() -> None:
 
     assert cv.FEISHU_CARD_MAX_BYTES is feishu_cards.FEISHU_CARD_MAX_BYTES
     assert cv.FEISHU_CARD_MAX_ELEMENTS is feishu_cards.FEISHU_CARD_MAX_ELEMENTS
+
+
+def test_general_card_report_template_omits_note_and_validator_rejects_note() -> None:
+    import re
+
+    repo_root = Path(__file__).resolve().parents[3]
+    template_md = (
+        repo_root
+        / "plugins"
+        / "dalton"
+        / "skills"
+        / "dalton-conventions"
+        / "references"
+        / "general-card-report.md"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"```json\s*(\{.*?\})\s*```", template_md, re.DOTALL)
+    assert match is not None
+    template_card = json.loads(match.group(1))
+    elements = template_card["body"]["elements"]
+    assert all(el.get("tag") != "note" for el in elements)
+    assert any(
+        el.get("tag") == "markdown" and el.get("text_size") == "notation"
+        for el in elements
+    )
+    assert validate_feishu_cards([template_card]) == []
+
+    note_card = {
+        "schema": "2.0",
+        "header": {"title": {"tag": "plain_text", "content": "带 note 的旧卡片"}},
+        "body": {
+            "elements": [
+                {"tag": "markdown", "content": "正文"},
+                {
+                    "tag": "note",
+                    "elements": [{"tag": "plain_text", "content": "来源：备注"}],
+                },
+            ]
+        },
+    }
+    errors = validate_feishu_cards([note_card])
+    assert len(errors) == 1
+    assert errors[0].tag == "note"
+    assert errors[0].issue == "disallowed_child"
+    assert errors[0].path == "body.elements[1]"
+    assert "markdown" in errors[0].message
+    assert "notation" in errors[0].message

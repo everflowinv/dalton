@@ -450,8 +450,9 @@ async def test_uncertain_pending_and_notify_test_rows_are_not_retried(
     assert "COALESCE(d.automation_id, '') LIKE 'data:%%'" in select_sql
     assert "->> 'transport', '') = 'gateway'" in select_sql
     assert "COALESCE(d.error_code, '') <> ALL(%s)" in select_sql
-    assert select_sql.count("%s") == 6
-    assert select_params[1] == sorted(UNCERTAIN_NOTIFY_ERROR_CODES)
+    assert select_sql.count("%s") == 7
+    assert select_params[1] == sorted(notify_dispatch.NON_RETRYABLE_TERMINAL_ERROR_CODES)
+    assert select_params[2] == sorted(UNCERTAIN_NOTIFY_ERROR_CODES)
 
 
 class _ClaimingRetryCursor(_RetryCursor):
@@ -989,8 +990,13 @@ async def test_renamed_earnings_calendar_stays_eligible_on_the_second_check() ->
 
 
 class _ReconcileState:
-    def __init__(self, channel_status: str | None) -> None:
+    def __init__(
+        self,
+        channel_status: str | None,
+        channel_error_code: str | None = None,
+    ) -> None:
         self.channel_status = channel_status
+        self.channel_error_code = channel_error_code
         self.updates = 0
         self.outer: dict[str, Any] = {
             "delivery_id": DELIVERY_ID,
@@ -1043,7 +1049,10 @@ class _ReconcileCursor:
         if "FROM dalton_channel_deliveries" in norm:
             await asyncio.sleep(0)
             if self.state.channel_status is not None:
-                self._one = {"status": self.state.channel_status}
+                self._one = {
+                    "status": self.state.channel_status,
+                    "error_code": self.state.channel_error_code,
+                }
             return
         if norm.startswith("UPDATE dalton_notify_deliveries"):
             new_status, new_code, delivery_id, expected_error, expected_attempt = params
@@ -1134,6 +1143,41 @@ async def test_reconcile_marks_sent_and_retryable_failed_and_leaves_unknown(
     assert failed_state.outer["error_code"] == "target_failed"
     assert failed_state.outer["attempt_count"] == 2
     assert failed_state.updates == 1
+
+    terminal_state = _ReconcileState("failed", "content_rejected")
+    _patch_reconcile_db(monkeypatch, terminal_state)
+    mark_calls: list[dict[str, Any]] = []
+
+    async def _record_mark(
+        exec_id: str,
+        channel: str,
+        target: str,
+        *,
+        status: str,
+        error_code: str | None = None,
+        expected_status: str | None = None,
+        expected_attempt_count: int | None = None,
+    ) -> None:
+        mark_calls.append(
+            {"exec_id": exec_id, "channel": channel, "target": target, "status": status, "error_code": error_code}
+        )
+
+    terminal_count = await reconcile_uncertain_automation_notify_deliveries(
+        mark_delivery_fn=_record_mark,
+    )
+    assert terminal_count == 0
+    assert terminal_state.outer["status"] == "failed"
+    assert terminal_state.outer["error_code"] == "content_rejected"
+    assert terminal_state.updates == 1
+    assert mark_calls == [
+        {
+            "exec_id": "exec-reconcile",
+            "channel": "feishu",
+            "target": FEISHU_TARGET,
+            "status": "failed",
+            "error_code": "content_rejected",
+        }
+    ]
 
     unknown_state = _ReconcileState("unknown")
     _patch_reconcile_db(monkeypatch, unknown_state)
@@ -1284,3 +1328,39 @@ async def test_phase1_c5_gateway_eligibility_rejects_group_or_transferred_lead_a
         is_admin_fn=create_autospec(dispatch_mod._default_notify_admin, return_value=True),
     )
     assert (ok_unbound, reason_unbound) == (False, "unit_unbound_or_archived")
+
+
+@pytest.mark.asyncio
+async def test_automation_notify_claim_denied_when_failed_with_content_rejected() -> None:
+    """Claiming an automation_notify key already failed with content_rejected returns minimal denial."""
+    import psycopg
+
+    delivery_key = automation_notify_db.automation_notify_delivery_key(DELIVERY_ID)
+    executed_sql: list[str] = []
+    cur = create_autospec(psycopg.AsyncCursor, instance=True)
+    cur.execute.side_effect = lambda sql, params=None: executed_sql.append(str(sql))
+    cur.fetchone.side_effect = [
+        {"user_id": "user-1", "platform": "feishu", "weixin_account_id": None},
+        {"delivery_key": delivery_key, "status": "failed", "error_code": "content_rejected", "platform": "feishu", "target_address": FEISHU_TARGET},
+    ]
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+
+    @asynccontextmanager
+    async def _tx():
+        yield
+
+    @asynccontextmanager
+    async def _cursor(**_kwargs: Any):
+        yield cur
+
+    conn.transaction.side_effect = _tx
+    conn.cursor.side_effect = _cursor
+
+    res = await automation_notify_db.authorize_and_claim_automation_notify_delivery(
+        delivery_key=delivery_key,
+        run_id=DELIVERY_ID,
+        target=FEISHU_TARGET,
+        conn=conn,
+    )
+    assert res == {"claim_status": "denied", "status": "failed", "code": "content_rejected"}
+    assert not any("INSERT INTO dalton_channel_deliveries" in s for s in executed_sql)

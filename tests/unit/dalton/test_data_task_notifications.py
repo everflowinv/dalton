@@ -7012,3 +7012,40 @@ async def test_scheduler_bad_manifest_does_not_block_unrelated_run_finalization(
     assert evaluation.status == "succeeded"
     assert finalized_calls[0]["outbox_payload"] == {"text": "unrelated plain text"}
     assert any("Failed to load data-task manifest" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_data_task_reclaim_denied_when_failed_with_content_rejected() -> None:
+    """Data-task item claim returns minimal content_rejected denial and never resets to in_flight."""
+    import contextlib
+    from unittest.mock import create_autospec
+    import psycopg
+    from src.dalton.database.data_task_notifications import authorize_and_claim_data_task_delivery
+
+    run_id = str(uuid4())
+    delivery_key = f"data_task:{run_id}:feishu:oc_group_1:item:0"
+    executed_sql: list[str] = []
+    cur = create_autospec(psycopg.AsyncCursor, instance=True)
+    cur.execute.side_effect = lambda sql, params=None: executed_sql.append(str(sql))
+    cur.fetchone.side_effect = [
+        {"user_id": "u-owner", "platform": "feishu", "weixin_account_id": None},
+        {"delivery_key": delivery_key, "status": "failed", "error_code": "content_rejected", "platform": "feishu", "target_address": "feishu:chat:oc_group_1"},
+    ]
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+
+    @contextlib.asynccontextmanager
+    async def _tx():
+        yield
+
+    @contextlib.asynccontextmanager
+    async def _cursor(**_kwargs: Any):
+        yield cur
+
+    conn.transaction.side_effect = _tx
+    conn.cursor.side_effect = _cursor
+
+    res = await authorize_and_claim_data_task_delivery(
+        delivery_key=delivery_key, run_id=run_id, target="feishu:chat:oc_group_1", conn=conn,
+    )
+    assert res == {"claim_status": "denied", "status": "failed", "code": "content_rejected"}
+    assert not any("INSERT INTO dalton_channel_deliveries" in s for s in executed_sql)

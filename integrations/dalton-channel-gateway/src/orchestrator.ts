@@ -6377,6 +6377,7 @@ export class ChannelGatewayOrchestrator {
     );
     const liveToolCallMessageIds = deliverableAcc.getToolCallMessageIds();
     let skipTargetArtifacts = false;
+    let permanentFallbackFailure = false;
     if (
       !sawInterrupt &&
       (trimmedAssistant.length > 0 || hasUnresolvedAgentSendImages) &&
@@ -6408,6 +6409,9 @@ export class ChannelGatewayOrchestrator {
         channelFallbackModel: turnChannelFallbackModel,
         onPrivateWebLinkFallback: () => {
           skipTargetArtifacts = true;
+        },
+        onPermanentDeliveryFailure: () => {
+          permanentFallbackFailure = true;
         },
       });
       if (!settledOk) {
@@ -6585,12 +6589,16 @@ export class ChannelGatewayOrchestrator {
     // When `fallbackDeliveryFailed` or `interruptDeliveryFailed` occurs here,
     // `fallback_pending: true` is persisted and `ActiveWatchHandle` / startup recovery
     // will retry delivery; never stamp a permanent failure emoji on a recoverable path.
+    // Non-retryable content rejection (`permanentFallbackFailure`) settles without
+    // `fallback_pending` and stamps `delivery_failed`.
     const finalFeedbackOutcome =
-      fallbackDeliveryFailed || interruptDeliveryFailed
-        ? "failed"
-        : sawInterrupt
-          ? "interrupted"
-          : "done";
+      permanentFallbackFailure
+        ? "delivery_failed"
+        : fallbackDeliveryFailed || interruptDeliveryFailed
+          ? "failed"
+          : sawInterrupt
+            ? "interrupted"
+            : "done";
     if (!params.deferFinalCompletion || keepFallbackPending) {
       this.processingFeedback.settleMessage(event, finalFeedbackOutcome);
       if (keepFallbackPending) {
@@ -13106,8 +13114,16 @@ export class ChannelGatewayOrchestrator {
     channelFallbackModel?: string | null;
     channelFallbackTurnKey?: string | null;
     onPrivateWebLinkFallback?: () => void;
+    onPermanentDeliveryFailure?: () => void;
   }): Promise<boolean> {
     let needsPartialNotice = false;
+    const isPermanentContentRejection = (res: {
+      status?: string | null;
+      claim_status?: string | null;
+      code?: string | null;
+    }): boolean =>
+      res.code === "content_rejected" &&
+      (res.status === "failed" || res.claim_status === "denied");
     const deliverAgentSendImageCorrections = async (): Promise<boolean> => {
       if (params.hasUnresolvedCurrentAgentSendImages !== true) {
         return true;
@@ -13116,6 +13132,7 @@ export class ChannelGatewayOrchestrator {
       if (originals.length === 0) {
         return true;
       }
+      let hadPermanentRejection = false;
       for (let idx = 0; idx < originals.length; idx += 1) {
         const orig = originals[idx]!;
         const perDeliveryImageUrls = resolveDeliveryImageUrls({
@@ -13157,11 +13174,18 @@ export class ChannelGatewayOrchestrator {
           activityOrigin: params.activityOrigin ?? null,
         });
         if (fixRes.status !== "sent" && fixRes.status !== "partial") {
+          if (isPermanentContentRejection(fixRes)) {
+            hadPermanentRejection = true;
+            continue;
+          }
           return false;
         }
         if (fixRes.status === "partial") {
           needsPartialNotice = true;
         }
+      }
+      if (hadPermanentRejection) {
+        params.onPermanentDeliveryFailure?.();
       }
       return true;
     };
@@ -13225,6 +13249,10 @@ export class ChannelGatewayOrchestrator {
           activityOrigin: params.activityOrigin ?? null,
         });
         if (dmRes.status !== "sent" && dmRes.status !== "partial") {
+          if (isPermanentContentRejection(dmRes)) {
+            params.onPermanentDeliveryFailure?.();
+            return true;
+          }
           return false;
         }
         deliveryRes = await this.deliveryService.executeDelivery({
@@ -13348,6 +13376,10 @@ export class ChannelGatewayOrchestrator {
             return true;
           }
         }
+        if (isPermanentContentRejection(deliveryRes)) {
+          params.onPermanentDeliveryFailure?.();
+          return true;
+        }
         return false;
       }
       if (deliveryRes.status === "partial") {
@@ -13425,6 +13457,10 @@ export class ChannelGatewayOrchestrator {
             activityOrigin: params.activityOrigin ?? null,
           });
           if (fixRes.status !== "sent" && fixRes.status !== "partial") {
+            if (isPermanentContentRejection(fixRes)) {
+              params.onPermanentDeliveryFailure?.();
+              return true;
+            }
             return false;
           }
           if (fixRes.status === "partial") {
@@ -13446,6 +13482,10 @@ export class ChannelGatewayOrchestrator {
             claim.weixin_account_id ?? null,
             claim.code,
           );
+        }
+        if (isPermanentContentRejection(claim)) {
+          params.onPermanentDeliveryFailure?.();
+          return true;
         }
         return false;
       } else if (claim.claim_status === "claimed") {

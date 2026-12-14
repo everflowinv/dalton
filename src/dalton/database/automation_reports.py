@@ -56,7 +56,10 @@ from src.dalton.notify.card_validate import (
     parse_feishu_rejection_error,
     sanitize_rejection_error_text,
 )
-from src.dalton.notify.channel_transport import UNCERTAIN_NOTIFY_ERROR_CODES
+from src.dalton.notify.channel_transport import (
+    NON_RETRYABLE_TERMINAL_ERROR_CODES,
+    UNCERTAIN_NOTIFY_ERROR_CODES,
+)
 from src.dalton.report_skills import (
     ReportProfilesUnavailable,
     declared_report_profiles,
@@ -438,10 +441,6 @@ def is_failure_alert_payload(payload: Any) -> bool:
     return isinstance(payload, Mapping) and payload.get("source") == FAILURE_ALERT_SOURCE
 
 
-CARD_LIMIT_EXCEEDED_ERROR_CODE = "card_limit_exceeded"
-NON_RETRYABLE_CARD_ERROR_CODES = frozenset(
-    {"attempts_exhausted", CARD_LIMIT_EXCEEDED_ERROR_CODE}
-)
 
 
 def card_delivery_is_terminal(
@@ -451,8 +450,9 @@ def card_delivery_is_terminal(
 ) -> bool:
     """True when a saved card row has exhausted certain retries.
 
-    ``failed`` with ``attempt_count >= max_attempts``, ``attempts_exhausted``,
-    or ``card_limit_exceeded`` is terminal. Uncertain codes and permission or
+    ``failed`` with ``attempt_count >= max_attempts``, or any code in the shared
+    ``NON_RETRYABLE_TERMINAL_ERROR_CODES`` (e.g. ``attempts_exhausted``,
+    ``card_limit_exceeded``, ``content_rejected``) is terminal. Uncertain codes and permission or
     route skips are not.
     """
     status = str(row.get("status") or "").strip().lower()
@@ -461,7 +461,7 @@ def card_delivery_is_terminal(
         return False
     if code in UNCERTAIN_NOTIFY_ERROR_CODES or code in _NON_TERMINAL_CARD_CODES:
         return False
-    if code in NON_RETRYABLE_CARD_ERROR_CODES:
+    if code in NON_RETRYABLE_TERMINAL_ERROR_CODES:
         return True
     try:
         attempt = int(row.get("attempt_count") or 0)

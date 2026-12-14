@@ -568,6 +568,10 @@ def test_cards_keep_a_failure_snapshot_and_only_certain_failures_qualify() -> No
     assert reports.card_delivery_is_terminal(
         {"status": "failed", "error_code": "attempts_exhausted", "attempt_count": 1}
     ) is True
+    assert reports.card_delivery_is_terminal(
+        {"status": "failed", "error_code": "content_rejected", "attempt_count": 1}
+    ) is True
+    assert "content_rejected" in reports.NON_RETRYABLE_TERMINAL_ERROR_CODES
     for code in (
         "unknown",
         "in_flight",

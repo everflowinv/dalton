@@ -603,6 +603,24 @@ function countVerifiedMarkdownLinks(markdown: string): number {
   return count;
 }
 
+const MINIMAL_CARD_IMAGE_FALLBACK = "（图片）";
+
+function stripMarkdownImagesForMinimalCard(text: string): string {
+  return text
+    .replace(
+      /!\[([^\]]*)\]\([^)\n]*\)/g,
+      (_m, alt: string) => alt.trim() || MINIMAL_CARD_IMAGE_FALLBACK,
+    )
+    .replace(
+      /!\[([^\]]*)\]\[[^\]]*\]/g,
+      (_m, alt: string) => alt.trim() || MINIMAL_CARD_IMAGE_FALLBACK,
+    )
+    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?\S[^\n]*$/gm, "")
+    .replace(/<img\b[^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /**
  * Builds a minimal Schema 2.0 card containing only a single `markdown` element
  * combining the original card's title, subtitle, markdown/text blocks, and
@@ -648,8 +666,9 @@ export function buildMinimalMarkdownFallbackCardWithMeta(
   }
 
   const rawText = parts.length > 0 ? parts.join("\n\n") : FALLBACK_EMPTY_TEXT;
+  const cleaned = stripMarkdownImagesForMinimalCard(rawText) || FALLBACK_EMPTY_TEXT;
   const rewritten = rewriteSandboxLinks(
-    rawText,
+    cleaned,
     webBaseUrl,
     threadId,
     workspaceId,

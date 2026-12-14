@@ -564,6 +564,7 @@ export interface AgentSendResponse {
   code:
     | "not_linked"
     | "not_allowed"
+    | "content_rejected"
     | "personal_integration_private_only"
     | "no_current_conversation"
     | "target_not_found"
