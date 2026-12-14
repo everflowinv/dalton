@@ -21,6 +21,8 @@ RESEARCH_SOURCE_EXTERNAL_READABLE_KEY: str = "DALTON_RESEARCH_SOURCE_EXTERNAL_RE
 DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S: float = 10.0
 MIN_EXTERNAL_ACCESS_CACHE_TTL_S: float = 0.0
 MAX_EXTERNAL_ACCESS_CACHE_TTL_S: float = 300.0
+EXTERNAL_ACCESS_POOL_TIMEOUT_S: float = 5.0
+EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL: str = "SET LOCAL statement_timeout = '3s'"
 
 _SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _EXCLUDED_META_ROUTES: frozenset[str] = frozenset({"federated"})
@@ -123,12 +125,10 @@ class ExternalAccessPolicyCache:
         ttl_s: float = DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S,
         loader: Callable[[], Awaitable[Mapping[str, bool]]] | None = None,
         clock: Callable[[], float] = time.monotonic,
-        load_timeout_s: float = 1.5,
     ) -> None:
         self.ttl_s = max(0.0, float(ttl_s))
         self._loader = loader
         self._clock = clock
-        self._load_timeout_s = max(0.05, float(load_timeout_s))
         self._overrides: dict[str, bool] = {}
         self._has_loaded: bool = False
         self._loaded_at: float | None = None
@@ -176,7 +176,7 @@ class ExternalAccessPolicyCache:
                 return dict(self._overrides)
             loader = self._loader or _default_db_overrides_loader
             try:
-                loaded = await asyncio.wait_for(loader(), timeout=self._load_timeout_s)
+                loaded = await loader()
                 if not isinstance(loaded, Mapping):
                     raise TypeError(
                         f"External access policy loader returned {type(loaded).__name__}, expected Mapping"
