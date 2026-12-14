@@ -5261,12 +5261,13 @@ description: "无人值守的 AI 产业链日报：按美东窗口采集公告�
 report_profiles: [ai-chain-daily]
 report_profile_labels: {ai-chain-daily: {zh-CN: "AI 产业链日报", en-US: "AI Supply Chain Daily"}}
 requires_capabilities: [fund_automations]
+depends_on_skills: [dalton-conventions]
 release: everflow_only
 ---
 
 # AI 产业链日报
 
-美东工作日早间无人值守运行一轮：直接执行，不提问，不派子任务。有重要事件时以 Markdown 正文提交，接收方由报告配置决定；正文和工具参数只写报告内容，接收方名称与群编号留在报告配置里。
+美东工作日早间无人值守运行一轮：直接执行，不提问，不派子任务。有重要事件时以卡片提交，接收方由报告配置决定；卡片和工具参数只写报告内容，接收方名称与群编号留在报告配置里。
 
 安装路径 `.agents/skills/dalton-ai-chain-daily/`，脚本 `scripts/ai_chain_cli.py`（所有命令均带 `--workspace-dir <workspace>` 与 `--json`，路径均相对工作区根目录）。覆盖池名单见 `references/universe.json`，分级口径见 `references/severity.md`，定时规格见 `references/cron-spec.yaml`。
 
@@ -5401,27 +5402,36 @@ python3 .agents/skills/dalton-ai-chain-daily/scripts/ai_chain_cli.py \
 
 ## 4. 生成日报与校验（`render` → `check`）
 
+运行 `render` 之前，先调用 `automation_report(action="status", report_run_id=RUN_ID)` 查看这一批是否已保存（`found` 为 true）：
+
+- 已保存且已送达（`status` 为 `sent`、`delivery_confirmed` 为 true），或已保存的是失败说明（`content_kind` 为 `failure_text`）：直接收尾，最终回复写 `NO_REPLY`。
+- 已保存的是卡片（`content_kind` 为 `cards`）但尚未送达：跳过 `render`，用当天卡片文件 `reports/ai-chain/<date>-cards.json` 按第 5 步原样提交。
+- 尚未保存（`found` 为 false）：照常执行本步。
+
+当天账本有高或中优先级事件（含同日此前已入账的事件）时，运行 `render` 前，只依据这些事件写一句核心要点（单行、120 字以内），通过 `--key-takeaway`（核心要点）传入；先给判断，再给量化变化，例如「算力链景气延续：英伟达上调下季指引 8%，云厂商资本开支继续上修」。平静日省略 `--key-takeaway`；若 `render` 返回 `missing_key_takeaway`（缺少核心要点），按上述要求补写后重跑 `render`。
+
 ```bash
 python3 .agents/skills/dalton-ai-chain-daily/scripts/ai_chain_cli.py \
-  --json --workspace-dir <workspace> render --date <date>
+  --json --workspace-dir <workspace> render --date <date> \
+  --key-takeaway "<核心要点>"
 python3 .agents/skills/dalton-ai-chain-daily/scripts/ai_chain_cli.py \
   --json --workspace-dir <workspace> check --date <date>
 ```
 
-`render` 产出完整日报 `reports/ai-chain/<date>.md`，非平静日同时产出重要事件正文 `reports/ai-chain/<date>-highlights.md`。若 `render` 返回 `stale_sources`（连续零记录源），补充调用一次 `automation_report(action="gaps", ...)` 上报。`check` 确认标题结构、链接与平静日一致性均通过后再进入投递。
+`render` 产出完整日报 `reports/ai-chain/<date>.md`，有重要事件时同时产出重要事件正文 `reports/ai-chain/<date>-highlights.md` 与卡片文件 `reports/ai-chain/<date>-cards.json`（内含卡片数组，返回字段为 `cards_path`）。若 `render` 返回 `stale_sources`（连续零记录源），补充调用一次 `automation_report(action="gaps", ...)` 上报。`check` 确认标题结构、核心要点、链接与平静日一致性均通过后再进入投递。
 
 ## 5. 投递与收尾（`automation_report`）
 
-直接调用 `automation_report`，以 Markdown 正文提交，接收方由报告配置决定，`RUN_ID` 取 `plan` 的 `report_run_id`：
+直接调用 `automation_report`，有重要事件时以 `cards`（卡片数组）提交，接收方由报告配置决定，`RUN_ID` 取 `plan` 的 `report_run_id`：
 
-- **有重要事件（`is_quiet` 为 false）**：读取 `reports/ai-chain/<date>-highlights.md` 作为 `HIGHLIGHTS` 提交：
+- **有重要事件（`is_quiet` 为 false）**：读取 `cards_path`（即 `reports/ai-chain/<date>-cards.json`）中的卡片数组作为 `CARDS` 提交：
 
 ```python
-automation_report(action="submit", report_run_id=RUN_ID, material="yes", text=HIGHLIGHTS)
+automation_report(action="submit", report_run_id=RUN_ID, material="yes", cards=CARDS)
 automation_report(action="status", report_run_id=RUN_ID)
 ```
 
-确认返回 `report_run_id` 一致、`ok` 为 true、`delivery_confirmed` 为 true 且 `status` 为 `sent`。未确认时用同一 `RUN_ID` 原样重试一次；遇 `content_conflict`（内容冲突）保持原稿并结束重试。
+确认返回 `report_run_id` 一致、`content_kind`（内容类型）为 `cards`、`ok` 为 true、`delivery_confirmed` 为 true 且 `status` 为 `sent`。未确认时用同一 `RUN_ID` 原样重试一次；遇 `content_conflict`（内容冲突）保持原稿并结束重试。
 
 - **平静日（`is_quiet` 为 true）**：日报已落盘工作区留档，只上报平静：
 
@@ -5438,7 +5448,7 @@ automation_report(action="submit", report_run_id=RUN_ID, material="yes", failure
 完成后最终回复只写 `NO_REPLY`。写作要求：先给判断与量化变化，再写事实与传导；美元金额写 `USD` 或 `美元`，区间用 `至` 或 `–`，使用正面直接的中文陈述。
 
 --- FILE: dalton-ai-chain-daily/references/cron-spec.yaml ---
-# Dalton 对话型自动任务规格。以 Markdown 正文提交，接收方由报告配置决定。
+# Dalton 对话型自动任务规格。投递方式见 SKILL.md 第 5 步，接收方由报告配置决定。
 automations:
   - name: ai-chain-daily
     schedule: "50 8 * * 1-5"
