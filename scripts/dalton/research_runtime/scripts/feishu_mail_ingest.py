@@ -35,6 +35,8 @@ import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from feishu_mail_proxy_codes import is_proxy_reason_code as _is_proxy_reason_code
+
 logger = logging.getLogger(__name__)
 
 STAGE_PRIMARY_ARCHIVE = 1  # STAGE_FUNDA_CAPTURE (funda-ai) or STAGE_EMAIL_CHUNKS (sales-notes)
@@ -50,6 +52,8 @@ TOP_JUNCTION_OVERLAP_10M_MS = 10 * 60 * 1000
 DEFAULT_MAX_TOP_PAGES = 25
 DEFAULT_MAX_BACKFILL_PAGES = 25
 DEFAULT_SHADOW_SCAN_TIMEOUT_SECONDS = 120.0
+DEFAULT_SHADOW_READ_FAIL_FAST_LIMIT = 5
+MAX_SHADOW_READ_ERROR_CODES = 10
 DEFAULT_MAX_EXPIRED_PAGE_TOKEN_RETRIES = 3
 SHADOW_COMPARE_RULES_VERSION = 2
 
@@ -110,8 +114,94 @@ class ProxyCallError(RuntimeError):
         )
 
 
+_SHADOW_READ_PARSER_CODES: frozenset[str] = frozenset(
+    {
+        "missing_internal_date",
+        "missing_raw_eml",
+        "invalid_raw_base64url",
+        "empty_raw_eml",
+        "eml_parse_failed",
+        "empty_body",
+    }
+)
+_SHADOW_READ_ALLOWED_EXTRA_CODES: frozenset[str] = _SHADOW_READ_PARSER_CODES | frozenset(
+    {"get_message_failed", "read_failed"}
+)
+
+
+def _is_allowed_read_error_code(code: Any) -> bool:
+    return isinstance(code, str) and (
+        _is_proxy_reason_code(code) or code in _SHADOW_READ_ALLOWED_EXTRA_CODES
+    )
+
+
 class RetryableMessageError(RuntimeError):
-    """Raised when a single Feishu message lacks parseable raw .eml, internal_date, or body."""
+    """Raised when a single Feishu message fetch fails or lacks parseable raw .eml, internal_date, or body."""
+
+    def __init__(self, message: str = "", *, reason_code: str | None = None) -> None:
+        super().__init__(message)
+        self.reason_code: str | None = (
+            reason_code if _is_allowed_read_error_code(reason_code) else None
+        )
+
+
+class ShadowReadFailFastError(RuntimeError):
+    """Raised when consecutive shadow message reads in a mailbox all fail."""
+
+    def __init__(
+        self,
+        message: str = "shadow_read_failed",
+        *,
+        progress: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.progress: dict[str, Any] | None = (
+            dict(progress) if isinstance(progress, Mapping) else None
+        )
+
+
+def _extract_read_error_code_from_response(resp: Mapping[str, Any]) -> str:
+    """Return an allowlisted reason code for a failed ``get_message`` proxy reply."""
+    fcode = resp.get("feishu_code")
+    if isinstance(fcode, int) and not isinstance(fcode, bool) and fcode > 0:
+        candidate = f"feishu_{fcode}"
+        if _is_proxy_reason_code(candidate):
+            return candidate
+    raw_code = resp.get("code")
+    if isinstance(raw_code, str) and raw_code != "feishu_upstream_error":
+        return raw_code if _is_proxy_reason_code(raw_code) else "get_message_failed"
+    status = resp.get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and 400 <= status <= 599:
+        candidate = f"http_{status}"
+        if _is_proxy_reason_code(candidate):
+            return candidate
+    if isinstance(raw_code, str) and _is_proxy_reason_code(raw_code):
+        return raw_code
+    return "get_message_failed"
+
+
+def read_error_code_for_exception(exc: BaseException) -> str:
+    """Return an allowlisted reason code for a per-message read/parse failure."""
+    code = getattr(exc, "reason_code", None)
+    return code if _is_allowed_read_error_code(code) else "read_failed"
+
+
+def top_read_error_codes(
+    counts: Any,
+    *,
+    limit: int = MAX_SHADOW_READ_ERROR_CODES,
+) -> dict[str, int]:
+    """Sanitize a ``{code: count}`` map to at most ``limit`` allowlisted reason codes ordered by count."""
+    if not isinstance(counts, Mapping):
+        return {}
+    merged: dict[str, int] = {}
+    for raw_code, raw_cnt in counts.items():
+        if isinstance(raw_cnt, bool) or not isinstance(raw_cnt, int) or raw_cnt <= 0:
+            continue
+        tok = raw_code if _is_allowed_read_error_code(raw_code) else "read_failed"
+        merged[tok] = merged.get(tok, 0) + raw_cnt
+    ranked = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[: max(1, int(limit))]
+    return dict(ranked)
 
 
 class ShadowScanTimeoutError(TimeoutError):
@@ -1590,7 +1680,8 @@ class FeishuMailProxyClient:
             params={"message_id": message_id},
         )
         if resp.get("ok") is not True:
-            raise RetryableMessageError(f"get_message failed ({resp.get('code')})")
+            rc = _extract_read_error_code_from_response(resp)
+            raise RetryableMessageError(f"get_message failed ({rc})", reason_code=rc)
         data = resp.get("data") or {}
         if isinstance(data.get("message"), dict):
             return dict(data["message"])
@@ -1670,23 +1761,23 @@ def parse_feishu_raw_message(
     """Reconstruct lossless ``mail`` dict + ``_mime_payload`` from Feishu message detail ``raw``."""
     internal_date_ms = _parse_internal_date_ms(detail.get("internal_date"))
     if internal_date_ms is None:
-        raise RetryableMessageError("missing_internal_date")
+        raise RetryableMessageError("missing_internal_date", reason_code="missing_internal_date")
 
     raw_b64 = detail.get("raw")
     if not isinstance(raw_b64, str) or not raw_b64.strip():
-        raise RetryableMessageError("missing_raw_eml")
+        raise RetryableMessageError("missing_raw_eml", reason_code="missing_raw_eml")
     try:
         eml_bytes = _decode_b64url(raw_b64)
     except Exception as exc:
-        raise RetryableMessageError("invalid_raw_base64url") from exc
+        raise RetryableMessageError("invalid_raw_base64url", reason_code="invalid_raw_base64url") from exc
     if not eml_bytes:
-        raise RetryableMessageError("empty_raw_eml")
+        raise RetryableMessageError("empty_raw_eml", reason_code="empty_raw_eml")
 
     try:
         msg = BytesParser(policy=policy.default).parsebytes(eml_bytes)
         mime_tree = mime_payload_fn(msg)
     except Exception as exc:
-        raise RetryableMessageError("eml_parse_failed") from exc
+        raise RetryableMessageError("eml_parse_failed", reason_code="eml_parse_failed") from exc
 
     mime_wrapper = {
         "id": f"feishu:{mailbox_key}:{feishu_message_id}",
@@ -1719,7 +1810,7 @@ def parse_feishu_raw_message(
 
     body = _extract_body_from_mime_payload(mime_tree)
     if not body.strip():
-        raise RetryableMessageError("empty_body")
+        raise RetryableMessageError("empty_body", reason_code="empty_body")
 
     rfc_mid_raw = headers.get("message-id", "").strip()
     dedupe_key, norm_rfc, body_sha = compute_mail_dedupe_key(rfc_mid_raw, body)
@@ -1915,7 +2006,7 @@ def scan_mailbox_folder(
     seen_ids: set[str] = set()
     seen_ts: dict[str, int] = {}
 
-    def _timeout_progress() -> dict[str, Any]:
+    def _timeout_progress(*, more_unfetched_flag: bool = True) -> dict[str, Any]:
         return {
             "mailbox_key": mailbox_key,
             "folder_id": folder_id,
@@ -1923,8 +2014,20 @@ def scan_mailbox_folder(
             "backfill_pages": backfill_pages_used,
             "pages": top_pages_used + backfill_pages_used,
             "listed": listed_count,
-            "more_unfetched": True,
+            "more_unfetched": bool(more_unfetched_flag),
         }
+
+    def _attach_progress(exc: BaseException, *, more_unfetched_flag: bool = True) -> None:
+        if getattr(exc, "progress", None) is None:
+            try:
+                setattr(exc, "progress", _timeout_progress(more_unfetched_flag=more_unfetched_flag))
+            except Exception:
+                pass
+
+    def _raise_expired_token_retries() -> None:
+        exc = ProxyCallError("expired_page_token_retries_exhausted")
+        _attach_progress(exc, more_unfetched_flag=True)
+        raise exc
 
     def _check_deadline() -> None:
         if deadline_monotonic is not None and time.monotonic() >= float(deadline_monotonic):
@@ -1938,17 +2041,45 @@ def scan_mailbox_folder(
                 page_size=20,
                 page_token=tok,
             )
-        except ShadowScanTimeoutError as exc:
-            if exc.progress is None:
-                exc.progress = _timeout_progress()
+        except Exception as exc:
+            _attach_progress(exc, more_unfetched_flag=True)
             raise
 
-    def _handle_mid(mid: str) -> int | None:
+    def _page_finishes_listing(
+        *,
+        reached: bool,
+        has_more_pages: bool,
+        page_incomplete_flag: bool,
+        check_match_continuation: bool = False,
+        has_remaining_on_page: bool = False,
+    ) -> bool:
+        """Single end-of-listing decision shared by normal page completion and fail-fast exit."""
+        if page_incomplete_flag or has_remaining_on_page:
+            return False
+        need_more_for_match = (
+            check_match_continuation
+            and reached
+            and should_continue_past_floor is not None
+            and bool(should_continue_past_floor())
+        )
+        return (reached and not need_more_for_match) or (not has_more_pages)
+
+    def _backfill_more_unfetched(bf_finished: bool) -> bool:
+        return not (
+            bf_finished
+            and top_resume_tok is None
+            and not needs_fresh_page1_sweep
+            and not top_incomplete
+        )
+
+    def _handle_mid(mid: str, *, fail_fast_more_unfetched: Callable[[], bool]) -> int | None:
         try:
             return on_message_id(mid)
-        except ShadowScanTimeoutError as exc:
-            if exc.progress is None:
-                exc.progress = _timeout_progress()
+        except ShadowReadFailFastError as exc:
+            _attach_progress(exc, more_unfetched_flag=fail_fast_more_unfetched())
+            raise
+        except Exception as exc:
+            _attach_progress(exc, more_unfetched_flag=True)
             raise
 
     _check_deadline()
@@ -2005,7 +2136,7 @@ def scan_mailbox_folder(
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 expired_retries += 1
                 if expired_retries > expired_token_limit:
-                    raise ProxyCallError("expired_page_token_retries_exhausted")
+                    _raise_expired_token_retries()
                 page_tok = None
                 continue
             expired_retries = 0
@@ -2014,13 +2145,25 @@ def scan_mailbox_folder(
             last_next_tok = next_tok
             last_has_more = has_more
 
-            for mid in msg_ids:
+            for idx, mid in enumerate(msg_ids):
                 _check_deadline()
                 if mid in seen_ids:
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(mid)
+                msg_ts = _handle_mid(
+                    mid,
+                    fail_fast_more_unfetched=lambda _idx=idx: bool(
+                        more_unfetched
+                        or not _page_finishes_listing(
+                            reached=reached_floor,
+                            has_more_pages=has_more,
+                            page_incomplete_flag=page_incomplete,
+                            check_match_continuation=True,
+                            has_remaining_on_page=any(rem not in seen_ids for rem in msg_ids[_idx + 1 :]),
+                        )
+                    ),
+                )
                 _check_deadline()
                 if msg_ts is not None:
                     if candidate_wm_ms is None or msg_ts > candidate_wm_ms:
@@ -2032,12 +2175,12 @@ def scan_mailbox_folder(
                 top_incomplete = True
                 more_unfetched = True
                 break
-            need_more_for_match = (
-                reached_floor
-                and should_continue_past_floor is not None
-                and bool(should_continue_past_floor())
-            )
-            if (reached_floor and not need_more_for_match) or not has_more:
+            if _page_finishes_listing(
+                reached=reached_floor,
+                has_more_pages=has_more,
+                page_incomplete_flag=page_incomplete,
+                check_match_continuation=True,
+            ):
                 scan_done = True
                 break
             page_tok = next_tok
@@ -2102,7 +2245,7 @@ def scan_mailbox_folder(
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 expired_retries += 1
                 if expired_retries > expired_token_limit:
-                    raise ProxyCallError("expired_page_token_retries_exhausted")
+                    _raise_expired_token_retries()
                 # Expired top cursor -> restart from page 1 with the SAME fixed top_floor_ms
                 page_tok = None
                 sweeping_from_page_one = True
@@ -2113,7 +2256,7 @@ def scan_mailbox_folder(
             last_next_tok = next_tok
             last_has_more = has_more
 
-            for mid in msg_ids:
+            for idx, mid in enumerate(msg_ids):
                 _check_deadline()
                 if mid in seen_ids:
                     known_ts = seen_ts.get(mid)
@@ -2122,7 +2265,20 @@ def scan_mailbox_folder(
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(mid)
+                msg_ts = _handle_mid(
+                    mid,
+                    fail_fast_more_unfetched=lambda _idx=idx: bool(
+                        more_unfetched
+                        or backfill_tok is not None
+                        or (started_from_resume and not sweeping_from_page_one)
+                        or not _page_finishes_listing(
+                            reached=top_reached_junction,
+                            has_more_pages=has_more,
+                            page_incomplete_flag=page_incomplete,
+                            has_remaining_on_page=any(rem not in seen_ids for rem in msg_ids[_idx + 1 :]),
+                        )
+                    ),
+                )
                 _check_deadline()
                 if msg_ts is not None:
                     seen_ts[mid] = msg_ts
@@ -2137,7 +2293,11 @@ def scan_mailbox_folder(
                 top_incomplete = True
                 more_unfetched = True
                 break
-            if top_reached_junction or not has_more:
+            if _page_finishes_listing(
+                reached=top_reached_junction,
+                has_more_pages=has_more,
+                page_incomplete_flag=page_incomplete,
+            ):
                 top_reached_junction = True
                 break
             page_tok = next_tok
@@ -2173,7 +2333,7 @@ def scan_mailbox_folder(
                         if isinstance(fpage, Mapping) and fpage.get("_expired_page_token"):
                             fresh_expired_retries += 1
                             if fresh_expired_retries > expired_token_limit:
-                                raise ProxyCallError("expired_page_token_retries_exhausted")
+                                _raise_expired_token_retries()
                             fresh_tok = None
                             continue
                         fresh_expired_retries = 0
@@ -2181,7 +2341,7 @@ def scan_mailbox_folder(
                         f_ids, f_next, f_more, f_incomplete = _extract_list_items(fpage)
                         fresh_last_tok = f_next
                         fresh_has_more = f_more
-                        for mid in f_ids:
+                        for idx, mid in enumerate(f_ids):
                             _check_deadline()
                             if mid in seen_ids:
                                 known_ts = seen_ts.get(mid)
@@ -2193,7 +2353,19 @@ def scan_mailbox_folder(
                                 continue
                             seen_ids.add(mid)
                             listed_count += 1
-                            msg_ts = _handle_mid(mid)
+                            msg_ts = _handle_mid(
+                                mid,
+                                fail_fast_more_unfetched=lambda _idx=idx: bool(
+                                    more_unfetched
+                                    or backfill_tok is not None
+                                    or not _page_finishes_listing(
+                                        reached=fresh_reached,
+                                        has_more_pages=f_more,
+                                        page_incomplete_flag=f_incomplete,
+                                        has_remaining_on_page=any(rem not in seen_ids for rem in f_ids[_idx + 1 :]),
+                                    )
+                                ),
+                            )
                             _check_deadline()
                             if msg_ts is not None:
                                 seen_ts[mid] = msg_ts
@@ -2205,7 +2377,11 @@ def scan_mailbox_folder(
                             top_incomplete = True
                             more_unfetched = True
                             break
-                        if fresh_reached or not f_more:
+                        if _page_finishes_listing(
+                            reached=fresh_reached,
+                            has_more_pages=f_more,
+                            page_incomplete_flag=f_incomplete,
+                        ):
                             fresh_reached = True
                             break
                         fresh_tok = f_next
@@ -2272,7 +2448,7 @@ def scan_mailbox_folder(
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 bf_expired_retries += 1
                 if bf_expired_retries > expired_token_limit:
-                    raise ProxyCallError("expired_page_token_retries_exhausted")
+                    _raise_expired_token_retries()
                 # Expired cursor -> fast-forward from page 1 skipping committed message IDs.
                 # The rescan starts above the floor again, so re-detect it from the new pages.
                 fast_forward_mode = True
@@ -2283,7 +2459,7 @@ def scan_mailbox_folder(
             backfill_pages_used += 1
             msg_ids, next_tok, has_more, page_incomplete = _extract_list_items(page)
 
-            for mid in msg_ids:
+            for idx, mid in enumerate(msg_ids):
                 _check_deadline()
                 if mid in seen_ids:
                     continue
@@ -2291,7 +2467,22 @@ def scan_mailbox_folder(
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(mid)
+                msg_ts = _handle_mid(
+                    mid,
+                    fail_fast_more_unfetched=lambda _idx=idx: _backfill_more_unfetched(
+                        _page_finishes_listing(
+                            reached=bf_reached_floor,
+                            has_more_pages=has_more,
+                            page_incomplete_flag=page_incomplete,
+                            check_match_continuation=True,
+                            has_remaining_on_page=any(
+                                (rem not in seen_ids)
+                                and not (fast_forward_mode and ledger.is_committed(mailbox_key, rem))
+                                for rem in msg_ids[_idx + 1 :]
+                            ),
+                        )
+                    ),
+                )
                 _check_deadline()
                 if msg_ts is not None and msg_ts < effective_floor:
                     bf_reached_floor = True
@@ -2310,12 +2501,12 @@ def scan_mailbox_folder(
                 break
             if bf_done:
                 break
-            bf_need_more_for_match = (
-                bf_reached_floor
-                and should_continue_past_floor is not None
-                and bool(should_continue_past_floor())
-            )
-            if (bf_reached_floor and not bf_need_more_for_match) or not has_more:
+            if _page_finishes_listing(
+                reached=bf_reached_floor,
+                has_more_pages=has_more,
+                page_incomplete_flag=page_incomplete,
+                check_match_continuation=True,
+            ):
                 bf_done = True
                 backfill_tok = None
                 break
@@ -2336,11 +2527,10 @@ def scan_mailbox_folder(
                 )
 
         if bf_done:
+            more_unfetched = _backfill_more_unfetched(True)
             if top_resume_tok is None and not needs_fresh_page1_sweep:
                 if candidate_wm_ms is not None and candidate_wm_ms > watermark_ms:
                     watermark_ms = candidate_wm_ms
-                if not top_incomplete:
-                    more_unfetched = False
                 if not stateless_cursors:
                     ledger.upsert_cursor(
                         mailbox_key,
@@ -2358,7 +2548,6 @@ def scan_mailbox_folder(
                 # ceiling and persist `top_target_floor_ms` as uncovered state until page 1 runs.
                 if candidate_wm_ms is not None and candidate_wm_ms > watermark_ms:
                     watermark_ms = candidate_wm_ms
-                more_unfetched = True
                 ledger.upsert_cursor(
                     mailbox_key,
                     folder_id,
@@ -2372,7 +2561,6 @@ def scan_mailbox_folder(
             else:
                 # Top resume still pending; clear backfill cursor and HOLD watermark & fixed
                 # top_target_floor_ms until the uncovered top gap is closed.
-                more_unfetched = True
                 ledger.upsert_cursor(
                     mailbox_key,
                     folder_id,
@@ -2384,7 +2572,7 @@ def scan_mailbox_folder(
                     candidate_new_watermark_ms=candidate_wm_ms,
                 )
         else:
-            more_unfetched = True
+            more_unfetched = _backfill_more_unfetched(False)
 
     return {
         "mailbox_key": mailbox_key,
@@ -2961,6 +3149,28 @@ def build_shadow_compare_report(
     shadow_scan_complete = shadow_cov_present and (not shadow_more_unfetched) and (eff_shadow_failed == 0)
     prod_scan_complete = prod_cov_present and (not prod_more_unfetched) and (eff_prod_failed == 0)
 
+    raw_mailboxes = s_cov.get("mailboxes")
+    sanitized_mailboxes: dict[str, Any] = {}
+    agg_from_mailboxes: dict[str, int] = {}
+    if isinstance(raw_mailboxes, Mapping):
+        for mb_name, mb_val in raw_mailboxes.items():
+            if isinstance(mb_val, Mapping):
+                mb_copy = dict(mb_val)
+                if "read_error_codes" in mb_copy:
+                    clean_mb_codes = top_read_error_codes(mb_copy.get("read_error_codes"))
+                    if clean_mb_codes:
+                        mb_copy["read_error_codes"] = clean_mb_codes
+                        for code, cnt in clean_mb_codes.items():
+                            agg_from_mailboxes[code] = agg_from_mailboxes.get(code, 0) + cnt
+                    else:
+                        mb_copy.pop("read_error_codes", None)
+                sanitized_mailboxes[str(mb_name)] = mb_copy
+            else:
+                sanitized_mailboxes[str(mb_name)] = mb_val
+    agg_read_error_codes = top_read_error_codes(s_cov.get("read_error_codes"))
+    if not agg_read_error_codes and agg_from_mailboxes:
+        agg_read_error_codes = top_read_error_codes(agg_from_mailboxes)
+
     failure_reasons: list[str] = []
     if shadow_missing_message_id:
         failure_reasons.append("shadow_item_missing_message_id")
@@ -2976,6 +3186,9 @@ def build_shadow_compare_report(
         failure_reasons.append("prod_coverage_incomplete")
     if eff_shadow_failed > 0:
         failure_reasons.append("shadow_read_failed")
+        if agg_read_error_codes:
+            first_read_code = next(iter(agg_read_error_codes))
+            failure_reasons.append(f"shadow_read_failed:{first_read_code}")
     if eff_prod_failed > 0:
         failure_reasons.append("prod_read_failed")
     if prod_only:
@@ -2988,6 +3201,17 @@ def build_shadow_compare_report(
         failure_reasons.append("image_count_diff")
     if source_type_diffs:
         failure_reasons.append("source_type_mismatch")
+
+    out_shadow_cov: dict[str, Any] = {
+        "explicit": shadow_cov_present,
+        "pages": int(s_cov.get("pages") or 0),
+        "listed": int(s_cov.get("listed") or 0),
+        "more_unfetched": shadow_more_unfetched,
+        "failed_reads": eff_shadow_failed,
+        "mailboxes": sanitized_mailboxes,
+    }
+    if agg_read_error_codes:
+        out_shadow_cov["read_error_codes"] = agg_read_error_codes
 
     all_green = not failure_reasons
     return {
@@ -3008,14 +3232,7 @@ def build_shadow_compare_report(
         "shadow_duplicate_conflicts": shadow_duplicate_conflicts,
         "feishu_only_messages": feishu_only,
         "prod_only_messages": prod_only,
-        "shadow_coverage": {
-            "explicit": shadow_cov_present,
-            "pages": int(s_cov.get("pages") or 0),
-            "listed": int(s_cov.get("listed") or 0),
-            "more_unfetched": shadow_more_unfetched,
-            "failed_reads": eff_shadow_failed,
-            "mailboxes": dict(s_cov.get("mailboxes") or {}) if isinstance(s_cov.get("mailboxes"), Mapping) else {},
-        },
+        "shadow_coverage": out_shadow_cov,
         "prod_coverage": {
             "explicit": prod_cov_present,
             "pages": int(p_cov.get("pages") or 0),
@@ -3912,6 +4129,9 @@ def build_failed_shadow_compare_report(
             ),
             "error": clean_reason,
         }
+        raw_err_codes = top_read_error_codes(shadow_coverage.get("read_error_codes"))
+        if raw_err_codes:
+            eff_shadow_cov["read_error_codes"] = raw_err_codes
     else:
         eff_failed = (
             max(0, int(shadow_failed_reads))
