@@ -1,7 +1,22 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { TagBadge } from '@/components/mcp/McpPrimitives';
 import { Loader } from '@/components/ui/loader';
 import { cn } from '@/lib/utils';
+
+// The look of upstream TagBadge `soft`, drawn here: importing McpPrimitives would put
+// the "mcp" i18n namespace on every lazy chunk that shows one of these badges.
+export function SoftTag({ warning = false, children }: { warning?: boolean; children: ReactNode }) {
+  return (
+    <span
+      className="text-[0.625rem] px-1.5 py-0.5 rounded"
+      style={{
+        color: warning ? 'var(--color-warning)' : 'var(--color-text-tertiary)',
+        backgroundColor: 'var(--tag-badge-fill, var(--color-bg-tag))',
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 export type DaltonStatusTone = 'success' | 'warning' | 'danger' | 'neutral' | 'accent';
 
@@ -21,7 +36,7 @@ export interface DaltonStatusBadgeProps {
   testId?: string;
 }
 
-/** Token-backed status badge built on upstream TagBadge without raw colors or dark:* overrides. */
+/** Token-backed status badge in the style of upstream TagBadge without raw colors or dark:* overrides. */
 export function DaltonStatusBadge({
   tone = 'neutral',
   label,
@@ -41,7 +56,7 @@ export function DaltonStatusBadge({
       style={wrapperStyle}
       className={cn('inline-flex max-w-full', className)}
     >
-      <TagBadge soft tone={tone === 'warning' ? 'warning' : 'muted'}>
+      <SoftTag warning={tone === 'warning'}>
         <span
           className="inline-flex items-center gap-1.5 font-medium leading-4 whitespace-nowrap max-w-full max-md:whitespace-normal"
           style={{ color: contentColor }}
@@ -55,7 +70,7 @@ export function DaltonStatusBadge({
           )}
           <span>{label}</span>
         </span>
-      </TagBadge>
+      </SoftTag>
     </span>
   );
 }

@@ -155,8 +155,8 @@ describe('subagent panel read-only gating (#1011)', () => {
           toolCallProcesses: {
             'call-task-1': {
               toolName: 'Task',
-              toolCall: { id: 'call-task-1', name: 'Task', args: {} },
-              isCompleted: true,
+              toolCall: { args: {} },
+              isComplete: true,
             },
           },
           subagentTasks: {

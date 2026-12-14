@@ -185,7 +185,6 @@ function renderSidebarPanel(
       currentWorkspaceId={WS_OWN}
       currentThreadId={null}
       expandWorkspace={vi.fn()}
-      onSelectAgent={vi.fn()}
       onNavigateThread={vi.fn()}
     />,
     { queryClient },
@@ -309,7 +308,6 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
     h.isMobile = true;
     const user = userEvent.setup();
     const onMinimize = vi.fn();
-    const agents = { agents: [], activeAgentId: null, onSelectAgent: vi.fn() };
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false, gcTime: Infinity },
@@ -329,7 +327,6 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
         isActive
         workspaceId={WS_OWN}
         threadId="th-1"
-        agents={agents}
         workspaceName="NVDA Research"
       />,
       { queryClient },
@@ -354,7 +351,6 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
         isActive={false}
         workspaceId={WS_OWN}
         threadId="th-1"
-        agents={agents}
         workspaceName="NVDA Research"
       />,
     );

@@ -68,11 +68,8 @@ function renderRow(wsId: string, coverageChip?: string) {
           dragDisabled
           threadsData={{ threads: [] }}
           currentThreadId={null}
-          expandedThreadIds={new Set()}
-          onSelectAgent={vi.fn()}
           rename={RENAME_STUB}
           onToggleWorkspace={vi.fn()}
-          onToggleThread={vi.fn()}
           onNavigateThread={vi.fn()}
           wsActions={ACTIONS_STUB}
           coverageChip={coverageChip}
