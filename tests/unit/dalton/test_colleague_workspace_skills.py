@@ -7,7 +7,9 @@ from unittest.mock import create_autospec
 
 import pytest
 
+from harness.config.plugins import SkillNeeds
 from src.server.app import skills as skills_app
+from src.server.services.user_skills import Audience
 
 # DALTON-HOOK(wakeups): listings read the reader's feature flags; no prefs database here
 pytestmark = pytest.mark.usefixtures("deployment_feature_gate")
@@ -24,7 +26,7 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
     workspace_id = "ws-colleague"
 
     recorded_calls: dict[str, list[Any]] = {
-        "withheld_skills": [],
+        "skill_audience": [],
         "disabled_builtins": [],
         "overrides": [],
         "bundle_state": [],
@@ -39,11 +41,23 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         assert need == "read"
         return {"workspace_id": ws_id, "user_id": owner_id}
 
-    async def _fake_withheld_skills(uid: str | None) -> frozenset[str]:
-        recorded_calls["withheld_skills"].append(uid)
-        if uid == visitor_id:
-            return frozenset({"internal-only-skill"})
-        return frozenset()
+    async def _fake_skill_audience(
+        owner_id_arg: str | None,
+        *,
+        flags: Any = None,
+        shared: Any = None,
+        sender: str | None = None,
+        without: Any = None,
+    ) -> Audience:
+        recorded_calls["skill_audience"].append(owner_id_arg)
+        return Audience(
+            needs={
+                "internal-only-skill": SkillNeeds(servers=frozenset({"internal-srv"})),
+            },
+            servers_without=(
+                frozenset({"internal-srv"}) if owner_id_arg == visitor_id else frozenset()
+            ),
+        )
 
     async def _fake_disabled_builtins(uid: str) -> set[str]:
         recorded_calls["disabled_builtins"].append(uid)
@@ -95,7 +109,11 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         "require_workspace_access",
         create_autospec(sharing.require_workspace_access, side_effect=_fake_require_workspace_access),
     )
-    monkeypatch.setattr(skills_app, "withheld_skills", create_autospec(skills_app.withheld_skills, side_effect=_fake_withheld_skills))
+    monkeypatch.setattr(
+        skills_app,
+        "skill_audience",
+        create_autospec(skills_app.skill_audience, side_effect=_fake_skill_audience),
+    )
     monkeypatch.setattr(
         skills_app,
         "list_skills",
@@ -137,7 +155,7 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
     assert all_by_name["owner-disabled-skill"].disabled_scope == "user"
 
     # Verify exact identity split: audience checked with visitor_id, settings read with owner_id
-    assert recorded_calls["withheld_skills"] == [visitor_id, visitor_id]
+    assert recorded_calls["skill_audience"] == [visitor_id, visitor_id]
     assert recorded_calls["disabled_builtins"] == [owner_id, owner_id]
     assert recorded_calls["overrides"] == [owner_id, owner_id]
     assert recorded_calls["bundle_state"] == [owner_id, owner_id]

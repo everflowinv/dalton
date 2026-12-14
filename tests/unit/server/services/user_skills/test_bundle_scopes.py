@@ -13,11 +13,7 @@ shadows and disables shape its effective set and its link view, never that
 directory.
 """
 
-<<<<<<< HEAD
 from unittest.mock import create_autospec
-=======
-from unittest.mock import AsyncMock
->>>>>>> upstream/main
 
 import pytest
 
@@ -86,7 +82,9 @@ def db(monkeypatch):
 
     # The owner's features as no account read answers them: no skill is
     # withheld for a feature here.
-    monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        audience, "owner_flags", create_autospec(audience.owner_flags, return_value=None)
+    )
 
     async def _rows(user_id, workspace_id=None):
         return state["rows"]
@@ -307,7 +305,9 @@ class TestTheListingAgreesWithDelivery:
         state = {"platform": ["alpha", "beta"], "disabled_bundles": set()}
         # The owner's features as no account read answers them: no skill is
         # withheld for a feature here.
-        monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
+        monkeypatch.setattr(
+            audience, "owner_flags", create_autospec(audience.owner_flags, return_value=None)
+        )
 
         async def _none(user_id):
             return set()

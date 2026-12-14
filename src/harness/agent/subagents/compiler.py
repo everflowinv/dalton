@@ -17,11 +17,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
-<<<<<<< HEAD
-from harness.agent.host import host  # DALTON-HOOK(toolless-reviewer)
-=======
 from harness.agent.filesystem_routes import DriveView
->>>>>>> upstream/main
+from harness.agent.host import host  # DALTON-HOOK(toolless-reviewer)
 from harness.agent.middleware.runtime_context.profile import turn_keys
 from harness.agent.middleware.skills.content import load_skill_content
 from harness.agent.middleware.skills.registry import SkillDefinition
@@ -408,34 +405,9 @@ class SubagentCompiler:
             if should_assemble:
                 from src.dalton.content_assembly import assemble_markdown_text
 
-<<<<<<< HEAD
                 body = assemble_markdown_text(
                     defn.custom_prompt,
                     path=f"agents/{defn.name}.md",
-=======
-        # Shared template variables
-        template_kwargs = subagent_template_vars(
-            defn,
-            guidance=guidance,
-            current_time=self._current_time,
-            thread_id=self._thread_id,
-            files_mounted=self._files_mounted,
-            feature_enabled=(
-                self._config.feature_enabled if self._config is not None else _no_feature_on
-            ),
-            skills=frozenset(self._skill_registry or ()),
-        )
-        template_kwargs.update(
-            self._prompt_vars,
-            **self._drive.prompt_vars(),
-        )
-        # Resolve the turn's own folder so workspace_paths renders it
-        if self._sandbox is not None and hasattr(self._sandbox, "config"):
-            template_kwargs.update(
-                workspace_path_vars(
-                    self._sandbox.workspace(self._project),
-                    root=self._sandbox.config.filesystem.working_directory,
->>>>>>> upstream/main
                 )
             else:
                 body = defn.custom_prompt
@@ -453,7 +425,10 @@ class SubagentCompiler:
                 skills=frozenset(self._skill_registry or ()),
                 research_writing=self._research_writing_enabled,  # DALTON-HOOK(research-writing)
             )
-            template_kwargs.update(self._prompt_vars, drive_shared=self._drive_shared)
+            template_kwargs.update(
+                self._prompt_vars,
+                **self._drive.prompt_vars(),
+            )
             # Resolve the turn's own folder so workspace_paths renders it
             if self._sandbox is not None and hasattr(self._sandbox, "config"):
                 template_kwargs.update(

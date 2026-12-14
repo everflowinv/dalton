@@ -354,14 +354,14 @@ def _compute_user_mcp_config_hash(sandbox: "Sandbox") -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
-<<<<<<< HEAD
 # DALTON-HOOK(standalone-core): pass discovered MCP servers into skill hashing and upload assembly
 def _discovered_servers_for_skills(
     sandbox: "Sandbox",
 ) -> dict[str, dict[str, Any]] | None:
     from src.dalton.content_assembly import resolve_discovered_servers_for_assembly
     return resolve_discovered_servers_for_assembly(sync_registry(sandbox))
-=======
+
+
 def _kept_skill_dirs(
     roots: list[str], disabled: frozenset[str], managed_root: str | None
 ) -> list[tuple[Path, bool]]:
@@ -393,7 +393,6 @@ def _kept_skill_dirs(
                 continue
             kept.append((skill_dir, managed))
     return kept
->>>>>>> upstream/main
 
 
 async def _compute_skills_module(
@@ -430,6 +429,9 @@ async def _compute_skills_module(
         skills_metadata: dict[str, dict[str, Any]] = {}
         seen_skill_names: set[str] = set()
 
+        # DALTON-HOOK(standalone-core): hash capability-assembled skill file bytes
+        from src.dalton.content_assembly import read_assembled_text, sha256_assembled_file
+
         for skill_dir, is_managed_root in _kept_skill_dirs(
             skill_roots, disabled, managed_root
         ):
@@ -447,11 +449,16 @@ async def _compute_skills_module(
                 if "__pycache__" in fp.parts or fp.name == "LICENSE.txt":
                     continue
                 rel = f"{skill_name}/{fp.relative_to(skill_dir)}"
-                files[rel] = _sha256_file(fp)
+                files[rel] = sha256_assembled_file(
+                    fp, discovered_servers=discovered_servers
+                )
 
             # Parse SKILL.md frontmatter
             try:
-                content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+                content = read_assembled_text(
+                    skill_dir / "SKILL.md",
+                    discovered_servers=discovered_servers,
+                )
             except (OSError, UnicodeDecodeError):
                 continue
             sandbox_path = f"{skills_base}/{skill_name}/SKILL.md"
@@ -464,73 +471,9 @@ async def _compute_skills_module(
                 build_lock_entry,
             )
 
-<<<<<<< HEAD
-                skill_name = skill_dir.name
-                if skill_name in disabled:
-                    continue
-                # Skip registry skills the sandbox does not get
-                if skill_name in outside_sandbox:
-                    continue
-
-                # Later sources override earlier ones
-                if skill_name in seen_skill_names:
-                    prefix = f"{skill_name}/"
-                    files = {k: v for k, v in files.items() if not k.startswith(prefix)}
-                seen_skill_names.add(skill_name)
-
-                # DALTON-HOOK(standalone-core): hash capability-assembled skill file bytes
-                from src.dalton.content_assembly import read_assembled_text, sha256_assembled_file
-
-                for fp in skill_dir.rglob("*"):
-                    if not fp.is_file():
-                        continue
-                    if "__pycache__" in fp.parts or fp.name == "LICENSE.txt":
-                        continue
-                    rel = f"{skill_name}/{fp.relative_to(skill_dir)}"
-                    files[rel] = sha256_assembled_file(
-                        fp, discovered_servers=discovered_servers
-                    )
-
-                # Parse SKILL.md frontmatter
-                try:
-                    content = read_assembled_text(
-                        skill_dir / "SKILL.md",
-                        discovered_servers=discovered_servers,
-                    )
-                except (OSError, UnicodeDecodeError):
-                    continue
-                sandbox_path = f"{skills_base}/{skill_name}/SKILL.md"
-                meta = parse_skill_metadata(content, sandbox_path, skill_name)
-                skills_metadata[skill_name] = dict(meta)
-
-                # Build lock entry: platform, or server-managed user tier
-                from harness.agent.middleware.skills.lock import (
-                    MANAGED_SOURCE_TYPE,
-                    build_lock_entry,
-                )
-
-                content_hash = (
-                    f"sha256:{sha256_assembled_file(skill_dir / 'SKILL.md', discovered_servers=discovered_servers)}"
-                )
-                if is_managed_root:
-                    lock_entry = build_lock_entry(
-                        meta,
-                        owner="user",
-                        source=f"user:{skill_name}",
-                        source_type=MANAGED_SOURCE_TYPE,
-                        content_hash=content_hash,
-                    )
-                else:
-                    lock_entry = build_lock_entry(
-                        meta,
-                        owner="platform",
-                        source="platform",
-                        source_type="platform",
-                        content_hash=content_hash,
-                    )
-                skills_metadata[skill_name]["lock_entry"] = dict(lock_entry)
-=======
-            content_hash = f"sha256:{_sha256_file(skill_dir / 'SKILL.md')}"
+            content_hash = (
+                f"sha256:{sha256_assembled_file(skill_dir / 'SKILL.md', discovered_servers=discovered_servers)}"
+            )
             if is_managed_root:
                 lock_entry = build_lock_entry(
                     meta,
@@ -548,7 +491,6 @@ async def _compute_skills_module(
                     content_hash=content_hash,
                 )
             skills_metadata[skill_name]["lock_entry"] = dict(lock_entry)
->>>>>>> upstream/main
 
         version = _hash_dict(files)
 
@@ -1274,11 +1216,8 @@ async def sync_sandbox_assets(
                     manifest=skills_mod,  # type: ignore[arg-type]
                     existing_lock=existing_lock,
                     disabled=disabled_skills,
-<<<<<<< HEAD
-                    failed_prunes=failed_prunes,
-=======
                     managed_root=managed_root,
->>>>>>> upstream/main
+                    failed_prunes=failed_prunes,
                 )
                 skill_collisions.update(collisions)
                 # Build complete skills cache from merged lock data
@@ -1721,11 +1660,8 @@ async def _upload_skills(
     manifest: dict[str, Any] | None = None,
     existing_lock: dict[str, Any] | None = None,
     disabled: frozenset[str] = frozenset(),
-<<<<<<< HEAD
-    failed_prunes: set[str] | frozenset[str] = frozenset(),  # DALTON-HOOK(standalone-core)
-=======
     managed_root: str | None = None,
->>>>>>> upstream/main
+    failed_prunes: set[str] | frozenset[str] = frozenset(),  # DALTON-HOOK(standalone-core)
 ) -> tuple[dict[str, Any] | None, set[str]]:
     """Upload skill files from local filesystem to sandbox.
 

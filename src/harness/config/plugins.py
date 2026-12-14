@@ -674,13 +674,34 @@ def _skill_needs(
         declared = bundle.namespace.get("skills")
         if not isinstance(declared, dict):
             continue
-<<<<<<< HEAD
-        names.update(
-            name
-            for name, meta in declared.items()
-            if isinstance(meta, dict) and meta.get("needs_own_data") is True
-        )
-    return frozenset(names)
+        for name, meta in declared.items():
+            own_data = isinstance(meta, dict) and meta.get("needs_own_data") is True
+            gated = not isinstance(meta, dict) or "needs_features" in meta
+            if not (own_data or gated):
+                continue
+            if not (bundle.path / "skills" / str(name)).is_dir():
+                logger.warning(
+                    "bundled plugin %s: declares what skill %r needs, which it "
+                    "does not carry, so the declaration is ignored",
+                    bundle.name, name,
+                )
+                continue
+            keys = meta.get("needs_features") if isinstance(meta, dict) else None
+            readable = not gated or (
+                isinstance(keys, list) and bool(keys) and all(isinstance(k, str) and k for k in keys)
+            )
+            if not readable:
+                logger.warning(
+                    "bundled plugin %s: skill %r declares %r, not a needs_features list "
+                    "of feature keys, so no computer is given it",
+                    bundle.name, name, meta,
+                )
+            needs[name] = SkillNeeds(
+                own_data=own_data,
+                features=frozenset(keys) if gated and readable else frozenset(),
+                readable=readable,
+            )
+    return tuple(sorted(needs.items()))
 
 
 # DALTON-HOOK(deployment-credentials): read deployment_blueprints declared by bundled plugins for deployment credentials catalog
@@ -760,33 +781,3 @@ def bundled_deployment_blueprints(
                     )
                 )
     return tuple(collected)
-=======
-        for name, meta in declared.items():
-            own_data = isinstance(meta, dict) and meta.get("needs_own_data") is True
-            gated = not isinstance(meta, dict) or "needs_features" in meta
-            if not (own_data or gated):
-                continue
-            if not (bundle.path / "skills" / str(name)).is_dir():
-                logger.warning(
-                    "bundled plugin %s: declares what skill %r needs, which it "
-                    "does not carry, so the declaration is ignored",
-                    bundle.name, name,
-                )
-                continue
-            keys = meta.get("needs_features") if isinstance(meta, dict) else None
-            readable = not gated or (
-                isinstance(keys, list) and bool(keys) and all(isinstance(k, str) and k for k in keys)
-            )
-            if not readable:
-                logger.warning(
-                    "bundled plugin %s: skill %r declares %r, not a needs_features list "
-                    "of feature keys, so no computer is given it",
-                    bundle.name, name, meta,
-                )
-            needs[name] = SkillNeeds(
-                own_data=own_data,
-                features=frozenset(keys) if gated and readable else frozenset(),
-                readable=readable,
-            )
-    return tuple(sorted(needs.items()))
->>>>>>> upstream/main
