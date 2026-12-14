@@ -750,10 +750,11 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
     org_id = f"org-b6-{uuid.uuid4().hex[:8]}"
     now = datetime.now(timezone.utc)
 
-    kept_tids = [str(uuid.uuid4()) for _ in range(3)]
+    kept_tid = str(uuid.uuid4())
     deleted_tid = str(uuid.uuid4())
-    all_tids = [*kept_tids, deleted_tid]
-    published_item_ids: dict[str, str] = {}
+    all_tids = [kept_tid, deleted_tid]
+    skill_names = [f"b6-skill-{idx}" for idx in range(3)]
+    published_skill_ids: dict[str, str] = {}
 
     async with patched_get_db_connection() as conn:
         async with conn.cursor() as cur:
@@ -777,32 +778,31 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                     ),
                 )
 
-    for idx, tid in enumerate(all_tids):
-        published = await org_library_db.publish(
+    for idx, skill_name in enumerate(skill_names):
+        item_id, _created, _superseded = await org_library_db.publish_skill(
             org_id=org_id,
             publisher_id=user_id,
-            kind="thread",
-            target_id=tid,
-            title=None,
-            summary=f"Check /api/v1/artifacts/g/v1.grant_lib_summary_{idx}/v/1/a.html reports/财报.pdf reports/README",
-            owner_id=user_id,
+            skill_name=skill_name,
+            title=f"Skill {idx}",
+            summary=f"Summary {idx}",
+            content_hash=f"sha256:b6-{idx}",
+            archive_key=None,
+            archive_blob=b"skill-archive",
+            archive_bytes=len(b"skill-archive"),
         )
-        assert published is not None
-        item_id, _created = published
-        published_item_ids[tid] = item_id
-        await share_redaction.upsert_org_library_title_meta(item_id, custom_title=False)
+        published_skill_ids[skill_name] = item_id
 
     # Spread published_at timestamps deterministically and insert settled (>60s old) activity_events rows.
     async with patched_get_db_connection() as conn:
         async with conn.cursor() as cur:
-            for idx, tid in enumerate(all_tids):
+            for idx, skill_name in enumerate(skill_names):
                 await cur.execute(
                     """
                     UPDATE org_library_items
                     SET published_at = %s
                     WHERE item_id = %s::uuid
                     """,
-                    (now - timedelta(minutes=10 - idx), published_item_ids[tid]),
+                    (now - timedelta(minutes=10 - idx), published_skill_ids[skill_name]),
                 )
 
             # Insert 3 activity events older than SETTLE_S (60s) so real list_for_org returns them across 2+ pages.
@@ -811,7 +811,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                     now - timedelta(minutes=8),
                     activity_svc.Action.LIBRARY_PUBLISHED.value,
                     "library_item",
-                    published_item_ids[deleted_tid],
+                    str(uuid.uuid4()),
                     None,
                     deleted_tid,
                     {"kind": "thread", "title": "SECRET_DELETED_THREAD_TITLE", "custom_title": False},
@@ -820,9 +820,9 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                     now - timedelta(minutes=7),
                     activity_svc.Action.LIBRARY_PUBLISHED.value,
                     "library_item",
-                    published_item_ids[kept_tids[0]],
+                    str(uuid.uuid4()),
                     workspace_id,
-                    kept_tids[0],
+                    kept_tid,
                     {"kind": "thread", "title": "SECRET_AUTO_LIB_0", "custom_title": False},
                 ),
                 (
@@ -856,7 +856,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                     ),
                 )
 
-            # Physically delete one thread (cascades its org_library_items row; activity_events row remains).
+            # Physically delete one thread (historical activity_events row remains).
             await cur.execute(
                 "DELETE FROM conversation_threads WHERE conversation_thread_id = %s::uuid",
                 (deleted_tid,),
@@ -871,7 +871,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Real SQL pagination on GET /api/v1/org-library/service (limit=2 -> 2 pages for 3 kept items)
+        # 1. Real SQL pagination on GET /api/v1/org-library/service (skills only after #1000; limit=2 -> 2 pages)
         p1 = await client.get(
             f"/api/v1/org-library/service?org_id={org_id}&limit=2",
             headers=svc_headers,
@@ -892,14 +892,15 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
 
         all_lib_items = [*b1["items"], *b2["items"]]
         assert len(all_lib_items) == 3
-        assert {it["thread_id"] for it in all_lib_items} == set(kept_tids)
-        assert deleted_tid not in {it["thread_id"] for it in all_lib_items}
-        assert all(it["title"] == DEFAULT_SHARED_TITLE for it in all_lib_items)
-        combined_lib_text = p1.text + p2.text
-        assert "grant_lib_summary_" not in combined_lib_text
-        assert "reports/财报.pdf" not in combined_lib_text
-        assert "reports/README" not in combined_lib_text
-        assert "SECRET_AUTO_LIB_" not in combined_lib_text
+        assert {it["skill_name"] for it in all_lib_items} == set(skill_names)
+        assert all(it["kind"] == "skill" for it in all_lib_items)
+
+        retired = await client.get(
+            f"/api/v1/org-library/service?org_id={org_id}&kind=thread",
+            headers=svc_headers,
+        )
+        assert retired.status_code == 200
+        assert retired.json() == {"items": [], "next_cursor": None}
 
         # 2. Real SQL pagination on GET /api/v1/activity (limit=2 -> 2 pages for 3 settled events)
         a1 = await client.get(

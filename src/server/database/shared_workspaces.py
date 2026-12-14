@@ -217,11 +217,6 @@ async def list_members(workspace_id: str) -> list[dict[str, Any]]:
         return [dict(r) for r in await cur.fetchall()]
 
 
-<<<<<<< HEAD
-# DALTON-HOOK(colleague-dispatch): allow callers holding a transaction connection to reuse it without nested pool checkout
-async def manager_ids(workspace_id: str, *, conn: Any = None) -> list[str]:
-    async with get_db_connection(conn) as conn, conn.cursor(row_factory=tuple_row) as cur:
-=======
 async def thread_starters(workspace_id: str, limit: int) -> list[str]:
     """Who started the workspace's threads, the latest first, at most
     ``limit``: people its rows may not list, since one open to everyone in
@@ -240,9 +235,9 @@ async def thread_starters(workspace_id: str, limit: int) -> list[str]:
         return [r[0] for r in await cur.fetchall()]
 
 
-async def manager_ids(workspace_id: str) -> list[str]:
-    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
->>>>>>> upstream/main
+# DALTON-HOOK(colleague-dispatch): allow callers holding a transaction connection to reuse it without nested pool checkout
+async def manager_ids(workspace_id: str, *, conn: Any = None) -> list[str]:
+    async with get_db_connection(conn) as conn, conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
             "SELECT user_id FROM shared_workspace_members "
             "WHERE workspace_id = %s AND role = 'manager' ORDER BY added_at",

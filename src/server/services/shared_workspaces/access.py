@@ -298,7 +298,6 @@ async def has_active_manager(
     return False
 
 
-<<<<<<< HEAD
 def _is_home_stand_in_workspace(workspace: dict[str, Any]) -> bool:
     """DALTON-HOOK(colleague-access): decide from the row alone, with no lookup.
 
@@ -318,7 +317,6 @@ def _is_home_stand_in_workspace(workspace: dict[str, Any]) -> bool:
     )
 
 
-=======
 async def inactive_managers(shared: SharedAccess, *, recheck: bool = False) -> frozenset[str]:
     """The listed managers the auth service says are not active members of
     the organization, for a check that reads the list again later under a
@@ -349,7 +347,6 @@ async def team_now(shared: SharedAccess) -> SharedAccess:
     return replace(shared, team=team)
 
 
->>>>>>> upstream/main
 async def workspace_access(
     workspace: Optional[dict[str, Any]], caller: str, *, manage: bool = False
 ) -> Access:

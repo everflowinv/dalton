@@ -188,10 +188,20 @@ async def user_feature_enabled_or(user_id: str, key: str, *, on_error: bool) -> 
         return on_error
 
 
-async def flags_for_account(user_id: str, account: Account | None) -> dict[str, bool]:
+async def flags_for_account(
+    user_id: str,
+    account: Account | None,
+    *,
+    # DALTON-HOOK(colleague-dispatch): reuse caller's transaction connection when provided
+    conn: Any = None,
+) -> dict[str, bool]:
     """:func:`effective_flags_for_user` for an account the caller has already
     read through ``account_for``, so the membership is not read twice."""
-    overrides = await _get_overrides(user_id)
+    overrides = (
+        await _get_overrides(user_id, conn=conn)
+        if conn is not None
+        else await _get_overrides(user_id)
+    )
     return _resolve(overrides, account, await _access_tier(user_id))
 
 
@@ -203,18 +213,13 @@ async def feature_enabled_for_account(
     # DALTON-HOOK(colleague-dispatch): reuse caller's transaction connection when provided
     conn: Any = None,
 ) -> bool:
-<<<<<<< HEAD
-    """:func:`user_feature_enabled` for an account the caller has already
-    read through ``account_for``, so the membership is not read twice."""
-    overrides = (
-        await _get_overrides(user_id, conn=conn)
-        if conn is not None
-        else await _get_overrides(user_id)
-    )
-    return _resolve(overrides, account, await _access_tier(user_id)).get(key, False)
-=======
     """:func:`flags_for_account` for one feature."""
-    return (await flags_for_account(user_id, account)).get(key, False)
+    flags = (
+        await flags_for_account(user_id, account, conn=conn)
+        if conn is not None
+        else await flags_for_account(user_id, account)
+    )
+    return flags.get(key, False)
 
 
 def org_flags(account: Account) -> dict[str, bool]:
@@ -308,7 +313,6 @@ async def owner_flags(
     if account is None:
         return None
     return _resolve(overrides, account, access_tier)
->>>>>>> upstream/main
 
 
 @dataclass(frozen=True)

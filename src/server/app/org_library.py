@@ -173,25 +173,7 @@ async def list_library(
 ) -> LibraryPage:
     """The caller's organization's skills, newest first."""
     member = await _member(user_id)
-<<<<<<< HEAD
-    kept_in = await feature_enabled_for_account(
-        user_id, SHARED_FEATURE, member.account
-    )
-    try:
-        rows, next_cursor = await library_db.list_items(
-            member.org.id, viewer=user_id, viewer_teams=member.account.team_ids,
-            kind=kind, cursor=cursor, limit=limit, kept_in=kept_in,
-            public_links=member.policy.allows(PUBLIC_LINKS),
-        )
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid cursor")
-    # DALTON-HOOK(share-redaction): redact titles & summaries for allow_files=false thread library items
-    from src.dalton.share_redaction import redact_org_library_rows
-
-    rows = await redact_org_library_rows(rows)
-=======
     rows, next_cursor = await _page(member.org.id, viewer=user_id, cursor=cursor, limit=limit)
->>>>>>> upstream/main
     return LibraryPage(
         items=[LibraryItem(**_item(row, user_id)) for row in rows],
         next_cursor=next_cursor,
@@ -208,27 +190,8 @@ async def find_published(
     """The item the caller's skill is published as, if any, for the skills
     list."""
     member = await _member(user_id)
-<<<<<<< HEAD
-    thread = str(thread_id) if thread_id else None
-    artifact = str(artifact_id) if artifact_id else None
-    access: Access | None = None
-    if skill_name is not None:
-        row = await library_db.find_skill_item(member.org.id, user_id, skill_name)
-    else:
-        _, access = await _reach_content(thread, artifact, user_id)
-        row = await library_db.find_item(thread_id=thread, artifact_id=artifact)
-    if row is not None and row["org_id"] != member.org.id:
-        row = None
-    # DALTON-HOOK(share-redaction): redact title & summary on single published lookup
-    if row is not None:
-        from src.dalton.share_redaction import redact_org_library_rows
-
-        row = (await redact_org_library_rows([row]))[0]
-    lookup = PublishedLookup(
-=======
     row = await library_db.find_skill_item(member.org.id, user_id, skill_name)
     return PublishedLookup(
->>>>>>> upstream/main
         item=LibraryItem(**_item(row, user_id)) if row else None,
         can_publish=member.policy.allows(ORG_LIBRARY_PUBLISH),
     )
@@ -246,33 +209,9 @@ async def publish_item(request: PublishRequest, user_id: CurrentUserId) -> Libra
     # The rule's own act names the knowledge base, which it also gates.
     member.policy.require(ORG_LIBRARY_PUBLISH, "Publishing a skill to the organization")
     title, summary = library.cleaned(request.title, request.summary)
-<<<<<<< HEAD
-    if request.kind == "skill":
-        row = await library.publish_skill(
-            member.org.id, user_id, request.skill_name or "", title, summary
-        )
-        # DALTON-HOOK(share-redaction): route all org-library write responses through unified redaction exit
-        from src.dalton.share_redaction import redact_org_library_rows
-
-        row = (await redact_org_library_rows([row]))[0]
-        return LibraryItem(**_item(row, user_id))
-    target_id = str(request.target_id)
-    thread_id, artifact_id = (
-        (target_id, None) if request.kind == "thread" else (None, target_id)
-    )
-    artifact, access = await _reach_content(thread_id, artifact_id, user_id)
-    row = await library.publish_target(
-        member.org.id, user_id, request.kind, target_id,
-        access=access, artifact=artifact, title=title, summary=summary,
-=======
     row = await library.publish_skill(
         member.org.id, user_id, request.skill_name or "", title, summary
->>>>>>> upstream/main
     )
-    # DALTON-HOOK(share-redaction): redact title & summary on publish write response
-    from src.dalton.share_redaction import redact_org_library_rows
-
-    row = (await redact_org_library_rows([row]))[0]
     return LibraryItem(**_item(row, user_id))
 
 
@@ -288,10 +227,6 @@ async def install_skill(item_id: UUID, user_id: CurrentUserId) -> LibraryItem:
     """
     member = await _member(user_id)
     row = await library.install_skill(member.org.id, user_id, str(item_id))
-    # DALTON-HOOK(share-redaction): pass through unified library row redactor
-    from src.dalton.share_redaction import redact_org_library_rows
-
-    row = (await redact_org_library_rows([row]))[0]
     return LibraryItem(**_item(row, user_id))
 
 
@@ -305,10 +240,6 @@ async def edit_item(
     row = await library.edit_item(
         member.org.id, user_id, str(item_id), request.title, request.summary
     )
-    # DALTON-HOOK(share-redaction): redact title & summary on edit write response
-    from src.dalton.share_redaction import redact_org_library_rows
-
-    row = (await redact_org_library_rows([row]))[0]
     return LibraryItem(**_item(row, user_id))
 
 
@@ -333,29 +264,12 @@ async def list_for_console(
     cursor: str | None = None,
     limit: int = Query(default=library_db.PAGE_SIZE, ge=1, le=100),
 ) -> ServiceLibraryPage:
-<<<<<<< HEAD
-    """Every item of the organization, newest first, those a member cannot
-    open now (``listed`` false) included, for its owners and admins to
-    moderate. Read whatever the flags say now: the items are the
-    organization's."""
-    try:
-        rows, next_cursor = await library_db.list_items(
-            org_id, kind=kind, cursor=cursor, limit=limit, listed_only=False
-        )
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid cursor")
-    # DALTON-HOOK(share-redaction): redact titles & summaries on console service list
-    from src.dalton.share_redaction import redact_org_library_rows
-
-    rows = await redact_org_library_rows(rows)
-=======
     """Every skill of the organization, newest first, for its owners and
     admins to moderate. Read whatever the flags say now: the items are the
     organization's. A thread or file filter, retired, answers an empty page."""
     if kind not in (None, "skill"):
         return ServiceLibraryPage(items=[], next_cursor=None)
     rows, next_cursor = await _page(org_id, viewer=None, cursor=cursor, limit=limit)
->>>>>>> upstream/main
     return ServiceLibraryPage(
         items=[
             ServiceLibraryItem(**_item(row, None), publisher_id=row["publisher_id"])

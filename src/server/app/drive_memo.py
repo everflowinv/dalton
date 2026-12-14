@@ -13,11 +13,7 @@ from fastapi import APIRouter, Query, Request
 from src.server.app.drive import (
     ReadPrincipal,
     WritePrincipal,
-<<<<<<< HEAD
-    _actor,
     _DriveGateRoute,  # DALTON-HOOK(drive-kill-switch)
-=======
->>>>>>> upstream/main
     _entries_out,
     _entry_out,
     _named,

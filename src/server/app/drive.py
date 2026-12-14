@@ -25,14 +25,9 @@ from collections.abc import Iterable
 from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import urlencode
 
-<<<<<<< HEAD
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse  # DALTON-HOOK(drive-kill-switch)
 from fastapi.routing import APIRoute  # DALTON-HOOK(drive-kill-switch)
-=======
-from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import StreamingResponse
->>>>>>> upstream/main
 
 from src.config.core import get_infrastructure_config
 from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-kill-switch)

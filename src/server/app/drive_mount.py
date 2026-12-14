@@ -288,14 +288,9 @@ async def list_spaces(request: Request, identity: LivefsIdentity = Depends(_call
     ``read_only``, since every change to it is refused but a publish. A
     shared workspace's holder reaches knowledge bases only."""
     try:
-<<<<<<< HEAD
         # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
         await _refuse_if_cross_user(request, identity)
-        await drive.require(identity.user_id)
-        found = await drive.spaces(identity.user_id)
-=======
         found = await drive.open_spaces(identity.user_id, "all")
->>>>>>> upstream/main
     except DriveError as exc:
         return _error(exc)
     return {

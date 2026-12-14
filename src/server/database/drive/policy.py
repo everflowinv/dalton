@@ -48,57 +48,41 @@ def la_drive(folder: str, *words: str) -> str:
 #: ``history``: each version of the files ``%(ids)s`` with its ``role`` and
 #: whether it is ``small`` enough to be kept as an undo copy (``%(max)s``,
 #: the rule's ``max_bytes``; null keeps every size). Used as a CTE.
-<<<<<<< HEAD
 # DALTON-HOOK(drive-long-history): ordinary Drive files retain pre-#890 long history
 # (every version for text; up to keep_max versions under max_bytes for keep_days for binary)
-# instead of upstream #890's 7-day single-copy undo window.
-HISTORY_SQL = """
+# instead of upstream #890's 7-day single-copy undo window; knowledge bases follow upstream's
+# rule before ordinary files.
+HISTORY_SQL = f"""
     _ranked AS (
-        SELECT v.entry_id, v.seq, v.sha256, v.is_text,
-               (%(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint) AS small,
+        SELECT v.entry_id, v.seq, v.sha256, v.is_text, z.small,
                COALESCE(m.is_memo, false) AS memo,
+               s.kind IN {KB_KINDS_SQL} AS kb,
                e.head_seq, m.final_seq, COALESCE(m.kept_through_seq, 0) AS kept_through_seq,
                lead(v.created_at) OVER (PARTITION BY v.entry_id ORDER BY v.seq) AS replaced_at,
                count(*) FILTER (
                    WHERE v.seq <> e.head_seq
                      AND NOT v.is_text
-                     AND (%(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint)
+                     AND z.small
                      AND NOT COALESCE(m.is_memo, false)
                      AND v.seq > COALESCE(m.kept_through_seq, 0)
                ) OVER (
                    PARTITION BY v.entry_id ORDER BY v.seq DESC
                    ROWS UNBOUNDED PRECEDING
                ) AS bin_rank
-=======
-HISTORY_SQL = f"""
-    history AS (
-        SELECT v.entry_id, v.seq, v.sha256, z.small,
-               COALESCE(m.is_memo, false) AS memo,
-               CASE
-                   WHEN v.seq = e.head_seq THEN 'head'
-                   WHEN v.seq = m.final_seq THEN 'final'
-                   WHEN COALESCE(m.is_memo, false)
-                        OR v.seq <= COALESCE(m.kept_through_seq, 0)
-                        OR (s.kind IN {KB_KINDS_SQL} AND z.small) THEN 'record'
-                   WHEN v.seq = max(v.seq) FILTER (
-                            WHERE v.seq <> e.head_seq AND v.seq > COALESCE(m.kept_through_seq, 0))
-                            OVER (PARTITION BY v.entry_id)
-                        AND z.small THEN 'undo'
-                   ELSE 'spare'
-               END AS role
->>>>>>> upstream/main
           FROM drive_versions v
           JOIN drive_entries e ON e.entry_id = v.entry_id
           JOIN drive_spaces s ON s.space_id = v.space_id
           LEFT JOIN drive_memos m ON m.entry_id = v.entry_id
-<<<<<<< HEAD
+          CROSS JOIN LATERAL (
+              SELECT %(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint AS small) z
          WHERE v.entry_id = ANY(%(ids)s::uuid[])),
     history AS (
         SELECT entry_id, seq, sha256, small, memo, replaced_at,
                CASE
                    WHEN seq = head_seq THEN 'head'
                    WHEN seq = final_seq THEN 'final'
-                   WHEN memo OR seq <= kept_through_seq THEN 'record'
+                   WHEN memo OR seq <= kept_through_seq OR (kb AND small) THEN 'record'
+                   WHEN kb THEN 'spare'
                    WHEN is_text THEN 'history'
                    WHEN small
                         AND (%(keep)s::int IS NULL OR bin_rank <= %(keep)s::int)
@@ -108,11 +92,6 @@ HISTORY_SQL = f"""
                    ELSE 'spare'
                END AS role
           FROM _ranked)
-=======
-          CROSS JOIN LATERAL (
-              SELECT %(max)s::bigint IS NULL OR v.byte_len < %(max)s::bigint AS small) z
-         WHERE v.entry_id = ANY(%(ids)s::uuid[]))
->>>>>>> upstream/main
 """
 
 #: The roles a clear drops: every version but the head and a memo's final.
