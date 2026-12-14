@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import * as toastModule from '@/components/ui/use-toast';
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import type { Automation, DeliveryOptions } from '@/types/automation';
@@ -21,7 +22,12 @@ vi.mock('@/lib/dalton/reportDeliveryConfirmation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/dalton/reportDeliveryConfirmation')>();
   return {
     ...actual,
-    precheckReportDeliveryConfirmation: confirmMocks.precheck,
+    precheckReportDeliveryConfirmation: (
+      body: import('@/lib/dalton/reportDeliveryConfirmation').ReportDeliveryConfirmRequest,
+    ) =>
+      Promise.resolve(confirmMocks.precheck(body)).catch((err: unknown) => {
+        throw actual.markReportDeliveryPrecheckError(err);
+      }),
     issueReportDeliveryConfirmation: confirmMocks.issue,
   };
 });
@@ -649,5 +655,110 @@ describe('Automations report delivery confirmation dialog (AD5)', () => {
       failure_targets: ['feishu:chat:oc_example_ops_group'],
     });
     expect(await screen.findByText('Ops Alert Group')).toBeTruthy();
+  });
+
+  it('disables the submit button during precheck, ignores repeat clicks, and shows a single localized toast if precheck rejects', async () => {
+    const deferred: { reject?: (err: unknown) => void } = {};
+    confirmMocks.precheck.mockImplementation(
+      () =>
+        new Promise<never>((_, reject) => {
+          deferred.reject = reject;
+        }),
+    );
+    const toastSpy = vi.spyOn(toastModule, 'toast').mockImplementation(() => ({
+      id: '1',
+      dismiss: vi.fn(),
+      update: vi.fn(),
+    }));
+
+    renderWithProviders(<Automations />, { route: '/automations' });
+    fireEvent.click(await screen.findByText(label('automation:blankAutomation')));
+    fireEvent.change(await screen.findByLabelText(label('common.name')), {
+      target: { value: 'Precheck Error Task' },
+    });
+    fireEvent.change(screen.getByLabelText(label('automation:instruction')), {
+      target: { value: 'Run report.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(label('automation:moreOptions')) }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: label('automation:reportDeliveryConfigure') }),
+    );
+    fireEvent.change(await screen.findByLabelText(label('automation:reportDeliveryConfirmProfile')), {
+      target: { value: 'daily-filing-alert' },
+    });
+    await pickManualTargets(
+      label('automation:reportDeliveryConfirmReportTargets'),
+      'feishu:chat:oc_group_1',
+    );
+
+    const submitBtn = screen.getByRole('button', { name: label('common.create') });
+    const formEl = submitBtn.closest('form')!;
+    fireEvent.click(submitBtn);
+    // Synchronous second submit in the same tick must not fire a second precheck.
+    fireEvent.submit(formEl);
+
+    await waitFor(() => {
+      expect(confirmMocks.precheck).toHaveBeenCalledTimes(1);
+      expect(submitBtn).toBeDisabled();
+      expect(submitBtn).toHaveTextContent(label('common.saving'));
+    });
+
+    // Clicking again while precheck is in flight does not trigger a second precheck.
+    fireEvent.click(submitBtn);
+    fireEvent.submit(formEl);
+    expect(confirmMocks.precheck).toHaveBeenCalledTimes(1);
+
+    deferred.reject?.(
+      Object.assign(new Error('Forbidden'), {
+        response: { status: 403, data: { detail: '后端写死中文详情' } },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy).toHaveBeenCalledWith({
+        variant: 'destructive',
+        description: label('automation:reportDeliveryPrecheckFailed'),
+      });
+      expect(submitBtn).toBeEnabled();
+      expect(submitBtn).toHaveTextContent(label('common.create'));
+    });
+    expect(api.createAutomation).not.toHaveBeenCalled();
+    toastSpy.mockRestore();
+  });
+
+  it('toasts a normal 500 save failure only once via useAutomationMutations', async () => {
+    vi.mocked(api.createAutomation).mockRejectedValueOnce(
+      Object.assign(new Error('Internal Server Error'), {
+        response: { status: 500, data: { detail: 'Internal Server Error' } },
+      }),
+    );
+    const toastSpy = vi.spyOn(toastModule, 'toast').mockImplementation(() => ({
+      id: '1',
+      dismiss: vi.fn(),
+      update: vi.fn(),
+    }));
+
+    renderWithProviders(<Automations />, { route: '/automations' });
+    fireEvent.click(await screen.findByText(label('automation:blankAutomation')));
+    fireEvent.change(await screen.findByLabelText(label('common.name')), {
+      target: { value: 'Plain Failing Task' },
+    });
+    fireEvent.change(screen.getByLabelText(label('automation:instruction')), {
+      target: { value: 'Run report.' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: label('common.create') }));
+
+    await waitFor(() => {
+      expect(api.createAutomation).toHaveBeenCalledTimes(1);
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(toastSpy).toHaveBeenCalledWith({
+      variant: 'destructive',
+      description: 'Internal Server Error',
+    });
+    expect(confirmMocks.precheck).not.toHaveBeenCalled();
+    toastSpy.mockRestore();
   });
 });
