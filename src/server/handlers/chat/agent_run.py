@@ -285,7 +285,9 @@ async def astream_agent_workflow(
         or (run_metadata or {}).get("workspace_owner_id")
         or user_id
     )
-    is_colleague_turn = (not identity.shared) and (workspace_owner_id != str(user_id))
+    from src.dalton.sharing import is_colleague_workspace_turn
+
+    is_colleague_turn = is_colleague_workspace_turn(shared=identity.shared, sender_id=user_id, workspace_owner_id=workspace_owner_id)
     # DALTON-HOOK(watchlist): strip personal watchlist context when turn does not use caller's own data
     from src.dalton.watchlist.privacy import sanitize_turn_watchlist_context
 
@@ -565,6 +567,8 @@ async def astream_agent_workflow(
                 )
                 fork_start = ForkTurnStart.read(prior_thread.fork, request, prior_thread.title)
                 saved_from = await read_saved_from_thread(request, user_id)
+                from src.dalton.sharing import turn_reports_back_own_data
+
                 turn_context = build_turn_context(
                     request,
                     prior_thread,
@@ -577,8 +581,7 @@ async def astream_agent_workflow(
                     home_away=home.away,
                     home_back=home.back,
                     saved_from_thread_id=saved_from,
-                    # DALTON-HOOK(disable-message-agent): message_agent is not bound in either profile, so omit its reports_back clause too
-                    own_data=False,
+                    own_data=turn_reports_back_own_data(identity, workspace_owner_id, user_id),  # DALTON-HOOK(colleague-dispatch): colleague turns omit the message_agent reports_back clause
                 )
 
                 query_type, fork = _resolve_fork(request=request, thread_id=thread_id)
