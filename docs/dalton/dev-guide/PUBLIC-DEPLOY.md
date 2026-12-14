@@ -58,7 +58,7 @@
 
 | 服务 | 宿主机绑定地址 | 容器端口 | 说明 |
 |---|---|---|---|
-| `edge` (Caddy) | `127.0.0.1:8088` | `8088` | Tailscale Funnel `8443` 唯一转发目标 |
+| `edge` (Caddy) | `127.0.0.1:8088` / `127.0.0.1:8089` | `8088` / `8089` | `8088` 是 Tailscale Funnel `8443` 的转发目标（主站）；`8089` 接收经 Tailscale 转来的应用预览请求（见 [OPERATIONS.md §5.1](../OPERATIONS.md)） |
 | `backend` (FastAPI) | `127.0.0.1:8000` (`!override`) | `8000` | 覆盖 `docker-compose.yml` 的 `0.0.0.0:8000`，仅本机与容器网可达 |
 | `frontend` (Vite dev) | `127.0.0.1:5173` (`!override`) | `5173` | 覆盖 `docker-compose.yml` 的 `0.0.0.0:5173`，仅本机开发调试用 |
 | `postgres` | `127.0.0.1:5432` | `5432` | 数据库（仅本机可达） |
@@ -80,7 +80,7 @@
   docker compose version
   docker compose -f docker-compose.yml -f docker-compose.dalton.yml config
   ```
-  在展开后的 `config` 输出中确认 `backend`、`frontend`、`edge` 的 `ports` 均只有一条规则且包含 `host_ip: 127.0.0.1`。
+  在展开后的 `config` 输出中确认 `backend`、`frontend` 的 `ports` 各有一条规则，`edge` 有 `8088` 和 `8089` 两条规则，全部包含 `host_ip: 127.0.0.1`。
 
 ### 2.2 `.env` 必填变量
 除 [`AUTH-DEPLOY.md`](AUTH-DEPLOY.md) §1 所列的前后端认证变量（`DALTON_AUTH_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`、`INTERNAL_SERVICE_TOKEN`、`VITE_DALTON_AUTH=supabase`、`VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`；管理员 / 成员名单在数据库「设置 → 团队管理 → 成员与权限」维护，凭据持有人见 `dalton_credential_holder`）外，建议在 `.env` 中设置：
@@ -199,7 +199,7 @@ tailscale funnel status
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `X-Frame-Options: SAMEORIGIN`
   - `-Server`（隐藏 `Server: Caddy` 标识）
-- **不启用 `Strict-Transport-Security` (HSTS)**：TLS 在 Tailscale Funnel 层终止，Caddy 仅在宿主机 `127.0.0.1:8088` 提供明文 HTTP。
+- **不启用 `Strict-Transport-Security` (HSTS)**：主站 TLS 在 Tailscale Funnel 终止、应用预览 TLS 在香港边缘服务器终止，Caddy 仅在宿主机 `127.0.0.1:8088`（主站）和 `127.0.0.1:8089`（应用预览）提供明文 HTTP。
 - **后续演进项：`Content-Security-Policy` (CSP)**：
   - 待后续补齐白名单后再启用，保证现有前端脚本与编辑器正常运行。
   - 原因：`web/index.html` 包含内联的 stale-build 恢复 IIFE 脚本、locale 预加载脚本及窗口拖拽样式，且前端包含 Monaco Editor、PDF.js Web Worker / WebAssembly (`wasm`) 与运行时样式注入。后续需盘点完整的内联脚本 SHA-256 hash、`worker-src 'self' blob:`、`script-src 'self' 'wasm-unsafe-eval'` 及 `connect-src 'self' https://*.supabase.co` 后，先以 `Content-Security-Policy-Report-Only` 观察无误再正式开启。
@@ -212,6 +212,7 @@ tailscale funnel status
    ```bash
    tailscale funnel --https=8443 off
    tailscale serve --https=8443 off
+   tailscale serve --tcp=8089 off   # 应用预览入口
    ```
 2. **停止 Caddy 网关容器**：
    ```bash
@@ -239,11 +240,11 @@ tailscale funnel status
   docker compose -f docker-compose.yml -f docker-compose.dalton.yml logs --tail=50 edge
   ```
   确认 `/ws/v1/market-data/aggregates/stock` 请求日志中查询参数显示为 `token=REDACTED`，无明文 token。
-- [ ] **局域网仅限本机回环访问 8000 / 5173 / 8088**：
+- [ ] **局域网仅限本机回环访问 8000 / 5173 / 8088 / 8089**：
   - 在本机执行：
     ```bash
-    lsof -nP -iTCP:8000 -iTCP:5173 -iTCP:8088 -sTCP:LISTEN
+    lsof -nP -iTCP:8000 -iTCP:5173 -iTCP:8088 -iTCP:8089 -sTCP:LISTEN
     ```
-    确认监听地址全部为 `127.0.0.1:8000`、`127.0.0.1:5173`、`127.0.0.1:8088`（无 `*:8000` 或 `*:5173`）。
+    确认监听地址全部为 `127.0.0.1:8000`、`127.0.0.1:5173`、`127.0.0.1:8088`、`127.0.0.1:8089`（无 `*:8000` 或 `*:5173`）。
   - 从同一局域网的另一台设备访问 `http://<本机局域网IP>:8000` 与 `http://<本机局域网IP>:5173`，确认连接被拒绝。
 - [ ] **公网回归验证**：通过 `https://<主机名>.<tailnet>.ts.net:8443` 访问登录页、白名单账号登录、非白名单账号 403 拦截、密码重置邮件跳转 `/reset-password` 正常。

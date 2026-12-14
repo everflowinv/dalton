@@ -1,10 +1,22 @@
 # Dalton public edge gateway (Tailscale Funnel :8443 -> 127.0.0.1:8088 -> Caddy)
 # TLS terminates at Tailscale Funnel; Caddy serves plain HTTP on 127.0.0.1:8088.
+# Preview subdomains arrive on 127.0.0.1:8089 from a separate TLS entry (see the :8089 block).
 {
 	auto_https off
 	admin off
 	servers {
 		trusted_proxies static private_ranges
+	}
+	# Error and reverse-proxy entries carry the request Host and headers (Origin, Referer);
+	# on the :8089 preview site these hold the capability token, so the default logger drops them.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>host delete
+				request>headers delete
+			}
+		}
 	}
 }
 
@@ -15,6 +27,7 @@
 	# open an empty gzip stream before handle_errors falls back to static index.html.
 	request_header @share_pages -Accept-Encoding
 
+	# A Referer from a preview page (<port>-<token>.<preview domain>) is redacted whole.
 	# Redact sensitive query params (?token=, ?dl_token=, ?ticket=, ?code=, ?state=) and path share tokens
 	# (/api/v1/public/shared/<token>, /s/<token>, /a/<token>, /og-meta?path=/s/<token>)
 	# in access logs in a single filter layer (Caddy 2.9.1 nested filters do not see
@@ -26,7 +39,7 @@
 			wrap json
 			fields {
 				request>uri regexp `(^/+api/v1/public/shared/+|^/+(?:s|a)/+|[?&]path=(?:/+|%2[fF])(?:s|a)(?:/+|%2[fF]))[^/?&#]+|([?&](?:token|dl_token|ticket|code|state|(?i:(?:r|%[57]2)(?:e|%[46]5)(?:q|%[57]1)(?:_|%5f)(?:i|%[46]9)(?:d|%[46]4)))=)[^&#]+|^/+(?i:(?:(?:\.|%2e)(?:/|%2f)+)*(?:(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)|(?:(?:a|%[46]1)(?:p|%[57]0)(?:i|%[46]9)(?:/|%2f)+(?:v|%[57]6)(?:1|%31)(?:/|%2f)+)?(?:o|%[46]f)(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:/|%2f)+(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)(?:/|%2f)+(?:(?:c|%[46]3)(?:o|%[46]f)(?:n|%[46]e)(?:s|%[57]3)(?:e|%[46]5)(?:n|%[46]e)(?:t|%[57]4)|(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:o|%[46]f)(?:r|%[57]2)(?:i|%[46]9)(?:z|%[57]a)(?:e|%[46]5)))(?:(?:/|%2f)[^#]*|\?[^#]*))` `${1}${2}REDACTED`
-				request>headers>Referer regexp `(https?://[^/?#]+(?:/+api/v1/public/shared/+|/+(?:s|a)/+)|[?&]path=(?:/+|%2[fF])(?:s|a)(?:/+|%2[fF]))[^/?&#]+|([?&](?:token|dl_token|ticket|code|state|(?i:(?:r|%[57]2)(?:e|%[46]5)(?:q|%[57]1)(?:_|%5f)(?:i|%[46]9)(?:d|%[46]4)))=)[^&#]+|https?://[^/?#]+/+(?i:(?:(?:\.|%2e)(?:/|%2f)+)*(?:(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)|(?:(?:a|%[46]1)(?:p|%[57]0)(?:i|%[46]9)(?:/|%2f)+(?:v|%[57]6)(?:1|%31)(?:/|%2f)+)?(?:o|%[46]f)(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:/|%2f)+(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)(?:/|%2f)+(?:(?:c|%[46]3)(?:o|%[46]f)(?:n|%[46]e)(?:s|%[57]3)(?:e|%[46]5)(?:n|%[46]e)(?:t|%[57]4)|(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:o|%[46]f)(?:r|%[57]2)(?:i|%[46]9)(?:z|%[57]a)(?:e|%[46]5)))(?:(?:/|%2f)[^#]*|\?[^#]*))` `${1}${2}REDACTED`
+				request>headers>Referer regexp `^https?://[0-9]+-[^/?#.]+\.[^#]*|(https?://[^/?#]+(?:/+api/v1/public/shared/+|/+(?:s|a)/+)|[?&]path=(?:/+|%2[fF])(?:s|a)(?:/+|%2[fF]))[^/?&#]+|([?&](?:token|dl_token|ticket|code|state|(?i:(?:r|%[57]2)(?:e|%[46]5)(?:q|%[57]1)(?:_|%5f)(?:i|%[46]9)(?:d|%[46]4)))=)[^&#]+|https?://[^/?#]+/+(?i:(?:(?:\.|%2e)(?:/|%2f)+)*(?:(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)|(?:(?:a|%[46]1)(?:p|%[57]0)(?:i|%[46]9)(?:/|%2f)+(?:v|%[57]6)(?:1|%31)(?:/|%2f)+)?(?:o|%[46]f)(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:/|%2f)+(?:m|%[46]d)(?:c|%[46]3)(?:p|%[57]0)(?:/|%2f)+(?:(?:c|%[46]3)(?:o|%[46]f)(?:n|%[46]e)(?:s|%[57]3)(?:e|%[46]5)(?:n|%[46]e)(?:t|%[57]4)|(?:a|%[46]1)(?:u|%[57]5)(?:t|%[57]4)(?:h|%[46]8)(?:o|%[46]f)(?:r|%[57]2)(?:i|%[46]9)(?:z|%[57]a)(?:e|%[46]5)))(?:(?:/|%2f)[^#]*|\?[^#]*))` `${1}${2}REDACTED`
 				request>headers>Authorization delete
 				request>headers>Cookie delete
 				resp_headers>Location delete
@@ -275,6 +288,31 @@
 	}
 
 	# 7. All other paths / methods outside /api/*, /ws/*, and static GET/HEAD return 404.
+	handle {
+		respond 404
+	}
+}
+
+# Preview subdomains (<port>-<token>.<preview domain> and artifact-<id>.<preview domain>).
+# A TLS entry for the preview domain forwards plain HTTP here with the original Host;
+# the backend's preview proxy claims requests by that Host. The preview domain is the
+# host of PREVIEW_PROXY_BASE_URL, the same variable the backend reads; while it is unset
+# every request here gets 404; the configured URL has no trailing dot. A separate site so
+# none of the :8088 headers, static files or SPA fallback apply. No access log; the default
+# logger drops Host and headers (global options): the capability token is in the hostname.
+# No encode: the proxy passes the app's own encoding through.
+:8089 {
+	@preview_hosts expression `"{$PREVIEW_PROXY_BASE_URL:}" != "" && {host}.lowerAscii().endsWith("." + "{$PREVIEW_PROXY_BASE_URL:}".lowerAscii().split("://")[1].split("/")[0].split(":")[0])`
+	handle @preview_hosts {
+		request_header -X-Service-Token
+		request_header -X-User-Id
+		reverse_proxy backend:8000 {
+			header_up -X-Service-Token
+			header_up -X-User-Id
+			flush_interval -1
+		}
+	}
+
 	handle {
 		respond 404
 	}
