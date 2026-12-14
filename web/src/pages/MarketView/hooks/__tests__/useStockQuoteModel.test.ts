@@ -140,7 +140,8 @@ describe('deriveStockQuote', () => {
     expect(q.headline).toEqual({ price: 101.23, change: 1.23, pct: 1.23, tone: 'positive' });
   });
 
-  it('includes the early trade in the change cell while the headline keeps the regular move', () => {
+  // DALTON-HOOK(extended-hours-quotes): outer price/change/tone stay on regular close in pre-market; pre-market trade stays in ext.
+  it('keeps outer price on regular close while preserving the early trade in ext', () => {
     const q = deriveStockQuote({
       ...base,
       marketStatus: { market: 'extended-hours', earlyHours: true },
@@ -149,9 +150,11 @@ describe('deriveStockQuote', () => {
       realTimePrice: { ...row, price: 95, change: -5, changePercent: -5 },
     });
     expect(q.headline).toMatchObject({ price: 95, pct: -5, tone: 'negative' });
-    expect(q.price).toBeCloseTo(96.9);
-    expect(q.changePercent).toBeCloseTo(2);
-    expect(q.tone).toBe('positive');
+    expect(q.price).toBe(95);
+    expect(q.change).toBe(-5);
+    expect(q.changePercent).toBe(-5);
+    expect(q.tone).toBe('negative');
+    expect(q.ext).toMatchObject({ type: 'pre', price: 96.9, change: 1.9, pct: 2 });
   });
 
   it('headlines the settled close after hours and keeps the session move in ext', () => {
@@ -194,10 +197,7 @@ describe('deriveStockQuote', () => {
     expect(preQ.headline.tone).toBe('negative');
     expect(preQ.ext?.price).toBe(322.26);
     expect(preQ.ext?.pct).toBeCloseTo(0.4676, 4);
-    expect(preQ.price).toBe(322.26);
-    expect(preQ.change).toBeCloseTo(1.5, 4);
-    expect(preQ.changePercent).toBeCloseTo(0.4676, 4);
-    expect(preQ.tone).toBe('positive');
+    expect(preQ.price).toBe(320.76);
 
     // DALTON-HOOK(extended-hours-quotes): Verify after-hours GOOG derivation remains unchanged.
     const postQ = deriveStockQuote({

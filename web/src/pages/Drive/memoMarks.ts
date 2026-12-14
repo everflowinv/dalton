@@ -80,7 +80,7 @@ export interface FileView {
  */
 export function resolveFileView(
   entry: DriveEntry | undefined, at: FileAddress, editing: boolean, kept?: readonly number[] | null,
-  /** Every version is kept and may be shown, memo or not: a knowledge base's file. */
+  /** Kept for upstream signature parity; DALTON-HOOK(drive-long-history) retains versions on ordinary files too. */
   _keepsVersions = false,
 ): FileView {
   const state = memoState(entry);

@@ -171,9 +171,6 @@ export function deriveStockQuote({
       ? { price: ext.settledClose, change: ext.settledChange, pct: ext.settledChangePct, tone: ext.settledTone }
       : { price, change, pct: changePercent, tone };
   }
-  // Before the open, the row can still price yesterday's session. The
-  // change including extended hours follows this morning's trade.
-  const early = ext?.type === 'pre' ? ext : null;
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
   const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
@@ -189,11 +186,12 @@ export function deriveStockQuote({
   const quoteFreshness = snapshot?.freshness ?? null;
   const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
 
+  // DALTON-HOOK(extended-hours-quotes): keep outer price/change/changePercent/tone on regular values in pre-market; pre-market trade stays in `ext`.
   return {
-    price: early ? early.price : price,
-    change: early ? early.change : change,
-    changePercent: early ? early.pct : changePercent,
-    tone: early ? toneOf(early.change ?? early.pct) : tone, // DALTON-HOOK(extended-hours-quotes)
+    price,
+    change,
+    changePercent,
+    tone,
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,

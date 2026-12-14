@@ -37,6 +37,11 @@ _STUB_MIN_FULL_LEN = 5000     # ...on a non-trivial page => listing/index stub
 _FIGURE_MIN_SAMPLE = 8        # only trust the figure ratio above this many figures
 _FIGURE_KEEP_RATIO = 0.65     # retaining fewer than this fraction => body dropped
 
+# DALTON-HOOK(heavy-compute-isolation): cap raw HTML input before trafilatura or html-to-markdown parses it.
+# Well above the 400K-char output cap, so a long page still converts in full and
+# the caller's continuation (offset) reads the rest.
+_MAX_INPUT_HTML_CHARS = 2_000_000
+
 # Images that carry no text yet run to tens of KB once converted: an inline
 # <svg> (icon sprites), which html-to-markdown re-encodes as a base64 data: URI
 # image, and an <img> already inlined as one. Left in, they bloat the page and
@@ -112,6 +117,20 @@ class Markdown(NamedTuple):
     full_page: bool = False
 
 
+def _cap_input_html(html: str, trace: Trace) -> str:
+    # DALTON-HOOK(heavy-compute-isolation): truncate the INPUT before any
+    # parser sees it. A cap applied only to the converted output let a huge
+    # page drive unbounded parse cost first (trafilatura and the full-page
+    # converter both walk the whole DOM); 2M source chars bound that work.
+    if len(html) <= _MAX_INPUT_HTML_CHARS:
+        return html
+    trace(
+        f"input HTML {len(html)} chars exceeds cap — truncating to "
+        f"{_MAX_INPUT_HTML_CHARS} before parsing"
+    )
+    return html[:_MAX_INPUT_HTML_CHARS]
+
+
 def to_markdown(html: str, *, trace: Trace = _silent) -> str:
     return extract_markdown(html, trace=trace).text
 
@@ -126,6 +145,7 @@ def extract_markdown(html: str, *, trace: Trace = _silent) -> Markdown:
     trafilatura returns an index/listing stub or drops most of the page's financial
     figures. A stdlib text extractor is the last resort.
     """
+    html = _cap_input_html(html, trace)  # DALTON-HOOK(heavy-compute-isolation)
     extracted = _try_trafilatura(html, trace)
     full = _try_full_page(html, trace)
 
@@ -165,6 +185,7 @@ def to_text(html: str) -> str:
     """Plain-text extraction of the main article (no markdown formatting)."""
     import trafilatura
 
+    html = _cap_input_html(html, _silent)  # DALTON-HOOK(heavy-compute-isolation)
     return trafilatura.extract(html, output_format="txt") or ""
 
 

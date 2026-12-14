@@ -84,9 +84,6 @@ _MAX_FULL_PAGE_CHARS = 400_000
 
 def _html_to_markdown(html: str) -> str:
     """Bound noisy fallback pages before they reach the direct tool."""
-    if len(html) > _MAX_FULL_PAGE_CHARS:  # DALTON-HOOK(heavy-compute-isolation): cap input HTML before parsing
-        logger.debug("Input HTML %d chars exceeds cap — truncating to %d before parsing", len(html), _MAX_FULL_PAGE_CHARS)
-        html = html[:_MAX_FULL_PAGE_CHARS]
     page = extract_markdown(html, trace=logger.debug)
     if page.full_page and len(page.text) > _MAX_FULL_PAGE_CHARS:
         logger.debug("Truncating full-page fallback of %d characters", len(page.text))

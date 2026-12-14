@@ -92,6 +92,20 @@ def test_flat_opening_print_does_not_manufacture_an_older_close():
     assert pre_market_move(dict(snap, source="langalpha-data"), _NOW) is None
 
 
+# DALTON-HOOK(extended-hours-quotes): same-session chart with rejected previous_close=None must not refill from quote.regularMarketPreviousClose
+def test_pre_market_overlay_does_not_refill_rejected_previous_close():
+    quote = dict(_QUOTE, regularMarketPreviousClose=132.82)
+    snap = _pre_market_snapshot(dict(_CHART, previous_close=None), quote, _NOW)
+    assert snap["previous_close"] is None
+    assert snap["change"] is None
+    assert snap["change_percent"] is None
+    assert snap["regular_trading_change"] is None
+    assert snap["regular_trading_change_percent"] is None
+    assert snap["regular_close"] == 125.57
+    assert snap["early_trading_change"] == pytest.approx(0.14)
+    assert snap["early_trading_change_percent"] == pytest.approx(0.14 / 125.57 * 100)
+
+
 @pytest.mark.parametrize("invalid", [
     {"regularMarketTime": _CLOSE - 86400}, {"regularMarketTime": None}, {"regularMarketPrice": None},
     {"preMarketTime": _EARLY - 86400}, {"preMarketTime": int(_at("2026-12-11 03:59", _NY).timestamp())},

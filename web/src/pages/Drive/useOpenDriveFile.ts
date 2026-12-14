@@ -13,11 +13,10 @@ import { useDriveEditor } from './useDriveEditor';
 export function useOpenDriveFile(space: string | null, file: string | null, at: FileAddress, listed?: DriveEntry, keepsVersions = false) {
   const entry = useDriveEntry(space, file, listed);
   const fileEntry = entry.data?.kind === 'file' ? entry.data : undefined;
-  // The address as the open file reads it; what it names and the file does
-  // not have (a version on a plain file, the head as a version, a tab it has
-  // no view for) is dropped from the address by the caller.
-  // DALTON-HOOK(drive-long-history): query versions for ordinary files too so their
-  // long history list, old-version deep links (?v=), and restore bar work.
+  // DALTON-HOOK(drive-long-history): the address as the open file reads it;
+  // ordinary files also retain long history, old-version deep links (?v=), and
+  // the restore bar, so only the head as a version or an unsupported tab is
+  // dropped from the address by the caller.
   const versions = useDriveVersions(space, fileEntry?.id ?? null, !!fileEntry);
   const kept = versions.data?.versions.map((v) => v.seq);
   const shown = resolveFileView(fileEntry, at, false, kept, keepsVersions);

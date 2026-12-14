@@ -260,7 +260,7 @@ def _pre_market_snapshot(
     stamp = chart.get("as_of")
     previous = _finite(quote.get("regularMarketPreviousClose"))
     if stamp and opened <= stamp < traded and datetime.fromtimestamp(stamp / 1000, _ET).date() == session:
-        previous = chart.get("previous_close") or previous
+        previous = chart.get("previous_close")  # DALTON-HOOK(extended-hours-quotes): keep Dalton-rejected None instead of refilling from unvalidated Yahoo regularMarketPreviousClose
     else:
         volume = _finite(quote.get("regularMarketVolume"))
         chart = {

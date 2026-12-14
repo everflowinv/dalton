@@ -17,8 +17,8 @@ import { ZERO_USAGE } from '../../../utils/tokenUsage';
 import ChatTabBody from '../../filePanel/ChatTabBody';
 import { createChatSession } from '../../filePanel/chatSession';
 import { createTranscriptStore } from '../../filePanel/transcriptStore';
-import { SubagentTranscript } from '../SubagentTranscript';
-import type { AgentInfo, SubagentMessage } from '../types';
+import { SubagentTranscript } from '../../chatView/SubagentTranscript';
+import type { AgentInfo, SubagentMessage } from '../../chatView/types';
 
 vi.mock('@/hooks/useUser', () => ({
   useUser: () => ({ user: null }),

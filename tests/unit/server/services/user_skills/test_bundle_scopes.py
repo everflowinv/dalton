@@ -82,6 +82,7 @@ def db(monkeypatch):
 
     # The owner's features as no account read answers them: no skill is
     # withheld for a feature here.
+    # DALTON-HOOK(wakeups): use create_autospec instead of AsyncMock for audience.owner_flags stub
     monkeypatch.setattr(
         audience, "owner_flags", create_autospec(audience.owner_flags, return_value=None)
     )

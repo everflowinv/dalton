@@ -471,6 +471,7 @@ async def _compute_skills_module(
                 build_lock_entry,
             )
 
+            # DALTON-HOOK(standalone-core): hash capability-assembled SKILL.md bytes for lock entry
             content_hash = (
                 f"sha256:{sha256_assembled_file(skill_dir / 'SKILL.md', discovered_servers=discovered_servers)}"
             )

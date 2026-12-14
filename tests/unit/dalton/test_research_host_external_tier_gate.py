@@ -3514,10 +3514,10 @@ async def test_warm_sandbox_cooldown_bypassed_on_demotion_consecutive_acquires(
             create_autospec(cm_lifecycle.refuse_machine_use, return_value=None),
         )
         monkeypatch.setattr(
-            "src.server.services.ssh_computers.refuse_if_tunnel_down",
+            "src.server.services.ssh_tunnel_reach.refuse_if_tunnel_down",
             create_autospec(
                 __import__(
-                    "src.server.services.ssh_computers",
+                    "src.server.services.ssh_tunnel_reach",
                     fromlist=["refuse_if_tunnel_down"],
                 ).refuse_if_tunnel_down,
                 return_value=None,
