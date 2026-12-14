@@ -34,19 +34,12 @@ const routeChunks = {
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
     'automation', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
   ]),
-<<<<<<< HEAD
   // DALTON-HOOK(monitors): Monitors primary section chunk (also reaches providerLabels/freshness & McpPrimitives)
   monitors: withCopy(() => import('../../pages/Monitors/Monitors'), ['marketView', 'mcp', 'monitors']),
-  library: withCopy(() => import('../../pages/Library/Library'), ['mcp']),
-  drive: withCopy(() => import('../../pages/Drive/Drive'), [
-    'drive', 'filePanel', 'mcp', 'pageViewer', 'toolArtifact',
-  ]),
-=======
   // The knowledge base's former addresses, which forward to the Drive.
   knowledge: driveChunk,
   library: driveChunk,
   drive: driveChunk,
->>>>>>> upstream/main
   plugins: pluginsChunk,
   // DALTON-HOOK(i18n): Settings reaches McpPrimitives ('mcp') and Dalton-owned integrations copy ('daltonIntegrations') in Dalton chunk graph
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
@@ -58,11 +51,7 @@ const routeChunks = {
 
 const ChatAgent = lazyWithMotion(routeChunks.chat);
 const Automations = lazyWithMotion(routeChunks.automations);
-<<<<<<< HEAD
 const Monitors = lazyWithMotion(routeChunks.monitors); // DALTON-HOOK(monitors)
-const Library = lazyWithMotion(routeChunks.library);
-=======
->>>>>>> upstream/main
 const Drive = lazyWithMotion(routeChunks.drive);
 // The knowledge base's former addresses, which read the bases to forward into the Drive.
 const KnowledgeRedirect = preloadableLazy(() => import('../../pages/Knowledge/KnowledgeRedirect'));
@@ -104,13 +93,9 @@ const warmKnowledgeRedirect = () =>
 const basePreloads = {
   chat: ChatAgent.preload,
   automations: Automations.preload,
-<<<<<<< HEAD
   monitors: Monitors.preload, // DALTON-HOOK(monitors)
-  library: Library.preload,
-=======
   knowledge: warmKnowledgeRedirect,
   library: warmKnowledgeRedirect,
->>>>>>> upstream/main
   drive: Drive.preload,
   plugins: Plugins.preload,
   settings: Settings.preload,
@@ -186,19 +171,14 @@ function Main() {
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
           <Route path="/automations" element={<Automations />} />
-<<<<<<< HEAD
           {/* DALTON-HOOK(monitors): Monitors list & viewer routes */}
           <Route path="/monitors" element={<Monitors />} />
           <Route path="/monitors/:slug" element={<Monitors />} />
           <Route path="/orders" element={<Navigate to="/dashboard" replace />} /> {/* DALTON-HOOK(hide-trading) */}
-          <Route path="/library" element={<FeatureRoute feature="org_library"><Library /></FeatureRoute>} />
-          <Route path="/drive" element={<FeatureRoute feature="drive"><Drive /></FeatureRoute>} />
-=======
           {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
           <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
           <Route path="/library" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />
           <Route path="/drive" element={<FeatureRoute features={['drive']}><Drive /></FeatureRoute>} />
->>>>>>> upstream/main
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />

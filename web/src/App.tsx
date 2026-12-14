@@ -550,8 +550,8 @@ function AppearanceSync() {
 }
 
 function App() {
-<<<<<<< HEAD
   const { isLoggedIn, isInitialized, userId, needsBootstrap } = useAuth(); // DALTON-HOOK(standalone-core): route unbootstrapped local deployments to /setup/admin
+  const packPublicRoutes = usePackPublicRoutes();
   // DALTON-HOOK(channel-links): preserve validated in-app deep link (?redirect=) across login redirect
   const location = useLocation();
   const requestedPath = inAppPath(`${location.pathname}${location.search}${location.hash}`);
@@ -561,10 +561,6 @@ function App() {
       : APP_ENTRY_PATH;
   const unauthenticatedTarget =
     isDaltonLocalAuth && needsBootstrap ? '/setup/admin' : loginEntryWithRedirect;
-=======
-  const { isLoggedIn, isInitialized, userId } = useAuth();
-  const packPublicRoutes = usePackPublicRoutes();
->>>>>>> upstream/main
 
   useEffect(() => setSentryUser(isLoggedIn ? userId : null), [isLoggedIn, userId]);
 

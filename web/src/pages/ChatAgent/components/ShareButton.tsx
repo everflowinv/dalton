@@ -1,14 +1,10 @@
+import { useState } from 'react'; // DALTON-HOOK(external-share-guard)
 import { Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-<<<<<<< HEAD
-import { cn } from '@/lib/utils';
-import { useIsMobile } from '@/hooks/useIsMobile';
 // DALTON-HOOK(external-share-guard): hide share trigger for external members unless an active share exists to close, and gate unknown identity fail-closed
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useSharedLinks } from '@/hooks/useShareLink';
-=======
->>>>>>> upstream/main
 import { useThreadShareStatus } from '../hooks/useThreadShareStatus';
 import { ThreadSharePanel } from './ThreadSharePanel';
 
@@ -25,6 +21,7 @@ interface ShareButtonProps {
  */
 export default function ShareButton({ threadId, initialIsShared = false, workspaceId = null }: ShareButtonProps) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false); // DALTON-HOOK(external-share-guard)
   // The thread's cached status, shared with every share panel; the thread
   // load's answer stands in until it arrives.
   const { data } = useThreadShareStatus(threadId);
@@ -42,39 +39,21 @@ export default function ShareButton({ threadId, initialIsShared = false, workspa
   // Radix owns dismissal: Escape and an outside press close it, and a keyboard
   // close hands focus back to the trigger.
   return (
-<<<<<<< HEAD
     <Popover open={open} onOpenChange={(next) => { if (!triggerDisabled || !next) setOpen(next); }}>
-=======
-    <Popover>
->>>>>>> upstream/main
       <PopoverTrigger asChild>
         {/* Sized as the files toggle beside it is: the panel's own button
             size on desktop, a touch target on mobile. */}
         <button
           type="button"
-<<<<<<< HEAD
           disabled={triggerDisabled}
           // DALTON-HOOK(mobile-web): ensure mobile share icon button clears 44px touch target
-          className={cn(
-            'transition-colors disabled:cursor-not-allowed',
-            isMobile ? 'p-2 tap-target rounded-md' : 'p-1.5 rounded-[4px]',
-          )}
+          className="tap-target transition-colors p-2 rounded-md md:p-1.5 md:rounded-[4px] enabled:hover:bg-(--color-border-muted) data-[state=open]:bg-(--color-border-muted) disabled:cursor-not-allowed"
           style={{
             color: isShared ? 'var(--color-accent-primary)' : 'var(--color-text-primary)',
-            backgroundColor: open ? 'var(--color-border-muted)' : undefined,
             // DALTON-HOOK(external-share-guard): dim trigger when identity is unconfirmed and no active share exists
             opacity: triggerDisabled ? 0.5 : 1,
           }}
           title={triggerDisabled ? t('share.confirmingIdentity') : t('share.shareConversation')}
-          onMouseEnter={(e) => { if (!open && !triggerDisabled) e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-          onMouseLeave={(e) => { if (!open) e.currentTarget.style.backgroundColor = ''; }}
-=======
-          className="transition-colors p-2 rounded-md md:p-1.5 md:rounded-[4px] hover:bg-(--color-border-muted) data-[state=open]:bg-(--color-border-muted)"
-          style={{
-            color: isShared ? 'var(--color-accent-primary)' : 'var(--color-text-primary)',
-          }}
-          title={t('share.shareConversation')}
->>>>>>> upstream/main
         >
           <Share2 className="size-5 md:size-4" />
         </button>

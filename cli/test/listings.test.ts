@@ -138,7 +138,6 @@ describe("threads cancel", () => {
   });
 });
 
-<<<<<<< HEAD
 // DALTON-HOOK(workspace-dedup): tests for --allow-duplicate, --skip-coverage-suggestion, and 409 hints
 describe("workspaces create", () => {
   const create = workspaces.find((c) => c.words[1] === "create")!;
@@ -227,7 +226,9 @@ describe("workspaces create", () => {
       expect(err.message).toContain("--skip-coverage-suggestion");
       return true;
     });
-=======
+  });
+});
+
 describe("computers list", () => {
   const ssh = (extra: Record<string, unknown>) => ({ host: "h", tunnel: true, tunnel_connected: null, ...extra });
   const rows = [
@@ -255,6 +256,5 @@ describe("computers list", () => {
   it("leaves --json rows whole", async () => {
     const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }), true);
     expect(JSON.parse(text)).toEqual(rows);
->>>>>>> upstream/main
   });
 });

@@ -74,14 +74,9 @@ export function FileBars({ entry, view, viewed, editor, compare, onRestore, onBa
           {t('drive:versions.viewing', { seq: viewed.seq, when: relativeTime(viewed.created_at, locale, now), who: whoLabel(t, viewed.actor) })}
         </DriveBar>
       )}
-<<<<<<< HEAD
-      {!session && entry && state.kind !== 'memo' && view === 'document' && <UndoSave entry={entry} />}
+      {!session && entry && state.kind !== 'memo' && view === 'document' && here.allows.change && <UndoSave entry={entry} />}
       {/* DALTON-HOOK(drive-long-history): show Back to file bar when viewing history record of a plain file or former memo. */}
       {entry && state.kind !== 'memo' && view === 'record' && (
-=======
-      {!session && entry && state.kind !== 'memo' && view === 'document' && here.allows.change && <UndoSave entry={entry} />}
-      {entry && state.kind === 'former' && view === 'record' && (
->>>>>>> upstream/main
         <DriveBar role="status" actions={<HeaderButton variant="ghost" onClick={onBackToDocument}>{t('drive:record.backToFile')}</HeaderButton>}>
           {state.kind === 'former' ? t('drive:record.wasMemo') : t('drive:memo.tabs.record')}
         </DriveBar>

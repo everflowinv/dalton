@@ -1384,17 +1384,6 @@ function PublishReview({ open, workspaceId, path, busyRef, onClose, unshareOnly 
           />
         </label>
         )}
-<<<<<<< HEAD
-        {/* DALTON-HOOK(external-share-guard): hide organization library publish row in unshareOnly or for external/unconfirmed callers */}
-        {!unshareOnly && artifact && identity.status === 'ready' && identity.canActAsOwner && !isExternal && (
-          <LibraryPublishRow
-            target={{ kind: 'file', artifactId: artifact.artifact_id }}
-            linkOn={shared}
-            hint={t('organization.library.publishFileHint')}
-          />
-        )}
-=======
->>>>>>> upstream/main
 
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 pt-1">

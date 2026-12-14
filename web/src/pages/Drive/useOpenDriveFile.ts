@@ -16,15 +16,9 @@ export function useOpenDriveFile(space: string | null, file: string | null, at: 
   // The address as the open file reads it; what it names and the file does
   // not have (a version on a plain file, the head as a version, a tab it has
   // no view for) is dropped from the address by the caller.
-<<<<<<< HEAD
   // DALTON-HOOK(drive-long-history): query versions for ordinary files too so their
   // long history list, old-version deep links (?v=), and restore bar work.
   const versions = useDriveVersions(space, fileEntry?.id ?? null, !!fileEntry);
-=======
-  // A memo's versions, or any file's where each is kept (`keepsVersions`), which
-  // the address may name: one gone is not compared with.
-  const versions = useDriveVersions(space, fileEntry?.id ?? null, keepsVersions || memoState(fileEntry).kind !== 'plain');
->>>>>>> upstream/main
   const kept = versions.data?.versions.map((v) => v.seq);
   const shown = resolveFileView(fileEntry, at, false, kept, keepsVersions);
   const head = useDriveBody(space, fileEntry ?? null, null);

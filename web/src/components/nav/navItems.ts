@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { Blocks, HardDrive, LibraryBig, MessagesSquare, Monitor, Settings, SquarePen, Timer } from 'lucide-react'; // DALTON-HOOK(monitors)
-=======
-import { Blocks, HardDrive, MessagesSquare, Settings, SquarePen, Timer } from 'lucide-react';
->>>>>>> upstream/main
+import { Blocks, HardDrive, MessagesSquare, Monitor, Settings, SquarePen, Timer } from 'lucide-react'; // DALTON-HOOK(monitors)
 import type { LucideIcon } from 'lucide-react';
 import shellParts from 'virtual:packs/shell';
 import { mergeSlot } from '@/packs/merge';
@@ -38,13 +34,8 @@ export interface NavItem {
 const BASE_NAV_ITEMS: NavItem[] = [
   { key: '/chat', icon: MessagesSquare, labelKey: 'sidebar.chatAgent', match: 'prefix', state: RESUME_CHAT },
   { key: '/automations', icon: Timer, labelKey: 'sidebar.automations', match: 'exact-or-sub' },
-<<<<<<< HEAD
   { key: '/monitors', icon: Monitor, labelKey: 'sidebar.monitors', match: 'exact-or-sub' }, // DALTON-HOOK(monitors)
-  { key: '/drive', icon: HardDrive, labelKey: 'sidebar.drive', match: 'exact-or-sub', requires: 'drive' },
-  { key: '/library', icon: LibraryBig, labelKey: 'sidebar.library', match: 'exact-or-sub', requires: 'org_library' },
   // DALTON-HOOK(hide-trading): remove '/orders' from primary navigation
-=======
->>>>>>> upstream/main
   { key: '/plugins', icon: Blocks, labelKey: 'sidebar.plugins', match: 'exact-or-sub' },
   // The knowledge bases are spaces of the Drive, picked from its space menu.
   { key: '/drive', icon: HardDrive, labelKey: 'sidebar.drive', match: 'exact-or-sub', requires: ['drive'] },

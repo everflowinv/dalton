@@ -229,14 +229,9 @@
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
     "menu": "菜单",
-<<<<<<< HEAD
-    "library": "资料库",
     "drive": "Drive",
     "search": "搜索研究 ({{shortcut}})",
     "monitors": "监控面板"
-=======
-    "drive": "Drive"
->>>>>>> upstream/main
   },
   "account": {
     "menuLabel": "账号菜单",

@@ -229,14 +229,9 @@
     "resize": "Resize sidebar",
     "plugins": "Plugins",
     "menu": "Menu",
-<<<<<<< HEAD
-    "library": "Library",
     "drive": "Drive",
     "search": "Search research ({{shortcut}})",
     "monitors": "Monitors"
-=======
-    "drive": "Drive"
->>>>>>> upstream/main
   },
   "account": {
     "menuLabel": "Account menu",

@@ -81,20 +81,15 @@ export interface FileView {
 export function resolveFileView(
   entry: DriveEntry | undefined, at: FileAddress, editing: boolean, kept?: readonly number[] | null,
   /** Every version is kept and may be shown, memo or not: a knowledge base's file. */
-  keepsVersions = false,
+  _keepsVersions = false,
 ): FileView {
   const state = memoState(entry);
   const head = entry?.version ?? null;
   let view: MemoView = 'document';
   // DALTON-HOOK(drive-long-history): ordinary files retain long history, so they also open their record and version deep links.
   if (!editing && state.kind === 'memo') view = at.tab ?? 'document';
-<<<<<<< HEAD
   else if (!editing && at.tab === 'record') view = 'record';
   const named = at.version !== head ? at.version : null;
-=======
-  else if (!editing && state.kind === 'former' && at.tab === 'record') view = 'record';
-  const named = (state.kind !== 'plain' || keepsVersions) && at.version !== head ? at.version : null;
->>>>>>> upstream/main
   const version = view === 'document' || view === 'changes' ? named : null;
   const shown = version ?? head;
   const comparable = at.against !== null && at.against !== shown && (!kept || kept.includes(at.against));
