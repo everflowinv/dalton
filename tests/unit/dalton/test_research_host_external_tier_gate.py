@@ -1515,10 +1515,16 @@ async def test_host_overrides_survive_cache_expiry_db_failure_restart_and_cold_s
     read_mock = create_autospec(real_read_overrides, return_value=(7, {"alphaengine": False}, None))
     monkeypatch.setattr(rsa, "read_research_source_overrides", read_mock)
 
+    from src.dalton.research_host.external_access import EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL
+
     loaded = await rsa._load_overrides_from_db()
     assert loaded == {"alphaengine": False}
     open_conn_mock.assert_awaited_once()
-    read_mock.assert_awaited_once_with(conn=fake_direct_conn, raise_on_decrypt_error=True)
+    read_mock.assert_awaited_once_with(
+        conn=fake_direct_conn,
+        raise_on_decrypt_error=True,
+        statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
+    )
     fake_direct_conn.close.assert_awaited_once()
 
 
@@ -3581,3 +3587,248 @@ async def test_warm_sandbox_cooldown_bypassed_on_demotion_consecutive_acquires(
         assert sync_spy.await_count == 1
     finally:
         WorkspaceManager.reset_instance()
+
+
+# ---------------------------------------------------------------------------
+# DB-enforced statement_timeout & pool checkout timeout (no outer asyncio.wait_for)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.real_external_access_db
+@pytest.mark.asyncio
+async def test_external_access_uses_db_statement_timeout_and_pool_timeout_without_wait_for(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import inspect
+    from contextlib import asynccontextmanager
+
+    import psycopg_pool
+    from psycopg import AsyncConnection, AsyncCursor
+    from psycopg.errors import QueryCanceled
+    from psycopg_pool import AsyncConnectionPool
+
+    from src.dalton import research_source_access as rsa
+    from src.dalton.research_host import external_access as ea
+    from src.server.database.pool import _CONNECTION_KWARGS
+
+    # 1. Default timeout constants & removal of load_timeout_s parameter.
+    assert ea.EXTERNAL_ACCESS_POOL_TIMEOUT_S == 5.0
+    assert ea.EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL == "SET LOCAL statement_timeout = '3s'"
+    assert "load_timeout_s" not in inspect.signature(ea.ExternalAccessPolicyCache.__init__).parameters
+
+    # Helper building spec-checked psycopg AsyncConnection + AsyncCursor that record SQL and tx rollbacks.
+    def _make_recording_conn(
+        *,
+        overrides_json: str | None = '{"alphaengine":false}',
+        fail_query_with: Exception | None = None,
+    ) -> tuple[Any, list[str], list[str]]:
+        executed_sql: list[str] = []
+        tx_events: list[str] = []
+        next_row: list[Any] = [None]
+
+        cursor = create_autospec(AsyncCursor, instance=True)
+        cursor.__aenter__.return_value = cursor
+        cursor.__aexit__.return_value = None
+
+        async def _execute(query: Any, params: Any = None, **kwargs: Any) -> Any:
+            _ = (params, kwargs)
+            norm = " ".join(str(query).split())
+            executed_sql.append(norm)
+            if "SELECT revision FROM dalton_deployment_settings_meta" in norm:
+                if fail_query_with is not None:
+                    raise fail_query_with
+                next_row[0] = (4,)
+            elif "SELECT pgp_sym_decrypt" in norm:
+                next_row[0] = (overrides_json, None) if overrides_json is not None else None
+            else:
+                next_row[0] = None
+            return cursor
+
+        async def _fetchone() -> Any:
+            return next_row[0]
+
+        cursor.execute.side_effect = _execute
+        cursor.fetchone.side_effect = _fetchone
+
+        @asynccontextmanager
+        async def _tx(savepoint_name: str | None = None, force_rollback: bool = False):
+            _ = (savepoint_name, force_rollback)
+            tx_events.append("enter")
+            try:
+                yield
+            except BaseException as exc:
+                tx_events.append(f"rollback:{type(exc).__name__}")
+                raise
+            else:
+                tx_events.append("commit")
+
+        conn = create_autospec(AsyncConnection, instance=True)
+        conn.transaction.side_effect = _tx
+        conn.cursor.return_value = cursor
+        return conn, executed_sql, tx_events
+
+    real_get_or_create_pool = rsa.get_or_create_pool
+    real_open_session_connection = rsa.open_session_connection
+
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "test-enc-key-lane626-32bytes-ok!")
+
+    # 1b. Admin path (direct read_research_source_overrides) does NOT set 3s statement_timeout.
+    admin_conn, admin_sql, _admin_tx = _make_recording_conn(overrides_json='{"alphaengine":true}')
+    admin_rev, admin_ov, _admin_ts = await rsa.read_research_source_overrides(conn=admin_conn)
+    assert admin_rev == 4 and admin_ov == {"alphaengine": True}
+    assert admin_sql[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+    assert all("statement_timeout" not in s for s in admin_sql)
+    assert admin_sql[1].startswith("SELECT revision FROM dalton_deployment_settings_meta")
+
+    # 1c. ResearchHostRuntime.open_db_pool reuses _CONNECTION_KWARGS keepalive settings with connect_timeout=2.
+    fake_opened_pool = create_autospec(AsyncConnectionPool, instance=True)
+    fake_opened_pool.closed = False
+    pool_cls_spy = create_autospec(AsyncConnectionPool, return_value=fake_opened_pool)
+    pool_cls_spy.check_connection = AsyncConnectionPool.check_connection
+    monkeypatch.setattr(psycopg_pool, "AsyncConnectionPool", pool_cls_spy)
+
+    rt_pool_cfg = ResearchHostRuntime(
+        ResearchHostConfig(
+            data_root=tmp_path / "open_db_pool_cfg",
+            code_root=tmp_path / "open_db_pool_cfg",
+            mcp_token=HOST_MCP_TOKEN,
+            admin_token=HOST_ADMIN_TOKEN,
+            profile=DeploymentProfile.CORE,
+        ),
+    )
+    monkeypatch.setattr(
+        rt_pool_cfg.external_access,
+        "get_overrides_or_none",
+        create_autospec(rt_pool_cfg.external_access.get_overrides_or_none, return_value={}),
+    )
+    try:
+        await rt_pool_cfg.open_db_pool()
+        pool_cls_spy.assert_called_once()
+        assert pool_cls_spy.call_args.kwargs["kwargs"] == {**_CONNECTION_KWARGS, "connect_timeout": 2}
+        fake_opened_pool.open.assert_awaited_once_with(wait=False)
+    finally:
+        rt_pool_cfg._db_pool = None
+        await rt_pool_cfg.shutdown()
+
+    # 2. Shared open pool branch: pool.connection(timeout=5.0) + SET LOCAL statement_timeout = '3s' before SELECT.
+    pooled_conn, pooled_sql, pooled_tx = _make_recording_conn()
+    pool_timeouts: list[float | None] = []
+
+    @asynccontextmanager
+    async def _pool_conn_ctx(timeout: float | None = None):
+        pool_timeouts.append(timeout)
+        yield pooled_conn
+
+    fake_open_pool = create_autospec(AsyncConnectionPool, instance=True)
+    fake_open_pool.closed = False
+    fake_open_pool.connection.side_effect = _pool_conn_ctx
+    monkeypatch.setattr(
+        rsa,
+        "get_or_create_pool",
+        create_autospec(real_get_or_create_pool, return_value=fake_open_pool),
+    )
+
+    loaded_pooled = await rsa._load_overrides_from_db()
+    assert loaded_pooled == {"alphaengine": False}
+    assert pool_timeouts == [ea.EXTERNAL_ACCESS_POOL_TIMEOUT_S]
+    assert pooled_sql[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+    assert pooled_sql[1] == "SET LOCAL statement_timeout = '3s'"
+    assert pooled_sql[2].startswith("SELECT revision FROM dalton_deployment_settings_meta")
+    assert pooled_tx == ["enter", "enter", "commit", "commit"]
+
+    # 3. Direct connection branch (pool closed -> open_session_connection) also sets statement_timeout.
+    direct_conn, direct_sql, _direct_tx = _make_recording_conn(overrides_json='{"company-wiki":true}')
+    fake_closed_pool = create_autospec(AsyncConnectionPool, instance=True)
+    fake_closed_pool.closed = True
+    monkeypatch.setattr(
+        rsa,
+        "get_or_create_pool",
+        create_autospec(real_get_or_create_pool, return_value=fake_closed_pool),
+    )
+    open_conn_mock = create_autospec(real_open_session_connection, return_value=direct_conn)
+    monkeypatch.setattr(rsa, "open_session_connection", open_conn_mock)
+
+    loaded_direct = await rsa._load_overrides_from_db()
+    assert loaded_direct == {"company-wiki": True}
+    open_conn_mock.assert_awaited_once()
+    assert direct_sql[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+    assert direct_sql[1] == "SET LOCAL statement_timeout = '3s'"
+    assert direct_sql[2].startswith("SELECT revision FROM dalton_deployment_settings_meta")
+    direct_conn.close.assert_awaited_once()
+
+    # 4. ResearchHostRuntime._load_external_overrides_from_db uses pool.connection(timeout=5.0) + statement_timeout.
+    host_conn, host_sql, _host_tx = _make_recording_conn(overrides_json='{"alphaengine":false}')
+    host_pool_timeouts: list[float | None] = []
+
+    @asynccontextmanager
+    async def _host_pool_ctx(timeout: float | None = None):
+        host_pool_timeouts.append(timeout)
+        yield host_conn
+
+    host_pool = create_autospec(AsyncConnectionPool, instance=True)
+    host_pool.closed = False
+    host_pool.connection.side_effect = _host_pool_ctx
+    rt, _off, _ae, _und, _legs = await _build_runtime(tmp_path / "host_pool_timeout")
+    try:
+        rt._db_pool = host_pool
+        loaded_host = await rt._load_external_overrides_from_db()
+        assert loaded_host == {"alphaengine": False}
+        assert host_pool_timeouts == [ea.EXTERNAL_ACCESS_POOL_TIMEOUT_S]
+        assert host_sql[1] == "SET LOCAL statement_timeout = '3s'"
+    finally:
+        rt._db_pool = None
+        await rt.shutdown()
+
+    # 5. ExternalAccessPolicyCache does NOT call asyncio.wait_for, rolls back cleanly on PG QueryCanceled,
+    #    fails closed on initial load failure, and retains last known-good overrides on reload failure.
+    wait_for_spy = create_autospec(asyncio.wait_for)
+    monkeypatch.setattr(ea.asyncio, "wait_for", wait_for_spy)
+
+    fail_conn, _fail_sql, fail_tx = _make_recording_conn(
+        fail_query_with=QueryCanceled("canceling statement due to statement timeout")
+    )
+    ok_conn, _ok_sql, _ok_tx = _make_recording_conn(overrides_json='{"alphaengine":false}')
+    active_conn = [fail_conn]
+
+    @asynccontextmanager
+    async def _switching_pool_ctx(timeout: float | None = None):
+        _ = timeout
+        yield active_conn[0]
+
+    switching_pool = create_autospec(AsyncConnectionPool, instance=True)
+    switching_pool.closed = False
+    switching_pool.connection.side_effect = _switching_pool_ctx
+    monkeypatch.setattr(
+        rsa,
+        "get_or_create_pool",
+        create_autospec(real_get_or_create_pool, return_value=switching_pool),
+    )
+
+    clock_now = [100.0]
+    cache = ea.ExternalAccessPolicyCache(
+        ttl_s=10.0,
+        loader=rsa._load_overrides_from_db,
+        clock=lambda: clock_now[0],
+    )
+
+    # Initial load hits PG statement_timeout -> tx rolls back cleanly, cache fails closed (None).
+    assert await cache.get_overrides_or_none() is None
+    assert cache.has_loaded is False
+    assert fail_tx == ["enter", "rollback:QueryCanceled"]
+
+    # Subsequent load succeeds.
+    active_conn[0] = ok_conn
+    assert await cache.get_overrides_or_none() == {"alphaengine": False}
+    assert cache.has_loaded is True
+
+    # After TTL expires, PG statement_timeout on reload -> retains last known-good overrides.
+    clock_now[0] += 20.0
+    fail_conn2, _fail_sql2, fail_tx2 = _make_recording_conn(
+        fail_query_with=QueryCanceled("canceling statement due to statement timeout")
+    )
+    active_conn[0] = fail_conn2
+    assert await cache.get_overrides_or_none() == {"alphaengine": False}
+    assert fail_tx2 == ["enter", "rollback:QueryCanceled"]
+    wait_for_spy.assert_not_called()

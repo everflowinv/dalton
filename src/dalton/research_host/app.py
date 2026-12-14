@@ -55,6 +55,7 @@ from src.dalton.research_host.mcp_protocol import (
 from src.dalton.research_host.wiki_store import CompanyWikiConnector, OpenWikiStore
 from src.dalton.research_host.external_access import (
     DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S,
+    EXTERNAL_ACCESS_POOL_TIMEOUT_S,
     ExternalAccessPolicyCache,
     resolve_cache_ttl_s,
     resolve_source_external_readable,
@@ -385,7 +386,7 @@ class ResearchHostRuntime:
 
         pool = self._db_pool
         if pool is not None and not getattr(pool, "closed", True):
-            async with pool.connection(timeout=1.5) as conn:
+            async with pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as conn:
                 return await _load_overrides_from_db(conn=conn)
         return await _load_overrides_from_db()
 
@@ -397,6 +398,7 @@ class ResearchHostRuntime:
             from psycopg_pool import AsyncConnectionPool
 
             from src.dalton.pg_config import resolve_pg_dsn
+            from src.server.database.pool import _CONNECTION_KWARGS
 
             async def _configure_conn(conn: Any) -> None:
                 conn.prepare_threshold = None
@@ -411,7 +413,7 @@ class ResearchHostRuntime:
                 configure=_configure_conn,
                 check=AsyncConnectionPool.check_connection,
                 open=False,
-                kwargs={"connect_timeout": 2},
+                kwargs={**_CONNECTION_KWARGS, "connect_timeout": 2},
             )
             await pool.open(wait=False)
             self._db_pool = pool

@@ -60,6 +60,8 @@ from src.dalton.research_host.connector_registry import (
     get_module_declared_connector_classes,
 )
 from src.dalton.research_host.external_access import (
+    EXTERNAL_ACCESS_POOL_TIMEOUT_S,
+    EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
     RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
     ExternalAccessPolicyCache,
     _EXCLUDED_META_ROUTES,
@@ -179,6 +181,7 @@ async def read_research_source_overrides(
     *,
     conn: Any = None,
     raise_on_decrypt_error: bool = False,
+    statement_timeout_sql: str | None = None,
 ) -> tuple[int, dict[str, bool], datetime | None]:
     """Read ``(revision, overrides, updated_at)`` from ``deployment_settings`` in Postgres.
 
@@ -192,6 +195,8 @@ async def read_research_source_overrides(
                 await cur.execute(
                     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
                 )
+                if statement_timeout_sql is not None:
+                    await cur.execute(statement_timeout_sql)
                 await cur.execute(
                     "SELECT revision FROM dalton_deployment_settings_meta WHERE singleton = TRUE"
                 )
@@ -252,21 +257,26 @@ async def _load_overrides_from_db(*, conn: Any = None) -> dict[str, bool]:
         _rev, overrides, _ts = await read_research_source_overrides(
             conn=conn,
             raise_on_decrypt_error=True,
+            statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
         )
         return overrides
 
     pool = get_or_create_pool()
     if not pool.closed:
-        _rev, overrides, _ts = await read_research_source_overrides(
-            raise_on_decrypt_error=True,
-        )
-        return overrides
+        async with pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as pooled_conn:
+            _rev, overrides, _ts = await read_research_source_overrides(
+                conn=pooled_conn,
+                raise_on_decrypt_error=True,
+                statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
+            )
+            return overrides
 
     direct_conn = await open_session_connection()
     try:
         _rev, overrides, _ts = await read_research_source_overrides(
             conn=direct_conn,
             raise_on_decrypt_error=True,
+            statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
         )
         return overrides
     finally:
