@@ -10,6 +10,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 // DALTON-HOOK(automation-model): inspect error detail for model refusal
 import { apiErrorDetail } from '@/api/errors';
+// DALTON-HOOK(report-delivery): track in-flight submit/precheck state and toast precheck failures
+import { useAutomationFormSubmit } from '@/lib/dalton/useAutomationFormSubmit';
 import type { Automation, AutomationPayload, AutomationUpdatePayload } from '@/types/automation';
 import { type DeliveryProblem, deliveryProblems } from '../utils/delivery';
 import { mutationErrorMessage } from '../utils/errors';
@@ -84,6 +86,8 @@ export default function AutomationInlineForm({
   const [modelError, setModelError] = useState<string | null>(null);
   // DALTON-HOOK(automation-effort): distinguish untouched omitted effort vs explicit "Follow default" (null) on create
   const [explicitNullEffort, setExplicitNullEffort] = useState(false);
+  // DALTON-HOOK(report-delivery): guard duplicate clicks and keep submit busy while precheck/save settles
+  const { submitting, runSubmit } = useAutomationFormSubmit(onSubmit);
   const uid = useId();
   const ids = { name: `${uid}-name`, instruction: `${uid}-instruction` };
 
@@ -131,7 +135,8 @@ export default function AutomationInlineForm({
         };
     // The refusal itself was already announced; one naming delivery entries
     // is also shown beside them, unfolded.
-    void Promise.resolve(onSubmit(submission)).catch((err: unknown) => {
+    // DALTON-HOOK(report-delivery): run submit with ref guard and precheck-only failure toast
+    runSubmit(submission, (err: unknown) => {
       const problems = deliveryProblems(err);
       if (problems.length > 0) {
         setRefused(problems);
@@ -211,12 +216,13 @@ export default function AutomationInlineForm({
         <div className="automation-form-actions">
           <Button
             type="submit"
-            disabled={loading || placing || submitDisabled}
+            disabled={loading || placing || submitting || submitDisabled} // DALTON-HOOK(report-delivery): busy while precheck/save settles
             className="hover:opacity-90"
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
             {/* DALTON-HOOK(company-automations): company edits pass a retry submitLabel */}
-            {loading || placing ? t('common.saving') : submitLabel ? submitLabel : isEdit ? t('automation:saveChanges') : t('common.create')}
+            {/* DALTON-HOOK(report-delivery): saving label while precheck/save settles */}
+            {loading || placing || submitting ? t('common.saving') : submitLabel ? submitLabel : isEdit ? t('automation:saveChanges') : t('common.create')}
           </Button>
           <Button type="button" variant="ghost" onClick={onCancel}>
             {t('common.cancel')}

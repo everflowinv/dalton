@@ -3,9 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '@/api/client';
 import type { ProviderModelsData } from '@/components/model/types';
+import * as toastModule from '@/components/ui/use-toast';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import i18n from '@/i18n';
+import { setReportProfileCatalog } from '@/lib/dalton/reportProfileCatalog';
+import { markReportDeliveryPrecheckError } from '@/lib/dalton/reportDeliveryConfirmation';
+import { EVERFLOW_REPORT_PROFILE_CATALOG } from '@/lib/dalton/__tests__/reportProfileCatalogFixture';
 import { queryKeys } from '@/lib/queryKeys';
+import * as monitorsApi from '@/pages/Monitors/api';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import type { Automation, DeliveryOptions } from '@/types/automation';
 import * as api from '../../utils/api';
@@ -1332,5 +1337,201 @@ describe('DeliveryPicker for built-in dalton-* tasks', () => {
     const trigger = await screen.findByRole('button', { name: new RegExp(label('automation:deliveryAdd')) });
     expect(trigger).not.toBeDisabled();
     expect(screen.queryByText(label('automation:deliveryManagedByDaltonNotify'))).not.toBeInTheDocument();
+  });
+});
+
+// DALTON-HOOK(report-delivery): AutomationInlineForm precheck toast + ref-guarded submit state
+// DALTON-HOOK(watchlist): company watchlist owner dropdown states and submission
+describe('AutomationInlineForm precheck submit guard and watchlist owner dropdown', () => {
+  function companyWatchlistTask(ownerUserId?: string): Automation {
+    return {
+      automation_id: 'co-watchlist-1',
+      user_id: 'system:dalton-company',
+      scope: 'company',
+      name: 'Weekly Coverage',
+      description: null,
+      trigger_type: 'cron',
+      cron_expression: '0 9 * * 0',
+      timezone: 'Asia/Shanghai',
+      trigger_config: null,
+      next_run_at: null,
+      last_run_at: null,
+      instruction: 'Run weekly coverage.',
+      workspace_id: 'ws-1',
+      llm_model: null,
+      thread_strategy: 'new',
+      conversation_thread_id: null,
+      status: 'active',
+      max_failures: 3,
+      failure_count: 0,
+      delivery_config: { methods: [] },
+      metadata: {
+        report_profile: { profile: 'richard-coverage-weekly' },
+        ...(ownerUserId ? { watchlist_owner_user_id: ownerUserId } : {}),
+      },
+      created_at: '2026-09-01T00:00:00Z',
+      updated_at: '2026-09-01T00:00:00Z',
+      last_execution: null,
+    } as unknown as Automation;
+  }
+
+  it('toasts localized text once for tagged precheck failures and stays quiet for untagged mutation failures', async () => {
+    serve({ enabled: false, apps: {}, workspace_id: 'ws-1' });
+    const toastSpy = vi.spyOn(toastModule, 'toast').mockImplementation(() => ({
+      id: '1',
+      dismiss: vi.fn(),
+      update: vi.fn(),
+    }));
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(
+        markReportDeliveryPrecheckError(refusal(422, { detail: '后端写死中文详情' })),
+      )
+      .mockRejectedValueOnce(refusal(500, { detail: 'Internal Server Error' }));
+
+    renderWithProviders(
+      <AutomationInlineForm
+        initialValues={{ ...IN_WORKSPACE, name: 'Daily Alert', instruction: 'Summarize.' }}
+        original={null}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        loading={false}
+      />,
+    );
+
+    const submitBtn = screen.getByRole('button', { name: label('common.create') });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy).toHaveBeenCalledWith({
+        variant: 'destructive',
+        description: label('automation:reportDeliveryPrecheckFailed'),
+      });
+    });
+
+    // Untagged save error (already announced by useAutomationMutations) does not trigger a second toast here.
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    toastSpy.mockRestore();
+  });
+
+  it('blocks duplicate synchronous submits via ref and keeps submit disabled until onSubmit settles', async () => {
+    serve({ enabled: false, apps: {}, workspace_id: 'ws-1' });
+    const deferred: { resolve?: () => void } = {};
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+
+    renderWithProviders(
+      <AutomationInlineForm
+        initialValues={{ ...IN_WORKSPACE, name: 'Daily Alert', instruction: 'Summarize.' }}
+        original={null}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        loading={false}
+      />,
+    );
+
+    const submitBtn = screen.getByRole('button', { name: label('common.create') });
+    const formEl = submitBtn.closest('form')!;
+    fireEvent.submit(formEl);
+    fireEvent.submit(formEl);
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(submitBtn).toBeDisabled();
+      expect(submitBtn).toHaveTextContent(label('common.saving'));
+    });
+
+    deferred.resolve?.();
+    await waitFor(() => {
+      expect(submitBtn).toBeEnabled();
+      expect(submitBtn).toHaveTextContent(label('common.create'));
+    });
+  });
+
+  it('disables watchlist owner Select while loading, supports retry on error, preserves unlisted bound id, and submits user_id', async () => {
+    serve({ enabled: false, apps: {}, workspace_id: 'ws-1' });
+    setReportProfileCatalog(EVERFLOW_REPORT_PROFILE_CATALOG);
+    const deferred: { reject?: (err: unknown) => void } = {};
+    const membersSpy = vi
+      .spyOn(monitorsApi, 'listCompanyMembers')
+      .mockImplementationOnce(
+        () =>
+          new Promise<monitorsApi.CompanyMemberOption[]>((_, reject) => {
+            deferred.reject = reject;
+          }),
+      )
+      .mockResolvedValueOnce([
+        { user_id: 'u-alice', name: 'Alice Lin', email: 'alice@example.com', tier: 'admin' },
+        { user_id: 'u-carl', name: 'Carl', email: null, tier: 'internal' },
+        { user_id: 'u-bob', name: null, email: 'bob@example.com', tier: 'internal' },
+      ]);
+
+    const companyTask = companyWatchlistTask('u-former');
+    const submissions: FormSubmission[] = [];
+    renderWithProviders(
+      <AutomationInlineForm
+        initialValues={automationToFormState(companyTask, 'Asia/Shanghai', 'home-1')}
+        original={companyTask}
+        onSubmit={(sub) => {
+          submissions.push(sub);
+        }}
+        onCancel={vi.fn()}
+        loading={false}
+        omitDelivery
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(label('automation:moreOptions')) }));
+
+    // 1. Loading state: Select is disabled and shows loader copy.
+    const ownerSelect = (await screen.findByLabelText(
+      label('automation:watchlistOwnerLabel'),
+    )) as HTMLSelectElement;
+    expect(ownerSelect.tagName).toBe('SELECT');
+    expect(ownerSelect).toBeDisabled();
+    expect(screen.getByText(label('automation:watchlistOwnerLoading'))).toBeInTheDocument();
+
+    // 2. Failure state: Select re-enables, shows failure notice + Retry button.
+    deferred.reject?.(new Error('network error'));
+    expect(await screen.findByText(label('automation:watchlistOwnerLoadFailed'))).toBeInTheDocument();
+    expect(ownerSelect).toBeEnabled();
+    const retryBtn = screen.getByRole('button', { name: label('common.retry') });
+
+    // 3. Retry succeeds: member options populate with shared label format and unlisted bound id is preserved.
+    fireEvent.click(retryBtn);
+    expect(await within(ownerSelect).findByRole('option', { name: 'Alice Lin (alice@example.com)' })).toBeInTheDocument();
+    expect(within(ownerSelect).getByRole('option', { name: 'Carl (u-carl)' })).toBeInTheDocument();
+    expect(within(ownerSelect).getByRole('option', { name: 'bob@example.com' })).toBeInTheDocument();
+    expect(within(ownerSelect).getByRole('option', { name: label('automation:watchlistOwnerUnassigned') })).toBeInTheDocument();
+    expect(
+      within(ownerSelect).getByRole('option', {
+        name: label('automation:watchlistOwnerCurrentBound', { id: 'u-former' }),
+      }),
+    ).toBeInTheDocument();
+    expect(ownerSelect.value).toBe('u-former');
+    expect(membersSpy).toHaveBeenCalledTimes(2);
+
+    // 4. Selecting a member submits its user_id in metadata.watchlist_owner_user_id.
+    fireEvent.change(ownerSelect, { target: { value: 'u-alice' } });
+    fireEvent.click(screen.getByRole('button', { name: label('automation:saveChanges') }));
+
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]).toMatchObject({
+      kind: 'edit',
+      payload: {
+        metadata: {
+          report_profile: { profile: 'richard-coverage-weekly' },
+          watchlist_owner_user_id: 'u-alice',
+        },
+      },
+    });
+    membersSpy.mockRestore();
   });
 });

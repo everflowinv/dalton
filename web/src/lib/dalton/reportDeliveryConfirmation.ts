@@ -47,10 +47,32 @@ export interface ReportDeliveryConfirmationIssueResponse {
   target_labels: Record<string, string>;
 }
 
+const precheckErrors = new WeakSet<object>();
+
+export function markReportDeliveryPrecheckError(err: unknown): unknown {
+  if (err && (typeof err === 'object' || typeof err === 'function')) {
+    precheckErrors.add(err);
+    return err;
+  }
+  const wrapped = new Error(String(err));
+  precheckErrors.add(wrapped);
+  return wrapped;
+}
+
+export function isReportDeliveryPrecheckError(err: unknown): boolean {
+  return Boolean(
+    err && (typeof err === 'object' || typeof err === 'function') && precheckErrors.has(err),
+  );
+}
+
 export const precheckReportDeliveryConfirmation = (
   body: ReportDeliveryConfirmRequest,
 ): Promise<ApiResponse<ReportDeliveryPrecheckResponse>> =>
-  api.post('/api/v1/dalton/report-delivery/precheck', body);
+  api
+    .post<ReportDeliveryPrecheckResponse>('/api/v1/dalton/report-delivery/precheck', body)
+    .catch((err) => {
+      throw markReportDeliveryPrecheckError(err);
+    });
 
 export const issueReportDeliveryConfirmation = (
   body: ReportDeliveryConfirmRequest,

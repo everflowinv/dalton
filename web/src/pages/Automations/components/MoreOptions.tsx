@@ -36,7 +36,8 @@ import { useWorkspaceOptions, workspaceNameOf } from '../hooks/useWorkspaceOptio
 import { type DeliveryProblem, deliveryEntryName, deliveryMethodName, deliveryNames } from '../utils/delivery';
 import { triggerView } from '../triggerViews';
 import { ALL_WORKSPACES, type FormPatch, type FormState } from '../utils/form';
-// DALTON-HOOK(watchlist): show the metadata.watchlist_owner_user_id input only for reports whose skill reads the owner watchlist
+// DALTON-HOOK(watchlist): show the metadata.watchlist_owner_user_id selector only for reports whose skill reads the owner watchlist
+import WatchlistOwnerSelect from '@/components/dalton/WatchlistOwnerSelect';
 import { isOwnerWatchlistCompanyTask } from '@/lib/dalton/industryReportRadar';
 // DALTON-HOOK(report-profiles): Radar kinds come from the skills' report-profile catalog
 import { useReportProfileCatalog } from '@/lib/dalton/useReportProfileCatalog';
@@ -468,26 +469,8 @@ export default function MoreOptions({
 
         {/* DALTON-HOOK(watchlist): admin binding of metadata.watchlist_owner_user_id for company reports whose skill reads the owner watchlist */}
         {omitDelivery && isOwnerWatchlistCompanyTask(automation, reportProfileCatalog) && (
-          <FormRow
-            label={t('automation:watchlistOwnerLabel', '观察名单负责人')}
-            htmlFor={ids.watchlistOwner}
-          >
-            <Input
-              id={ids.watchlistOwner}
-              value={form.watchlist_owner_user_id ?? ''}
-              onChange={(e) => patch('watchlist_owner_user_id', e.target.value)}
-              placeholder={t(
-                'automation:watchlistOwnerPlaceholder',
-                '输入活跃内部成员或管理员 user_id（留空为未绑定）',
-              )}
-              className="font-mono"
-            />
-            <p className="automation-form-readout">
-              {t(
-                'automation:watchlistOwnerHint',
-                '仅管理员可绑定或修改；保存后记入修改历史，下次运行使用该负责人的个人关注列表隔离输入文件。',
-              )}
-            </p>
+          <FormRow label={t('automation:watchlistOwnerLabel')} htmlFor={ids.watchlistOwner}>
+            <WatchlistOwnerSelect id={ids.watchlistOwner} value={form.watchlist_owner_user_id ?? ''} onChange={(v) => patch('watchlist_owner_user_id', v)} />
           </FormRow>
         )}
 

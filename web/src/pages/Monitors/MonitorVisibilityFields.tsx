@@ -7,6 +7,8 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { cn } from '@/lib/utils';
 import type { CompanyMemberOption, MonitorVisibility } from './api';
+// DALTON-HOOK(watchlist): member label shared with the watchlist owner picker
+import { formatCompanyMemberLabel } from '@/lib/dalton/companyMembers';
 import { getMonitorVisibilityOptions } from './monitorVisibility';
 
 export interface MonitorVisibilityFieldsProps {
@@ -158,9 +160,7 @@ export function MonitorVisibilityFields({
             >
               {companyMembers.map((member) => {
                 const selected = selectedMembers.includes(member.user_id);
-                const labelText = member.name
-                  ? `${member.name} (${member.email || member.user_id})`
-                  : member.email || member.user_id;
+                const labelText = formatCompanyMemberLabel(member); // DALTON-HOOK(watchlist)
                 return (
                   <button
                     key={member.user_id}
