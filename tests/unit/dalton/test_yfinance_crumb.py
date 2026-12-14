@@ -1,34 +1,53 @@
-"""yfinance keeps a rate-limit answer as its crumb; yahoo_ticker clears it."""
+"""A rate-limited crumb fetch leaves no crumb for later requests to reuse."""
 
 import pytest
 from yfinance.data import YfData
+from yfinance.exceptions import YFRateLimitError
 
-from src.dalton.yfinance_crumb import clear_poisoned_crumb
-from src.data_client.yfinance.yahoo import yahoo_ticker
+import src.data_client.yfinance  # noqa: F401  (installs the wrapper)
+from src.dalton.yfinance_crumb import _forget_crumb_on_rate_limit, install
 
 
 @pytest.fixture
-def crumb_store():
-    data = YfData()
-    saved = data._crumb
-    yield data
-    data._crumb = saved
+def data():
+    yf_data = YfData()
+    saved = yf_data._crumb
+    yield yf_data
+    yf_data._crumb = saved
 
 
-@pytest.mark.parametrize("bad", ["Too Many Requests\r\n", "<html>blocked</html>", ""])
-def test_a_rate_limit_answer_kept_as_crumb_is_dropped(crumb_store, bad):
-    crumb_store._crumb = bad
-    clear_poisoned_crumb()
-    assert crumb_store._crumb is None
+def _fetch_storing(body, *, rate_limited):
+    def fetch(self, timeout=30):
+        self._crumb = body
+        if rate_limited:
+            raise YFRateLimitError()
+        return body
+
+    return fetch
 
 
-def test_a_real_crumb_is_kept(crumb_store):
-    crumb_store._crumb = "aB3dE5fG7hI"
-    clear_poisoned_crumb()
-    assert crumb_store._crumb == "aB3dE5fG7hI"
+@pytest.mark.parametrize(
+    "body", ["Too Many Requests\r\n", "Rate limit exceeded", "<html>x</html>"]
+)
+def test_a_rate_limited_fetch_leaves_no_crumb(data, body):
+    fetch = _forget_crumb_on_rate_limit(_fetch_storing(body, rate_limited=True))
+    with pytest.raises(YFRateLimitError):
+        fetch(data)
+    assert data._crumb is None
 
 
-def test_yahoo_ticker_clears_a_poisoned_crumb(crumb_store):
-    crumb_store._crumb = "Too Many Requests"
-    yahoo_ticker("AAPL")
-    assert crumb_store._crumb is None
+def test_a_good_fetch_keeps_its_crumb(data):
+    fetch = _forget_crumb_on_rate_limit(
+        _fetch_storing("aB3dE5fG7hI", rate_limited=False)
+    )
+    assert fetch(data) == "aB3dE5fG7hI"
+    assert data._crumb == "aB3dE5fG7hI"
+
+
+def test_importing_the_data_source_wraps_both_fetchers_once():
+    install()
+    install()
+    for name in ("_get_crumb_basic", "_get_crumb_csrf"):
+        fetch = getattr(YfData, name)
+        assert fetch._dalton_forgets_crumb
+        assert not getattr(fetch.__wrapped__, "_dalton_forgets_crumb", False)
