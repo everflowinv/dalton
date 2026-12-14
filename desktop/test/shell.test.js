@@ -1956,7 +1956,7 @@ describe('the bridge says what the shell can do', () => {
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
-      'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
@@ -2658,6 +2658,11 @@ describe('the committed package is unsigned and un-notarized', () => {
   // no matter how well notarized the app inside it is.
   test('the disk image is signed', () => {
     assert.match(read('electron-builder.yml'), /^ {2}sign: true$/m, 'dmg signing is off')
+  })
+
+  test('the updater skips disk images that change when stapled', () => {
+    const dmg = read('electron-builder.yml').split(/^dmg:\r?$/m)[1].split(/^\S/m)[0]
+    assert.match(dmg, /^ {2}writeUpdateInfo: false$/m)
   })
 
   // The DMG is a separate submission from the .app, and the failure it prevents

@@ -21,7 +21,7 @@ re-enable toggles.
 import asyncio
 import logging
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Optional
 
@@ -34,7 +34,7 @@ from harness.agent.middleware.skills import (
     resolve_skill_dir,
 )
 from harness.agent.middleware.skills.discovery import validate_skill_name
-from src.server.database.account_disables import list_account_disables
+from src.server.database.account_disables import AccountDisables, list_account_disables
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.home_workspace import get_home_stand_in_id, is_home_id
 from src.server.database.user_skills import (
@@ -44,7 +44,6 @@ from src.server.database.user_skills import (
     list_enabled_user_skills,
     list_skill_disables_for_user,
     list_user_skills,
-    list_workspace_skill_disables,
     move_user_skill,
     set_user_skill_command,
     set_user_skill_enabled,
@@ -61,6 +60,7 @@ from src.server.models.skill import (
     SkillsResponse,
 )
 from src.server.services import skill_archive_storage
+from src.server.services.user_skills.audience import workspace_skill_exclusions
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
@@ -181,13 +181,13 @@ class _BundleState:
     """
 
     owners: Mapping[str, str]
-    disabled: Collection[str]
+    disables: AccountDisables
 
     def of(self, name: str) -> tuple[str | None, bool | None]:
         owner = self.owners.get(name)
         if owner is None:
             return None, None
-        return owner, owner not in self.disabled
+        return owner, owner not in self.disables.bundles
 
 
 async def _bundle_state(user_id: str) -> _BundleState:
@@ -195,7 +195,7 @@ async def _bundle_state(user_id: str) -> _BundleState:
 
     return _BundleState(
         owners=component_owners().skills,
-        disabled=(await list_account_disables(user_id)).bundles,
+        disables=await list_account_disables(user_id),
     )
 
 
@@ -237,12 +237,17 @@ async def _require_owned_workspace(workspace_id: str, user_id: str) -> None:
     require_workspace_owner(await db_get_workspace(workspace_id), user_id=user_id)
 
 
-async def _offered_platform_skills(user_id: str | None) -> list[dict]:
+async def _offered_platform_skills(
+    user_id: str | None, disables: AccountDisables | None = None
+) -> list[dict]:
     """The platform skills listed to ``user_id``: less those their computer
-    is not given (``computer_withheld_skills``: those shipped beside a
+    is not given (``computer_withheld_skills``: those requiring a
     built-in server they go without, and those needing a feature they lack;
     with no user, every skill an audience or a feature limits)."""
-    audience = await skill_audience(user_id)
+    from src.server.services.plugins.bundled import disabled_servers_for_listing
+
+    off = disabled_servers_for_listing(disables) if disables is not None else None
+    audience = await skill_audience(user_id, disabled_servers=off)
     withheld = computer_withheld_skills(audience)
     # DALTON-HOOK(wakeups): the reader's own feature gate, as their turns apply it
     resolver = await reader_feature_gate(user_id, flags=audience.flags) if user_id else None
@@ -264,15 +269,19 @@ async def _assemble_skills(
     """The merged listing for one scope: platform + user tier, plus — inside a
     workspace — that workspace's rows shadowing same-named user skills and its
     disables of inherited ones."""
-    platform = await _offered_platform_skills(
-        audience_user_id if audience_user_id is not None else user_id
-    )
     disabled_builtins = await get_disabled_builtin_skills(user_id)
     overrides = await get_skill_command_overrides(user_id)
     bundles = await _bundle_state(user_id)
-    ws_disabled: set[str] = (
-        await list_workspace_skill_disables(workspace_id) if workspace_id else set()
+    # DALTON-HOOK(team-sharing): filter platform skills' MCP audience by the actual visitor while reading owner's skill settings
+    audience_id = audience_user_id if audience_user_id is not None else user_id
+    platform = await _offered_platform_skills(
+        audience_id,
+        bundles.disables if audience_id == user_id else await list_account_disables(audience_id),
     )
+    ws_disabled: set[str] = set()
+    if workspace_id:
+        ws_disabled, withheld = await workspace_skill_exclusions(workspace_id)
+        platform = [entry for entry in platform if entry["name"] not in withheld]
 
     skills: list[SkillInfo] = []
     for entry in platform:
@@ -361,7 +370,7 @@ async def _assemble_all_scopes(user_id: str, include_disabled: bool) -> dict:
         disables_by_name.setdefault(d["name"], []).append(d["workspace_id"])
 
     skills: list[SkillInfo] = []
-    for entry in await _offered_platform_skills(user_id):
+    for entry in await _offered_platform_skills(user_id, bundles.disables):
         user_dis = entry["name"] in disabled_builtins
         if user_dis and not include_disabled:
             continue
@@ -778,8 +787,8 @@ async def _skill_folder(
     registry = build_effective_skill_registry(
         # DALTON-HOOK(wakeups): the reader's own feature gate, as their turns apply it
         feature_resolver=await reader_feature_gate(user_id, flags=audience.flags),
-        disabled_skills=await get_disabled_builtin_skills(effective_user_id)
-        | computer_withheld_skills(audience),
+        disabled_skills=await get_disabled_builtin_skills(effective_user_id),
+        withheld=computer_withheld_skills(audience),
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who

@@ -12,7 +12,7 @@ from harness.config.agent import AgentConfig
 from harness.core.session import Session
 from src.server.handlers.chat import agent_run as ptc_run, request_prep
 from src.server.models.chat import ChatRequest
-from src.server.services import automation_delivery, automation_settlement, user_skills
+from src.server.services import automation_delivery, automation_settlement
 from src.packs.finance.pack import order_ledger_for_turn
 from src.server.services.report_back.handoff import carry
 from src.server.services.shared_workspaces import turn as turn_mod
@@ -57,6 +57,7 @@ async def _capture_graph_config(
     config.user_skill_dir = None
     config.disabled_skills = set()
     config.withheld_skills = set()
+    config.skills_signature = "sig"
     config.filesystem = SimpleNamespace(enabled_tools=None)
     config.feature_enabled.return_value = False
 
@@ -184,13 +185,6 @@ async def _capture_graph_config(
                 automation_delivery,
                 "turn_metadata",
                 create_autospec(automation_delivery.turn_metadata, return_value={}),
-            )
-        )
-        stack.enter_context(
-            patch.object(
-                user_skills,
-                "skills_delivery_signature",
-                create_autospec(user_skills.skills_delivery_signature, return_value="sig"),
             )
         )
         stack.enter_context(

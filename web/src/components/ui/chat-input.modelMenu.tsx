@@ -4,7 +4,7 @@ import { Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { NoticePopover, type ComposerNotice } from './chat-input.notices';
-import { getModelDisplayName } from './chat-input.helpers';
+import { getModelDisplayName, noticeLabel } from './chat-input.helpers';
 import { ModelPicker, type ModelListProps } from './chat-input.modelPicker';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { EFFORT_LABELS, effortLabelFor, isCodexModel, tuningMenuLevels } from '@/lib/modelTuning';
@@ -239,7 +239,7 @@ export function ChatInputModelMenu({
         onPress={() => changeOpen(!open)}
         title={t('chat.modelSelector.select')}
         disabled={disabled}
-        warning={warning?.text}
+        warning={warning ? noticeLabel(warning) : undefined}
       >
         {/* DALTON-HOOK(antigravity-series): show series displayName and series/read-only effort readout on unified pill */}
         <ModelTriggerBody

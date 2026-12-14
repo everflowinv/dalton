@@ -20,7 +20,7 @@ from src.server.database import automation_executions as exec_db
 from src.server.database.runs import lifecycle as tl_db
 from src.server.handlers.chat import agent_run as ptc_run, request_prep
 from src.server.models.chat import ChatRequest, CommandReport, TaskReport
-from src.server.services import automation_delivery, automation_settlement, user_skills
+from src.server.services import automation_delivery, automation_settlement
 from src.server.services.automation_settlement import (
     Outcome,
     TIMEOUT_ERROR,
@@ -178,6 +178,7 @@ async def _run_ptc_through_graph_config(
         user_skill_dir=None,
         disabled_skills=frozenset(),
         withheld_skills=frozenset(),
+        skills_signature="sig",
         filesystem=SimpleNamespace(enabled_tools=None),
         # Upstream #848 reads config.feature_enabled("scratchpad") when a turn starts.
         feature_enabled=create_autospec(_feature_enabled_off, return_value=False),
@@ -269,7 +270,6 @@ async def _run_ptc_through_graph_config(
         patch.object(carry, "carried_delivery", create_autospec(carry.carried_delivery, return_value=None)),
         patch.object(automation_settlement, "take_over_firing", take_over),
         patch.object(automation_delivery, "turn_metadata", create_autospec(automation_delivery.turn_metadata, return_value={})),
-        patch.object(user_skills, "skills_delivery_signature", create_autospec(user_skills.skills_delivery_signature, return_value="sig")),
         patch("src.server.services.thread_agent.AgentInputs.read", create_autospec(AgentInputs.read, return_value=inputs_mock)),
         patch("src.packs.finance.pack.order_ledger_for_turn", create_autospec(order_ledger_for_turn, return_value=None)),
         patch.object(cancel_notice, "ThreadCancelNotices", create_autospec(cancel_notice.ThreadCancelNotices)),
@@ -1079,6 +1079,7 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
             user_skill_dir=None,
             disabled_skills=frozenset(),
             withheld_skills=frozenset(),
+            skills_signature="sig",
             filesystem=SimpleNamespace(enabled_tools=None),
             feature_enabled=create_autospec(_feature_enabled_off, return_value=False),
         )
@@ -1124,7 +1125,6 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
                 patch.object(carry, "carried_pair", create_autospec(carry.carried_pair, return_value={})),
                 patch.object(carry, "carried_delivery", create_autospec(carry.carried_delivery, return_value=None)),
                 patch.object(automation_delivery, "turn_metadata", create_autospec(automation_delivery.turn_metadata, return_value={})),
-                patch.object(user_skills, "skills_delivery_signature", create_autospec(user_skills.skills_delivery_signature, return_value="sig")),
                 patch("src.server.services.thread_agent.AgentInputs.read", create_autospec(AgentInputs.read, return_value=inputs_mock)),
                 patch("src.packs.finance.pack.order_ledger_for_turn", create_autospec(order_ledger_for_turn, return_value=None)),
                 patch.object(cancel_notice, "ThreadCancelNotices", create_autospec(cancel_notice.ThreadCancelNotices)),

@@ -907,11 +907,11 @@ class TestCapabilityRouting:
             await failing.get_daily("0700.HK")
 
     def test_non_us_token_never_matches_us(self):
-        from src.data_client.market_data_provider import _market_matches
-        assert _market_matches({"non-us"}, "hk")
-        assert _market_matches({"non-us"}, "other")
-        assert not _market_matches({"non-us"}, "us")
-        assert not _market_matches(set(), "hk")
+        from src.data_client.market_data_provider import market_matches
+        assert market_matches({"non-us"}, "hk")
+        assert market_matches({"non-us"}, "other")
+        assert not market_matches({"non-us"}, "us")
+        assert not market_matches(set(), "hk")
 
 
 # ---------------------------------------------------------------------------

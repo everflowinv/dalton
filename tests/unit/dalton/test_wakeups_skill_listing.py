@@ -19,6 +19,7 @@ import src.server.services.features as features_svc
 from harness.agent.middleware.skills import list_skills
 from src.dalton import sharing
 from src.dalton.skill_feature_gate import skills_off_for_reader
+from src.server.database.account_disables import AccountDisables
 from src.server.services.user_skills import Audience
 
 SKILL = "dalton-market-watch"
@@ -44,7 +45,8 @@ async def _open_audience(
     flags: Any = None,
     shared: Any = None,
     sender: str | None = None,
-    without: Any = None,
+    access: Any = None,
+    disabled_servers: Any = None,
 ) -> Audience:
     return Audience(needs={})
 
@@ -108,11 +110,16 @@ async def test_a_shared_workspace_lists_by_the_visitors_flag(
     async def _no_rows(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         return []
 
-    async def _no_ws_disables(ws_id: str) -> set[str]:
-        return set()
+    async def _no_ws_exclusions(ws_id: str) -> tuple[set[str], frozenset[str]]:
+        return set(), frozenset()
 
     async def _bundles(uid: str) -> skills_app._BundleState:
-        return skills_app._BundleState(owners={}, disabled=frozenset())
+        return skills_app._BundleState(
+            owners={}, disables=AccountDisables(bundles=frozenset(), servers=frozenset())
+        )
+
+    async def _no_account_disables(uid: str) -> AccountDisables:
+        return AccountDisables(bundles=frozenset(), servers=frozenset())
 
     for target, name, effect in (
         (sharing, "require_workspace_access", _access),
@@ -120,7 +127,8 @@ async def test_a_shared_workspace_lists_by_the_visitors_flag(
         (skills_app, "get_disabled_builtin_skills", _empty_set),
         (skills_app, "get_skill_command_overrides", _empty_map),
         (skills_app, "_bundle_state", _bundles),
-        (skills_app, "list_workspace_skill_disables", _no_ws_disables),
+        (skills_app, "list_account_disables", _no_account_disables),
+        (skills_app, "workspace_skill_exclusions", _no_ws_exclusions),
         (skills_app, "list_user_skills", _no_rows),
         (skills_app, "list_enabled_user_skills", _no_rows),
         (skills_app, "get_user_skill", _none),

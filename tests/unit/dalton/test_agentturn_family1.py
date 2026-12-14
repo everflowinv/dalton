@@ -1067,11 +1067,13 @@ def test_humanoid_empty_section_does_not_skip_other_labels() -> None:
 
 @pytest.mark.asyncio
 async def test_bullbear_renderer_stays_when_a_dependent_is_enabled(tmp_path: Path) -> None:
+    from unittest.mock import create_autospec
+
     from harness.agent.middleware.skills.registry import (
         builtin_skills,
         resolve_disabled_skills,
     )
-    from harness.core.sandbox.assets import _collect_local_skill_names
+    from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
     layer = "dalton-conventions"
     dependents = {name for name, skill in builtin_skills().items() if layer in skill.requires}
@@ -1082,12 +1084,21 @@ async def test_bullbear_renderer_stays_when_a_dependent_is_enabled(tmp_path: Pat
         skill_dir = tmp_path / name
         skill_dir.mkdir()
         (skill_dir / "SKILL.md").write_text("body", encoding="utf-8")
-    kept = await _collect_local_skill_names([str(tmp_path)], disabled=frozenset({layer}))
+
+    async def _delivered(disabled: frozenset[str]) -> set[str]:
+        sandbox = _make_sandbox()
+        sandbox._read_unified_manifest = create_autospec(
+            sandbox._read_unified_manifest,
+            return_value=await _setup_manifest(sandbox),
+        )
+        await sandbox.sync_sandbox_assets(
+            skill_dirs=[str(tmp_path)], disabled_skills=disabled
+        )
+        return sandbox._prune_remote_skills.await_args.args[0]
+
+    kept = await _delivered(frozenset({layer}))
     assert kept == {layer, *SKILL_NAMES}
-    removed = await _collect_local_skill_names(
-        [str(tmp_path)],
-        disabled=frozenset({layer, *dependents}),
-    )
+    removed = await _delivered(frozenset({layer, *dependents}))
     assert layer not in removed
     assert not (set(SKILL_NAMES) & removed)
 
