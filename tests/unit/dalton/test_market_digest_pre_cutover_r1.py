@@ -26,6 +26,8 @@ PROBE_SCRIPT = SCRIPTS_DIR / "ops" / "gws_migration_probe.py"
 
 
 def _load_module(name: str, path: Path) -> Any:
+    if path.parent == RUNTIME_SCRIPTS_DIR and str(RUNTIME_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
