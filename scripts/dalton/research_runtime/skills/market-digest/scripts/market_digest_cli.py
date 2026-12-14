@@ -2735,13 +2735,18 @@ def _run_feishu_shadow_mailboxes(
 
     active_mb_key = None
     active_mb_cov = None
+    active_mb_error_counts = None
+    total_error_counts = {}
     try:
         for mailbox_key in shadow_mailboxes:
             if time.monotonic() >= deadline_mono:
                 raise fmi.ShadowScanTimeoutError("shadow_scan_timeout")
             mb_cov = {"pages": 0, "listed": 0, "more_unfetched": False}
+            mb_error_counts = {}
+            mb_consecutive_failed_reads = 0
             active_mb_key = mailbox_key
             active_mb_cov = mb_cov
+            active_mb_error_counts = mb_error_counts
 
             def _should_continue_past_floor(_mb=mailbox_key):
                 if not unmatched_prod_indices:
@@ -2760,7 +2765,7 @@ def _run_feishu_shadow_mailboxes(
                 return True
 
             def _handle_one_shadow_id(fmsg_id, _mb=mailbox_key):
-                nonlocal failed_reads
+                nonlocal failed_reads, mb_consecutive_failed_reads
                 if time.monotonic() >= deadline_mono:
                     raise fmi.ShadowScanTimeoutError("shadow_scan_timeout")
                 try:
@@ -2773,9 +2778,16 @@ def _run_feishu_shadow_mailboxes(
                         feishu_message_id=fmsg_id,
                         mime_payload_fn=funda_mime_payload,
                     )
-                except fmi.RetryableMessageError:
+                except fmi.RetryableMessageError as exc:
                     failed_reads += 1
+                    mb_consecutive_failed_reads += 1
+                    err_code = fmi.read_error_code_for_exception(exc)
+                    mb_error_counts[err_code] = mb_error_counts.get(err_code, 0) + 1
+                    total_error_counts[err_code] = total_error_counts.get(err_code, 0) + 1
+                    if mb_consecutive_failed_reads >= fmi.DEFAULT_SHADOW_READ_FAIL_FAST_LIMIT:
+                        raise fmi.ShadowReadFailFastError("shadow_read_failed") from exc
                     return None
+                mb_consecutive_failed_reads = 0
 
                 internal_ms = int(mail["internal_date_ms"])
                 feishu_key = (_mb, fmsg_id)
@@ -2845,55 +2857,81 @@ def _run_feishu_shadow_mailboxes(
                 })
                 return internal_ms
 
-            for folder_id in _feishu_folders_for_mailbox(config, mailbox_key):
-                if time.monotonic() >= deadline_mono:
-                    raise fmi.ShadowScanTimeoutError("shadow_scan_timeout")
-                scan_res = fmi.scan_mailbox_folder(
-                    proxy=proxy,
-                    ledger=shadow_ledger,
-                    mailbox_key=mailbox_key,
-                    folder_id=folder_id,
-                    initial_watermark_ms=count_floor_ms,
-                    initial_floor_ms=count_floor_ms,
-                    should_continue_past_floor=_should_continue_past_floor,
-                    stateless_cursors=True,
-                    max_top_pages=max_top_pages,
-                    max_backfill_pages=max_bf_pages,
-                    on_message_id=_handle_one_shadow_id,
-                    deadline_monotonic=deadline_mono,
+            folders = list(_feishu_folders_for_mailbox(config, mailbox_key))
+            active_folder_idx = 0
+            try:
+                for active_folder_idx, folder_id in enumerate(folders):
+                    if time.monotonic() >= deadline_mono:
+                        raise fmi.ShadowScanTimeoutError("shadow_scan_timeout")
+                    scan_res = fmi.scan_mailbox_folder(
+                        proxy=proxy,
+                        ledger=shadow_ledger,
+                        mailbox_key=mailbox_key,
+                        folder_id=folder_id,
+                        initial_watermark_ms=count_floor_ms,
+                        initial_floor_ms=count_floor_ms,
+                        should_continue_past_floor=_should_continue_past_floor,
+                        stateless_cursors=True,
+                        max_top_pages=max_top_pages,
+                        max_backfill_pages=max_bf_pages,
+                        on_message_id=_handle_one_shadow_id,
+                        deadline_monotonic=deadline_mono,
+                    )
+                    mb_cov["pages"] += int(scan_res.get("pages") or 0)
+                    mb_cov["listed"] += int(scan_res.get("listed") or 0)
+                    mb_cov["more_unfetched"] = mb_cov["more_unfetched"] or bool(scan_res.get("more_unfetched"))
+            except fmi.ShadowReadFailFastError as exc:
+                partial_folder = getattr(exc, "progress", None)
+                folder_more_unfetched = True
+                if isinstance(partial_folder, dict):
+                    mb_cov["pages"] += int(partial_folder.get("pages") or 0)
+                    mb_cov["listed"] += int(partial_folder.get("listed") or 0)
+                    folder_more_unfetched = bool(partial_folder.get("more_unfetched", True))
+                has_later_folders = (active_folder_idx + 1) < len(folders)
+                mb_cov["more_unfetched"] = (
+                    mb_cov["more_unfetched"] or folder_more_unfetched or has_later_folders
                 )
-                mb_cov["pages"] += int(scan_res.get("pages") or 0)
-                mb_cov["listed"] += int(scan_res.get("listed") or 0)
-                mb_cov["more_unfetched"] = mb_cov["more_unfetched"] or bool(scan_res.get("more_unfetched"))
 
+            if mb_error_counts:
+                mb_cov["read_error_codes"] = fmi.top_read_error_codes(mb_error_counts)
             shadow_coverage["mailboxes"][mailbox_key] = mb_cov
             shadow_coverage["pages"] += mb_cov["pages"]
             shadow_coverage["listed"] += mb_cov["listed"]
             shadow_coverage["more_unfetched"] = shadow_coverage["more_unfetched"] or mb_cov["more_unfetched"]
             active_mb_key = None
             active_mb_cov = None
-    except fmi.ShadowScanTimeoutError as exc:
+            active_mb_error_counts = None
+    except Exception as exc:
         partial_folder = getattr(exc, "progress", None)
         if active_mb_key is not None and active_mb_cov is not None:
             if isinstance(partial_folder, dict):
                 active_mb_cov["pages"] += int(partial_folder.get("pages") or 0)
                 active_mb_cov["listed"] += int(partial_folder.get("listed") or 0)
             active_mb_cov["more_unfetched"] = True
+            if active_mb_error_counts:
+                active_mb_cov["read_error_codes"] = fmi.top_read_error_codes(active_mb_error_counts)
             shadow_coverage["mailboxes"][active_mb_key] = dict(active_mb_cov)
             shadow_coverage["pages"] += active_mb_cov["pages"]
             shadow_coverage["listed"] += active_mb_cov["listed"]
         shadow_coverage["more_unfetched"] = True
         shadow_coverage["failed_reads"] = failed_reads
-        exc.progress = {
-            **shadow_coverage,
-            "mailboxes": {k: dict(v) for k, v in shadow_coverage["mailboxes"].items()},
-        }
+        if total_error_counts:
+            shadow_coverage["read_error_codes"] = fmi.top_read_error_codes(total_error_counts)
+        try:
+            exc.progress = {
+                **shadow_coverage,
+                "mailboxes": {k: dict(v) for k, v in shadow_coverage["mailboxes"].items()},
+            }
+        except Exception:
+            pass
         raise
     finally:
         if has_deadline_attr:
             proxy._deadline_monotonic = prev_deadline
 
     shadow_coverage["failed_reads"] = failed_reads
+    if total_error_counts:
+        shadow_coverage["read_error_codes"] = fmi.top_read_error_codes(total_error_counts)
 
     report = fmi.build_shadow_compare_report(
         shadow_items=shadow_items,
@@ -3171,10 +3209,11 @@ def _run_shadow_branch_safely(
             execution_id=execution_id,
             shadow_coverage=timeout_progress if isinstance(timeout_progress, dict) else None,
         )
-    except epoch_exc_types:
+    except epoch_exc_types as exc:
         if not is_gmail_prod_shadow:
             raise
         log("Shadow Feishu authorization revoked; recording failed shadow compare and continuing Gmail production")
+        partial_progress = getattr(exc, "progress", None)
         return _build_failed_shadow_result(
             fmi=fmi,
             date_str=date_str,
@@ -3184,10 +3223,12 @@ def _run_shadow_branch_safely(
             prod_compare_items=prod_compare_items,
             prod_coverage=prod_coverage,
             execution_id=execution_id,
+            shadow_coverage=partial_progress if isinstance(partial_progress, dict) else None,
         )
     except Exception as exc:
         reason = _shadow_failure_reason("shadow_scan_failed", exc)
         log(f"Shadow compare scan failed ({reason}); continuing formal digest production")
+        partial_progress = getattr(exc, "progress", None)
         return _build_failed_shadow_result(
             fmi=fmi,
             date_str=date_str,
@@ -3197,6 +3238,7 @@ def _run_shadow_branch_safely(
             prod_compare_items=prod_compare_items,
             prod_coverage=prod_coverage,
             execution_id=execution_id,
+            shadow_coverage=partial_progress if isinstance(partial_progress, dict) else None,
         )
 
 
