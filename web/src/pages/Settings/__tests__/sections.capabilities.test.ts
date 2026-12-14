@@ -364,4 +364,22 @@ describe('Settings sections & search capability gating', () => {
       expect(efCredText).toContain(term);
     }
   });
+
+  it('shows Integrations section and MCP search entries when only mcp_gateway capability is enabled', () => {
+    const coreAnchors = new Set(searchableSettings(false, coreAdminCtx).map((e) => e.anchor));
+    expect(coreAnchors.has('dalton-mcp-grants')).toBe(false);
+    expect(coreAnchors.has('dalton-mcp-pats')).toBe(false);
+
+    const mcpOnlyCtx: DaltonSettingVisibilityContext = {
+      ...coreAdminCtx,
+      capabilities: new Set<CapabilityId>(['company_wiki', 'mcp_gateway']),
+      hasPersonalIntegrations: false,
+    };
+    expect(sectionShown('integrations', mcpOnlyCtx)).toBe(true);
+    const mcpAnchors = new Set(searchableSettings(false, mcpOnlyCtx).map((e) => e.anchor));
+    expect(mcpAnchors.has('dalton-mcp-grants')).toBe(true);
+    expect(mcpAnchors.has('dalton-mcp-pats')).toBe(true);
+    expect(mcpAnchors.has('dalton-notify-targets')).toBe(false);
+    expect(mcpAnchors.has('dalton-channel-bindings')).toBe(false);
+  });
 });

@@ -541,7 +541,9 @@ describe('DaltonMcpPatsCard', () => {
       .mockRejectedValueOnce({ response: { status: 404 } });
     const grantsRevoke = renderGrantsCard();
     const row = await screen.findByTestId('mcp-grant-row-grant-1');
-    fireEvent.click(within(row).getByRole('button', { name: '断开连接' }));
+    fireEvent.click(within(row).getByTestId('mcp-grant-revoke-grant-1'));
+    const confirmEnDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(confirmEnDialog).getByRole('button', { name: 'Disconnect' }));
     expect(
       await screen.findByText(
         'This client authorization has already been disconnected. Refresh the list to view the latest status.',
@@ -552,10 +554,67 @@ describe('DaltonMcpPatsCard', () => {
       await i18n.changeLanguage('zh-CN');
     });
     const refreshedRow = screen.getByTestId('mcp-grant-row-grant-1');
-    fireEvent.click(within(refreshedRow).getByRole('button', { name: '断开连接' }));
+    fireEvent.click(within(refreshedRow).getByTestId('mcp-grant-revoke-grant-1'));
+    const confirmZhDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(confirmZhDialog).getByRole('button', { name: '确认断开' }));
     expect(
       await screen.findByText('该客户端授权已断开，请刷新列表查看最新状态。'),
     ).toBeInTheDocument();
     grantsRevoke.unmount();
+  });
+
+  it('renders DaltonMcpGrantsCard in English without Chinese text and requires confirmation to disconnect', async () => {
+    await i18n.changeLanguage('en-US');
+
+    mocks.get.mockResolvedValueOnce({ data: { grants: [] } });
+    const emptyView = renderGrantsCard();
+    expect(
+      await screen.findByText('No external MCP clients are authorized yet.'),
+    ).toBeInTheDocument();
+    expect(emptyView.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    emptyView.unmount();
+
+    mocks.get.mockResolvedValue({
+      data: {
+        grants: [
+          {
+            grant_id: 'grant-en-1',
+            client_id: 'client-en',
+            client_name: 'Claude Desktop',
+            scopes: ['agent:read', 'offline_access'],
+            created_at: '2026-12-01T00:00:00Z',
+            last_used_at: null,
+          },
+        ],
+      },
+    });
+    mocks.delete.mockResolvedValueOnce({ data: { ok: true } });
+
+    const view = renderGrantsCard();
+    const row = await screen.findByTestId('mcp-grant-row-grant-en-1');
+    expect(row).toHaveTextContent('Claude Desktop');
+    expect(row).toHaveTextContent('Connected');
+    expect(row).toHaveTextContent('Read workspaces & tasks');
+    expect(row).toHaveTextContent('Auto-renew while active');
+    expect(row).toHaveTextContent('Not used yet');
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // Clicking Disconnect opens confirm dialog without deleting yet
+    fireEvent.click(within(row).getByTestId('mcp-grant-revoke-grant-en-1'));
+    expect(mocks.delete).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() =>
+      expect(mocks.delete).toHaveBeenCalledWith(
+        '/api/v1/dalton/integrations/mcp-grants/grant-en-1',
+      ),
+    );
+    expect(
+      await screen.findByText('Client disconnected. Previous access tokens have been revoked.'),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    view.unmount();
   });
 });

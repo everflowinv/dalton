@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Send } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorDetail, apiErrorReason, apiErrorStatus, formatApiErrorDetail, isForbiddenError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
+import { isChannelDmAddress } from '@/lib/dalton/channelAddress';
 import { queryKeys } from '@/lib/queryKeys';
 import {
   fetchDaltonChannelBindings,
   mutateDaltonDiscordChannel,
+  sendDaltonNotifyTest,
   verifyDaltonDiscordChannel,
   type DaltonChannelChatBindingEntry,
 } from '@/pages/Settings/utils/daltonApi';
@@ -97,11 +99,6 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-function isDmAddress(addr: string): boolean {
-  const trimmed = addr.trim();
-  return trimmed === 'discord:@me' || trimmed.endsWith(':@me');
-}
-
 function codePointLength(value: string): number {
   return [...value].length;
 }
@@ -181,7 +178,58 @@ interface NoticeState {
   testId: string;
 }
 
-/** Admin-only Discord channels registration & rename card aligned with DaltonFeishuGroupsCard. */
+interface ChannelTestState {
+  sending: boolean;
+  ok: boolean | null;
+  errorMessage: string | null;
+}
+
+const PUSH_DISABLED_ERROR_CODES = new Set([
+  'capability_disabled',
+  'notify_disabled',
+  'channel_disabled',
+  'discord_channel_disabled',
+  'proactive_disabled',
+  'agent_messages_disabled',
+  'toggle_off',
+]);
+
+function resolveDiscordTestErrorMessage(
+  t: (key: string) => string,
+  { code, status }: { code?: string | null; status?: number | null },
+): string {
+  const normalizedCode = typeof code === 'string' ? code.trim().toLowerCase() : '';
+  if (normalizedCode === 'discord_channel_not_registered') {
+    return t('settings:dalton.discordChannelsTestNotRegistered');
+  }
+  if (normalizedCode === 'discord_channel_forbidden') {
+    return t('settings:dalton.discordChannelsTestForbidden');
+  }
+  if (normalizedCode === 'auth_required') {
+    return t('settings:dalton.discordChannelsTestAuthRequired');
+  }
+  if (normalizedCode === 'unavailable') {
+    return t('settings:dalton.discordChannelsTestServiceUnavailable');
+  }
+  if (normalizedCode && PUSH_DISABLED_ERROR_CODES.has(normalizedCode)) {
+    return t('settings:dalton.discordChannelsTestPushDisabled');
+  }
+  if (status === 401) {
+    return t('settings:dalton.discordChannelsTestAuthRequired');
+  }
+  if (status === 403) {
+    return t('settings:dalton.discordChannelsTestForbidden');
+  }
+  if (status === 404) {
+    return t('settings:dalton.discordChannelsTestNotRegistered');
+  }
+  if (status === 503) {
+    return t('settings:dalton.discordChannelsTestServiceUnavailable');
+  }
+  return t('dalton.notifyTargets.testFailed');
+}
+
+/** Admin-only Discord channels registration, rename & test card aligned with DaltonFeishuGroupsCard. */
 export function DaltonDiscordChannelsCard() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -193,6 +241,7 @@ export function DaltonDiscordChannelsCard() {
   const [editingName, setEditingName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [testStates, setTestStates] = useState<Record<string, ChannelTestState>>({});
 
   const bindingsQuery = useQuery({
     queryKey: queryKeys.dalton.channelBindings(),
@@ -229,7 +278,7 @@ export function DaltonDiscordChannelsCard() {
   let legacyBindingCount = 0;
 
   for (const [addr, cfg] of Object.entries(rawChats)) {
-    if (isDmAddress(addr)) continue;
+    if (isChannelDmAddress(addr)) continue;
     const match = DISCORD_CANONICAL_CHAT_KEY_RE.exec(addr);
     if (!match) {
       legacyBindingCount += 1;
@@ -430,6 +479,37 @@ export function DaltonDiscordChannelsCard() {
     }
   };
 
+  const handleSendTest = async (channelId: string) => {
+    setTestStates((prev) => ({
+      ...prev,
+      [channelId]: { sending: true, ok: null, errorMessage: null },
+    }));
+    try {
+      const res = await sendDaltonNotifyTest(`discord:channel:${channelId}`);
+      setTestStates((prev) => ({
+        ...prev,
+        [channelId]: {
+          sending: false,
+          ok: res.ok,
+          errorMessage: res.ok
+            ? null
+            : resolveDiscordTestErrorMessage(t, { code: res.error_code }),
+        },
+      }));
+    } catch (err: unknown) {
+      const code = extractErrorCode(err);
+      const status = apiErrorStatus(err);
+      setTestStates((prev) => ({
+        ...prev,
+        [channelId]: {
+          sending: false,
+          ok: false,
+          errorMessage: resolveDiscordTestErrorMessage(t, { code, status }),
+        },
+      }));
+    }
+  };
+
   return (
     <DaltonSettingsCard
       id="dalton-discord-channels"
@@ -501,6 +581,8 @@ export function DaltonDiscordChannelsCard() {
             {channels.map((item) => {
               const isEditing = editingAddr === item.chatAddress;
               const displayTitle = item.name || t('dalton.discordChannels.unnamedChannel');
+              const test = testStates[item.channelId];
+              const target = `discord:channel:${item.channelId}`;
 
               return (
                 <DaltonItemRow
@@ -513,12 +595,29 @@ export function DaltonDiscordChannelsCard() {
                     </span>
                   }
                   trailing={
-                    <div className="flex max-md:flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-8 gap-1 text-xs"
+                        className="h-8 gap-1 text-xs tap-target"
+                        disabled={test?.sending === true || !item.hasSharedBinding}
+                        aria-label={`${t('dalton.notifyTargets.testButton')} ${displayTitle}`}
+                        onClick={() => void handleSendTest(item.channelId)}
+                        data-testid={`dalton-discord-channel-test-${item.channelId}`}
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>
+                          {test?.sending === true
+                            ? t('dalton.notifyTargets.testing')
+                            : t('dalton.notifyTargets.testButton')}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 gap-1 text-xs tap-target"
                         disabled={submitting || !canWriteChannels}
                         onClick={() => {
                           setEditingAddr(item.chatAddress);
@@ -592,6 +691,22 @@ export function DaltonDiscordChannelsCard() {
                         {t('dalton.common.cancel')}
                       </Button>
                     </div>
+                  )}
+                  {test?.ok === true && (
+                    <DaltonInlineNotice
+                      tone="success"
+                      testId={`dalton-discord-channel-test-ok-${item.channelId}`}
+                    >
+                      {t('dalton.notifyTargets.testSuccess', { target })}
+                    </DaltonInlineNotice>
+                  )}
+                  {test?.ok === false && (
+                    <DaltonInlineNotice
+                      tone="error"
+                      testId={`dalton-discord-channel-test-err-${item.channelId}`}
+                    >
+                      {test.errorMessage || t('dalton.notifyTargets.testFailed')}
+                    </DaltonInlineNotice>
                   )}
                 </DaltonItemRow>
               );

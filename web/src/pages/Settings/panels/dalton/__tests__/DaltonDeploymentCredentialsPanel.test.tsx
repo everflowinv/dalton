@@ -2899,12 +2899,11 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     const restartBanner = await screen.findByTestId('deployment-credentials-gateway-restart-banner');
-    expect(restartBanner).toHaveTextContent('重启后生效');
+    expect(restartBanner).toHaveTextContent('保存后重启渠道网关服务生效');
     expect(restartBanner).toHaveTextContent('DALTON_FEISHU_CREDENTIAL_SOURCE=deployment');
-    expect(restartBanner).not.toHaveTextContent('docker compose restart channel-gateway');
-    expect(screen.getByTestId('gateway-restart-command')).toHaveTextContent(
-      'launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway',
-    );
+    expect(restartBanner).not.toHaveTextContent('launchctl');
+    expect(restartBanner).not.toHaveTextContent('com.dalton.channel-gateway');
+    expect(screen.queryByTestId('gateway-restart-command')).not.toBeInTheDocument();
 
     // Dismissing the banner hides it; toggling a channel capability switch shows it again
     fireEvent.click(screen.getByTestId('dismiss-gateway-restart-banner-btn'));

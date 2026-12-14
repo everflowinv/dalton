@@ -1036,6 +1036,82 @@ async def test_notify_test_endpoint_group_permissions(
 
 
 @pytest.mark.asyncio
+async def test_notify_test_endpoint_discord_channel_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from src.dalton.app.router import DaltonNotifyTestRequest, dalton_notify_test_endpoint
+    from src.dalton.services import report_delivery as report_delivery_mod
+
+    list_bindings_mock = create_autospec(
+        report_delivery_mod.list_authorized_group_bindings,
+        return_value=[
+            {
+                "platform": "discord",
+                "chat_address": "discord:1481256083589697566",
+                "chat_name": "Semi Desk",
+                "workspace_id": None,
+                "bound_by_user_id": "u-admin",
+                "target": "discord:channel:1481256083589697566",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        report_delivery_mod,
+        "list_authorized_group_bindings",
+        list_bindings_mock,
+    )
+
+    # External member -> 403
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "get_user_tier",
+        create_autospec(get_user_tier, return_value="external"),
+    )
+    with pytest.raises(HTTPException) as ext_exc:
+        await dalton_notify_test_endpoint(
+            DaltonNotifyTestRequest(target="discord:channel:1481256083589697566"),
+            user_id="u-ext",
+        )
+    assert ext_exc.value.status_code == 403
+    assert isinstance(ext_exc.value.detail, dict)
+    assert ext_exc.value.detail["code"] == "discord_channel_forbidden"
+
+    # Admin testing unregistered channel -> 404
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "get_user_tier",
+        create_autospec(get_user_tier, return_value="admin"),
+    )
+    with pytest.raises(HTTPException) as missing_exc:
+        await dalton_notify_test_endpoint(
+            DaltonNotifyTestRequest(target="discord:channel:999999999999999999"),
+            user_id="u-admin",
+        )
+    assert missing_exc.value.status_code == 404
+    assert isinstance(missing_exc.value.detail, dict)
+    assert missing_exc.value.detail["code"] == "discord_channel_not_registered"
+
+    # Admin testing registered channel -> sends via gateway with channel display name
+    async def _ok_post(
+        send_targets: list[str], text: str, card: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        _ = card
+        assert send_targets == ["discord:channel:1481256083589697566"]
+        assert "Semi Desk" in text
+        return {"ok": True, "results": [{"target": send_targets[0], "ok": True}]}
+
+    _route_notify_test_via_gateway(monkeypatch, _ok_post)
+    res = await dalton_notify_test_endpoint(
+        DaltonNotifyTestRequest(target="discord:channel:1481256083589697566"),
+        user_id="u-admin",
+    )
+    assert res == {"ok": True, "detail": None, "error_code": None}
+    list_bindings_mock.assert_called_with(platform="discord")
+
+
+@pytest.mark.asyncio
 async def test_notify_test_endpoint_personal_target_and_send_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -29,6 +29,7 @@ import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
 import { canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonMembersCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
+import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
@@ -237,7 +238,7 @@ export function sectionShown(
   if (meta.daltonAuthOnly && !isDaltonAuth) return false;
   if (meta.minTier && !tierSatisfies(ctx?.callerTier, meta.minTier)) return false;
   if (meta.capability && !hasRequiredCapability(ctx?.capabilities, meta.capability)) return false;
-  // DALTON-HOOK(personal-integrations): also show Integrations when any personal calendar/mail capability is enabled or historical connections exist
+  // DALTON-HOOK(personal-integrations): also show Integrations when any personal calendar/mail capability, mcp_gateway, or historical connections exist
   if (
     section === 'integrations' &&
     !isPlatformMode &&
@@ -246,6 +247,7 @@ export function sectionShown(
       'channel_feishu',
       'channel_discord',
       'channel_weixin',
+      'mcp_gateway',
       ...PERSONAL_INTEGRATION_CAPABILITIES,
     ]) &&
     ctx?.hasPersonalIntegrations !== true
@@ -412,6 +414,7 @@ const BASE_SETTINGS = {
       hasRequiredCapability(ctx?.capabilities, PERSONAL_INTEGRATION_CAPABILITIES)
       || ctx?.hasPersonalIntegrations === true,
   },
+  ...DALTON_MCP_SETTINGS, // DALTON-HOOK(mcp-gateway)
   // DALTON-HOOK(settings-section): personal messaging channels and push targets live together in Messaging & Channels
   // DALTON-HOOK(weixin-multi-account): include channel_weixin in notify targets capability gate
   daltonNotifyTargets: { section: 'integrations', anchor: 'dalton-notify-targets', labelKey: 'settings:dalton.notifyTargetsLabel', descKey: 'settings:dalton.notifyTargetsDesc', keywords: '通知目标 飞书 Discord 微信 自动推送 消息提醒 notify targets feishu discord weixin wechat 推送总开关 总开关 飞书提醒 推送开关', capability: ['channel_feishu', 'channel_discord', 'channel_weixin'] },
