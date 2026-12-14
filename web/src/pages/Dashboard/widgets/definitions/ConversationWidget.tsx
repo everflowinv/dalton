@@ -167,6 +167,7 @@ function ConversationWidget({ instance }: WidgetRenderProps<ConversationConfig>)
             onWorkspaceChange={setSelectedWorkspaceId}
             placeholder={t('dashboard:widgets.conversation.placeholder')}
             minRows={4}
+            panelsOnPage // DALTON-HOOK(mobile-web): the card clips overflow, so phone panels float on the page
           />
         </motion.div>
 
