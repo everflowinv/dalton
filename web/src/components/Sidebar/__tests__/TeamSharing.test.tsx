@@ -2186,7 +2186,6 @@ describe('Dalton Team Sharing', () => {
         isCurrent={false}
         isMobile={false}
         dragDisabled={false}
-        expandedThreadIds={new Set()}
         currentUserId="u-chao"
         callerTier="internal"
         wsActions={{ openDuplicate: vi.fn(), openMove: vi.fn(), openDelete: vi.fn() }}
@@ -2201,9 +2200,7 @@ describe('Dalton Team Sharing', () => {
           enabled: true,
         }}
         onToggleWorkspace={vi.fn()}
-        onToggleThread={vi.fn()}
         onNavigateThread={vi.fn()}
-        onSelectAgent={vi.fn()}
         onPinWorkspace={vi.fn()}
         onNewThread={vi.fn()}
       />,
