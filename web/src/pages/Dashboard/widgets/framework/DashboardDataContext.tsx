@@ -60,13 +60,9 @@ interface ModalActions {
 }
 
 export interface DashboardDataContextValue {
-<<<<<<< HEAD
-  dashboard: DashboardData;
+  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
   // DALTON-HOOK(watchlist): personal three-tier watchlist data for the PortfolioWatchlistWidget coverage tab
   coverage?: CoverageWatchlistData;
-=======
-  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
->>>>>>> upstream/main
   watchlist: WatchlistData;
   portfolio: PortfolioData;
   portfolioHandlers: {
@@ -84,13 +80,9 @@ export interface DashboardDataContextValue {
 const Ctx = createContext<DashboardDataContextValue | null>(null);
 
 export function DashboardDataProvider({ children }: { children: ReactNode }) {
-<<<<<<< HEAD
-  const dashboard = useDashboardData();
+  const marketStatus = useDashboardMarketStatus();
   // DALTON-HOOK(watchlist): load personal coverage watchlist (<=50 live quotes)
   const coverage = useCoverageWatchlistData();
-=======
-  const marketStatus = useDashboardMarketStatus();
->>>>>>> upstream/main
   const watchlist = useWatchlistData();
   const portfolio = usePortfolioData();
 
@@ -185,12 +177,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
   // invalidate every consuming widget.
   const value = useMemo<DashboardDataContextValue>(
     () => ({
-<<<<<<< HEAD
-      dashboard,
-      coverage,
-=======
       marketStatus,
->>>>>>> upstream/main
+      coverage,
       watchlist,
       portfolio,
       portfolioHandlers,
@@ -198,12 +186,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
       modals,
     }),
     [
-<<<<<<< HEAD
-      dashboard,
-      coverage,
-=======
       marketStatus,
->>>>>>> upstream/main
+      coverage,
       watchlist,
       portfolio,
       portfolioHandlers,

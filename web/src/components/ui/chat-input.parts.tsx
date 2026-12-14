@@ -234,7 +234,6 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
     <TileShell file={file} onRemove={onRemove}>
       <button
         type="button"
-<<<<<<< HEAD
         onClick={(e) => {
           // The composer's container focuses its textarea on any click that
           // reaches it, which would hand the next Enter to the send handler
@@ -257,14 +256,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
         <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-inset ring-(--color-focus-ring) opacity-0 group-focus-visible/preview:opacity-100" />
       </button>
       <UploadState file={file} variant="overlay" onRetry={onRetry} />
-      {src && <ImageLightbox src={src} alt={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} trapFocus />}
-=======
-        onClick={() => setPreviewOpen(true)}
-        aria-label={t('chat.composer.attachment.preview', { name: file.file.name })}
-        className="absolute inset-x-0 top-0 bottom-10 cursor-zoom-in"
-      />
-      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
->>>>>>> upstream/main
+      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} trapFocus />}
     </TileShell>
   );
 }

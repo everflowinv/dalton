@@ -254,8 +254,6 @@ export async function fetchEarningsCalendar({ from, to }: EarningsParams = {}): 
   const { data } = await api.get('/api/v1/calendar/earnings', { params });
   return data || { data: [], count: 0 };
 }
-<<<<<<< HEAD
-
 /** As `fetchEarningsCalendar`, but a failure reads as an empty calendar. */
 export async function getEarningsCalendar(params: EarningsParams = {}): Promise<EarningsResponse> {
   try {
@@ -307,5 +305,3 @@ export async function getUserEarningsCalendar({ from, to }: EarningsParams = {})
     return { ok: false, count: 0, data: [], mirror_empty: true };
   }
 }
-=======
->>>>>>> upstream/main

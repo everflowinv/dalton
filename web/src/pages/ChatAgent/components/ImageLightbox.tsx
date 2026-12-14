@@ -2,12 +2,8 @@ import { useEffect, type Ref } from 'react';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-<<<<<<< HEAD
 import { useBackdropDismiss, useDialogA11y } from '@/hooks/useDialogA11y';
-=======
-import { useBackdropDismiss } from '@/hooks/useDialogA11y';
 import { cn } from '@/lib/utils';
->>>>>>> upstream/main
 
 interface ImageLightboxProps {
   src: string;
@@ -26,13 +22,13 @@ interface ImageLightboxProps {
   trapFocus?: boolean;
 }
 
-<<<<<<< HEAD
 // DALTON-HOOK(composer-attachment-preview): one frame behind both behaviors —
 // only the trap variant (the composer's preview) carries the dialog ref and
 // aria-modal.
 function LightboxFrame({
   src,
   alt,
+  fileName,
   onClose,
   dialogRef,
   ariaModal,
@@ -40,9 +36,6 @@ function LightboxFrame({
   dialogRef?: Ref<HTMLDivElement>;
   ariaModal?: boolean;
 }) {
-=======
-function ImageLightbox({ src, alt, fileName, open, onClose }: ImageLightboxProps) {
->>>>>>> upstream/main
   const { t } = useTranslation();
   const backdrop = useBackdropDismiss<HTMLDivElement>(onClose);
 
@@ -53,15 +46,11 @@ function ImageLightbox({ src, alt, fileName, open, onClose }: ImageLightboxProps
   return (
     <OverlayPortal everywhere>
       <div
-<<<<<<< HEAD
         ref={dialogRef}
         role="dialog"
         aria-modal={ariaModal || undefined}
-        aria-label={alt ?? t('chat.composer.previewImage')}
-        className="fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in"
-=======
+        aria-label={alt ?? fileName ?? t('chat.composer.previewImage')}
         className={cn('fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in', fileName && 'pt-12 pb-4')}
->>>>>>> upstream/main
         {...backdrop}
       >
         {fileName && (
@@ -118,9 +107,9 @@ function ImageLightboxPlain(props: Omit<ImageLightboxProps, 'open' | 'trapFocus'
 // DALTON-HOOK(composer-attachment-preview): the subtree mounts only while
 // open, so whichever behavior is chosen arms per open, not once for a
 // lightbox that sits mounted as null.
-function ImageLightbox({ src, alt, open, onClose, trapFocus = false }: ImageLightboxProps) {
+function ImageLightbox({ src, alt, fileName, open, onClose, trapFocus = false }: ImageLightboxProps) {
   if (!open) return null;
-  const body = { src, alt, onClose };
+  const body = { src, alt, fileName, onClose };
   return trapFocus ? <ImageLightboxDialog {...body} /> : <ImageLightboxPlain {...body} />;
 }
 

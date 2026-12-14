@@ -35,7 +35,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   useWidgetContextExport(instance.id, {
     full: () => {
       // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so full watchlist export includes extended-hours quotes.
-      const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, dashboard.marketStatus));
+      const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, marketStatus));
       const body = serializeQuoteRowsToMarkdown(rows);
       const text = wrapWidgetContext('watchlist.list', { count: rows.length }, body);
       return {
@@ -51,9 +51,9 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
     rows: (rowId: string) => {
       const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
       if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus so watchlistQuoteRow exports
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so watchlistQuoteRow exports
       // the settled close and regular change alongside the pre/post-market price and move from getExtendedHoursInfo.
-      const cleaned = watchlistQuoteRow(row, dashboard.marketStatus);
+      const cleaned = watchlistQuoteRow(row, marketStatus);
       const body = serializeQuoteRowToMarkdown(cleaned);
       const text = wrapWidgetContext('watchlist.list/row', { symbol: row.symbol }, body);
       const labelPct = cleaned.changePercent;

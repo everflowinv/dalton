@@ -38,8 +38,8 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
 
   useWidgetContextExport(instance.id, {
     full: () => {
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus so portfolio export includes session and extended-hours quotes.
-      const rows = portfolio.rows.map((r) => portfolioRowData(r, dashboard.marketStatus));
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so portfolio export includes session and extended-hours quotes.
+      const rows = portfolio.rows.map((r) => portfolioRowData(r, marketStatus));
       const summary = portfolioSummary(portfolio.rows);
       const navLine = formatPortfolioNavMarkdownLine(summary, locale);
       const lines: string[] = [];
@@ -59,8 +59,8 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
     rows: (rowId: string) => {
       const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
       if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
-      const body = serializePortfolioRowToMarkdown(row, dashboard.marketStatus);
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
+      const body = serializePortfolioRowToMarkdown(row, marketStatus);
       const text = wrapWidgetContext('portfolio.holdings/row', { symbol: row.symbol }, body);
       return {
         widget_type: 'portfolio.holdings/row',
@@ -73,7 +73,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
         description: t('dashboard:widgets.portfolio.title'),
         captured_at: new Date().toISOString(),
         text,
-        data: { row: portfolioRowData(row, dashboard.marketStatus) },
+        data: { row: portfolioRowData(row, marketStatus) },
       };
     },
   });

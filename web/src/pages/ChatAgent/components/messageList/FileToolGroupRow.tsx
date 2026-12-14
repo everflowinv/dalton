@@ -3,12 +3,7 @@ import { SPRING_FOLD } from '@/lib/motion';
 import { motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-<<<<<<< HEAD
-import { categorizeTool, getDiscardedToolCallReason, getFailedToolCallLabel, getToolIcon, getCompletedRowTitle, getCompletedSummary, isDiscardedToolCall, isFailedCall } from '../toolDisplayConfig'; // DALTON-HOOK(empty-turn-guard)
-import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
-=======
-import { getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
->>>>>>> upstream/main
+import { getDiscardedToolCallReason, getFailedToolCallLabel, getToolIcon, getCompletedRowTitle, getCompletedSummary, isDiscardedToolCall, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig'; // DALTON-HOOK(empty-turn-guard)
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
 import { driveDestination } from '../../utils/agentArtifactRouting';
 import { RunningLine } from './ToolCallRow';

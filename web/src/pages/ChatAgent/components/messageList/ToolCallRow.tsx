@@ -2,11 +2,7 @@ import React, { memo } from 'react';
 import { Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-<<<<<<< HEAD
-import { categorizeTool, getDisplayName, getDiscardedToolCallReason, getFailedToolCallLabel, getToolIcon, getPreparingText, isFailedCall } from '../toolDisplayConfig'; // DALTON-HOOK(empty-turn-guard)
-=======
-import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
->>>>>>> upstream/main
+import { categorizeTool, getDisplayName, getDiscardedToolCallReason, getFailedToolCallLabel, getToolIcon, getPreparingText, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig'; // DALTON-HOOK(empty-turn-guard)
 import { ToolIcon } from '../ToolIcon';
 import { completedToolTitle, completedToolSummary, liveToolLabel } from './activitySummary';
 import { filePathOf } from './groupFileToolRuns';

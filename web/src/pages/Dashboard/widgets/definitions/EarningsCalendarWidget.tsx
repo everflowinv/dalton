@@ -11,17 +11,13 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { formatMoney } from '@/lib/bars';
 import { TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
-<<<<<<< HEAD
-import { getEarningsCalendar, type EarningsScope } from '../../utils/api';
+import { fetchEarningsCalendar, type EarningsScope } from '../../utils/api';
 // DALTON-HOOK(user-coverage): per-user coverage earnings — scope tabs, user-isolated cache, badges, 90-day view
 import {
   EarningsScopeTabs,
   UserEarningsBadges,
   useEarningsCalendarQuery,
 } from '../../components/dalton/UserEarningsCalendar';
-=======
-import { fetchEarningsCalendar } from '../../utils/api';
->>>>>>> upstream/main
 import { registerWidget } from '../framework/WidgetRegistry';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import { serializeRowsToMarkdown } from '../framework/snapshotSerializers';
@@ -185,15 +181,11 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   const todayStr = localDateStr(now);
   const toStr = localDateStr(now + windowDays * 86_400_000);
 
-<<<<<<< HEAD
   // Market scope keeps the window-based calendar query; "mine" reads the
   // user's coverage calendar through its own user-isolated cache key
   // (scope + user + window), so switching tabs never races another user's rows.
   const market = useQuery<EarningsEntry[]>({
-=======
-  const { data: earnings = [], isLoading: loading, isLoadingError } = useQuery<EarningsEntry[]>({
     retry: false,
->>>>>>> upstream/main
     queryKey: ['earnings-calendar', todayStr, toStr],
     queryFn: async () => {
       const result = await fetchEarningsCalendar({ from: todayStr, to: toStr });
@@ -207,6 +199,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
 
   const earnings = scope === 'mine' ? mine.data ?? [] : market.data ?? [];
   const loading = scope === 'mine' ? mine.isLoading : market.isLoading;
+  const isLoadingError = scope === 'mine' ? mine.isLoadingError : market.isLoadingError;
 
   const next90Items = useMemo(
     () =>

@@ -68,7 +68,6 @@ function PortfolioWatchlistWidget({
     marketStatus,
   } = useDashboardContext();
 
-<<<<<<< HEAD
   // DALTON-HOOK(watchlist): normalize coverage context, filter rows by tier, and enable right-click quick-add
   const coverage = daltonCoverage.normalizeCoverageContext(rawCoverage);
   const quickAddCoverage = daltonCoverage.useQuickAddToCoverage(coverage);
@@ -79,9 +78,6 @@ function PortfolioWatchlistWidget({
   const [activeTab, setActiveTab] = useState<PWTabKey>(() =>
     daltonCoverage.resolveInitialPortfolioWatchlistTab(savedDefaultTab, coverage.totalCount),
   );
-=======
-  const activeTab = selectedTab(instance.config);
->>>>>>> upstream/main
   const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
 
   useEffect(() => {
@@ -96,11 +92,11 @@ function PortfolioWatchlistWidget({
     full: () => {
       // DALTON-HOOK(watchlist): export personal watchlist tab snapshot
       if (activeTab === 'coverage') {
-        return daltonCoverage.buildCoverageFullContextExport({ instanceId: instance.id, coverage, filteredRows: filteredCoverageRows, filteredTotalCount, coverageTier, marketStatus: dashboard.marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
+        return daltonCoverage.buildCoverageFullContextExport({ instanceId: instance.id, coverage, filteredRows: filteredCoverageRows, filteredTotalCount, coverageTier, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
       }
       if (activeTab === 'watchlist') {
         // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so full watchlist export includes extended-hours quotes.
-        const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, dashboard.marketStatus));
+        const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, marketStatus));
         const body = serializeQuoteRowsToMarkdown(rows);
         const text = wrapWidgetContext(
           'personal.portfolioWatchlist',
@@ -117,8 +113,8 @@ function PortfolioWatchlistWidget({
           data: { tab: 'watchlist', rows },
         };
       }
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus so portfolio export includes session and extended-hours quotes.
-      const rows = portfolio.rows.map((r) => portfolioRowData(r, dashboard.marketStatus));
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so portfolio export includes session and extended-hours quotes.
+      const rows = portfolio.rows.map((r) => portfolioRowData(r, marketStatus));
       const summary = portfolioSummary(portfolio.rows);
       const navLine = formatPortfolioNavMarkdownLine(summary, locale);
       const lines: string[] = [];
@@ -142,13 +138,13 @@ function PortfolioWatchlistWidget({
     rows: (rowId: string) => {
       // DALTON-HOOK(watchlist): export single personal watchlist row
       if (activeTab === 'coverage') {
-        return daltonCoverage.buildCoverageRowContextExport({ instanceId: instance.id, rowId, coverage, filteredRows: filteredCoverageRows, marketStatus: dashboard.marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
+        return daltonCoverage.buildCoverageRowContextExport({ instanceId: instance.id, rowId, coverage, filteredRows: filteredCoverageRows, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
       }
       if (activeTab === 'watchlist') {
         const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
         if (!row) return null;
         // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so row export and label match screen session rules.
-        const quote = watchlistQuoteRow(row, dashboard.marketStatus);
+        const quote = watchlistQuoteRow(row, marketStatus);
         const body = serializeQuoteRowToMarkdown(quote);
         const text = wrapWidgetContext(
           'personal.portfolioWatchlist/row',
@@ -172,8 +168,8 @@ function PortfolioWatchlistWidget({
       }
       const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
       if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass dashboard.marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
-      const body = serializePortfolioRowToMarkdown(row, dashboard.marketStatus);
+      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
+      const body = serializePortfolioRowToMarkdown(row, marketStatus);
       const text = wrapWidgetContext(
         'personal.portfolioWatchlist/row',
         { tab: 'portfolio', symbol: row.symbol },
@@ -190,7 +186,7 @@ function PortfolioWatchlistWidget({
         description: t('dashboard:widgets.portfolioWatchlist.headerHoldings'),
         captured_at: new Date().toISOString(),
         text,
-        data: { row: portfolioRowData(row, dashboard.marketStatus), tab: 'portfolio' },
+        data: { row: portfolioRowData(row, marketStatus), tab: 'portfolio' },
       };
     },
   });
@@ -205,6 +201,7 @@ function PortfolioWatchlistWidget({
       contentRef.current?.scrollTo({ top: 0 });
       contentRef.current?.closest('.widget-card__body')?.scrollTo({ top: 0 });
     }
+    setActiveTab(tab);
     updateConfig({ defaultTab: tab });
   };
 
@@ -214,46 +211,21 @@ function PortfolioWatchlistWidget({
     updateConfig({ valuesHidden: next });
   };
 
-<<<<<<< HEAD
-  const showCoverageSkeleton = coverage.loading && coverage.rows.length === 0;
-  const showWatchlistSkeleton = watchlist.loading && watchlist.rows.length === 0;
-  const showPortfolioSkeleton = portfolio.loading && portfolio.rows.length === 0;
-  const showSkeleton =
-    activeTab === 'coverage'
-      ? showCoverageSkeleton
-      : activeTab === 'watchlist'
-        ? showWatchlistSkeleton
-        : showPortfolioSkeleton;
-  const coverageSkeletonRows = useHoldingsSkeletonRows('coverage', coverage.loaded ? coverage.rows.length : null);
-  const watchlistSkeletonRows = useHoldingsSkeletonRows('watchlist', watchlist.loaded ? watchlist.rows.length : null);
-  const portfolioSkeletonRows = useHoldingsSkeletonRows('portfolio', portfolio.loaded ? portfolio.rows.length : null);
+  const activeList =
+    activeTab === 'coverage' ? coverage : activeTab === 'watchlist' ? watchlist : portfolio;
+  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton(activeTab, activeList);
   const hasRealHoldings = portfolio.hasRealHoldings;
-
   const activeCount =
-    activeTab === 'coverage'
-      ? coverage.totalCount
-      : activeTab === 'watchlist'
-        ? watchlist.rows.length
-        : portfolio.rows.length;
+    activeTab === 'coverage' ? coverage.totalCount : activeList.rows.length;
 
   // DALTON-HOOK(watchlist): tab order `[关注列表][自选股][持仓]` in Dalton builds
   const tabs = daltonCoverage.getPortfolioWatchlistTabs(t);
-=======
-  const activeList = activeTab === 'watchlist' ? watchlist : portfolio;
-  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton(activeTab, activeList);
-  const hasRealHoldings = portfolio.hasRealHoldings;
-
-  const tabs: { key: PWTabKey; label: string }[] = [
-    { key: 'watchlist', label: t('dashboard:widgets.portfolioWatchlist.headerWatchlist') },
-    { key: 'portfolio', label: t('dashboard:widgets.portfolioWatchlist.headerHoldings') },
-  ];
->>>>>>> upstream/main
 
   return (
     <div className="widget-term dash-fill">
       {/* Held but unseen while the rows load: a count of 0 that turns into
           the real one reads as a change, not a load. */}
-      {!showSkeleton && <WidgetCardMeta>{activeList.rows.length}</WidgetCardMeta>}
+      {!showSkeleton && <WidgetCardMeta>{activeCount}</WidgetCardMeta>}
       <div className="dash-chips" role="group">
         {tabs.map((tab) => (
           <button
@@ -283,17 +255,14 @@ function PortfolioWatchlistWidget({
           sizeToIncoming
           swapKey={`${activeTab}:${showSkeleton ? 'loading' : 'ready'}`}
         >
-<<<<<<< HEAD
           {/* DALTON-HOOK(watchlist): render personal watchlist tab panel via Dalton component */}
           {quotesBridge}
           {activeTab === 'coverage' ? (
-            <daltonCoverage.CoverageWatchlistTabPanel instanceId={instance.id} coverage={coverage} filteredRows={filteredCoverageRows} filteredTotalCount={filteredTotalCount} coverageTier={coverageTier} onSelectTier={setCoverageTier} showSkeleton={showCoverageSkeleton} skeletonRows={coverageSkeletonRows} marketStatus={dashboard.marketStatus} />
-          ) : activeTab === 'watchlist' ? (
-            <div>
-=======
-          {activeTab === 'watchlist' ? (
             <div {...fitProps}>
->>>>>>> upstream/main
+              <daltonCoverage.CoverageWatchlistTabPanel instanceId={instance.id} coverage={coverage} filteredRows={filteredCoverageRows} filteredTotalCount={filteredTotalCount} coverageTier={coverageTier} onSelectTier={setCoverageTier} showSkeleton={showSkeleton} skeletonRows={skeletonRows} marketStatus={marketStatus} />
+            </div>
+          ) : activeTab === 'watchlist' ? (
+            <div {...fitProps}>
               <WatchlistTable>
                 {showSkeleton ? (
                   <HoldingsSkeleton count={skeletonRows} />

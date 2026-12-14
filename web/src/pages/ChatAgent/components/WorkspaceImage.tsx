@@ -149,17 +149,12 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
   // decode is part of it and happens exactly once, so a name an LLM emitted
   // encoded (`.../%E5%9B%BE%E8%A1%A8.png`) reaches the API as raw Unicode;
   // callers hand over the raw destination for that reason.
-<<<<<<< HEAD
-  const normalizedPath = canFetch ? other?.path ?? normalizeFilePath(src!, folders) : '';
+  const normalizedPath = written && (!isExternalUrl(written) || versionedControlledSrc)
+    ? other?.path ?? normalizeFilePath(written, folders) : '';
+  const fileName = normalizedPath ? normalizedPath.split('/').pop() : written && capturedFileName(written);
   // DALTON-HOOK(monitors): key shared image cache by version scope + resolved full target path
   const resolvedCachePath = canFetch && resolveImagePath ? (resolveImagePath(normalizedPath) ?? `__invalid__:${normalizedPath}`) : normalizedPath;
   const cacheKey = canFetch ? `${imageScope || workspaceId || 'shared'}:${resolvedCachePath}` : '';
-=======
-  const normalizedPath = written && !isExternalUrl(written)
-    ? other?.path ?? normalizeFilePath(written, folders) : '';
-  const fileName = normalizedPath ? normalizedPath.split('/').pop() : written && capturedFileName(written);
-  const cacheKey = canFetch ? `${imageScope || workspaceId || 'shared'}:${normalizedPath}` : '';
->>>>>>> upstream/main
 
   const readCached = () => (cacheKey ? blobCache.get(cacheKey) ?? null : null);
   const blobUrl = useSyncExternalStore(changes.subscribe, readCached, readCached);
@@ -182,10 +177,6 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
     return () => { cancelled = true; };
   }, [canFetch, cacheKey, workspaceId, normalizedPath, effectiveDownloadFn]);
 
-  if (!src) return null;
-  if (elsewhere) return <span>{alt || src.split('/').pop()}</span>;
-
-<<<<<<< HEAD
   // DALTON-HOOK(share-redaction): render static placeholder when text-only share, or display controlled media object URL
   if (redacted) return <RedactedImage alt={alt} />;
   if (controlled.isControlled) {
@@ -203,34 +194,12 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
     );
   }
 
-  if (elsewhere) return <span>{alt || src!.split('/').pop()}</span>;
+  if (!src) return null;
+  if (elsewhere) return <span>{alt || src.split('/').pop()}</span>;
 
-  // Pass through: no context, no src, or external URL
-  if (!canFetch) {
-    // Don't render an empty src — browsers re-fetch the page
-    if (!src) return null;
-    if (src === brokenSrc) {
-      return <ImageLoadFailed name={alt || src.split('/').pop()} />;
-    }
-    return (
-      <>
-        <img
-          className="rounded-lg my-2 cursor-pointer"
-          style={{ maxWidth: '100%', height: 'auto' }}
-          src={src}
-          alt={alt}
-          onClick={() => src && setLightboxOpen(true)}
-          onError={() => setBrokenSrc(src)}
-          {...props}
-        />
-        {src && <ImageLightbox src={src} alt={alt} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />}
-      </>
-    );
-=======
   const imageUrl = canFetch ? blobUrl : src;
   if (failed?.key === cacheKey && failed.url === imageUrl) {
     return <ImageLoadFailed name={fileName || alt || src.split('/').pop()} />;
->>>>>>> upstream/main
   }
   if (!imageUrl) {
     return (
