@@ -7,6 +7,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 import { DURATION, TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { modalShellKeyboardLayout } from '@/lib/dalton/modalShellKeyboard'; // DALTON-HOOK(mobile-web)
 
 /**
  * The one shell for a form dialog: a centred panel that enters and leaves
@@ -95,6 +96,8 @@ export function ModalShell({
   stacked = false,
   anchor = 'center',
   fixedHeight,
+  // DALTON-HOOK(mobile-web): opt-in mobile keyboard offset & whole-panel scroll fallback for form dialogs
+  keyboardAware = false,
   footer,
   children,
 }: {
@@ -144,6 +147,8 @@ export function ModalShell({
    * scroller in the first.
    */
   fixedHeight?: number;
+  /** DALTON-HOOK(mobile-web): adapt mobile sheet to visualViewport keyboard insets and allow whole-panel scroll when space is tight. */
+  keyboardAware?: boolean;
   /** Pinned under the scroll body; lay the buttons out yourself. */
   footer?: React.ReactNode;
   children: React.ReactNode;
@@ -154,6 +159,7 @@ export function ModalShell({
   const backdrop = useBackdropDismiss<HTMLDivElement>(close);
   const reducedMotion = useReducedMotion();
   const isMobile = useIsMobile();
+  const kb = modalShellKeyboardLayout(isMobile, keyboardAware); // DALTON-HOOK(mobile-web)
   const space = DENSITY[density];
   const layer = zIndex ?? (stacked ? 1020 : 1010);
   // The subtitle says what the dialog is for, a warning at times, so it is
@@ -200,6 +206,7 @@ export function ModalShell({
     panelRef.current = node;
     (dialogRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
   };
+  useEffect(() => { if (!kb.enabled) return; contentRef(panelRef.current); return () => contentRef(null); }, [kb.enabled, contentRef]); // DALTON-HOOK(mobile-web)
 
   const panelMotion = reducedMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
@@ -217,7 +224,7 @@ export function ModalShell({
     <motion.div
       className={cn(
         'fixed inset-0 flex justify-center',
-        isMobile ? 'items-end' : anchor === 'top' ? 'items-start p-4 pt-[min(10vh,96px)]' : 'items-center p-4',
+        isMobile ? cn('items-end', kb.backdropClass) : anchor === 'top' ? 'items-start p-4 pt-[min(10vh,96px)]' : 'items-center p-4', // DALTON-HOOK(mobile-web)
       )}
       style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer }}
       initial={{ opacity: 0 }}
@@ -230,6 +237,7 @@ export function ModalShell({
         ref={setPanelRef}
         role="dialog"
         data-slot="dialog"
+        data-sheet={kb.dataSheet} // DALTON-HOOK(mobile-web)
         aria-modal="true"
         aria-labelledby={labelId}
         aria-describedby={describedBy}
@@ -238,7 +246,8 @@ export function ModalShell({
         // Clipped, not hidden: an overflow-hidden box can still be scrolled
         // by focus, which would slide the header out of a pinned panel.
         className={cn(
-          'relative w-full flex flex-col overflow-clip',
+          'relative w-full flex flex-col',
+          kb.panelClass, // DALTON-HOOK(mobile-web)
           WIDTH[width],
           isMobile ? 'rounded-t-3xl' : 'rounded-lg',
         )}
@@ -250,6 +259,7 @@ export function ModalShell({
           border: '1px solid var(--color-shell-edge, var(--color-border-muted))',
           boxShadow: 'var(--cs-float-shadow, var(--shadow-card))',
           height,
+          ...kb.panelStyle, // DALTON-HOOK(mobile-web)
         }}
         {...panelMotion}
         animate={covered ? coveredMotion : panelMotion.animate}
@@ -260,7 +270,7 @@ export function ModalShell({
           ref={measuredRef}
           className="flex flex-col"
           style={{
-            maxHeight: isMobile ? '90dvh' : '85vh',
+            maxHeight: kb.measuredMaxHeight, // DALTON-HOOK(mobile-web)
             // Not shrunk to the panel, whose height is read off this box:
             // as a flex item it would settle wherever the panel was.
             ...(fixedHeight ? { height: fixedHeight, flexShrink: 0 } : {}),
@@ -280,7 +290,8 @@ export function ModalShell({
               type="button"
               onClick={onClose}
               disabled={closeDisabled}
-              className="absolute top-3 right-3 p-1.5 rounded transition-colors hover:bg-foreground/10 disabled:opacity-40 disabled:pointer-events-none"
+              // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on 28px close button
+              className="tap-target absolute top-3 right-3 p-1.5 rounded transition-colors hover:bg-foreground/10 disabled:opacity-40 disabled:pointer-events-none"
               style={{ color: 'var(--color-text-tertiary)' }}
               aria-label={t('common.close')}
             >
@@ -306,9 +317,9 @@ export function ModalShell({
             </div>
           )}
           <div
-            ref={contentRef}
-            className={cn('min-h-0 flex-1 overflow-y-auto flex flex-col', space.x, space.body)}
-            style={{ overscrollBehaviorY: 'contain' }}
+            ref={kb.enabled ? undefined : contentRef} // DALTON-HOOK(mobile-web)
+            className={cn(kb.bodyClass, space.x, space.body)}
+            style={kb.bodyStyle}
           >
             {children}
           </div>

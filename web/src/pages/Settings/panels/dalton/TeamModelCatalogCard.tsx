@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MobileBottomSheet } from '@/components/ui/mobile-bottom-sheet';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Select } from '@/components/ui/select';
 import {
   DaltonInlineNotice,
@@ -901,11 +902,12 @@ export function TeamModelCatalogCard() {
       </DaltonSettingsCard>
 
       {/* Mobile Action Sheet for secondary row actions */}
-      <MobileBottomSheet
-        open={mobileActionModel !== null}
-        onClose={() => setMobileActionModel(null)}
-        height="50vh"
-      >
+      <OverlayPortal>
+        <MobileBottomSheet
+          open={mobileActionModel !== null}
+          onClose={() => setMobileActionModel(null)}
+          height="50vh"
+        >
         {mobileActionModel && (
           <div
             className="space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
@@ -968,46 +970,49 @@ export function TeamModelCatalogCard() {
             </Button>
           </div>
         )}
-      </MobileBottomSheet>
+        </MobileBottomSheet>
+      </OverlayPortal>
 
       {/* Risk confirmation modal before hiding the last visible curated model */}
       {confirmHideLastCurated && (
-        <ModalShell
-          labelId="hide-last-curated-title"
-          title={t('settings:dalton.teamCatalog.lastCuratedHideTitle')}
-          subtitle={t('settings:dalton.teamCatalog.lastCuratedHideWarning')}
-          width="narrow"
-          onClose={() => setConfirmHideLastCurated(null)}
-          footer={
-            <div className="flex items-center justify-end gap-2 w-full">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmHideLastCurated(null)}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  const target = confirmHideLastCurated;
-                  setConfirmHideLastCurated(null);
-                  void executeToggleVisibility(target, false);
-                }}
-                data-testid="confirm-hide-last-curated-btn"
-              >
-                {t('settings:dalton.teamCatalog.hideAction')}
-              </Button>
+        <OverlayPortal>
+          <ModalShell
+            labelId="hide-last-curated-title"
+            title={t('settings:dalton.teamCatalog.lastCuratedHideTitle')}
+            subtitle={t('settings:dalton.teamCatalog.lastCuratedHideWarning')}
+            width="narrow"
+            onClose={() => setConfirmHideLastCurated(null)}
+            footer={
+              <div className="flex items-center justify-end gap-2 w-full">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmHideLastCurated(null)}
+                >
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    const target = confirmHideLastCurated;
+                    setConfirmHideLastCurated(null);
+                    void executeToggleVisibility(target, false);
+                  }}
+                  data-testid="confirm-hide-last-curated-btn"
+                >
+                  {t('settings:dalton.teamCatalog.hideAction')}
+                </Button>
+              </div>
+            }
+          >
+            <div className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>
+              {confirmHideLastCurated.display_name} ({confirmHideLastCurated.model_key})
             </div>
-          }
-        >
-          <div className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>
-            {confirmHideLastCurated.display_name} ({confirmHideLastCurated.model_key})
-          </div>
-        </ModalShell>
+          </ModalShell>
+        </OverlayPortal>
       )}
 
       {/* 5-Group Model / Variant Edit Sheet */}

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { Input } from '@/components/ui/input';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { DaltonInlineNotice, DaltonStatusBadge } from '@/components/dalton/primitives';
@@ -1736,40 +1737,41 @@ export function TeamModelEditSheet({
   })();
 
   return (
-    <div
-      className={cn(
-        'fixed inset-0 z-1030 flex',
-        isMobile ? 'items-end justify-center' : 'justify-end',
-      )}
-      style={{ backgroundColor: 'var(--color-bg-overlay-strong)' }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
-    >
+    <OverlayPortal>
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={labelId}
-        data-sheet={isMobile ? '' : undefined}
-        data-testid="team-model-edit-sheet"
-        tabIndex={-1}
         className={cn(
-          'flex flex-col border shadow-xl overflow-hidden',
-          isMobile
-            ? 'fixed left-0 right-0 bottom-[var(--visual-viewport-bottom-offset,var(--keyboard-overlap,0px))] z-1030 w-full h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] rounded-none'
-            : 'w-full max-w-2xl h-full',
+          'fixed inset-0 z-1030 flex',
+          isMobile ? 'items-end justify-center' : 'justify-end',
         )}
-        style={{
-          backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
-          borderColor: 'var(--color-shell-edge, var(--color-border-muted))',
+        style={{ backgroundColor: 'var(--color-bg-overlay-strong)' }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) onClose();
         }}
       >
-        {/* Sticky Header */}
         <div
-          className="flex items-center justify-between gap-3 border-b px-5 py-3.5 shrink-0"
-          style={{ borderColor: 'var(--color-border-muted)' }}
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={labelId}
+          data-sheet={isMobile ? '' : undefined}
+          data-testid="team-model-edit-sheet"
+          tabIndex={-1}
+          className={cn(
+            'flex flex-col border shadow-xl overflow-hidden',
+            isMobile
+              ? 'fixed left-0 right-0 bottom-[var(--visual-viewport-bottom-offset,var(--keyboard-overlap,0px))] z-1030 w-full h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] rounded-none'
+              : 'w-full max-w-2xl h-full',
+          )}
+          style={{
+            backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
+            borderColor: 'var(--color-shell-edge, var(--color-border-muted))',
+          }}
         >
+          {/* Sticky Header */}
+          <div
+            className="flex items-center justify-between gap-3 border-b px-5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 shrink-0"
+            style={{ borderColor: 'var(--color-border-muted)' }}
+          >
           <div className="min-w-0">
             <h2
               id={labelId}
@@ -3160,5 +3162,6 @@ export function TeamModelEditSheet({
         </div>
       </div>
     </div>
+    </OverlayPortal>
   );
 }

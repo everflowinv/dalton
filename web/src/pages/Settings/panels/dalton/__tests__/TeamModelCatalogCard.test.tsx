@@ -719,21 +719,27 @@ describe('TeamModelCatalogCard', () => {
 
   it('renders single-column mobile card stream, action sheet, and full-screen drawer under < 768px', async () => {
     h.isMobile = true;
-    renderCard();
+    const { container } = renderCard();
 
     expect(await screen.findByTestId('team-catalog-mobile-cards')).toBeInTheDocument();
     expect(screen.queryByTestId('team-catalog-desktop-list')).toBeNull();
 
-    // Open mobile Action Sheet for secondary actions
+    // Open mobile Action Sheet for secondary actions (portaled to document.body)
     fireEvent.click(screen.getByTestId('mobile-more-gpt-5-btn'));
-    expect(await screen.findByTestId('mobile-model-action-sheet')).toBeInTheDocument();
+    const actionSheet = await screen.findByTestId('mobile-model-action-sheet');
+    expect(actionSheet).toBeInTheDocument();
+    expect(container.contains(actionSheet)).toBe(false);
+    expect(document.body.contains(actionSheet)).toBe(true);
     expect(screen.getByTestId('mobile-action-clone')).toBeInTheDocument();
 
-    // Clone opens full-screen bottom drawer with data-sheet attribute and visual-viewport keyboard offset
+    // Clone opens full-screen bottom drawer portaled to document.body with safe-area top header and visual-viewport keyboard offset
     fireEvent.click(screen.getByTestId('mobile-action-clone'));
     const sheet = await screen.findByTestId('team-model-edit-sheet');
+    expect(container.contains(sheet)).toBe(false);
+    expect(document.body.contains(sheet)).toBe(true);
     expect(sheet).toHaveAttribute('data-sheet', '');
     expect(sheet.className).toContain('--visual-viewport-bottom-offset');
+    expect(sheet.firstElementChild?.className).toContain('env(safe-area-inset-top)');
   });
 
   it('echoes parameters, prompt_guidance, and task_costs_bound in edit sheet and uses server-provided variant SDKs and parent groups', async () => {
@@ -2441,5 +2447,86 @@ describe('TeamModelCatalogCard', () => {
     expect(screen.getByTestId('edit-sheet-advanced-toggle')).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(screen.getByTestId('edit-model-cash-input')).toHaveFocus());
     expect(h.createTeamCatalogModel).not.toHaveBeenCalled();
+  });
+
+  it('portals team model dialogs to document.body and applies mobile visualViewport keyboard offsets to retire dialog', async () => {
+    h.isMobile = true;
+    h.fetchTeamModelCatalog.mockResolvedValue(
+      makeOverview({
+        legacy_sync_import_status: 'failed',
+        legacy_sync_import_error: 'parse error',
+        curated_setup: ['gpt-5'],
+        dalton_setup_candidates: ['gpt-5'],
+      }),
+    );
+
+    const { container } = renderCard();
+    expect(await screen.findByTestId('team-catalog-mobile-cards')).toBeInTheDocument();
+
+    // Retire dialog via mobile action sheet: portaled + opted-in keyboardAware ModalShell
+    fireEvent.click(screen.getByTestId('mobile-more-gpt-5-btn'));
+    fireEvent.click(await screen.findByTestId('mobile-action-retire'));
+    const retireBody = await screen.findByTestId('team-catalog-retire-dialog');
+    const retireDialog = retireBody.closest('[role="dialog"]') as HTMLElement;
+    const retireBackdrop = retireDialog.parentElement as HTMLElement;
+    const retireMeasured = retireDialog.firstElementChild as HTMLElement;
+    const retireCloseBtn = retireDialog.querySelector('button[aria-label]') as HTMLElement;
+    expect(container.contains(retireDialog)).toBe(false);
+    expect(document.body.contains(retireDialog)).toBe(true);
+    expect(retireDialog).toHaveAttribute('data-sheet', '');
+    expect(retireDialog).toHaveClass('overflow-y-auto', 'overflow-x-clip');
+    expect(retireDialog).not.toHaveClass('overflow-clip');
+    expect(retireDialog.style.maxHeight).toContain('--visual-viewport-height');
+    expect(retireBackdrop.className).toContain('--visual-viewport-bottom-offset');
+    expect(retireBackdrop.className).toContain('--visual-viewport-offset-top');
+    expect(retireMeasured.style.maxHeight).toContain('--visual-viewport-height');
+    expect(retireDialog.style.overscrollBehaviorY).toBe('contain');
+    expect(retireBody.parentElement).not.toHaveClass('overflow-y-auto');
+    expect(retireBody.parentElement).not.toHaveClass('min-h-20');
+    expect(retireBody.parentElement?.style.overscrollBehaviorY).toBe('');
+    expect(retireCloseBtn).toHaveClass('tap-target');
+    expect(document.getElementById('retire-comment-input')).toBeInTheDocument();
+    expect(screen.getByTestId('retire-dialog-confirm-btn')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('team-catalog-retire-dialog')).toBeNull());
+
+    // Hide-last-curated confirmation modal: portaled, default keyboardAware=false keeps upstream layout + .tap-target close button
+    fireEvent.click(screen.getByTestId('mobile-more-gpt-5-btn'));
+    fireEvent.click(await screen.findByTestId('mobile-action-visibility'));
+    const hideConfirmBtn = await screen.findByTestId('confirm-hide-last-curated-btn');
+    const hideDialog = hideConfirmBtn.closest('[role="dialog"]') as HTMLElement;
+    const hideBackdrop = hideDialog.parentElement as HTMLElement;
+    const hideMeasured = hideDialog.firstElementChild as HTMLElement;
+    const hideCloseBtn = hideDialog.querySelector('button[aria-label]') as HTMLElement;
+    expect(container.contains(hideConfirmBtn)).toBe(false);
+    expect(document.body.contains(hideConfirmBtn)).toBe(true);
+    expect(hideDialog).not.toHaveAttribute('data-sheet');
+    expect(hideDialog).toHaveClass('overflow-clip');
+    expect(hideDialog).not.toHaveClass('overflow-y-auto');
+    expect(hideBackdrop.className).not.toContain('--visual-viewport-bottom-offset');
+    expect(hideMeasured.style.maxHeight).toBe('90dvh');
+    expect(hideCloseBtn).toHaveClass('tap-target');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('confirm-hide-last-curated-btn')).toBeNull());
+
+    // History dialog: portaled + keyboardAware
+    fireEvent.click(screen.getByTestId('team-catalog-history-btn'));
+    const historyBody = await screen.findByTestId('team-catalog-history-dialog');
+    const historyDialog = historyBody.closest('[role="dialog"]') as HTMLElement;
+    expect(container.contains(historyBody)).toBe(false);
+    expect(document.body.contains(historyBody)).toBe(true);
+    expect(historyDialog).toHaveAttribute('data-sheet', '');
+    expect(historyDialog).toHaveClass('overflow-y-auto');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('team-catalog-history-dialog')).toBeNull());
+
+    // Legacy import repair dialog: portaled + keyboardAware
+    fireEvent.click(screen.getByTestId('team-catalog-open-legacy-repair-btn'));
+    const legacyBody = await screen.findByTestId('team-catalog-legacy-import-dialog');
+    const legacyDialog = legacyBody.closest('[role="dialog"]') as HTMLElement;
+    expect(container.contains(legacyBody)).toBe(false);
+    expect(document.body.contains(legacyBody)).toBe(true);
+    expect(legacyDialog).toHaveAttribute('data-sheet', '');
+    expect(legacyDialog).toHaveClass('overflow-y-auto');
   });
 });

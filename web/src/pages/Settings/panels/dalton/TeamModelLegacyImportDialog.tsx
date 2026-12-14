@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { DaltonInlineNotice, DaltonStatusBadge } from '@/components/dalton/primitives';
 import {
@@ -56,11 +57,13 @@ export function TeamModelLegacyImportDialog({
   };
 
   return (
-    <ModalShell
-      labelId={labelId}
+    <OverlayPortal>
+      <ModalShell
+        labelId={labelId}
       title={t('settings:dalton.teamCatalog.legacyDialogTitle')}
       subtitle={t('settings:dalton.teamCatalog.legacyDialogSubtitle')}
       width="wide"
+      keyboardAware
       closeDisabled={resolveMutation.isPending}
       onClose={onClose}
       footer={
@@ -177,6 +180,7 @@ export function TeamModelLegacyImportDialog({
           </DaltonInlineNotice>
         )}
       </div>
-    </ModalShell>
+      </ModalShell>
+    </OverlayPortal>
   );
 }
