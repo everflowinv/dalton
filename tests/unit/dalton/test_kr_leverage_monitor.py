@@ -220,6 +220,54 @@ def test_naver_deposit_writes_only_naver_deposit_and_leaves_kofia_untouched(
     assert (data_dir / "naver_deposit.csv").read_text(encoding="utf-8") == dep_text
 
 
+def test_cmd_update_auto_backfills_naver_deposit_when_history_incomplete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = _load_module("kr_leverage_monitor_cli_update_start", CLI_PATH)
+    data_dir = tmp_path / "research-outputs" / "kr-leverage" / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cli, "DATA_DIR", data_dir)
+    monkeypatch.setattr(cli, "TODAY", dt.date(2026, 12, 15))
+
+    mock_dep = create_autospec(cli.sync_naver_deposit, return_value=(0, 0))
+    monkeypatch.setattr(cli, "sync_naver_deposit", mock_dep)
+    monkeypatch.setattr(cli, "sync_index_prices", create_autospec(cli.sync_index_prices, return_value={}))
+    monkeypatch.setattr(cli, "sync_flows", create_autospec(cli.sync_flows, return_value={}))
+    monkeypatch.setattr(cli, "sync_etf_snapshot", create_autospec(cli.sync_etf_snapshot, return_value=[]))
+    monkeypatch.setattr(cli, "sync_etf_prices", create_autospec(cli.sync_etf_prices, return_value=None))
+    monkeypatch.setattr(cli, "sync_hk_snapshot", create_autospec(cli.sync_hk_snapshot, return_value=None))
+    monkeypatch.setattr(cli, "sync_hk_prices", create_autospec(cli.sync_hk_prices, return_value=None))
+    monkeypatch.setattr(cli, "sync_hk_nav", create_autospec(cli.sync_hk_nav, return_value=None))
+    monkeypatch.setattr(cli, "sync_vkospi", create_autospec(cli.sync_vkospi, return_value=(0, 0)))
+
+    # 1. File missing -> start from NAVER_HISTORY_START
+    cli.cmd_update(None)
+    mock_dep.assert_called_once_with(cli.NAVER_HISTORY_START)
+
+    # 2. Fewer than 750 valid date rows -> start from NAVER_HISTORY_START
+    mock_dep.reset_mock()
+    short_dates = pd.bdate_range(end="2026-12-08", periods=749)
+    pd.DataFrame({
+        "date": short_dates.strftime("%Y-%m-%d"),
+        "customer_deposit_100mw": 900000,
+        "credit_loan_100mw": 240000,
+    }).to_csv(data_dir / "naver_deposit.csv", index=False)
+    cli.cmd_update(None)
+    mock_dep.assert_called_once_with(cli.NAVER_HISTORY_START)
+
+    # 3. At least 750 valid date rows (even without pre-2003 rows) -> keep 14-day window
+    mock_dep.reset_mock()
+    full_dates = pd.bdate_range(end="2026-12-08", periods=750)
+    pd.DataFrame({
+        "date": full_dates.strftime("%Y-%m-%d"),
+        "customer_deposit_100mw": 900000,
+        "credit_loan_100mw": 240000,
+    }).to_csv(data_dir / "naver_deposit.csv", index=False)
+    cli.cmd_update(None)
+    mock_dep.assert_called_once_with("2026-12-01")
+
+
 def test_naver_index_prices_incremental_merge_and_preserves_mcap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -470,21 +518,6 @@ def test_crossview_current_reading_filter_applies_to_korea_only() -> None:
     assert crossview.stress_extremes(kr) is None
 
 
-def test_crowd_evidence_shows_renormalised_weights() -> None:
-    crossview = _load_module("asia_leverage_crossview_weight_test", CROSSVIEW_PATH)
-    idx = pd.bdate_range("2023-01-02", periods=900)
-    bal = pd.Series(np.linspace(10, 30, len(idx)), index=idx.strftime("%Y-%m-%d"))
-    denom = pd.Series(np.linspace(100, 200, len(idx)), index=idx.strftime("%Y-%m-%d"))
-    _, no_r = crossview.crowding_history(bal, denom, denom_cutoff=idx[-50])
-    assert no_r["R"] is None and no_r["weights"] == {"L": 50, "T": 50}
-    line = crossview.crowd_evidence({"crowd_components": no_r})
-    assert "(权50%)" in line and "40%" not in line
-    _, full_c = crossview.crowding_history(bal, denom)
-    assert full_c["weights"] == {"L": 40, "T": 40, "R": 20}
-    full = crossview.crowd_evidence({"crowd_components": full_c})
-    assert full.count("(权40%)") == 2 and "(权20%)" in full
-
-
 def test_crossview_korea_drops_stale_readings_without_deposit_file() -> None:
     crossview = _load_module("asia_leverage_crossview_nodep_test", CROSSVIEW_PATH)
     old = {"label": "旧读数", "available": True, "stale": True, "asof": "2026-11-25",
@@ -551,30 +584,37 @@ def test_downstream_crossview_and_sentiment_read_naver_deposit_and_handle_paused
     assert by_label["信用融资余额"]["value"] == pytest.approx(24.393, abs=1e-3)
     assert by_label["投资者预托金"]["asof"] == "2026-12-08"
     assert by_label["投资者预托金"]["value"] == pytest.approx(91.326, abs=1e-3)
-    assert by_label["信用融资/两市市值"]["asof"] == "2026-11-25"
+    assert "信用融资/两市市值" not in by_label
     assert kr["_chart"]["idx"].index[-1] == "2026-12-10"
+    assert kr["_crowd"]["denom_label"] == "KOSPI(市值代理)"
+    assert kr["_crowd"]["denom"].index[-1] == "2026-12-10"
+    assert float(kr["_crowd"]["denom"].iloc[-1]) == pytest.approx(4915.6)
 
     comp, last_comp = crossview.crowding_history(
         kr["_crowd"]["bal"],
         kr["_crowd"]["denom"],
         weekly=False,
-        denom_cutoff=kr["_crowd"]["denom_cutoff"],
     )
     assert comp is not None and last_comp is not None
     assert last_comp["asof"] == "2026-12-08"
-    # KR mcap stopped on 2026-11-25 -> R must be None on 2026-12-08 and weights renormalized over L & T only.
-    assert last_comp["R"] is None
-    assert last_comp["L"] is not None and last_comp["T"] is not None
-    assert float(comp.iloc[-1]) == pytest.approx((last_comp["L"] + last_comp["T"]) / 2, abs=0.2)
+    # KR uses KOSPI index_close as market-cap proxy -> R is active with full 40/40/20 weights.
+    assert last_comp["L"] is not None and last_comp["T"] is not None and last_comp["R"] is not None
+    assert last_comp["weights"] == {"L": 40, "T": 40, "R": 20}
+    assert float(comp.iloc[-1]) == pytest.approx(
+        0.4 * last_comp["L"] + 0.4 * last_comp["T"] + 0.2 * last_comp["R"], abs=0.2
+    )
+    kr["crowd_components"] = last_comp
+    kr["crowd_denom_label"] = kr["_crowd"]["denom_label"]
+    assert "余额/KOSPI(市值代理)[冻结分母]" in (crossview.crowd_evidence(kr) or "")
 
-    # Current card sections (核心指标 / 极端信号) exclude paused 11-25 mcap ratio and forced_sell_pct.
+    # Current card sections (核心指标 / 极端信号) exclude paused 11-25 forced_sell_pct.
     core_line = crossview.evidence_line(kr)
     assert "信用融资余额" in core_line
     assert "信用融资/两市市值" not in core_line
     ext_line = crossview.stress_extremes(kr)
     assert ext_line is None or "强平" not in ext_line
 
-    # Other markets without denom_cutoff preserve pre-existing ffill behavior when denom is 1 day behind.
+    # Preserve pre-existing ffill behavior when denom is 1 day behind.
     denom_1d_behind = pd.Series(
         np.linspace(1000.0, 1200.0, len(dep_dates) - 1),
         index=dep_dates[:-1].strftime("%Y-%m-%d"),
@@ -595,10 +635,9 @@ def test_downstream_crossview_and_sentiment_read_naver_deposit_and_handle_paused
     kr_credit = series_map["kr_credit_total"]
     assert kr_credit.index[-1].strftime("%Y-%m-%d") == "2026-12-08"
     assert float(kr_credit.iloc[-1]) == pytest.approx(24.3928, abs=1e-4)
-    kr_ratio = series_map["kr_credit_ratio"]
-    assert kr_ratio.index[-1].strftime("%Y-%m-%d") == "2026-11-25"
+    assert "kr_credit_ratio" not in series_map
 
-    # Verify asia_country_charts sets maxGapDays on the ratio series so hover past 11-25 shows "暂无数据".
+    # Verify asia_country_charts sets maxGapDays on the KR credit series so hover past 12-08 shows "暂无数据".
     msci_series = pd.Series(np.linspace(800.0, 950.0, len(all_dates)), index=all_dates)
     monkeypatch.setattr(
         sentiment,
@@ -618,7 +657,6 @@ def test_downstream_crossview_and_sentiment_read_naver_deposit_and_handle_paused
                     "msci_color": "#8fb7ff",
                     "indicators": [
                         {"id": "kr_credit_total", "label": "信用融资余额", "unit": "兆₩", "color": "#4da3ff"},
-                        {"id": "kr_credit_ratio", "label": "信用融资比率", "unit": "%", "color": "#ff9d3c"},
                     ],
                 }
             ],
@@ -629,37 +667,36 @@ def test_downstream_crossview_and_sentiment_read_naver_deposit_and_handle_paused
         json.loads(html_lib.unescape(m.group(1)))
         for m in re.finditer(r'data-chart="([^"]+)"', res["html"])
     ]
-    assert len(charts_json) == 2
-    ratio_chart = charts_json[1]
-    ratio_series_payload = ratio_chart["series"][0]
-    msci_series_payload = ratio_chart["series"][1]
-    assert ratio_series_payload["data"][-1][0] == "2026-11-25"
-    assert ratio_series_payload["maxGapDays"] == 14
+    assert len(charts_json) == 1
+    credit_chart = charts_json[0]
+    credit_series_payload = credit_chart["series"][0]
+    msci_series_payload = credit_chart["series"][1]
+    assert credit_series_payload["data"][-1][0] == "2026-12-08"
+    assert credit_series_payload["maxGapDays"] == 14
 
     # Execute the actual generated JS hoverPoint() against the generated chart payload:
-    # hovering past 2026-11-25 (including 11-26 and 12-02, within 7 days) must yield null ("暂无数据").
+    # hovering past 2026-12-08 must yield null ("暂无数据") for KR credit while MSCI still resolves.
     js_src = sentiment.shared_panel_js()
     fn_match = re.search(r"function hoverPoint\(s,t\)\{[^\n]+\}", js_src)
     assert fn_match is not None
     node_script = (
         f"{fn_match.group(0)}\n"
-        f"const ratio = {json.dumps(ratio_series_payload)};\n"
+        f"const credit = {json.dumps(credit_series_payload)};\n"
         f"const msci = {json.dumps(msci_series_payload)};\n"
-        "const dates = ['2026-11-25', '2026-11-26', '2026-12-02', '2026-12-10'];\n"
+        "const dates = ['2026-12-08', '2026-12-09', '2026-12-10'];\n"
         "const out = Object.fromEntries(dates.map(d => {\n"
         "  const t = +new Date(d);\n"
-        "  return [d, {ratio: hoverPoint(ratio, t), msci: hoverPoint(msci, t)}];\n"
+        "  return [d, {credit: hoverPoint(credit, t), msci: hoverPoint(msci, t)}];\n"
         "}));\n"
         "console.log(JSON.stringify(out));\n"
     )
     proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True, timeout=15)
     hover_results = json.loads(proc.stdout)
-    assert hover_results["2026-11-25"]["ratio"] is not None
-    assert hover_results["2026-11-26"]["ratio"] is None
-    assert hover_results["2026-12-02"]["ratio"] is None
-    assert hover_results["2026-12-10"]["ratio"] is None
-    assert hover_results["2026-11-26"]["msci"] is not None
-    assert hover_results["2026-12-02"]["msci"] is not None
+    assert hover_results["2026-12-08"]["credit"] is not None
+    assert hover_results["2026-12-09"]["credit"] is None
+    assert hover_results["2026-12-10"]["credit"] is None
+    assert hover_results["2026-12-08"]["msci"] is not None
+    assert hover_results["2026-12-09"]["msci"] is not None
     assert hover_results["2026-12-10"]["msci"] is not None
 
 

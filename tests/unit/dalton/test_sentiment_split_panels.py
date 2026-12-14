@@ -1536,7 +1536,6 @@ def _write_full_selftest_references(references_dir: Path) -> None:
                     "msci_color": "#8fb7ff",
                     "indicators": [
                         {"id": "kr_credit_total", "label": "信用融资余额", "unit": "兆₩", "color": "#4da3ff"},
-                        {"id": "kr_credit_ratio", "label": "信用融资比率", "unit": "%", "color": "#ff9d3c"},
                     ],
                 },
                 {

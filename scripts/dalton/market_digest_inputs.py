@@ -2192,7 +2192,12 @@ def _capture_digest(
     elif child.timed_out:
         _mark_unresolved(attempt, "digest_timeout_no_output", outcome="timeout")
     elif parsed is not None and parsed.get("ok") is False:
-        _mark_unresolved(attempt, "digest_failed", outcome="failed")
+        err_code = _short_text(parsed.get("code")) or _short_text(parsed.get("error_code"))
+        if err_code:
+            attempt["digest"]["error_code"] = err_code
+            _mark_unresolved(attempt, f"digest_failed:{err_code}", outcome="failed")
+        else:
+            _mark_unresolved(attempt, "digest_failed", outcome="failed")
     else:
         _mark_unresolved(attempt, "digest_no_output", outcome="no_output")
     _persist(state_root, attempt)
