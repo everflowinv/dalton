@@ -399,23 +399,12 @@ def test_conflicting_allow_files_false_allow_download_true_blocks_all_file_and_m
 
 
 @pytest.mark.asyncio
-async def test_org_library_and_activity_per_row_title_summary_and_b6_deleted_thread(
+async def test_activity_per_row_title_and_b6_deleted_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tid_alive = str(uuid.uuid4())
     tid_deleted = str(uuid.uuid4())
-    item_legacy = str(uuid.uuid4())
-    item_custom = str(uuid.uuid4())
-    item_deleted = str(uuid.uuid4())
 
-    monkeypatch.setattr(
-        share_redaction,
-        "get_org_library_title_meta_map",
-        create_autospec(
-            share_redaction.get_org_library_title_meta_map,
-            return_value={item_custom: True},
-        ),
-    )
     monkeypatch.setattr(
         share_redaction,
         "_load_threads_for_redaction",
@@ -451,47 +440,6 @@ async def test_org_library_and_activity_per_row_title_summary_and_b6_deleted_thr
             return_value={"ws-only-1": ("/srv/ws_only_root",)},
         ),
     )
-
-    raw_lib_rows = [
-        {
-            "item_id": item_legacy,
-            "kind": "thread",
-            "thread_id": tid_alive,
-            "title": "SECRET_AUTO_LIB_01",
-            "summary": (
-                "Check /api/v1/artifacts/g/v1.grant_lib_summary_01/v/1/a.html, "
-                "/Users/alice/ws/secret.py, /srv/legacy_custom_root/old.csv, "
-                "reports/q3.pdf, and https://custom-media.internal/doc/SECRET_THREAD_URL_01"
-            ),
-        },
-        {
-            "item_id": item_custom,
-            "kind": "thread",
-            "thread_id": tid_alive,
-            "title": "公开策略周报",
-            "summary": "Summary with /api/v1/artifacts/g/v1.grant_lib_summary_01/v/1/b.html",
-        },
-        {
-            "item_id": item_deleted,
-            "kind": "thread",
-            "thread_id": tid_deleted,
-            "title": "SECRET_DELETED_THREAD_TITLE",
-            "summary": "Deleted thread /api/v1/artifacts/g/v1.grant_deleted/v/1/c.html",
-        },
-    ]
-    redacted_lib = await share_redaction.redact_org_library_rows(raw_lib_rows)
-    assert len(redacted_lib) == 3
-    assert redacted_lib[0]["title"] == DEFAULT_SHARED_TITLE
-    assert "grant_lib_summary_01" not in redacted_lib[0]["summary"]
-    assert "/Users/alice/ws" not in redacted_lib[0]["summary"]
-    assert "/srv/legacy_custom_root" not in redacted_lib[0]["summary"]
-    assert "reports/q3.pdf" not in redacted_lib[0]["summary"]
-    assert "SECRET_THREAD_URL_01" not in redacted_lib[0]["summary"]
-    assert redacted_lib[1]["title"] == "公开策略周报"
-    assert "grant_lib_summary_01" not in redacted_lib[1]["summary"]
-    # B6: physically deleted thread row stays stable and sanitized
-    assert redacted_lib[2]["title"] == DEFAULT_SHARED_TITLE
-    assert "grant_deleted" not in redacted_lib[2]["summary"]
 
     # Activity log: early auto-title row stays Shared Conversation even after item got custom title later,
     # new custom_title=True row keeps explicit title, and all other Action rows (including workspace-only
@@ -2998,11 +2946,6 @@ async def test_r4_multi_attempt_union_and_protected_urls_fail_closed(
 
     monkeypatch.setattr(
         share_redaction,
-        "get_org_library_title_meta_map",
-        create_autospec(share_redaction.get_org_library_title_meta_map, return_value={"item-1": True}),
-    )
-    monkeypatch.setattr(
-        share_redaction,
         "_load_threads_for_redaction",
         create_autospec(
             share_redaction._load_threads_for_redaction,
@@ -3014,19 +2957,25 @@ async def test_r4_multi_attempt_union_and_protected_urls_fail_closed(
             },
         ),
     )
-    redacted_lib = await share_redaction.redact_org_library_rows(
+    redacted_act = await share_redaction.redact_activity_rows(
         [
             {
-                "item_id": "item-1",
-                "kind": "thread",
+                "event_id": "evt-1",
+                "action": activity_svc.Action.LIBRARY_PUBLISHED.value,
                 "thread_id": tid,
-                "title": "Secret Custom Title",
-                "summary": f"Contains sensitive URL {img1}",
+                "detail": {
+                    "kind": "thread",
+                    "title": "Secret Custom Title",
+                    "custom_title": True,
+                    "summary": f"Contains sensitive URL {img1}",
+                },
             }
         ]
     )
-    assert redacted_lib[0]["title"] == share_redaction.DEFAULT_SHARED_TITLE
-    assert redacted_lib[0]["summary"] == ""
+    assert redacted_act[0]["detail"] == {
+        "kind": "thread",
+        "title": share_redaction.DEFAULT_SHARED_TITLE,
+    }
 
 
 def test_r4_bucket_acl_unknown_access_denied_and_explicit_on_off_modes(

@@ -45,7 +45,6 @@ from src.dalton.share_redaction import (
     TOOLS_ONLY_TURN_NOTICE,
     WAKEUP_FIXED_NOTICE,
     StrictNoFilesShareRedactor,
-    clean_org_library_summary,
     extract_tool_line_meta,
     rebuild_user_message_metadata,
     resolve_safe_share_title,
@@ -450,18 +449,6 @@ def test_safe_title_summary_and_nested_notifications_9_keys() -> None:
         == DEFAULT_SHARED_TITLE
     )
 
-    # S01 summary scrubbing
-    summary = (
-        "Summary <file-comments>SECRET_FC</file-comments> "
-        "see /api/v1/artifacts/g/v1.grant_lib_summary_01/v/1/a.html "
-        "and /Users/alice/ws/secret.py and https://app.local/a/AbCdEf123456"
-    )
-    cleaned_sum = clean_org_library_summary(summary, roots=("/Users/alice/ws",))
-    assert "SECRET_FC" not in cleaned_sum
-    assert "grant_lib_summary_01" not in cleaned_sum
-    assert "/Users/alice/ws" not in cleaned_sum
-    assert "https://app.local/a/AbCdEf123456" in cleaned_sum
-
     # S06 nested notification 9-key whitelist
     raw_meta = {
         "msg_type": "wakeup",
@@ -762,15 +749,6 @@ def test_workspace_relative_paths_scrubbed_consistently_across_markdown_and_code
     assert "2025/11/26" in sanitized
     assert "https://app.local/a/AbCdEf123456" in sanitized
     assert "https://example.com/docs/guide.html" in sanitized
-
-    # Org library summary scrubbing also removes CJK and extensionless relative paths
-    cleaned_sum = clean_org_library_summary(
-        "详见 reports/q3.pdf、reports/财报.pdf、reports/README 与 out/memo.md"
-    )
-    assert "reports/q3.pdf" not in cleaned_sum
-    assert "reports/财报.pdf" not in cleaned_sum
-    assert "reports/README" not in cleaned_sum
-    assert "out/memo.md" not in cleaned_sum
 
 
 def test_nested_thinking_blocks_stripped_by_depth_in_cold_projection() -> None:

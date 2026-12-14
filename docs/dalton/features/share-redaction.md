@@ -1,6 +1,7 @@
 # 公开分享脱敏设计方案（AU1，安全）
 
 > **文档状态**：定稿（r8 定稿版，已收口 r7 审查唯一高优先级问题并落实 §7 用户拍板决定：只要转写任务票据由开发回退种子 `dalton-local-dev-transcription-ticket-seed:*` 签发，无论是否配置 `LANGALPHA_OWNER_SECRET`，`/result` 与 `/result/raw` 只接受本机回环且非经反代的请求，用独立随机密钥签发的票据照常使用，`S19` 补齐「配了属主密钥 + 开发回退票据 + 远程请求 → 401」用例；§7 确认用户已选方案 A〔整桶私有，只放行头像〕，Everflow 生产唯一存储桶为仅监听 `127.0.0.1` 的本机 MinIO `dalton-asr` 且匿名读取已返回 `403`，生产无需改桶设置、上线后跑一次 `--verify`，方案 B 及存量前缀迁移只在安装说明中一句带过、不进第 1 批开发；同步更新第 9 节定稿一致性自查）
+> **12-14 更新**：上游停用会话发布后，组织资料库只发布技能。资料库会话条目的标题与摘要清洗函数（`redact_org_library_rows`、`prepare_org_library_*` 等）已删除，`dalton_org_library_title_meta` 表不再读写；下文涉及资料库会话条目的部分是历史设计。活动日志治理（`redact_activity_rows`）照常生效。
 > **关联文档**：[external-member-permissions.md](./external-member-permissions.md)、[colleague-agent-access.md](./colleague-agent-access.md)、[standalone-core.md](./standalone-core.md)、[brand.md](./brand.md)
 
 ---
