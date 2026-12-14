@@ -1212,9 +1212,13 @@ export function WatchlistWorkspace({
           <div
             // Above the phone tab bar (z-1000) and below popovers and dialogs (z-1030),
             // the layer MobileBottomSheet uses; clear of the notch and home indicator.
+            // DALTON-HOOK(mobile-web): dialog semantics; follow the visual viewport (offset and height) so the keyboard never hides it
+            role={isMobile ? 'dialog' : undefined}
+            aria-modal={isMobile ? 'true' : undefined}
+            aria-label={isMobile ? t('marketView:watchlist.chatDrawerTitle') : undefined}
             className={
               isMobile
-                ? 'fixed inset-0 z-1010 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+                ? 'fixed top-[var(--visual-viewport-offset-top,0px)] left-0 right-0 h-[var(--visual-viewport-height,100dvh)] z-1010 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
                 : 'market-right-panel'
             }
             style={

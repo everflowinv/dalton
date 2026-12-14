@@ -150,6 +150,8 @@ function DialogContent({
           {/* Scrollable content — mirrors MobileBottomSheet inner div */}
           <div
             ref={setContentNode}
+            // DALTON-HOOK(mobile-web): expose sheet scroll container via data-slot instead of nth-child
+            data-slot="sheet-body"
             className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden grid gap-4 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] *:min-w-0"
             style={{ overscrollBehaviorY: 'contain' }}
           >
