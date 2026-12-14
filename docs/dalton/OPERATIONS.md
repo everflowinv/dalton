@@ -200,7 +200,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 ### 2.2 内置浏览器功能（默认关闭与开启条件）
 
 - **为什么关**：合并上游 `#831` 后，Dalton 默认关闭云计算机内置浏览器功能，原因有三项：
-  1. **缺少远程预览通道**：Dalton 通过单域名 Tailscale Funnel + Caddy 暴露服务，且 `DALTON-HOOK(sandbox-port-bind)` 将沙箱端口绑定到宿主机 `127.0.0.1`，需先配置独立泛解析 HTTPS 预览域（`PREVIEW_PROXY_BASE_URL`）才可向远程用户提供直播流；
+  1. **直播流需走预览代理**：沙箱端口只绑定宿主机 `127.0.0.1`（`DALTON-HOOK(sandbox-port-bind)`），远程用户经独立的 HTTPS 预览域访问。普通应用预览已通过第 5.1 节的预览入口提供；浏览器直播流接入同一入口是下面「开之前要补哪些事」第 3 项；
   2. **网络隔离与权限边界不足**：内置出站代理 `browser_runtime/proxy.py` 未拦截私网/兄弟容器网段且会被宿主机 Fake-IP（`198.18.0.0/15`）绕过；每台计算机共用一个 Chrome 实例且 `relay.py` 无服务端控制租约校验，存在共享串屏、越权操控及权限撤回后未断开存量连接的风险；
   3. **宿主机内存与容器资源受限**：Mac Colima VM 内存余量有限、容器未配置 `/dev/shm` 扩容且缺少跨容器浏览器并发总量限制。
   - 当前通过三层总闸保持关闭：`config.dalton.yaml` 设置 `features.browser.enabled: false`（隐藏设置页开关、模型 `browser` 技能与前端 Browser 入口，使 `browser-*` 接口返回 `unavailable`），`DALTON-HOOK(browser-kill-switch)` 同步跳过沙箱侧 `browser_runtime` / `agent-browser` 包装器上传、画质同步与画质接口，且 `src/harness/core/sandbox/providers/_docker_image.py:ensure_image` 按 `is_feature_enabled_system("browser")` 决定构建参数（Everflow 的 `config.dalton.yaml` 与独立核心的 `config.core.yaml` 均将 `features.browser.enabled` 设为 `false`，因此自动传入 `INSTALL_AGENT_BROWSER=0`）。`Dockerfile.sandbox` 保持上游默认 `ARG INSTALL_AGENT_BROWSER=1`；Dalton 常规部署（`deploy_main.sh`、`docker_build_backend.sh`、`docker-compose.dalton.yml`）不重建沙箱镜像，**如后续手工重建 `langalpha-sandbox:latest` 且浏览器仍保持关闭，必须显式传入 `--build-arg INSTALL_AGENT_BROWSER=0`**（`docker build --build-arg INSTALL_AGENT_BROWSER=0 -f Dockerfile.sandbox -t langalpha-sandbox:latest .`）。现有 Playwright、Scrapling 与普通应用预览保持不受影响。
@@ -512,9 +512,14 @@ bash scripts/dalton/ops/prod/upload_frozen_backup_set.sh <备份集ID> --apply
 
 ## 5. 公开入口与网络边界
 
-Dalton 宿主机对外服务**严格只通过 Tailscale Funnel `:8443` -> Caddy `edge`（`127.0.0.1:8088`）** 暴露（细节见 [dev-guide/PUBLIC-DEPLOY.md](./dev-guide/PUBLIC-DEPLOY.md)）：
+Dalton 宿主机通过两个公开入口对外服务，都进入 Caddy `edge`，两个端口都只绑定本机回环：
 
-- **严禁关闭 Tailscale Funnel `:8443 -> 127.0.0.1:8088` 映射**：这是 Dalton 唯一的对外入口；同时严禁改动宿主机上原有的 `:443` 或 `:10000` 等既有服务映射。
+- **主站**：Tailscale Funnel `:8443` -> `127.0.0.1:8088`（细节见 [dev-guide/PUBLIC-DEPLOY.md](./dev-guide/PUBLIC-DEPLOY.md)）；
+- **应用预览**：香港边缘服务器 -> Tailscale -> `127.0.0.1:8089`（见第 5.1 节）。
+
+主站入口的维护要点：
+
+- **严禁关闭 Tailscale Funnel `:8443 -> 127.0.0.1:8088` 映射**：这是 Dalton 主站的入口；同时严禁改动宿主机上原有的 `:443` 或 `:10000` 等既有服务映射。
 - **校验公网入口健康**：
 
 ```bash
@@ -524,6 +529,34 @@ bash scripts/dalton/check_public_edge.sh
 ```
 
 - 每次重打前端构建或重启 `edge` 容器后跑一次 `check_public_edge.sh`，确认只放行回环和 Caddy 反代路径，`/`、`/version.json`、`/assets/` 和 `/ws/v1/market-data/status` 正常返回，`/health`、`/docs`、`/openapi.json` 等边缘屏蔽路径返回 `404`，未鉴权或伪造服务头的 `/api/v1/users/me` 返回 `401`。
+
+### 5.1 应用预览子域入口
+
+计算机里运行的网页（例如 agent 在 8000 端口启动的应用）通过独立的预览域在任意设备上打开，地址形如 `https://8000-<令牌>.<预览域>/`。Everflow 的预览域是 `preview.everflowinv.com`。
+
+- **请求路径**：公网 DNS `*.<预览域>` 指向香港边缘服务器 → 边缘服务器用通配证书终止 TLS，经 Tailscale 以普通 HTTP 转发到本机 `8089` 端口，Host 保持原样 → 本机 `tailscale serve --bg --tcp=8089 tcp://127.0.0.1:8089`（只对 tailnet 开放）→ Caddy `edge` 的 `:8089` 站点（`127.0.0.1:8089`）→ `backend:8000` → 后端预览代理按 Host 认领请求，转发到对应计算机端口。
+- **Caddy `:8089` 站点**（`deploy/dalton/Caddyfile`）：只转发预览域子域名的请求，其他 Host 返回 `404`；转发前去掉 `X-Service-Token`、`X-User-Id`；这个站点不写访问日志；默认日志（错误、反向代理）去掉请求的 Host 和请求头，`:8088` 访问日志里来自预览页的 Referer 整条替换为 `REDACTED`（令牌在主机名里）。预览域取自 `PREVIEW_PROXY_BASE_URL` 的主机名。
+- **两个环境变量**（写在生产 `.env`）：
+  - `PREVIEW_PROXY_BASE_URL=https://preview.everflowinv.com`：后端和 `edge` 都读取。后端据此打开预览代理、生成预览链接，`edge` 据此认出预览域的请求。写成协议加主机名，末尾不带点和斜杠；
+  - `PREVIEW_PROXY_FRAME_ANCESTORS=https://everflowdemac-mini.taild2c767.ts.net:8443`：只有后端读取，预览页面只允许被主站嵌入。
+- **开启顺序**：先重建后端，再重建 `edge`，这样 `edge` 开始转发时后端已经能认领预览请求：
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --force-recreate backend
+  docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --force-recreate edge
+  ```
+- **已发布的 artifact 一并迁到预览域**：配好预览域后，artifact 版本从 `artifact-<id>.<预览域>` 打开，原来 `/api/v1/artifacts/g/...` 形式的旧链接返回 `404`。
+- **检查**：`curl -s -i -H 'Host: x.preview.everflowinv.com' http://127.0.0.1:8089/openapi.json` 返回 `404`，响应体是预览代理的 404 页面（HTML），不是 OpenAPI 的 JSON。这说明预览域的请求全部由预览代理处理，到不了主站接口。
+- **回退**：先关 `edge` 的入口，再关后端，这样预览域的请求始终由 `edge` 的 404 或预览代理处理，不会落到主站接口：
+  1. 从 `.env` 删掉 `PREVIEW_PROXY_BASE_URL`，重建 `edge` 时显式传空值（避免当前 shell 里导出的旧值被读到），确认重建成功，且 `:8089` 返回 Caddy 的空 `404`（输出 `404 0`；预览代理仍在时是带 HTML 正文的 404）：
+     ```bash
+     PREVIEW_PROXY_BASE_URL= docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --force-recreate edge
+     curl -s -o /dev/null -w '%{http_code} %{size_download}\n' -H 'Host: x.preview.everflowinv.com' http://127.0.0.1:8089/openapi.json   # 404 0
+     ```
+  2. 再删掉 `PREVIEW_PROXY_FRAME_ANCESTORS`，重建后端：
+     ```bash
+     PREVIEW_PROXY_BASE_URL= docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --force-recreate backend
+     ```
+     之后 Docker 预览回到 `http://localhost:<端口>`（只在本机可打开），artifact 回到 `/api/v1/artifacts/g/...` 地址。
 
 ## 6. 健康检查清单
 
