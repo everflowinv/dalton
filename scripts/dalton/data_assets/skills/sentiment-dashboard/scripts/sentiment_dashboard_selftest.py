@@ -595,19 +595,16 @@ def self_test(as_json: bool) -> int:
           "取 STRD 价格指数；换成 NETR/GRTR 是含息口径，和图注写的“不含股息”对不上")
     asia_ids = [i.get("id") for c in asia_countries for i in c.get("indicators", [])]
     check("asia_core_indicators", sorted(asia_ids) == sorted([
-        "jp_margin_long", "jp_margin_ratio", "kr_credit_total", "kr_credit_ratio",
+        "jp_margin_long", "jp_margin_ratio", "kr_credit_total",
         "tw_margin_balance", "tw_usage_p90"]),
-          "六个一级指标要和 crossview 卡片“核心指标”那行一一对应，别混进 tier2")
+          "五个一级指标要和 crossview 卡片“核心指标”那行一一对应，别混进 tier2")
     check("asia_indicator_pairs_per_country", all(
         [i.get("id") for i in asia_by_key.get(k, {}).get("indicators", [])] == v
-        for k, v in {"jp": ["jp_margin_long", "jp_margin_ratio"], "kr": ["kr_credit_total", "kr_credit_ratio"], "tw": ["tw_margin_balance", "tw_usage_p90"]}.items()),
-          "每国两张图的先后也是定好的：日本先买残后倍率、韩国先余额后比率、台湾先余额后使用率")
+        for k, v in {"jp": ["jp_margin_long", "jp_margin_ratio"], "kr": ["kr_credit_total"], "tw": ["tw_margin_balance", "tw_usage_p90"]}.items()),
+          "各国一级指标图的先后是定好的：日本先买残后倍率、韩国信用融资余额、台湾先余额后使用率")
     asia_series = asia_leverage_series(WORKSPACE)
     check("asia_series_all_present", all(not asia_series.get(x, pd.Series(dtype=float)).empty for x in asia_ids),
-          "六条杠杆序列都要有值；缺哪条先跑对应的 jp/kr/tw-leverage-monitor")
-    kr_ratio = asia_series.get("kr_credit_ratio", pd.Series(dtype=float))
-    check("asia_kr_ratio_unit_pct", (not kr_ratio.empty) and 0.05 <= float(kr_ratio.iloc[-1]) <= 5.0,
-          "信用融资/两市市值是百分数（近年 0.3—1.5%）；数量级不对说明分子分母的单位换算错了")
+          "五条杠杆序列都要有值；缺哪条先跑对应的 jp/kr/tw-leverage-monitor")
     jp_long = asia_series.get("jp_margin_long", pd.Series(dtype=float))
     check("asia_jp_unit_trillion", (not jp_long.empty) and 1.0 <= float(jp_long.iloc[-1]) <= 30.0,
           "信用买残换算到兆円后应在个位数到两位数；偏离说明百万円→兆円那步除错了")

@@ -447,6 +447,93 @@ async def test_t27_card2_rendering_four_chart_snapshot_immutability_and_missing_
         )
 
 
+def test_t27_missing_kr_chart_builds_three_chart_card_and_zero_charts_still_fails(
+    tmp_path: Path,
+) -> None:
+    """When one market omits IMG: (e.g. KR), T27 builds the card with the remaining 3 charts; 0 charts still fails."""
+    ws_dir = tmp_path / "openclaw-data"
+    orig_charts = _write_synthetic_t27_charts(ws_dir)
+    md_text = _make_synthetic_t27_markdown()
+    md_no_kr = "\n".join(
+        line for line in md_text.splitlines() if "kr_latest.png" not in line
+    )
+
+    deployment_builders = load_deployment_builders()
+    assert deployment_builders is not None
+
+    run_id = str(uuid4())
+    run_dir = ws_dir / ".dalton-runs" / run_id
+    outbox = deployment_builders.prepare_t27_run_outbox(
+        md_no_kr,
+        workspace_dir=ws_dir,
+        run_artifacts_dir=run_dir,
+    )
+    assert len(outbox["feishu_cards"]) == 1
+    card_entry = outbox["feishu_cards"][0]
+    assert [img["filename"] for img in card_entry["images"]] == [
+        "cn_latest.png",
+        "jp_latest.png",
+        "tw_latest.png",
+    ]
+
+    elems = card_entry["card"]["body"]["elements"]
+    img_indices = [i for i, el in enumerate(elems) if el.get("tag") == "__img__"]
+    assert len(img_indices) == 3
+    assert "中国A股" in elems[img_indices[0] - 1]["content"]
+    assert "日本" in elems[img_indices[1] - 1]["content"]
+    assert "台湾" in elems[img_indices[2] - 1]["content"]
+    assert any("韩国" in str(el.get("content", "")) for el in elems if el.get("tag") == "markdown")
+
+    # Delivery plan & artifact reading work cleanly for the 3-chart outbox
+    plan = build_data_task_delivery_plan(
+        run_id=run_id,
+        job_key=T27_JOB_KEY,
+        raw_outbox=outbox,
+        run_artifacts_dir=run_dir,
+    )
+    for idx, fname in enumerate(("cn_latest.png", "jp_latest.png", "tw_latest.png")):
+        art = read_validated_run_artifact(
+            run_id=run_id,
+            artifact_id=f"card0-img{idx}",
+            plan=plan,
+            run_artifacts_dir=run_dir,
+        )
+        assert art.content == orig_charts[fname]
+
+    # 0 IMG: markers still fails
+    md_no_imgs = "\n".join(
+        line for line in md_text.splitlines() if not line.strip().startswith("IMG:")
+    )
+    with pytest.raises(DataTaskNotificationPrepError, match="at least 1"):
+        deployment_builders.prepare_t27_run_outbox(
+            md_no_imgs,
+            workspace_dir=ws_dir,
+            run_artifacts_dir=ws_dir / ".dalton-runs" / str(uuid4()),
+        )
+
+    # Order check still applies to partial charts (JP and TW swapped)
+    md_swapped_partial = (
+        md_no_kr.replace("日本", "TMP_TW_H")
+        .replace("台湾", "日本")
+        .replace("TMP_TW_H", "台湾")
+    )
+    with pytest.raises(DataTaskNotificationPrepError, match="market order"):
+        deployment_builders.prepare_t27_run_outbox(
+            md_swapped_partial,
+            workspace_dir=ws_dir,
+            run_artifacts_dir=ws_dir / ".dalton-runs" / str(uuid4()),
+        )
+
+    # Filename check still applies to partial charts (JP section carrying tw_latest.png)
+    md_wrong_file_partial = md_no_kr.replace("jp_latest.png", "tw_latest.png", 1)
+    with pytest.raises(DataTaskNotificationPrepError, match="expected chart jp_latest.png"):
+        deployment_builders.prepare_t27_run_outbox(
+            md_wrong_file_partial,
+            workspace_dir=ws_dir,
+            run_artifacts_dir=ws_dir / ".dalton-runs" / str(uuid4()),
+        )
+
+
 def test_t26_two_ordered_items_size_and_sha256_verification(tmp_path: Path) -> None:
     """Requirement 4 & 5: T26 preserves 2 ordered text+chart items, checks recorded size & SHA256, and ignores embedded target/workspace_media."""
     run_id = str(uuid4())

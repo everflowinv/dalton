@@ -1316,16 +1316,7 @@ def asia_leverage_series(workspace: Path) -> dict[str, pd.Series]:
         out["jp_margin_ratio"] = pd.Series(dtype=float)
 
     credit_100mw = asia_leverage_column(asia_leverage_csv(workspace, "kr", "naver_deposit.csv"), "credit_loan_100mw")
-    credit = credit_100mw * 100 if not credit_100mw.empty else credit_100mw  # 亿₩ → 百万₩
-    out["kr_credit_total"] = credit / 1e6 if not credit.empty else credit  # 百万₩ → 兆₩
-    kospi_mcap = asia_leverage_column(asia_leverage_csv(workspace, "kr", "kofia_kospi.csv"), "mcap")
-    kosdaq_mcap = asia_leverage_column(asia_leverage_csv(workspace, "kr", "kofia_kosdaq.csv"), "mcap")
-    if not credit.empty and not kospi_mcap.empty and not kosdaq_mcap.empty:
-        mcap = kospi_mcap.add(kosdaq_mcap.reindex(kospi_mcap.index), fill_value=None).dropna()
-        common = credit.index.intersection(mcap.index)
-        out["kr_credit_ratio"] = (credit.loc[common] / mcap.loc[common] * 100).dropna()
-    else:
-        out["kr_credit_ratio"] = pd.Series(dtype=float)
+    out["kr_credit_total"] = credit_100mw / 1e4 if not credit_100mw.empty else credit_100mw  # 亿₩ → 兆₩
 
     fin_value = asia_leverage_column(asia_leverage_csv(workspace, "tw", "margin_market.csv"), "fin_value_kntd")
     out["tw_margin_balance"] = fin_value / 1e5 if not fin_value.empty else fin_value  # 千NT$ → 亿NT$

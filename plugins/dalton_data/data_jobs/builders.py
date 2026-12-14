@@ -774,11 +774,12 @@ def prepare_t27_run_outbox(
     run_artifacts_dir: Path,
     redactor: Any | None = None,
 ) -> dict[str, Any]:
-    """Render ``asia-leverage-crossview-daily`` Markdown into Card 2.0 and snapshot all 4 charts.
+    """Render ``asia-leverage-crossview-daily`` Markdown into Card 2.0 and snapshot present market charts.
 
-    Enforces the plugin-specific four-chart check, CN->KR->JP->TW section order,
-    and per-run image snapshotting (separate from core's ``is_feishu_cards_outbox``
-    shape check). Redacts Markdown at entry before rendering when ``redactor`` is supplied.
+    Enforces at least 1 chart marker, CN->KR->JP->TW section order and filename match
+    for each market that carries an ``IMG:`` marker, and per-run image snapshotting
+    (separate from core's ``is_feishu_cards_outbox`` shape check). Redacts Markdown at
+    entry before rendering when ``redactor`` is supplied.
     """
     effective_md = (
         redactor.redact_text(markdown_text)
@@ -794,7 +795,7 @@ def prepare_t27_run_outbox(
             code="local_markdown_image_forbidden",
         )
 
-    # Parse sections in order and verify CN -> KR -> JP -> TW each carry their chart marker.
+    # Parse sections in order and verify any present CN -> KR -> JP -> TW chart markers.
     sections: list[tuple[str | None, list[str]]] = []
     current_heading: str | None = None
     current_lines: list[str] = []
@@ -817,32 +818,52 @@ def prepare_t27_run_outbox(
             if s_ln.startswith("IMG:"):
                 all_img_markers.append((sec_idx, s_ln[4:].strip()))
 
-    if len(all_img_markers) != len(T27_EXPECTED_CHARTS):
+    if not all_img_markers:
         raise DataTaskNotificationPrepError(
-            f"T27 requires exactly {len(T27_EXPECTED_CHARTS)} IMG: chart markers, found {len(all_img_markers)}"
+            "T27 requires at least 1 IMG: chart marker, found 0"
+        )
+    if len(all_img_markers) > len(T27_EXPECTED_CHARTS):
+        raise DataTaskNotificationPrepError(
+            f"T27 allows at most {len(T27_EXPECTED_CHARTS)} IMG: chart markers, found {len(all_img_markers)}"
         )
 
     prev_sec_idx = -1
+    prev_market_idx = -1
+    resolved_markers: list[tuple[str, str, str]] = []
+    for sec_idx, raw_marker_path in all_img_markers:
+        if sec_idx <= prev_sec_idx:
+            raise DataTaskNotificationPrepError(
+                "T27 chart marker is not placed in its own ordered market section"
+            )
+        sec_heading = (sections[sec_idx][0] or "").lower()
+        matched = [
+            (chart_idx, market_code, expected_filename)
+            for chart_idx, (
+                market_code,
+                expected_filename,
+                heading_keywords,
+            ) in enumerate(T27_EXPECTED_CHARTS)
+            if any(kw in sec_heading for kw in heading_keywords)
+        ]
+        if len(matched) != 1:
+            raise DataTaskNotificationPrepError(
+                f"T27 section {sections[sec_idx][0]!r} does not match expected market order"
+            )
+        chart_idx, market_code, expected_filename = matched[0]
+        if chart_idx <= prev_market_idx:
+            raise DataTaskNotificationPrepError(
+                f"T27 section {sections[sec_idx][0]!r} violates CN -> KR -> JP -> TW market order"
+            )
+        prev_sec_idx = sec_idx
+        prev_market_idx = chart_idx
+        resolved_markers.append((raw_marker_path, market_code, expected_filename))
+
     snapshot_entries: list[dict[str, Any]] = []
     marker_replacements: dict[int, tuple[str, str]] = {}
 
-    for expected_idx, (
-        market_code,
-        expected_filename,
-        heading_keywords,
-    ) in enumerate(T27_EXPECTED_CHARTS):
-        sec_idx, raw_marker_path = all_img_markers[expected_idx]
-        if sec_idx <= prev_sec_idx:
-            raise DataTaskNotificationPrepError(
-                f"T27 chart marker {expected_filename} is not placed in its own ordered market section"
-            )
-        sec_heading = (sections[sec_idx][0] or "").lower()
-        if not any(kw in sec_heading for kw in heading_keywords):
-            raise DataTaskNotificationPrepError(
-                f"T27 section {sections[sec_idx][0]!r} does not match expected {market_code.upper()} market order"
-            )
-        prev_sec_idx = sec_idx
-
+    for marker_idx, (raw_marker_path, market_code, expected_filename) in enumerate(
+        resolved_markers
+    ):
         rel_chart_path = _resolve_t27_workspace_rel_chart_path(
             raw_marker_path, workspace_dir
         )
@@ -866,11 +887,11 @@ def prepare_t27_run_outbox(
 
         mime_type = _detect_validated_image_mime(chart_bytes, expected_filename)
         digest = hashlib.sha256(chart_bytes).hexdigest()
-        run_rel_dest = f"images/t27_{expected_idx}_{expected_filename}"
+        run_rel_dest = f"images/t27_{marker_idx}_{expected_filename}"
         _atomic_write_snapshot_file(run_artifacts_dir, run_rel_dest, chart_bytes)
 
-        artifact_id = f"card0-img{expected_idx}"
-        marker_replacements[expected_idx] = (raw_marker_path, run_rel_dest)
+        artifact_id = f"card0-img{marker_idx}"
+        marker_replacements[marker_idx] = (raw_marker_path, run_rel_dest)
         snapshot_entries.append(
             {
                 "artifact_id": artifact_id,
@@ -907,9 +928,9 @@ def prepare_t27_run_outbox(
         for card_item in cards
         for node in _collect_card_img_placeholders(card_item)
     ]
-    if len(img_nodes) != len(T27_EXPECTED_CHARTS):
+    if len(img_nodes) != len(snapshot_entries):
         raise DataTaskNotificationPrepError(
-            f"Rendered T27 Card 2.0 expected {len(T27_EXPECTED_CHARTS)} image placeholders, got {len(img_nodes)}"
+            f"Rendered T27 Card 2.0 expected {len(snapshot_entries)} image placeholders, got {len(img_nodes)}"
         )
     for idx, node in enumerate(img_nodes):
         expected_placeholder = snapshot_entries[idx]["placeholder"]

@@ -212,6 +212,7 @@ def _effective_start_date(default_start: str, csv_paths: Sequence[Path]) -> str:
 NAVER_API = "https://stock.naver.com/api/domestic/market"
 NAVER_API_HEADERS = {**UA, "Referer": "https://stock.naver.com/"}
 SISE_JSON_URL = "https://api.finance.naver.com/siseJson.naver"
+NAVER_HISTORY_START = "2002-01-01"
 
 # investorGubun -> FLOW_HEADER column (verified against historical CSV)
 FLOW_GUBUN = {
@@ -1442,10 +1443,10 @@ def _soft(step: str, fn, *a, **k):
 
 def cmd_backfill(args) -> dict:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    log("backfill Naver deposit/credit since 2002-01-01...")
-    sync_naver_deposit("2002-01-01")
-    log("backfill Naver KOSPI/KOSDAQ index_close since 2002-01-01...")
-    sync_index_prices("2002-01-01")
+    log(f"backfill Naver deposit/credit since {NAVER_HISTORY_START}...")
+    sync_naver_deposit(NAVER_HISTORY_START)
+    log(f"backfill Naver KOSPI/KOSDAQ index_close since {NAVER_HISTORY_START}...")
+    sync_index_prices(NAVER_HISTORY_START)
     log(f"backfill Naver flows since {args.flows_start}...")
     sync_flows(args.flows_start)
     wl = sync_etf_snapshot()
@@ -1457,11 +1458,17 @@ def cmd_backfill(args) -> dict:
     return build_dashboard()
 
 
+def _sync_naver_deposit_recent(start_iso: str) -> tuple[int, int]:
+    """Update the deposit table; refill from NAVER_HISTORY_START while history is short."""
+    dep_dates = [d for d in load_csv(DATA_DIR / "naver_deposit.csv") if DATE_RE.fullmatch(d)]
+    return sync_naver_deposit(NAVER_HISTORY_START if len(dep_dates) < 750 else start_iso)
+
+
 def cmd_update(args) -> dict:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     start_iso = (TODAY - dt.timedelta(days=14)).isoformat()
     start_ymd = (TODAY - dt.timedelta(days=14)).strftime("%Y%m%d")
-    dep = _soft("naver_deposit", sync_naver_deposit, start_iso)
+    dep = _soft("naver_deposit", _sync_naver_deposit_recent, start_iso)
     idx = _soft("naver_indices", sync_index_prices, start_iso)
     flw = _soft("naver_flows", sync_flows, start_iso)
     wl = _soft("etf_snapshot", sync_etf_snapshot)

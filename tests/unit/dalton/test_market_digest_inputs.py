@@ -707,6 +707,50 @@ def test_digest_runner_exception_does_not_retry_or_call_tmtb(tmp_path: Path) -> 
     assert _kinds(runner) == ["digest"]
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected_reason", "expected_code"),
+    [
+        (
+            {"ok": False, "code": "feishu_auth_expired", "error": "raw-acct-secret@example.com"},
+            "digest_failed:feishu_auth_expired",
+            "feishu_auth_expired",
+        ),
+        (
+            {"ok": False, "code": "  ", "error_code": "gws_token_revoked", "error": "raw-acct-secret@example.com"},
+            "digest_failed:gws_token_revoked",
+            "gws_token_revoked",
+        ),
+        (
+            {"ok": False, "error": "raw-acct-secret@example.com"},
+            "digest_failed",
+            None,
+        ),
+    ],
+)
+def test_digest_failed_records_error_code_without_raw_error(
+    tmp_path: Path,
+    payload: dict[str, object],
+    expected_reason: str,
+    expected_code: str | None,
+) -> None:
+    layout = _layout(tmp_path)
+    runner = RecordingRunner()
+    runner.digest = lambda _argv: _child(json.dumps(payload), returncode=1)
+
+    res = _prepare(layout, runner, period="PM")
+    assert res["preparation_status"] == "unresolved"
+    assert res["digest_outcome"] == "failed"
+    assert res["reason"] == expected_reason
+    assert "raw-acct-secret@example.com" not in json.dumps(res)
+    assert "raw-acct-secret@example.com" not in _tree_text(layout.state)
+
+    attempt = json.loads(layout.attempt_path(period="PM").read_text(encoding="utf-8"))
+    if expected_code is None:
+        assert "error_code" not in attempt["digest"]
+    else:
+        assert attempt["digest"]["error_code"] == expected_code
+
+
 def test_no_new_emails_still_runs_tmtb_once(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     runner = RecordingRunner()

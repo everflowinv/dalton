@@ -269,7 +269,7 @@ def delever_tracker(s_raw, weekly=False, since_label=""):
 CROWD_W = {"L": 0.40, "T": 0.40, "R": 0.20}  # 水平/趋势偏离/相对市值(冻结分母)
 
 
-def crowding_history(bal, denom=None, weekly=False, *, denom_cutoff=None):
+def crowding_history(bal, denom=None, weekly=False):
     """主杠杆存量三视角加权拥挤度 0-100 历史序列.
 
     L 水平    = 余额 滚动1y分位            (权40%)
@@ -295,8 +295,7 @@ def crowding_history(bal, denom=None, weekly=False, *, denom_cutoff=None):
         d = _dt_series(denom)
         d = d.reindex(b.index.union(d.index)).ffill(limit=10).reindex(b.index)
         dfroz = d.rolling(ma_d, min_periods=ma_d // 2).mean()
-        r_ser = rp(b / dfroz, w3, m3)
-        cols["R"] = r_ser.where(b.index <= pd.Timestamp(denom_cutoff)) if denom_cutoff is not None else r_ser
+        cols["R"] = rp(b / dfroz, w3, m3)
     df = pd.DataFrame(cols)
     w = pd.Series({k: CROWD_W[k] for k in df.columns})
     # 每行实际生效的权重(缺成分时按比例归一); 综合分与展示共用
@@ -416,24 +415,13 @@ def build_kr():
     out["_reading_cutoff"] = (str(deposit["date"].iloc[-1])[:10]
                               if deposit is not None and len(deposit) else "")
     credit_100mw = series_of(deposit, "credit_loan_100mw")
-    tot = credit_100mw * 100 if credit_100mw is not None else None  # 亿₩ → 百万₩
-    tot_t = tot / 1e6 if tot is not None else None  # 百万₩ → 兆₩
+    tot_t = credit_100mw / 1e4 if credit_100mw is not None else None  # 亿₩ → 兆₩
     out["delever"] = delever_tracker(tot_t, since_label="2002")
     out["indicators"].append(ind(
         "信用融资余额", tot_t, "兆₩", composite=True, fmt="{:.2f}",
         note="2026-06-24历史峰值38.63兆", tier=1))
-    kospi, kosdaq = load("kr", "kofia_kospi.csv"), load("kr", "kofia_kosdaq.csv")
-    m1, m2 = series_of(kospi, "mcap"), series_of(kosdaq, "mcap")
-    ratio, mc = None, None
-    if tot is not None and m1 is not None and m2 is not None:
-        mc = m1.add(m2.reindex(m1.index), fill_value=None).dropna()
-        common = tot.index.intersection(mc.index)
-        ratio = (tot.loc[common] / mc.loc[common] * 100).dropna()
-    # 回测: 该比率2002-2024前置性99.2/噪声16.8%为KR最优, 但2026-06事件失效
-    # (峰值日分位仅7.5, 市值涨速>信用) → 必须与绝对余额并读
-    out["indicators"].append(ind(
-        "信用融资/两市市值", ratio, "%", composite=True, chg_mode="abs", fmt="{:.3f}",
-        note="2002-24回测最优预警, 但2026-06失效(指数涨速>信用), 与绝对余额并读", tier=1))
+    kospi = load("kr", "kofia_kospi.csv")
+    kospi_close = series_of(kospi, "index_close")
     dep_100mw = series_of(deposit, "customer_deposit_100mw")
     dep = dep_100mw * 100 if dep_100mw is not None else None  # 亿₩ → 百万₩
     out["indicators"].append(ind(
@@ -449,10 +437,9 @@ def build_kr():
     fl_t = fl / 10000 if fl is not None else None  # 억₩ → 兆₩
     out["flows"].append({"label": "KOSPI个人净买入累计", "unit": "兆₩",
                          "cum5": cum(fl_t, 5), "cum10": cum(fl_t, 10)})
-    mc_cutoff = mc.index[-1] if mc is not None and len(mc) else None
-    out["_crowd"] = dict(bal=tot_t, denom=mc, weekly=False, denom_label="两市市值",
-                         denom_cutoff=mc_cutoff)
-    out["_chart"] = dict(idx_label="KOSPI", idx=series_of(kospi, "index_close"),
+    out["_crowd"] = dict(bal=tot_t, denom=kospi_close, weekly=False,
+                         denom_label="KOSPI(市值代理)")
+    out["_chart"] = dict(idx_label="KOSPI", idx=kospi_close,
                          main_label="信用融资余额", main_unit="兆₩", main=tot_t,
                          weekly=False)
     return out
@@ -881,8 +868,7 @@ def main():
         cw = b.get("_crowd") or {}
         ch, last_comp = crowding_history(
             cw.get("bal"), cw.get("denom"),
-            weekly=cw.get("weekly", False),
-            denom_cutoff=cw.get("denom_cutoff"))
+            weekly=cw.get("weekly", False))
         comp_hists[m] = ch
         b["composite"] = round(float(ch.iloc[-1]), 1) if ch is not None else None
         b["crowd_components"] = last_comp
