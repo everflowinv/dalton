@@ -13,8 +13,12 @@ import {
 } from "./backend-client.js";
 import type { ChannelAdapter } from "./channels/adapter.js";
 import {
+  buildWeixinQrErrorLogMeta,
+  isWeixinQrErrorLogged,
   resolveSafeQrError,
+  shouldLogWeixinQrError,
   WeixinQrLoginError,
+  type WeixinQrLogStage,
 } from "./channels/weixin/index.js";
 import type { GatewayConfig } from "./config.js";
 import { AutomationNotificationService } from "./automation-notifications.js";
@@ -933,10 +937,18 @@ export function createGatewayApp(options: {
   });
 
   const server = createServer(async (req, res) => {
+    let qrRouteStage: WeixinQrLogStage | undefined;
     try {
       const method = (req.method ?? "GET").toUpperCase();
       const parsedUrl = new URL(req.url ?? "/", `http://${config.host}:${config.port}`);
       const pathname = parsedUrl.pathname;
+      if (pathname === "/internal/weixin/qrcode/start") {
+        qrRouteStage = "fetch_qr";
+      } else if (pathname === "/internal/weixin/qrcode/wait") {
+        qrRouteStage = "poll_status";
+      } else if (pathname === "/internal/weixin/qrcode/verify-code") {
+        qrRouteStage = "verify_code";
+      }
 
       if (pathname === DISCORD_HISTORY_MCP_PATH) {
         await discordHistoryMcpHandler.handleHttpRequest(req, res);
@@ -1449,7 +1461,16 @@ export function createGatewayApp(options: {
 
       sendJson(res, 404, { detail: "Not found" });
     } catch (err) {
+      const logQrRouteError = (): void => {
+        if (qrRouteStage && !isWeixinQrErrorLogged(err)) {
+          serverLogger.error(
+            "Weixin QR login route failed",
+            buildWeixinQrErrorLogMeta(qrRouteStage, err),
+          );
+        }
+      };
       if (isBackendAlertsOnlyError(err)) {
+        logQrRouteError();
         sendJson(res, 503, {
           ok: false,
           code: "backend_unavailable",
@@ -1459,6 +1480,7 @@ export function createGatewayApp(options: {
         return;
       }
       if (isLeaseSafetyMarginPauseError(err)) {
+        logQrRouteError();
         sendJson(res, 503, {
           code: "gateway_lease_paused",
           detail: "Gateway lease is renewing; please retry shortly.",
@@ -1466,6 +1488,7 @@ export function createGatewayApp(options: {
         return;
       }
       if (isStaleGatewayEpochError(err)) {
+        logQrRouteError();
         sendJson(res, 409, {
           code: "stale_gateway_epoch",
           detail: "Gateway lease epoch is stale.",
@@ -1476,6 +1499,9 @@ export function createGatewayApp(options: {
         // Round 3 Decision #10 (§4.3): whitelist error code and return fixed safe message;
         // never forward arbitrary backend or iLink free-text `message`.
         const safe = resolveSafeQrError(err.code, "qr_login_error");
+        if (shouldLogWeixinQrError(err.statusCode, safe.code)) {
+          logQrRouteError();
+        }
         sendJson(res, err.statusCode, {
           code: safe.code,
           detail: safe.message,
@@ -1483,6 +1509,7 @@ export function createGatewayApp(options: {
         return;
       }
       // Decision #15 (§4.3): never echo arbitrary internal/iLink error text on HTTP 500 exit.
+      logQrRouteError();
       sendJson(res, 500, {
         code: "internal_error",
         detail: "Internal gateway error",
