@@ -45,6 +45,8 @@ def db():
         patch.object(svc, "_uncount", AsyncMock()) as uncount,
         patch.object(svc, "_nudge"),
         patch.object(svc, "is_home_id", lambda user, ws: False),
+        # DALTON-HOOK(message-agent-channel-guard): stub DB channel-binding check in DB-less unit fixture
+        patch("src.dalton.automations.stop_notice_guard.is_channel_bound", autospec=True, return_value=False),
     ):
         yield enq, uncount
 
