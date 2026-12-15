@@ -93,13 +93,13 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
     assert not hasattr(fm.FeishuPersonalMailClient, "send")
 
     http_client = create_autospec(httpx.AsyncClient, instance=True)
-    seen_calls: list[tuple[str, str, Any]] = []
+    seen_calls: list[tuple[str, str, Any, Any]] = []
 
     raw_eml = b"From: analyst@broker.com\r\nMessage-ID: <m1@broker.com>\r\n\r\nHello"
     raw_b64url = base64.urlsafe_b64encode(raw_eml).decode("ascii").rstrip("=")
 
     async def _fake_request(method: str, url: str, **kwargs: Any) -> httpx.Response:
-        seen_calls.append((method, url, kwargs.get("params")))
+        seen_calls.append((method, url, kwargs.get("params"), kwargs.get("json")))
         if url.endswith("/user_mailboxes/me/folders"):
             return _json_response(
                 200,
@@ -113,20 +113,39 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
                 200,
                 {"code": 0, "data": {"items": ["msg-1", "msg-2"], "has_more": True, "page_token": "p2"}},
             )
-        if url.endswith("/user_mailboxes/me/messages/msg-1"):
+        if url.endswith("/user_mailboxes/me/messages/batch_get"):
+            assert method == "POST"
+            assert kwargs.get("params") is None
+            body = kwargs.get("json")
+            assert isinstance(body, dict)
+            if body == {"format": "full", "message_ids": ["msg-1"]}:
+                return _json_response(
+                    200,
+                    {
+                        "code": 0,
+                        "data": {
+                            "messages": [
+                                {
+                                    "message_id": "msg-other",
+                                    "subject": "Other",
+                                    "internal_date": "1732751000000",
+                                },
+                                {
+                                    "message_id": "msg-1",
+                                    "subject": "NVDA Note",
+                                    "internal_date": "1732752000000",
+                                    "raw": raw_b64url,
+                                    "attachments": [{"id": "att-1", "filename": "chart.png", "is_large": True}],
+                                },
+                            ]
+                        },
+                    },
+                )
             return _json_response(
                 200,
                 {
                     "code": 0,
-                    "data": {
-                        "message": {
-                            "message_id": "msg-1",
-                            "subject": "NVDA Note",
-                            "internal_date": "1732752000000",
-                            "raw": raw_b64url,
-                            "attachments": [{"id": "att-1", "filename": "chart.png", "is_large": True}],
-                        }
-                    },
+                    "data": {"messages": [{"message_id": "msg-unrelated", "subject": "Unrelated"}]},
                 },
             )
         if url.endswith("/user_mailboxes/me/messages/msg-1/attachments/download_url"):
@@ -177,9 +196,21 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
     assert seen_calls[-1][2]["only_unread"] == "false"
 
     msg = await client.get_message(access_token="u-tok", message_id="msg-1")
+    assert seen_calls[-1] == (
+        "POST",
+        f"{fm.FEISHU_MAIL_V1_BASE}/user_mailboxes/me/messages/batch_get",
+        None,
+        {"format": "full", "message_ids": ["msg-1"]},
+    )
     assert msg["message_id"] == "msg-1"
     assert msg["internal_date_ms"] == 1732752000000
     assert fm.decode_feishu_raw_eml(msg["raw"]) == raw_eml
+
+    # Missing requested message_id in batch_get response raises FeishuMailAPIError(status=404)
+    with pytest.raises(fm.FeishuMailAPIError) as missing_exc:
+        await client.get_message(access_token="u-tok", message_id="msg-missing-secret")
+    assert missing_exc.value.status_code == 404
+    assert "msg-missing-secret" not in str(missing_exc.value)
 
     dl = await client.get_attachment_download_urls(
         access_token="u-tok", message_id="msg-1", attachment_ids=["att-1"]
@@ -273,6 +304,9 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
         )
 
     attempt = 0
+    pub_raw_eml = b"From: fundaai@substack.com\r\nMessage-ID: <pub-1@substack.com>\r\n\r\nFunda Body"
+    pub_raw_b64url = base64.urlsafe_b64encode(pub_raw_eml).decode("ascii").rstrip("=")
+    seen_batch_calls: list[tuple[str, str, Any, Any]] = []
 
     async def _fake_request(method: str, url: str, **kwargs: Any) -> httpx.Response:
         nonlocal attempt
@@ -285,6 +319,31 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
             return _json_response(
                 200, {"code": 0, "data": {"items": [{"id": "INBOX", "name": "Inbox"}]}}
             )
+        if url.endswith("/messages/batch_get"):
+            seen_batch_calls.append((method, url, kwargs.get("params"), kwargs.get("json")))
+            if kwargs.get("json") == {"format": "full", "message_ids": ["pub-1"]}:
+                return _json_response(
+                    200,
+                    {
+                        "code": 0,
+                        "data": {
+                            "messages": [
+                                {
+                                    "message_id": "pub-other",
+                                    "subject": "Ignore",
+                                    "internal_date": "1732751000000",
+                                },
+                                {
+                                    "message_id": "pub-1",
+                                    "subject": "Funda Issue",
+                                    "internal_date": "1732752000000",
+                                    "raw": pub_raw_b64url,
+                                },
+                            ]
+                        },
+                    },
+                )
+            return _json_response(200, {"code": 0, "data": {"messages": []}})
         return _json_response(403, {"code": 1230002, "msg": "permission denied"})
 
     http_client.post.side_effect = _fake_post
@@ -296,6 +355,20 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
         assert len(folders) == 1
         assert token_fetches == 2  # initial + 1 retry after 99991663
         assert "funda%40everflowinv.com/folders" in seen_urls[0]
+
+        pub_msg = await pub.get_message(message_id="pub-1")
+        assert seen_batch_calls[-1] == (
+            "POST",
+            f"{fm.FEISHU_MAIL_V1_BASE}/user_mailboxes/funda%40everflowinv.com/messages/batch_get",
+            None,
+            {"format": "full", "message_ids": ["pub-1"]},
+        )
+        assert pub_msg["message_id"] == "pub-1"
+        assert fm.decode_feishu_raw_eml(pub_msg["raw"]) == pub_raw_eml
+
+        with pytest.raises(fm.FeishuMailAPIError) as pub_missing_exc:
+            await pub.get_message(message_id="pub-missing")
+        assert pub_missing_exc.value.status_code == 404
 
         # Cached token reused on next call (no 3rd token fetch)
         with pytest.raises(fm.FeishuMailAPIError) as exc_info:

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
@@ -327,6 +327,7 @@ async def _feishu_mail_http_request(
     operation: str,
     timeout: httpx.Timeout,
     params: Sequence[tuple[str, str]] | Mapping[str, Any] | None = None,
+    json_body: Mapping[str, Any] | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     assert_no_advisory_lock_held(f"feishu_mail.{operation}")
@@ -334,22 +335,26 @@ async def _feishu_mail_http_request(
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json; charset=utf-8",
     }
+    request_kwargs: dict[str, Any] = {
+        "headers": headers,
+        "params": params,
+    }
+    if json_body is not None:
+        request_kwargs["json"] = dict(json_body)
     try:
         if http_client is not None:
             resp = await http_client.request(
                 method,
                 url,
-                headers=headers,
-                params=params,
                 timeout=timeout,
+                **request_kwargs,
             )
         else:
             async with httpx.AsyncClient(timeout=timeout) as owned:
                 resp = await owned.request(
                     method,
                     url,
-                    headers=headers,
-                    params=params,
+                    **request_kwargs,
                 )
     except httpx.HTTPError as exc:
         raise FeishuMailAPIError(
@@ -382,6 +387,30 @@ async def _feishu_mail_http_request(
 
     data = payload.get("data") if isinstance(payload, Mapping) else {}
     return dict(data) if isinstance(data, Mapping) else {}
+
+
+async def _batch_get_single_message(
+    *,
+    fetch_fn: Callable[[str, Mapping[str, str] | None, Mapping[str, Any]], Awaitable[dict[str, Any]]],
+    message_id: str,
+    operation: str,
+) -> dict[str, Any]:
+    """Fetch a single message via Feishu ``messages/batch_get`` with body ``format=full`` (includes ``raw`` .eml)."""
+    safe_id = _validate_path_segment(message_id, field_name="message_id")
+    data = await fetch_fn(
+        "/messages/batch_get",
+        None,
+        {"format": "full", "message_ids": [safe_id]},
+    )
+    messages = data.get("messages")
+    if isinstance(messages, list):
+        for item in messages:
+            if isinstance(item, Mapping) and str(item.get("message_id") or "").strip() == safe_id:
+                return normalize_feishu_message(item)
+    raise FeishuMailAPIError(
+        f"Feishu Mail API error (op={operation} status=404)",
+        status_code=404,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -521,16 +550,20 @@ class FeishuPersonalMailClient:
         access_token: str,
         message_id: str,
     ) -> dict[str, Any]:
-        safe_id = _validate_path_segment(message_id, field_name="message_id")
-        data = await _feishu_mail_http_request(
-            method="GET",
-            url=self._mailbox_url(f"/messages/{quote(safe_id, safe='')}"),
-            access_token=access_token,
+        return await _batch_get_single_message(
+            message_id=message_id,
             operation="personal.get_message",
-            timeout=self._timeout,
-            http_client=self._http_client,
+            fetch_fn=lambda suffix, params, json_body: _feishu_mail_http_request(
+                method="POST",
+                url=self._mailbox_url(suffix),
+                access_token=access_token,
+                operation="personal.get_message",
+                timeout=self._timeout,
+                params=params,
+                json_body=json_body,
+                http_client=self._http_client,
+            ),
         )
-        return normalize_feishu_message(data)
 
     async def get_attachment_download_urls(
         self,
@@ -797,7 +830,9 @@ class FeishuPublicMailboxClient:
         *,
         suffix: str,
         operation: str,
+        method: str = "GET",
         params: Sequence[tuple[str, str]] | Mapping[str, Any] | None = None,
+        json_body: Mapping[str, Any] | None = None,
         tenant_access_token: str | None = None,
     ) -> dict[str, Any]:
         url = self._mailbox_url(suffix)
@@ -813,24 +848,26 @@ class FeishuPublicMailboxClient:
         )
         try:
             return await _feishu_mail_http_request(
-                method="GET",
+                method=method,
                 url=url,
                 access_token=token,
                 operation=f"public.{operation}",
                 timeout=self._timeout,
                 params=params,
+                json_body=json_body,
                 http_client=self._http_client,
             )
         except FeishuMailAPIError as exc:
             if explicit_token is None and exc.is_token_invalid:
                 refreshed = await self.get_tenant_access_token(force_refresh=True)
                 return await _feishu_mail_http_request(
-                    method="GET",
+                    method=method,
                     url=url,
                     access_token=refreshed.access_token,
                     operation=f"public.{operation}",
                     timeout=self._timeout,
                     params=params,
+                    json_body=json_body,
                     http_client=self._http_client,
                 )
             raise
@@ -896,13 +933,18 @@ class FeishuPublicMailboxClient:
         message_id: str,
         tenant_access_token: str | None = None,
     ) -> dict[str, Any]:
-        safe_id = _validate_path_segment(message_id, field_name="message_id")
-        data = await self._request_readonly(
-            suffix=f"/messages/{quote(safe_id, safe='')}",
-            operation="get_message",
-            tenant_access_token=tenant_access_token,
+        return await _batch_get_single_message(
+            message_id=message_id,
+            operation="public.get_message",
+            fetch_fn=lambda suffix, params, json_body: self._request_readonly(
+                method="POST",
+                suffix=suffix,
+                operation="get_message",
+                params=params,
+                json_body=json_body,
+                tenant_access_token=tenant_access_token,
+            ),
         )
-        return normalize_feishu_message(data)
 
     async def get_attachment_download_urls(
         self,
