@@ -6,9 +6,13 @@ export type SessionCommandTargetKind =
   | "exact_name"
   | "shortcut_name";
 
+export const CHIEF_OF_STAFF_DISPLAY_NAME = "Chief of Staff";
+
 export type CoreSessionCommand =
   | "workspace_list"
   | "workspace_switch"
+  | "bot_list"
+  | "bot_switch"
   | "new"
   | "stop";
 
@@ -18,6 +22,8 @@ export function isCoreSessionCommand(cmd: string): cmd is CoreSessionCommand {
   return (
     cmd === "workspace_list" ||
     cmd === "workspace_switch" ||
+    cmd === "bot_list" ||
+    cmd === "bot_switch" ||
     cmd === "new" ||
     cmd === "stop"
   );
@@ -43,6 +49,7 @@ export type ParsedSlashCommand =
       targetKind?: SessionCommandTargetKind;
       workspaceId?: string;
       workspaceQuery?: string;
+      botHandle?: string;
       commandArg?: string;
       canonicalCommand: string;
     }
@@ -106,10 +113,12 @@ export function notLinkedTargetMessage(webBaseUrl: string, platform: string): st
 export function formatSlashCommandHelp(): string {
   return [
     "可用指令：",
-    "- `/main` — 返回研究总监（Chief of Staff）",
+    `- \`/main\` — 返回默认主对话（${CHIEF_OF_STAFF_DISPLAY_NAME}）`,
     "- `/workspace` — 查看可访问的工作区列表",
     "- `/workspace <名称>` — 切换工作区的通用方式（支持工作区名称、ID 或 `home`）",
     "- `/<工作区名>` — 快捷切换方式（工作区名与内置指令重名时请用 `/workspace <名称>`）",
+    "- `/bot` — 查看可用的个人 Bot 列表（仅飞书 / Discord 私聊）",
+    "- `/bot @短名` — 切换到指定 Bot 的持续对话（仅飞书 / Discord 私聊）",
     "- `/new` — 在当前工作区新建对话",
     "- `/stop` — 停止当前任务",
     "- `/unbind` — 解除当前账号绑定",
@@ -187,7 +196,7 @@ export function parseSlashCommand(
       kind: "invalid",
       reason: "multiline_command",
       message:
-        "Slash commands must be a single line. Use `/workspace` to list workspaces, `/main` for Chief of Staff, or `/new` to start a new thread.",
+        `Slash commands must be a single line. Use \`/workspace\` to list workspaces, \`/bot\` to list bots, \`/main\` for ${CHIEF_OF_STAFF_DISPLAY_NAME}, or \`/new\` to start a new thread.`,
     };
   }
 
@@ -196,7 +205,7 @@ export function parseSlashCommand(
       kind: "invalid",
       reason: "empty_command",
       message:
-        "Unknown command. Available commands: `/main`, `/<workspace name>`, `/workspace`, `/new`, `/stop`, `/help`, `/bind <CODE>`, `/unbind`.",
+        "Unknown command. Available commands: `/main`, `/<workspace name>`, `/workspace`, `/bot`, `/new`, `/stop`, `/help`, `/bind <CODE>`, `/unbind`.",
     };
   }
 
@@ -207,7 +216,7 @@ export function parseSlashCommand(
       kind: "invalid",
       reason: "empty_command",
       message:
-        "Unknown command. Available commands: `/main`, `/<workspace name>`, `/workspace`, `/new`, `/stop`, `/help`, `/bind <CODE>`, `/unbind`.",
+        "Unknown command. Available commands: `/main`, `/<workspace name>`, `/workspace`, `/bot`, `/new`, `/stop`, `/help`, `/bind <CODE>`, `/unbind`.",
     };
   }
 
@@ -301,6 +310,37 @@ export function parseSlashCommand(
     return {
       kind: "help",
       canonicalCommand: "/help",
+    };
+  }
+
+  if (head === "bot") {
+    if (!rest) {
+      return {
+        kind: "session",
+        cmd: "bot_list",
+        canonicalCommand: "/bot",
+      };
+    }
+    if (/\s/.test(rest)) {
+      return {
+        kind: "invalid",
+        reason: "unexpected_arguments",
+        message: `Usage: \`/bot\` or \`/bot @<handle>\`. To switch to a workspace named "${fullBody}", use \`/workspace ${fullBody}\`.`,
+      };
+    }
+    const normalizedHandle = rest.startsWith("@") ? rest.slice(1).trim() : rest;
+    if (!normalizedHandle) {
+      return {
+        kind: "invalid",
+        reason: "unexpected_arguments",
+        message: `Usage: \`/bot\` or \`/bot @<handle>\`. To switch to a workspace named "${fullBody}", use \`/workspace ${fullBody}\`.`,
+      };
+    }
+    return {
+      kind: "session",
+      cmd: "bot_switch",
+      botHandle: normalizedHandle,
+      canonicalCommand: `/bot @${normalizedHandle}`,
     };
   }
 

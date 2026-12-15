@@ -1,5 +1,5 @@
 /**
- * Shared fixed native command manifest (`main`, `workspace`, `new`, `stop`) and
+ * Shared fixed native command manifest (`main`, `workspace`, `bot`, `new`, `stop`) and
  * platform payload builders / idempotent comparators for Feishu and Discord.
  *
  * Feishu slash-command request/path conventions are adapted from `larksuite/cli`
@@ -8,6 +8,7 @@
  * licensed under the MIT License.
  */
 
+import { CHIEF_OF_STAFF_DISPLAY_NAME } from "../commands.js";
 import { truncateUtf16Safe } from "../shared/text.js";
 import { resolveNativeCommandBrandName } from "./config.js";
 import {
@@ -43,6 +44,10 @@ export const DISCORD_GLOBAL_CONTEXTS: readonly number[] = [
   DISCORD_INTERACTION_CONTEXT_BOT_DM,
 ];
 
+export const DISCORD_DM_ONLY_CONTEXTS: readonly number[] = [
+  DISCORD_INTERACTION_CONTEXT_BOT_DM,
+];
+
 export interface DiscordManagedCommandDefinition {
   readonly name: string;
   readonly commandType:
@@ -50,6 +55,13 @@ export interface DiscordManagedCommandDefinition {
     | typeof DISCORD_APPLICATION_COMMAND_TYPE_MESSAGE;
   readonly description: string;
   readonly options: readonly NativeCommandDefinition["options"][number][];
+  readonly discordContexts?: readonly number[];
+}
+
+export function resolveDiscordCommandContexts(
+  spec: NativeCommandDefinition | DiscordManagedCommandDefinition,
+): readonly number[] {
+  return spec.discordContexts ?? DISCORD_GLOBAL_CONTEXTS;
 }
 
 export function buildDiscordContextMenuCommandName(brandName: string): string {
@@ -67,6 +79,7 @@ export function discordCommandCompositeKey(
 
 export function buildDiscordManagedCommands(
   brandName?: string,
+  scope?: DiscordRegistrationScope,
 ): readonly DiscordManagedCommandDefinition[] {
   const slashCommands: DiscordManagedCommandDefinition[] =
     DALTON_NATIVE_COMMANDS.map((cmd) => ({
@@ -74,11 +87,12 @@ export function buildDiscordManagedCommands(
       commandType: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
       description: cmd.description,
       options: cmd.options,
+      ...(cmd.discordContexts ? { discordContexts: cmd.discordContexts } : {}),
     }));
   const contextMenuName = buildDiscordContextMenuCommandName(
     brandName ?? resolveNativeCommandBrandName(),
   );
-  return [
+  const allCommands: DiscordManagedCommandDefinition[] = [
     ...slashCommands,
     {
       name: contextMenuName,
@@ -87,6 +101,14 @@ export function buildDiscordManagedCommands(
       options: [],
     },
   ];
+  if (scope?.kind === "guild") {
+    return allCommands.filter((cmd) =>
+      resolveDiscordCommandContexts(cmd).includes(
+        DISCORD_INTERACTION_CONTEXT_GUILD,
+      ),
+    );
+  }
+  return allCommands;
 }
 
 /**
@@ -97,7 +119,7 @@ export function buildDiscordManagedCommands(
 export const DALTON_NATIVE_COMMANDS: readonly NativeCommandDefinition[] = [
   {
     name: "main",
-    description: "返回 Chief of Staff",
+    description: `返回 ${CHIEF_OF_STAFF_DISPLAY_NAME}`,
     options: [],
   },
   {
@@ -112,6 +134,20 @@ export const DALTON_NATIVE_COMMANDS: readonly NativeCommandDefinition[] = [
         autocomplete: true,
       },
     ],
+  },
+  {
+    name: "bot",
+    description: "查看或切换个人 Bot（仅私聊）",
+    options: [
+      {
+        name: "bot",
+        description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+        type: "string",
+        required: false,
+        autocomplete: false,
+      },
+    ],
+    discordContexts: DISCORD_DM_ONLY_CONTEXTS,
   },
   {
     name: "new",
@@ -514,7 +550,7 @@ export function buildDiscordCreatePayload(
 
   if (scope.kind === "global") {
     body.integration_types = [...DISCORD_GLOBAL_INTEGRATION_TYPES];
-    body.contexts = [...DISCORD_GLOBAL_CONTEXTS];
+    body.contexts = [...resolveDiscordCommandContexts(spec)];
   }
 
   if (
@@ -561,9 +597,10 @@ export function diffDiscordApplicationCommand(
       changedFields.push("integration_types");
       patchBody.integration_types = [...DISCORD_GLOBAL_INTEGRATION_TYPES];
     }
-    if (!areNumberSetsEqual(existing.contexts, DISCORD_GLOBAL_CONTEXTS)) {
+    const expectedContexts = resolveDiscordCommandContexts(spec);
+    if (!areNumberSetsEqual(existing.contexts, expectedContexts)) {
       changedFields.push("contexts");
-      patchBody.contexts = [...DISCORD_GLOBAL_CONTEXTS];
+      patchBody.contexts = [...expectedContexts];
     }
   }
 

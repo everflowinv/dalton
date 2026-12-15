@@ -2,7 +2,7 @@ import type { SubsystemLogger } from "../shared/logger.js";
 
 export type NativeCommandPlatform = "feishu" | "discord";
 
-export type NativeCommandName = "main" | "workspace" | "new" | "stop";
+export type NativeCommandName = "main" | "workspace" | "bot" | "new" | "stop";
 
 export interface NativeCommandOptionDefinition {
   readonly name: string;
@@ -18,6 +18,7 @@ export interface NativeCommandDefinition {
   readonly descriptionI18n?: Readonly<Record<string, string>>;
   readonly iconKey?: string;
   readonly options: readonly NativeCommandOptionDefinition[];
+  readonly discordContexts?: readonly number[];
 }
 
 export type DiscordRegistrationScope =

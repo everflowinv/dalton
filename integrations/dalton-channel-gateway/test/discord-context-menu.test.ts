@@ -97,6 +97,23 @@ describe("Discord message context menu: native-commands composite key & --revoke
         ],
       },
       {
+        id: "cmd_bot_chat",
+        type: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+        name: "bot",
+        description: "查看或切换个人 Bot（仅私聊）",
+        integration_types: [0],
+        contexts: [1],
+        options: [
+          {
+            name: "bot",
+            description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+            type: 3,
+            required: false,
+            autocomplete: false,
+          },
+        ],
+      },
+      {
         id: "cmd_new_chat",
         type: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
         name: "new",
@@ -162,6 +179,7 @@ describe("Discord message context menu: native-commands composite key & --revoke
     expect(apply1.outcomes?.map((o) => [o.name, o.commandType, o.status])).toEqual([
       ["main", 1, "unchanged"],
       ["workspace", 1, "unchanged"],
+      ["bot", 1, "unchanged"],
       ["new", 1, "unchanged"],
       ["stop", 1, "unchanged"],
       ["转入 Dalton 研判", 3, "created"],
@@ -221,6 +239,7 @@ describe("Discord message context menu: native-commands composite key & --revoke
     expect(store.map((c) => [c.name, c.type])).toEqual([
       ["main", 1],
       ["workspace", 1],
+      ["bot", 1],
       ["new", 1],
       ["stop", 1],
       ["main", 2],

@@ -17,6 +17,7 @@ import {
   DALTON_NATIVE_COMMANDS,
   DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
   DISCORD_COMMAND_OPTION_TYPE_STRING,
+  DISCORD_DM_ONLY_CONTEXTS,
   DISCORD_GLOBAL_CONTEXTS,
   DISCORD_GLOBAL_INTEGRATION_TYPES,
   FEISHU_SLASH_COMMAND_BASE_PATH,
@@ -196,16 +197,18 @@ afterEach(async () => {
 });
 
 describe("Native command manifest & standalone config invariants", () => {
-  it("defines the exact four fixed commands without private workspace choices", () => {
+  it("defines the exact five fixed commands without private workspace choices", () => {
     expect(DALTON_NATIVE_COMMANDS.map((c) => c.name)).toEqual([
       "main",
       "workspace",
+      "bot",
       "new",
       "stop",
     ]);
     expect(DALTON_NATIVE_COMMANDS.map((c) => c.description)).toEqual([
       "返回 Chief of Staff",
       "查看可访问的工作区",
+      "查看或切换个人 Bot（仅私聊）",
       "在当前工作区新建会话",
       "停止当前任务",
     ]);
@@ -226,6 +229,18 @@ describe("Native command manifest & standalone config invariants", () => {
       },
     ]);
     expect("choices" in ws.options[0]!).toBe(false);
+
+    const bot = DALTON_NATIVE_COMMANDS.find((c) => c.name === "bot")!;
+    expect(bot.options).toEqual([
+      {
+        name: "bot",
+        description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+        type: "string",
+        required: false,
+        autocomplete: false,
+      },
+    ]);
+    expect("choices" in bot.options[0]!).toBe(false);
   });
 
   it("ignores non-Dalton / OpenClaw environment variables and requires Dalton credentials", () => {
@@ -476,6 +491,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
     ]);
     expect(previewOut.text()).toContain("[无需修改] /main");
     expect(previewOut.text()).toContain("[修改] /workspace");
+    expect(previewOut.text()).toContain("[创建] /bot");
     expect(previewOut.text()).toContain("[创建] /new");
     expect(previewOut.text()).toContain("[创建] /stop");
     expect(previewOut.text()).toContain("/ops_debug");
@@ -505,6 +521,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
       `PATCH ${FEISHU_SLASH_COMMAND_BASE_PATH}/cmd_ws_1`,
       `POST ${FEISHU_SLASH_COMMAND_BASE_PATH}`,
       `POST ${FEISHU_SLASH_COMMAND_BASE_PATH}`,
+      `POST ${FEISHU_SLASH_COMMAND_BASE_PATH}`,
     ]);
 
     const patchReq = srv.requests[2]!;
@@ -515,13 +532,19 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
       },
     });
 
-    const createNewReq = srv.requests[3]!;
+    const createBotReq = srv.requests[3]!;
+    expect(createBotReq.jsonBody).toEqual({
+      command: "bot",
+      description: { default_value: "查看或切换个人 Bot（仅私聊）" },
+    });
+
+    const createNewReq = srv.requests[4]!;
     expect(createNewReq.jsonBody).toEqual({
       command: "new",
       description: { default_value: "在当前工作区新建会话" },
     });
 
-    const createStopReq = srv.requests[4]!;
+    const createStopReq = srv.requests[5]!;
     expect(createStopReq.jsonBody).toEqual({
       command: "stop",
       description: { default_value: "停止当前任务" },
@@ -628,6 +651,11 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
             data: {
               items: [
                 {
+                  command_id: "cmd_b",
+                  command: "bot",
+                  description: { default_value: "查看或切换个人 Bot（仅私聊）" },
+                },
+                {
                   command_id: "cmd_n",
                   command: "new",
                   description: { default_value: "在当前工作区新建会话" },
@@ -662,6 +690,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
     });
     expect(okResult.ok).toBe(true);
     expect(okResult.outcomes?.map((o) => o.status)).toEqual([
+      "unchanged",
       "unchanged",
       "unchanged",
       "unchanged",
@@ -915,6 +944,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
     expect(store.map((s) => s.command)).toEqual([
       "main",
       "workspace",
+      "bot",
       "new",
       "stop",
     ]);
@@ -959,6 +989,11 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
       },
       {
         name: "workspace",
+        status: "skipped",
+        changedFields: ["command", "description.default_value"],
+      },
+      {
+        name: "bot",
         status: "skipped",
         changedFields: ["command", "description.default_value"],
       },
@@ -1183,6 +1218,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
     expect(previewRes.plan.map((p) => [p.name, p.action])).toEqual([
       ["main", "unchanged"],
       ["workspace", "update"],
+      ["bot", "create"],
       ["new", "create"],
       ["stop", "create"],
       ["转入 Dalton 研判", "create"],
@@ -1212,6 +1248,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
       `POST /api/v10/applications/${TEST_DISCORD_APP_ID}/commands`,
       `POST /api/v10/applications/${TEST_DISCORD_APP_ID}/commands`,
       `POST /api/v10/applications/${TEST_DISCORD_APP_ID}/commands`,
+      `POST /api/v10/applications/${TEST_DISCORD_APP_ID}/commands`,
     ]);
 
     // PATCH body updates only changed managed fields, strips static choices, adds BOT_DM context, preserves option localizations
@@ -1236,8 +1273,24 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
       "en-US": "List workspaces",
     });
 
-    // Created global commands carry `type: 1`, `integration_types: [0]`, `contexts: [0, 1]`
+    // Created global commands carry `type: 1`, `integration_types: [0]`, and command-declared `contexts` (`[1]` for DM-only `/bot`, `[0, 1]` otherwise)
     expect(srv.requests[3]!.jsonBody).toEqual({
+      name: "bot",
+      type: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+      description: "查看或切换个人 Bot（仅私聊）",
+      integration_types: [...DISCORD_GLOBAL_INTEGRATION_TYPES],
+      contexts: [...DISCORD_DM_ONLY_CONTEXTS],
+      options: [
+        {
+          name: "bot",
+          description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+          type: DISCORD_COMMAND_OPTION_TYPE_STRING,
+          required: false,
+          autocomplete: false,
+        },
+      ],
+    });
+    expect(srv.requests[4]!.jsonBody).toEqual({
       name: "new",
       type: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
       description: "在当前工作区新建会话",
@@ -1296,6 +1349,13 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
       type: 1,
       description: "返回 Chief of Staff",
     });
+    expect(guildCommands.map((c) => c.name)).toEqual([
+      "main",
+      "workspace",
+      "new",
+      "stop",
+      "转入 Dalton 研判",
+    ]);
   });
 
   it("handles HTTP 429 Retry-After within budget, aborts when Retry-After exceeds total deadline, and rejects duplicate CHAT_INPUT names or 403 permissions", async () => {
@@ -1422,6 +1482,23 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
         ],
       },
       {
+        id: "cmd_b",
+        type: 1,
+        name: "bot",
+        description: "查看或切换个人 Bot（仅私聊）",
+        integration_types: [0],
+        contexts: [1],
+        options: [
+          {
+            name: "bot",
+            description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+            type: 3,
+            required: false,
+            autocomplete: false,
+          },
+        ],
+      },
+      {
         id: "cmd_n",
         type: 1,
         name: "new",
@@ -1544,6 +1621,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
     expect(quotaResult.outcomes?.map((o) => [o.name, o.status])).toEqual([
       ["main", "failed"],
       ["workspace", "skipped"],
+      ["bot", "skipped"],
       ["new", "skipped"],
       ["stop", "skipped"],
       ["转入 Dalton 研判", "skipped"],
@@ -1588,6 +1666,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
     expect(budgetResult.outcomes?.map((o) => [o.name, o.status])).toEqual([
       ["main", "failed"],
       ["workspace", "skipped"],
+      ["bot", "skipped"],
       ["new", "skipped"],
       ["stop", "skipped"],
       ["转入 Dalton 研判", "skipped"],
@@ -1842,6 +1921,23 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         contexts: [0, 1],
       },
       {
+        id: "g_bot",
+        type: 1,
+        name: "bot",
+        description: "查看或切换个人 Bot（仅私聊）",
+        integration_types: [0],
+        contexts: [1],
+        options: [
+          {
+            name: "bot",
+            description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+            type: 3,
+            required: false,
+            autocomplete: false,
+          },
+        ],
+      },
+      {
         id: "g_new",
         type: 1,
         name: "new",
@@ -2061,6 +2157,23 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         ],
       },
       {
+        id: "dc_b",
+        type: 1,
+        name: "bot",
+        description: "查看或切换个人 Bot（仅私聊）",
+        integration_types: [0],
+        contexts: [1],
+        options: [
+          {
+            name: "bot",
+            description: "要切换的 Bot 短名（如 @handle），留空查看列表",
+            type: 3,
+            required: false,
+            autocomplete: false,
+          },
+        ],
+      },
+      {
         id: "dc_n",
         type: 1,
         name: "new",
@@ -2173,6 +2286,11 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         command_id: "fs_w",
         command: "workspace",
         description: { default_value: "查看可访问的工作区" },
+      },
+      {
+        command_id: "fs_b",
+        command: "bot",
+        description: { default_value: "查看或切换个人 Bot（仅私聊）" },
       },
       {
         command_id: "fs_n",
@@ -2363,6 +2481,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
     expect(fsExit).toBe(3);
     expect(fsTextOut.text()).toContain("[已创建] /main (id: cmd_main_ok)");
     expect(fsTextOut.text()).toContain("[失败] /workspace");
+    expect(fsTextOut.text()).toContain("[已跳过] /bot");
     expect(fsTextOut.text()).toContain("[已跳过] /new");
     expect(fsTextOut.text()).toContain("[已跳过] /stop");
     expect(fsTextOut.text()).toContain("5 分钟");
@@ -2449,14 +2568,15 @@ describe("Localization query preservation, PATCH verification, partial-apply out
     expect(parsedDcQuota.outcomes.map((o) => [o.name, o.status, o.remoteId])).toEqual([
       ["main", "unchanged", "dc_existing_main"],
       ["workspace", "created", "dc_created_ws"],
-      ["new", "failed", undefined],
+      ["bot", "failed", undefined],
+      ["new", "skipped", undefined],
       ["stop", "skipped", undefined],
       ["转入 Dalton 研判", "skipped", undefined],
     ]);
     expect(dcJsonOut.text()).not.toContain(TEST_DISCORD_BOT_TOKEN);
     expect(dcJsonErr.text()).not.toContain(TEST_DISCORD_BOT_TOKEN);
 
-    // Also verify `maxRequests: 3` (`@me` + `GET` + `POST workspace` = 3, then `POST new` hits budget limit)
+    // Also verify `maxRequests: 3` (`@me` + `GET` + `POST workspace` = 3, then `POST bot` hits budget limit)
     failMode = "budget";
     const dcBudgetOut = createBufferWriter();
     const dcBudgetExit = await runNativeCommandsCli(
@@ -2475,7 +2595,8 @@ describe("Localization query preservation, PATCH verification, partial-apply out
     expect(dcBudgetExit).toBe(1);
     expect(dcBudgetOut.text()).toContain("[无需修改] /main (id: dc_existing_main)");
     expect(dcBudgetOut.text()).toContain("[已创建] /workspace (id: dc_created_ws)");
-    expect(dcBudgetOut.text()).toContain("[失败] /new");
+    expect(dcBudgetOut.text()).toContain("[失败] /bot");
+    expect(dcBudgetOut.text()).toContain("[已跳过] /new");
     expect(dcBudgetOut.text()).toContain("[已跳过] /stop");
   });
 
@@ -2678,7 +2799,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
       };
       expect(parsedChildJson.ok).toBe(true);
       expect(parsedChildJson.status).toBe("applied");
-      expect(parsedChildJson.outcomes).toHaveLength(5);
+      expect(parsedChildJson.outcomes).toHaveLength(6);
       expect(childApply.stderr).toContain("[native-commands/discord]");
       expect(childApply.stderr).not.toContain(TEST_DISCORD_BOT_TOKEN);
       expect(childApply.stdout).not.toContain("[native-commands");
@@ -3132,6 +3253,7 @@ describe("Structured result sanitization, JSON integrity, and dynamic token scru
       expect(failedJson.outcomes.map((o) => [o.name, o.status, o.remoteId])).toEqual([
         ["main", "unchanged", "id_main_[REDACTED]"],
         ["workspace", "updated", "id_ws_[REDACTED]"],
+        ["bot", "created", "id_bot_[REDACTED]"],
         ["new", "created", "id_new_[REDACTED]"],
         ["stop", "failed", undefined],
       ]);
@@ -3215,6 +3337,7 @@ describe("Structured result sanitization, JSON integrity, and dynamic token scru
       ).toEqual([
         ["main", "unchanged", "id_main_[REDACTED]"],
         ["workspace", "updated", "id_ws_[REDACTED]"],
+        ["bot", "created", "id_bot_[REDACTED]"],
         ["new", "created", "id_new_[REDACTED]"],
         ["stop", "created", "id_stop_[REDACTED]"],
       ]);
@@ -3407,6 +3530,7 @@ describe("Structured result sanitization, JSON integrity, and dynamic token scru
     expect(parsedApplied.outcomes.map((o) => [o.name, o.remoteId])).toEqual([
       ["main", "id_main_[REDACTED]"],
       ["workspace", "id_ws_[REDACTED]"],
+      ["bot", "id_bot_[REDACTED]"],
       ["new", "id_new_[REDACTED]"],
       ["stop", "id_stop_[REDACTED]"],
       ["转入 Dalton 研判", "id_转入_Dalton_研判_[REDACTED]"],
