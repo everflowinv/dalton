@@ -1375,6 +1375,23 @@ class TestStopMirrorsEveryProjectOnTheMachine(_Base):
             "sandbox-abc",
         ]
 
+    def _healthy_cached_session(self):
+        # DALTON-HOOK(backup-session-probe): single-project failure continues only when runtime refresh_state() succeeds
+        from unittest.mock import create_autospec
+
+        from harness.core.sandbox.runtime import RuntimeState, SandboxRuntime
+        from harness.core.sandbox.sandbox import Sandbox
+        from harness.core.session import Session
+
+        runtime = create_autospec(SandboxRuntime, instance=True)
+        runtime.refresh_state.return_value = RuntimeState.RUNNING
+        sandbox = create_autospec(Sandbox, instance=True)
+        sandbox.sandbox_id = "sandbox-abc"
+        sandbox.runtime = runtime
+        session = create_autospec(Session, instance=True)
+        session.sandbox = sandbox
+        return session
+
     @pytest.mark.asyncio
     async def test_one_projects_failure_does_not_strand_its_siblings(self):
         """Best effort is per project, as it has always been per stop: the
@@ -1382,6 +1399,8 @@ class TestStopMirrorsEveryProjectOnTheMachine(_Base):
         and the machine still settles."""
         handle, sibling = str(uuid.uuid4()), str(uuid.uuid4())
         manager = self._manager()
+        # DALTON-HOOK(backup-session-probe): attach a healthy runtime so post-failure probe continues
+        manager._machine(COMPUTER_ID).session = self._healthy_cached_session()
         backup = AsyncMock(side_effect=[RuntimeError("scan failed"), None])
         self._stoppable(manager, backup)
         rows, live, lifecycle, machine, status = self._machine(handle, sibling)
@@ -1427,6 +1446,8 @@ class TestStopMirrorsEveryProjectOnTheMachine(_Base):
         guaranteed to leave the runtime alone forever."""
         handle, sibling = str(uuid.uuid4()), str(uuid.uuid4())
         manager = self._manager()
+        # DALTON-HOOK(backup-session-probe): attach a healthy runtime so post-failure probe continues
+        manager._machine(COMPUTER_ID).session = self._healthy_cached_session()
         backup = AsyncMock(side_effect=[RuntimeError("scan failed"), None])
         manager.backup_project_files = backup
         with patch(

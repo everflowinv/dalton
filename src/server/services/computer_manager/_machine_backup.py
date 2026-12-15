@@ -107,8 +107,11 @@ class MachineBackupMixin:
         Each project is fenced by the machine's durable ref rather than by its own
         shadow column: the session belongs to the computer, so a project row that
         lags behind it must not be able to skip its own mirror. One project's
-        failure never skips its siblings, and the caller's contract is unchanged
-        per project - best effort logs, strict refuses the teardown.
+        failure continues to its siblings while the runtime still answers its
+        state probe; when the probe fails, the remaining projects are skipped
+        until the next pass (and counted as unmirrored in strict mode). The
+        caller's contract is unchanged per project - best effort logs, strict
+        refuses the teardown.
         ``failures`` carries what already went wrong before the loop."""
         failures = list(failures or ())
         layouts = layouts or {}
@@ -117,16 +120,24 @@ class MachineBackupMixin:
         unnamed_failure = bool(failures)
         # DALTON-HOOK(stop-backup-attach): publish incremental progress so stop-backup timeout sees partial counts
         from src.dalton.services.stop_backup import record_mirror_outcome
+        # DALTON-HOOK(backup-session-probe): probe runtime after a failed item and stop remaining workspaces if dead
+        from src.dalton.services.backup_session_probe import (
+            backup_probe_target,
+            stop_remaining_backups,
+        )
 
         record_mirror_outcome(total=len(ordered), mirrored=0)
-        for ws_id in ordered:
+        for idx, ws_id in enumerate(ordered):
+            # DALTON-HOOK(backup-session-probe): pin session and runtime before backup so the post-failure probe checks the same handle
+            item_session = session or self._cached_session(computer_id)
+            probe_runtime, before = backup_probe_target(item_session), mirrored
             try:
                 if await self.backup_project_files(
                     ws_id,
                     computer_id=computer_id,
                     strict=strict,
                     expected_sandbox_id=expected_sandbox_id,
-                    session=session,
+                    session=item_session,
                     layout=layouts.get(ws_id),
                     routine=routine,
                 ):
@@ -144,6 +155,12 @@ class MachineBackupMixin:
                 # A project that failed outright has no file list, and naming
                 # only the others' files would read as the whole problem.
                 unnamed_failure = unnamed_failure or not named
+            # DALTON-HOOK(backup-session-probe): stop remaining workspaces when runtime state probe fails
+            if await stop_remaining_backups(
+                probe_runtime or item_session, computer_id, ordered, idx,
+                failed=mirrored == before, strict=strict, failures=failures, unsaved=unsaved,
+            ):
+                break
 
         if strict and failures:
             raise BackupIncomplete(
@@ -211,9 +228,16 @@ class MachineBackupMixin:
         ordered = [binding.workspace_id] if binding.workspace_id else []
         layouts, sweep = {}, None
         if getattr(session, "sandbox", None):
+            # DALTON-HOOK(backup-session-probe): pin runtime before sweep so fallback probe checks the same handle
+            from src.dalton.services.backup_session_probe import backup_probe_target, probe_backup_session_alive
+
+            probe_runtime = backup_probe_target(session)
             try:
                 ordered, layouts, sweep = await self._changed_projects(binding, session)
             except Exception as e:
+                # DALTON-HOOK(backup-session-probe): stop sweep fallback when runtime state probe fails
+                if not await probe_backup_session_alive(probe_runtime or session, computer_id=binding.computer_id, context=f"sweep failed ({type(e).__name__}: {e})"):
+                    return False
                 logger.warning(
                     f"[backup-sweep] computer {binding.computer_id}: sweep failed "
                     f"({type(e).__name__}: {e}); mirroring "
