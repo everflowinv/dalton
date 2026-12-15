@@ -248,6 +248,11 @@ async def test_mandate_tool_emits_identical_pre_change_token(
         "hitl_confirm",
         create_autospec(real_hitl_confirm, side_effect=_capture),
     )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(user_db.get_user, return_value={"locale": "zh-CN"}),
+    )
 
     (tool,) = mandate_tools.build_mandate_tools(role="chief_of_staff")
     await tool.ainvoke(
@@ -315,6 +320,11 @@ async def test_thread_model_account_defaults_emits_identical_pre_change_token(
         thread_model_tools,
         "hitl_confirm",
         create_autospec(real_hitl_confirm, side_effect=_capture),
+    )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(user_db.get_user, return_value={"locale": "zh-CN"}),
     )
 
     await thread_model_tools._set_account_defaults(
@@ -388,6 +398,11 @@ async def test_notify_tools_emit_identical_pre_change_tokens(
         "hitl_confirm",
         create_autospec(real_hitl_confirm, side_effect=_capture),
     )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(user_db.get_user, return_value={"locale": "zh-CN"}),
+    )
 
     (tool,) = notify_tools.create_notify_tools()
     await tool.ainvoke(
@@ -443,6 +458,11 @@ async def test_workspace_switch_tool_emits_identical_pre_change_token(
         workspace_switch_tools,
         "hitl_confirm",
         create_autospec(real_hitl_confirm, side_effect=_capture),
+    )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(user_db.get_user, return_value={"locale": "zh-CN"}),
     )
 
     await workspace_switch_tools.workspaces_settings(

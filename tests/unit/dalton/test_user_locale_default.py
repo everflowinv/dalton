@@ -5,14 +5,19 @@ from __future__ import annotations
 import inspect
 import pathlib
 
+from unittest.mock import create_autospec
+
 import pytest
 
 from src.dalton.profile import DeploymentProfile
 from src.dalton.user_locale import (
     DEFAULT_USER_LOCALE,
+    card_locale_code,
     default_user_locale,
+    resolve_user_locale,
     with_default_locale,
 )
+from src.server.database import user as user_db
 
 
 def test_default_is_zh_cn():
@@ -129,3 +134,38 @@ def test_ptc_run_applies_default_to_prompt_profile():
     # upstream #860 reads own_profile once and derives user_profile via identity.stated(own_profile)
     i = src.index("user_profile = identity.stated(own_profile)")
     assert "user_profile = with_default_locale(user_profile)" in src[i : i + 400]
+
+
+@pytest.mark.asyncio
+async def test_resolve_user_locale_uses_saved_locale_or_profile_default(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    get_user_mock = create_autospec(user_db.get_user, return_value={"locale": "en-US"})
+    monkeypatch.setattr(user_db, "get_user", get_user_mock)
+    assert await resolve_user_locale("u-1") == "en-US"
+
+    get_user_mock.return_value = {"locale": "zh-Hans"}
+    assert await resolve_user_locale("u-1") == "zh-CN"
+
+    # Unset locale follows deployment profile default (everflow -> zh-CN, core -> en-US).
+    get_user_mock.return_value = {"locale": None}
+    assert await resolve_user_locale("u-1") == "zh-CN"
+    assert await resolve_user_locale("u-1", deployment_profile=DeploymentProfile.CORE) == "en-US"
+
+    # Failed lookup propagates instead of silently switching to another language.
+    get_user_mock.side_effect = RuntimeError("db down")
+    with pytest.raises(RuntimeError, match="db down"):
+        await resolve_user_locale("u-1")
+
+    # Preloaded user row skips DB read.
+    get_user_mock.reset_mock()
+    get_user_mock.side_effect = AssertionError("should not query DB")
+    assert await resolve_user_locale("u-1", user={"locale": "en-GB"}) == "en-US"
+    get_user_mock.assert_not_called()
+
+    assert card_locale_code("zh-CN") == "zh"
+    assert card_locale_code("zh-Hans") == "zh"
+    assert card_locale_code("en-US") == "en"
+    assert card_locale_code("") == "en"
+    assert card_locale_code(None) == "en"

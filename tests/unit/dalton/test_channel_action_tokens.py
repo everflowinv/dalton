@@ -4857,3 +4857,69 @@ async def test_bt2_parent_and_item_enforce_personal_integration_private_only(
         require_gateway_epoch=True,
     )
     assert res_dm_item["claim_status"] == "claimed"
+
+
+def test_resolve_channel_card_presentation_matches_web_copy_and_skips_legacy() -> None:
+    from src.dalton.channel_action_tokens import resolve_channel_card_presentation
+
+    # Legacy interrupt without card_locale keeps fallback behavior (returns empty).
+    assert (
+        resolve_channel_card_presentation(
+            {
+                "action_requests": [
+                    {
+                        "type": "dalton_workspace_setting",
+                        "name": "修改自动入库开关",
+                        "description": "确认开启自动入库",
+                    }
+                ]
+            }
+        )
+        == {}
+    )
+
+    # Account defaults card carries exact web title, locale, before→after and Existing Threads details.
+    defaults_pres = resolve_channel_card_presentation(
+        {
+            "action_requests": [
+                {
+                    "type": "dalton_account_defaults",
+                    "name": "Update Account Defaults",
+                    "card_locale": "en",
+                    "description": "Review the changes below and confirm: Update account defaults: Default Model → Model B (model-b) (may affect future chat cost)",
+                    "args": {
+                        "Default Model": "Model A (model-a) → Model B (model-b)",
+                        "Existing Threads": "Threads with a custom model stay unchanged; others follow the new default.",
+                    },
+                }
+            ]
+        }
+    )
+    assert defaults_pres["card_locale"] == "en"
+    assert defaults_pres["card_title"] == "Update Account Defaults"
+    assert "- Default Model: Model A (model-a) → Model B (model-b)" in defaults_pres["card_summary"]
+    assert (
+        "- Existing Threads: Threads with a custom model stay unchanged; others follow the new default."
+        in defaults_pres["card_summary"]
+    )
+
+    # Bot creation card passes overview-only description + args; presentation formats detail lines once.
+    bot_header = 'Review the bot settings below and confirm: Create Bot "Alpha" (@alpha)'
+    bot_pres = resolve_channel_card_presentation(
+        {
+            "action_requests": [
+                {
+                    "type": "dalton_create_bot",
+                    "name": "Create Bot",
+                    "card_locale": "en",
+                    "description": bot_header,
+                    "args": {"Name": "Alpha", "Handle": "@alpha"},
+                }
+            ]
+        }
+    )
+    assert bot_pres == {
+        "card_locale": "en",
+        "card_title": "Create Bot",
+        "card_summary": f"{bot_header}\n- Name: Alpha\n- Handle: @alpha",
+    }

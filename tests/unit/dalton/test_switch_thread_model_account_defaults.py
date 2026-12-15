@@ -35,6 +35,7 @@ from src.tools.secretary._commands import puts_card
 from src.tools.web.manifest import CAPABILITY_SEARCH, providers_with_capability
 
 USER_ID = "usr-defaults-1"
+_REAL_GET_USER = user_db.get_user
 CATALOG = {
     "model-a": {"display_name": "Model A", "visible": True, "provider": "p"},
     "model-b": {"display_name": "Model B", "visible": True, "provider": "p"},
@@ -81,6 +82,8 @@ async def _run(
     call_id: str = "call-1",
     extra: dict[str, Any] | None = None,
     write_error: HTTPException | None = None,
+    user_locale: str | None = "zh-CN",
+    threads_reassigned: int = 0,
 ):
     tool = create_thread_model_tools()[0]
     refuse = create_autospec(
@@ -94,7 +97,7 @@ async def _run(
     )
     write = create_autospec(
         users_app.update_preferences,
-        return_value=SimpleNamespace(threads_reassigned=0),
+        return_value=SimpleNamespace(threads_reassigned=threads_reassigned),
         side_effect=write_error,
     )
     with (
@@ -107,6 +110,11 @@ async def _run(
             user_db,
             "get_user_preferences",
             create_autospec(user_db.get_user_preferences, return_value=row),
+        ),
+        patch.object(
+            user_db,
+            "get_user",
+            create_autospec(_REAL_GET_USER, return_value={"locale": user_locale}),
         ),
         patch.object(tool_mod, "hitl_confirm", confirm),
         patch.object(users_app, "update_preferences", write),
@@ -564,3 +572,75 @@ async def test_an_auto_background_card_does_not_hold_the_default_model() -> None
             row=other_default,
         )
     assert shown.call_args.args[1]["confirm_token"] == approve.call_args.args[1]["confirm_token"]
+
+
+@pytest.mark.asyncio
+async def test_account_defaults_card_renders_english_and_preserves_confirm_token() -> None:
+    engine = next(iter(providers_with_capability(CAPABILITY_SEARCH)))
+    args = {
+        "action": "set_account_default",
+        "model": "Model B",
+        "background_model": "model-b",
+        "reasoning_effort": "default",
+        "search_engine": engine,
+    }
+    zh_confirm = create_autospec(real_hitl_confirm, return_value=(False, {}))
+    await _run(args, confirm=zh_confirm, user_locale="zh-CN")
+    zh_card = zh_confirm.call_args.args[1]
+
+    en_confirm = create_autospec(real_hitl_confirm, side_effect=_approve)
+    en_text, _write = await _run(
+        args, confirm=en_confirm, user_locale="en-US", threads_reassigned=2
+    )
+    en_card = en_confirm.call_args.args[1]
+
+    assert en_card["name"] == "Update Account Defaults"
+    assert en_card["card_locale"] == "en"
+    assert zh_card["card_locale"] == "zh"
+    assert en_card["args"]["Default Model"] == "Model A (model-a) → Model B (model-b)"
+    assert en_card["args"]["Background Model"].startswith("Not set (follows default Model A (model-a)) → ")
+    assert (
+        en_card["args"]["Default Reasoning Effort"]
+        == "low → Clear account default (per-model settings still apply)"
+    )
+    assert "Default Search Engine" in en_card["args"]
+    assert "Existing Threads" in en_card["args"]
+    assert en_card["summary"].startswith("Update account defaults: ")
+    assert en_card["description"].startswith("Review the changes below and confirm: ")
+    assert en_card["confirm_token"] == zh_card["confirm_token"]
+    assert en_text.startswith("Account defaults updated: ")
+    assert "2 existing threads still using the old default switched to the new model." in en_text
+
+
+@pytest.mark.asyncio
+async def test_account_defaults_skips_locale_lookup_when_no_card_is_shown() -> None:
+    confirm = create_autospec(real_hitl_confirm, side_effect=AssertionError("no card"))
+    forbid_get_user = create_autospec(
+        _REAL_GET_USER, side_effect=AssertionError("should not read locale before card")
+    )
+    tool = create_thread_model_tools()[0]
+    with (
+        patch(f"{tool_mod.__name__}.LLMFactory.get_model_config", return_value=_catalog()),
+        patch(
+            f"{tool_mod.__name__}._is_runtime_enabled",
+            create_autospec(tool_mod._is_runtime_enabled, return_value=True),
+        ),
+        patch.object(
+            user_db,
+            "get_user_preferences",
+            create_autospec(user_db.get_user_preferences, return_value=ROW),
+        ),
+        patch.object(user_db, "get_user", forbid_get_user),
+        patch.object(tool_mod, "hitl_confirm", confirm),
+    ):
+        unchanged = await tool.ainvoke(
+            {
+                "name": "switch_thread_model",
+                "args": {"action": "set_account_default", "model": "model-a"},
+                "id": "call-unchanged",
+                "type": "tool_call",
+            },
+            config=_config(),
+        )
+        assert "无需修改" in unchanged.content
+    forbid_get_user.assert_not_awaited()

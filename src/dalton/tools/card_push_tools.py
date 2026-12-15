@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
 from langchain_core.runnables import RunnableConfig
@@ -36,6 +37,7 @@ from src.dalton.services.card_push import (
     save_card_push,
 )
 from src.dalton.turn_origin import is_unattended_automation_turn
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.server.database.user import get_user
 from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
 
@@ -51,6 +53,31 @@ _UNCONFIRMED_HINT = (
     "with this push_id and the same targets and cards (already-delivered items are skipped)."
 )
 
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "title": "推送卡片",
+        "sender_key": "发送方",
+        "targets_key": "目标",
+        "dm_label": "本人私信",
+        "count_key": "卡片张数",
+        "preview_key_fmt": "卡片 {index} 预览",
+        "empty_preview": "（无文字）",
+        "resume_key": "补发任务",
+        "desc_fmt": "确认把 {card_count} 张卡片推送到 {target_count} 个目标",
+    },
+    "en-US": {
+        "title": "Push Cards",
+        "sender_key": "Sender",
+        "targets_key": "Targets",
+        "dm_label": "Your DM",
+        "count_key": "Cards",
+        "preview_key_fmt": "Card {index} Preview",
+        "empty_preview": "(no text)",
+        "resume_key": "Resumed Automation",
+        "desc_fmt": "Confirm pushing {card_count} {card_word} to {target_count} {target_word}",
+    },
+}
+
 
 def _reply(payload: dict[str, Any]) -> str:
     """JSON for the model; a saved batch's ``payload`` (the cards again) is left out."""
@@ -62,7 +89,7 @@ def _refuse(code: str, error: str, **extra: Any) -> str:
     return _reply({"ok": False, "code": code, "error": error, "delivery_confirmed": False, **extra})
 
 
-def _preview(checked: CheckedCardPush, card: dict[str, Any]) -> str:
+def _preview(checked: CheckedCardPush, card: dict[str, Any], *, locale: str = "zh-CN") -> str:
     lines: list[str] = []
     room = PREVIEW_MAX_CHARS
     for line in checked.sender.preview_lines(card)[:PREVIEW_MAX_LINES]:
@@ -70,23 +97,49 @@ def _preview(checked: CheckedCardPush, card: dict[str, Any]) -> str:
             break
         lines.append(line[:room])
         room -= len(lines[-1])
-    return " / ".join(lines) or "（无文字）"
+    return " / ".join(lines) or _CARD_COPY[locale]["empty_preview"]
+
+
+def _format_target_label(target: Any, locale: str) -> str:
+    if target.kind == "dm":
+        return _CARD_COPY[locale]["dm_label"]
+    if locale == "zh-CN":
+        return str(target.label)
+    return report_delivery.format_group_target_label(
+        target.canonical, getattr(target, "binding", None), locale=locale
+    )
+
+
+def _format_card_description(card_count: int, target_count: int, locale: str) -> str:
+    copy = _CARD_COPY[locale]
+    return copy["desc_fmt"].format(
+        card_count=card_count,
+        card_word="card" if card_count == 1 else "cards",
+        target_count=target_count,
+        target_word="target" if target_count == 1 else "targets",
+    )
 
 
 async def _card_args(
-    checked: CheckedCardPush, user_id: str, report_run_id: str | None
+    checked: CheckedCardPush,
+    user_id: str,
+    report_run_id: str | None,
+    *,
+    user: Mapping[str, Any] | None = None,
+    locale: str = "zh-CN",
 ) -> dict[str, Any]:
-    user = await get_user(user_id) or {}
+    resolved_user = user if user is not None else (await get_user(user_id) or {})
+    copy = _CARD_COPY[locale]
     args: dict[str, Any] = {
-        "发送方": str(user.get("name") or user.get("email") or user_id),
-        "目标": ["本人私信" if t.kind == "dm" else t.label for t in checked.targets],
-        "卡片张数": len(checked.cards),
+        copy["sender_key"]: str(resolved_user.get("name") or resolved_user.get("email") or user_id),
+        copy["targets_key"]: [_format_target_label(t, locale) for t in checked.targets],
+        copy["count_key"]: len(checked.cards),
     }
     for index, card in enumerate(checked.cards, start=1):
-        args[f"卡片 {index} 预览"] = _preview(checked, card)
+        args[copy["preview_key_fmt"].format(index=index)] = _preview(checked, card, locale=locale)
     if checked.origin_automation is not None:
         name = str(checked.origin_automation.get("name") or checked.origin_automation.get("automation_id"))
-        args["补发任务"] = f"{name} / {report_run_id}"
+        args[copy["resume_key"]] = f"{name} / {report_run_id}"
     return args
 
 
@@ -214,12 +267,17 @@ def create_card_push_tools() -> list[BaseTool]:
             scope_key=None,
             ensure_ascii=True,
         )
+        user = await get_user(user_id) or {}
+        locale = await resolve_user_locale(user_id, user=user)
         approved, response = hitl_confirm(
             CARD_PUSH_ACTION_TYPE,
             {
-                "name": "推送卡片",
-                "args": await _card_args(checked, user_id, rrid),
-                "description": f"确认把 {len(checked.cards)} 张卡片推送到 {len(canonical)} 个目标",
+                "name": _CARD_COPY[locale]["title"],
+                "args": await _card_args(checked, user_id, rrid, user=user, locale=locale),
+                "description": _format_card_description(
+                    len(checked.cards), len(canonical), locale
+                ),
+                "card_locale": card_locale_code(locale),
                 "tool_call_id": tool_call_id,
                 "confirm_token": token,
             },

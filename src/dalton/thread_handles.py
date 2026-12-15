@@ -9,9 +9,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from typing import Any
+from urllib.parse import quote
 
 from langchain_core.tools import BaseTool
 from langgraph.types import Command
+
+#: Web route prefix for a conversation thread; matches ``THREAD_ROUTE_PATH`` in
+#: ``integrations/dalton-channel-gateway/src/shared/sandbox-links.ts``.
+THREAD_ROUTE_PATH = "/chat/t/"
 
 _DELEGATE_UPSTREAM_HANDLE_CLAUSE = "which thread_id and `la` take"
 _DELEGATE_CLI_OFF_HANDLE_CLAUSE = (
@@ -117,6 +122,35 @@ def attach_handle(result: dict[str, Any], handle: str | None) -> dict[str, Any]:
     if cleaned:
         result["handle"] = cleaned
     return result
+
+
+def encode_file_query_param(file_path: str) -> str:
+    """Encode a workspace file path for ``?file=`` query parameters."""
+    return quote(file_path, safe="-_.~")
+
+
+def build_thread_url(
+    base_url: str | None,
+    thread_id: str | None,
+    thread_handle: str | None = None,
+    *,
+    file_path: str | None = None,
+) -> str | None:
+    """Build ``<base>/chat/t/<handle or thread_id>[?file=...]`` (relative when ``base_url`` is empty).
+
+    Prefers a non-empty authorized ``thread_handle`` and falls back to
+    ``thread_id``. Returns ``None`` when neither is provided.
+    """
+    slug = str(thread_handle or "").strip() or str(thread_id or "").strip()
+    if not slug:
+        return None
+    origin = str(base_url or "").strip().rstrip("/")
+    path = f"{THREAD_ROUTE_PATH}{quote(slug, safe='')}"
+    url = f"{origin}{path}" if origin else path
+    cleaned_file = str(file_path or "").strip()
+    if cleaned_file:
+        url = f"{url}?file={encode_file_query_param(cleaned_file)}"
+    return url
 
 
 def placeholder_note(upstream_note: str) -> str:

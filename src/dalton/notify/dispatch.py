@@ -56,6 +56,7 @@ from src.dalton.settings import (
     get_deployment_timezone,
     get_notify_http_timeout_s,
 )
+from src.dalton.thread_handles import build_thread_url, encode_file_query_param
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -757,10 +758,6 @@ def normalize_public_web_base_url(raw_url: str | None) -> str | None:
     return cleaned
 
 
-def _encode_file_query_param(file_path: str) -> str:
-    return quote(file_path, safe="-_.~")
-
-
 def _normalize_ws_path_segments(
     raw: str, *, allow_single_leading_climb: bool = False
 ) -> str | None:
@@ -908,17 +905,16 @@ def build_workspace_file_deep_link(
         return None
     target_ws = str(classification.get("workspace_id") or "").strip()
     cleaned_tid = str(thread_id or "").strip()
-    cleaned_handle = str(thread_handle or "").strip()
     if target_ws:
         if not cleaned_tid:
             return None
-        return f"{base}/chat/{quote(target_ws, safe='')}?file={_encode_file_query_param(deep_path)}"
-    thread_slug = cleaned_handle or cleaned_tid
-    if thread_slug:
-        return f"{base}/chat/t/{quote(thread_slug, safe='')}?file={_encode_file_query_param(deep_path)}"
+        return f"{base}/chat/{quote(target_ws, safe='')}?file={encode_file_query_param(deep_path)}"
+    thread_url = build_thread_url(base, cleaned_tid, thread_handle, file_path=deep_path)
+    if thread_url:
+        return thread_url
     cleaned_ws = str(workspace_id or "").strip()
     if cleaned_ws:
-        return f"{base}/chat/{quote(cleaned_ws, safe='')}?file={_encode_file_query_param(deep_path)}"
+        return f"{base}/chat/{quote(cleaned_ws, safe='')}?file={encode_file_query_param(deep_path)}"
     return None
 
 
@@ -2228,11 +2224,10 @@ def format_notify_message(
     )
     lines.extend(summary_lines)
 
-    cleaned_tid = (thread_id or "").strip()
-    cleaned_handle = (thread_handle or "").strip()
-    thread_slug = cleaned_handle or cleaned_tid
-    if resolved_base and thread_slug:
-        lines.append(f"{resolved_base}/chat/t/{quote(thread_slug, safe='')}")
+    if resolved_base:
+        thread_url = build_thread_url(resolved_base, thread_id, thread_handle)
+        if thread_url:
+            lines.append(thread_url)
 
     return "\n".join(lines)
 
@@ -2453,13 +2448,14 @@ def build_feishu_notify_card(
         if frontend_base_url is None
         else str(frontend_base_url).strip().rstrip("/")
     )
-    cleaned_tid = (thread_id or "").strip()
-    cleaned_handle = (thread_handle or "").strip()
-    thread_slug = cleaned_handle or cleaned_tid
-    if resolved_base and thread_slug:
+    target_url = (
+        build_thread_url(resolved_base, thread_id, thread_handle)
+        if resolved_base
+        else None
+    )
+    if target_url:
         if elements and elements[-1].get("tag") != "hr":
             elements.append({"tag": "hr"})
-        target_url = f"{resolved_base}/chat/t/{quote(thread_slug, safe='')}"
         elements.append(
             {
                 "tag": "button",

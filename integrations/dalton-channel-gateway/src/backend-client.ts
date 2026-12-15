@@ -1601,6 +1601,9 @@ export interface ActionTokenMintResponse {
   risk_tier: "L0" | "L1" | "L2" | "L3" | "credit_pause" | string;
   action_type?: string | null;
   action_labels?: Record<string, string> | null;
+  card_locale?: "zh" | "en" | null;
+  card_title?: string | null;
+  card_summary?: string | null;
   reason?: string | null;
   token_role?: "direct" | "gate" | "ephemeral_confirm" | string | null;
   token_hash?: string | null;

@@ -63,6 +63,7 @@ from src.dalton.monitors import shared_documents
 from src.dalton.monitors.permissions import can_view_monitor
 from src.dalton.notify.dispatch import build_workspace_file_deep_link
 from src.dalton.settings import get_dalton_public_app_url
+from src.dalton.thread_handles import encode_file_query_param
 from src.dalton.sharing import require_thread_access, require_workspace_access
 from src.server.app.workspace_files import crud as workspace_files_crud
 from src.server.database import artifacts as artifacts_db
@@ -175,7 +176,7 @@ def _workspace_file_url(workspace_id: str, path: str) -> str:
     if deep:
         return deep
     return _dalton_url(
-        f"/chat/{quote(str(workspace_id), safe='')}?file={quote(clean_path, safe='-_.~')}"
+        f"/chat/{quote(str(workspace_id), safe='')}?file={encode_file_query_param(clean_path)}"
     )
 
 

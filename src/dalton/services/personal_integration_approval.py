@@ -13,8 +13,6 @@ from datetime import UTC, datetime
 import hmac
 import logging
 from typing import Any
-from urllib.parse import quote
-
 from fastapi import HTTPException
 
 from src.dalton.confirm_tokens import compute_confirm_token, verify_confirm_token
@@ -389,10 +387,13 @@ def build_private_thread_web_deep_link(
     thread_handle: str | None = None,
 ) -> str:
     """Build the web login deep link for approving a personal integration action from 1:1 DM (§4.4 item 6)."""
+    from src.dalton.thread_handles import THREAD_ROUTE_PATH, build_thread_url
+
     origin = get_dalton_public_app_url().strip().rstrip("/")
-    slug = str(thread_handle or "").strip() or str(thread_id or "").strip()
-    path = f"/chat/t/{quote(slug, safe='')}"
-    return f"{origin}{path}" if origin else path
+    return (
+        build_thread_url(origin, thread_id, thread_handle)
+        or f"{origin}{THREAD_ROUTE_PATH}"
+    )
 
 
 async def resolve_private_thread_web_deep_link(

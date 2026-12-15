@@ -236,10 +236,14 @@ function readSummaryMetaFromResponse(
   const actionLabel = readNonEmptyString(promptSummary.action_label);
   const summary = readNonEmptyString(promptSummary.summary);
   const webUrl = readNonEmptyString(promptSummary.web_url);
+  const rawLocale = readNonEmptyString(promptSummary.card_locale)?.toLowerCase();
+  const locale: ApprovalCardLocale | undefined =
+    rawLocale === "zh" || rawLocale === "en" ? rawLocale : undefined;
   return {
     ...(actionLabel ? { actionLabel } : {}),
     ...(summary ? { summary } : {}),
     ...(webUrl ? { webUrl } : {}),
+    ...(locale ? { locale } : {}),
   };
 }
 
@@ -529,8 +533,7 @@ export class FeishuCardActionController {
       this.rememberUserName(parsed.operatorOpenId, parsed.operatorName);
     }
     const storedMeta = this.cardMetaByMessageId.get(parsed.openMessageId);
-    const locale = storedMeta?.locale;
-    const copy = getFeishuApprovalCopy(locale);
+    const cachedLocale = storedMeta?.locale;
 
     const backend = this.getBackendClient();
     if (!backend?.consumeActionToken) {
@@ -538,7 +541,7 @@ export class FeishuCardActionController {
         "BackendClient.consumeActionToken is unavailable for Feishu card action",
         { openMessageId: parsed.openMessageId },
       );
-      return buildFeishuCardActionErrorToast(locale);
+      return buildFeishuCardActionErrorToast(cachedLocale);
     }
 
     let consumeRes: ActionTokenConsumeResponse;
@@ -560,7 +563,7 @@ export class FeishuCardActionController {
         parsed,
         backend,
         storedMeta,
-        locale,
+        locale: cachedLocale,
       });
     }
 
@@ -571,6 +574,8 @@ export class FeishuCardActionController {
     const summaryFromRes = readSummaryMetaFromResponse(
       consumeRes.prompt_summary,
     );
+    const locale = cachedLocale ?? summaryFromRes.locale;
+    const copy = getFeishuApprovalCopy(locale);
 
     // Unified 3-way terminal card patch gate (`channel-phase2.md` §3.4(1)):
     // Only patch the original card via REST when backend confirms `can_patch_terminal === true`.

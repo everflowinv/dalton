@@ -156,6 +156,60 @@ def resolve_channel_action_display_labels(
     if key in CHANNEL_ACTION_DISPLAY_LABELS:
         return dict(CHANNEL_ACTION_DISPLAY_LABELS[key])
     return None
+
+
+def _format_card_arg_value(value: Any, *, sep: str) -> str:
+    if isinstance(value, (list, tuple)):
+        return sep.join(str(item) for item in value)
+    return str(value)
+
+
+def resolve_channel_card_presentation(
+    interrupt_value: Mapping[str, Any] | None,
+) -> dict[str, str]:
+    """Return pre-localized channel card presentation (``card_locale``, ``card_title``,
+    ``card_summary``) from an interrupt whose tool already chose account-locale copy.
+
+    Returns ``{}`` for legacy interrupts without ``card_locale`` so callers keep
+    their previous fallback behavior.
+    """
+    if not isinstance(interrupt_value, Mapping):
+        return {}
+    reqs = interrupt_value.get("action_requests")
+    first = (
+        reqs[0]
+        if isinstance(reqs, list) and reqs and isinstance(reqs[0], Mapping)
+        else None
+    )
+    if not isinstance(first, Mapping):
+        return {}
+    raw_locale = str(first.get("card_locale") or "").strip().lower()
+    if not raw_locale:
+        return {}
+    from src.dalton.user_locale import card_locale_code
+
+    card_locale = card_locale_code(raw_locale)
+    out: dict[str, str] = {"card_locale": card_locale}
+    title = str(first.get("name") or "").strip()
+    if title:
+        out["card_title"] = title
+    header = str(first.get("description") or "").strip()
+    card_args = first.get("args")
+    if isinstance(card_args, Mapping) and card_args:
+        sep = "、" if card_locale == "zh" else ", "
+        line_fmt = "- {label}：{value}" if card_locale == "zh" else "- {label}: {value}"
+        lines = [
+            line_fmt.format(label=label, value=_format_card_arg_value(val, sep=sep))
+            for label, val in card_args.items()
+        ]
+        summary = "\n".join([header, *lines]) if header else "\n".join(lines)
+    else:
+        summary = header
+    if summary:
+        out["card_summary"] = summary
+    return out
+
+
 TEXT_CLAIM_ALLOWED_ACTION_TYPES: frozenset[str] = frozenset(
     {"ask_user_question", INTERRUPT_REASON_CREDIT_PAUSE}
 )
@@ -1614,6 +1668,9 @@ async def mint_channel_action_token(
                 action_labels = resolve_channel_action_display_labels(
                     action_type, auth_interrupt_value
                 )
+                card_presentation = resolve_channel_card_presentation(
+                    auth_interrupt_value
+                )
                 if tier == "credit_pause":
                     return {
                         "ok": True,
@@ -1622,6 +1679,7 @@ async def mint_channel_action_token(
                         "risk_tier": "credit_pause",
                         "action_type": action_type,
                         **({"action_labels": action_labels} if action_labels else {}),
+                        **card_presentation,
                         "reason": reason,
                         "token": None,
                     }
@@ -1633,6 +1691,7 @@ async def mint_channel_action_token(
                         "risk_tier": "L3",
                         "action_type": action_type,
                         **({"action_labels": action_labels} if action_labels else {}),
+                        **card_presentation,
                         "reason": reason,
                         "token": None,
                     }
@@ -1718,8 +1777,15 @@ async def mint_channel_action_token(
                 ttl_seconds = RISK_TIER_TTL_SECONDS[tier]
 
                 stored_prompt_summary = dict(prompt_summary or {})
-                if action_labels and not stored_prompt_summary.get("action_label"):
+                if card_presentation.get("card_title"):
+                    stored_prompt_summary["action_label"] = card_presentation["card_title"]
+                    stored_prompt_summary["card_title"] = card_presentation["card_title"]
+                elif action_labels and not stored_prompt_summary.get("action_label"):
                     stored_prompt_summary["action_label"] = action_labels.get("zh") or action_labels.get("en")
+                if card_presentation.get("card_summary"):
+                    stored_prompt_summary["summary"] = card_presentation["card_summary"]
+                if card_presentation.get("card_locale"):
+                    stored_prompt_summary["card_locale"] = card_presentation["card_locale"]
                 if action_labels and not stored_prompt_summary.get("action_labels"):
                     stored_prompt_summary["action_labels"] = action_labels
 
@@ -1779,6 +1845,7 @@ async def mint_channel_action_token(
                     "risk_tier": tier,
                     "action_type": action_type,
                     **({"action_labels": action_labels} if action_labels else {}),
+                    **card_presentation,
                     "token_role": token_role,
                     "token_hash": token_hash,
                     "approval_nonce": nonce,

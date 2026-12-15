@@ -72,7 +72,10 @@ from src.dalton.notify.dispatch import (  # noqa: E402
 from src.dalton.settings import get_dalton_frontend_url  # noqa: E402
 from src.llms.preferences import TuningError  # noqa: E402
 import src.server.database.pool as pool_mod  # noqa: E402
+import src.server.database.user as user_db_mod  # noqa: E402
 from tests.fakes.notify_sender import post_notify_spec
+
+_REAL_GET_USER = user_db_mod.get_user
 
 _REAL_CLAIM_WITH_ATTEMPT = dispatch_mod.claim_target_delivery_with_attempt
 _REAL_GATEWAY_NOTIFY = dispatch_mod.post_automation_gateway_notify
@@ -1785,6 +1788,11 @@ async def test_dalton_notify_settings_set_route_rejects_foreign_task_unconfigure
         create_autospec(get_user_tier, return_value="internal"),
     )
     monkeypatch.setattr(
+        user_db_mod,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
+    )
+    monkeypatch.setattr(
         auto_db,
         "list_all_automations",
         create_autospec(
@@ -1891,6 +1899,11 @@ async def test_dalton_notify_settings_set_route_confirm_writes_via_shared_valida
         access_tiers_mod,
         "get_user_tier",
         create_autospec(get_user_tier, return_value="internal"),
+    )
+    monkeypatch.setattr(
+        user_db_mod,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
     )
     monkeypatch.setattr(
         auto_db,
@@ -2091,6 +2104,11 @@ def _mock_locked_prefs_db(
         "invalidate_user_profile_cache",
         create_autospec(user_db.invalidate_user_profile_cache, return_value=None),
     )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
+    )
 
     async def _fake_upsert(
         user_id: str,
@@ -2210,6 +2228,11 @@ async def test_dalton_notify_settings_test_sends_only_to_routed_targets(
         access_tiers_mod,
         "get_user_tier",
         create_autospec(get_user_tier, return_value="internal"),
+    )
+    monkeypatch.setattr(
+        user_db_mod,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
     )
     monkeypatch.setattr(
         auto_db,
@@ -4339,6 +4362,11 @@ async def test_set_route_writes_automation_id_key_for_inherent_same_name_tasks_a
                 {"decisions": [{"type": "approve", "confirm_token": payload["confirm_token"]}]},
             ),
         ),
+    )
+    monkeypatch.setattr(
+        user_db_mod,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
     )
 
     tool = nt_mod.create_notify_tools()[0]

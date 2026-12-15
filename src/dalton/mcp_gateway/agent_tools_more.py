@@ -48,6 +48,7 @@ from src.dalton.mcp_gateway.oauth import _db_get_grant, get_mcp_public_base_url
 from src.dalton.mcp_gateway.server import current_mcp_grant_id, current_mcp_principal
 from src.dalton.settings import get_dalton_public_app_url
 from src.dalton.sharing import require_workspace_access
+from src.dalton.thread_handles import encode_file_query_param
 from src.dalton.workspace_write_guard import resolved_write_check
 from src.server.app import calendar as calendar_app
 from src.server.app.workspace_files import crud as workspace_files_crud
@@ -141,7 +142,7 @@ def _workspace_url(workspace_id: str) -> str:
 
 def _workspace_file_url(workspace_id: str, path: str) -> str:
     return _dalton_url(
-        f"/chat?workspace={quote(str(workspace_id), safe='')}&file={quote(path, safe='/')}"
+        f"/chat?workspace={quote(str(workspace_id), safe='')}&file={encode_file_query_param(path)}"
     )
 
 

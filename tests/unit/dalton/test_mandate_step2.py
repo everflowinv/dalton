@@ -17,6 +17,7 @@ from src.dalton import access_tiers
 from src.dalton import mandate as mod
 from src.dalton.app.router import router as dalton_router
 from src.dalton.tools import mandate_tools as tool_mod
+from src.server.database import user as user_db
 from src.server.dependencies.principal import Principal
 from src.server.handlers import checkpoint_handler
 from src.server.handlers.checkpoint_handler import settle_resume_request
@@ -41,6 +42,7 @@ _OTHER_EXTERNAL = "00000000-0000-0000-0000-0000000000e2"
 _TIERS = {_ADMIN: "admin", _INTERNAL: "internal", _EXTERNAL: "external", _OTHER_EXTERNAL: "external"}
 _REAL_CLASSIFY = access_tiers.classify_owner_tier
 _REAL_HITL = tool_mod.hitl_confirm
+_REAL_GET_USER = user_db.get_user
 
 
 @pytest.fixture
@@ -61,6 +63,9 @@ def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
     classify = create_autospec(_REAL_CLASSIFY, side_effect=_tier)
     monkeypatch.setattr(access_tiers, "classify_owner_tier", classify)
     monkeypatch.setattr(tool_mod, "classify_owner_tier", classify)
+    monkeypatch.setattr(
+        user_db, "get_user", create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"})
+    )
     yield st
     mod.invalidate_mandate_cache()
 
@@ -475,3 +480,57 @@ async def test_non_ascii_confirm_token_is_a_mismatch(
     out = await _call(_ADMIN, action="set", values={"long_hurdle_annual": 0.18})
     assert out["code"] == "scope_changed"
     assert store.rows == {} and store.revision == 0
+
+
+@pytest.mark.asyncio
+async def test_mandate_card_renders_english_and_preserves_confirm_token(
+    store: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = store
+    get_user_mock = create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"})
+    monkeypatch.setattr(user_db, "get_user", get_user_mock)
+    zh_cards: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        tool_mod,
+        "hitl_confirm",
+        create_autospec(_REAL_HITL, side_effect=lambda _t, p: (zh_cards.append(p) or False, {})),
+    )
+    await _call(_ADMIN, action="set", values={"long_hurdle_annual": 0.18, "anchor_stale_days": 30})
+
+    get_user_mock.return_value = {"locale": "en-US"}
+    en_cards: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        tool_mod,
+        "hitl_confirm",
+        create_autospec(_REAL_HITL, side_effect=lambda _t, p: (en_cards.append(p) or False, {})),
+    )
+    await _call(_ADMIN, action="set", values={"long_hurdle_annual": 0.18, "anchor_stale_days": 30})
+
+    (zh_card,) = zh_cards
+    (en_card,) = en_cards
+    assert en_card["name"] == "Update Odds Hurdles"
+    assert en_card["card_locale"] == "en"
+    assert zh_card["card_locale"] == "zh"
+    assert en_card["description"] == "Confirm odds hurdle update (Team set, before → after)"
+    assert en_card["args"]["Scope"] == "Team set"
+    assert (
+        en_card["args"]["Long: required annual return"]
+        == "15% → 18%; pinned as custom override (no longer follows default)"
+    )
+    assert en_card["args"]["Anchor price stale after"].startswith("14 days → 30 days")
+    assert en_card["confirm_token"] == zh_card["confirm_token"]
+
+
+def test_mandate_field_labels_match_web_settings_locales() -> None:
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    en_path = repo_root / "web" / "src" / "locales" / "settings" / "en-US.json"
+    zh_path = repo_root / "web" / "src" / "locales" / "settings" / "zh-CN.json"
+    if not en_path.exists() or not zh_path.exists():
+        pytest.skip("web/src/locales/settings locale files not present")
+
+    en_fields = json.loads(en_path.read_text(encoding="utf-8"))["dalton"]["mandate"]["fields"]
+    zh_fields = json.loads(zh_path.read_text(encoding="utf-8"))["dalton"]["mandate"]["fields"]
+    assert tool_mod._MANDATE_FIELD_LABELS_BY_LOCALE["en-US"] == en_fields
+    assert tool_mod._MANDATE_FIELD_LABELS_BY_LOCALE["zh-CN"] == zh_fields
