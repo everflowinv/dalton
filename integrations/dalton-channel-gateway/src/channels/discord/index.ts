@@ -1459,6 +1459,7 @@ export class DiscordChannelAdapter implements ChannelAdapter {
       targetKind: commandInteraction.parsedCommand.targetKind,
       workspaceId: commandInteraction.parsedCommand.workspaceId,
       workspaceQuery: commandInteraction.parsedCommand.workspaceQuery,
+      botHandle: commandInteraction.parsedCommand.botHandle,
       platformUserId: commandInteraction.platformUserId,
       platformUsername: commandInteraction.platformUsername,
       chatType: commandInteraction.chatType,

@@ -49,12 +49,15 @@ import {
 import type { WeixinPersistedAttachmentMeta } from "./channels/weixin/types.js";
 import type { StatusFeedbackConfig } from "./config.js";
 import {
+  CHIEF_OF_STAFF_DISPLAY_NAME,
   expiredBindCodeUsage,
   formatSlashCommandHelp,
   formatWorkspaceSwitchCommand,
+  isCoreSessionCommand,
   missingBindCodeUsage,
   notLinkedBindHelp,
   parseSlashCommand,
+  type CoreSessionCommand,
   type ParsedSlashCommand,
 } from "./commands.js";
 import {
@@ -899,6 +902,7 @@ export class ChannelGatewayOrchestrator {
         resubmitted_request_key: resolved.resubmitted_request_key,
         steered_into_run_id: resolved.steered_into_run_id,
         thread_id: resolved.thread_id,
+        bot_reply_style: this.resolveBotReplyStyle(resolved),
         run_id: resolved.run_id,
         turn_index: resolved.turn_index,
         workspace_id: resolved.workspace_id,
@@ -986,6 +990,52 @@ export class ChannelGatewayOrchestrator {
       if (!preparedOk) {
         return;
       }
+    }
+
+    // Step 2b-bot: Notify once when a previously selected bot was deleted/disabled and fell back to Home.
+    const botFallbackNotice =
+      typeof resolved.bot_fallback_notice === "string"
+        ? resolved.bot_fallback_notice.trim()
+        : "";
+    if (botFallbackNotice) {
+      await this.sendNoticeDelivery({
+        deliveryKey: `notice:${event.platform}:${event.messageId}:bot_fallback`,
+        userId,
+        threadId: resolved.thread_id ?? null,
+        runId: null,
+        platform: event.platform,
+        target: event.chatAddress,
+        inboundMessageId: event.messageId,
+        text: botFallbackNotice,
+        replyToMessageId: event.messageId,
+        threadScopeKey: event.threadScopeKey,
+        sourceScopeKey: event.threadScopeKey,
+        sourceGeneration: resolved.generation,
+        activityOrigin: "none",
+      });
+    }
+
+    // Step 2b-watch: 6a already handed over the persisted bot thread watch in I-1
+    // for newly registered rows (`existing_status === null`); mirror that handover
+    // onto any existing in-memory watch immediately so even a steer-only turn
+    // (`steering_accepted`, no `metadata`/`turn_start`) routes subsequent background
+    // report-backs to the latest DM, while replayed inbound rows never revert it.
+    if (
+      resolved.existing_status === null &&
+      event.chatType === "dm" &&
+      (resolved.bot_id || resolved.bot_handle) &&
+      resolved.thread_id &&
+      this.activeWatches.has(resolved.thread_id)
+    ) {
+      this.ensureThreadWatch({
+        threadId: resolved.thread_id,
+        userId,
+        platform: event.platform,
+        targetAddress: event.chatAddress,
+        scopeKey: event.threadScopeKey,
+        generation: resolved.generation,
+        lastSeenTurnIndex: resolved.turn_index ?? 0,
+      });
     }
 
     // Step 2c: Start best-effort processing status feedback (non-blocking, in-memory only).
@@ -1647,6 +1697,35 @@ export class ChannelGatewayOrchestrator {
       return true;
     }
 
+    if (
+      parsedCmd.kind === "session" &&
+      (parsedCmd.cmd === "bot_list" || parsedCmd.cmd === "bot_switch")
+    ) {
+      if (event.platform !== "feishu" && event.platform !== "discord") {
+        const unsupportedText = this.formatDenyNotice(
+          event.platform,
+          "bot_platform_unsupported",
+        );
+        if (event.platform === "weixin") {
+          await this.sendWeixinCommandHintViaPreflight(
+            event,
+            `notice:weixin:${event.messageId}:bot_unsupported`,
+            unsupportedText,
+          );
+          return true;
+        }
+        await this.sendDirectAdapterNotice(event, unsupportedText);
+        return true;
+      }
+      if (event.chatType !== "dm") {
+        await this.sendDirectAdapterNotice(
+          event,
+          this.formatDenyNotice(event.platform, "bot_dm_only"),
+        );
+        return true;
+      }
+    }
+
     const reqKey = makeInboundRequestKey(event.platform, event.messageId);
     const sessionCommandPayload = {
       cmd: parsedCmd.cmd,
@@ -1674,6 +1753,9 @@ export class ChannelGatewayOrchestrator {
       target_kind: parsedCmd.targetKind ?? null,
       workspace_id: parsedCmd.workspaceId ?? null,
       workspace_query: parsedCmd.workspaceQuery ?? null,
+      ...(parsedCmd.botHandle !== undefined
+        ? { bot_handle: parsedCmd.botHandle }
+        : {}),
       ...(parsedCmd.commandArg !== undefined
         ? { command_arg: parsedCmd.commandArg }
         : {}),
@@ -1686,6 +1768,7 @@ export class ChannelGatewayOrchestrator {
       cmd: parsedCmd.cmd,
       targetKind: parsedCmd.targetKind ?? null,
       workspaceQuery: parsedCmd.workspaceQuery ?? null,
+      botHandle: parsedCmd.botHandle ?? null,
       cmdRes,
     });
     return true;
@@ -1896,6 +1979,9 @@ export class ChannelGatewayOrchestrator {
       dest_channel_id: consumed.dest_channel_id ?? null,
       target_message_id: consumed.target_message_id ?? "",
       question: consumed.question ?? event.question,
+      ...(consumed.bot_reply_style
+        ? { bot_reply_style: consumed.bot_reply_style }
+        : {}),
     };
 
     const syntheticEvent: InboundChannelEvent = {
@@ -1925,7 +2011,11 @@ export class ChannelGatewayOrchestrator {
       retry_request_key: null,
       resubmitted_request_key: null,
       steered_into_run_id: null,
-      thread_id: null,
+      thread_id: consumed.thread_id ?? null,
+      bot_id: consumed.bot_id ?? null,
+      bot_handle: consumed.bot_handle ?? null,
+      bot_name: consumed.bot_name ?? null,
+      bot_reply_style: consumed.bot_reply_style ?? null,
       run_id: null,
       turn_index: null,
       workspace_id: consumed.workspace_id,
@@ -2123,6 +2213,18 @@ export class ChannelGatewayOrchestrator {
     event: NativeCommandInteractionEvent,
   ): Promise<void> {
     const ackOutcome = event.responder.ackResult.outcome;
+    if (
+      (event.cmd === "bot_list" || event.cmd === "bot_switch") &&
+      event.chatType !== "dm"
+    ) {
+      if (ackOutcome === "acknowledged" && !event.responder.isExpired()) {
+        await event.responder.sendPrivateReply(
+          this.formatDenyNotice(event.platform, "bot_dm_only"),
+        );
+      }
+      return;
+    }
+
     const rawPayload: Record<string, unknown> = {
       ...event.rawPayload,
       platform_user_id: event.platformUserId,
@@ -2157,6 +2259,9 @@ export class ChannelGatewayOrchestrator {
         target_kind: event.targetKind ?? null,
         workspace_id: event.workspaceId ?? null,
         workspace_query: event.workspaceQuery ?? null,
+        ...(event.botHandle !== undefined
+          ? { bot_handle: event.botHandle }
+          : {}),
         native_interaction: true,
         native_ack_status: ackOutcome,
         native_reply_status: "not_applicable",
@@ -2179,6 +2284,9 @@ export class ChannelGatewayOrchestrator {
       target_kind: event.targetKind ?? null,
       workspace_id: event.workspaceId ?? null,
       workspace_query: event.workspaceQuery ?? null,
+      ...(event.botHandle !== undefined
+        ? { bot_handle: event.botHandle }
+        : {}),
       native_interaction: true,
       native_ack_status: "acknowledged",
       native_reply_status: "pending",
@@ -2209,6 +2317,7 @@ export class ChannelGatewayOrchestrator {
       cmd: event.cmd,
       targetKind: event.targetKind ?? null,
       workspaceQuery: event.workspaceQuery ?? null,
+      botHandle: event.botHandle ?? null,
       cmdRes,
       nativeResponder: event.responder,
     });
@@ -2341,7 +2450,7 @@ export class ChannelGatewayOrchestrator {
 
   private async deliverNativeCommandReply(params: {
     event: InboundChannelEvent;
-    cmd: "workspace_list" | "workspace_switch" | "new" | "stop";
+    cmd: CoreSessionCommand;
     cmdRes: I3SessionCommandResponse;
     replyText: string;
     components?: Array<Record<string, unknown>>;
@@ -2440,9 +2549,10 @@ export class ChannelGatewayOrchestrator {
 
   private async completeSessionCommandExecution(params: {
     event: InboundChannelEvent;
-    cmd: "workspace_list" | "workspace_switch" | "new" | "stop";
+    cmd: CoreSessionCommand;
     targetKind?: SessionCommandTargetKind | null;
     workspaceQuery?: string | null;
+    botHandle?: string | null;
     cmdRes: I3SessionCommandResponse;
     nativeResponder?: NativeCommandResponder;
     clearComponentsOnReply?: boolean;
@@ -2452,6 +2562,7 @@ export class ChannelGatewayOrchestrator {
       cmd,
       targetKind,
       workspaceQuery,
+      botHandle,
       cmdRes,
       nativeResponder,
       clearComponentsOnReply,
@@ -2504,10 +2615,7 @@ export class ChannelGatewayOrchestrator {
         if (cmdRes.command_reply_pending !== false) {
           await this.deliverNativeCommandReply({
             event,
-            cmd:
-              cmd === "workspace_switch" || cmd === "new" || cmd === "stop"
-                ? cmd
-                : "workspace_list",
+            cmd,
             cmdRes,
             replyText: denyText,
             ...(clearComponentsOnReply ? { components: [] } : {}),
@@ -2635,6 +2743,7 @@ export class ChannelGatewayOrchestrator {
       cmd,
       targetKind: targetKind ?? null,
       workspaceQuery: workspaceQuery ?? null,
+      botHandle: botHandle ?? null,
       cmdRes,
     });
 
@@ -2647,23 +2756,26 @@ export class ChannelGatewayOrchestrator {
         cmdRes.ok
       ) {
         const currentWs = cmdRes.current_workspace_id ?? null;
+        const activeBot = cmdRes.current_bot ?? null;
         const isCurrentHome =
-          cmdRes.is_home === true ||
-          currentWs === null ||
-          (cmdRes.home_workspace_id !== undefined &&
-            cmdRes.home_workspace_id !== null &&
-            currentWs === cmdRes.home_workspace_id);
+          !activeBot &&
+          (cmdRes.is_home === true ||
+            currentWs === null ||
+            (cmdRes.home_workspace_id !== undefined &&
+              cmdRes.home_workspace_id !== null &&
+              currentWs === cmdRes.home_workspace_id));
         const currentWsName =
           cmdRes.current_workspace_name ??
           (cmdRes.workspaces ?? []).find((w) => w.workspace_id === currentWs)
             ?.name ??
           null;
-        const currentLabel =
-          !isCurrentHome && currentWs
+        const currentLabel = activeBot
+          ? `${activeBot.name} (\`@${activeBot.handle}\`)`
+          : !isCurrentHome && currentWs
             ? currentWsName
               ? `\`${currentWsName}\` (\`${currentWs}\`)`
               : `\`${currentWs}\``
-            : "Home (Chief of Staff)";
+            : `Home (${CHIEF_OF_STAFF_DISPLAY_NAME})`;
         const select = buildDiscordWorkspaceSelectComponents({
           workspaces: cmdRes.workspaces ?? [],
           currentWorkspaceId: currentWs,
@@ -2684,10 +2796,7 @@ export class ChannelGatewayOrchestrator {
       }
       await this.deliverNativeCommandReply({
         event,
-        cmd:
-          cmd === "workspace_switch" || cmd === "new" || cmd === "stop"
-            ? cmd
-            : "workspace_list",
+        cmd,
         cmdRes,
         replyText,
         ...(components !== undefined ? { components } : {}),
@@ -2839,12 +2948,93 @@ export class ChannelGatewayOrchestrator {
 
   private formatSessionCommandReply(params: {
     platform: ChannelPlatform;
-    cmd: "workspace_list" | "workspace_switch" | "new" | "stop";
+    cmd: CoreSessionCommand;
     targetKind: SessionCommandTargetKind | null;
     workspaceQuery: string | null;
+    botHandle?: string | null;
     cmdRes: I3SessionCommandResponse;
   }): string {
-    const { platform, cmd, targetKind, workspaceQuery, cmdRes } = params;
+    const { platform, cmd, targetKind, workspaceQuery, botHandle, cmdRes } =
+      params;
+
+    if (cmd === "bot_list") {
+      if (!cmdRes.ok) {
+        return this.formatDenyNotice(
+          platform,
+          cmdRes.deny_reason ?? "bot_dm_only",
+        );
+      }
+      const defaultTargetName =
+        cmdRes.default_target_name?.trim() || CHIEF_OF_STAFF_DISPLAY_NAME;
+      const activeBot = cmdRes.current_bot ?? null;
+      let currentTargetLabel: string;
+      if (cmdRes.current_target_type === "bot" && activeBot) {
+        currentTargetLabel = `${activeBot.name} (\`@${activeBot.handle}\`)`;
+      } else if (
+        cmdRes.current_target_type === "workspace" &&
+        cmdRes.current_workspace_id
+      ) {
+        currentTargetLabel = cmdRes.current_workspace_name
+          ? `workspace \`${cmdRes.current_workspace_name}\``
+          : `workspace \`${cmdRes.current_workspace_id}\``;
+      } else {
+        currentTargetLabel = `${defaultTargetName} (\`/main\`)`;
+      }
+
+      if (cmdRes.bots_enabled === false) {
+        return [
+          `Current target: ${currentTargetLabel}`,
+          "Bots are not enabled for your account yet. Once enabled, create one in the web sidebar (Bots → +) and switch here with `/bot @<handle>`.",
+        ].join("\n");
+      }
+
+      const bots = cmdRes.bots ?? [];
+      if (bots.length === 0) {
+        return [
+          `Current target: ${currentTargetLabel}`,
+          "No available personal Home bots yet. Create one in the web sidebar (Bots → +), then switch here with `/bot @<handle>`.",
+          `Use \`/main\` to return to ${defaultTargetName}.`,
+        ].join("\n");
+      }
+
+      const activeBotId = activeBot?.bot_id ?? cmdRes.override_bot_id ?? null;
+      const lines = [
+        `Current target: ${currentTargetLabel}`,
+        "Available bots:",
+        ...bots.map(
+          (b) =>
+            `- ${b.name} (\`@${b.handle}\`)${activeBotId && b.bot_id === activeBotId ? " [current]" : ""}`,
+        ),
+        `Use \`/bot @<handle>\` to switch to a bot, or \`/main\` to return to ${defaultTargetName}.`,
+      ];
+      return lines.join("\n");
+    }
+
+    if (cmd === "bot_switch") {
+      if (!cmdRes.ok) {
+        if (cmdRes.deny_reason === "bot_not_found") {
+          const rawHandle = (cmdRes.bot_handle ?? botHandle ?? "").trim();
+          const shownHandle = rawHandle
+            ? rawHandle.startsWith("@")
+              ? rawHandle
+              : `@${rawHandle}`
+            : "";
+          return `Bot "${shownHandle}" was not found among your personal Home bots. Current session unchanged. Use \`/bot\` to list available bots.`;
+        }
+        return this.formatDenyNotice(
+          platform,
+          cmdRes.deny_reason ?? "bot_not_found",
+        );
+      }
+      const handle = (cmdRes.bot_handle ?? botHandle ?? "").trim();
+      const botLabel = cmdRes.bot_name
+        ? `${cmdRes.bot_name} (\`@${handle}\`)`
+        : `\`@${handle}\``;
+      if (cmdRes.switched === false) {
+        return `Already chatting with ${botLabel}. Keeping current conversation.`;
+      }
+      return `Switched this conversation to ${botLabel}. Use \`/main\` to return to ${CHIEF_OF_STAFF_DISPLAY_NAME}.`;
+    }
 
     if (cmd === "workspace_list") {
       if (!cmdRes.ok) {
@@ -2854,31 +3044,35 @@ export class ChannelGatewayOrchestrator {
         );
       }
       const currentWs = cmdRes.current_workspace_id ?? null;
+      const activeBot = cmdRes.current_bot ?? null;
       const isCurrentHome =
-        cmdRes.is_home === true ||
-        currentWs === null ||
-        (cmdRes.home_workspace_id !== undefined &&
-          cmdRes.home_workspace_id !== null &&
-          currentWs === cmdRes.home_workspace_id);
+        !activeBot &&
+        (cmdRes.is_home === true ||
+          currentWs === null ||
+          (cmdRes.home_workspace_id !== undefined &&
+            cmdRes.home_workspace_id !== null &&
+            currentWs === cmdRes.home_workspace_id));
       const currentWsName =
         cmdRes.current_workspace_name ??
         (cmdRes.workspaces ?? []).find((w) => w.workspace_id === currentWs)
           ?.name ??
         null;
-      const currentLabel = !isCurrentHome && currentWs
-        ? currentWsName
-          ? `\`${currentWsName}\` (\`${currentWs}\`)`
-          : `\`${currentWs}\``
-        : "Home (Chief of Staff)";
+      const currentLabel = activeBot
+        ? `${activeBot.name} (\`@${activeBot.handle}\`)`
+        : !isCurrentHome && currentWs
+          ? currentWsName
+            ? `\`${currentWsName}\` (\`${currentWs}\`)`
+            : `\`${currentWs}\``
+          : `Home (${CHIEF_OF_STAFF_DISPLAY_NAME})`;
       const lines = [
         `Current workspace: ${currentLabel}`,
         "Available workspaces:",
-        `- \`home\` / \`/main\` (Chief of Staff)${isCurrentHome ? " [current]" : ""}`,
+        `- \`home\` / \`/main\` (${CHIEF_OF_STAFF_DISPLAY_NAME})${isCurrentHome ? " [current]" : ""}`,
         ...(cmdRes.workspaces ?? []).map(
           (w) =>
-            `- \`${formatWorkspaceSwitchCommand(w.name)}\` (\`${w.workspace_id}\`)${!isCurrentHome && w.workspace_id === currentWs ? " [current]" : ""}`,
+            `- \`${formatWorkspaceSwitchCommand(w.name)}\` (\`${w.workspace_id}\`)${!activeBot && !isCurrentHome && w.workspace_id === currentWs ? " [current]" : ""}`,
         ),
-        "Use `/main` for Chief of Staff, `/workspace <name|id|home>`, or `/<workspace name>` to switch.",
+        `Use \`/main\` for ${CHIEF_OF_STAFF_DISPLAY_NAME}, \`/workspace <name|id|home>\`, or \`/<workspace name>\` to switch.`,
       ];
       return lines.join("\n");
     }
@@ -2901,7 +3095,7 @@ export class ChannelGatewayOrchestrator {
         }
         if (cmdRes.deny_reason === "workspace_not_found") {
           if (targetKind === "shortcut_name") {
-            return `Unknown command or workspace "${workspaceQuery ?? ""}". Current session unchanged. Use \`/workspace\` to list workspaces, \`/main\` for Chief of Staff, or \`/new\` to start a new thread.`;
+            return `Unknown command or workspace "${workspaceQuery ?? ""}". Current session unchanged. Use \`/workspace\` to list workspaces, \`/main\` for ${CHIEF_OF_STAFF_DISPLAY_NAME}, or \`/new\` to start a new thread.`;
           }
           return `Workspace "${workspaceQuery ?? ""}" was not found or you do not have write access. Current session unchanged. Use \`/workspace\` to list available workspaces.`;
         }
@@ -2915,13 +3109,13 @@ export class ChannelGatewayOrchestrator {
         targetKind === "home" ||
         !cmdRes.workspace_id ||
         (cmdRes.override_workspace_id === null &&
-          (cmdRes.workspace_name === "Chief of Staff" ||
+          (cmdRes.workspace_name === CHIEF_OF_STAFF_DISPLAY_NAME ||
             cmdRes.workspace_id === cmdRes.home_workspace_id));
       const targetLabel = !isHomeTarget && cmdRes.workspace_id
         ? cmdRes.workspace_name && cmdRes.workspace_name !== cmdRes.workspace_id
           ? `workspace \`${cmdRes.workspace_name}\` (\`${cmdRes.workspace_id}\`)`
           : `workspace \`${cmdRes.workspace_id}\``
-        : "Home (Chief of Staff)";
+        : `Home (${CHIEF_OF_STAFF_DISPLAY_NAME})`;
       if (cmdRes.switched === false) {
         return `Already in ${targetLabel}. Keeping current conversation.`;
       }
@@ -2930,6 +3124,15 @@ export class ChannelGatewayOrchestrator {
 
     if (cmd === "new") {
       if (!cmdRes.ok) {
+        if (cmdRes.deny_reason === "bot_continuous_conversation") {
+          if (typeof cmdRes.message === "string" && cmdRes.message.trim()) {
+            return cmdRes.message.trim();
+          }
+          const handleLabel = cmdRes.bot_handle
+            ? `@${cmdRes.bot_handle}`
+            : "this bot";
+          return `You are currently in the continuous conversation with ${handleLabel}. To start a new thread, use \`/main\` (${CHIEF_OF_STAFF_DISPLAY_NAME}) or \`/workspace <name>\`.`;
+        }
         return this.formatDenyNotice(
           platform,
           cmdRes.deny_reason ?? "external_member_group_forbidden",
@@ -2939,11 +3142,11 @@ export class ChannelGatewayOrchestrator {
         cmdRes.is_home === true ||
         !cmdRes.workspace_id ||
         (cmdRes.override_workspace_id === null &&
-          (cmdRes.workspace_name === "Chief of Staff" ||
+          (cmdRes.workspace_name === CHIEF_OF_STAFF_DISPLAY_NAME ||
             cmdRes.workspace_id === cmdRes.home_workspace_id));
       const wsLabel = !isHomeNew && cmdRes.workspace_id
         ? `workspace \`${cmdRes.workspace_name ?? cmdRes.workspace_id}\``
-        : "Home (Chief of Staff)";
+        : `Home (${CHIEF_OF_STAFF_DISPLAY_NAME})`;
       return `Started a new conversation thread in ${wsLabel}.`;
     }
 
@@ -4097,6 +4300,7 @@ export class ChannelGatewayOrchestrator {
         event.platform,
         this.webBaseUrl,
         event.chatType,
+        this.resolveBotReplyStyle(resolved),
       ),
       steer_only: false,
       hitl_response: hitlResponse,
@@ -4197,6 +4401,7 @@ export class ChannelGatewayOrchestrator {
         event.platform,
         this.webBaseUrl,
         event.chatType,
+        this.resolveBotReplyStyle(resolved),
       ),
       steer_only: false,
       hitl_response: hitlResponse,
@@ -4275,6 +4480,7 @@ export class ChannelGatewayOrchestrator {
               event.platform,
               this.webBaseUrl,
               event.chatType,
+              this.resolveBotReplyStyle(resolved),
             ),
             steer_only: true,
           },
@@ -4645,6 +4851,7 @@ export class ChannelGatewayOrchestrator {
         event.platform,
         this.webBaseUrl,
         event.chatType,
+        this.resolveBotReplyStyle(resolved),
       ),
     });
 
@@ -4737,6 +4944,7 @@ export class ChannelGatewayOrchestrator {
         event.platform,
         this.webBaseUrl,
         event.chatType,
+        this.resolveBotReplyStyle(resolved),
       ),
       ...(steerOnly ? { steer_only: true } : {}),
     };
@@ -4835,7 +5043,6 @@ export class ChannelGatewayOrchestrator {
       const updatedResolved: I1RegisterAndResolveResponse = {
         ...resolved,
         thread_id: conflictThreadId ?? resolved.thread_id,
-        run_id: conflictRunId ?? resolved.run_id,
         retry_request_key: newKey,
       };
       if (creditSupplementContext && conflictThreadId && hitlResponse) {
@@ -4968,7 +5175,6 @@ export class ChannelGatewayOrchestrator {
         platform: event.platform,
         message_id: event.messageId,
         thread_id: conflictThreadId,
-        run_id: conflictRunId,
         retry_request_key: retryKey,
       });
       await dispatchResendWithNewKey(
@@ -5300,7 +5506,7 @@ export class ChannelGatewayOrchestrator {
               resolved: {
                 ...resolved,
                 thread_id: targetTid,
-                run_id: conflictRunId,
+                steered_into_run_id: conflictRunId,
               },
               messageContent,
               requestKey,
@@ -5332,7 +5538,11 @@ export class ChannelGatewayOrchestrator {
         await this.dispatchConversationTurn({
           event,
           userId,
-          resolved: { ...resolved, retry_request_key: turnKey },
+          resolved: {
+            ...resolved,
+            retry_request_key: turnKey,
+            steered_into_run_id: null,
+          },
           messageContent,
           requestKey: turnKey,
           steerOnly: false,
@@ -10005,10 +10215,14 @@ export class ChannelGatewayOrchestrator {
   }): ActiveWatchHandle {
     const existing = this.activeWatches.get(params.threadId);
     if (existing) {
+      const platformChanged = existing.platform !== params.platform;
+      existing.platform = params.platform;
       existing.targetAddress = params.targetAddress;
       if (
         params.scopeKey &&
-        (params.scopeKey !== params.targetAddress || !existing.scopeKey)
+        (platformChanged ||
+          params.scopeKey !== params.targetAddress ||
+          !existing.scopeKey)
       ) {
         existing.scopeKey = params.scopeKey;
       }
@@ -11889,12 +12103,9 @@ export class ChannelGatewayOrchestrator {
           : typeof cmdResRaw.cmd === "string"
             ? cmdResRaw.cmd
             : "workspace_list";
-      const cmd: "workspace_list" | "workspace_switch" | "new" | "stop" =
-        rawCmd === "workspace_switch" ||
-        rawCmd === "new" ||
-        rawCmd === "stop"
-          ? rawCmd
-          : "workspace_list";
+      const cmd: CoreSessionCommand = isCoreSessionCommand(rawCmd)
+        ? rawCmd
+        : "workspace_list";
       const targetKind: SessionCommandTargetKind | null =
         cmdReq.target_kind === "home" ||
         cmdReq.target_kind === "workspace_id" ||
@@ -11908,6 +12119,8 @@ export class ChannelGatewayOrchestrator {
         typeof cmdReq.workspace_query === "string"
           ? cmdReq.workspace_query
           : null;
+      const botHandle =
+        typeof cmdReq.bot_handle === "string" ? cmdReq.bot_handle : null;
       const isNativeCmd =
         this.isNativeInteractionEvent(row.raw_payload) ||
         cmdReq.native_interaction === true ||
@@ -11952,6 +12165,7 @@ export class ChannelGatewayOrchestrator {
         target_kind: targetKind,
         workspace_id: workspaceId,
         workspace_query: workspaceQuery,
+        ...(botHandle !== null ? { bot_handle: botHandle } : {}),
         ...(typeof cmdReq.command_arg === "string"
           ? { command_arg: cmdReq.command_arg }
           : {}),
@@ -12064,6 +12278,7 @@ export class ChannelGatewayOrchestrator {
         cmd,
         targetKind,
         workspaceQuery,
+        botHandle,
         cmdRes: effectiveCmdRes,
       });
       return;
@@ -12148,6 +12363,7 @@ export class ChannelGatewayOrchestrator {
       resubmitted_request_key: row.resubmitted_request_key,
       steered_into_run_id: row.steered_into_run_id,
       thread_id: row.thread_id,
+      bot_reply_style: this.resolveBotReplyStyle(row),
       run_id: row.run_id,
       turn_index: row.turn_index,
       workspace_id: row.workspace_id,
@@ -12260,6 +12476,7 @@ export class ChannelGatewayOrchestrator {
                 row.platform,
                 this.webBaseUrl,
                 row.chat_type,
+                this.resolveBotReplyStyle(row),
               ),
               steer_only: true,
             },
@@ -14149,6 +14366,26 @@ export class ChannelGatewayOrchestrator {
     }
   }
 
+  private resolveBotReplyStyle(
+    source?: {
+      bot_reply_style?: string | null;
+      raw_payload?: Record<string, unknown> | null;
+    } | null,
+  ): string | null {
+    if (!source) return null;
+    if (
+      typeof source.bot_reply_style === "string" &&
+      source.bot_reply_style.trim().length > 0
+    ) {
+      return source.bot_reply_style.trim();
+    }
+    const rawStyle = source.raw_payload?.bot_reply_style;
+    if (typeof rawStyle === "string" && rawStyle.trim().length > 0) {
+      return rawStyle.trim();
+    }
+    return null;
+  }
+
   private formatDenyNotice(
     platform: ChannelPlatform,
     denyReason: string,
@@ -14164,6 +14401,18 @@ export class ChannelGatewayOrchestrator {
         return "Colleague workspace dispatch is currently disabled.";
       case "workspace_not_found":
         return "The workspace bound to this conversation was not found. Use `/workspace` to switch to another workspace or Home.";
+      case "bot_dm_only":
+        return "`/bot` is only available in direct messages. Please message the bot in a 1:1 DM to list or switch bots.";
+      case "bot_platform_unsupported":
+        return "`/bot` is only supported in Feishu and Discord direct messages.";
+      case "bots_disabled":
+        return "Bots are not enabled for your account yet. Once enabled, you can create one in the web sidebar (Bots → +).";
+      case "bot_handle_required":
+        return "Usage: `/bot` to list available bots, or `/bot @<handle>` to switch.";
+      case "bot_not_found":
+        return "Bot not found among your personal Home bots. Use `/bot` to list available bots.";
+      case "bot_continuous_conversation":
+        return `You are currently in a continuous bot conversation. To start a new thread, use \`/main\` (${CHIEF_OF_STAFF_DISPLAY_NAME}) or \`/workspace <name>\`.`;
       default:
         return `Request denied (${denyReason}).`;
     }

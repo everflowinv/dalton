@@ -450,7 +450,7 @@ describe("Channel Phase 2 Batch 4 Step 1 — Feishu application.bot.menu_v6 (pla
     await feishuAdapter.stop();
   });
 
-  it("includes Feishu bot menu self-check hint in feishu-registrar sync output while keeping the 4 v7 commands", async () => {
+  it("includes Feishu bot menu self-check hint in feishu-registrar sync output while keeping the v7 commands", async () => {
     const fetchImpl: typeof fetch = vi.fn(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/open-apis/auth/v3/tenant_access_token/internal")) {
@@ -467,6 +467,7 @@ describe("Channel Phase 2 Batch 4 Step 1 — Feishu application.bot.menu_v6 (pla
               items: [
                 { command_id: "c1", command: "main", description: { default_value: "返回 Chief of Staff" } },
                 { command_id: "c2", command: "workspace", description: { default_value: "查看可访问的工作区" } },
+                { command_id: "c2b", command: "bot", description: { default_value: "查看或切换个人 Bot（仅私聊）" } },
                 { command_id: "c3", command: "new", description: { default_value: "在当前工作区新建会话" } },
                 { command_id: "c4", command: "stop", description: { default_value: "停止当前任务" } },
               ],
@@ -486,7 +487,7 @@ describe("Channel Phase 2 Batch 4 Step 1 — Feishu application.bot.menu_v6 (pla
       fetchImpl,
     });
     expect(preview.ok).toBe(true);
-    expect(preview.plan.map((p) => p.name)).toEqual(["main", "workspace", "new", "stop"]);
+    expect(preview.plan.map((p) => p.name)).toEqual(["main", "workspace", "bot", "new", "stop"]);
     expect(preview.notes).toContain(FEISHU_BOT_MENU_CHECK_NOTE);
     expect(FEISHU_BOT_MENU_CHECK_NOTE).toContain("application.bot.menu_v6");
     expect(FEISHU_BOT_MENU_CHECK_NOTE).not.toContain("card.action.trigger");

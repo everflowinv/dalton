@@ -5,7 +5,10 @@ import {
   type ParsedSlashCommand,
 } from "../../commands.js";
 import { resolveNativeCommandBrandName } from "../../native-commands/config.js";
-import { isManagedNativeCommandName } from "../../native-commands/manifest.js";
+import {
+  DALTON_NATIVE_COMMAND_MAP,
+  isManagedNativeCommandName,
+} from "../../native-commands/manifest.js";
 import type { NativeCommandName } from "../../native-commands/types.js";
 import { truncateUtf16Safe } from "../../shared/text.js";
 import { makeInboundRequestKey } from "../../uuid.js";
@@ -114,6 +117,7 @@ export interface ParsedDiscordCommandInteraction extends ParsedDiscordInteractio
   commandName: NativeCommandName;
   requestKey: string;
   workspaceArg?: string;
+  botArg?: string;
   parsedCommand: ParsedSessionSlashCommand;
 }
 
@@ -208,9 +212,121 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+type ValidatedNativeCommandOptionResult =
+  | { ok: true; optionValue?: string; optionFocused: boolean }
+  | { ok: false; reason: "invalid_command_options"; detail: string };
+
+/**
+ * Validates Discord slash-command / autocomplete options against the single
+ * declarative `DALTON_NATIVE_COMMANDS` manifest (option name, type, and
+ * autocomplete support) rather than duplicating per-command checks.
+ */
+function validateNativeCommandOptions(
+  commandName: NativeCommandName,
+  rawOptions: readonly DiscordRawInteractionOption[],
+  isAutocomplete: boolean,
+): ValidatedNativeCommandOptionResult {
+  const declaredOptions = DALTON_NATIVE_COMMAND_MAP.get(commandName)?.options ?? [];
+
+  if (declaredOptions.length === 0) {
+    if (rawOptions.length > 0) {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Command /${commandName} does not accept options`,
+      };
+    }
+    if (isAutocomplete) {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Command /${commandName} does not support autocomplete`,
+      };
+    }
+    return { ok: true, optionFocused: false };
+  }
+
+  const declaredOpt = declaredOptions[0]!;
+  if (isAutocomplete && !declaredOpt.autocomplete) {
+    return {
+      ok: false,
+      reason: "invalid_command_options",
+      detail: `Command /${commandName} does not support autocomplete`,
+    };
+  }
+  if (rawOptions.length > declaredOptions.length) {
+    return {
+      ok: false,
+      reason: "invalid_command_options",
+      detail: `Command /${commandName} accepts at most ${declaredOptions.length} option${declaredOptions.length === 1 ? "" : "s"}`,
+    };
+  }
+  if (rawOptions.length === 0) {
+    if (isAutocomplete) {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Autocomplete on /${commandName} requires the ${declaredOpt.name} option`,
+      };
+    }
+    if (declaredOpt.required) {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Command /${commandName} requires the ${declaredOpt.name} option`,
+      };
+    }
+    return { ok: true, optionFocused: false };
+  }
+
+  const opt = rawOptions[0];
+  if (!isRecord(opt)) {
+    return {
+      ok: false,
+      reason: "invalid_command_options",
+      detail: "Option must be an object",
+    };
+  }
+  if (opt.name !== declaredOpt.name) {
+    return {
+      ok: false,
+      reason: "invalid_command_options",
+      detail: `Unexpected option name on /${commandName}: ${String(opt.name)}`,
+    };
+  }
+  if (declaredOpt.type === "string") {
+    if (opt.type !== DISCORD_COMMAND_OPTION_TYPE_STRING) {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Option ${declaredOpt.name} must have string type (3), got ${String(opt.type)}`,
+      };
+    }
+    if (typeof opt.value !== "string") {
+      return {
+        ok: false,
+        reason: "invalid_command_options",
+        detail: `Option ${declaredOpt.name} value must be a string`,
+      };
+    }
+  }
+  if (opt.focused !== undefined && typeof opt.focused !== "boolean") {
+    return {
+      ok: false,
+      reason: "invalid_command_options",
+      detail: "Option focused flag must be a boolean",
+    };
+  }
+  return {
+    ok: true,
+    optionValue: typeof opt.value === "string" ? opt.value : undefined,
+    optionFocused: opt.focused === true,
+  };
+}
+
 export function mapDiscordNativeCommandToSlashCommand(
   commandName: NativeCommandName,
-  workspaceArg?: string,
+  optionArg?: string,
 ): ParsedSessionSlashCommand | null {
   let parsed: ParsedSlashCommand | null = null;
   switch (commandName) {
@@ -224,14 +340,26 @@ export function mapDiscordNativeCommandToSlashCommand(
       parsed = parseSlashCommand("/stop", "dm", "discord");
       break;
     case "workspace": {
-      if (workspaceArg !== undefined && /[\r\n]/.test(workspaceArg)) {
+      if (optionArg !== undefined && /[\r\n]/.test(optionArg)) {
         return null;
       }
-      const trimmed = (workspaceArg ?? "").trim();
+      const trimmed = (optionArg ?? "").trim();
       if (!trimmed) {
         parsed = parseSlashCommand("/workspace", "dm", "discord");
       } else {
         parsed = parseSlashCommand(`/workspace ${trimmed}`, "dm", "discord");
+      }
+      break;
+    }
+    case "bot": {
+      if (optionArg !== undefined && /[\r\n]/.test(optionArg)) {
+        return null;
+      }
+      const trimmed = (optionArg ?? "").trim();
+      if (!trimmed) {
+        parsed = parseSlashCommand("/bot", "dm", "discord");
+      } else {
+        parsed = parseSlashCommand(`/bot ${trimmed}`, "dm", "discord");
       }
       break;
     }
@@ -304,8 +432,8 @@ export async function parseDiscordInteractionCreate(
   let targetMessageId: string | undefined;
   let isMessageContextCommand = false;
   let rawOptions: DiscordRawInteractionOption[] = [];
-  let workspaceOptionValue: string | undefined;
-  let workspaceOptionFocused = false;
+  let commandOptionValue: string | undefined;
+  let commandOptionFocused = false;
   let componentCustomId: string | undefined;
   let componentType: number | undefined;
   let componentValues: string[] = [];
@@ -476,72 +604,16 @@ export async function parseDiscordInteractionCreate(
       }
       rawOptions = (data.options as DiscordRawInteractionOption[] | undefined) ?? [];
 
-      if (commandName !== "workspace") {
-        if (rawOptions.length > 0) {
-          return {
-            ok: false,
-            reason: "invalid_command_options",
-            detail: `Command /${commandName} does not accept options`,
-          };
-        }
-        if (interactionType === DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND_AUTOCOMPLETE) {
-          return {
-            ok: false,
-            reason: "invalid_command_options",
-            detail: `Command /${commandName} does not support autocomplete`,
-          };
-        }
-      } else {
-        if (rawOptions.length > 1) {
-          return {
-            ok: false,
-            reason: "invalid_command_options",
-            detail: "Command /workspace accepts at most one option",
-          };
-        }
-        if (rawOptions.length === 1) {
-          const opt = rawOptions[0];
-          if (!isRecord(opt)) {
-            return { ok: false, reason: "invalid_command_options", detail: "Option must be an object" };
-          }
-          if (opt.name !== "workspace") {
-            return {
-              ok: false,
-              reason: "invalid_command_options",
-              detail: `Unexpected option name on /workspace: ${String(opt.name)}`,
-            };
-          }
-          if (opt.type !== DISCORD_COMMAND_OPTION_TYPE_STRING) {
-            return {
-              ok: false,
-              reason: "invalid_command_options",
-              detail: `Option workspace must have string type (3), got ${String(opt.type)}`,
-            };
-          }
-          if (typeof opt.value !== "string") {
-            return {
-              ok: false,
-              reason: "invalid_command_options",
-              detail: "Option workspace value must be a string",
-            };
-          }
-          if (opt.focused !== undefined && typeof opt.focused !== "boolean") {
-            return {
-              ok: false,
-              reason: "invalid_command_options",
-              detail: "Option focused flag must be a boolean",
-            };
-          }
-          workspaceOptionValue = opt.value;
-          workspaceOptionFocused = opt.focused === true;
-        } else if (interactionType === DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND_AUTOCOMPLETE) {
-          return {
-            ok: false,
-            reason: "invalid_command_options",
-            detail: "Autocomplete on /workspace requires the workspace option",
-          };
-        }
+      const optionValidation = validateNativeCommandOptions(
+        commandName,
+        rawOptions,
+        interactionType === DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND_AUTOCOMPLETE,
+      );
+      if (!optionValidation.ok) {
+        return optionValidation;
       }
+      commandOptionValue = optionValidation.optionValue;
+      commandOptionFocused = optionValidation.optionFocused;
     }
   }
 
@@ -885,7 +957,7 @@ export async function parseDiscordInteractionCreate(
   }
 
   if (interactionType === DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND_AUTOCOMPLETE) {
-    if (commandName !== "workspace" || (rawOptions.length === 1 && !workspaceOptionFocused)) {
+    if (commandName !== "workspace" || (rawOptions.length === 1 && !commandOptionFocused)) {
       return {
         ok: false,
         reason: "invalid_command_options",
@@ -902,7 +974,7 @@ export async function parseDiscordInteractionCreate(
         interactionToken,
         commandName,
         focusedOptionName: "workspace",
-        query: workspaceOptionValue ?? "",
+        query: commandOptionValue ?? "",
         platformUserId,
         platformUsername,
         chatType,
@@ -920,15 +992,15 @@ export async function parseDiscordInteractionCreate(
     };
   }
 
-  const parsedCommand = mapDiscordNativeCommandToSlashCommand(commandName!, workspaceOptionValue);
+  const parsedCommand = mapDiscordNativeCommandToSlashCommand(commandName!, commandOptionValue);
   if (!parsedCommand) {
+    const hasOptions = (DALTON_NATIVE_COMMAND_MAP.get(commandName!)?.options.length ?? 0) > 0;
     return {
       ok: false,
-      reason: commandName === "workspace" ? "invalid_command_options" : "unsupported_command_name",
-      detail:
-        commandName === "workspace"
-          ? "Invalid workspace option value"
-          : `Failed to map native command /${commandName}`,
+      reason: hasOptions ? "invalid_command_options" : "unsupported_command_name",
+      detail: hasOptions
+        ? `Invalid ${commandName} option value`
+        : `Failed to map native command /${commandName}`,
     };
   }
 
@@ -942,7 +1014,10 @@ export async function parseDiscordInteractionCreate(
       interactionToken,
       commandName: commandName!,
       requestKey: makeInboundRequestKey("discord", interactionId),
-      workspaceArg: workspaceOptionValue,
+      workspaceArg: commandName === "workspace" ? commandOptionValue : undefined,
+      ...(commandName === "bot" && commandOptionValue !== undefined
+        ? { botArg: commandOptionValue }
+        : {}),
       parsedCommand,
       platformUserId,
       platformUsername,

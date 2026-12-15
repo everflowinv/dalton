@@ -12,6 +12,7 @@ import type {
 } from "./data-task-notification-types.js";
 import {
   type AutomationRunTargetRecord,
+  type BotReplyStyle,
   type ChannelPlatform,
   type ChatContentItem,
   formatAttachmentSizeLimit,
@@ -183,6 +184,11 @@ export interface I1RegisterAndResolveResponse {
   steered_into_run_id: string | null;
   thread_id: string | null;
   thread_handle?: string | null;
+  bot_id?: string | null;
+  bot_handle?: string | null;
+  bot_name?: string | null;
+  bot_reply_style?: BotReplyStyle | string | null;
+  bot_fallback_notice?: string | null;
   run_id: string | null;
   turn_index: number | null;
   workspace_id: string | null;
@@ -265,7 +271,12 @@ export interface ContextMenuConsumeResponse {
   chat_type?: "dm" | "group" | null;
   chat_address?: string | null;
   thread_scope_key?: string | null;
+  thread_id?: string | null;
   external_thread_id?: string | null;
+  bot_id?: string | null;
+  bot_handle?: string | null;
+  bot_name?: string | null;
+  bot_reply_style?: BotReplyStyle | string | null;
   delivery_mode?: "dm" | "public_thread" | null;
   source_chat_type?: "dm" | "group" | null;
   source_chat_address?: string | null;
@@ -325,10 +336,21 @@ export interface I2BindCodeConsumeResponse {
   one_time_weixin_reply?: OneTimeWeixinReplyEnvelope | null;
 }
 
+export interface ChannelBotSummary {
+  bot_id: string;
+  name: string;
+  handle: string;
+  thread_id: string;
+  workspace_id: string;
+  reply_style: BotReplyStyle | string;
+}
+
 export interface I3SessionCommandRequest {
   cmd:
     | "workspace_list"
     | "workspace_switch"
+    | "bot_list"
+    | "bot_switch"
     | "new"
     | "stop";
   platform: ChannelPlatform;
@@ -341,6 +363,7 @@ export interface I3SessionCommandRequest {
   scope_key: string;
   workspace_id?: string | null;
   workspace_query?: string | null;
+  bot_handle?: string | null;
   target_kind?: SessionCommandTargetKind | null;
   command_arg?: string | null;
   external_thread_id?: string | null;
@@ -393,12 +416,28 @@ export interface I3SessionCommandResponse {
     | "workspace_ambiguous"
     | "workspace_write_denied"
     | "colleague_dispatch_disabled"
+    | "bot_dm_only"
+    | "bot_platform_unsupported"
+    | "bots_disabled"
+    | "bot_handle_required"
+    | "bot_not_found"
+    | "bot_continuous_conversation"
     | "interaction_ack_unknown"
     | "interaction_ack_failed"
     | "ilink_user_conflict_auto_unbound"
     | "conflict_auto_unbound"
     | string;
   candidates?: Array<{ workspace_id: string; name: string }>;
+  bots_enabled?: boolean;
+  bots?: ChannelBotSummary[];
+  current_target_type?: "bot" | "workspace" | "home" | string | null;
+  current_bot?: ChannelBotSummary | null;
+  default_target_name?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
+  bot_handle?: string | null;
+  bot_reply_style?: BotReplyStyle | string | null;
+  override_bot_id?: string | null;
   current_workspace_id?: string | null;
   current_workspace_name?: string | null;
   home_workspace_id?: string | null;
@@ -894,6 +933,7 @@ export interface RecoverInboundEventRow {
   resubmitted_request_key: string | null;
   steered_into_run_id: string | null;
   thread_id: string | null;
+  bot_reply_style?: BotReplyStyle | string | null;
   run_id: string | null;
   turn_index: number | null;
   workspace_id: string | null;
