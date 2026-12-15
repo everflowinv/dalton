@@ -1030,7 +1030,10 @@ async def report_message(
     else:
         outcome = _OUTCOME_INSTRUCTIONS[final_status]
         if final_status == "completed" and owed.messaged_before and not owed.last_step_messages:
-            outcome += _MESSAGED_BEFORE.format(thread=thread)
+            # DALTON-HOOK(computer-cli-tokens-off): direct report-back read hint to agent_output when la CLI is off.
+            from src.dalton.thread_handles import messaged_before_note
+
+            outcome += messaged_before_note(thread, _MESSAGED_BEFORE)
         outcome_line = (
             f"The analysis you dispatched (thread {thread} in {ws_label}) "
             f"{outcome}"

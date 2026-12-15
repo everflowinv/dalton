@@ -203,11 +203,13 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     # goes to a workspace, never to a subagent of its own.
     if build.role == "chief_of_staff":
         from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
+        # DALTON-HOOK(computer-cli-tokens-off): rewrite delegate_to_analyst handle wording when la CLI is off.
+        from src.dalton.thread_handles import chief_of_staff_tools
 
         sets.append(
             ToolSet(
                 name="chief_of_staff",
-                tools=tuple(CHIEF_OF_STAFF_TOOLS),
+                tools=chief_of_staff_tools(CHIEF_OF_STAFF_TOOLS),
                 free_of_computer=tuple(tool.name for tool in CHIEF_OF_STAFF_TOOLS),
                 main_only=True,
                 place=LAST,

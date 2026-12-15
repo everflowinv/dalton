@@ -55,7 +55,9 @@ async def test_an_id_reaches_its_thread_and_the_result_shows_its_handle():
 
 
 @pytest.mark.asyncio
-async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
+async def test_a_handle_that_names_nothing_is_refused_with_the_fix(monkeypatch):
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; unknown handle hint is neutral.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     send = AsyncMock()
     with patch(
         "src.server.services.thread_handles.resolve", AsyncMock(return_value=None)
@@ -64,7 +66,7 @@ async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
 
     send.assert_not_awaited()
     assert content == (
-        'Not sent: no thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
+        'Not sent: no thread has the handle "ghost-thread-9999"; use a handle or thread id from the thread list.'
     )
     assert artifact["status"] == "not_sent"
 

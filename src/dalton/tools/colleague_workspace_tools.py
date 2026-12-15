@@ -41,11 +41,13 @@ from src.dalton.colleague_outbound_guard import (
     mark_run_outbound_blocked,
 )
 from src.dalton.sharing import list_colleague_cos_workspaces, require_workspace_access
+from src.dalton.thread_handles import resolve_thread_ref
 from src.server.database.conversation.threads_read import get_thread_auth_meta
 from src.server.database.home_workspace import is_home_row, is_reserved_row
 from src.server.database.workspace import get_workspace, get_workspaces_for_user
 from src.server.services.thread_output import extract_text_from_thread
 from src.server.utils.pg_sanitize import normalize_uuid
+from src.tools.agent_messages.target import thread_ref
 from src.tools.secretary._commands import (
     InjectedToolCallId,
     error_command,
@@ -112,13 +114,16 @@ def extract_workspace_id(raw: str | None) -> tuple[str | None, str | None]:
 
 
 def extract_thread_id(raw: str | None) -> tuple[str | None, str | None]:
-    """Extract thread UUID from a raw id or ``/chat/t/<thread_id>`` link.
+    """Extract thread UUID or handle from a raw ref or ``/chat/t/...`` link.
 
     Returns ``(thread_id, hint_error)``.
     """
     text = str(raw or "").strip()
     if not text:
         return None, None
+    parsed = thread_ref(text)
+    if parsed is not None:
+        return parsed, None
     thread_match = _THREAD_LINK_RE.search(text)
     if thread_match:
         return thread_match.group(1).lower(), None
@@ -339,7 +344,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
             workspace_id: 目标工作区的 UUID（唯一标识）或 /chat/<workspace_id> 链接；list_files、read_file、copy_file、list_threads 必填。
             path: 目标工作区内的相对路径；list_files 可选目录前缀，read_file、copy_file 必填文件路径。
             dest_path: copy_file 写入当前工作区的相对路径，默认 shared/<文件名>。
-            thread_id: 目标对话的 UUID 或 /chat/t/<thread_id> 链接；read_thread 必填。
+            thread_id: 目标对话的短名（handle）、UUID 或 /chat/t/<handle 或 UUID> 链接；read_thread 必填。
             turns: read_thread 返回最近几轮回复，默认 1（最新一轮）；传更大的整数返回最近 N 轮，传 0 返回最近最多 50 轮（对话运行中仅返回当前轮）。
 
         Returns:
@@ -502,6 +507,12 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
                 return error_command(
                     "thread_id is required for read_thread", tool_call_id
                 )
+            resolved = await resolve_thread_ref(
+                caller_a, target_tid, tool_call_id, not_found_error="thread not found"
+            )
+            if isinstance(resolved, Command):
+                return resolved
+            target_tid = resolved
             meta = await get_thread_auth_meta(target_tid)
             target_ws_id = str((meta or {}).get("workspace_id") or "").strip()
             if not target_ws_id:

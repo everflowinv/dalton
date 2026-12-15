@@ -230,7 +230,9 @@ async def handle_now(thread_id: str, *, wait: float = 0.0) -> Optional[str]:
 def unknown(ref: object) -> str:
     """What the agent reads when ``ref`` names no thread it can reach: the
     same line on every tool and in ``la``."""
-    return f'No thread has the handle "{ref}"; `la threads list` shows each thread\'s handle.'
+    # DALTON-HOOK(computer-cli-tokens-off): use neutral unknown-handle copy when la CLI is off.
+    from src.dalton.thread_handles import unknown_handle_message
+    return unknown_handle_message(ref, f'No thread has the handle "{ref}"; `la threads list` shows each thread\'s handle.')
 
 
 def is_placeholder(handle: object) -> bool:

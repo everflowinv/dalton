@@ -497,9 +497,12 @@ async def test_a_handle_continues_its_thread_and_the_result_carries_it():
 
 
 @pytest.mark.asyncio
-async def test_a_placeholder_handle_says_it_will_change():
+async def test_a_placeholder_handle_says_it_will_change(monkeypatch):
     """The words replace a placeholder later, and a report-back then shows
     the thread by them: the result says so, and that the id is what stays."""
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; placeholder note points to manage_threads.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
+    from src.dalton.thread_handles import placeholder_note
     from src.tools.secretary.dispatch import PLACEHOLDER_NOTE
 
     with patch(
@@ -508,12 +511,16 @@ async def test_a_placeholder_handle_says_it_will_change():
         _, payload = await _bodies_and_result({"thread_id": ANALYST_THREAD_ID})
 
     assert payload["handle"] == "thread-4821"
-    assert payload["handle_note"] == PLACEHOLDER_NOTE
-    assert "thread_id stays the same" in PLACEHOLDER_NOTE
+    assert payload["handle_note"] == placeholder_note(PLACEHOLDER_NOTE)
+    assert "thread_id stays the same" in payload["handle_note"]
+    assert 'manage_threads(action="list")' in payload["handle_note"]
+    assert "la threads show" not in payload["handle_note"]
 
 
 @pytest.mark.asyncio
-async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
+async def test_a_handle_that_names_nothing_is_refused_with_the_fix(monkeypatch):
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; unknown handle hint is neutral.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     with patch("src.server.services.thread_handles.resolve", AsyncMock(return_value=None)):
         result = await delegate_to_analyst.ainvoke(
             _tool_call({"question": "follow up", "thread_id": "ghost-thread-9999"}),
@@ -521,14 +528,16 @@ async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
         )
 
     assert _payload(result)["error"] == (
-        'No thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
+        'No thread has the handle "ghost-thread-9999"; use a handle or thread id from the thread list.'
     )
 
 
 @pytest.mark.asyncio
-async def test_a_handle_to_a_thread_not_the_users_reads_as_one_that_names_nothing():
+async def test_a_handle_to_a_thread_not_the_users_reads_as_one_that_names_nothing(monkeypatch):
     """A handle resolves across the shared workspaces the user reaches; one
     on another member's thread gives away nothing an unknown one does not."""
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; unknown handle hint is neutral.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     from src.server.services.thread_handles import HandledThread
 
     found = HandledThread(ANALYST_THREAD_ID, WORKSPACE_ID, "ghost-thread-9999", "T")
@@ -544,5 +553,5 @@ async def test_a_handle_to_a_thread_not_the_users_reads_as_one_that_names_nothin
         )
 
     assert _payload(result)["error"] == (
-        'No thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
+        'No thread has the handle "ghost-thread-9999"; use a handle or thread id from the thread list.'
     )
