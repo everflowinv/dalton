@@ -4,7 +4,9 @@ import datetime as dt
 import io
 import json
 import math
+import os
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -15,10 +17,23 @@ import requests
 from PIL import Image
 from pypdf import PdfReader
 
+_SKILL_DIR = Path(__file__).resolve().parent
+_RUNTIME_DIR = str(_SKILL_DIR.parents[1])
+_SCRIPTS_DIR = str(_SKILL_DIR / "scripts")
+for _p in (_RUNTIME_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from data_fallback import resolve_state_dir  # noqa: E402
+from legacy_shared import CNINFO_RATE_LIMITED_HINT, classify_financial_error  # noqa: E402
+
 BASE = "https://www.cninfo.com.cn"
 STATIC_BASE = "https://static.cninfo.com.cn"
 SEARCH_URL = f"{BASE}/new/information/topSearch/query"
 ANN_URL = f"{BASE}/new/hisAnnouncement/query"
+STOCK_LIST_URLS = {
+    "a": f"{BASE}/new/data/szse_stock.json",
+    "hk": f"{BASE}/new/data/hke_stock.json",
+}
 
 REPORT_KEYWORDS = ["年度报告", "年报", "中期报告", "半年报", "第一季度报告", "第三季度报告", "季报", "业绩公告", "业绩快报"]
 
@@ -41,7 +56,9 @@ def error_hint(msg: str) -> str:
     m = (msg or "").lower()
     if "timeout" in m:
         return "请求超时。检查网络/代理后重试。"
-    if "403" in m or "forbidden" in m:
+    if (msg or "").startswith(CNINFO_403_PAGE_ERROR):
+        return CNINFO_RATE_LIMITED_HINT
+    if _is_http_403(msg):
         return "请求被拒绝。检查网络环境或稍后重试。"
     if "no announcements found" in m:
         return "该股票近期无公告，或股票代码不正确。"
@@ -88,25 +105,162 @@ CNINFO_MAX_PAGE_SIZE = 30
 DEFAULT_SINGLE_DAY_MAX_PAGES = 5
 CNINFO_PAGE_TIMEOUT_S = 20.0
 CNINFO_ORG_ID_TIMEOUT_S = 15.0
+CNINFO_STOCK_LIST_TIMEOUT_S = 5.0
 CNINFO_RETURN_MARGIN_S = 1.5
 CNINFO_DEADLINE_MARGIN_S = CNINFO_RETURN_MARGIN_S
+CNINFO_403_RETRY_DELAY_S = 3.0
+CNINFO_403_PAGE_ERROR = "rate limited: cninfo announcement request blocked (HTTP 403)"
 CN_TZ = dt.timezone(dt.timedelta(hours=8))
+
+_ORG_ID_MEM_CACHE: dict[tuple[str, str, int, int], dict[str, str]] = {}
+
+
+def _is_http_403(err: BaseException | str) -> bool:
+    if isinstance(err, BaseException):
+        if not isinstance(err, requests.HTTPError):
+            return False
+        resp = getattr(err, "response", None)
+        if getattr(resp, "status_code", None) == 403:
+            return True
+    msg = str(err or "").lower()
+    return "403" in msg or "forbidden" in msg
 
 
 def _summarize_page_error(exc: Exception) -> str:
+    if _is_http_403(exc):
+        return CNINFO_403_PAGE_ERROR
     name = type(exc).__name__
     msg = " ".join(str(exc).split())
     summary = f"{name}: {msg}" if msg else name
     return summary[:160]
 
 
-def get_org_id(stock_code: str, headers: dict, timeout: float = CNINFO_ORG_ID_TIMEOUT_S) -> str:
-    r = requests.post(SEARCH_URL, data={"keyWord": stock_code, "maxNum": 10}, headers=headers, timeout=timeout)
+def _org_id_cache_path(list_key: str) -> Path:
+    return resolve_state_dir() / f"cninfo_{list_key}_stock.json"
+
+
+def _read_cached_stock_list(cache_path: Path, today_cn: str) -> dict[str, str] | None:
+    try:
+        st = cache_path.stat()
+    except OSError:
+        return None
+    mem_key = (str(cache_path), today_cn, st.st_mtime_ns, st.st_size)
+    cached = _ORG_ID_MEM_CACHE.get(mem_key)
+    if cached is not None:
+        return cached
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("date") != today_cn:
+        return None
+    stocks = data.get("stocks")
+    if not isinstance(stocks, dict) or not stocks:
+        return None
+    clean = {str(k): str(v) for k, v in stocks.items() if k and v}
+    if not clean:
+        return None
+    _ORG_ID_MEM_CACHE[mem_key] = clean
+    return clean
+
+
+def _write_cached_stock_list(cache_path: Path, today_cn: str, stocks: dict[str, str]) -> None:
+    tmp_path: str | None = None
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"date": today_cn, "stocks": stocks}, ensure_ascii=False)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(cache_path.parent),
+            prefix=f".{cache_path.stem}_",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            f.write(payload)
+            tmp_path = f.name
+        os.replace(tmp_path, cache_path)
+    except OSError:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _load_cninfo_stock_list(
+    market: str,
+    headers: dict,
+    timeout: float = CNINFO_STOCK_LIST_TIMEOUT_S,
+) -> dict[str, str]:
+    list_key = "hk" if market == "hke" else "a"
+    today_cn = dt.datetime.now(CN_TZ).strftime("%Y-%m-%d")
+    cache_path = _org_id_cache_path(list_key)
+    cached = _read_cached_stock_list(cache_path, today_cn)
+    if cached is not None:
+        return cached
+    url = STOCK_LIST_URLS[list_key]
+    get_headers = {"User-Agent": (headers or {}).get("User-Agent", "Mozilla/5.0")}
+    try:
+        r = requests.get(url, headers=get_headers, timeout=timeout)
+        r.raise_for_status()
+        data = r.json()
+    except (requests.RequestException, ValueError):
+        return {}
+    raw_items = data.get("stockList") if isinstance(data, dict) else data
+    if not isinstance(raw_items, list):
+        return {}
+    stocks: dict[str, str] = {}
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip()
+        org_id = str(item.get("orgId") or "").strip()
+        if code and org_id:
+            stocks[normalize_ticker(code)] = org_id
+            if code not in stocks:
+                stocks[code] = org_id
+    if stocks:
+        _write_cached_stock_list(cache_path, today_cn, stocks)
+    return stocks
+
+
+def get_org_id(
+    stock_code: str,
+    headers: dict,
+    timeout: float = CNINFO_ORG_ID_TIMEOUT_S,
+    *,
+    clock=None,
+) -> str:
+    now_fn = clock if clock is not None else time.monotonic
+    deadline = now_fn() + max(0.0, float(timeout))
+    norm_code = normalize_ticker(stock_code)
+    market = resolve_market(norm_code)
+    # Leave at least half of the budget for the original topSearch fallback.
+    list_timeout = min(CNINFO_STOCK_LIST_TIMEOUT_S, max(0.0, deadline - now_fn()) / 2)
+    if list_timeout > 0:
+        stocks = _load_cninfo_stock_list(market, headers, timeout=list_timeout)
+        cached_org_id = stocks.get(norm_code) or stocks.get(stock_code)
+        if cached_org_id:
+            return cached_org_id
+    search_timeout = deadline - now_fn()
+    if search_timeout <= 0:
+        return ""
+    r = requests.post(SEARCH_URL, data={"keyWord": stock_code, "maxNum": 10}, headers=headers, timeout=search_timeout)
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, list) or not data:
         return ""
     return str(data[0].get("orgId", "") or "")
+
+
+def _fetch_ann_page(payload: dict, headers: dict, timeout: float) -> dict:
+    r = requests.post(ANN_URL, data=payload, headers=headers, timeout=timeout)
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, dict):
+        raise ValueError(f"invalid_json_type:{type(data).__name__}")
+    return data
 
 
 def fetch_announcements(
@@ -147,12 +301,12 @@ def fetch_announcements(
     org_id = ""
     try:
         if stop_at is None:
-            org_id = get_org_id(stock_code, headers, timeout=CNINFO_ORG_ID_TIMEOUT_S)
+            org_id = get_org_id(stock_code, headers, timeout=CNINFO_ORG_ID_TIMEOUT_S, clock=now_fn)
         else:
             rem_for_org = stop_at - now_fn()
             if rem_for_org > 0:
                 org_timeout = min(CNINFO_ORG_ID_TIMEOUT_S, min(5.0, rem_for_org * 0.4))
-                org_id = get_org_id(stock_code, headers, timeout=org_timeout)
+                org_id = get_org_id(stock_code, headers, timeout=org_timeout, clock=now_fn)
     except Exception:
         org_id = ""
 
@@ -208,16 +362,29 @@ def fetch_announcements(
         }
 
         try:
-            r = requests.post(ANN_URL, data=payload, headers=headers, timeout=req_timeout)
-            r.raise_for_status()
-            data = r.json()
-            if not isinstance(data, dict):
-                raise ValueError(f"invalid_json_type:{type(data).__name__}")
+            data = _fetch_ann_page(payload, headers, req_timeout)
         except (requests.RequestException, ValueError) as exc:
-            has_more = True
-            next_page = page
-            page_error = _summarize_page_error(exc)
-            break
+            retried_ok = False
+            if _is_http_403(exc):
+                can_retry = stop_at is None or (stop_at - now_fn()) > CNINFO_403_RETRY_DELAY_S
+                if can_retry:
+                    time.sleep(CNINFO_403_RETRY_DELAY_S)
+                    retry_timeout = (
+                        min(CNINFO_PAGE_TIMEOUT_S, stop_at - now_fn())
+                        if stop_at is not None
+                        else CNINFO_PAGE_TIMEOUT_S
+                    )
+                    if retry_timeout > 0:
+                        try:
+                            data = _fetch_ann_page(payload, headers, retry_timeout)
+                            retried_ok = True
+                        except (requests.RequestException, ValueError) as retry_exc:
+                            exc = retry_exc
+            if not retried_ok:
+                has_more = True
+                next_page = page
+                page_error = _summarize_page_error(exc)
+                break
 
         pages_fetched += 1
         last_page = page
@@ -321,6 +488,13 @@ def fetch_announcements(
         result["total_count"] = total_count
     if page_error is not None:
         result["page_error"] = page_error
+        if pages_fetched == 0:
+            err_code, safe_status = classify_financial_error(page_error)
+            result["ok"] = False
+            result["status"] = safe_status
+            result["error_code"] = err_code
+            result["error"] = page_error
+            result["hint"] = error_hint(page_error)
     if deadline_reached:
         result["deadline_reached"] = True
     return result

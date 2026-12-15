@@ -48,6 +48,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts"))
 from coverage_lookup import find_coverage_file
+from ticker_market import detect_market
 
 ET = ZoneInfo("America/New_York")
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -1377,15 +1378,16 @@ def summarize_source_failures(
                 seen_sources.add("alphaengine")
                 break
 
-    sec_status = (sec_data or {}).get("status") or []
-    if isinstance(sec_status, list):
-        failed_forms = [
-            f"{st.get('form')}:{st.get('error') or st.get('incomplete_reason') or st.get('status') or 'failed'}"
-            for st in sec_status
-            if isinstance(st, dict) and (not st.get("ok", False) or _is_source_status_incomplete(st))
-        ]
-        if failed_forms:
-            failures.append({"source": "sec", "error": "; ".join(failed_forms)})
+    if not (sec_data or {}).get("not_applicable"):
+        sec_status = (sec_data or {}).get("status") or []
+        if isinstance(sec_status, list):
+            failed_forms = [
+                f"{st.get('form')}:{st.get('error') or st.get('incomplete_reason') or st.get('status') or 'failed'}"
+                for st in sec_status
+                if isinstance(st, dict) and (not st.get("ok", False) or _is_source_status_incomplete(st))
+            ]
+            if failed_forms:
+                failures.append({"source": "sec", "error": "; ".join(failed_forms)})
 
     if isinstance(consensus_data, dict):
         cons_eval = _compute_consensus_status(dict(consensus_data))
@@ -2610,7 +2612,9 @@ def collect_internal_and_ae(
 
 
 def collect_sec_filings(meta: dict[str, Any], since: str, seen: set[str]) -> dict[str, Any]:
-    """采集窗口起点前推 2 天以来的 SEC 新 filing。"""
+    """采集窗口起点前推 2 天以来的 SEC 新 filing；非美国上市标的跳过 SEC。"""
+    if detect_market(str(meta.get("ticker") or "")) != "US":
+        return {"status": [], "new": {}, "not_applicable": True, "note": "不适用（非美国上市）"}
     floor = (date.fromisoformat(since) - timedelta(days=2)).isoformat()
     found: dict[str, Any] = {}
     status: list[dict[str, Any]] = []
@@ -2843,18 +2847,21 @@ def render_packet_md(pk: dict[str, Any]) -> str:
         lines.append("- 无")
 
     lines.extend(["", "## 五、SEC 新公告"])
-    sec_status = sec_obj.get("status") if isinstance(sec_obj.get("status"), list) else []
-    failed_sec = [st for st in sec_status if isinstance(st, dict) and not st.get("ok", False)]
-    for st in failed_sec:
-        lines.append(f"- ⚠️ **sec ({st.get('form')}) 本轮取数失败（{st.get('error') or 'failed'}）**")
-    sec_new = sec_obj.get("new") or {}
-    if sec_new:
-        for acc, info in sec_new.items():
-            lines.append(f"- `{acc}`｜{info.get('form')}｜提交日 {info.get('filing_date')}｜报告期 {info.get('report_date') or ''}")
-    elif failed_sec:
-        lines.append("- SEC 本轮取数失败，不可视为“本轮无新公告”")
+    if sec_obj.get("not_applicable"):
+        lines.append("- 不适用（非美国上市）")
     else:
-        lines.append("- 无")
+        sec_status = sec_obj.get("status") if isinstance(sec_obj.get("status"), list) else []
+        failed_sec = [st for st in sec_status if isinstance(st, dict) and not st.get("ok", False)]
+        for st in failed_sec:
+            lines.append(f"- ⚠️ **sec ({st.get('form')}) 本轮取数失败（{st.get('error') or 'failed'}）**")
+        sec_new = sec_obj.get("new") or {}
+        if sec_new:
+            for acc, info in sec_new.items():
+                lines.append(f"- `{acc}`｜{info.get('form')}｜提交日 {info.get('filing_date')}｜报告期 {info.get('report_date') or ''}")
+        elif failed_sec:
+            lines.append("- SEC 本轮取数失败，不可视为“本轮无新公告”")
+        else:
+            lines.append("- 无")
 
     return "\n".join(lines) + "\n"
 

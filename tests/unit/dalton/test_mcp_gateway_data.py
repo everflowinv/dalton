@@ -2639,6 +2639,14 @@ async def test_r5_cnhk_search_read_cross_timezone_uses_utc8_dates(
 
     monkeypatch.setattr(
         fa_mod.requests,
+        "get",
+        create_autospec(
+            fa_mod.requests.get,
+            side_effect=fa_mod.requests.ConnectionError("stock list offline in unit test"),
+        ),
+    )
+    monkeypatch.setattr(
+        fa_mod.requests,
         "post",
         create_autospec(fa_mod.requests.post, side_effect=_fake_cninfo_post),
     )
