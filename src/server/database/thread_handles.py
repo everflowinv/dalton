@@ -22,6 +22,7 @@ from src.server.database import pool
 from src.server.database.conversation import _sql
 from src.server.database.conversation.thread_reach import reaches_sql
 from src.server.database.sql_fences import advisory_key
+from src.dalton.database import thread_handles as _dalton_handles  # DALTON-HOOK(colleague-dispatch)
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -81,13 +82,15 @@ async def visible(
         own = "TRUE"
     else:
         return []
+    # DALTON-HOOK(colleague-dispatch): {colleague_select} / {colleague_where} / {limit_sql} below are "" / "" / "LIMIT 2" unless resolve() opens the colleague branch.
+    colleague_select, colleague_where, limit_sql = _dalton_handles.visible_sql_parts("t", "w", "%(caller)s")  # DALTON-HOOK(colleague-dispatch)
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 SELECT t.conversation_thread_id::text AS thread_id,
                        t.workspace_id::text AS workspace_id, t.title,
-                       cur.handle, {own} AS own
+                       cur.handle, {own} AS own{colleague_select}
                 FROM conversation_threads t
                 JOIN workspaces w ON w.workspace_id = t.workspace_id
                 {_sql.current_handle_join("cur")}
@@ -95,13 +98,13 @@ async def visible(
                   AND w.status <> 'deleted'
                   AND (w.user_id = %(caller)s
                        OR (t.workspace_id = ANY(%(shared)s::uuid[])
-                           AND {reaches_sql("t", "%(caller)s")}))
+                           AND {reaches_sql("t", "%(caller)s")}){colleague_where})
                 ORDER BY own DESC, t.conversation_thread_id
-                LIMIT 2
+                {limit_sql}
                 """,
                 params,
             )
-            return list(await cur.fetchall())
+            return await _dalton_handles.filter_visible_rows(caller, list(await cur.fetchall()), shared_workspace_ids=shared_workspace_ids, active=bool(colleague_where), conn=conn)  # DALTON-HOOK(colleague-dispatch)
 
 
 async def unhandled(thread_ids: Iterable[object]) -> list[dict[str, Any]]:
