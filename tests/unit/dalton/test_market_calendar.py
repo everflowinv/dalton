@@ -216,10 +216,12 @@ def test_monitor_feeds_common_preserves_original_behavior_and_error_handling(
     assert feeds_common.is_trading_day("hk", date(2023, 9, 1)) is False
     assert feeds_common.trading_days_between("hk", "2023-08-31", "2023-09-04") == 1
 
-    # Custom list-format holidays file via path argument
+    # Custom list-format holidays file via shared loader; monitor_feeds drops redundant wrapper
+    assert not hasattr(feeds_common, "load_extra_holidays")
+    assert not hasattr(feeds_common, "_effective_holidays_path")
     list_file = tmp_path / "list_holidays.json"
     list_file.write_text(json.dumps({"cn": ["2026-11-16"], "hk": [], "us": []}), encoding="utf-8")
-    loaded = feeds_common.load_extra_holidays(list_file)
+    loaded = market_calendar.load_extra_holidays(list_file)
     assert loaded["cn"] == {"2026-11-16": ""}
 
     # Underlying calendar failure raises CalendarLookupError (test double via create_autospec)
@@ -367,3 +369,247 @@ def test_t5_cn_leverage_evaluator_uses_cn_trading_day_across_2027_holidays(
         assert f"t5_stale_unwind_date:{stale_date}:ref={ref_day.isoformat()}:min={valid_date}" == (
             res_stale.failure_reason
         )
+
+
+def test_four_way_trading_day_parity_across_2026_2027() -> None:
+    """Across every day in 2026-2027 for cn/hk/us, all four entry points agree."""
+    from datetime import timedelta
+
+    from src.dalton.report_skills import load_skill_module
+
+    repo_root = Path(__file__).resolve().parents[3]
+    conventions_dir = repo_root / "plugins" / "dalton" / "skills" / "dalton-conventions"
+    shared_td = load_skill_module("scripts/trading_days.py", skill_dir=conventions_dir)
+
+    d = date(2026, 1, 1)
+    end = date(2027, 12, 31)
+    while d <= end:
+        for market in ("cn", "hk", "us"):
+            a = market_calendar.is_market_trading_day(market, d)
+            b = market_calendar.is_trading_day(market, d)
+            c = feeds_common.is_trading_day(market, d)
+            s = shared_td.is_trading_day(market, d)
+            assert a == b == c == s, f"mismatch for {market} on {d.isoformat()}: {(a, b, c, s)}"
+        d += timedelta(days=1)
+
+
+def test_compute_trading_day_boundary_aliases_oob_and_bogus() -> None:
+    """Shared CLI helper fixes 60-day boundary, XSHE alias, OOB holiday fallback, timezone, and bogus rejection."""
+    import subprocess
+    import sys
+
+    from src.dalton.report_skills import load_skill_module
+
+    repo_root = Path(__file__).resolve().parents[3]
+    conventions_dir = repo_root / "plugins" / "dalton" / "skills" / "dalton-conventions"
+    shared_td = load_skill_module("scripts/trading_days.py", skill_dir=conventions_dir)
+
+    # Near calendar horizon: still uses exchange_calendars (no premature 60-day fallback)
+    assert shared_td.compute_trading_day(date(2026, 11, 2), -1, "XSHG") == (
+        date(2026, 10, 30),
+        "exchange_calendars",
+    )
+    assert shared_td.compute_trading_day(date(2027, 10, 18), -1, "XNYS") == (
+        date(2027, 10, 15),
+        "exchange_calendars",
+    )
+
+    # XSHE normalizes to XSHG and skips Spring Festival 2026-02-18
+    xshe_res, xshe_backend = shared_td.compute_trading_day(date(2026, 2, 18), 0, "XSHE")
+    assert xshe_res == date(2026, 2, 24)
+    assert xshe_backend == "exchange_calendars"
+
+    # Past published horizon: NYSE stdlib fallback still observes 2028-07-04 Independence Day
+    assert shared_td.compute_trading_day(date(2028, 7, 4), 0, "XNYS") == (
+        date(2028, 7, 5),
+        "stdlib_nyse",
+    )
+
+    # Invalid exchange fails loud instead of silently returning weekdays
+    with pytest.raises(shared_td.CalendarLookupError):
+        shared_td.compute_trading_day(date(2026, 10, 28), -1, "BOGUS")
+
+    # CLI default timezone follows normalized market; explicit --timezone wins
+    script_path = conventions_dir / "scripts" / "trading_days.py"
+    proc_szse = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--date",
+            "2026-10-28",
+            "--minus",
+            "1",
+            "--exchange",
+            "SZSE",
+            "--at",
+            "08:00",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload_szse = json.loads(proc_szse.stdout)
+    assert payload_szse["ok"] is True
+    assert payload_szse["timezone"] == "Asia/Shanghai"
+    assert payload_szse["next_run_at"].endswith("+08:00")
+
+    proc_override = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--date",
+            "2026-10-28",
+            "--minus",
+            "1",
+            "--exchange",
+            "SZSE",
+            "--at",
+            "08:00",
+            "--timezone",
+            "UTC",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload_override = json.loads(proc_override.stdout)
+    assert payload_override["ok"] is True
+    assert payload_override["timezone"] == "UTC"
+    assert payload_override["next_run_at"].endswith("+00:00")
+
+    proc_bogus = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--date",
+            "2026-10-28",
+            "--minus",
+            "1",
+            "--exchange",
+            "BOGUS",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_bogus.returncode != 0
+    assert json.loads(proc_bogus.stdout)["ok"] is False
+
+
+def test_isolated_sandbox_copy_of_trading_days_reads_colocated_holidays(tmp_path: Path) -> None:
+    """Running trading_days.py + market_holidays.json outside the repo resolves 2027 CN Spring Festival."""
+    import shutil
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[3]
+    src_dir = repo_root / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts"
+    iso_dir = tmp_path / "isolated_sandbox" / "scripts"
+    iso_dir.mkdir(parents=True)
+    shutil.copy2(src_dir / "trading_days.py", iso_dir / "trading_days.py")
+    shutil.copy2(src_dir / "market_holidays.json", iso_dir / "market_holidays.json")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(iso_dir / "trading_days.py"),
+            "--date",
+            "2027-02-15",
+            "--minus",
+            "1",
+            "--exchange",
+            "XSHG",
+            "--json",
+        ],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["trading_date"] == "2027-02-04"
+
+
+def test_holidays_symlink_dedup_and_move_quant_subprocess_fallback() -> None:
+    """Verify relative symlink, old skill script deletion, single NYSE helper, and cold-process fallback."""
+    import subprocess
+    import sys
+
+    from scripts.dalton.research_runtime import market_calendar as rr_cal
+
+    repo_root = Path(__file__).resolve().parents[3]
+    canonical_holidays = (
+        repo_root
+        / "plugins"
+        / "dalton"
+        / "skills"
+        / "dalton-conventions"
+        / "scripts"
+        / "market_holidays.json"
+    )
+    legacy_holidays = repo_root / "scripts" / "dalton" / "monitor_feeds" / "market_holidays.json"
+
+    assert canonical_holidays.is_file() and not canonical_holidays.is_symlink()
+    assert legacy_holidays.is_symlink()
+    assert legacy_holidays.resolve() == canonical_holidays.resolve()
+    assert legacy_holidays.read_text(encoding="utf-8") == canonical_holidays.read_text(encoding="utf-8")
+    assert market_calendar.EXTRA_HOLIDAYS_PATH == canonical_holidays
+
+    # Old duplicate skill script is deleted; research_runtime reuses canonical us_nyse_holidays only
+    old_script = (
+        repo_root
+        / "plugins"
+        / "dalton"
+        / "skills"
+        / "dalton-earnings-calendar"
+        / "scripts"
+        / "trading_days.py"
+    )
+    assert not old_script.exists()
+    assert rr_cal.us_nyse_holidays(2027) == market_calendar.us_nyse_holidays(2027)
+    for private_name in ("_easter_sunday", "_nth_weekday", "_last_weekday", "_observed"):
+        assert not hasattr(market_calendar, private_name)
+        assert not hasattr(rr_cal, private_name)
+
+    # Cold subprocess with exchange_calendars blocked: move_quant still recognizes US holidays via stdlib
+    move_quant_path = (
+        repo_root / "plugins" / "dalton" / "skills" / "dalton-stock-move" / "scripts" / "move_quant.py"
+    )
+    probe = (
+        "import builtins, importlib.util; from datetime import date; "
+        "import sys; sys.modules['exchange_calendars'] = None; sys.modules['pandas_market_calendars'] = None; "
+        f"spec = importlib.util.spec_from_file_location('mq', {str(move_quant_path)!r}); "
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+        "assert mod._is_us_trading_day(date(2026, 11, 26)) is False; "
+        "assert mod._is_us_trading_day(date(2026, 12, 25)) is False; "
+        "assert mod._is_us_trading_day(date(2026, 10, 22)) is True; "
+        "assert mod._previous_trading_day(date(2026, 11, 27)) == date(2026, 11, 25)"
+    )
+    subprocess.run([sys.executable, "-c", probe], check=True)
+
+
+def test_non_mapped_exchange_xlon_falls_back_to_weekdays_without_exchange_calendars() -> None:
+    """When exchange_calendars is unavailable, non-CN/HK/US exchanges like XLON fall back to weekdays."""
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[3]
+    script_path = (
+        repo_root / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts" / "trading_days.py"
+    )
+    probe = (
+        "import builtins, importlib.util; "
+        "import sys; sys.modules['exchange_calendars'] = None; "
+        f"spec = importlib.util.spec_from_file_location('td', {str(script_path)!r}); "
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+        "raise SystemExit(mod.main(['--date', '2026-10-28', '--minus', '1', '--exchange', 'XLON', '--json']))"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["trading_date"] == "2026-10-27"
+    assert payload["calendar_backend"] == "stdlib_weekday"

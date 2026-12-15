@@ -11,7 +11,6 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import sys
 from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -150,25 +149,22 @@ def _get_trading_day_fn():
     global _TRADING_DAY_FN
     if _TRADING_DAY_FN is not None:
         return _TRADING_DAY_FN
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "src" / "dalton" / "market_calendar.py").is_file() and str(parent) not in sys.path:
-            sys.path.insert(0, str(parent))
-            break
-    try:
-        from src.dalton.market_calendar import is_market_trading_day
-        _TRADING_DAY_FN = is_market_trading_day
-        return _TRADING_DAY_FN
-    except Exception:
-        sibling = SKILL_ROOT.parent / "dalton-earnings-calendar" / "scripts" / "trading_days.py"
-        spec = importlib.util.spec_from_file_location("_ai_chain_trading_days", sibling) if sibling.is_file() else None
-        if spec and spec.loader:
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            def _fallback(m: str, d: date) -> bool:
-                return bool(mod.is_trading_day_stdlib(d, {"us": "XNYS", "hk": "XHKG", "cn": "XSHG"}.get(m, "XNYS")))
-            _TRADING_DAY_FN = _fallback
-            return _TRADING_DAY_FN
-        raise CliError("Shared trading-day calendar unavailable.", code="missing_calendar")
+    # dalton-conventions is installed next to this skill (declared in depends_on_skills).
+    path = SKILL_ROOT.parent / "dalton-conventions" / "scripts" / "trading_days.py"
+    spec = importlib.util.spec_from_file_location("dalton_conventions_trading_days", path) if path.is_file() else None
+    if spec is None or spec.loader is None:
+        raise CliError(f"Shared trading-day calendar not found: {path}", code="missing_calendar")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def _is_td(market: str, d: date) -> bool:
+        try:
+            return bool(mod.is_trading_day(market, d, allow_stdlib_fallback=True, stdlib_on_oob=True))
+        except mod.CalendarLookupError as exc:
+            raise CliError(str(exc), code="calendar_error") from exc
+
+    _TRADING_DAY_FN = _is_td
+    return _TRADING_DAY_FN
 
 
 def _trading_days_between(start_day: date, end_day: date, market: str | None, *, inclusive_end: bool = True) -> int:

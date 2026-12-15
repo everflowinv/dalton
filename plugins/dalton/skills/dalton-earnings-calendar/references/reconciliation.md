@@ -33,9 +33,9 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
    - `workspace_id` 等于该公司工作区 ID（严禁误写为 `"home"`）；
    - `trigger_type == "once"`。
 3. **触发时间（`state.next_run_at` 或 `next_run_at`）**：
-   - `tm3` 转换到市场时区后，日期等于 `trading_days.py --date <date> --minus 3` 算出的前 3 个交易日，时间为 `08:00`；
+   - `tm3` 转换到市场时区后，日期等于 `.agents/skills/dalton-conventions/scripts/trading_days.py --date <date> --minus 3` 算出的前 3 个交易日，时间为 `08:00`；
    - `t0` 转换到市场时区后，日期等于 `date`，时间符合 `release_time + N`（AMC 默认 +2.5h，BMO 默认 +2.0h，unknown 默认 20:00）；
-   - `tp1` 转换到市场时区后，日期等于 `trading_days.py --date <date> --plus 1` 算出的后 1 个交易日，时间为 `20:00`。
+   - `tp1` 转换到市场时区后，日期等于 `.agents/skills/dalton-conventions/scripts/trading_days.py --date <date> --plus 1` 算出的后 1 个交易日，时间为 `20:00`。
 
 > **硬性披露要求**：若因环境或权限无法读回自动任务文件，总结中只能写“**本地台账已记录，自动任务文件未能读回核验**”，严禁报告“对账通过”。
 

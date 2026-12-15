@@ -471,21 +471,8 @@ def pm_required_sources(mode: str) -> tuple[str, ...]:
 
 CalendarLookupError = _market_calendar.CalendarLookupError
 EXTRA_HOLIDAYS_PATH = _market_calendar.EXTRA_HOLIDAYS_PATH
-_EXTRA_HOLIDAYS_CACHE = _market_calendar._EXTRA_HOLIDAYS_CACHE
-_is_calendar_out_of_bounds = _market_calendar._is_calendar_out_of_bounds
 _get_exchange_calendar = _market_calendar._get_exchange_calendar
-_calendar_name = _market_calendar._calendar_name
-
-
-def load_extra_holidays(path: str | Path | None = None) -> dict[str, dict[str, str]]:
-    """Load configurable per-market temporary closure overrides from JSON.
-
-    Each market entry accepts either a list of ``YYYY-MM-DD`` date strings or a
-    mapping of ``{"YYYY-MM-DD": "reason"}``.
-    """
-    if path is None and not os.environ.get("DALTON_MONITOR_HOLIDAYS_PATH", "").strip():
-        return _market_calendar.load_extra_holidays(EXTRA_HOLIDAYS_PATH)
-    return _market_calendar.load_extra_holidays(path)
+_calendar_name = _market_calendar.calendar_name
 
 
 def _market_tz(market: MarketKind) -> ZoneInfo:
@@ -528,16 +515,10 @@ def inspect_trading_day(market: MarketKind, day: date) -> tuple[bool, str, str |
       with a human-readable note instead of raising.
     - Other calendar failures still raise ``CalendarLookupError``.
     """
-    holidays_path = (
-        None
-        if os.environ.get("DALTON_MONITOR_HOLIDAYS_PATH", "").strip()
-        else EXTRA_HOLIDAYS_PATH
-    )
     return _market_calendar.inspect_trading_day(
         market,
         day,
         get_exchange_calendar=_get_exchange_calendar,
-        holidays_path=holidays_path,
     )
 
 
@@ -673,12 +654,11 @@ def get_session_schedule(market: MarketKind, day: date) -> dict[str, Any]:
 
 def previous_trading_day(market: MarketKind, day: date) -> date:
     """Return the latest exchange trading day strictly before ``day``."""
-    cursor = day - timedelta(days=1)
-    for _ in range(30):
-        if is_trading_day(market, cursor):
-            return cursor
-        cursor -= timedelta(days=1)
-    return cursor
+    return _market_calendar.previous_trading_day(
+        market,
+        day,
+        get_exchange_calendar=_get_exchange_calendar,
+    )
 
 
 def trading_days_in_range(
@@ -687,69 +667,12 @@ def trading_days_in_range(
     end_day: date | str,
 ) -> list[str]:
     """Return ISO dates of exchange trading sessions strictly after ``start_day`` up to and including ``end_day``."""
-    d0 = date.fromisoformat(start_day) if isinstance(start_day, str) else start_day
-    d1 = date.fromisoformat(end_day) if isinstance(end_day, str) else end_day
-    if d1 <= d0:
-        return []
-    cal_name = _calendar_name(market)
-    start_next = (d0 + timedelta(days=1)).isoformat()
-    end_str = d1.isoformat()
-    extra = load_extra_holidays().get(market) or {}
-    try:
-        cal = _get_exchange_calendar(cal_name)
-        sessions = cal.sessions_in_range(start_next, end_str)
-        out = [ts.strftime("%Y-%m-%d") for ts in sessions]
-        if extra:
-            out = [ds for ds in out if ds not in extra]
-        return out
-    except Exception as exc:
-        if _is_calendar_out_of_bounds(exc):
-            logger.warning(
-                "交易所日历 %s 枚举交易日区间 (%s, %s] 越界，按工作日与休市补充表兜底: %s",
-                cal_name,
-                d0.isoformat(),
-                end_str,
-                exc,
-            )
-            cal = _get_exchange_calendar(cal_name)
-            cal_first = cal.first_session.date()
-            cal_last = cal.last_session.date()
-            range_start = d0 + timedelta(days=1)
-            out_days: list[str] = []
-            # Prefix strictly before calendar first_session
-            if range_start < cal_first:
-                pre_end = min(d1, cal_first - timedelta(days=1))
-                for offset in range((pre_end - range_start).days + 1):
-                    cand = range_start + timedelta(days=offset)
-                    if is_trading_day(market, cand):
-                        out_days.append(cand.isoformat())
-            # In-bounds overlap via fast calendar slice
-            in_start = max(range_start, cal_first)
-            in_end = min(d1, cal_last)
-            if in_start <= in_end:
-                in_sessions = cal.sessions_in_range(in_start.isoformat(), in_end.isoformat())
-                for ts in in_sessions:
-                    ds = ts.strftime("%Y-%m-%d")
-                    if ds not in extra:
-                        out_days.append(ds)
-            # Suffix strictly after calendar last_session
-            if d1 > cal_last:
-                suf_start = max(range_start, cal_last + timedelta(days=1))
-                for offset in range((d1 - suf_start).days + 1):
-                    cand = suf_start + timedelta(days=offset)
-                    if is_trading_day(market, cand):
-                        out_days.append(cand.isoformat())
-            return out_days
-        logger.error(
-            "交易所日历 %s 枚举交易日区间 (%s, %s] 失败: %s",
-            cal_name,
-            d0.isoformat(),
-            end_str,
-            exc,
-        )
-        raise CalendarLookupError(
-            f"交易所日历 {cal_name} 枚举交易日区间 ({d0.isoformat()}, {end_str}] 失败: {exc}"
-        ) from exc
+    return _market_calendar.trading_days_in_range(
+        market,
+        start_day,
+        end_day,
+        get_exchange_calendar=_get_exchange_calendar,
+    )
 
 
 def trading_days_between(
@@ -758,7 +681,12 @@ def trading_days_between(
     end_day: date | str,
 ) -> int:
     """Count exchange trading sessions strictly after ``start_day`` up to and including ``end_day``."""
-    return len(trading_days_in_range(market, start_day, end_day))
+    return _market_calendar.trading_days_between(
+        market,
+        start_day,
+        end_day,
+        get_exchange_calendar=_get_exchange_calendar,
+    )
 
 
 def completed_trading_weeks(
@@ -767,36 +695,22 @@ def completed_trading_weeks(
     as_of_day: date | str,
 ) -> list[str]:
     """Return final trading day (ISO) of every completed ISO trading week in ``[start_day, as_of_day]``."""
-    d_start = date.fromisoformat(start_day) if isinstance(start_day, str) else start_day
-    d_end = date.fromisoformat(as_of_day) if isinstance(as_of_day, str) else as_of_day
-    if d_end < d_start:
-        return []
-    week_sunday = d_end + timedelta(days=6 - d_end.weekday())
-    sessions = trading_days_in_range(market, d_start - timedelta(days=1), week_sunday)
-    by_iso_week: dict[tuple[int, int], str] = {}
-    for ds in sessions:
-        dt = date.fromisoformat(ds)
-        iso_wk = (dt.isocalendar().year, dt.isocalendar().week)
-        prev = by_iso_week.get(iso_wk)
-        if prev is None or ds > prev:
-            by_iso_week[iso_wk] = ds
-    start_str = d_start.isoformat()
-    end_str = d_end.isoformat()
-    return sorted(ds for ds in by_iso_week.values() if start_str <= ds <= end_str)
+    return _market_calendar.completed_trading_weeks(
+        market,
+        start_day,
+        as_of_day,
+        get_exchange_calendar=_get_exchange_calendar,
+    )
 
 
 def last_trading_day_of_month(market: MarketKind, year: int, month: int) -> date:
     """Return the final scheduled exchange session date in ``(year, month)``."""
-    if month == 12:
-        next_month = date(year + 1, 1, 1)
-    else:
-        next_month = date(year, month + 1, 1)
-    cursor = next_month - timedelta(days=1)
-    while cursor.month == month:
-        if is_trading_day(market, cursor):
-            return cursor
-        cursor -= timedelta(days=1)
-    raise ValueError(f"No trading day found in {year:04d}-{month:02d} for {market}")
+    return _market_calendar.last_trading_day_of_month(
+        market,
+        year,
+        month,
+        get_exchange_calendar=_get_exchange_calendar,
+    )
 
 
 def _hm_to_dtime(hm: int) -> dtime:
