@@ -247,6 +247,8 @@ export interface PendingInterruptState {
   turn_index?: number | null;
   action_type?: string;
   action_labels?: Record<string, string> | null;
+  card_locale?: "zh" | "en" | null;
+  card_title?: string | null;
   action_requests?: InterruptActionRequest[];
   questions?: AskUserQuestionItem[];
   prompt?: string;

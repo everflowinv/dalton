@@ -24,12 +24,11 @@ from src.dalton.confirm_tokens import (
     verify_confirm_token,
 )
 from src.dalton.plugin_loader import load_declared_bot_presets
-from src.dalton.thread_handles import attach_handle
+from src.dalton.thread_handles import attach_handle, build_thread_url
 from src.dalton.turn_origin import is_user_started_turn
-from src.dalton.user_locale import default_user_locale
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.server.database import bots as bots_db
 from src.server.database.conversation.threads_read import get_thread_auth_meta
-from src.server.database.user import get_user
 from src.server.database.workspace import get_workspace
 from src.server.models.bot import BotCreateIn, BotSettings
 from src.server.services.bots import service as bots_service
@@ -58,15 +57,63 @@ _ALLOWED_BOT_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_WORK_STYLE_LABELS: dict[str, str] = {
-    "hand_off": "深入的工作另开对话（hand_off）",
-    "in_chat": "在聊天里完成（in_chat）",
-    "auto": "由它自行决定（auto）",
+_WORK_STYLE_LABELS: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "hand_off": "深入的工作另开对话（hand_off）",
+        "in_chat": "在聊天里完成（in_chat）",
+        "auto": "由它自行决定（auto）",
+    },
+    "en-US": {
+        "hand_off": "Open a separate thread for deep work (hand_off)",
+        "in_chat": "Handle everything in chat (in_chat)",
+        "auto": "Let the bot decide (auto)",
+    },
 }
 
-_REPLY_STYLE_LABELS: dict[str, str] = {
-    "messages": "边做边发消息（messages）",
-    "one_answer": "一次回复（one_answer）",
+_REPLY_STYLE_LABELS: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "messages": "边做边发消息（messages）",
+        "one_answer": "一次回复（one_answer）",
+    },
+    "en-US": {
+        "messages": "Send updates as it works (messages)",
+        "one_answer": "One complete reply (one_answer)",
+    },
+}
+
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "title": "新建 Bot",
+        "summary_fmt": "新建 Bot「{name}」（@{handle}）",
+        "desc_header_fmt": "请核对下方 Bot 配置，确认{summary}：",
+        "fallback_workspace": "指定工作区",
+        "scope_workspace_fmt": "仅工作区「{workspace}」",
+        "scope_all_default_fmt": "全部工作区（默认派活到「{workspace}」）",
+        "scope_all_home": "全部工作区（主对话位于 Home）",
+        "name_key": "名称",
+        "handle_key": "短名",
+        "scope_key": "工作范围",
+        "work_style_key": "分工方式",
+        "reply_style_key": "回复方式",
+        "description_key": "职责说明",
+        "auto_description": "在对话中自动整理并维护说明",
+    },
+    "en-US": {
+        "title": "Create Bot",
+        "summary_fmt": 'Create Bot "{name}" (@{handle})',
+        "desc_header_fmt": "Review the bot settings below and confirm: {summary}",
+        "fallback_workspace": "selected workspace",
+        "scope_workspace_fmt": 'Workspace "{workspace}" only',
+        "scope_all_default_fmt": 'All workspaces (default hand-off: "{workspace}")',
+        "scope_all_home": "All workspaces (main chat in Home)",
+        "name_key": "Name",
+        "handle_key": "Handle",
+        "scope_key": "Scope",
+        "work_style_key": "Work Style",
+        "reply_style_key": "Reply Style",
+        "description_key": "Description",
+        "auto_description": "Maintained automatically in chat",
+    },
 }
 
 
@@ -77,14 +124,6 @@ def _http_error_code(exc: HTTPException) -> str | None:
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
     return None
-
-
-async def _pick_preset_locale(user_id: str) -> str:
-    """Resolve preset language from the user's saved account locale (never request locale)."""
-    user = await get_user(user_id)
-    saved = str(user.get("locale") or "").strip() if isinstance(user, Mapping) else ""
-    chosen = saved or default_user_locale() or "en-US"
-    return "zh-CN" if chosen.lower().startswith("zh") else "en-US"
 
 
 def _find_preset(raw_preset: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -123,35 +162,32 @@ def _format_card_args(
     body: BotCreateIn,
     *,
     workspace_name: str | None,
+    locale: str = "zh-CN",
 ) -> dict[str, str]:
+    copy = _CARD_COPY[locale]
+    work_labels = _WORK_STYLE_LABELS[locale]
+    reply_labels = _REPLY_STYLE_LABELS[locale]
     settings = body.settings or BotSettings()
+    ws_display = workspace_name or copy["fallback_workspace"]
     if body.reach == "workspace":
-        scope_text = f"仅工作区「{workspace_name or '指定工作区'}」"
+        scope_text = copy["scope_workspace_fmt"].format(workspace=ws_display)
     elif body.workspace_id is not None:
-        scope_text = f"全部工作区（默认派活到「{workspace_name or '指定工作区'}」）"
+        scope_text = copy["scope_all_default_fmt"].format(workspace=ws_display)
     else:
-        scope_text = "全部工作区（主对话位于 Home）"
+        scope_text = copy["scope_all_home"]
 
     args: dict[str, str] = {
-        "名称": body.name,
-        "短名": f"@{body.handle}",
-        "工作范围": scope_text,
+        copy["name_key"]: body.name,
+        copy["handle_key"]: f"@{body.handle}",
+        copy["scope_key"]: scope_text,
     }
     if body.reach == "all":
-        args["分工方式"] = _WORK_STYLE_LABELS.get(settings.work_style, settings.work_style)
-    args["回复方式"] = _REPLY_STYLE_LABELS.get(settings.reply_style, settings.reply_style)
-    args["职责说明"] = (
-        body.description if body.description else "在对话中自动整理并维护说明"
+        args[copy["work_style_key"]] = work_labels.get(settings.work_style, settings.work_style)
+    args[copy["reply_style_key"]] = reply_labels.get(settings.reply_style, settings.reply_style)
+    args[copy["description_key"]] = (
+        body.description if body.description else copy["auto_description"]
     )
     return args
-
-
-def _format_card_description(summary: str, card_args: Mapping[str, str]) -> str:
-    """Render all submitted fields line-by-line so channel cards (which only display
-    ``description``) show the same details as the web ``args`` table."""
-    lines = [f"请核对下方 Bot 配置，确认{summary}："]
-    lines.extend(f"- {label}：{value}" for label, value in card_args.items())
-    return "\n".join(lines)
 
 
 async def _build_create_body(
@@ -159,7 +195,7 @@ async def _build_create_body(
     bot: Any,
     outer_workspace_id: str | None,
     tool_call_id: str,
-) -> BotCreateIn | Command:
+) -> tuple[BotCreateIn, str | None] | Command:
     if not isinstance(bot, Mapping) or not bot:
         return error_command(
             "create_bot 需要传入 bot 参数字典（可传 preset，或 name 与 handle 等字段）。",
@@ -173,6 +209,7 @@ async def _build_create_body(
         )
 
     merged: dict[str, Any] = {}
+    preset_locale: str | None = None
     if "preset" in bot and bot["preset"] is not None:
         raw_preset = bot["preset"]
         if not isinstance(raw_preset, str) or not raw_preset.strip():
@@ -191,16 +228,17 @@ async def _build_create_body(
                 f"当前部署没有可用的 Bot 预设「{raw_preset.strip()}」，请直接提供 name 与 handle 创建自定义 Bot。",
                 tool_call_id,
             )
-        locale = await _pick_preset_locale(user_id)
-        name_map = matched.get("name") if isinstance(matched.get("name"), Mapping) else {}
-        desc_map = (
-            matched.get("description")
-            if isinstance(matched.get("description"), Mapping)
-            else {}
-        )
-        merged["name"] = name_map.get(locale) or name_map.get("en-US") or ""
+        if bot.get("name") is None or bot.get("description") is None:
+            preset_locale = await resolve_user_locale(user_id)
+            name_map = matched.get("name") if isinstance(matched.get("name"), Mapping) else {}
+            desc_map = (
+                matched.get("description")
+                if isinstance(matched.get("description"), Mapping)
+                else {}
+            )
+            merged["name"] = name_map.get(preset_locale) or name_map.get("en-US") or ""
+            merged["description"] = desc_map.get(preset_locale) or desc_map.get("en-US") or ""
         merged["handle"] = matched.get("handle") or ""
-        merged["description"] = desc_map.get(locale) or desc_map.get("en-US") or ""
         if matched.get("work_style") is not None:
             merged["work_style"] = matched["work_style"]
         if matched.get("reply_style") is not None:
@@ -264,7 +302,7 @@ async def _build_create_body(
 
     if body.reach == "workspace" and body.workspace_id is None:
         return error_command("reach 为 workspace 时必须提供 workspace_id。", tool_call_id)
-    return body
+    return body, preset_locale
 
 
 async def threads_create_bot(
@@ -298,7 +336,7 @@ async def threads_create_bot(
     built = await _build_create_body(uid, bot, workspace_id, tool_call_id)
     if isinstance(built, Command):
         return built
-    body = built
+    body, preset_locale = built
 
     workspace_name: str | None = None
     if body.workspace_id is not None:
@@ -312,7 +350,7 @@ async def threads_create_bot(
                 **({"code": code} if code else {}),
             )
         ws_row = await get_workspace(resolved_ws_id)
-        workspace_name = str((ws_row or {}).get("name") or "").strip() or "指定工作区"
+        workspace_name = str((ws_row or {}).get("name") or "").strip() or None
         body = body.model_copy(update={"workspace_id": resolved_ws_id})
 
     existing_handles = await bots_db.list_handles(uid)
@@ -343,15 +381,18 @@ async def threads_create_bot(
         scope_key="action",
         ensure_ascii=True,
     )
-    summary = f"新建 Bot「{body.name}」（@{body.handle}）"
-    card_args = _format_card_args(body, workspace_name=workspace_name)
+    locale = preset_locale or await resolve_user_locale(uid)
+    copy = _CARD_COPY[locale]
+    summary = copy["summary_fmt"].format(name=body.name, handle=body.handle)
+    card_args = _format_card_args(body, workspace_name=workspace_name, locale=locale)
     approved, response = hitl_confirm(
         CREATE_BOT_ACTION_TYPE,
         {
-            "name": "新建 Bot",
+            "name": copy["title"],
             "args": card_args,
             "summary": summary,
-            "description": _format_card_description(summary, card_args),
+            "description": copy["desc_header_fmt"].format(summary=summary),
+            "card_locale": card_locale_code(locale),
             "tool_call_id": tool_call_id,
             "confirm_token": token,
         },
@@ -425,8 +466,7 @@ async def threads_create_bot(
         or None
     )
     thread_handle = str(conversation.get("handle") or "").strip() or None
-    thread_ref = thread_handle or bot_thread_id
-    chat_path = f"/chat/t/{thread_ref}" if thread_ref else ""
+    chat_path = build_thread_url(None, bot_thread_id, thread_handle) or ""
 
     conv_info: dict[str, Any] = {
         "thread_id": bot_thread_id,

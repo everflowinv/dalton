@@ -21,6 +21,7 @@ import src.dalton.tools.workspace_switch_tools as ws_tools_mod
 import src.server.app.workspaces as ws_app
 import src.server.database.pool as db_pool
 import src.server.database.shared_workspaces as shared_ws_db
+import src.server.database.user as user_db
 import src.server.database.workspace as ws_db
 import src.server.services.shared_workspaces.access as access_mod
 from src.dalton.capabilities import CapabilityId, effective_capabilities, has_capability
@@ -46,6 +47,7 @@ from src.tools.secretary.chief_of_staff import chief_of_staff_workspaces
 
 #: The real function, kept for autospec after a fixture has patched it.
 _REAL_GET_WORKSPACE = ws_db.get_workspace
+_REAL_GET_USER = user_db.get_user
 
 USER = "u-1"
 CFG = {"configurable": {"user_id": USER}, "metadata": {"origin": "user"}}
@@ -300,6 +302,11 @@ def team_memory(monkeypatch: pytest.MonkeyPatch, caps_on: None) -> dict[str, Any
             _REAL_GET_WORKSPACE, return_value={"workspace_id": WS_ID, "user_id": USER, "name": "研究"}
         ),
     )
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
+    )
     return mocks
 
 
@@ -527,6 +534,11 @@ def auto_ingest(monkeypatch: pytest.MonkeyPatch, caps_on: None) -> dict[str, Any
     monkeypatch.setattr(access_mod, "workspace_access", mocks["workspace_access"])
     monkeypatch.setattr(ws_app, "update_workspace", mocks["update_workspace"])
     monkeypatch.setattr(db_pool, "get_db_connection", _connection)
+    monkeypatch.setattr(
+        user_db,
+        "get_user",
+        create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"}),
+    )
     return mocks
 
 
@@ -755,3 +767,40 @@ def test_merged_tools_registration_and_cards() -> None:
     assert not puts_card("manage_workspaces", {"action": "get_settings"})
     assert not puts_card("watchlist_manage_columns", {"action": "create_column"})
     assert not puts_card("watchlist_manage_columns", {"action": "delete_column"})
+
+
+@pytest.mark.asyncio
+async def test_workspace_switch_card_renders_english_and_preserves_confirm_token(
+    monkeypatch: pytest.MonkeyPatch, team_memory: dict[str, Any], auto_ingest: dict[str, Any]
+) -> None:
+    auto_ingest["row"]["name"] = "Research"
+    get_user_mock = create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"})
+    monkeypatch.setattr(user_db, "get_user", get_user_mock)
+    spy_zh = create_autospec(real_hitl_confirm, return_value=(False, {}))
+    monkeypatch.setattr(ws_tools_mod, "hitl_confirm", spy_zh)
+    await _ws({"action": "set_auto_ingest", "workspace_id": WS_ID, "enabled": True})
+    await _ws({"action": "set_team_memory", "enabled": True})
+
+    get_user_mock.return_value = {"locale": "en-US"}
+    spy_en = create_autospec(real_hitl_confirm, return_value=(False, {}))
+    monkeypatch.setattr(ws_tools_mod, "hitl_confirm", spy_en)
+    await _ws({"action": "set_auto_ingest", "workspace_id": WS_ID, "enabled": True})
+    await _ws({"action": "set_team_memory", "enabled": True})
+
+    ingest_zh, mem_zh = spy_zh.call_args_list[0].args[1], spy_zh.call_args_list[1].args[1]
+    ingest_en, mem_en = spy_en.call_args_list[0].args[1], spy_en.call_args_list[1].args[1]
+
+    assert ingest_en["name"] == "Update Auto-ingest"
+    assert ingest_en["card_locale"] == "en"
+    assert ingest_zh["card_locale"] == "zh"
+    assert ingest_en["args"] == {"Scope": 'Workspace "Research"', "Auto-ingest": "On"}
+    assert ingest_en["summary"] == 'Turn on Auto-ingest for Workspace "Research"'
+    assert ingest_en["description"] == 'Confirm: Turn on Auto-ingest for Workspace "Research"'
+    assert ingest_en["confirm_token"] == ingest_zh["confirm_token"]
+
+    assert mem_en["name"] == "Update Team Memory"
+    assert mem_en["card_locale"] == "en"
+    assert mem_en["args"] == {"Scope": "Home", "Team Memory": "On"}
+    assert mem_en["summary"] == "Turn on Team Memory for Home"
+    assert mem_en["description"] == "Confirm: Turn on Team Memory for Home"
+    assert mem_en["confirm_token"] == mem_zh["confirm_token"]

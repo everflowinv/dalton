@@ -490,6 +490,24 @@ async def test_unified_dalton_thread_handle_helpers(
     dalton_th.attach_handle(payload, HANDLE_OWN)
     assert payload["handle"] == HANDLE_OWN
 
+    # build_thread_url is the single backend thread-link builder using THREAD_ROUTE_PATH
+    assert dalton_th.THREAD_ROUTE_PATH == "/chat/t/"
+    assert dalton_th.encode_file_query_param("reports/q4 1.md") == "reports%2Fq4%201.md"
+    assert (
+        dalton_th.build_thread_url(f"{PUBLIC_BASE}/", TID_OWN, HANDLE_OWN)
+        == f"{PUBLIC_BASE}/chat/t/{HANDLE_OWN}"
+    )
+    assert (
+        dalton_th.build_thread_url(PUBLIC_BASE, TID_OWN, None)
+        == f"{PUBLIC_BASE}/chat/t/{TID_OWN}"
+    )
+    assert (
+        dalton_th.build_thread_url(PUBLIC_BASE, TID_OWN, HANDLE_OWN, file_path="reports/q4.md")
+        == f"{PUBLIC_BASE}/chat/t/{HANDLE_OWN}?file=reports%2Fq4.md"
+    )
+    assert dalton_th.build_thread_url(None, TID_OWN, HANDLE_OWN) == f"/chat/t/{HANDLE_OWN}"
+    assert dalton_th.build_thread_url(PUBLIC_BASE, "", None) is None
+
 
 # ---------------------------------------------------------------------------
 # 3. src/tools/secretary/chief_of_staff.py (agent_output)

@@ -318,8 +318,10 @@ export function webOnlyApprovalText(
   actionLabels: Record<string, string> | null | undefined,
   link: string,
   locale: ApprovalCardLocale = "zh",
+  cardTitle?: string | null,
 ): string {
-  const label = resolveLocalizedActionLabel(actionLabels, locale);
+  const trimmedTitle = typeof cardTitle === "string" ? cardTitle.trim() : "";
+  const label = trimmedTitle || resolveLocalizedActionLabel(actionLabels, locale);
   return GROUP_APPROVAL_POINTER_COPY[locale].webOnlyPrompt(label, link);
 }
 
@@ -4077,7 +4079,10 @@ export class ChannelGatewayOrchestrator {
         text: webOnlyApprovalText(
           pendingInterrupt.action_labels,
           threadUrl,
-          resolveApprovalCardLocale(event.text),
+          pendingInterrupt.card_locale === "zh" || pendingInterrupt.card_locale === "en"
+            ? pendingInterrupt.card_locale
+            : resolveApprovalCardLocale(event.text),
+          pendingInterrupt.card_title,
         ),
         replyToMessageId: event.messageId,
         threadScopeKey: event.threadScopeKey,
@@ -9339,6 +9344,16 @@ export class ChannelGatewayOrchestrator {
       typeof payload.action_type === "string"
         ? payload.action_type
         : rawKind;
+    const payloadCardLocale: ApprovalCardLocale | undefined =
+      firstAction.card_locale === "zh" || firstAction.card_locale === "en"
+        ? firstAction.card_locale
+        : undefined;
+    const payloadCardTitle =
+      payloadCardLocale &&
+      typeof firstAction.name === "string" &&
+      firstAction.name.trim()
+        ? firstAction.name.trim()
+        : undefined;
 
     const pendingState: PendingInterruptState = {
       interrupt_id: interruptId,
@@ -9348,6 +9363,8 @@ export class ChannelGatewayOrchestrator {
       run_id: runId,
       turn_index: turnIndex,
       action_type: resolvedActionType,
+      ...(payloadCardLocale ? { card_locale: payloadCardLocale } : {}),
+      ...(payloadCardTitle ? { card_title: payloadCardTitle } : {}),
       ...(actionRequests.length > 0 ? { action_requests: actionRequests } : {}),
       questions: extractedQuestions,
       prompt: promptTextFromPayload,
@@ -9378,8 +9395,10 @@ export class ChannelGatewayOrchestrator {
         ? "conversation"
         : "none";
 
-    const effectiveLocale =
-      explicitLocale ?? resolveApprovalCardLocale(promptTextFromPayload);
+    let effectiveLocale: ApprovalCardLocale =
+      payloadCardLocale ??
+      explicitLocale ??
+      resolveApprovalCardLocale(promptTextFromPayload);
 
     // Channel-agnostic interactive approval card attempt:
     // Ask backend `mint` to classify the confirmation pause (L1/L2 vs L3).
@@ -9435,6 +9454,13 @@ export class ChannelGatewayOrchestrator {
         }
         if (cardAttempt.actionLabels) {
           pendingState.action_labels = cardAttempt.actionLabels;
+        }
+        if (cardAttempt.cardLocale) {
+          effectiveLocale = cardAttempt.cardLocale;
+          pendingState.card_locale = cardAttempt.cardLocale;
+        }
+        if (cardAttempt.cardTitle) {
+          pendingState.card_title = cardAttempt.cardTitle;
         }
       }
     }
@@ -9514,7 +9540,12 @@ export class ChannelGatewayOrchestrator {
     activityOrigin: DeliveryActivityOrigin;
     hasKnownGeneration: boolean;
     locale: ApprovalCardLocale;
-  }): Promise<{ sent: boolean; actionLabels?: Record<string, string> | null }> {
+  }): Promise<{
+    sent: boolean;
+    actionLabels?: Record<string, string> | null;
+    cardLocale?: ApprovalCardLocale | null;
+    cardTitle?: string | null;
+  }> {
     const adapter = this.adapters.get(params.platform);
     if (
       typeof adapter?.sendApprovalCard !== "function" ||
@@ -9531,7 +9562,6 @@ export class ChannelGatewayOrchestrator {
       params.threadId,
       dmThreadHandle,
     );
-    const groupCopy = GROUP_APPROVAL_POINTER_COPY[params.locale];
     const summaryText = params.pendingState.prompt?.trim() || undefined;
 
     let mintRes;
@@ -9574,6 +9604,20 @@ export class ChannelGatewayOrchestrator {
       !Array.isArray(mintRes.action_labels)
         ? mintRes.action_labels
         : null;
+    const mintCardLocale: ApprovalCardLocale | null =
+      mintRes.card_locale === "zh" || mintRes.card_locale === "en"
+        ? mintRes.card_locale
+        : null;
+    const cardLocale: ApprovalCardLocale = mintCardLocale ?? params.locale;
+    const mintCardTitle =
+      typeof mintRes.card_title === "string" && mintRes.card_title.trim()
+        ? mintRes.card_title.trim()
+        : null;
+    const cardSummary =
+      typeof mintRes.card_summary === "string" && mintRes.card_summary.trim()
+        ? mintRes.card_summary.trim()
+        : summaryText;
+    const groupCopy = GROUP_APPROVAL_POINTER_COPY[cardLocale];
 
     const tier = mintRes.risk_tier;
     if (
@@ -9582,10 +9626,16 @@ export class ChannelGatewayOrchestrator {
       (tier !== "L1" && tier !== "L2") ||
       !mintRes.token
     ) {
-      return { sent: false, actionLabels };
+      return {
+        sent: false,
+        actionLabels,
+        cardLocale: mintCardLocale,
+        cardTitle: mintCardTitle,
+      };
     }
 
-    const actionLabel = resolveLocalizedActionLabel(actionLabels, params.locale);
+    const actionLabel =
+      mintCardTitle ?? resolveLocalizedActionLabel(actionLabels, cardLocale);
 
     const cardChatType = mintRes.card_chat_type ?? params.originChatType;
     const cardTargetAddress =
@@ -9612,7 +9662,12 @@ export class ChannelGatewayOrchestrator {
           send_reconcile_meta: reconcileMeta,
         });
         if (prep.abort_card_send) {
-          return { sent: false, actionLabels };
+          return {
+            sent: false,
+            actionLabels,
+            cardLocale: mintCardLocale,
+            cardTitle: mintCardTitle,
+          };
         }
       } catch (err) {
         this.logger.warn(
@@ -9624,7 +9679,12 @@ export class ChannelGatewayOrchestrator {
             error: err,
           },
         );
-        return { sent: false, actionLabels };
+        return {
+          sent: false,
+          actionLabels,
+          cardLocale: mintCardLocale,
+          cardTitle: mintCardTitle,
+        };
       }
     }
 
@@ -9639,7 +9699,7 @@ export class ChannelGatewayOrchestrator {
         targetAddress: cardTargetAddress,
         recipientPlatformUserId: params.initiatorPlatformUserId,
         actionLabel,
-        summary: summaryText,
+        summary: cardSummary,
         token: mintRes.token,
         riskTier: tier,
         webUrl: threadLink,
@@ -9647,7 +9707,7 @@ export class ChannelGatewayOrchestrator {
         threadId: params.threadId,
         runId: params.runId,
         interruptId: params.interruptId,
-        locale: params.locale,
+        locale: cardLocale,
         mintData,
         reconcileMeta,
       });
@@ -9680,7 +9740,12 @@ export class ChannelGatewayOrchestrator {
           // Best-effort failure report; fallback web link still proceeds.
         }
       }
-      return { sent: false, actionLabels };
+      return {
+        sent: false,
+        actionLabels,
+        cardLocale: mintCardLocale,
+        cardTitle: mintCardTitle,
+      };
     }
 
     const interruptKey = `${params.threadId}:${params.runId}:${params.interruptId}`;
@@ -9693,10 +9758,10 @@ export class ChannelGatewayOrchestrator {
         scopeKey: params.scopeKey,
         generation: params.hasKnownGeneration ? params.generation : null,
         actionLabel,
-        summary: summaryText,
+        summary: cardSummary,
         webUrl: threadLink,
         threadHandle: dmThreadHandle,
-        locale: params.locale,
+        locale: cardLocale,
       },
     );
 
@@ -10107,7 +10172,12 @@ export class ChannelGatewayOrchestrator {
       threadHandle,
     );
     if (state.kind === "web_only_approval") {
-      return webOnlyApprovalText(state.action_labels, threadLink, locale);
+      return webOnlyApprovalText(
+        state.action_labels,
+        threadLink,
+        locale,
+        state.card_title,
+      );
     }
     if (state.kind === "credit_pause") {
       const baseText =

@@ -26,6 +26,7 @@ class FeishuCardSender:
     capability = CapabilityId.CHANNEL_FEISHU
     card_item_kind = "feishu_card"
     group_label = "群"
+    group_label_en = "Group"
     card_target_formats = ("feishu:chat:oc_*", "feishu:user:ou_*")
     unbound_status = "missing_bound_feishu_open_id"
 

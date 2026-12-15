@@ -180,6 +180,8 @@ async def _invoke_set_account_default(
             "get_user_preferences",
             create_autospec(user_db.get_user_preferences, return_value=PREFS_ROW),
         ),
+        # DALTON-HOOK(cos-card-locale): confirmation cards read the account locale
+        patch.object(user_db, "get_user", create_autospec(user_db.get_user, return_value={"locale": "zh-CN"})),
         patch.object(tool_mod, "hitl_confirm", confirm),
         patch.object(users_app, "update_preferences", write),
         patch.object(tool_mod, "refuse_shared_workspace_thread", refuse),

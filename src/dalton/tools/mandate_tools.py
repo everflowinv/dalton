@@ -47,6 +47,7 @@ from src.dalton.mandate import (
     write_user_mandate,
 )
 from src.dalton.settings import get_dalton_mandate_settings
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.tools.secretary._commands import (
     InjectedToolCallId,
     decline_command,
@@ -72,12 +73,58 @@ MANDATE_FIELD_LABELS: dict[str, str] = {
     "anchor_stale_move": "锚价偏离过期幅度",
 }
 
+_MANDATE_FIELD_LABELS_BY_LOCALE: dict[str, dict[str, str]] = {
+    "zh-CN": MANDATE_FIELD_LABELS,
+    "en-US": {
+        "long_hurdle_annual": "Long: required annual return",
+        "short_hurdle_annual": "Short: required annual decline",
+        "min_total_return": "Short horizon: minimum total return",
+        "max_adverse_move_act_now": "Act now: maximum adverse move",
+        "max_entry_distance": "Wait for price: maximum entry distance",
+        "call_hurdle_annual": "Long conviction call: required annual return",
+        "anchor_stale_days": "Anchor price stale after",
+        "anchor_stale_move": "Anchor price stale after a move of",
+    },
+}
+
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "title": "修改赔率门槛",
+        "scope_key": "范围",
+        "scope_team": "团队一套",
+        "scope_own": "我自己的一套",
+        "fallback_default": "默认值",
+        "fallback_team": "团队值",
+        "unchanged_fmt": "{val}（数值不变）",
+        "pinned_fmt": "；将固定为单独设置，之后不再跟随{fallback}",
+        "released_team": "；将恢复沿用团队值",
+        "released_default": "；将恢复使用默认值",
+        "desc_fmt": "确认修改赔率门槛（{scope}，改前 → 改后）",
+    },
+    "en-US": {
+        "title": "Update Odds Hurdles",
+        "scope_key": "Scope",
+        "scope_team": "Team set",
+        "scope_own": "Personal set",
+        "fallback_default": "default",
+        "fallback_team": "team setting",
+        "unchanged_fmt": "{val} (unchanged)",
+        "pinned_fmt": "; pinned as custom override (no longer follows {fallback})",
+        "released_team": "; resets to follow team setting",
+        "released_default": "; resets to default",
+        "desc_fmt": "Confirm odds hurdle update ({scope}, before → after)",
+    },
+}
+
 _SCOPE_CHANGED_MESSAGE = "门槛在确认前已被修改，本次没有写入，请重新发起。"
 
 
-def _fmt(field: str, value: Any) -> str:
+def _fmt(field: str, value: Any, *, locale: str = "zh-CN") -> str:
     if field == "anchor_stale_days":
-        return f"{int(value)} 天"
+        days = int(value)
+        if locale == "en-US":
+            return f"{days} day" if days == 1 else f"{days} days"
+        return f"{days} 天"
     return format_hurdle_pct(value)
 
 
@@ -154,11 +201,9 @@ def build_mandate_tools(*, role: str = "chief_of_staff") -> list[BaseTool]:
 
             if tier == "admin":
                 scope_key, scope_label, base = UNDERWRITING_MANDATE_SETTING_KEY, "团队一套", {}
-                fallback_label = "默认值"
                 saved = team
             else:
                 scope_key, scope_label, base = own_key, "我自己的一套", team.overrides
-                fallback_label = "团队值"
                 saved = await read_mandate_overrides(own_key)
                 if saved.revision != team.revision:
                     # The team and own sets were read at different revisions; the card must show one state.
@@ -182,21 +227,28 @@ def build_mandate_tools(*, role: str = "chief_of_staff") -> list[BaseTool]:
 
             before_eff = mandate_with_overrides({**base, **saved.overrides}).model_dump()
             after_eff = mandate_with_overrides({**base, **after}).model_dump()
-            card_args: dict[str, Any] = {"范围": scope_label}
+            locale = await resolve_user_locale(user_id)
+            copy = _CARD_COPY[locale]
+            field_labels = _MANDATE_FIELD_LABELS_BY_LOCALE[locale]
+            card_scope_label = copy["scope_team"] if tier == "admin" else copy["scope_own"]
+            card_fallback_label = (
+                copy["fallback_default"] if tier == "admin" else copy["fallback_team"]
+            )
+            card_args: dict[str, Any] = {copy["scope_key"]: card_scope_label}
             for k in before_eff:
                 pinned, released = k in after and k not in saved.overrides, k in saved.overrides and k not in after
                 if before_eff[k] == after_eff[k] and not (pinned or released):
                     continue
                 text = (
-                    f"{_fmt(k, before_eff[k])} → {_fmt(k, after_eff[k])}"
+                    f"{_fmt(k, before_eff[k], locale=locale)} → {_fmt(k, after_eff[k], locale=locale)}"
                     if before_eff[k] != after_eff[k]
-                    else f"{_fmt(k, after_eff[k])}（数值不变）"
+                    else copy["unchanged_fmt"].format(val=_fmt(k, after_eff[k], locale=locale))
                 )
                 if pinned:
-                    text += f"；将固定为单独设置，之后不再跟随{fallback_label}"
+                    text += copy["pinned_fmt"].format(fallback=card_fallback_label)
                 elif released:
-                    text += "；将恢复沿用团队值" if tier == "external" else "；将恢复使用默认值"
-                card_args[MANDATE_FIELD_LABELS[k]] = text
+                    text += copy["released_team"] if tier == "external" else copy["released_default"]
+                card_args[field_labels[k]] = text
             token = compute_confirm_token(
                 scope_key,
                 {
@@ -208,9 +260,10 @@ def build_mandate_tools(*, role: str = "chief_of_staff") -> list[BaseTool]:
             approved, response = hitl_confirm(
                 MANDATE_ACTION_TYPE,
                 {
-                    "name": "修改赔率门槛",
+                    "name": copy["title"],
                     "args": card_args,
-                    "description": f"确认修改赔率门槛（{scope_label}，改前 → 改后）",
+                    "description": copy["desc_fmt"].format(scope=card_scope_label),
+                    "card_locale": card_locale_code(locale),
                     "tool_call_id": tool_call_id,
                     "confirm_token": token,
                 },

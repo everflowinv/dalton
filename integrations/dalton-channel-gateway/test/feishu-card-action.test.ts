@@ -1191,6 +1191,52 @@ describe("Feishu `card_action.ts` callback handling (3s budget, wrong clicker, e
     expect(patchedMessages).toHaveLength(1);
   });
 
+  it("cross-restart in_progress recovers saved card_locale from backend prompt_summary when in-memory cache is empty", async () => {
+    const { client, patchedMessages } = makeSpiedLarkClient();
+    const backend = createMockBackend();
+    const ctrl = new FeishuCardActionController({
+      getClient: () => client,
+      getBackendClient: () => backend,
+    });
+
+    vi.mocked(backend.consumeActionToken).mockResolvedValueOnce({
+      ok: true,
+      idempotent_replay: true,
+      outcome: "in_progress",
+      can_patch_terminal: false,
+      patch_ack_mode: null,
+      claim_id: "claim-xrestart-en",
+      request_key: "req-xrestart-en",
+      resume_payload: {
+        hitl_response: { int_x: { decisions: [{ type: "approve" }] } },
+      },
+      prompt_summary: {
+        action_label: "Update Auto-ingest",
+        summary: 'Confirm: Turn on Auto-ingest for Workspace "Research"',
+        web_url: `https://app.ginlix.ai/chat/t/${THREAD_ID}`,
+        card_locale: "en",
+      },
+      token_hash: "hash_xrestart_en",
+    });
+
+    const resp = await ctrl.handleCardAction({
+      operator: { open_id: "ou_alice", name: "Alice" },
+      context: {
+        open_message_id: "om_xrestart_en_1",
+        open_chat_id: "oc_dm_real_1",
+      },
+      action: { value: { action_id: "dlt:apv:nonce_xrestart_en:approve" } },
+    });
+    expect(resp).toEqual({
+      toast: { type: "warning", content: "Please handle in Web" },
+    });
+    await vi.waitFor(() => {
+      expect(patchedMessages).toHaveLength(1);
+    });
+    expect(patchedMessages[0]!.content).toContain("Update Auto-ingest");
+    expect(patchedMessages[0]!.content).toContain("Failed — please handle in Web");
+  });
+
   it("opposite-decision in_progress replay uses backend's claimed decision (NOT latest click's decision)", async () => {
     const { client } = makeSpiedLarkClient();
     const backend = createMockBackend();

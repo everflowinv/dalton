@@ -355,3 +355,40 @@ def test_feishu_preview_reads_title_and_text() -> None:
         },
     }
     assert FEISHU_SENDER.preview_lines(card) == ["Daily", "**a**", "b", "c"]
+
+
+@pytest.mark.asyncio
+async def test_card_push_card_renders_english_and_preserves_confirm_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _World(monkeypatch, answer="reject")
+    get_user_mock = create_autospec(
+        user_db.get_user, return_value={"name": "Sender Example", "locale": "zh-CN"}
+    )
+    monkeypatch.setattr(tool_mod, "get_user", get_user_mock)
+    await _push()
+    card_zh = world.cards_shown[-1]
+
+    get_user_mock.return_value = {"name": "Sender Example", "locale": "en-US"}
+    await _push()
+    card_en = world.cards_shown[-1]
+
+    assert card_en["name"] == "Push Cards"
+    assert card_en["card_locale"] == "en"
+    assert card_zh["card_locale"] == "zh"
+    assert card_en["description"] == "Confirm pushing 1 card to 1 target"
+    assert card_en["args"] == {
+        "Sender": "Sender Example",
+        "Targets": [f"Push Group (Group, {_GROUP})"],
+        "Cards": 1,
+        "Card 1 Preview": "Push / hello",
+    }
+    assert card_en["confirm_token"] == card_zh["confirm_token"]
+    # Shared formatter handles unnamed targets and non-Feishu channels via plugin kind label.
+    assert rd_svc.format_group_target_label(_GROUP, {}, locale="en-US") == f"{_GROUP} (Group)"
+    assert (
+        rd_svc.format_group_target_label(
+            "discord:channel:12345", {"chat_name": "Alerts"}, locale="en-US"
+        )
+        == "Alerts (Channel, discord:channel:12345)"
+    )

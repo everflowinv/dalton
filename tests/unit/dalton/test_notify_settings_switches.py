@@ -20,6 +20,7 @@ from src.dalton.access_tiers import get_user_tier
 from src.dalton.notify.dispatch import resolve_automation_notify_state
 from src.dalton.tools.notify_tools import create_notify_tools
 from src.server.database import automation as auto_db
+from src.server.database import user as user_db
 from src.tools.secretary._commands import hitl_confirm as real_hitl_confirm
 from src.tools.secretary._commands import puts_card
 from tests.unit.dalton.test_notify_chat_routes import (
@@ -29,6 +30,7 @@ from tests.unit.dalton.test_notify_chat_routes import (
 )
 
 CFG = {"configurable": {"user_id": "u-member"}}
+_REAL_GET_USER = user_db.get_user
 ME = "feishu:user:ou_me_1"
 OTHER = "discord:user:123456789"
 
@@ -64,6 +66,9 @@ def prefs(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], list[dict[st
     }
     upserted: list[dict[str, Any]] = []
     _mock_locked_prefs_db(monkeypatch, stored, upserted)
+    monkeypatch.setattr(
+        user_db, "get_user", create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"})
+    )
     return stored, upserted
 
 
@@ -356,3 +361,114 @@ async def test_mismatched_confirm_token_skips_the_write(
         res = _payload(await tool.ainvoke(_notify_tool_call(args), config=CFG))
         assert res["success"] is False, args
     assert upserted == []
+
+
+@pytest.mark.asyncio
+async def test_notify_cards_render_english_and_preserve_confirm_tokens(
+    monkeypatch: pytest.MonkeyPatch, prefs: Any
+) -> None:
+    _ = prefs
+    monkeypatch.setattr(
+        notify_tools_mod,
+        "discover_feishu_notify_groups",
+        create_autospec(
+            notify_tools_mod.discover_feishu_notify_groups,
+            return_value=[{"chat_id": "oc_team1", "name": "Research Group"}],
+        ),
+    )
+    tool = create_notify_tools()[0]
+    cases = [
+        {"action": "set_enabled", "enabled": True},
+        {"action": "set_enabled", "automation": "a-1", "enabled": True},
+        {"action": "set_route", "automation": "a-1", "targets": [ME, "feishu:chat:oc_team1"]},
+        {"action": "set_route", "automation": "a-1", "targets": []},
+        {"action": "add_personal_target", "target": "feishu:user:ou_new1", "label": "Mobile"},
+        {"action": "remove_personal_target", "target": ME},
+        {"action": "rename_target", "target": ME, "label": "Primary"},
+        {"action": "test", "automation": "a-1"},
+    ]
+
+    get_user_mock = create_autospec(_REAL_GET_USER, return_value={"locale": "zh-CN"})
+    monkeypatch.setattr(user_db, "get_user", get_user_mock)
+    zh_cards: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        notify_tools_mod,
+        "hitl_confirm",
+        create_autospec(
+            real_hitl_confirm,
+            side_effect=lambda _t, p: (zh_cards.append(p) or False, {}),
+        ),
+    )
+    for args in cases:
+        await tool.ainvoke(_notify_tool_call(args), config=CFG)
+
+    get_user_mock.return_value = {"locale": "en-US"}
+    en_cards: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        notify_tools_mod,
+        "hitl_confirm",
+        create_autospec(
+            real_hitl_confirm,
+            side_effect=lambda _t, p: (en_cards.append(p) or False, {}),
+        ),
+    )
+    for args in cases:
+        await tool.ainvoke(_notify_tool_call(args), config=CFG)
+
+    assert len(en_cards) == len(zh_cards) == len(cases)
+    for zh_card, en_card in zip(zh_cards, en_cards, strict=True):
+        assert en_card["confirm_token"] == zh_card["confirm_token"]
+        assert zh_card["card_locale"] == "zh"
+        assert en_card["card_locale"] == "en"
+
+    assert en_cards[0]["name"] == "Update Master Push Switch"
+    assert en_cards[0]["args"] == {"Master push switch": "On"}
+    assert en_cards[0]["description"] == "Confirm: Turn on Master push switch"
+
+    assert en_cards[1]["name"] == "Update Task Notifications"
+    assert en_cards[1]["args"]["Task"] == "my-weekly-review"
+    assert en_cards[1]["args"]["Notifications"] == "On"
+    assert en_cards[1]["args"]["Note"] == notify_tools_mod.MASTER_SWITCH_OFF_NOTE_EN
+    assert "Messaging & Channels" in notify_tools_mod.MASTER_SWITCH_OFF_NOTE_EN
+    assert "Push notifications & recipients" in notify_tools_mod.MASTER_SWITCH_OFF_NOTE_EN
+    assert "Master push switch" in notify_tools_mod.MASTER_SWITCH_OFF_NOTE_EN
+
+    assert en_cards[2]["name"] == "Set Task Notifications"
+    assert en_cards[2]["args"]["Task"] == "my-weekly-review"
+    assert en_cards[2]["args"]["Push To"] == [
+        f"我本人 (Personal, {ME})",
+        "Research Group (Group, oc_team1)",
+    ]
+    assert en_cards[2]["description"].startswith("Confirm task notification route: ")
+
+    assert en_cards[3]["args"]["Push To"] == "No push"
+    assert en_cards[3]["summary"] == "my-weekly-review → No push"
+
+    assert en_cards[4]["name"] == "Add Personal Target"
+    assert en_cards[4]["args"] == {"Target": "feishu:user:ou_new1", "Label": "Mobile"}
+    assert en_cards[4]["description"].startswith("Confirm adding personal target: ")
+
+    assert en_cards[5]["name"] == "Remove Personal Target"
+    assert en_cards[5]["args"] == {"Target": ME, "Label": "我本人"}
+
+    assert en_cards[6]["name"] == "Rename Personal Target"
+    assert en_cards[6]["args"] == {
+        "Target": ME,
+        "Current Label": "我本人",
+        "New Label": "Primary",
+    }
+
+    assert en_cards[7]["name"] == "Send Test Notification"
+    assert en_cards[7]["args"]["Task"] == "my-weekly-review"
+    assert en_cards[7]["description"].startswith("Confirm test notification: ")
+
+    # Early-return missing automation never queries user locale.
+    get_user_mock.reset_mock()
+    res_missing = _payload(
+        await tool.ainvoke(
+            _notify_tool_call({"action": "set_enabled", "automation": "no-such-task", "enabled": True}),
+            config=CFG,
+        )
+    )
+    assert res_missing["success"] is False
+    get_user_mock.assert_not_awaited()

@@ -17,11 +17,42 @@ in ``web/src/lib/dalton/userLocale.ts``.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from collections.abc import Mapping
+from typing import Any, Literal, Optional
 
 from src.dalton.profile import DeploymentProfile, resolve_profile
 
 DEFAULT_USER_LOCALE = "zh-CN"
+
+
+def card_locale_code(locale: str | None) -> Literal["zh", "en"]:
+    """Normalize a locale string (e.g. ``zh-CN`` / ``en-US``) to ``"zh"`` or ``"en"``."""
+    return "zh" if str(locale or "").strip().lower().startswith("zh") else "en"
+
+
+async def resolve_user_locale(
+    user_id: str,
+    *,
+    user: Optional[Mapping[str, Any]] = None,
+    deployment_profile: Optional[DeploymentProfile] = None,
+) -> Literal["zh-CN", "en-US"]:
+    """Resolve ``"zh-CN"`` or ``"en-US"`` from the user's saved account locale.
+
+    Reads ``users.locale`` (never request locale) so preset fields and
+    confirmation cards follow the account setting across web and channel
+    surfaces. Falls back to :func:`default_user_locale` and then ``"en-US"``
+    when ``users.locale`` is unset.
+    """
+    row = user
+    if row is None:
+        uid = str(user_id or "").strip()
+        if uid:
+            from src.server.database import user as user_db
+
+            row = await user_db.get_user(uid)
+    saved = str(row.get("locale") or "").strip() if isinstance(row, Mapping) else ""
+    chosen = saved or default_user_locale(deployment_profile) or "en-US"
+    return "zh-CN" if card_locale_code(chosen) == "zh" else "en-US"
 
 
 def default_user_locale(

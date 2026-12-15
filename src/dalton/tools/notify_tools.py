@@ -43,7 +43,9 @@ from src.dalton.notify.dispatch import (
     send_dalton_notify_test,
 )
 from src.dalton.notify.groups import FeishuGroupsUnavailable, discover_feishu_notify_groups
+from src.dalton.services.report_delivery import format_group_target_label
 from src.dalton.tools.knowledge_tools import _extract_run_identity
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.llms.preferences import TuningError
 from src.server.database import automation as auto_db
 from src.tools.secretary._commands import (
@@ -67,7 +69,93 @@ NotifyActionLiteral = Literal[
 ]
 
 MASTER_SWITCH_OFF_NOTE = "你的自动推送总开关目前是关的，打开后才会推送：可以在对话里让我打开，也可以在设置的「消息与渠道」→「自动推送与接收账号」（搜索名：消息推送与接收账号）里打开「自动推送总开关」"
+MASTER_SWITCH_OFF_NOTE_EN = (
+    "Your Master push switch is currently off. Ask me to turn it on here, "
+    "or enable Master push switch in Settings → Messaging & Channels → "
+    "Push notifications & recipients."
+)
 NOTIFY_UPDATE_ACTION_TYPE = "dalton_notify_update"
+
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "personal_named_fmt": "{label}（个人，{target}）",
+        "personal_unnamed_fmt": "{target}（个人）",
+        "list_sep": "、",
+        "no_push": "不推送",
+        "none": "无",
+        "task_key": "任务",
+        "push_to_key": "推送到",
+        "push_key": "推送",
+        "note_key": "提示",
+        "target_key": "目标",
+        "label_key": "名称",
+        "old_label_key": "原名称",
+        "new_label_key": "新名称",
+        "master_switch_key": "自动推送总开关",
+        "master_switch_off_note": MASTER_SWITCH_OFF_NOTE,
+        "state_on": "打开",
+        "state_off": "关闭",
+        "verb_on": "打开",
+        "verb_off": "关闭",
+        "confirm_fmt": "确认{summary}",
+        "set_route_title": "设置定时任务推送",
+        "set_route_desc_fmt": "确认设置定时任务推送：{summary}",
+        "set_route_desc_note_fmt": "{desc}（{note}）",
+        "add_target_title": "添加个人推送目标",
+        "add_target_summary_fmt": "添加个人推送目标：{display}",
+        "add_target_desc_fmt": "确认添加个人推送目标：{display}",
+        "master_title": "设置自动推送总开关",
+        "master_summary_fmt": "{verb}自动推送总开关",
+        "task_switch_title": "设置定时任务推送开关",
+        "task_switch_summary_fmt": "{verb}定时任务 {name} 的推送",
+        "remove_target_title": "移除个人推送目标",
+        "remove_target_summary_fmt": "移除个人推送目标：{display}",
+        "rename_target_title": "修改个人推送目标名称",
+        "rename_target_set_fmt": "把个人推送目标 {target} 的名称改为「{label}」",
+        "rename_target_clear_fmt": "清除个人推送目标 {target} 的名称",
+        "test_title": "发送测试推送",
+        "test_desc_fmt": "确认发送测试推送：{summary}",
+    },
+    "en-US": {
+        "personal_named_fmt": "{label} (Personal, {target})",
+        "personal_unnamed_fmt": "{target} (Personal)",
+        "list_sep": ", ",
+        "no_push": "No push",
+        "none": "None",
+        "task_key": "Task",
+        "push_to_key": "Push To",
+        "push_key": "Notifications",
+        "note_key": "Note",
+        "target_key": "Target",
+        "label_key": "Label",
+        "old_label_key": "Current Label",
+        "new_label_key": "New Label",
+        "master_switch_key": "Master push switch",
+        "master_switch_off_note": MASTER_SWITCH_OFF_NOTE_EN,
+        "state_on": "On",
+        "state_off": "Off",
+        "verb_on": "Turn on",
+        "verb_off": "Turn off",
+        "confirm_fmt": "Confirm: {summary}",
+        "set_route_title": "Set Task Notifications",
+        "set_route_desc_fmt": "Confirm task notification route: {summary}",
+        "set_route_desc_note_fmt": "{desc} ({note})",
+        "add_target_title": "Add Personal Target",
+        "add_target_summary_fmt": "Add personal target: {display}",
+        "add_target_desc_fmt": "Confirm adding personal target: {display}",
+        "master_title": "Update Master Push Switch",
+        "master_summary_fmt": "{verb} Master push switch",
+        "task_switch_title": "Update Task Notifications",
+        "task_switch_summary_fmt": "{verb} notifications for {name}",
+        "remove_target_title": "Remove Personal Target",
+        "remove_target_summary_fmt": "Remove personal target: {display}",
+        "rename_target_title": "Rename Personal Target",
+        "rename_target_set_fmt": 'Rename personal target {target} to "{label}"',
+        "rename_target_clear_fmt": "Clear label for personal target {target}",
+        "test_title": "Send Test Notification",
+        "test_desc_fmt": "Confirm test notification: {summary}",
+    },
+}
 COMPANY_TASK_HINT = "公司任务的推送开关和目标由管理员通过 `dalton_company_tasks` 修改"
 NOTIFY_CONFIRM_CHANGED_ERROR = (
     "确认期间任务或推送目标发生变化（或确认校验未通过），已取消本次操作。"
@@ -255,18 +343,24 @@ def _format_target_card_label(
     target: str,
     personal_labels: Mapping[str, str],
     groups_by_chat_id: Mapping[str, str],
+    *,
+    locale: str = "zh-CN",
 ) -> str:
     """Format a canonical target showing both display name and canonical ID/chat_id for the approval card."""
     if is_dalton_chat_target(target):
         chat_id = target.split(":", 2)[-1]
         group_name = groups_by_chat_id.get(chat_id) or ""
-        if group_name and group_name != chat_id:
-            return f"{group_name}（群，{chat_id}）"
-        return f"{chat_id}（群）"
+        return format_group_target_label(
+            target,
+            {"chat_name": group_name},
+            locale=locale,
+            display_id=chat_id,
+        )
+    copy = _CARD_COPY[locale]
     label = personal_labels.get(target) or ""
     if label and label != target:
-        return f"{label}（个人，{target}）"
-    return f"{target}（个人）"
+        return copy["personal_named_fmt"].format(label=label, target=target)
+    return copy["personal_unnamed_fmt"].format(target=target)
 
 
 async def _handle_list(user_id: str, tool_call_id: str) -> Command:
@@ -544,32 +638,35 @@ async def _handle_set_route(
         targets=initial_targets,
     )
 
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
     target_displays = [
         _format_target_display(t, personal_labels, groups_by_chat_id)
         for t in initial_targets
     ]
     card_targets = [
-        _format_target_card_label(t, personal_labels, groups_by_chat_id)
+        _format_target_card_label(t, personal_labels, groups_by_chat_id, locale=locale)
         for t in initial_targets
     ]
     if target_displays:
-        summary = f"{canonical_name} → {'、'.join(target_displays)}"
+        summary = f"{canonical_name} → {copy['list_sep'].join(target_displays)}"
     else:
-        summary = f"{canonical_name} → 不推送"
+        summary = f"{canonical_name} → {copy['no_push']}"
 
     card_args: dict[str, Any] = {
-        "任务": canonical_name,
-        "推送到": card_targets if card_targets else "不推送",
+        copy["task_key"]: canonical_name,
+        copy["push_to_key"]: card_targets if card_targets else copy["no_push"],
     }
-    description = f"确认设置定时任务推送：{summary}"
+    description = copy["set_route_desc_fmt"].format(summary=summary)
     if not master_enabled:
-        card_args["提示"] = MASTER_SWITCH_OFF_NOTE
-        description = f"{description}（{MASTER_SWITCH_OFF_NOTE}）"
+        off_note = copy["master_switch_off_note"]
+        card_args[copy["note_key"]] = off_note
+        description = copy["set_route_desc_note_fmt"].format(desc=description, note=off_note)
 
     approved, hitl_response = hitl_confirm(
         "dalton_notify_set_route",
         {
-            "name": "设置定时任务推送",
+            "name": copy["set_route_title"],
             "args": card_args,
             "action": "set_route",
             "automation": canonical_name,
@@ -579,6 +676,7 @@ async def _handle_set_route(
             "target_displays": target_displays,
             "summary": summary,
             "description": description,
+            "card_locale": card_locale_code(locale),
             "confirm_token": confirm_token,
         },
     )
@@ -731,11 +829,13 @@ async def _handle_add_personal_target(
             tool_call_id,
         )
 
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
     cleaned_label = normalize_dalton_notify_label(label or "")
     display = f"{cleaned_label} ({cleaned_target})" if cleaned_label else cleaned_target
-    card_args: dict[str, Any] = {"目标": cleaned_target}
+    card_args: dict[str, Any] = {copy["target_key"]: cleaned_target}
     if cleaned_label:
-        card_args["名称"] = cleaned_label
+        card_args[copy["label_key"]] = cleaned_label
 
     confirm_token = _notify_confirm_token(
         "add_personal_target",
@@ -748,13 +848,14 @@ async def _handle_add_personal_target(
     approved, hitl_response = hitl_confirm(
         "dalton_notify_add_personal_target",
         {
-            "name": "添加个人推送目标",
+            "name": copy["add_target_title"],
             "args": card_args,
             "action": "add_personal_target",
             "target": cleaned_target,
             "label": cleaned_label or None,
-            "summary": f"添加个人推送目标：{display}",
-            "description": f"确认添加个人推送目标：{display}",
+            "summary": copy["add_target_summary_fmt"].format(display=display),
+            "description": copy["add_target_desc_fmt"].format(display=display),
+            "card_locale": card_locale_code(locale),
             "confirm_token": confirm_token,
         },
     )
@@ -811,6 +912,7 @@ def _confirm_once(
     summary: str,
     token_fields: dict[str, Any],
     extra: dict[str, Any],
+    locale: str = "zh-CN",
 ) -> tuple[bool, bool]:
     """Show one confirmation card; return ``(approved, token_matches)``."""
     confirm_token = _notify_confirm_token(**token_fields)
@@ -821,7 +923,8 @@ def _confirm_once(
             "args": card_args,
             **extra,
             "summary": summary,
-            "description": f"确认{summary}",
+            "description": _CARD_COPY[locale]["confirm_fmt"].format(summary=summary),
+            "card_locale": card_locale_code(locale),
             "confirm_token": confirm_token,
         },
     )
@@ -876,15 +979,18 @@ async def _handle_set_enabled(
             "开关推送（set_enabled）需要提供 enabled（true 打开，false 关闭）",
             tool_call_id,
         )
-    state_text = "打开" if enabled else "关闭"
     cleaned_auto = (automation or "").strip()
 
     if not cleaned_auto:
-        summary = f"{state_text}自动推送总开关"
+        locale = await resolve_user_locale(user_id)
+        copy = _CARD_COPY[locale]
+        state_text = copy["state_on"] if enabled else copy["state_off"]
+        verb = copy["verb_on"] if enabled else copy["verb_off"]
+        summary = copy["master_summary_fmt"].format(verb=verb)
         approved, token_ok = _confirm_once(
             NOTIFY_UPDATE_ACTION_TYPE,
-            name="设置自动推送总开关",
-            card_args={"自动推送总开关": state_text},
+            name=copy["master_title"],
+            card_args={copy["master_switch_key"]: state_text},
             summary=summary,
             token_fields={
                 "action": "set_enabled",
@@ -895,6 +1001,7 @@ async def _handle_set_enabled(
                 "value": str(enabled),
             },
             extra={"action": "set_enabled", "enabled": enabled},
+            locale=locale,
         )
         if not approved:
             return decline_command(f"用户取消了{summary}。", tool_call_id)
@@ -939,13 +1046,20 @@ async def _handle_set_enabled(
         )
 
     master_enabled = await resolve_dalton_notify_enabled(user_id)
-    summary = f"{state_text}定时任务 {canonical_name} 的推送"
-    card_args: dict[str, Any] = {"任务": canonical_name, "推送": state_text}
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
+    state_text = copy["state_on"] if enabled else copy["state_off"]
+    verb = copy["verb_on"] if enabled else copy["verb_off"]
+    summary = copy["task_switch_summary_fmt"].format(verb=verb, name=canonical_name)
+    card_args: dict[str, Any] = {
+        copy["task_key"]: canonical_name,
+        copy["push_key"]: state_text,
+    }
     if enabled and not master_enabled:
-        card_args["提示"] = MASTER_SWITCH_OFF_NOTE
+        card_args[copy["note_key"]] = copy["master_switch_off_note"]
     approved, token_ok = _confirm_once(
         NOTIFY_UPDATE_ACTION_TYPE,
-        name="设置定时任务推送开关",
+        name=copy["task_switch_title"],
         card_args=card_args,
         summary=summary,
         token_fields={
@@ -963,6 +1077,7 @@ async def _handle_set_enabled(
             "route_key": route_key,
             "enabled": enabled,
         },
+        locale=locale,
     )
     if not approved:
         return decline_command(f"用户取消了{summary}。", tool_call_id)
@@ -1035,13 +1150,15 @@ async def _handle_remove_personal_target(
     )
     if err is not None or matched is None:
         return err or error_command("个人推送目标校验失败", tool_call_id)
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
     label = labels.get(matched) or ""
     display = f"{label} ({matched})" if label else matched
-    summary = f"移除个人推送目标：{display}"
+    summary = copy["remove_target_summary_fmt"].format(display=display)
     approved, token_ok = _confirm_once(
         NOTIFY_UPDATE_ACTION_TYPE,
-        name="移除个人推送目标",
-        card_args={"目标": matched, **({"名称": label} if label else {})},
+        name=copy["remove_target_title"],
+        card_args={copy["target_key"]: matched, **({copy["label_key"]: label} if label else {})},
         summary=summary,
         token_fields={
             "action": "remove_personal_target",
@@ -1051,6 +1168,7 @@ async def _handle_remove_personal_target(
             "targets": [matched],
         },
         extra={"action": "remove_personal_target", "target": matched},
+        locale=locale,
     )
     if not approved:
         return decline_command("用户取消了移除个人推送目标。", tool_call_id)
@@ -1093,19 +1211,21 @@ async def _handle_rename_target(
     )
     if err is not None or matched is None:
         return err or error_command("个人推送目标校验失败", tool_call_id)
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
     cleaned_label = normalize_dalton_notify_label(label or "")
     old_label = labels.get(matched) or ""
     if cleaned_label:
-        summary = f"把个人推送目标 {matched} 的名称改为「{cleaned_label}」"
+        summary = copy["rename_target_set_fmt"].format(target=matched, label=cleaned_label)
     else:
-        summary = f"清除个人推送目标 {matched} 的名称"
+        summary = copy["rename_target_clear_fmt"].format(target=matched)
     approved, token_ok = _confirm_once(
         NOTIFY_UPDATE_ACTION_TYPE,
-        name="修改个人推送目标名称",
+        name=copy["rename_target_title"],
         card_args={
-            "目标": matched,
-            "原名称": old_label or "无",
-            "新名称": cleaned_label or "无",
+            copy["target_key"]: matched,
+            copy["old_label_key"]: old_label or copy["none"],
+            copy["new_label_key"]: cleaned_label or copy["none"],
         },
         summary=summary,
         token_fields={
@@ -1121,6 +1241,7 @@ async def _handle_rename_target(
             "target": matched,
             "label": cleaned_label or None,
         },
+        locale=locale,
     )
     if not approved:
         return decline_command("用户取消了修改个人推送目标名称。", tool_call_id)
@@ -1206,23 +1327,25 @@ async def _handle_test(
         except FeishuGroupsUnavailable:
             groups_by_chat_id = {}
 
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
     target_displays = [
         _format_target_display(t, personal_labels, groups_by_chat_id)
         for t in target_list
     ]
     card_targets = [
-        _format_target_card_label(t, personal_labels, groups_by_chat_id)
+        _format_target_card_label(t, personal_labels, groups_by_chat_id, locale=locale)
         for t in target_list
     ]
-    summary = f"{canonical_name} → {'、'.join(target_displays)}"
+    summary = f"{canonical_name} → {copy['list_sep'].join(target_displays)}"
 
     approved, hitl_response = hitl_confirm(
         "dalton_notify_test",
         {
-            "name": "发送测试推送",
+            "name": copy["test_title"],
             "args": {
-                "任务": canonical_name,
-                "推送到": card_targets,
+                copy["task_key"]: canonical_name,
+                copy["push_to_key"]: card_targets,
             },
             "action": "test",
             "automation": canonical_name,
@@ -1230,7 +1353,8 @@ async def _handle_test(
             "targets": target_list,
             "target_displays": target_displays,
             "summary": summary,
-            "description": f"确认发送测试推送：{summary}",
+            "description": copy["test_desc_fmt"].format(summary=summary),
+            "card_locale": card_locale_code(locale),
             "confirm_token": confirm_token,
         },
     )

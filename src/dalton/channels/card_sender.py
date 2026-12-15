@@ -54,6 +54,7 @@ class ChannelCardSender(Protocol):
     capability: CapabilityId
     card_item_kind: str
     group_label: str  # how a group of this channel is named in labels
+    group_label_en: str  # English group/channel kind label for cards
     card_target_formats: tuple[str, ...]  # card target forms, named in error messages
     unbound_status: str  # listing status when the member has no account here
 

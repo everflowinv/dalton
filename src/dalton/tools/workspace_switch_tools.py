@@ -25,6 +25,7 @@ from src.dalton.confirm_tokens import (
     verify_confirm_token,
 )
 from src.dalton.turn_origin import is_user_started_turn
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.tools.secretary._commands import (
     decline_command,
     error_command,
@@ -42,6 +43,35 @@ HOME_AUTO_INGEST_ERROR = "自动入库开关仅适用于具体工作区，请提
 
 #: The capabilities the web's auto-filing switch (``AutoIngestToggle``) shows under; any one will do.
 AUTO_INGEST_CAPABILITIES = (CapabilityId.COMPANY_WIKI, CapabilityId.SALES_NOTES)
+
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "auto_ingest": "自动入库",
+        "team_memory": "团队记忆",
+        "scope_key": "范围",
+        "workspace_fmt": "工作区「{name}」",
+        "state_on": "开启",
+        "state_off": "关闭",
+        "verb_on": "开启",
+        "verb_off": "关闭",
+        "title_fmt": "修改{setting}开关",
+        "summary_fmt": "{verb}{where}的{setting}",
+        "desc_fmt": "确认{summary}",
+    },
+    "en-US": {
+        "auto_ingest": "Auto-ingest",
+        "team_memory": "Team Memory",
+        "scope_key": "Scope",
+        "workspace_fmt": 'Workspace "{name}"',
+        "state_on": "On",
+        "state_off": "Off",
+        "verb_on": "Turn on",
+        "verb_off": "Turn off",
+        "title_fmt": "Update {setting}",
+        "summary_fmt": "{verb} {setting} for {where}",
+        "desc_fmt": "Confirm: {summary}",
+    },
+}
 
 
 def _http_error_text(exc: HTTPException) -> str:
@@ -260,26 +290,31 @@ async def workspaces_settings(
             if current is None:
                 return error_command(HOME_AUTO_INGEST_ERROR, tool_call_id)
             scope = f"workspace:{ws_id}"
-            setting_label = "自动入库"
-            where = f"工作区「{workspace.get('name') or ws_id}」"
+            setting_key = "auto_ingest"
+            ws_name = str(workspace.get("name") or ws_id)
         else:
             state = await _read_team_memory(uid, ws_id)
             if not state["can_edit"]:
                 return error_command("修改此项团队记忆开关需具备对应权限（工作区由所有者本人修改，Home 由内部成员本人修改）。", tool_call_id)
             current, scope = state["enabled"], state["scope"]
-            setting_label = "团队记忆"
-            where = "Home" if scope == "home" else f"工作区「{state.get('name') or ws_id}」"
+            setting_key = "team_memory"
+            ws_name = str(state.get("name") or ws_id)
     except HTTPException as exc:
         return error_command(_http_error_text(exc), tool_call_id)
 
-    state_text = "开启" if enabled else "关闭"
     if current == enabled:
         return success_command(
             {"success": True, "changed": False, "enabled": enabled, "scope": scope},
             tool_call_id,
         )
 
-    summary = f"{state_text}{where}的{setting_label}"
+    locale = await resolve_user_locale(uid)
+    copy = _CARD_COPY[locale]
+    setting_label = copy[setting_key]
+    where = "Home" if scope == "home" else copy["workspace_fmt"].format(name=ws_name)
+    state_text = copy["state_on"] if enabled else copy["state_off"]
+    verb = copy["verb_on"] if enabled else copy["verb_off"]
+    summary = copy["summary_fmt"].format(verb=verb, where=where, setting=setting_label)
     token = compute_confirm_token(
         action,
         {"user_id": uid, "scope": scope, "enabled": enabled},
@@ -289,10 +324,11 @@ async def workspaces_settings(
     approved, response = hitl_confirm(
         WORKSPACE_SETTING_ACTION_TYPE,
         {
-            "name": f"修改{setting_label}开关",
-            "args": {"范围": where, setting_label: state_text},
+            "name": copy["title_fmt"].format(setting=setting_label),
+            "args": {copy["scope_key"]: where, setting_label: state_text},
             "summary": summary,
-            "description": f"确认{summary}",
+            "description": copy["desc_fmt"].format(summary=summary),
+            "card_locale": card_locale_code(locale),
             "tool_call_id": tool_call_id,
             "confirm_token": token,
         },

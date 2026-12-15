@@ -2498,15 +2498,35 @@ async def check_target_for_sender(
         if denial is not None:
             raise ReportDeliveryError(denial.message, code=denial.code)
 
-    chat_name = str(binding.get("chat_name") or "").strip()
-    label_sender = card_sender_for(parsed, enabled_only=False) if parsed else None
-    kind_label = label_sender.group_label if label_sender is not None else "频道"
-    label = (
-        f"{chat_name}（{kind_label}，{canonical}）"
-        if chat_name and chat_name != canonical
-        else f"{canonical}（{kind_label}）"
-    )
+    label = format_group_target_label(canonical, binding)
     return CheckedTarget(canonical, "group", label, binding=binding)
+
+
+def format_group_target_label(
+    canonical: str,
+    binding: Mapping[str, Any] | None,
+    *,
+    locale: str = "zh-CN",
+    display_id: str | None = None,
+) -> str:
+    """Format a group/channel target label using the channel plugin's kind label."""
+    chat_name = str((binding or {}).get("chat_name") or "").strip()
+    shown_id = str(display_id or "").strip() or canonical
+    parsed = parse_channel_target(canonical)
+    label_sender = card_sender_for(parsed, enabled_only=False) if parsed else None
+    if locale == "en-US":
+        kind_label = (
+            str(getattr(label_sender, "group_label_en", "") or "").strip()
+            if label_sender is not None
+            else ""
+        ) or "Channel"
+        if chat_name and chat_name != shown_id:
+            return f"{chat_name} ({kind_label}, {shown_id})"
+        return f"{shown_id} ({kind_label})"
+    kind_label = label_sender.group_label if label_sender is not None else "频道"
+    if chat_name and chat_name != shown_id:
+        return f"{chat_name}（{kind_label}，{shown_id}）"
+    return f"{shown_id}（{kind_label}）"
 
 
 async def precheck_report_profile_change(

@@ -29,6 +29,7 @@ from src.dalton.llm.thread_model_dalton import (
 )
 from src.dalton.tools.thread_settings import http_error_text, patch_thread
 from src.dalton.turn_origin import is_user_started_turn
+from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.llms.llm import LLM as LLMFactory
 from src.llms.preferences import custom_model, custom_model_names
 from src.llms.reasoning import REASONING_LEVELS
@@ -46,6 +47,49 @@ ACCOUNT_DEFAULTS_ACTION_TYPE = "dalton_account_defaults"
 
 _UNSET = "未设置（使用系统默认）"
 _FOLLOWING = "未设置（跟随默认模型 "
+
+_CARD_COPY: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "title": "修改账户默认设置",
+        "unset": _UNSET,
+        "following_fmt": f"{_FOLLOWING}{{model}}）",
+        "preferred_model": "默认模型",
+        "preferred_background_model": "后台模型",
+        "reasoning_effort": "默认思考强度",
+        "reasoning_unset": "未设置（各模型默认）",
+        "reasoning_clear": "清除账户默认值（按模型保存的设置仍优先）",
+        "search_engine": "默认搜索引擎",
+        "existing_threads_key": "现有对话",
+        "existing_threads_move": "仍在用原默认模型的对话一并改用新模型",
+        "existing_threads_keep": "单独选过模型的对话保持原模型。跟随账户默认的对话改用新默认模型。",
+        "summary_prefix": "修改账户默认设置：",
+        "summary_sep": "，",
+        "summary_item_fmt": "{label}改为 {after}",
+        "desc_fmt": "请核对下方改前与改后的设置，确认{summary}（可能影响之后对话的花费）",
+        "done_fmt": "账户默认设置已更新：{done}。{note}",
+        "moved_note_fmt": "另有 {moved} 个仍在用原默认模型的对话已改用新模型。",
+    },
+    "en-US": {
+        "title": "Update Account Defaults",
+        "unset": "Not set (system default)",
+        "following_fmt": "Not set (follows default {model})",
+        "preferred_model": "Default Model",
+        "preferred_background_model": "Background Model",
+        "reasoning_effort": "Default Reasoning Effort",
+        "reasoning_unset": "Not set (model default)",
+        "reasoning_clear": "Clear account default (per-model settings still apply)",
+        "search_engine": "Default Search Engine",
+        "existing_threads_key": "Existing Threads",
+        "existing_threads_move": "Threads using the old default will switch to the new model",
+        "existing_threads_keep": "Threads with a custom model stay unchanged; others follow the new default.",
+        "summary_prefix": "Update account defaults: ",
+        "summary_sep": ", ",
+        "summary_item_fmt": "{label} → {after}",
+        "desc_fmt": "Review the changes below and confirm: {summary} (may affect future chat cost)",
+        "done_fmt": "Account defaults updated: {done}.{note}",
+        "moved_note_fmt": " {moved} existing {thread_word} still using the old default switched to the new model.",
+    },
+}
 
 
 def _running_model(config: Any) -> str | None:
@@ -381,11 +425,16 @@ async def _set_account_defaults(
     stored = user_models.model_preference_of(row)
     pref = user_models.without_removed_providers(stored)
     other = row.get("other_preference") or {}
+    zh_copy = _CARD_COPY["zh-CN"]
     model_patch: dict[str, Any] = {}
     other_patch: dict[str, Any] = {}
-    changes: list[tuple[str, str, str]] = []
+    # Each entry: (kind, payload) so locale lookup waits until validation passes.
+    pending_changes: list[tuple[str, Any]] = []
+    # Frozen token uses canonical (zh-CN) before-labels/values so pending cards
+    # resume identically across locales and upgrades.
+    token_shown: dict[str, str] = {}
 
-    def _before_text(pref_key: str) -> str:
+    def _before_text(pref_key: str, active_copy: dict[str, str]) -> str:
         key = pref.get(pref_key)
         if key:
             return _display_label(pref, key)
@@ -394,12 +443,12 @@ async def _set_account_defaults(
 
             followed = saved_default_model(pref, "background")
             if followed:
-                return f"{_FOLLOWING}{_display_label(pref, followed)}）"
-        return _UNSET
+                return active_copy["following_fmt"].format(model=_display_label(pref, followed))
+        return active_copy["unset"]
 
-    for pref_key, raw, label in (
-        ("preferred_model", model, "默认模型"),
-        ("preferred_background_model", background_model, "后台模型"),
+    for pref_key, raw in (
+        ("preferred_model", model),
+        ("preferred_background_model", background_model),
     ):
         if raw is None:
             continue
@@ -416,7 +465,8 @@ async def _set_account_defaults(
             if pref_key == "preferred_background_model":
                 # As the Settings page does: a chosen Background model stops following.
                 model_patch["background_follows"] = None
-            changes.append((label, _before_text(pref_key), display))
+            token_shown[zh_copy[pref_key]] = _before_text(pref_key, zh_copy)
+            pending_changes.append(("model", (pref_key, display)))
 
     if reasoning_effort is not None:
         effort = reasoning_effort.strip().lower()
@@ -428,9 +478,10 @@ async def _set_account_defaults(
         value = None if effort == "default" else effort
         if pref.get("reasoning_effort") != value:
             model_patch["reasoning_effort"] = value
-            changes.append(
-                ("默认思考强度", pref.get("reasoning_effort") or "未设置（各模型默认）", value or "清除账户默认值（按模型保存的设置仍优先）")
+            token_shown[zh_copy["reasoning_effort"]] = (
+                pref.get("reasoning_effort") or zh_copy["reasoning_unset"]
             )
+            pending_changes.append(("reasoning_effort", (pref.get("reasoning_effort"), value)))
 
     if search_engine is not None:
         if search_engine.strip().lower() == "default":
@@ -442,16 +493,21 @@ async def _set_account_defaults(
         if other.get("search_provider") != engine:
             other_patch["search_provider"] = engine
             engines = _search_engines()
-            before = other.get("search_provider")
-            changes.append(
+            before_engine = other.get("search_provider")
+            token_shown[zh_copy["search_engine"]] = (
+                engines.get(before_engine, before_engine) if before_engine else zh_copy["unset"]
+            )
+            pending_changes.append(
                 (
-                    "默认搜索引擎",
-                    engines.get(before, before) if before else _UNSET,
-                    engines.get(engine, engine) if engine else _UNSET,
+                    "search_engine",
+                    (
+                        engines.get(before_engine, before_engine) if before_engine else None,
+                        engines.get(engine, engine) if engine else None,
+                    ),
                 )
             )
 
-    if not changes:
+    if not pending_changes:
         return "账户默认设置已是所要求的值，无需修改。"
 
     try:
@@ -463,7 +519,33 @@ async def _set_account_defaults(
     except HTTPException as exc:
         return f"修改失败：{http_error_text(exc)}"
 
-    card_args = {label: f"{before} → {after}" for label, before, after in changes}
+    locale = await resolve_user_locale(user_id)
+    copy = _CARD_COPY[locale]
+    changes: list[tuple[str, str, str]] = []
+    for kind, item in pending_changes:
+        if kind == "model":
+            pref_key, display = item
+            changes.append((copy[pref_key], _before_text(pref_key, copy), display))
+        elif kind == "reasoning_effort":
+            before_eff, after_eff = item
+            changes.append(
+                (
+                    copy["reasoning_effort"],
+                    before_eff or copy["reasoning_unset"],
+                    after_eff or copy["reasoning_clear"],
+                )
+            )
+        else:
+            before_eng, after_eng = item
+            changes.append(
+                (
+                    copy["search_engine"],
+                    before_eng or copy["unset"],
+                    after_eng or copy["unset"],
+                )
+            )
+
+    card_args = {label: f"{before_val} → {after}" for label, before_val, after in changes}
     # The card's answer for existing threads is the one written, so a scope
     # changed in another tab before the click moves nothing the card kept.
     apply_default_to: str | None = None
@@ -473,25 +555,26 @@ async def _set_account_defaults(
             if pref.get("default_model_scope") == "existing_threads"
             else "new_threads"
         )
-        card_args["现有对话"] = (
-            "仍在用原默认模型的对话一并改用新模型"
+        card_args[copy["existing_threads_key"]] = (
+            copy["existing_threads_move"]
             if apply_default_to == "existing_threads"
-            else "单独选过模型的对话保持原模型。跟随账户默认的对话改用新默认模型。"
+            else copy["existing_threads_keep"]
         )
-    summary = "修改账户默认设置：" + "，".join(
-        f"{label}改为 {after}" for label, _before, after in changes
+    summary = copy["summary_prefix"] + copy["summary_sep"].join(
+        copy["summary_item_fmt"].format(label=label, after=after)
+        for label, _before, after in changes
     )
     # What the card shows as "before" (a followed default included) and the
     # saved values under it.
     expected_model = {key: stored.get(key) for key in model_patch}
     if "preferred_background_model" in model_patch and _before_text(
-        "preferred_background_model"
+        "preferred_background_model", zh_copy
     ).startswith(_FOLLOWING):
         # The card showed the Background model following the default model,
         # so the write holds to that default too.
         expected_model.setdefault("preferred_model", stored.get("preferred_model"))
     before = {
-        "shown": {label: shown for label, shown, _after in changes},
+        "shown": token_shown,
         "model_preference": expected_model,
         "other_preference": {key: other.get(key) for key in other_patch},
     }
@@ -511,10 +594,11 @@ async def _set_account_defaults(
     approved, response = hitl_confirm(
         ACCOUNT_DEFAULTS_ACTION_TYPE,
         {
-            "name": "修改账户默认设置",
+            "name": copy["title"],
             "args": card_args,
             "summary": summary,
-            "description": f"请核对下方改前与改后的设置，确认{summary}（可能影响之后对话的花费）",
+            "description": copy["desc_fmt"].format(summary=summary),
+            "card_locale": card_locale_code(locale),
             "tool_call_id": tool_call_id,
             "confirm_token": token,
         },
@@ -548,9 +632,18 @@ async def _set_account_defaults(
             return "修改账户默认设置失败，请稍后再试。"
         return f"修改失败：{http_error_text(exc)}"
     moved = getattr(result, "threads_reassigned", 0) or 0
-    done = "，".join(f"{label}改为 {after}" for label, _before, after in changes)
-    note = f"另有 {moved} 个仍在用原默认模型的对话已改用新模型。" if moved else ""
-    return f"账户默认设置已更新：{done}。{note}"
+    done = copy["summary_sep"].join(
+        copy["summary_item_fmt"].format(label=label, after=after)
+        for label, _before, after in changes
+    )
+    note = (
+        copy["moved_note_fmt"].format(
+            moved=moved, thread_word="thread" if moved == 1 else "threads"
+        )
+        if moved
+        else ""
+    )
+    return copy["done_fmt"].format(done=done, note=note)
 
 
 def create_thread_model_tools() -> list[BaseTool]:

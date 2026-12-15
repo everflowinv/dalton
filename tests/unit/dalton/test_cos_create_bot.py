@@ -223,7 +223,7 @@ class _BotWorld:
         monkeypatch.setattr(tool_mod, "load_declared_bot_presets", self.load_presets)
         monkeypatch.setattr(tool_mod.bots_service, "own_workspace_id", self.own_workspace)
         monkeypatch.setattr(tool_mod, "get_workspace", self.get_workspace)
-        monkeypatch.setattr(tool_mod, "get_user", self.get_user)
+        monkeypatch.setattr(user_db, "get_user", self.get_user)
         monkeypatch.setattr(tool_mod.bots_service, "create_bot", self.create_bot)
         monkeypatch.setattr(tool_mod, "hitl_confirm", self.hitl)
 
@@ -289,10 +289,12 @@ async def test_custom_all_workspace_bot_creation_and_card_fields(
     assert card["args"]["职责说明"] == "Monitor daily macro releases."
     # Confirmation card must never display raw workspace UUID.
     assert _OWN_WS_ID not in json.dumps(card["args"], ensure_ascii=False)
-    # Channel confirmation card body (`description`) must list every submitted field.
+    # Channel confirmation card presentation (`resolve_channel_card_presentation`) lists every submitted field once.
+    pres = cat.resolve_channel_card_presentation({"action_requests": [card]})
     for label, value in card["args"].items():
-        assert f"- {label}：{value}" in card["description"]
+        assert f"- {label}：{value}" in pres["card_summary"]
     assert _OWN_WS_ID not in card["description"]
+    assert _OWN_WS_ID not in pres["card_summary"]
 
     assert len(world.created_bodies) == 1
     uid, body = world.created_bodies[0]
@@ -323,9 +325,10 @@ async def test_custom_workspace_bot_and_empty_description_sets_keeps_description
     assert card["args"]["工作范围"] == "仅工作区「NVDA」"
     assert "分工方式" not in card["args"]
     assert card["args"]["职责说明"] == "在对话中自动整理并维护说明"
+    pres = cat.resolve_channel_card_presentation({"action_requests": [card]})
     for label, value in card["args"].items():
-        assert f"- {label}：{value}" in card["description"]
-    assert "分工方式" not in card["description"]
+        assert f"- {label}：{value}" in pres["card_summary"]
+    assert "分工方式" not in pres["card_summary"]
 
     _, body = world.created_bodies[0]
     assert body.reach == "workspace"
@@ -385,8 +388,9 @@ async def test_custom_omitted_fields_delegate_defaults_to_models_and_reuse_http_
     (card,) = world.cards_shown
     assert "hand_off" in card["args"]["分工方式"]
     assert "messages" in card["args"]["回复方式"]
+    pres = cat.resolve_channel_card_presentation({"action_requests": [card]})
     for label, value in card["args"].items():
-        assert f"- {label}：{value}" in card["description"]
+        assert f"- {label}：{value}" in pres["card_summary"]
 
     # Non-existent target workspace surfaces HTTPException detail via shared _http_error_message.
     world_err = _BotWorld(
@@ -440,8 +444,10 @@ async def test_preset_resume_succeeds_when_request_locale_changes_between_suspen
     assert first_raw == "未创建"
     world.create_bot.assert_not_awaited()
     card_req = asked[0]
-    assert card_req["args"]["名称"] == "Chief of Staff"
-    assert "- 名称：Chief of Staff" in card_req["description"]
+    assert card_req["name"] == "Create Bot"
+    assert card_req["args"]["Name"] == "Chief of Staff"
+    pres = cat.resolve_channel_card_presentation({"action_requests": [card_req]})
+    assert "- Name: Chief of Staff" in pres["card_summary"]
 
     _set_auth_mode(monkeypatch, "supabase")
     intr = SimpleNamespace(id=INTERRUPT_ID, value={"action_requests": [card_req]})
@@ -602,8 +608,9 @@ async def test_dm_channel_button_approval_completes_create_bot(
     first_raw, _ = await _invoke_create_bot(bot_input)
     assert first_raw == "未创建"
     card_req = asked[0]
+    pres = cat.resolve_channel_card_presentation({"action_requests": [card_req]})
     for label, value in card_req["args"].items():
-        assert f"- {label}：{value}" in card_req["description"]
+        assert f"- {label}：{value}" in pres["card_summary"]
 
     tier, action_type, reason = await cat.classify_interrupt_for_channel(
         None,
@@ -840,3 +847,75 @@ def test_create_bot_confirm_card_registrations() -> None:
         "zh": "新建 Bot",
         "en": "Create Bot",
     }
+
+
+@pytest.mark.asyncio
+async def test_create_bot_card_renders_english_and_preserves_confirm_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot_input = {
+        "name": "Macro Watcher",
+        "handle": "macro-watch",
+        "description": "Monitor daily macro releases.",
+        "reach": "all",
+        "workspace_id": _OWN_WS_ID,
+        "work_style": "auto",
+        "reply_style": "one_answer",
+    }
+    world_zh = _BotWorld(monkeypatch, workspace_name="Semiconductors", user_locale="zh-CN")
+    await _invoke_create_bot(bot_input)
+    (card_zh,) = world_zh.cards_shown
+
+    world_en = _BotWorld(monkeypatch, workspace_name="Semiconductors", user_locale="en-US")
+    await _invoke_create_bot(bot_input)
+    (card_en,) = world_en.cards_shown
+
+    assert card_en["name"] == "Create Bot"
+    assert card_en["card_locale"] == "en"
+    assert card_zh["card_locale"] == "zh"
+    assert card_en["summary"] == 'Create Bot "Macro Watcher" (@macro-watch)'
+    assert card_en["args"] == {
+        "Name": "Macro Watcher",
+        "Handle": "@macro-watch",
+        "Scope": 'All workspaces (default hand-off: "Semiconductors")',
+        "Work Style": "Let the bot decide (auto)",
+        "Reply Style": "One complete reply (one_answer)",
+        "Description": "Monitor daily macro releases.",
+    }
+    assert card_en["description"] == (
+        'Review the bot settings below and confirm: Create Bot "Macro Watcher" (@macro-watch)'
+    )
+    pres_en = cat.resolve_channel_card_presentation({"action_requests": [card_en]})
+    for label, value in card_en["args"].items():
+        assert f"- {label}: {value}" in pres_en["card_summary"]
+    assert card_en["confirm_token"] == card_zh["confirm_token"]
+
+
+@pytest.mark.asyncio
+async def test_create_bot_skips_locale_lookup_before_card_and_reuses_for_preset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Invalid bot input, taken handle, and preset with explicit name+description+taken handle never read user locale.
+    world_invalid = _BotWorld(monkeypatch, existing_handles={"taken-bot"})
+    raw_bad, _ = await _invoke_create_bot({"unknown": "x"})
+    assert json.loads(raw_bad)["success"] is False
+    raw_taken, _ = await _invoke_create_bot(
+        {"name": "Dup", "handle": "taken-bot", "description": "desc"}
+    )
+    assert json.loads(raw_taken)["code"] == "handle_taken"
+    raw_preset_taken, _ = await _invoke_create_bot(
+        {
+            "preset": "research-director",
+            "name": "Custom Name",
+            "description": "Custom Desc",
+            "handle": "taken-bot",
+        }
+    )
+    assert json.loads(raw_preset_taken)["code"] == "handle_taken"
+    world_invalid.get_user.assert_not_awaited()
+
+    # Preset creation reads user locale only once and reuses it for the card.
+    world_preset = _BotWorld(monkeypatch, user_locale="en-US")
+    raw_ok, _ = await _invoke_create_bot({"preset": "research-director"})
+    assert json.loads(raw_ok)["success"] is True
+    world_preset.get_user.assert_awaited_once_with(OWNER_ID)

@@ -739,7 +739,7 @@ class TestWriteWorkspaceFile:
         assert body["bytes_written"] == expected_bytes
         assert body["updated_at"]
         assert body["dalton_url"] == (
-            f"https://dalton.example.com/chat?workspace={ws_id}&file=notes/thesis.md"
+            f"https://dalton.example.com/chat?workspace={ws_id}&file=notes%2Fthesis.md"
         )
 
         crud_write.assert_awaited_once()
