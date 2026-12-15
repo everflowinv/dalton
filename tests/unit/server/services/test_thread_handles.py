@@ -67,9 +67,11 @@ def test_is_handle(text, ok):
     assert th.is_handle(text) is ok
 
 
-def test_unknown_names_the_fix():
+def test_unknown_names_the_fix(monkeypatch):
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; unknown handle hint is neutral.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     assert th.unknown("x-1234") == (
-        'No thread has the handle "x-1234"; `la threads list` shows each thread\'s handle.'
+        'No thread has the handle "x-1234"; use a handle or thread id from the thread list.'
     )
 
 

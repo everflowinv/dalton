@@ -2263,7 +2263,8 @@ _H = (
     "<system>\n"
     'The analysis you dispatched (thread ptc-1 in the "Semis" workspace) has '
     "completed. It last messaged you before more work, so its result may not be "
-    "in that message; read it with `la threads output ptc-1`.\n"
+    # DALTON-HOOK(computer-cli-tokens-off): report-back read hint points to agent_output when CLI is off.
+    'in that message; read it with `agent_output(thread_id="ptc-1")`.\n'
     # DALTON-HOOK(i18n): Prevent language drift after English analyst report-back notices
     "This notice is from the system, not the user. Keep writing to the user in the language of their request.\n"
     "</system>"
@@ -2271,8 +2272,10 @@ _H = (
 
 
 @pytest.mark.asyncio
-async def test_a_message_before_more_work_points_the_report_at_the_result():
+async def test_a_message_before_more_work_points_the_report_at_the_result(monkeypatch):
     """Case 2: wording H, verbatim."""
+    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off so report-back wording matches _H.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     assert await _told(_owed(messaged_before=True)) == _H
 
 

@@ -533,13 +533,17 @@ def _forked_from_line(lineage: ForkLineage, handles: Mapping[str, str] | None = 
     assert lineage.borrow is not None
     kept = lineage.borrow.turn_base
     source = shown(lineage.thread_id, handles or {})
-    return (
+    upstream = (
         f"[This chat carries on from the first {kept} turns of chat "
         f"{source}, which it was forked from, and holds only its own "
         f"turns after them. `la threads output {source} --turns N` "
         f"prints that chat's newest N turns; any after its first {kept} are not "
         "part of this one.]"
     )
+    # DALTON-HOOK(computer-cli-tokens-off): omit `la threads output` when la CLI is off.
+    from src.dalton.thread_handles import forked_from_line
+
+    return forked_from_line(kept, source, upstream)
 
 
 def _run_block(

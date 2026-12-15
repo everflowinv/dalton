@@ -30,6 +30,8 @@ from src.tools.secretary._commands import (
     success_command,
     verify_thread_owner,
 )
+# DALTON-HOOK(computer-cli-tokens-off): shared handle resolver for retained server-side thread tools.
+from src.dalton.thread_handles import resolve_thread_ref
 # DALTON-HOOK(cos-settings-tools): import approval_snapshot for frozen create snapshots
 from src.tools.secretary.approvals import approval_snapshot
 from src.tools.secretary.dispatch import dispatch
@@ -269,7 +271,7 @@ async def agent_output(
     """Read what a thread's agent wrote, in any of the user's workspaces, while it runs or after.
 
     Args:
-        thread_id: The thread to read.
+        thread_id: The thread to read, by handle or thread id.
         turns: How many of the most-recent turns to return. Default 1 (only the
             latest turn's output). Pass a larger N for the last N turns, or 0
             for recent history (up to the 50 most recent turns); multiple turns
@@ -283,6 +285,10 @@ async def agent_output(
     user_id = configurable.get("user_id")
     if not user_id:
         return error_command("user_id not found in config", tool_call_id)
+
+    # DALTON-HOOK(computer-cli-tokens-off): accept thread handles alongside UUIDs in agent_output.
+    if isinstance(thread_id := await resolve_thread_ref(user_id, thread_id, tool_call_id), Command):
+        return thread_id
 
     if err := await verify_thread_owner(thread_id, user_id, tool_call_id):
         return err
@@ -335,7 +341,7 @@ async def chief_of_staff_threads(
             unpin, archive and unarchive run on a turn the user started, on threads
             the user started.
         workspace_id: For "list", only this workspace's threads; all of them without it.
-        thread_id: The thread to act on; required for every action except "list".
+        thread_id: The thread to act on, by handle or thread id; required for every action except "list".
         run_id: For "stop", the run_id from the hand-off's delegate_to_analyst result, so
             the stop never ends a turn started there since; omit it to stop whatever the
             thread is running.
@@ -349,6 +355,9 @@ async def chief_of_staff_threads(
         return await threads_list(
             user_id, workspace_id, tool_call_id, configurable.get("thread_id")
         )
+    # DALTON-HOOK(computer-cli-tokens-off): accept thread handles alongside UUIDs in manage_threads.
+    if thread_id and isinstance(thread_id := await resolve_thread_ref(user_id, thread_id, tool_call_id), Command):
+        return thread_id
     if action == "stop":
         return await threads_stop(
             user_id,
