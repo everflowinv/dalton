@@ -227,19 +227,26 @@ def house_model_status(workspace: Path) -> dict[str, Any]:
     return status
 
 
-def _load_tracker_config() -> Any:
-    path = Path(__file__).resolve().parent / "tracker_config.py"
-    name = "dalton_bullbear_tracker_config"
-    cached = sys.modules.get(name)
+def _load_sibling(filename: str, module_name: str, missing_code: str) -> Any:
+    path = Path(__file__).resolve().parent / filename
+    cached = sys.modules.get(module_name)
     if cached is not None and getattr(cached, "__file__", None) == str(path):
         return cached
-    spec = importlib.util.spec_from_file_location(name, path)
+    spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
-        raise CollectError("tracker_config_missing", f"找不到共享配置模块 {path}")
+        raise CollectError(missing_code, f"找不到同目录模块 {path}")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
+    sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _load_tracker_config() -> Any:
+    return _load_sibling("tracker_config.py", "dalton_bullbear_tracker_config", "tracker_config_missing")
+
+
+def _load_state() -> Any:
+    return _load_sibling("state.py", "dalton_bullbear_tracker_state", "state_module_missing")
 
 
 LEGACY_VERBATIM_TICKERS = frozenset({"MSFT", "META", "AMZN", "GOOGL"})
@@ -770,14 +777,6 @@ def fail(status: str, message: str, **extra: Any) -> int:
     return emit(body, 2)
 
 
-def _inside(workspace: Path, target: Path) -> bool:
-    try:
-        target.resolve().relative_to(workspace.resolve())
-    except (OSError, ValueError):
-        return False
-    return True
-
-
 def _reject_openclaw(path: Path) -> None:
     try:
         resolved = path.resolve()
@@ -803,30 +802,32 @@ def assert_no_escaping_symlinks(workspace: Path, root: Path) -> None:
     """工作区里 research/tracker 和 data/consensus 的符号链接不能指向外面。"""
     if not root.exists():
         return
-    if root.is_symlink() and not _inside(workspace, root):
+    state_mod = _load_state()
+    if root.is_symlink() and not state_mod._inside(workspace, root):
         raise CollectError("symlink_escape", f"目录指向工作区外：{root}")
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         for name in list(dirnames) + list(filenames):
             cand = Path(dirpath) / name
-            if cand.is_symlink() and not _inside(workspace, cand):
+            if cand.is_symlink() and not state_mod._inside(workspace, cand):
                 raise CollectError("symlink_escape", f"符号链接指向工作区外：{cand}")
 
 
 def ensure_relative(workspace: Path, relative: Path) -> Path:
     if relative.is_absolute() or ".." in relative.parts:
         raise CollectError("path_escape", f"拒绝越出工作区的路径：{relative}")
+    state_mod = _load_state()
     current = workspace
     for part in relative.parts:
         if part in ("", ".", ".."):
             raise CollectError("path_escape", f"拒绝越出工作区的路径：{relative}")
         current = current / part
-        if current.is_symlink() and not _inside(workspace, current):
+        if current.is_symlink() and not state_mod._inside(workspace, current):
             raise CollectError("symlink_escape", f"符号链接指向工作区外：{current}")
         if current.is_symlink():
             current = current.resolve()
-            if not _inside(workspace, current):
+            if not state_mod._inside(workspace, current):
                 raise CollectError("symlink_escape", f"符号链接指向工作区外：{relative}")
-    if not _inside(workspace, current):
+    if not state_mod._inside(workspace, current):
         raise CollectError("path_escape", f"拒绝越出工作区的路径：{relative}")
     return current
 
@@ -844,22 +845,16 @@ def parse_day(value: str, label: str) -> str:
         raise CollectError("bad_date", f"{label} 需要 YYYY-MM-DD") from exc
 
 
-def atomic_write_text(workspace: Path, path: Path, text: str) -> None:
-    if not _inside(workspace, path.parent):
-        raise CollectError("path_escape", f"拒绝写入工作区外：{path}")
-    if path.is_symlink():
-        raise CollectError("symlink_escape", f"拒绝透过符号链接写入：{path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
-    with tmp.open("w", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+def _atomic_write_text(workspace: Path, path: Path, text: str) -> None:
+    state_mod = _load_state()
+    try:
+        state_mod.atomic_write_text(workspace, path, text)
+    except state_mod.StateError as exc:
+        raise CollectError(exc.status, exc.message) from exc
 
 
 def atomic_write_json(workspace: Path, path: Path, obj: Any) -> None:
-    atomic_write_text(
+    _atomic_write_text(
         workspace,
         path,
         json.dumps(obj, ensure_ascii=False, indent=2, default=str) + "\n",
@@ -870,7 +865,7 @@ def atomic_write_json(workspace: Path, path: Path, obj: Any) -> None:
 def workspace_lock(workspace: Path, tracker: Path) -> Iterator[None]:
     tracker.mkdir(parents=True, exist_ok=True)
     lock_path = tracker / collect_lock_name()
-    if not _inside(workspace, lock_path):
+    if not _load_state()._inside(workspace, lock_path):
         raise CollectError("path_escape", "锁文件越出工作区")
     handle = lock_path.open("a+")
     try:
@@ -2190,7 +2185,7 @@ def collect_internal(
         relative = Path("research") / "tracker" / run_dir.name / "excerpts" / f"{_safe_doc_name(doc_id)}.txt"
         target = ensure_relative(workspace, relative)
         header = f"{doc_id} | {info.get('date')} | {info.get('title')} | {info.get('from')}\n\n"
-        atomic_write_text(workspace, target, header + excerpt_text)
+        _atomic_write_text(workspace, target, header + excerpt_text)
         info["excerpt_file"] = relative.as_posix()
         new[doc_id] = info
 
@@ -2343,7 +2338,7 @@ def collect_optional_wechat_mp(
         relative = Path("research") / "tracker" / run_dir.name / "excerpts" / f"{_safe_doc_name(doc_id)}.txt"
         target = ensure_relative(workspace, relative)
         header = f"{doc_id} | {info.get('date')} | {info.get('title')} | {info.get('from')}\n\n"
-        atomic_write_text(workspace, target, header + excerpt_text)
+        _atomic_write_text(workspace, target, header + excerpt_text)
         info["excerpt_file"] = relative.as_posix()
         new[doc_id] = info
 
@@ -3684,7 +3679,12 @@ def _previous_snapshot(
             full = ensure_relative(workspace, Path(hint))
         except CollectError:
             full = None
-        if full is not None and _inside(consensus_dir, full) and full.resolve() != current.resolve() and full.is_file():
+        if (
+            full is not None
+            and _load_state()._inside(consensus_dir, full)
+            and full.resolve() != current.resolve()
+            and full.is_file()
+        ):
             safe_hint = hint
     loaded = _g.latest_previous_snapshot(consensus_dir, current, safe_hint, workspace)
     return loaded if isinstance(loaded, dict) else None
@@ -3978,7 +3978,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         if existing is not None:
             md_path = paths["tracker"] / run_id / "packet.md"
             if not md_path.exists():
-                atomic_write_text(workspace, md_path, render_packet_md(existing))
+                _atomic_write_text(workspace, md_path, render_packet_md(existing))
             return emit(_summary(workspace, existing, True, rules_path=rules_path))
         any_connector_source = (
             (_source_enabled(cfg, "internal") and bool(_effective_internal_routes(cfg)))
@@ -4201,7 +4201,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
             }
         paths["consensus"].mkdir(parents=True, exist_ok=True)
         atomic_write_json(workspace, snap_path, consensus)
-        atomic_write_text(workspace, run_dir / "packet.md", render_packet_md(packet))
+        _atomic_write_text(workspace, run_dir / "packet.md", render_packet_md(packet))
         atomic_write_json(workspace, run_dir / "packet.json", packet)
         after = {
             "seen": paths["seen"].read_text(encoding="utf-8") if paths["seen"].exists() else None,
