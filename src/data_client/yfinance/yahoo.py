@@ -17,6 +17,11 @@ from typing import Any
 import yfinance as yf
 from market_protocol import AssetClass, to_canonical, vendor_spelling
 
+try:  # DALTON-HOOK(market-data-fallback)
+    from src.dalton.yahoo_cooldown import note_yahoo_error as _note_yahoo_error
+except ModuleNotFoundError:
+    _note_yahoo_error = None
+
 _FX_CURRENCIES = frozenset({  # DALTON-HOOK(market-data-fallback)
     "AED", "ARS", "AUD", "BRL", "CAD", "CHF", "CLP", "CNH", "CNY", "COP",
     "CZK", "DKK", "EGP", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR",
@@ -376,6 +381,8 @@ def yahoo_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
             row["symbol"]: row for row in payload["quoteResponse"]["result"]
             if isinstance(row, dict) and isinstance(row.get("symbol"), str) and row["symbol"] in requested
         }
-    except Exception:
+    except Exception as exc:
+        if _note_yahoo_error is not None:  # DALTON-HOOK(market-data-fallback)
+            _note_yahoo_error(exc)
         logger.warning("yfinance.snapshot.no_quotes | count=%d", len(symbols), exc_info=True)
         return {}

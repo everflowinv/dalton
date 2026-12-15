@@ -26,6 +26,11 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+from src.dalton.yahoo_cooldown import (
+    YahooRateLimited,
+    is_yahoo_rate_limited,
+    note_yahoo_error,
+)
 from src.data_client.financial_data_provider import _close_all
 from src.data_client.fmp.fmp_client import FMPRequestError, FmpQuotaExhausted
 
@@ -53,6 +58,11 @@ def yfinance_only() -> Iterator[None]:
 
 # Quota (429), plan (402), and a key FMP refuses (401/403).
 _ACCOUNT_STATUSES = frozenset({401, 402, 403, 429})
+
+_YAHOO_COOLDOWN_SKIP_FMP_METHODS = frozenset({
+    "get_company_profile",
+    "get_realtime_quote",
+})
 
 
 def fmp_cannot_answer(exc: BaseException) -> bool:
@@ -174,8 +184,19 @@ class FallbackFinancialSource:
         try:
             result = await getattr(self._yfinance, method)(*args, **kwargs)
         except Exception as yf_exc:
+            note_yahoo_error(yf_exc)
             if _yfinance_only.get():
                 raise
+            if method in _YAHOO_COOLDOWN_SKIP_FMP_METHODS and is_yahoo_rate_limited():
+                logger.warning(
+                    "financial_data.fallback | method=%s skipping fmp (yahoo rate-limited) error=%s",
+                    method,
+                    type(yf_exc).__name__,
+                )
+                if method == "get_company_profile":
+                    raise yf_exc
+                self._mark_served_by(self._fallback_name)
+                return []
             # Type only: the arguments may be a user's search text.
             logger.warning(
                 "financial_data.fallback | method=%s from=yfinance to=fmp error=%s",
@@ -198,6 +219,17 @@ class FallbackFinancialSource:
         if _answered(result, quote=method in _QUOTE_METHODS) or _yfinance_only.get():
             self._mark_served_by(self._fallback_name)
             return result
+        if method in _YAHOO_COOLDOWN_SKIP_FMP_METHODS and is_yahoo_rate_limited():
+            logger.warning(
+                "financial_data.fallback | method=%s reason=empty skipping fmp (yahoo rate-limited)",
+                method,
+            )
+            if method == "get_company_profile":
+                raise YahooRateLimited(
+                    "Yahoo Finance is rate-limited; skipping FMP profile fallback"
+                )
+            self._mark_served_by(self._fallback_name)
+            return []
         logger.warning(
             "financial_data.fallback | method=%s from=yfinance reason=empty to=fmp",
             method,

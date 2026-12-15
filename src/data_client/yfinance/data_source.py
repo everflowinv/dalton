@@ -49,6 +49,11 @@ from src.dalton.extended_hours import (  # DALTON-HOOK(extended-hours-quotes)
     is_pre_market_eligible,
 )
 
+try:  # DALTON-HOOK(market-data-fallback)
+    from src.dalton.yahoo_cooldown import note_yahoo_error as _note_yahoo_error
+except ModuleNotFoundError:
+    _note_yahoo_error = None
+
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
@@ -445,7 +450,9 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
             snap["previous_close_date"] = prev_close_date
             snap["previous_close_confirmed"] = prev_close_confirmed
         return enrich_yfinance_snapshot_extended_hours(snap, sym, ticker)  # DALTON-HOOK(extended-hours-quotes)
-    except Exception:
+    except Exception as exc:
+        if _note_yahoo_error is not None:  # DALTON-HOOK(market-data-fallback)
+            _note_yahoo_error(exc)
         logger.warning("yfinance.snapshot.failed | symbol=%s", sym, exc_info=True)
         return None
 

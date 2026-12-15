@@ -44,6 +44,13 @@ from market_protocol.enums import AssetClass
 
 from .fmp_client import FMPClient, fmp_key_fingerprint  # DALTON-HOOK(deployment-credentials): key-fingerprint cache bucketing
 
+try:  # DALTON-HOOK(market-data-fallback)
+    from src.dalton.yahoo_cooldown import (
+        should_skip_fmp_on_yahoo_rate_limit as _should_skip_fmp_on_yahoo_rate_limit,
+    )
+except ModuleNotFoundError:
+    _should_skip_fmp_on_yahoo_rate_limit = None
+
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
@@ -318,6 +325,8 @@ class FMPDataSource:
         are not available from FMP and returned as None — the frontend
         gracefully hides them when absent.
         """
+        if _should_skip_fmp_on_yahoo_rate_limit is not None and _should_skip_fmp_on_yahoo_rate_limit("snapshot"):  # DALTON-HOOK(market-data-fallback)
+            return []
         api_symbols: list[str] = []
         refused: ValueError | None = None
         for s in symbols:

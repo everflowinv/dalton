@@ -5,15 +5,18 @@ from yfinance.data import YfData
 from yfinance.exceptions import YFRateLimitError
 
 import src.data_client.yfinance  # noqa: F401  (installs the wrapper)
+from src.dalton import yahoo_cooldown as yc
 from src.dalton.yfinance_crumb import _forget_crumb_on_rate_limit, install
 
 
 @pytest.fixture
-def data():
+def data(monkeypatch):
+    monkeypatch.setattr(yc, "_yahoo_rate_limited_until", 0.0)
     yf_data = YfData()
     saved = yf_data._crumb
     yield yf_data
     yf_data._crumb = saved
+    monkeypatch.setattr(yc, "_yahoo_rate_limited_until", 0.0)
 
 
 def _fetch_storing(body, *, rate_limited):
@@ -34,6 +37,7 @@ def test_a_rate_limited_fetch_leaves_no_crumb(data, body):
     with pytest.raises(YFRateLimitError):
         fetch(data)
     assert data._crumb is None
+    assert yc.is_yahoo_rate_limited()
 
 
 def test_a_good_fetch_keeps_its_crumb(data):
@@ -42,6 +46,7 @@ def test_a_good_fetch_keeps_its_crumb(data):
     )
     assert fetch(data) == "aB3dE5fG7hI"
     assert data._crumb == "aB3dE5fG7hI"
+    assert not yc.is_yahoo_rate_limited()
 
 
 def test_importing_the_data_source_wraps_both_fetchers_once():
