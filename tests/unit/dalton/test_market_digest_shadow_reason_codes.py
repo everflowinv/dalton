@@ -1505,15 +1505,18 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
             if "/user_mailboxes/me/" in url:
                 return 200, {"code": 0, "data": {"items": ["fm-l513-1"], "has_more": False, "page_token": ""}}
             return 200, {"code": 0, "data": {"items": [], "has_more": False, "page_token": ""}}
-        if "/messages/fm-l513-1" in url:
+        if method == "POST" and url.endswith("/messages/batch_get"):
+            assert body == {"format": "full", "message_ids": ["fm-l513-1"]}
             return 200, {
                 "code": 0,
                 "data": {
-                    "message": {
-                        "message_id": "fm-l513-1",
-                        "internal_date": str(msg_ts_ms),
-                        "raw": raw_eml_b64,
-                    }
+                    "messages": [
+                        {
+                            "message_id": "fm-l513-1",
+                            "internal_date": str(msg_ts_ms),
+                            "raw": raw_eml_b64,
+                        }
+                    ]
                 },
             }
         return 404, {"code": -1, "error": "unexpected_url"}
@@ -2269,5 +2272,106 @@ async def test_formal_mail_token_exchange_still_requires_running_even_within_gra
             )
     assert exc_info.value.code == "execution_not_running"
     assert exc_info.value.status_code == 403
+
+
+def test_uds_proxy_get_message_uses_batch_get_full_and_errors_when_missing() -> None:
+    proxy_mod = _load_module("test_uds_proxy_batch_get", SCRIPTS_DIR / "feishu_mail_uds_proxy.py")
+    fmi = _load_module("test_fmi_batch_get", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
+
+    raw_eml = b"From: analyst@gs.com\r\nSubject: Batch\r\nMessage-ID: <bg-1@gs.com>\r\n\r\nBody"
+    raw_b64 = base64.urlsafe_b64encode(raw_eml).decode("ascii").rstrip("=")
+    seen: list[tuple[str, str, Any]] = []
+
+    def _fake_http_json(
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: dict[str, Any] | None = None,
+        timeout: float = 25.0,
+    ) -> tuple[int, dict[str, Any]]:
+        _ = (headers, timeout)
+        seen.append((method, url, dict(body) if isinstance(body, dict) else body))
+        if isinstance(body, dict) and body.get("message_ids") == ["fm-1"]:
+            return 200, {
+                "code": 0,
+                "data": {
+                    "messages": [
+                        {"message_id": "fm-other", "internal_date": "1732751000000"},
+                        {"message_id": "fm-1", "internal_date": "1732752000000", "raw": raw_b64},
+                    ]
+                },
+            }
+        return 200, {"code": 0, "data": {"messages": [{"message_id": "fm-other"}]}}
+
+    http_json = create_autospec(proxy_mod._default_http_json, side_effect=_fake_http_json)
+    bundle = {
+        **_user_bundle(),
+        "mode": "dual_feishu",
+        "public_mailbox": {
+            "tenant_access_token": "tenant-at-SECRET",
+            "expires_at": 1_700_007_200.0,
+            "mailbox_id": "pub@example.com",
+        },
+    }
+    proxy = proxy_mod.FeishuMailReadOnlyUdsProxy(bundle, http_json_fn=http_json)
+
+    # Personal mailbox -> POST /user_mailboxes/me/messages/batch_get
+    ok_resp = proxy.handle_request(
+        {
+            "session_secret": proxy._session_secret,
+            "action": "get_message",
+            "mailbox": "user",
+            "params": {"message_id": "fm-1"},
+        }
+    )
+    assert ok_resp["ok"] is True
+    assert ok_resp["data"]["message"]["message_id"] == "fm-1"
+    assert ok_resp["data"]["message"]["raw"] == raw_b64
+    assert seen[-1] == (
+        "POST",
+        f"{proxy_mod.FEISHU_MAIL_V1_BASE}/user_mailboxes/me/messages/batch_get",
+        {"format": "full", "message_ids": ["fm-1"]},
+    )
+
+    # Public mailbox -> POST /user_mailboxes/pub%40example.com/messages/batch_get
+    pub_resp = proxy.handle_request(
+        {
+            "session_secret": proxy._session_secret,
+            "action": "get_message",
+            "mailbox": "public",
+            "params": {"message_id": "fm-1"},
+        }
+    )
+    assert pub_resp["ok"] is True
+    assert pub_resp["data"]["message"]["raw"] == raw_b64
+    assert seen[-1] == (
+        "POST",
+        f"{proxy_mod.FEISHU_MAIL_V1_BASE}/user_mailboxes/pub%40example.com/messages/batch_get",
+        {"format": "full", "message_ids": ["fm-1"]},
+    )
+
+    # Missing message_id in batch_get response -> 404 feishu_upstream_error -> client RetryableMessageError(http_404)
+    miss_resp = proxy.handle_request(
+        {
+            "session_secret": proxy._session_secret,
+            "action": "get_message",
+            "mailbox": "user",
+            "params": {"message_id": "fm-missing"},
+        }
+    )
+    assert miss_resp == {
+        "ok": False,
+        "status": 404,
+        "feishu_code": None,
+        "code": "feishu_upstream_error",
+    }
+
+    client = fmi.FeishuMailProxyClient({"has_user_mailbox": True, "uds_socket_path": "/nonexistent"})
+    client.call = create_autospec(client.call, return_value=miss_resp)
+    with pytest.raises(fmi.RetryableMessageError) as ei:
+        client.get_message("user", "fm-missing")
+    assert ei.value.reason_code == "http_404"
+
 
 

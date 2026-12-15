@@ -604,7 +604,10 @@ class FeishuMailReadOnlyUdsProxy:
             if err is not None:
                 return err
 
-        # Build locked read-only Feishu Mail v1 GET URL
+        # Build locked read-only Feishu Mail v1 request (batch_get uses POST to fetch raw .eml)
+        method = "GET"
+        req_body: dict[str, Any] | None = None
+        requested_message_id: str | None = None
         try:
             if action == "list_folders":
                 url = f"{self._feishu_base_url}/user_mailboxes/{encoded_mailbox}/folders"
@@ -619,8 +622,10 @@ class FeishuMailReadOnlyUdsProxy:
                     q["page_token"] = str(params["page_token"]).strip()
                 url = f"{self._feishu_base_url}/user_mailboxes/{encoded_mailbox}/messages?{urlencode(q)}"
             elif action == "get_message":
-                mid = quote(_validate_segment(params.get("message_id"), "message_id"), safe="")
-                url = f"{self._feishu_base_url}/user_mailboxes/{encoded_mailbox}/messages/{mid}"
+                requested_message_id = _validate_segment(params.get("message_id"), "message_id")
+                method = "POST"
+                url = f"{self._feishu_base_url}/user_mailboxes/{encoded_mailbox}/messages/batch_get"
+                req_body = {"format": "full", "message_ids": [requested_message_id]}
             elif action == "get_attachment_download_url":
                 self._enforce_attachment_rate_limit()
                 mid = quote(_validate_segment(params.get("message_id"), "message_id"), safe="")
@@ -647,7 +652,11 @@ class FeishuMailReadOnlyUdsProxy:
                 "Authorization": f"Bearer {tok}",
                 "Accept": "application/json",
             }
-            status, payload = self._http_json("GET", url, headers=headers, timeout=25.0)
+            if req_body is not None:
+                headers["Content-Type"] = "application/json; charset=utf-8"
+                status, payload = self._http_json(method, url, headers=headers, body=req_body, timeout=25.0)
+            else:
+                status, payload = self._http_json(method, url, headers=headers, timeout=25.0)
             raw_code = payload.get("code")
             feishu_code: int | None = None
             if isinstance(raw_code, int) and not isinstance(raw_code, bool):
@@ -667,6 +676,23 @@ class FeishuMailReadOnlyUdsProxy:
                     upstream_err["detail"] = transport_error
                 return upstream_err
             data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            if action == "get_message":
+                assert requested_message_id is not None
+                messages = data.get("messages")
+                matched_msg: dict[str, Any] | None = None
+                if isinstance(messages, list):
+                    for item in messages:
+                        if isinstance(item, Mapping) and str(item.get("message_id") or "").strip() == requested_message_id:
+                            matched_msg = dict(item)
+                            break
+                if matched_msg is None:
+                    return {
+                        "ok": False,
+                        "status": 404,
+                        "feishu_code": None,
+                        "code": "feishu_upstream_error",
+                    }
+                return {"ok": True, "status": 200, "data": {"message": matched_msg}}
             if action == "get_attachment_download_url" and params.get("download_bytes") is True:
                 urls = data.get("download_urls") or []
                 first_url = ""
