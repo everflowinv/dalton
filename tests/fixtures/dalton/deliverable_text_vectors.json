@@ -86,6 +86,94 @@
       ],
       "expected_text": "前半段后半段",
       "expected_saw_business_tool_call": false
+    },
+    {
+      "name": "bot_single_posted_bubble_ignores_hidden_closing_prose",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-post-1", "tool_calls": [{"id": "tc-post-1", "name": "send_message", "args": {"text": "核心结论：Q3 营收超预期。"}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-post-1", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "message_chunk", "data": {"agent": "main", "id": "m-close", "content_type": "text", "content": "已回复完毕。"}}
+      ],
+      "expected_text": "核心结论：Q3 营收超预期。",
+      "expected_saw_business_tool_call": true
+    },
+    {
+      "name": "bot_multi_bubble_out_of_order_results_preserve_call_order",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-posts", "tool_calls": [
+          {"id": "tc-p1", "name": "send_message", "args": {"text": "第一条气泡：先看收入。"}},
+          {"id": "tc-p2", "name": "send_message", "args": {"text": "第二条气泡：再看利润率。"}}
+        ]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-p2", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-p1", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "message_chunk", "data": {"agent": "main", "id": "m-close", "content_type": "text", "content": "隐藏收尾短句"}}
+      ],
+      "expected_text": "第一条气泡：先看收入。\n\n第二条气泡：再看利润率。",
+      "expected_saw_business_tool_call": true
+    },
+    {
+      "name": "bot_posted_nothing_live_run_end_suppresses_closing_prose_and_notice",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-tool", "tool_calls": [{"id": "tc-work", "name": "sec_query", "args": {}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-work", "content": "no updates"}},
+        {"event": "message_chunk", "data": {"agent": "main", "id": "m-close", "content_type": "text", "content": "已检查完毕，无新增事项。"}},
+        {"event": "run_end", "data": {"outcome": "completed", "posted_nothing": true}}
+      ],
+      "expected_text": "",
+      "expected_saw_business_tool_call": false
+    },
+    {
+      "name": "bot_posted_nothing_replay_user_message_suppresses_closing_prose_and_notice",
+      "events": [
+        {"event": "user_message", "data": {"turn_index": 3, "run_id": "run-silent-3", "posted_nothing": true, "content": "后台定时检查"}},
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-tool", "tool_calls": [{"id": "tc-work", "name": "sec_query", "args": {}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-work", "content": "ok"}},
+        {"event": "message_chunk", "data": {"agent": "main", "id": "m-close", "content_type": "text", "content": "静默结束，无需打扰。"}}
+      ],
+      "expected_text": "",
+      "expected_saw_business_tool_call": false
+    },
+    {
+      "name": "bot_outbound_send_message_with_target_not_collected_as_bubble",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-out", "tool_calls": [{"id": "tc-out", "name": "send_message", "args": {"target": "feishu:oc_group_1", "text": "发给外群的简报"}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-out", "content": "status: sent", "artifact": {"type": "message_delivery", "status": "sent"}}}
+      ],
+      "expected_text": "",
+      "expected_saw_business_tool_call": true
+    },
+    {
+      "name": "bot_posted_bubbles_resolve_sandbox_images_with_per_message_priority",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-img-1", "tool_calls": [{"id": "tc-img-1", "name": "send_message", "args": {"text": "首图：\n![价格图](charts/price.png)"}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-img-1", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-img-2", "tool_calls": [{"id": "tc-img-2", "name": "send_message", "args": {"text": "更新图：\n![价格图](charts/price.png)\n![营收图](charts/rev.png)"}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-img-2", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "run_end", "data": {
+          "outcome": "completed",
+          "images": {
+            "charts/price.png": "https://cdn.example/v2.png",
+            "charts/rev.png": "https://cdn.example/rev.png"
+          },
+          "images_by_message": {
+            "m-img-1": {"charts/price.png": "https://cdn.example/v1.png"},
+            "m-img-2": {"charts/price.png": "https://cdn.example/v2.png"}
+          }
+        }}
+      ],
+      "expected_text": "首图：\n![价格图](https://cdn.example/v1.png)\n\n更新图：\n![价格图](https://cdn.example/v2.png)\n![营收图](https://cdn.example/rev.png)",
+      "expected_saw_business_tool_call": true
+    },
+    {
+      "name": "bot_retried_attempt_discarded_bubble_ignored_in_favor_of_retry_reply",
+      "events": [
+        {"event": "tool_calls", "data": {"agent": "main", "id": "m-retry-old", "tool_calls": [{"id": "tc-old-post", "name": "send_message", "args": {"text": "旧尝试气泡"}}]}},
+        {"event": "tool_call_result", "data": {"agent": "main", "tool_call_id": "tc-old-post", "content": "status: sent", "artifact": {"type": "conversation_message"}}},
+        {"event": "message_discarded", "data": {"agent": "main", "id": "m-retry-old"}},
+        {"event": "message_chunk", "data": {"agent": "main", "id": "m-retry-new", "content_type": "text", "content": "重试后的正式正文。"}}
+      ],
+      "expected_text": "重试后的正式正文。",
+      "expected_saw_business_tool_call": true
     }
   ]
 }

@@ -150,26 +150,27 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
         return RunAnswer()
-    # DALTON-HOOK(deliverable-text): delegate final deliverable text extraction (with replay_facts image map) to unified Dalton extractor;
-    # the run's own final text is its result and the send is only the fallback (resolve_automation_final_text), unlike the docstring above.
-    from src.dalton.channels.deliverable_text import cache_run_turn_messages, extract_deliverable_text_from_messages
-    from src.server.services.runs.finalization import settled_run
-
-    cache_run_turn_messages(thread_id, run_id, turn.messages)
-    if posted := posted_in(turn.messages):
+    # DALTON-HOOK(deliverable-text): cache turn messages, load settled_run images/drew_nothing, and exclude retried attempts before upstream posted_in
+    from src.dalton.channels.deliverable_text import extract_deliverable_text_from_messages, prepare_automation_turn_messages, resolve_posted_message_images
+    messages, image_url_map, drew_nothing = await prepare_automation_turn_messages(thread_id, run_id, turn.messages)
+    if drew_nothing:
+        sent = _result_sent(messages, ())
+        return RunAnswer(text=None, sent=sent[1] if sent else None)
+    if posted := posted_in(messages):
         posted_ids = dict(posted)
-        sent = _result_sent(turn.messages, posted_ids)
+        sent = _result_sent(messages, posted_ids)
         # A run that ended on a post here gave its reply as all its posts:
         # the chats are owed the whole of it, not its last message.
         if sent is not None and sent[0] in posted_ids:
             sent = None
         return RunAnswer(
-            text=reply_text([text for _, text in posted], ""),
+            text=reply_text(resolve_posted_message_images(messages, posted, image_url_map), ""),  # DALTON-HOOK(deliverable-text)
             sent=sent[1] if sent else None,
         )
-    sent = _result_sent(turn.messages)
-    image_url_map, _ = await settled_run(run_id)
+    sent = _result_sent(messages)
+    # DALTON-HOOK(deliverable-text): delegate final deliverable text extraction (with replay_facts image map) to unified Dalton extractor;
+    # the run's own final text is its result and the send is only the fallback (resolve_automation_final_text), unlike the docstring above.
     extracted = extract_deliverable_text_from_messages(
-        turn.messages, resolve_images=True, image_url_map=image_url_map
+        messages, resolve_images=True, image_url_map=image_url_map
     )
     return RunAnswer(text=extracted.text or None, sent=sent[1] if sent else None)
