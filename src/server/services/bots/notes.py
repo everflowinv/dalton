@@ -34,6 +34,8 @@ import secrets
 
 from pydantic import BaseModel, Field
 
+from src.dalton.llm.complete import complete_user_background  # DALTON-HOOK(bot-background-billing)
+
 from src.server.database import bots as bots_db
 
 logger = logging.getLogger(__name__)
@@ -177,15 +179,13 @@ async def keep_notes_current(bot_id: str, user_id: str, thread_id: str) -> None:
 async def _written(llm_service, user_id: str, current: str, messages: list[str]) -> str | None:
     """The notes the call writes, or None on any failure or an empty answer."""
     try:
-        result = await asyncio.wait_for(
-            llm_service.complete(
-                user_id=user_id,
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=build_user_prompt(current, messages),
-                response_schema=BotNotesSchema,
-                slot="background",
-            ),
-            timeout=_LLM_TIMEOUT_S,
+        result = await complete_user_background(  # DALTON-HOOK(bot-background-billing)
+            llm_service, purpose="bot_notes", timeout_s=_LLM_TIMEOUT_S,
+            user_id=user_id,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=build_user_prompt(current, messages),
+            response_schema=BotNotesSchema,
+            slot="background",
         )
     except asyncio.CancelledError:
         raise

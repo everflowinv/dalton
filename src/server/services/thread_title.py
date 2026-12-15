@@ -16,6 +16,8 @@ from datetime import datetime, timezone as dt_timezone
 
 from pydantic import BaseModel, Field
 
+from src.dalton.llm.complete import complete_user_background  # DALTON-HOOK(bot-background-billing)
+
 from src.server.database.conversation import update_thread_title_cas
 from src.server.utils.thread_stamp import message_to_title
 from src.utils.timezone_utils import zone_or_none
@@ -164,15 +166,13 @@ async def generate_thread_title(
     words: object = None
     title = ""
     try:
-        result = await asyncio.wait_for(
-            llm_service.complete(
-                user_id=user_id,
-                system_prompt=_build_system_prompt(timezone, handled=handled),
-                user_prompt=_build_user_prompt(first_query),
-                response_schema=HandledThreadTitleSchema if handled else ThreadTitleSchema,
-                slot="background",
-            ),
-            timeout=_LLM_TIMEOUT_S,
+        result = await complete_user_background(  # DALTON-HOOK(bot-background-billing)
+            llm_service, purpose="thread_title", timeout_s=_LLM_TIMEOUT_S,
+            user_id=user_id,
+            system_prompt=_build_system_prompt(timezone, handled=handled),
+            user_prompt=_build_user_prompt(first_query),
+            response_schema=HandledThreadTitleSchema if handled else ThreadTitleSchema,
+            slot="background",
         )
         words = getattr(result, "handle", None) if handled else None
         title = _sanitize_title(getattr(result, "title", ""))

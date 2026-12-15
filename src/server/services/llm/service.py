@@ -155,6 +155,10 @@ class LLMService:
                     },
                 )
 
+        # DALTON-HOOK(bot-background-billing): admit and claim journal with the resolved model before sending.
+        from src.dalton.llm.complete import notify_resolved_complete_model
+        await notify_resolved_complete_model(model_name if user_id is None else effective_model, llm)
+
         # DALTON-HOOK(oauth-refresh-direct): this is the server-side one-shot
         # path (titles, extractions, probes via LLMService) — no resilience
         # middleware here, so a mid-session OAuth 401 rebuilds the client once

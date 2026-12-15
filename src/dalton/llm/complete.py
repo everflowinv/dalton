@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import nullcontext
+from collections.abc import Awaitable, Callable
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import time
 import hashlib
 import json
@@ -80,6 +82,36 @@ class JournalConflict(JournalError):
 
 class BudgetExhaustedError(JournalError):
     """Daily cash budget or scoped task cap is exhausted."""
+
+
+class _EarlyDaltonCompleteResult(Exception):
+    """Internal control-flow signal raised by the pre-send gate before provider send."""
+
+    def __init__(self, result: DaltonCompleteResult) -> None:
+        super().__init__(result.status)
+        self.result = result
+
+
+_PRE_SEND_MODEL_GATE: ContextVar[Callable[[str, Any], Awaitable[None]] | None] = ContextVar(
+    "dalton_complete_pre_send_model_gate",
+    default=None,
+)
+
+
+@contextmanager
+def _bind_pre_send_model_gate(callback: Callable[[str, Any], Awaitable[None]]):
+    token = _PRE_SEND_MODEL_GATE.set(callback)
+    try:
+        yield
+    finally:
+        _PRE_SEND_MODEL_GATE.reset(token)
+
+
+async def notify_resolved_complete_model(model_name: str, llm_client: Any = None) -> None:
+    """Invoke the active ``dalton_complete`` pre-send gate with the resolved model and client."""
+    gate = _PRE_SEND_MODEL_GATE.get()
+    if gate is not None:
+        await gate(model_name, llm_client)
 
 
 def ensure_agent_runtime() -> None:
@@ -1914,6 +1946,7 @@ async def dalton_complete(
     enforce_cash_budget: bool | None = None,
     journal_trace: dict[str, Any] | None = None,
     deadline: float | None = None,
+    use_slot_default: bool = False,
 ) -> DaltonCompleteResult:
     """Execute a server-side one-shot LLM call with budget gating and Postgres journal idempotency (G1.3, P0N.7).
 
@@ -1968,6 +2001,7 @@ async def dalton_complete(
             enforce_cash_budget=enforce_cash_budget,
             journal_trace=journal_trace,
             deadline=deadline,
+            use_slot_default=use_slot_default,
         )
 
 
@@ -2003,13 +2037,16 @@ async def _dalton_complete_impl(
     enforce_cash_budget: bool | None = None,
     journal_trace: dict[str, Any] | None = None,
     deadline: float | None = None,
+    use_slot_default: bool = False,
 ) -> DaltonCompleteResult:
     if journal_trace is not None:
         journal_trace["handled"] = True
         journal_trace["provider_call_entered"] = False
         journal_trace.setdefault("call_records", [])
-    effective_model = (model or request_model or "").strip()
-    if not effective_model:
+    explicit_model = (model or request_model or "").strip()
+    defer_model_resolution = bool(use_slot_default and not explicit_model)
+    effective_model = explicit_model
+    if not effective_model and not defer_model_resolution:
         try:
             from src.dalton.llm.role_policy import _load_default_agent_config
 
@@ -2031,7 +2068,7 @@ async def _dalton_complete_impl(
                 ).strip()
             except Exception:
                 pass
-    if not effective_model:
+    if not effective_model and not defer_model_resolution:
         raise ValueError(
             f"默认模型未配置（slot={slot}，请在 agent_config.dalton.yaml / dalton.yaml 中配置或显式传入 model）"
         )
@@ -2046,44 +2083,94 @@ async def _dalton_complete_impl(
     else:
         llm_user_id = str(credential_user_id).strip() or None
 
-    billing_type, provider, pricing_model_id, pricing_provider = (
-        await _resolve_model_pricing_identity(
-            effective_model,
-            user_id=llm_user_id,
-            ignore_custom_models=ignore_custom_models,
-        )
-    )
-    eff_scope, inv_id, request_hash = _resolve_completion_scope_and_invocation(
-        purpose=purpose,
-        model_key=effective_model,
-        user_prompt=user_prompt,
-        system_prompt=system_prompt,
-        response_schema=response_schema,
-        reasoning_effort=reasoning_effort,
-        slot=slot,
-        scope_ref=scope_ref,
-        workspace_id=workspace_id,
-        thread_id=thread_id,
-        invocation_id=invocation_id,
-    )
+    billing_type = "platform"
+    provider = "unknown"
+    pricing_model_id: str | None = None
+    pricing_provider: str | None = None
+    eff_scope = ""
+    inv_id = ""
+    request_hash = ""
+    existing_row: dict[str, Any] | None = None
+    claimed_row: dict[str, Any] = {"attempt": 1}
+    attempt = 1
+    is_resend = False
+    journal_claimed = False
 
-    # 1. Inspect journal first so cached replays (`done`) and indeterminate/in-flight states
-    #    return immediately without charging or re-sending.
-    action, existing_row = (
-        ("proceed", None)
-        if skip_journal
-        else await inspect_journal_state(
-            inv_id,
-            request_hash=request_hash,
-            stale_after_s=stale_after_s,
-            resend_indeterminate=resend_indeterminate,
-            resend_max_attempts=resend_max_attempts,
-        )
-    )
+    async def _admit_and_claim(
+        model_key: str,
+        resolved_llm: Any = None,
+    ) -> DaltonCompleteResult | None:
+        nonlocal effective_model, billing_type, provider, pricing_model_id, pricing_provider
+        nonlocal eff_scope, inv_id, request_hash, existing_row, claimed_row
+        nonlocal attempt, is_resend, journal_claimed
 
-    if action == "conflict":
-        return _finish(
-            DaltonCompleteResult(
+        resolved_key = str(model_key or "").strip()
+        if not resolved_key:
+            raise ValueError(f"解析后的模型为空（slot={slot}）")
+        effective_model = resolved_key
+
+        from src.dalton.llm.client_identity import extract_client_billing_identity
+
+        client_identity = (
+            extract_client_billing_identity(resolved_llm)
+            if resolved_llm is not None
+            else {}
+        )
+        if (
+            "pricing_model_id" in client_identity
+            and "pricing_provider" in client_identity
+            and "billing_type" in client_identity
+        ):
+            pricing_model_id = client_identity["pricing_model_id"]
+            pricing_provider = client_identity["pricing_provider"]
+            provider = pricing_provider
+            billing_type = client_identity["billing_type"]
+        else:
+            billing_type, provider, pricing_model_id, pricing_provider = (
+                await _resolve_model_pricing_identity(
+                    effective_model,
+                    user_id=llm_user_id,
+                    ignore_custom_models=ignore_custom_models,
+                )
+            )
+            if "pricing_model_id" in client_identity:
+                pricing_model_id = client_identity["pricing_model_id"]
+            if "pricing_provider" in client_identity:
+                pricing_provider = client_identity["pricing_provider"]
+                provider = pricing_provider
+            if "billing_type" in client_identity:
+                billing_type = client_identity["billing_type"]
+
+        eff_scope, inv_id, request_hash = _resolve_completion_scope_and_invocation(
+            purpose=purpose,
+            model_key=effective_model,
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            response_schema=response_schema,
+            reasoning_effort=reasoning_effort,
+            slot=slot,
+            scope_ref=scope_ref,
+            workspace_id=workspace_id,
+            thread_id=thread_id,
+            invocation_id=invocation_id,
+        )
+
+        # 1. Inspect journal first so cached replays (`done`) and indeterminate/in-flight states
+        #    return immediately without charging or re-sending.
+        action, existing_row = (
+            ("proceed", None)
+            if skip_journal
+            else await inspect_journal_state(
+                inv_id,
+                request_hash=request_hash,
+                stale_after_s=stale_after_s,
+                resend_indeterminate=resend_indeterminate,
+                resend_max_attempts=resend_max_attempts,
+            )
+        )
+
+        if action == "conflict":
+            return DaltonCompleteResult(
                 ok=False,
                 status="conflict",
                 model=effective_model,
@@ -2092,42 +2179,39 @@ async def _dalton_complete_impl(
                 invocation_id=inv_id,
                 error_kind="conflict",
                 error=f"Journal invocation_id {inv_id} collided with mismatched request_hash",
-            ),
-            raise_on_error=raise_on_error,
-        )
+            )
 
-    if (
-        action == "done"
-        and existing_row is not None
-        and is_journal_response_replayable(existing_row.get("response"))
-    ):
-        try:
-            await record_journal_replay(inv_id)
-        except Exception as exc:
-            logger.debug("[DaltonComplete] record_journal_replay failed for %s: %s", inv_id, exc)
-        restored_data, restored_text = _deserialize_cached_response(
-            existing_row.get("response"), response_schema
-        )
-        return DaltonCompleteResult(
-            ok=True,
-            status="done",
-            data=restored_data,
-            text=restored_text,
-            model=str(existing_row.get("model_key") or effective_model),
-            provider=existing_row.get("provider") or provider,
-            billing_type=str(existing_row.get("billing_type") or billing_type),
-            usage=existing_row.get("usage") if isinstance(existing_row.get("usage"), dict) else {},
-            cash_usd=0.0,
-            notional_usd=float(Decimal(str(existing_row.get("notional_usd") or "0"))),
-            replayed=True,
-            cached=True,
-            invocation_id=inv_id,
-            attempt=int(existing_row.get("attempt") or 1),
-        )
+        if (
+            action == "done"
+            and existing_row is not None
+            and is_journal_response_replayable(existing_row.get("response"))
+        ):
+            try:
+                await record_journal_replay(inv_id)
+            except Exception as exc:
+                logger.debug("[DaltonComplete] record_journal_replay failed for %s: %s", inv_id, exc)
+            restored_data, restored_text = _deserialize_cached_response(
+                existing_row.get("response"), response_schema
+            )
+            return DaltonCompleteResult(
+                ok=True,
+                status="done",
+                data=restored_data,
+                text=restored_text,
+                model=str(existing_row.get("model_key") or effective_model),
+                provider=existing_row.get("provider") or provider,
+                billing_type=str(existing_row.get("billing_type") or billing_type),
+                usage=existing_row.get("usage") if isinstance(existing_row.get("usage"), dict) else {},
+                cash_usd=0.0,
+                notional_usd=float(Decimal(str(existing_row.get("notional_usd") or "0"))),
+                replayed=True,
+                cached=True,
+                invocation_id=inv_id,
+                attempt=int(existing_row.get("attempt") or 1),
+            )
 
-    if action == "in_flight":
-        return _finish(
-            DaltonCompleteResult(
+        if action == "in_flight":
+            return DaltonCompleteResult(
                 ok=False,
                 status="in_flight",
                 model=effective_model,
@@ -2137,18 +2221,15 @@ async def _dalton_complete_impl(
                 attempt=int((existing_row or {}).get("attempt") or 1),
                 error_kind="in_flight",
                 error="该请求正在由另一个进程执行中，请稍候。",
-            ),
-            raise_on_error=raise_on_error,
-        )
+            )
 
-    # A5: a deadline already past means nothing new can be sent. The journal
-    # above still replayed a finished answer; here, with nothing cached, return
-    # WITHOUT claiming or recording a failure — the 87-batch audit incident had
-    # every past-deadline call claim its journal row and write
-    # DeadlineBeforeSendError into it, painting three healthy models as broken.
-    if deadline is not None and time.monotonic() >= deadline:
-        return _finish(
-            DaltonCompleteResult(
+        # A5: a deadline already past means nothing new can be sent. The journal
+        # above still replayed a finished answer; here, with nothing cached, return
+        # WITHOUT claiming or recording a failure — the 87-batch audit incident had
+        # every past-deadline call claim its journal row and write
+        # DeadlineBeforeSendError into it, painting three healthy models as broken.
+        if deadline is not None and time.monotonic() >= deadline:
+            return DaltonCompleteResult(
                 ok=False,
                 status="failed",
                 model=effective_model,
@@ -2158,13 +2239,10 @@ async def _dalton_complete_impl(
                 attempt=1,
                 error_kind="deadline",
                 error="截止时间已到，未发送请求（journal 中无缓存结果）",
-            ),
-            raise_on_error=raise_on_error,
-        )
+            )
 
-    if action == "indeterminate":
-        return _finish(
-            DaltonCompleteResult(
+        if action == "indeterminate":
+            return DaltonCompleteResult(
                 ok=False,
                 status="indeterminate",
                 model=effective_model,
@@ -2177,37 +2255,34 @@ async def _dalton_complete_impl(
                     "上次请求的结果未确认，供应商可能已计费。"
                     "重新发起可能产生额外费用。用量按实际发出的请求逐次记录，结果未确认的用量单独标记。"
                 ),
-            ),
-            raise_on_error=raise_on_error,
-        )
-
-    # 2. Budget admission check for cash models (unified via resolve_model_billing)
-    from src.dalton.services.team_model_catalog.billing import resolve_model_billing
-
-    is_subscription_call = (
-        billing_type == "oauth"
-        or resolve_model_billing(
-            model_key=effective_model,
-            provider=pricing_provider or (provider if provider != "unknown" else None),
-            model_id=pricing_model_id,
-            billing_type=billing_type,
-        )
-        == "subscription"
-    )
-    should_check_cash_budget = (
-        (not skip_journal) if enforce_cash_budget is None else bool(enforce_cash_budget)
-    )
-    if not is_subscription_call and should_check_cash_budget:
-        try:
-            admitted, err_kind, err_msg = await _check_cash_budget_admission(
-                eff_user_id,
-                thread_id=thread_id,
-                workspace_id=workspace_id,
             )
-        except Exception as exc:
-            logger.error("[DaltonComplete] budget check failed for %s: %s", inv_id, exc)
-            return _finish(
-                DaltonCompleteResult(
+
+        # 2. Budget admission check for cash models (unified via resolve_model_billing)
+        from src.dalton.services.team_model_catalog.billing import resolve_model_billing
+
+        is_subscription_call = (
+            billing_type == "oauth"
+            or resolve_model_billing(
+                model_key=effective_model,
+                provider=pricing_provider or (provider if provider != "unknown" else None),
+                model_id=pricing_model_id,
+                billing_type=billing_type,
+            )
+            == "subscription"
+        )
+        should_check_cash_budget = (
+            (not skip_journal) if enforce_cash_budget is None else bool(enforce_cash_budget)
+        )
+        if not is_subscription_call and should_check_cash_budget:
+            try:
+                admitted, err_kind, err_msg = await _check_cash_budget_admission(
+                    eff_user_id,
+                    thread_id=thread_id,
+                    workspace_id=workspace_id,
+                )
+            except Exception as exc:
+                logger.error("[DaltonComplete] budget check failed for %s: %s", inv_id, exc)
+                return DaltonCompleteResult(
                     ok=False,
                     status="budget_exhausted",
                     model=effective_model,
@@ -2216,13 +2291,10 @@ async def _dalton_complete_impl(
                     invocation_id=inv_id,
                     error_kind="budget_db_error",
                     error=f"预算检查不可用：{sanitize_error_text(exc)}",
-                ),
-                raise_on_error=raise_on_error,
-            )
+                )
 
-        if not admitted:
-            return _finish(
-                DaltonCompleteResult(
+            if not admitted:
+                return DaltonCompleteResult(
                     ok=False,
                     status="budget_exhausted",
                     model=effective_model,
@@ -2231,59 +2303,56 @@ async def _dalton_complete_impl(
                     invocation_id=inv_id,
                     error_kind=err_kind or "budget_exhausted",
                     error=err_msg or "今日现金额度已用完",
-                ),
-                raise_on_error=raise_on_error,
+                )
+
+        # 3. Atomically claim invocation in `dalton_llm_journal`
+        claim_action, claimed_row = (
+            ("proceed", {"attempt": 1})
+            if skip_journal
+            else await claim_journal_invocation(
+                invocation_id=inv_id,
+                user_id=eff_user_id,
+                scope_ref=eff_scope,
+                purpose=purpose,
+                model_key=effective_model,
+                provider=provider,
+                billing_type=billing_type,
+                request_hash=request_hash,
+                stale_after_s=stale_after_s,
+                resend_indeterminate=resend_indeterminate,
+                resend_max_attempts=resend_max_attempts,
+                **({"stamp_credential_holder": False} if llm_user_id is None else {}),
+            )
+        )
+        attempt = int(claimed_row.get("attempt") or 1)
+
+        if claim_action == "done" and is_journal_response_replayable(claimed_row.get("response")):
+            try:
+                await record_journal_replay(inv_id)
+            except Exception as exc:
+                logger.debug("[DaltonComplete] record_journal_replay failed for %s: %s", inv_id, exc)
+            restored_data, restored_text = _deserialize_cached_response(
+                claimed_row.get("response"), response_schema
+            )
+            return DaltonCompleteResult(
+                ok=True,
+                status="done",
+                data=restored_data,
+                text=restored_text,
+                model=str(claimed_row.get("model_key") or effective_model),
+                provider=claimed_row.get("provider") or provider,
+                billing_type=str(claimed_row.get("billing_type") or billing_type),
+                usage=claimed_row.get("usage") if isinstance(claimed_row.get("usage"), dict) else {},
+                cash_usd=0.0,
+                notional_usd=float(Decimal(str(claimed_row.get("notional_usd") or "0"))),
+                replayed=True,
+                cached=True,
+                invocation_id=inv_id,
+                attempt=attempt,
             )
 
-    # 3. Atomically claim invocation in `dalton_llm_journal`
-    claim_action, claimed_row = (
-        ("proceed", {"attempt": 1})
-        if skip_journal
-        else await claim_journal_invocation(
-            invocation_id=inv_id,
-            user_id=eff_user_id,
-            scope_ref=eff_scope,
-            purpose=purpose,
-            model_key=effective_model,
-            provider=provider,
-            billing_type=billing_type,
-            request_hash=request_hash,
-            stale_after_s=stale_after_s,
-            resend_indeterminate=resend_indeterminate,
-            resend_max_attempts=resend_max_attempts,
-            **({"stamp_credential_holder": False} if llm_user_id is None else {}),
-        )
-    )
-    attempt = int(claimed_row.get("attempt") or 1)
-
-    if claim_action == "done" and is_journal_response_replayable(claimed_row.get("response")):
-        try:
-            await record_journal_replay(inv_id)
-        except Exception as exc:
-            logger.debug("[DaltonComplete] record_journal_replay failed for %s: %s", inv_id, exc)
-        restored_data, restored_text = _deserialize_cached_response(
-            claimed_row.get("response"), response_schema
-        )
-        return DaltonCompleteResult(
-            ok=True,
-            status="done",
-            data=restored_data,
-            text=restored_text,
-            model=str(claimed_row.get("model_key") or effective_model),
-            provider=claimed_row.get("provider") or provider,
-            billing_type=str(claimed_row.get("billing_type") or billing_type),
-            usage=claimed_row.get("usage") if isinstance(claimed_row.get("usage"), dict) else {},
-            cash_usd=0.0,
-            notional_usd=float(Decimal(str(claimed_row.get("notional_usd") or "0"))),
-            replayed=True,
-            cached=True,
-            invocation_id=inv_id,
-            attempt=attempt,
-        )
-
-    if claim_action in ("in_flight", "indeterminate", "conflict"):
-        return _finish(
-            DaltonCompleteResult(
+        if claim_action in ("in_flight", "indeterminate", "conflict"):
+            return DaltonCompleteResult(
                 ok=False,
                 status=claim_action,
                 model=effective_model,
@@ -2293,9 +2362,21 @@ async def _dalton_complete_impl(
                 attempt=attempt,
                 error_kind=claim_action,
                 error=f"Journal state is {claim_action}",
-            ),
-            raise_on_error=raise_on_error,
+            )
+
+        is_resend = (
+            resend_indeterminate
+            and claim_action == "claimed"
+            and existing_row is not None
+            and str(existing_row.get("state") or "") in ("indeterminate", "pending")
         )
+        journal_claimed = not skip_journal
+        return None
+
+    if not defer_model_resolution:
+        early_result = await _admit_and_claim(effective_model)
+        if early_result is not None:
+            return _finish(early_result, raise_on_error=raise_on_error)
 
     # 4. Invoke underlying LLMService.complete
     # R2-N1 #6: Separate pre-call/in-call errors from post-call errors so an exception
@@ -2310,12 +2391,6 @@ async def _dalton_complete_impl(
     # writing it cannot eat into the send's deadline, and a call that dies before
     # sending leaves no note. A worker that lost the race (`in_flight`) or
     # replayed a cached result returned earlier and records nothing.
-    is_resend = (
-        resend_indeterminate
-        and claim_action == "claimed"
-        and existing_row is not None
-        and str(existing_row.get("state") or "") in ("indeterminate", "pending")
-    )
     resend_sent = False
     llm_call_entered = False
     attempt_started_at: datetime | None = None
@@ -2326,7 +2401,7 @@ async def _dalton_complete_impl(
     try:
         from src.llms.api_call import _utc_now, collect_api_call_usage
 
-        if not llm_user_id and model_requires_user_oauth(effective_model):
+        if not defer_model_resolution and not llm_user_id and model_requires_user_oauth(effective_model):
             raise ValueError("OAuth model requires a credential user")
 
         llm_service = await _resolve_llm_service(llm_service)
@@ -2350,11 +2425,24 @@ async def _dalton_complete_impl(
             err_state, _err_kind = _classify_exception(err, provider=provider)
             return err_state == "failed"
 
+        async def _on_resolved_model(resolved_model: str, resolved_llm: Any) -> None:
+            nonlocal resend_sent, attempt_started_at
+            early = await _admit_and_claim(resolved_model, resolved_llm)
+            if early is not None:
+                raise _EarlyDaltonCompleteResult(early)
+            if not llm_user_id and model_requires_user_oauth(effective_model):
+                raise ValueError("OAuth model requires a credential user")
+            resend_sent = is_resend
+            attempt_started_at = _utc_now()
+
         attempt_started_at = _utc_now()
         llm_call_entered = True
         if journal_trace is not None:
             journal_trace["provider_call_entered"] = True
-        with collect_api_call_usage(is_unbilled_error=_is_unbilled_provider_error) as collected_usages:
+        with (
+            collect_api_call_usage(is_unbilled_error=_is_unbilled_provider_error) as collected_usages,
+            _bind_pre_send_model_gate(_on_resolved_model) if defer_model_resolution else nullcontext(),
+        ):
             raw_result = await asyncio.wait_for(
                 llm_service.complete(
                     user_id=llm_user_id,
@@ -2362,7 +2450,7 @@ async def _dalton_complete_impl(
                     user_prompt=user_prompt,
                     response_schema=pydantic_schema,
                     slot=slot,
-                    request_model=effective_model,
+                    request_model=None if defer_model_resolution else effective_model,
                     is_byok=is_byok,
                     reasoning_effort=reasoning_effort,
                     disable_tracing=disable_tracing,
@@ -2371,6 +2459,8 @@ async def _dalton_complete_impl(
                 ),
                 timeout=send_timeout_s,
             )
+        if defer_model_resolution and not effective_model:
+            raise RuntimeError("LLMService.complete returned without reporting a resolved model")
         llm_call_completed = True
 
         if isinstance(raw_result, tuple) and len(raw_result) == 2:
@@ -2458,7 +2548,7 @@ async def _dalton_complete_impl(
             else usage_dict
         )
 
-        if not skip_journal:
+        if not skip_journal and journal_claimed:
             extra_done_kwargs: dict[str, Any] = {}
             if llm_user_id is None:
                 extra_done_kwargs["stamp_credential_holder"] = False
@@ -2515,6 +2605,8 @@ async def _dalton_complete_impl(
             invocation_id=inv_id,
             attempt=attempt,
         )
+    except _EarlyDaltonCompleteResult as early:
+        return _finish(early.result, raise_on_error=raise_on_error)
     except asyncio.CancelledError as cancel_exc:
         provider, billing_type, pricing_model_id, pricing_provider = _apply_actual_client_identity(
             collected_usages,
@@ -2662,7 +2754,7 @@ async def _dalton_complete_impl(
                     else:
                         journal_trace["call_records"] = []
 
-                if not skip_journal:
+                if not skip_journal and journal_claimed:
                     extra_cancel_kwargs: dict[str, Any] = {
                         "usage_known": not final_attempt_unknown,
                         "unknown_usage_calls": attempt_unknown_calls,
@@ -2854,7 +2946,7 @@ async def _dalton_complete_impl(
             if "请重新连接 Muse" not in safe_msg:
                 safe_msg = f"{safe_msg}（请重新连接 Muse）"
         err_summary = safe_msg if record_provider_events else type(exc).__name__
-        if not skip_journal:
+        if not skip_journal and journal_claimed:
             try:
                 extra_fail_kwargs: dict[str, Any] = {
                     "usage_known": not final_attempt_unknown,
@@ -3005,3 +3097,63 @@ async def _dalton_complete_impl(
 
 journaled_complete = dalton_complete
 
+
+async def complete_user_background(
+    llm_service: Any,
+    *,
+    user_id: str,
+    system_prompt: str,
+    user_prompt: str,
+    response_schema: Type[BaseModel],
+    timeout_s: float,
+    purpose: str,
+    slot: Literal["background", "primary"] = "background",
+) -> Any:
+    """Run a user-attributed Background-slot structured completion.
+
+    When Dalton's local budget gate is active (``local_gate_enabled()``), routes
+    through :func:`dalton_complete` with ``use_slot_default=True`` so upstream
+    ``LLMService.complete`` / ``resolve_llm_config`` resolves the user's slot
+    model, low reasoning effort, and plan/policy/Claude-Code fallbacks once,
+    while Dalton checks daily cash budget admission and records token usage and
+    cost in ``dalton_llm_journal`` under ``user_id`` against the resolved model.
+    When the budget gate is off, calls ``llm_service.complete`` directly with
+    upstream semantics.
+    """
+    from src.dalton.budget.gate import local_gate_enabled
+
+    if not local_gate_enabled():
+        return await asyncio.wait_for(
+            llm_service.complete(
+                user_id=user_id,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                response_schema=response_schema,
+                slot=slot,
+            ),
+            timeout=timeout_s,
+        )
+
+    comp = await dalton_complete(
+        llm_service,
+        user_id=user_id,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_schema=response_schema,
+        slot=slot,
+        purpose=purpose,
+        timeout_s=timeout_s,
+        persist_response=False,
+        raise_on_error=False,
+        use_slot_default=True,
+    )
+    if comp.ok:
+        return comp.data
+    if comp.error_kind == "timeout":
+        raise asyncio.TimeoutError()
+    if comp.status == "budget_exhausted":
+        logger.info(
+            "[%s] skipped: budget_exhausted for user_id=%s", purpose, user_id
+        )
+        return None
+    raise RuntimeError(comp.error or comp.status)
