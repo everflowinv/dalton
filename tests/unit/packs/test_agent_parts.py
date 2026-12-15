@@ -451,6 +451,7 @@ def _dalton_base_bundle_dirs() -> list[str]:
         ("dalton", "dalton"),
         ("dalton_company_wiki", "dalton-company-wiki"),
         ("dalton_macro", "dalton-macro"),
+        ("dalton_presets", "dalton-presets"),
         ("dalton_research_all", "dalton-research-all"),
         ("dalton_sec", "dalton-sec"),
     )
@@ -502,6 +503,7 @@ def _dalton_expected_shipped_bundles() -> set[str]:
         "dalton",
         "dalton-company-wiki",
         "dalton-macro",
+        "dalton-presets",
         "dalton-research-all",
         "dalton-sec",
     ):

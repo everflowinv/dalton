@@ -30,6 +30,8 @@ import { SetupPickers } from './createBot/SetupPickers';
 import { StartOptions } from './createBot/StartOptions';
 import { useNameHandle } from './createBot/useNameHandle';
 import { useNameSuggestions } from './createBot/useNameSuggestions';
+// DALTON-HOOK(bot-presets): plugin-declared one-click bot presets
+import { BotPresetCards, useBotPresetCreation } from '../dalton/BotPresetCards';
 
 interface CreateBotDialogProps {
   open: boolean;
@@ -104,6 +106,10 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
     setStep('name');
   };
 
+  // DALTON-HOOK(bot-presets): shared completion and handle-conflict callbacks reused by presets
+  const finishCreated = (bot: Bot) => { close(); onCreated?.(bot); navigate(botChatPath(bot), { state: { workspaceId: bot.thread_workspace_id } }); };
+  const refuseTakenHandle = (handle: string) => { field.refuseHandle(t('bots:create.handleTaken', { handle })); handleRef.current?.focus(); };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canCreate) return;
@@ -117,14 +123,11 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
         name: trimmedName,
         handle: field.handle,
       }));
-      close();
-      onCreated?.(bot);
-      navigate(botChatPath(bot), { state: { workspaceId: bot.thread_workspace_id } });
+      finishCreated(bot); // DALTON-HOOK(bot-presets)
     } catch (err) {
       const refusal = botRefusal(err);
       if (refusal?.field === 'handle') {
-        field.refuseHandle(t('bots:create.handleTaken', { handle: field.handle }));
-        handleRef.current?.focus();
+        refuseTakenHandle(field.handle); // DALTON-HOOK(bot-presets)
       } else if (refusal?.field === 'model') {
         setModelError(refusal.message);
       } else {
@@ -132,6 +135,12 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       }
     }
   };
+
+  // DALTON-HOOK(bot-presets): one-click preset creation handled in Dalton component
+  const presets = useBotPresetCreation({
+    busy, step, handleRef, createBot: create.mutateAsync, onCreated: finishCreated,
+    onHandleTaken: refuseTakenHandle, setLearns, setDescription, setSetup, fillName: field.fill, setStep,
+  });
 
   const form = step === 'describe' ? (
     <DescribeStep
@@ -141,6 +150,9 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       onContinue={() => void goToNames(false)}
       onNotSure={() => void goToNames(true)}
       onCancel={close}
+      // DALTON-HOOK(bot-presets): lock describe step while creating and render declared presets
+      busy={create.isPending}
+      presetsSlot={<BotPresetCards disabled={busy} creatingId={presets.creatingId} error={presets.error} onSelect={(preset) => void presets.createFromPreset(preset)} />}
     />
   ) : (
     <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
