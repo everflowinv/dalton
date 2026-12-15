@@ -18,6 +18,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 VERSION = "1.0.0"
 TZ = ZoneInfo("Asia/Hong_Kong")
 STATE_REL = "state/humanoid-robot-weekly/state.json"
@@ -87,21 +92,6 @@ WEB_QUERIES = {
         "humanoider Roboter Werk Einsatz Stück Produktionslinie Kunde",
     ],
 }
-
-
-def _card_io() -> Any:
-    path = Path(__file__).resolve().parent / "card_io.py"
-    name = "card_io_dalton_humanoid_robot_weekly"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def skill_dir() -> Path:
@@ -255,15 +245,15 @@ def self_test(workspace: Path) -> dict[str, Any]:
     }
     writable = False
     try:
-        probe = _card_io().workspace_file(workspace, "state/humanoid-robot-weekly/.write-probe")
-        _card_io().write_bytes_exclusive(probe, b"1")
+        probe = card_io.workspace_file(workspace, "state/humanoid-robot-weekly/.write-probe")
+        card_io.write_bytes_exclusive(probe, b"1")
         probe.unlink()
         writable = True
     except (OSError, ValueError):
         writable = False
     checks["state_dir_writable"] = writable
     try:
-        _card_io().find_renderer()
+        card_io.find_renderer()
         checks["card_renderer"] = True
     except (OSError, FileNotFoundError):
         checks["card_renderer"] = False
@@ -377,7 +367,7 @@ def validate_file(workspace: Path, raw: str) -> dict[str, Any]:
 
 
 def mark_sent(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    archive = _card_io().workspace_file(workspace, args.archive)
+    archive = card_io.workspace_file(workspace, args.archive)
     if not archive.is_file():
         raise RuntimeError("archive not found")
     errors = validate_text(archive.read_text(encoding="utf-8"))
@@ -390,7 +380,7 @@ def mark_sent(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     if args.validation != "passed":
         raise RuntimeError("validation must be passed")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    state_path = _card_io().workspace_file(workspace, STATE_REL)
+    state_path = card_io.workspace_file(workspace, STATE_REL)
     state: dict[str, Any] = {"reports": {}}
     if state_path.is_file():
         loaded = json.loads(state_path.read_text(encoding="utf-8"))
@@ -421,7 +411,7 @@ def mark_sent(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         }
     state["reports"][args.report_date] = record
     text = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    _card_io().write_bytes_exclusive(state_path, text.encode("utf-8"))
+    card_io.write_bytes_exclusive(state_path, text.encode("utf-8"))
     return {"ok": True, "reused": False, "path": STATE_REL, "sha256": digest}
 
 
@@ -460,11 +450,11 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     relative = args.file
     if Path(relative).is_absolute() or not (workspace / relative).is_file():
         copied_rel = f"temp/humanoid-robot-weekly/{source.name}"
-        copied = _card_io().workspace_file(workspace, copied_rel)
+        copied = card_io.workspace_file(workspace, copied_rel)
         if not copied.exists():
-            _card_io().write_bytes_exclusive(copied, source.read_bytes())
+            card_io.write_bytes_exclusive(copied, source.read_bytes())
         relative = copied_rel
-    return _card_io().render_markdown(
+    return card_io.render_markdown(
         workspace=workspace,
         markdown_rel=relative,
         output_rel=args.output,

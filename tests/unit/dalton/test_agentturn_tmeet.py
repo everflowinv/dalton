@@ -169,14 +169,14 @@ def test_frontmatter_registry_profile_and_hard_rule() -> None:
     assert text.startswith("---\n")
     end = text.find("\n---\n", 4)
     meta = yaml.safe_load(text[4:end])
-    assert set(meta) == {"name", "description", "report_profiles", "report_profile_labels", "requires_capabilities", "release"}
+    assert set(meta) == {"name", "description", "report_profiles", "report_profile_labels", "depends_on_skills", "requires_capabilities", "release"}
     assert meta["name"] == SKILL_NAME
     description = meta["description"].strip()
     assert description == "无人值守的腾讯会议周会纪要：只读拉取录制与转写，写成纪要并提交纯文本。"
     assert description == read_skill_description(SKILL_NAME)
     assert len(description) <= 120
     assert "触发词" not in description
-    assert (SKILL_NAME, None, ()) in _DALTON_SKILL_SPECS
+    assert (SKILL_NAME, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
     assert len(_DALTON_SKILL_SPECS) == 62
     assert PROFILE in REPORT_PROFILES
     body, _heading, rules = text.partition("## 撰写硬规则")

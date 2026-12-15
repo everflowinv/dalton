@@ -722,10 +722,8 @@ def test_draft_reads_the_full_source_window(tmp_path: Path) -> None:
 
 
 def test_parent_directory_symlink_outside_workspace_is_refused(tmp_path: Path) -> None:
-    china_io = _load(
-        "china_card_io_parent_family2b",
-        SKILLS / "dalton-china-consumer-weekly" / "scripts" / "card_io.py",
-    )
+    china = _china()
+    china_io = china.card_io
     workspace = tmp_path / "china"
     outside = tmp_path / "china-out"
     workspace.mkdir()
@@ -733,7 +731,6 @@ def test_parent_directory_symlink_outside_workspace_is_refused(tmp_path: Path) -
     os.symlink(outside, workspace / "state")
     with pytest.raises(ValueError, match="path must stay inside the workspace"):
         china_io.workspace_file(workspace, "state/china-consumer-db/notes.jsonl")
-    china = _china()
     code, payload = _run(
         china,
         [
@@ -746,10 +743,8 @@ def test_parent_directory_symlink_outside_workspace_is_refused(tmp_path: Path) -
     assert "path must stay inside the workspace" in payload["error"]
     assert list(outside.rglob("*")) == []
 
-    global_io = _load(
-        "global_card_io_parent_family2b",
-        SKILLS / "dalton-global-consumer-weekly" / "scripts" / "card_io.py",
-    )
+    global_cli = _global()
+    global_io = global_cli.card_io
     gws = tmp_path / "global"
     gout = tmp_path / "global-out"
     gws.mkdir()
@@ -757,7 +752,6 @@ def test_parent_directory_symlink_outside_workspace_is_refused(tmp_path: Path) -
     os.symlink(gout, gws / "state")
     with pytest.raises(ValueError, match="path must stay inside the workspace"):
         global_io.workspace_file(gws, "state/global-consumer/snapshots/2026-11-13.json")
-    global_cli = _global()
     code, payload = _run(
         global_cli,
         [
@@ -880,7 +874,7 @@ def test_china_and_global_render_card_schema_2_shared_builder(tmp_path: Path) ->
         ("dalton-global-consumer-weekly", "global-consumer-weekly", _global(), GLOBAL_CARD, "turquoise", 2),
     )
     for skill_name, profile, cli, markdown, expected_color, fail_code in cases:
-        io_mod = cli._card_io()
+        io_mod = cli.card_io
         assert io_mod.find_renderer().resolve() == shared_renderer
         loaded_renderer = io_mod.load_renderer_module()
         assert Path(loaded_renderer.__file__).resolve() == shared_renderer

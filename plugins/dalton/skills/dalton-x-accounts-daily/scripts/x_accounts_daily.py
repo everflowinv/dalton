@@ -9,7 +9,6 @@ markdown skeleton the card builder already knows how to split.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
@@ -17,6 +16,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 TZ = ZoneInfo("Asia/Hong_Kong")
 HANDLES = ("aleabitoreddit", "jukan05", "mingchikuo", "citrini")
@@ -27,19 +31,15 @@ _LINK_RE = re.compile(r"\s*\[原推\]\([^)]*\)\s*$")
 _STATUS_URL_RE = re.compile(r"^https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+$")
 
 
-def _card_io() -> Any:
-    path = Path(__file__).resolve().parent / "card_io.py"
-    name = "card_io_dalton_x_accounts_daily"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+_CARD_CONFLICT_HINT = (
+    "已有卡片与本次内容不同，文件保持原样。"
+    "禁止删除或覆盖已有卡片文件（不要 unlink，也不要换路径重写）。"
+    "先读已保存的正文（summary.md）、卡片（card.json）和 "
+    'automation_report(action="status", report_run_id=RUN_ID) 的发送状态；'
+    '若 status="sent" 且 delivery_confirmed=true，最终回复写 NO_REPLY；'
+    "若尚未确认，保持 start_iso 与 end_iso，用已保存的 card.json 和同一 "
+    "report_run_id（x-accounts-daily-<summary_date>）提交。"
+)
 
 
 def require_workspace(raw: str | None) -> Path:
@@ -564,8 +564,8 @@ def _read_json(path: Path) -> Any:
 
 def _write_text(workspace: Path, relative: str, text: str) -> None:
     """Write text only after the resolved parent is inside the workspace."""
-    path = _card_io().workspace_file(workspace, relative)
-    _card_io().write_bytes_exclusive(path, text.encode("utf-8"))
+    path = card_io.workspace_file(workspace, relative)
+    card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def cmd_window(args: argparse.Namespace) -> dict[str, Any]:
@@ -574,7 +574,7 @@ def cmd_window(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_select(args: argparse.Namespace) -> dict[str, Any]:
     workspace = require_workspace(args.workspace_dir)
-    source = _card_io().workspace_file(workspace, args.input)
+    source = card_io.workspace_file(workspace, args.input)
     raw = _read_json(source)
     if not isinstance(raw, dict):
         raise TypeError("select input must be a JSON object")
@@ -585,8 +585,8 @@ def cmd_select(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_compose(args: argparse.Namespace) -> dict[str, Any]:
     workspace = require_workspace(args.workspace_dir)
-    selected = _read_json(_card_io().workspace_file(workspace, args.selected))
-    summaries = _summary_map(_read_json(_card_io().workspace_file(workspace, args.summaries)))
+    selected = _read_json(card_io.workspace_file(workspace, args.selected))
+    summaries = _summary_map(_read_json(card_io.workspace_file(workspace, args.summaries)))
     if not isinstance(selected, dict):
         raise TypeError("selected file must be a JSON object")
     composed = compose_markdown(selected, summaries)
@@ -598,16 +598,18 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     workspace = require_workspace(args.workspace_dir)
     title = args.title
     if not title:
-        text = _card_io().workspace_file(workspace, args.file).read_text(encoding="utf-8")
+        text = card_io.workspace_file(workspace, args.file).read_text(encoding="utf-8")
         for line in text.splitlines():
             if line.startswith("# ") and not line.startswith("## "):
                 title = line[2:].strip()
                 break
-    result = _card_io().render_markdown(
+    result = card_io.render_markdown(
         workspace=workspace,
         markdown_rel=args.file,
         output_rel=args.output,
         title=title or "",
+        atomic_create=True,
+        conflict_hint=_CARD_CONFLICT_HINT,
     )
     return result
 

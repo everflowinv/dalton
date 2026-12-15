@@ -357,7 +357,7 @@ def test_paths_do_not_escape_or_follow_symlinks(tmp_path: Path) -> None:
     )
     os.symlink(outside, workspace / "state")
     with pytest.raises(ValueError, match="path must stay inside the workspace"):
-        cli._card_io().workspace_file(workspace, f"state/{PROFILE}/notes.jsonl")
+        cli.card_io.workspace_file(workspace, f"state/{PROFILE}/notes.jsonl")
     code, payload = _run(cli, note)
     assert code == 1
     assert "path must stay inside the workspace" in payload["error"]
@@ -762,7 +762,7 @@ def test_call_rows_read_the_probe_envelopes() -> None:
 def test_tob_render_card_schema_2_shared_builder(tmp_path: Path) -> None:
     cli = _cli()
     shared_renderer = (SKILLS / "dalton-conventions" / "scripts" / "render_card.py").resolve()
-    io_mod = cli._card_io()
+    io_mod = cli.card_io
     assert io_mod.find_renderer().resolve() == shared_renderer
     loaded_renderer = io_mod.load_renderer_module()
     assert Path(loaded_renderer.__file__).resolve() == shared_renderer

@@ -24,10 +24,16 @@ transcript_file 与段落序号，能一路回指原文。transcripts/ 不进 gi
 import hashlib
 import json
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from zoneinfo import ZoneInfo
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 TZ = ZoneInfo("Asia/Hong_Kong")
 
@@ -151,9 +157,7 @@ def workspace_checked(path):
             raise ValueError("path must stay inside the workspace") from exc
     else:
         relative = raw
-    import card_io
-
-    return card_io.workspace_file(root, relative.as_posix())
+    return card_io.workspace_file(root, relative.as_posix(), reject_parent_symlinks=True)
 
 
 def db_root():
@@ -233,8 +237,6 @@ def append_jsonl(path, rec):
     """带文件锁的单行追加。并行回填按公司分目录，这里再兜一层。"""
     checked = workspace_checked(path)
     line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
-    import card_io
-
     card_io.append_bytes_nofollow(checked, line)
     return checked
 
@@ -423,8 +425,6 @@ def migrate(apply=False):
     }
     payload = json.dumps(marker, ensure_ascii=False, indent=2).encode("utf-8")
     dest = workspace_checked(migration_marker())
-    import card_io
-
     card_io.write_bytes_exclusive(dest, payload)
     return {"ok": True, "applied": True, "plan": plan, "db_root": str(db_root()),
             "marker": str(migration_marker()),

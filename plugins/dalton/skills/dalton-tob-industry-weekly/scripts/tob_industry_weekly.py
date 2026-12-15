@@ -14,6 +14,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE.parent
 REF_DIR = SKILL_DIR / "references"
@@ -94,10 +99,6 @@ def _load_script(filename: str, module_name: str):
     return module
 
 
-def _card_io():
-    return _load_script("card_io.py", "card_io_dalton_tob_industry_weekly")
-
-
 def _cninfo():
     return _load_script("cninfo_a_scan.py", "cninfo_a_scan_dalton_tob_industry_weekly")
 
@@ -145,14 +146,14 @@ def rel_file(relative: str) -> Path:
     if WORKSPACE is None:
         fail("missing --workspace-dir", "每个命令都要带 --workspace-dir")
     try:
-        return _card_io().workspace_file(WORKSPACE, relative)
+        return card_io.workspace_file(WORKSPACE, relative)
     except ValueError as exc:
         fail(str(exc), "路径必须留在工作区内")
 
 
 def write_text_rel(relative: str, text: str) -> None:
     path = rel_file(relative)
-    _card_io().write_bytes_exclusive(path, text.encode("utf-8"))
+    card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def write_json_rel(relative: str, payload) -> None:
@@ -424,7 +425,7 @@ def cmd_self_test(args) -> None:
     except OSError as exc:
         add("db_writable", False, str(exc), "确认 state/ 在工作区内且可写")
     try:
-        _card_io().find_renderer()
+        card_io.find_renderer()
         add("card_renderer", True, "共享卡片构造器可用")
     except (OSError, FileNotFoundError) as exc:
         add("card_renderer", False, str(exc), "确认共享卡片构造器可用")
@@ -777,12 +778,14 @@ def cmd_render_card(args) -> None:
         if not checked.get("ok"):
             emit(checked)
             raise CliExit(1)
-    result = _card_io().render_markdown(
+    result = card_io.render_markdown(
         workspace=WORKSPACE,
         markdown_rel=args.file,
         output_rel=args.output,
         title=_title_from(source, args.title),
         header_template=args.header_template or CARD_HEADER_TEMPLATE,
+        always_list=True,
+        overwrite_temp_dirs=frozenset({"tob-industry-weekly", "dalton-tob-industry-weekly"}),
     )
     emit(result)
     if not result.get("ok"):

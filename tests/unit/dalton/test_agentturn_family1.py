@@ -901,11 +901,12 @@ def test_temp_symlink_is_not_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     outside.write_text("sentinel", encoding="utf-8")
     workspace = tmp_path / "ws"
+    card_io = _load(
+        "card_io_symlink_shared",
+        SKILLS / "dalton-conventions" / "scripts" / "card_io.py",
+    )
     for skill in SKILL_NAMES:
-        card_io = _load(
-            "card_io_symlink_" + skill.replace("-", "_"),
-            SKILLS / skill / "scripts" / "card_io.py",
-        )
+        assert not (SKILLS / skill / "scripts" / "card_io.py").exists()
         day = workspace / "temp" / skill
         day.mkdir(parents=True)
         os.symlink(outside, day / ".card.json.tmp")
@@ -915,6 +916,123 @@ def test_temp_symlink_is_not_followed(tmp_path: Path) -> None:
         assert target.read_bytes() == b"{}\n"
         assert not target.is_symlink()
         assert (day / ".card.json.tmp").is_symlink()
+
+
+def test_internal_parent_symlink_write_preserves_per_skill_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Internal parent symlinks stay writable for the 8 relaxed skills and refused for the 5 strict ones."""
+    from unittest.mock import create_autospec
+
+    def _ws(name: str) -> Path:
+        ws = tmp_path / name
+        (ws / "real_temp").mkdir(parents=True)
+        os.symlink(ws / "real_temp", ws / "temp")
+        return ws
+
+    # 1. Eight skills that allow a parent symlink pointing inside the workspace.
+    china = _load("china_int_symlink_t", SKILLS / "dalton-china-consumer-weekly/scripts/china_consumer_weekly.py")
+    ws = _ws("china")
+    monkeypatch.setattr(china, "WORKSPACE", ws)
+    china.write_text_rel("temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    global_cli = _load("global_int_symlink_t", SKILLS / "dalton-global-consumer-weekly/scripts/global_consumer_weekly.py")
+    ws = _ws("global")
+    monkeypatch.setattr(global_cli, "WORKSPACE", ws)
+    global_cli.write_text_rel("temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    tob = _load("tob_int_symlink_t", SKILLS / "dalton-tob-industry-weekly/scripts/tob_industry_weekly.py")
+    ws = _ws("tob")
+    monkeypatch.setattr(tob, "WORKSPACE", ws)
+    tob.write_text_rel("temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    cninfo = _load("cninfo_int_symlink_t", SKILLS / "dalton-tob-industry-weekly/scripts/cninfo_a_scan.py")
+    ws = _ws("cninfo")
+    dest = cninfo._rel(ws, "temp/ok.json")
+    cninfo.card_io.write_bytes_exclusive(dest, b"{}\n")
+    assert (ws / "real_temp/ok.json").read_text(encoding="utf-8") == "{}\n"
+
+    daily = _load("daily_int_symlink_t", SKILLS / "dalton-daily-filing-alert/scripts/daily_filing_alert.py")
+    ws = _ws("daily")
+    daily.write_json(ws, "temp/ok.json", {"ok": True})
+    assert json.loads((ws / "real_temp/ok.json").read_text(encoding="utf-8")) == {"ok": True}
+
+    bp = _load("buyback_int_symlink_t", SKILLS / "dalton-daily-filing-alert/scripts/buyback_parse.py")
+    ws = _ws("buyback")
+    bp._merge_scan_output(str(ws), "temp/scan.json", [])
+    assert (ws / "real_temp/scan.json").is_file()
+
+    humanoid = _load("humanoid_int_symlink_t", SKILLS / "dalton-humanoid-robot-weekly/scripts/humanoid_robot_weekly.py")
+    ws = _ws("humanoid")
+    (ws / "real_temp/card.md").write_text("# 周报\n\n## 要点\n\n正文\n", encoding="utf-8")
+    res = humanoid.card_io.render_markdown(
+        workspace=ws,
+        markdown_rel="temp/card.md",
+        output_rel="temp/card.json",
+        title="周报",
+    )
+    assert res["ok"] is True and (ws / "real_temp/card.json").is_file()
+
+    us = _load("us_int_symlink_t", SKILLS / "dalton-us-weekly-movers/scripts/us_weekly_movers_cli.py")
+    ws = _ws("us")
+    us._write_text(ws, "temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    vip = _load("vip_int_symlink_t", SKILLS / "dalton-vip-news-alert/scripts/vip_news_alert.py")
+    ws = _ws("vip")
+    vip._write_text(ws, "temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    x_daily = _load("x_int_symlink_t", SKILLS / "dalton-x-accounts-daily/scripts/x_accounts_daily.py")
+    ws = _ws("x_daily")
+    x_daily._write_text(ws, "temp/ok.txt", "ok\n")
+    assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
+
+    # 2. Five strict skills still refuse internal parent symlinks.
+    for mod_name, rel_script in (
+        ("mark_int_symlink_t", "dalton-mark-weekly-newenergy/scripts/mark_weekly.py"),
+        ("richard_int_symlink_t", "dalton-richard-earnings/scripts/richard_earnings.py"),
+        ("tmeet_int_symlink_t", "dalton-tmeet-weekly-minutes/scripts/tmeet_minutes.py"),
+        ("wiki_int_symlink_t", "dalton-wiki-auto-ingest/scripts/wiki_ingest.py"),
+    ):
+        mod = _load(mod_name, SKILLS / rel_script)
+        ws = _ws(mod_name)
+        with pytest.raises(ValueError, match="refusing symlink"):
+            mod.workspace_file(ws, "temp/ok.txt")
+
+    ai_db = _load("ai_db_int_symlink_t", SKILLS / "dalton-ai-app-weekly-monitor/scripts/ai_app_db.py")
+    ws = _ws("ai_db")
+    monkeypatch.setattr(ai_db, "workspace_root", lambda: ws)
+    with pytest.raises(ValueError, match="refusing symlink"):
+        ai_db.workspace_checked(ws / "temp/ok.txt")
+
+    # 3. First-time card write uses os.replace (write_bytes_exclusive) by default and os.link (write_bytes_new) when atomic_create=True.
+    shared_io = x_daily.card_io
+    ws_write = tmp_path / "card_create_mode"
+    ws_write.mkdir()
+    (ws_write / "r.md").write_text("# 标题\n\n## 要点\n\n正文\n", encoding="utf-8")
+
+    real_excl = shared_io.write_bytes_exclusive
+    real_new = shared_io.write_bytes_new
+    spy_excl = create_autospec(real_excl, side_effect=real_excl)
+    spy_new = create_autospec(real_new, side_effect=real_new)
+    monkeypatch.setattr(shared_io, "write_bytes_exclusive", spy_excl)
+    monkeypatch.setattr(shared_io, "write_bytes_new", spy_new)
+
+    r_default = shared_io.render_markdown(workspace=ws_write, markdown_rel="r.md", output_rel="default.json", title="标题")
+    assert r_default["ok"] is True
+    assert spy_excl.call_count == 1 and spy_new.call_count == 0
+
+    spy_excl.reset_mock()
+    spy_new.reset_mock()
+    r_atomic = shared_io.render_markdown(
+        workspace=ws_write, markdown_rel="r.md", output_rel="atomic.json", title="标题", atomic_create=True
+    )
+    assert r_atomic["ok"] is True
+    assert spy_new.call_count == 1 and spy_excl.call_count == 0
 
 
 def test_parent_directory_symlink_stays_inside_workspace(tmp_path: Path) -> None:
@@ -1129,7 +1247,7 @@ def test_x_accounts_daily_card_io_splits_oversized_report_and_locks_render_card_
 
     x_card_io = _load(
         "x_accounts_card_io_split_test",
-        SKILLS / "dalton-x-accounts-daily" / "scripts" / "card_io.py",
+        SKILLS / "dalton-conventions" / "scripts" / "card_io.py",
     )
     lines = ["# 📋 推特每日总结 — 2026-11-20", ""]
     for handle in ("aleabitoreddit", "jukan05", "mingchikuo", "citrini"):

@@ -185,7 +185,9 @@
       "hidden": false,
       "in_list_skills": true,
       "in_sandbox": true,
-      "requires": []
+      "requires": [
+        "dalton-conventions"
+      ]
     },
     "dalton-ai-chain-daily": {
       "command": null,
@@ -518,7 +520,9 @@
       "hidden": false,
       "in_list_skills": true,
       "in_sandbox": true,
-      "requires": []
+      "requires": [
+        "dalton-conventions"
+      ]
     },
     "dalton-market-digest": {
       "command": null,
@@ -626,7 +630,9 @@
       "hidden": false,
       "in_list_skills": true,
       "in_sandbox": true,
-      "requires": []
+      "requires": [
+        "dalton-conventions"
+      ]
     },
     "dalton-sector-delta": {
       "command": null,
@@ -676,7 +682,9 @@
       "hidden": false,
       "in_list_skills": true,
       "in_sandbox": true,
-      "requires": []
+      "requires": [
+        "dalton-conventions"
+      ]
     },
     "dalton-tob-industry-weekly": {
       "command": null,

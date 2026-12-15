@@ -844,7 +844,7 @@ def test_state_write_is_atomic_and_empty_cursor_does_not_fetch(
 
     seeded = _write_state(workspace, CHANNEL, last_processed_message_id="10")
     original = seeded.read_bytes()
-    card = module._card_io()
+    card = module.card_io
 
     def _boom(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
         raise OSError("replace failed")

@@ -947,7 +947,7 @@ def test_last_check_waits_for_both_writes(tmp_path: Path, monkeypatch: pytest.Mo
         raise TimeoutError("submissions down")
 
     _patch_fetch(monkeypatch, route)
-    card_io = sys.modules["dalton_daily_filing_card_io"]
+    card_io = cli.card_io
     real_write = card_io.write_bytes_exclusive
 
     def fail_filings(path, payload):

@@ -24,6 +24,11 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SKILL_ROOT = HERE.parent
 TARGETS_PATH = SKILL_ROOT / "references" / "targets.json"
@@ -105,20 +110,16 @@ def _load_script(filename: str, module_name: str):
     return module
 
 
-def _card_io():
-    return _load_script("card_io.py", "card_io_dalton_mark_weekly_newenergy")
-
-
 def _rd():
     return _load_script("rd_transport.py", "rd_transport_dalton_mark_weekly_newenergy")
 
 
 def workspace_file(workspace: Path, relative: str) -> Path:
-    return _card_io().workspace_file(workspace, relative)
+    return card_io.workspace_file(workspace, relative, reject_parent_symlinks=True)
 
 
 def write_bytes_exclusive(path: Path, payload: bytes) -> None:
-    _card_io().write_bytes_exclusive(path, payload)
+    card_io.write_bytes_exclusive(path, payload)
 
 
 def require_workspace(value: str | None) -> Path:

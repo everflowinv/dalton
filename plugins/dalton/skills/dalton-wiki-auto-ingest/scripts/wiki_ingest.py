@@ -7,7 +7,6 @@ store the bot token, add reactions, or import a previous OpenClaw state file.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import sys
 import urllib.error
@@ -18,7 +17,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-HERE = Path(__file__).resolve().parent
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 STATE_ROOT = "state/wiki-auto-ingest"
 PAGE_LIMIT = 100
 PAGE_CAP = 100
@@ -39,30 +42,12 @@ def _snowflake_ok(value: str) -> bool:
     return value.isdigit()
 
 
-def _load_script(filename: str, module_name: str) -> Any:
-    cached = sys.modules.get(module_name)
-    if cached is not None:
-        return cached
-    path = HERE / filename
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"{filename} is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _card_io() -> Any:
-    return _load_script("card_io.py", "card_io_dalton_wiki_auto_ingest")
-
-
 def workspace_file(workspace: Path, relative: str) -> Path:
-    return _card_io().workspace_file(workspace, relative)
+    return card_io.workspace_file(workspace, relative, reject_parent_symlinks=True)
 
 
 def write_bytes_exclusive(path: Path, payload: bytes) -> None:
-    _card_io().write_bytes_exclusive(path, payload)
+    card_io.write_bytes_exclusive(path, payload)
 
 
 def require_workspace(value: str | None) -> Path:

@@ -4,6 +4,7 @@ description: "无人值守的 Richard 财报日期周扫：按本轮输入名单
 report_profiles: [richard-earnings]
 report_profile_labels: {richard-earnings: {zh-CN: "财报日程周报", en-US: "Earnings Calendar Weekly"}}
 reads_owner_watchlist: true
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---
