@@ -4,17 +4,21 @@
  * drawn as a form field, so the two sit as a pair in a form.
  */
 import { useRef, useState, type ReactNode, type Ref } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, FolderOpen, Layers } from 'lucide-react';
+import { CreateWorkspaceDialog } from '@/components/CreateWorkspaceHost';
 import { ModelPicker } from '@/components/ui/chat-input.modelPicker';
 import { ALL_WORKSPACES_KEY, WorkspacePicker } from '@/components/ui/chat-input.workspacePicker';
 import { getModelDisplayName } from '@/components/ui/chat-input.helpers';
 import { MarkedModelName } from '@/components/model/ModelMark';
+import { useBotWorkspaces } from '@/hooks/useBots';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { effortLabelFor } from '@/lib/modelTuning';
+import { queryKeys } from '@/lib/queryKeys';
+import { useCreateWorkspace } from '../../hooks/useCreateWorkspace';
 import { useBotModelMenu, type BotModelChoice } from './botModel';
-import { useBotWorkspaces } from '@/hooks/useBots';
 
 /** A field-shaped button that opens a picker: the select's height, edge and
  *  fill, a chevron at its end. */
@@ -124,22 +128,28 @@ export function BotModelMenu({ id, labelledBy, value, onChange, inHome, describe
  * Where a bot works: all workspaces or one, from the composer's workspace
  * menu, its first row standing for all of them.
  */
-export function BotWorkspaceMenu({ id, labelledBy, value, onChange, describedBy }: {
+export function BotWorkspaceMenu({ id, labelledBy, value, onChange, describedBy, onLeave }: {
   id?: string;
   labelledBy?: string;
   value: string | null;
   onChange: (workspaceId: string | null) => void;
   describedBy?: string;
+  // DALTON-HOOK(workspace-dedup): close enclosing dialog if user opens an existing duplicate workspace from nested create modal
+  onLeave?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   // Inside the New bot dialog the panel hands focus back here as it closes
   // (ComposerPopover); elsewhere the popover's own focus scope does.
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [creating, setCreating] = useState(false);
+  const createWorkspace = useCreateWorkspace();
+  const queryClient = useQueryClient();
   const workspaces = useBotWorkspaces();
-  // A workspace past the list's first page still shows by name.
-  const { data: picked } = useWorkspace(value && !workspaces.some((w) => w.workspace_id === value) ? value : null);
-  const name = value ? workspaces.find((w) => w.workspace_id === value)?.name ?? picked?.name : undefined;
+  // Keep the current workspace checked even if the first page omits it.
+  const listed = workspaces.find((w) => w.workspace_id === value);
+  const { data: picked } = useWorkspace(listed ? null : value);
+  const name = listed?.name ?? picked?.name;
   const Icon = value ? FolderOpen : Layers;
   return (
     <>
@@ -153,13 +163,28 @@ export function BotWorkspaceMenu({ id, labelledBy, value, onChange, describedBy 
         triggerRef={triggerRef}
         isOpen={open}
         onOpenChange={setOpen}
-        workspaces={workspaces}
+        workspaces={picked && !listed ? [picked, ...workspaces] : workspaces}
+        onCreate={() => setCreating(true)}
         selectedKey={value ?? ALL_WORKSPACES_KEY}
         onPick={(key) => onChange(key === ALL_WORKSPACES_KEY ? null : key)}
         direction="down"
         label={t('bots:create.whereLabel')}
         allRow={{ label: t('bots:create.whereAll'), hint: t('bots:create.whereAllHint') }}
       />
+      {creating && (
+        <CreateWorkspaceDialog
+          isOpen
+          pickerTrigger={triggerRef}
+          onClose={() => setCreating(false)}
+          onLeave={onLeave} // DALTON-HOOK(workspace-dedup)
+          onCreate={createWorkspace}
+          onComplete={(workspace) => {
+            // Show the selection immediately, even before the list refreshes.
+            queryClient.setQueryData(queryKeys.workspaces.detail(workspace.workspace_id), workspace);
+            onChange(workspace.workspace_id);
+          }}
+        />
+      )}
     </>
   );
 }

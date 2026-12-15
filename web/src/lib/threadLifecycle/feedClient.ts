@@ -350,10 +350,10 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     handle?: string | null;
     pinned?: boolean | null;
     subagents_allowed?: boolean | null;
+    // DALTON-HOOK(model-picker-races): thread_model lifecycle event payload allows null
+    llm_model?: string | null;
     reasoning_effort?: string | null;
     fast_mode?: boolean | null;
-    // DALTON-HOOK(model-picker-races): thread_model lifecycle event payload
-    llm_model?: string | null;
     updated_at?: string | null;
   };
   switch (evt.type) {
@@ -469,6 +469,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         const cached = qc.getQueryData<Thread>(key);
         const reading = qc.isFetching({ queryKey: key }) > 0;
         const agrees = !!cached
+          && (evt.llm_model === undefined || cached.llm_model === evt.llm_model)
           && (cached.reasoning_effort ?? null) === evt.reasoning_effort
           && (cached.fast_mode ?? null) === evt.fast_mode;
         if (reading || !agrees) {

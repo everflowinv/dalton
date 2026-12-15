@@ -785,6 +785,15 @@ def substitute_feature_skill(name: str, allowed: set[str] | None = None) -> str:
     return active_feature_skill(skill.feature, allowed) or name
 
 
+def runtime_switch_enabled(name: str) -> bool:
+    """Evaluate a named deployment runtime switch declared in ``skill_overrides.yaml``."""
+    if name == "computer_cli_tokens":
+        from src.dalton.settings import is_computer_cli_tokens_enabled
+
+        return is_computer_cli_tokens_enabled()
+    raise ValueError(f"Unknown runtime switch in skill_overrides.yaml: {name!r}")
+
+
 def get_capabilities_payload() -> dict[str, Any]:
     """Build the read-only ``GET /api/v1/dalton/capabilities`` response payload."""
     from src.config.env import LANGALPHA_DATA_ENABLED
@@ -793,6 +802,7 @@ def get_capabilities_payload() -> dict[str, Any]:
     from src.dalton.settings import (
         get_brand_name,
         is_artifact_publishing_enabled,
+        is_computer_cli_tokens_enabled,
     )
 
     profile = resolve_profile()
@@ -812,6 +822,8 @@ def get_capabilities_payload() -> dict[str, Any]:
         "market_enabled": True,
         # File and chart comments share the publishing switch; the UI hides them when off.
         "artifact_comments": bool(is_artifact_publishing_enabled()),
+        # Per-computer CLI tokens (`la` in sandbox); hides CLI-dependent agent actions when off.
+        "computer_cli_tokens": bool(is_computer_cli_tokens_enabled()),
         # Completed-run delivery-failure dismiss is backed by Dalton's execution delivery hook.
         "delivery_dismiss_supported": True,
         # The skill the chat's market-watch toggle sends, from the skills' declared feature.

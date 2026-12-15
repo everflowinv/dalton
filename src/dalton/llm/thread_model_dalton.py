@@ -14,7 +14,10 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from src.dalton.database import model_switch as dalton_model_switch_db
-from src.dalton.llm.antigravity_series import is_builtin_antigravity_variant
+from src.dalton.llm.antigravity_series import (
+    is_builtin_antigravity_variant,
+    parse_antigravity_series,
+)
 from src.dalton.turn_origin import TURN_SENDER_TOKEN_KEY
 from src.server.contracts.turn_kinds import RUN_ORIGIN_META, is_notification_type
 from src.server.database.conversation import threads_read, threads_write
@@ -38,6 +41,9 @@ async def resolve_antigravity_effort_clear(
     """
     if not model:
         return False
+    parsed = parse_antigravity_series(model)
+    if parsed is None or parsed[1] is None:
+        return False
     pref: Mapping[str, Any] | None = model_pref
     if pref is None:
         from src.server.services.llm import user_models
@@ -47,6 +53,103 @@ async def resolve_antigravity_effort_clear(
         except RuntimeError:
             pref = None
     return is_builtin_antigravity_variant(model, model_pref=pref)
+
+
+def reconcile_antigravity_thread_picks(
+    thread_picks: Any,
+    config: Any,
+    thread_meta: Mapping[str, Any] | None,
+) -> None:
+    """Precompute Antigravity effort-clear before START using already-resolved config.
+
+    Runs once after ``resolve_llm_config`` so ``in_start`` never queries the DB
+    pool for user preferences while holding the START transaction connection.
+    Also aligns a handoff's persisted model pick with the resolved variant
+    (e.g. when a preapproved handoff remapped Neon Low + ``effort=high`` to
+    Neon High) and suppresses raw ``reasoning_effort`` persistence on built-in
+    Antigravity variants.
+    """
+    if thread_picks is None or config is None:
+        return
+    resolved_model = getattr(getattr(config, "llm", None), "name", None)
+    if not isinstance(resolved_model, str) or not resolved_model:
+        return
+    parsed = parse_antigravity_series(resolved_model)
+    if parsed is None or parsed[1] is None:
+        return
+    from src.llms.model_identity import client_is_custom_model
+
+    if client_is_custom_model(getattr(config, "llm_client", None)) is True:
+        return
+    raw_pref = getattr(getattr(config, "task_models", None), "_model_pref", None)
+    model_pref = raw_pref if isinstance(raw_pref, Mapping) else None
+    if not is_builtin_antigravity_variant(resolved_model, model_pref=model_pref):
+        return
+
+    from src.server.database.conversation.thread_settings import Pick
+
+    held = thread_meta or {}
+    held_model = held.get("llm_model")
+    held_effort = held.get("reasoning_effort")
+
+    if thread_picks.handoff and (
+        thread_picks.model is not None or thread_picks.effort is not None
+    ):
+        thread_picks.model = Pick(resolved_model, held_model)
+        thread_picks.effort = None
+        thread_picks._antigravity_clear = (resolved_model, held_effort)
+    elif not thread_picks.handoff and thread_picks.model is not None:
+        thread_picks._antigravity_clear = (resolved_model, held_effort)
+    elif (
+        thread_picks.handoff
+        and held_effort is not None
+        and held_model == resolved_model
+    ):
+        thread_picks._antigravity_clear = (resolved_model, held_effort)
+
+
+async def finish_antigravity_picks(
+    thread_id: str,
+    changed: Any,
+    antigravity_clear: tuple[str, str | None] | None,
+    *,
+    conn: Any = None,
+) -> Any:
+    """Conditionally clear stale ``reasoning_effort`` after upstream ``remember_picks``.
+
+    Returns ``changed`` unchanged when ``antigravity_clear`` is empty (or saw no
+    non-null effort to clear). Otherwise runs one conditional ``UPDATE`` on
+    ``conn`` (reusing the START transaction connection without acquiring another
+    pool connection) guarded by both target ``llm_model`` and ``seen_effort`` so
+    concurrent edits from another tab are never overwritten.
+    """
+    if antigravity_clear is None:
+        return changed
+    target_model, seen_effort = antigravity_clear
+    if seen_effort is None:
+        return changed
+
+    from psycopg.rows import dict_row
+
+    from src.server.database import pool
+    from src.server.database.conversation.thread_settings import Tuning
+
+    async with pool.get_db_connection(conn) as db_conn:
+        async with db_conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                UPDATE conversation_threads
+                SET reasoning_effort = NULL
+                WHERE conversation_thread_id = %s
+                  AND llm_model = %s
+                  AND reasoning_effort IS NOT DISTINCT FROM %s
+                  AND reasoning_effort IS NOT NULL
+                RETURNING llm_model, reasoning_effort, fast_mode
+                """,
+                (thread_id, target_model, seen_effort),
+            )
+            row = await cur.fetchone()
+            return Tuning(**row) if row else changed
 
 
 async def apply_antigravity_effort_clear(
@@ -152,20 +255,39 @@ async def publish_thread_model_switch_events(
         )
 
 
-async def publish_remembered_thread_model(
-    *,
+async def publish_ordinary_pick_change(
     thread_id: str,
-    llm_model: str,
+    changed: Any,
+    model_pick: Any,
+    antigravity_clear: tuple[str, str | None] | None = None,
 ) -> None:
-    """Publish ``thread_model`` after ``remember_thread_llm_model`` commits a change.
+    """Broadcast ordinary-send model / tuning updates so other open tabs refresh.
 
-    Reads the thread's owner and workspace metadata (skipping shared-workspace
-    holder threads and gracefully no-oping when no DB pool is initialized in
-    isolated unit tests) so other open tabs refresh their cached thread detail.
+    Publishes ``thread_model`` when ``llm_model`` changed and ``thread_tuning``
+    when a stale ``reasoning_effort`` was cleared (including when ``llm_model``
+    itself stayed the same, where ``feedClient`` ignores a matching
+    ``thread_model`` event). Skips shared-workspace holder threads and no-ops
+    gracefully when no DB pool is initialized in isolated unit tests.
     """
     from src.server.database.conversation import threads_read
     from src.server.database.shared_workspaces import is_holder
-    from src.server.services.thread_feed import publish_thread_model
+    from src.server.services.thread_feed import (
+        publish_thread_model,
+        publish_thread_tuning,
+    )
+
+    model_changed = bool(
+        changed.llm_model
+        and (model_pick is None or changed.llm_model != model_pick.seen)
+    )
+    seen_effort = antigravity_clear[1] if antigravity_clear is not None else None
+    effort_cleared = bool(
+        antigravity_clear is not None
+        and seen_effort is not None
+        and changed.reasoning_effort is None
+    )
+    if not model_changed and not effort_cleared:
+        return
 
     try:
         meta = await threads_read.get_thread_auth_meta(thread_id)
@@ -178,12 +300,22 @@ async def publish_remembered_thread_model(
     if not user_id or is_holder(user_id) or is_holder(workspace_owner_id):
         return
     workspace_id = str(meta["workspace_id"]) if meta.get("workspace_id") else None
-    await publish_thread_model(
-        user_id=str(user_id),
-        thread_id=thread_id,
-        workspace_id=workspace_id,
-        llm_model=llm_model,
-    )
+    if model_changed:
+        await publish_thread_model(
+            user_id=str(user_id),
+            thread_id=thread_id,
+            workspace_id=workspace_id,
+            llm_model=changed.llm_model,
+        )
+    if effort_cleared:
+        await publish_thread_tuning(
+            user_id=str(user_id),
+            thread_id=thread_id,
+            workspace_id=workspace_id,
+            llm_model=changed.llm_model,
+            reasoning_effort=changed.reasoning_effort,
+            fast_mode=changed.fast_mode,
+        )
 
 
 async def require_selectable_model(user_id: str, name: str) -> None:

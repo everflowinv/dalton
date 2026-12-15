@@ -62,6 +62,7 @@ export interface PriceUpdate {
   change: number | null;
   changePercent: number | null;
   timestamp: number;
+  receivedAt?: number;
   barData: BarData;
 }
 
@@ -197,6 +198,7 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     const rowToday = rows.find((r) => r.as_of != null && dayOf(r.as_of) === barDate && !unrolled(r)) ?? null;
     const row = rowToday ?? rows[0];
     let session = sessionDataRef.current.get(symbol);
+    if (session && session.date > barDate) return;
     if (!session || session.date !== barDate) {
       session = { date: barDate, open: null, high: null, low: null, volume: 0 };
       sessionDataRef.current.set(symbol, session);
@@ -228,6 +230,11 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     const change = prevClose ? close - prevClose : null;
     const changePercent = prevClose && change != null ? (change / prevClose) * 100 : null;
 
+    // The open identifies a chart bucket. The close orders its price
+    // against a poll within that bucket, including the last one before 16:00.
+    const end = msg.data?.e ?? msg.e;
+    const tradeTime = Number.isFinite(end) && end > tsMs ? end - 1 : tsMs;
+    const receivedAt = Date.now();
     const priceUpdate: PriceUpdate = {
       symbol: symbol!,
       price: close,
@@ -238,14 +245,20 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
       volume: session.volume,
       change,
       changePercent,
-      timestamp,
+      timestamp: tradeTime, receivedAt,
       barData: { time: barTime, open, high, low, close, volume },
     };
 
-    spellings.forEach((s) => receivedAtRef.current.set(s, Date.now()));
+    spellings.forEach((s) => receivedAtRef.current.set(s, receivedAt));
     setPrices((prev) => {
       const next = new Map(prev);
-      spellings.forEach((s) => next.set(s, { ...priceUpdate, symbol: s }));
+      for (const s of spellings) {
+        const current = prev.get(s);
+        // A late print can extend the day's range but cannot replace the latest trade.
+        next.set(s, current && current.timestamp > tradeTime
+          ? { ...current, high: priceUpdate.high, low: priceUpdate.low, volume: priceUpdate.volume }
+          : { ...priceUpdate, symbol: s });
+      }
       return next;
     });
 
@@ -253,15 +266,15 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     // live fields (price/change) are merged; name/previous_close/day-OHLC from
     // the REST snapshot are preserved, and an unwatched symbol is never seeded.
     // DALTON-HOOK(extended-hours-quotes): Include tick timestamp when writing through to quote cache.
-    spellings.forEach((s) =>
-      writeQuoteFromWs(queryClient, s, {
-        price: close,
-        change,
-        changePercent,
-        extended,
-        timestamp: priceUpdate.timestamp,
-      }),
-    );
+    spellings.forEach((s) => writeQuoteFromWs(queryClient, s, {
+      price: close,
+      change,
+      changePercent,
+      extended,
+      timestamp: priceUpdate.timestamp,
+      // Only this frame's range has this receipt time. Session extrema can predate a daily correction.
+      liveTrade: { timestamp: tradeTime, receivedAt, price: close, high, low },
+    }));
   }, [resetStaleTimer, queryClient]);
 
   /**

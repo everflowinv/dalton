@@ -1,0 +1,6 @@
+# Declarative skill runtime requirements loaded by `dalton_registry.py`.
+# Omitting `profile` applies across all profiles so deployment runtime switches
+# (not hardcoded skill names in `src/harness`) decide skill availability.
+skills:
+  chart-layout:
+    requires_switches: [computer_cli_tokens]

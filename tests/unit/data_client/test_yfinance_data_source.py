@@ -137,7 +137,8 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
             await YFinanceDataSource().get_snapshots(["EUR/USD"])
 
     assert [r["symbol"] for r in result] == ["AAPL", "MSFT"]
-    assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]  # DALTON-HOOK(extended-hours-quotes): threads start in any order beside the pre-market quote thread
+    # Workers can start in either order. Only the returned rows are ordered.
+    assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]
 
 
 @pytest.mark.asyncio

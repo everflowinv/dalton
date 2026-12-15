@@ -1758,7 +1758,7 @@ def test_chart_annotation_skill_gates_reply_to_comment_on_artifact_comments_swit
     on_text = content_assembly.read_assembled_text(skill_fp)
     assert "## A comment on the chart" in on_text
     assert "reply_to_comment" in on_text
-    assert "Also answering a comment the user leaves on a chart." in on_text
+    assert ", answer chart comments" in on_text
     assert "DALTON-HOOK" not in on_text
     assert "DALTON_CAP" not in on_text
     on_fm = yaml.safe_load(on_text.split("---\n", 2)[1])
@@ -1768,7 +1768,7 @@ def test_chart_annotation_skill_gates_reply_to_comment_on_artifact_comments_swit
     assert get_skill_registry()["chart-annotation"].description == on_reg.description
     on_listed = {s["name"]: s["description"] for s in list_skills()}
     assert on_listed["chart-annotation"] == on_reg.description
-    assert "Also answering a comment the user leaves on a chart." in on_reg.description
+    assert ", answer chart comments" in on_reg.description
     assert "DALTON_CAP" not in on_reg.description
 
 

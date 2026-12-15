@@ -21,6 +21,7 @@ import {
   rearmHistoryWatchlistInterrupt,
 } from '@/lib/dalton/watchlistInterrupts'; // DALTON-HOOK(watchlist)
 import { claimedCardFields, evidenceLookup, type ApprovalEvidence } from './claims';
+import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import {
   batchToolApprovalFields,
@@ -297,17 +298,7 @@ export function projectHistoryInterrupt(
             contentSegments: [...(msg.contentSegments || []), { type: 'delegate_to_analyst' as const, proposalId, order }],
             analystProposals: {
               ...(msg.analystProposals || {}),
-              [proposalId]: {
-                workspace_id: proposalData.workspace_id,
-                workspace_name: proposalData.workspace_name,
-                question: proposalData.question ?? '',
-                report_back: proposalData.report_back ?? true,
-                model: proposalData.model ?? null,
-                effort: proposalData.effort ?? null,
-                interruptId: event.interrupt_id,
-                tool_call_id: proposalData.tool_call_id,
-                status: 'pending',
-              },
+              [proposalId]: handoffCard(proposalData, event.interrupt_id),
             },
           };
         })

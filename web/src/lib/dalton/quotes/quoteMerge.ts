@@ -226,6 +226,7 @@ export function mergeRestQuoteRow(
     'regular_as_of',
     'regular_only',
     'live_tick_at',
+    'liveTrade',
   ] as const;
   for (const key of priceMetaKeys) {
     if (prevRecord[key] !== undefined) {
@@ -291,6 +292,7 @@ export function mergeWsQuoteRow(
     symbol: prev.symbol ?? key,
     ...(prev.source === 'daily' ? { source: 'ws' } : {}),
     price: fields.price,
+    ...(fields.liveTrade && { liveTrade: fields.liveTrade }),
     // A frame is a minute aggregate: its close is the row's last minute close,
     // which an extended-hours row prints as its session price.
     last_minute_close: fields.price,

@@ -1123,13 +1123,13 @@ async def test_mid_turn_web_turn_without_controller_never_switches(
 async def test_channel_fallback_does_not_overwrite_thread_saved_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.server.handlers.chat import request_prep
+    from src.server.handlers.chat import thread_picks as thread_picks_mod
 
-    write_spy = create_autospec(request_prep.remember_thread_llm_model)
-    monkeypatch.setattr(request_prep, "remember_thread_llm_model", write_spy)
+    write_spy = create_autospec(thread_picks_mod.remember_picks)
+    monkeypatch.setattr(thread_picks_mod, "remember_picks", write_spy)
 
-    # Channel fallback clears named_model -> keep_named_model performs zero writes
-    await request_prep.keep_named_model("thread-1", None)
+    # Channel fallback clears thread_picks -> default ThreadPicks performs zero writes
+    await thread_picks_mod.ThreadPicks().after_admission("thread-1", "user-1", "ws-1")
     assert write_spy.await_count == 0
 
     # Automation thread-model persistence helper also skips any run with subscription_fallback

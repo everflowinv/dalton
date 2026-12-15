@@ -611,4 +611,47 @@ describe('useCapabilities status, capabilityState and saved answer', () => {
     expect(window.localStorage.getItem('dalton.capabilities.fpOld')).toBeNull();
     expect(window.localStorage.getItem('dalton.capabilities.fpNew')).not.toBeNull();
   });
+
+  it('exposes computerCliTokensEnabled as fail-closed when missing and true only when explicitly enabled', async () => {
+    vi.stubEnv('VITE_DALTON_UI', 'true');
+    vi.stubEnv('VITE_DALTON_PROFILE', 'everflow');
+    vi.resetModules();
+    // Missing field (e.g. old cache or server response without computer_cli_tokens) fails closed.
+    mockApiGet.mockResolvedValue({
+      data: {
+        profile: 'everflow',
+        capabilities: [],
+        fingerprint: 'fpCliMissing',
+      },
+    } as Awaited<ReturnType<typeof api.get>>);
+    const mod = await import('../useCapabilities');
+    function CliProbe() {
+      const caps = mod.useCapabilities();
+      return (
+        <>
+          <span data-testid="cli-status">{caps.status}</span>
+          <span data-testid="cli-flag">{String(caps.computerCliTokensEnabled)}</span>
+        </>
+      );
+    }
+    const first = render(<CliProbe />, { wrapper: createWrapper() });
+    // Loading with nothing cached -> false (fail-closed)
+    expect(screen.getByTestId('cli-flag')).toHaveTextContent('false');
+    await waitFor(() => expect(screen.getByTestId('cli-status')).toHaveTextContent('ready'));
+    // Field absent in response -> still false
+    expect(screen.getByTestId('cli-flag')).toHaveTextContent('false');
+    first.unmount();
+
+    // Explicit true in response -> true
+    mockApiGet.mockResolvedValue({
+      data: {
+        profile: 'everflow',
+        capabilities: [],
+        fingerprint: 'fpCliOn',
+        computer_cli_tokens: true,
+      },
+    } as Awaited<ReturnType<typeof api.get>>);
+    render(<CliProbe />, { wrapper: createWrapper() });
+    await waitFor(() => expect(screen.getByTestId('cli-flag')).toHaveTextContent('true'));
+  });
 });

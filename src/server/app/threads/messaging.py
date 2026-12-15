@@ -908,7 +908,7 @@ async def _handle_send_message(
         )
 
         # Resolve LLM config eagerly — credit check must happen before SSE stream starts
-        from src.server.services.llm import thread_model
+        from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.thread_agent import thread_resolver
         from src.server.dependencies.usage_limits import enforce_credit_limit
         from harness.config.agent import CredentialSource
@@ -918,11 +918,7 @@ async def _handle_send_message(
         # turns, which never pass through this route, keep their own model.
         requested_model = request.llm_model or None
         held_model = thread_meta.get("llm_model") if thread_meta else None
-        named_model = (
-            thread_model.NamedModel(requested_model, seen=held_model)
-            if requested_model
-            else None
-        )
+        thread_picks = ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
 
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
@@ -1096,13 +1092,17 @@ async def _handle_send_message(
             )
         # DALTON-HOOK(cos-settings-tools): HITL resume and web /retry of an automation execution use the execution snapshot and must not stamp the composer's selected model onto the thread
         if (request.hitl_response or retry_of_run_id) and automation_run_ctx.get("automation_source_execution_id"):
-            named_model = None
+            thread_picks = None
         # DALTON-HOOK(quota-exhaustion): single-turn channel quota fallback must never overwrite the thread's saved default model
         if fallback_records and any(
             isinstance(rec, dict) and rec.get("scope") == "channel_chat"
             for rec in fallback_records
         ):
-            named_model = None
+            thread_picks = None
+        # DALTON-HOOK(antigravity-series): precompute Antigravity effort clear and align remapped handoff variant before START.
+        from src.dalton.llm.thread_model_dalton import reconcile_antigravity_thread_picks
+
+        reconcile_antigravity_thread_picks(thread_picks, config, thread_meta)
 
         # is_byok is True only when the stamped credential_source confirms the user
         # supplied their own key (OAUTH or BYOK), not merely that a client object exists.
@@ -1278,7 +1278,7 @@ async def _handle_send_message(
         dispatched=is_dispatch,
         from_server=is_internal,
         service_token_verified=service_token_verified,  # DALTON-HOOK(quota-exhaustion)
-        named_model=named_model,
+        thread_picks=thread_picks,
         # A report-back summary owes its pair's watch clear, so its finalize
         # must see the pair, under both spellings: the build before this one
         # reads the earlier one, and may finalize this run.

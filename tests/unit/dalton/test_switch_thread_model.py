@@ -2087,7 +2087,13 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
         patch.object(TurnIdentity, "begin", create_autospec(TurnIdentity.begin, return_value=None)),
         patch.object(TurnIdentity, "profile", create_autospec(TurnIdentity.profile, return_value={})),
         patch.object(ptc_run, "_resolve_fork", return_value=(None, None)),
-        patch.object(ptc_run, "keep_named_model", create_autospec(ptc_run.keep_named_model, return_value=None)),
+        patch(
+            "src.server.handlers.chat.thread_picks.remember_picks",
+            create_autospec(
+                __import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks,
+                return_value=None,
+            ),
+        ),
         patch.object(ptc_run, "init_tracking", create_autospec(ptc_run.init_tracking, return_value=(None, None))),
         patch.object(ptc_run, "charge_owed", create_autospec(ptc_run.charge_owed, return_value=None)),
         patch.object(ptc_run, "build_run_credit_gate", return_value=None),

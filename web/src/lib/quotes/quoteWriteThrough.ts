@@ -26,6 +26,7 @@ export interface WsQuoteFields {
   timestamp?: number;
   /** The frame printed outside the regular session (overnight, pre-market or after-hours). */
   extended?: boolean;
+  liveTrade?: QuoteRow['liveTrade'];
 }
 
 /**
@@ -67,6 +68,7 @@ export function writeQuoteFromWs(
     // undefined = nobody watching; null = REST resolved "unknown symbol".
     // Neither may be seeded into a partial, previous_close-less row.
     if (prev == null) return prev;
+    if (fields.liveTrade && fields.liveTrade.timestamp < (prev.liveTrade?.timestamp ?? prev.as_of ?? 0)) return prev;
     // DALTON-HOOK(watchlist): unify WS write-through with shared trade-timestamp merge rule
     return mergeWsQuoteRow(pinRegularClose(prev, fields.extended === true), key, fields);
   });

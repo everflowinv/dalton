@@ -767,19 +767,23 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
 
 
 # ---------------------------------------------------------------------------
-# R4 Codex #5: keep_named_model publishes thread_model when admitted turn updates llm_model
+# R4 Codex #5 + sync23a: ThreadPicks publishes thread_model on ordinary send
+# changes and clears target reasoning_effort on Antigravity variant picks
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_keep_named_model_publishes_thread_model_only_when_conditional_write_changes_row():
-    """R4 Codex #5: after an admitted turn persists a named model onto
-    conversation_threads.llm_model, broadcast thread_model so other tabs that
-    opened the thread before admission refresh their cached detail."""
-    from src.server.handlers.chat import request_prep
-    from src.server.services.llm.thread_model import NamedModel
+async def test_thread_picks_publishes_thread_model_only_when_conditional_write_changes_row():
+    """R4 Codex #5 + sync23a r2: after an admitted ordinary turn persists a named
+    model (or clears stale Antigravity effort) onto conversation_threads via
+    ThreadPicks, broadcast thread_model / thread_tuning so other open tabs refresh."""
+    from types import SimpleNamespace
+
+    from src.server.database.conversation.thread_settings import Pick, Tuning
+    from src.server.handlers.chat import thread_picks as tp_mod
 
     pub_model = create_autospec(thread_lifecycle_feed.publish_thread_model)
+    pub_tuning = create_autospec(thread_lifecycle_feed.publish_thread_tuning)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
         return_value={
@@ -789,19 +793,45 @@ async def test_keep_named_model_publishes_thread_model_only_when_conditional_wri
         },
     )
 
-    # 1) Conditional write changed llm_model (True) -> publishes thread_model.
-    remember_changed = AsyncMock(return_value=True)
-    with (
-        patch.object(request_prep, "remember_thread_llm_model", new=remember_changed),
-        patch.object(threads_read, "get_thread_auth_meta", new=meta_mock),
-        patch.object(thread_lifecycle_feed, "publish_thread_model", new=pub_model),
+    # 1) Conditional write changed llm_model and cleared stale effort -> publishes both thread_model and thread_tuning.
+    remember_changed = create_autospec(
+        tp_mod.remember_picks,
+        return_value=Tuning("gemini-4-neon-low-oauth", "high", False),
+    )
+    finish_changed = create_autospec(
+        thread_model_dalton.finish_antigravity_picks,
+        return_value=Tuning("gemini-4-neon-low-oauth", None, False),
+    )
+    picks = tp_mod.ThreadPicks(model=Pick("gemini-4-neon-low-oauth", seen=None))
+    cfg = SimpleNamespace(
+        llm=SimpleNamespace(name="gemini-4-neon-low-oauth"),
+        llm_client=SimpleNamespace(metadata={"manifest_model": "gemini-4-neon-low-oauth"}),
+    )
+    with patch.object(
+        thread_model_dalton, "is_builtin_antigravity_variant", return_value=True
     ):
-        await request_prep.keep_named_model(
-            THREAD_ID, NamedModel("gemini-4-neon-low-oauth", seen=None)
+        thread_model_dalton.reconcile_antigravity_thread_picks(
+            picks, cfg, {"llm_model": None, "reasoning_effort": "high"}
         )
 
+    with (
+        patch.object(tp_mod, "remember_picks", new=remember_changed),
+        patch.object(tp_mod, "finish_antigravity_picks", new=finish_changed),
+        patch.object(threads_read, "get_thread_auth_meta", new=meta_mock),
+        patch.object(thread_lifecycle_feed, "publish_thread_model", new=pub_model),
+        patch.object(thread_lifecycle_feed, "publish_thread_tuning", new=pub_tuning),
+    ):
+        await picks.after_admission(THREAD_ID, USER_ID, WS_ID)
+
     remember_changed.assert_awaited_once_with(
-        THREAD_ID, "gemini-4-neon-low-oauth", seen=None
+        THREAD_ID,
+        model=Pick("gemini-4-neon-low-oauth", seen=None),
+        effort=None,
+    )
+    finish_changed.assert_awaited_once_with(
+        THREAD_ID,
+        Tuning("gemini-4-neon-low-oauth", "high", False),
+        ("gemini-4-neon-low-oauth", "high"),
     )
     pub_model.assert_awaited_once_with(
         user_id=USER_ID,
@@ -809,22 +839,82 @@ async def test_keep_named_model_publishes_thread_model_only_when_conditional_wri
         workspace_id=WS_ID,
         llm_model="gemini-4-neon-low-oauth",
     )
+    pub_tuning.assert_awaited_once_with(
+        user_id=USER_ID,
+        thread_id=THREAD_ID,
+        workspace_id=WS_ID,
+        llm_model="gemini-4-neon-low-oauth",
+        reasoning_effort=None,
+        fast_mode=False,
+    )
 
-    # 2) Conditional write made no change (False: already same or another tab moved it) -> no broadcast.
+    # 2) Same model, only stale effort cleared -> publishes thread_tuning (not redundant thread_model) so other tabs refresh.
     pub_model.reset_mock()
-    remember_noop = AsyncMock(return_value=False)
+    pub_tuning.reset_mock()
+    remember_same = create_autospec(tp_mod.remember_picks, return_value=None)
+    finish_effort_only = create_autospec(
+        thread_model_dalton.finish_antigravity_picks,
+        return_value=Tuning("gemini-4-neon-low-oauth", None, False),
+    )
+    same_model_picks = tp_mod.ThreadPicks(
+        model=Pick("gemini-4-neon-low-oauth", seen="gemini-4-neon-low-oauth")
+    )
+    with patch.object(
+        thread_model_dalton, "is_builtin_antigravity_variant", return_value=True
+    ):
+        thread_model_dalton.reconcile_antigravity_thread_picks(
+            same_model_picks,
+            cfg,
+            {"llm_model": "gemini-4-neon-low-oauth", "reasoning_effort": "high"},
+        )
     with (
-        patch.object(request_prep, "remember_thread_llm_model", new=remember_noop),
+        patch.object(tp_mod, "remember_picks", new=remember_same),
+        patch.object(tp_mod, "finish_antigravity_picks", new=finish_effort_only),
         patch.object(threads_read, "get_thread_auth_meta", new=meta_mock),
         patch.object(thread_lifecycle_feed, "publish_thread_model", new=pub_model),
+        patch.object(thread_lifecycle_feed, "publish_thread_tuning", new=pub_tuning),
     ):
-        await request_prep.keep_named_model(
-            THREAD_ID, NamedModel("gemini-4-neon-low-oauth", seen=None)
-        )
-    pub_model.assert_not_awaited()
+        await same_model_picks.after_admission(THREAD_ID, USER_ID, WS_ID)
 
-    # 3) Shared-workspace holder row -> no user-scoped thread_model broadcast.
+    remember_same.assert_awaited_once_with(
+        THREAD_ID,
+        model=Pick("gemini-4-neon-low-oauth", seen="gemini-4-neon-low-oauth"),
+        effort=None,
+    )
+    finish_effort_only.assert_awaited_once_with(
+        THREAD_ID,
+        None,
+        ("gemini-4-neon-low-oauth", "high"),
+    )
+    pub_model.assert_not_awaited()
+    pub_tuning.assert_awaited_once_with(
+        user_id=USER_ID,
+        thread_id=THREAD_ID,
+        workspace_id=WS_ID,
+        llm_model="gemini-4-neon-low-oauth",
+        reasoning_effort=None,
+        fast_mode=False,
+    )
+
+    # 3) Conditional write made no change (None: already same or another tab moved it) -> no broadcast.
     pub_model.reset_mock()
+    pub_tuning.reset_mock()
+    remember_noop = create_autospec(tp_mod.remember_picks, return_value=None)
+    with (
+        patch.object(tp_mod, "remember_picks", new=remember_noop),
+        patch.object(threads_read, "get_thread_auth_meta", new=meta_mock),
+        patch.object(thread_lifecycle_feed, "publish_thread_model", new=pub_model),
+        patch.object(thread_lifecycle_feed, "publish_thread_tuning", new=pub_tuning),
+    ):
+        await tp_mod.ThreadPicks(
+            model=Pick("gpt-6.2-sol", seen=None)
+        ).after_admission(THREAD_ID, USER_ID, WS_ID)
+    pub_model.assert_not_awaited()
+    pub_tuning.assert_not_awaited()
+
+    # 4) Shared-workspace holder row -> no user-scoped thread_model or thread_tuning broadcast.
+    pub_model.reset_mock()
+    pub_tuning.reset_mock()
     holder_meta = create_autospec(
         threads_read.get_thread_auth_meta,
         return_value={
@@ -834,12 +924,209 @@ async def test_keep_named_model_publishes_thread_model_only_when_conditional_wri
         },
     )
     with (
-        patch.object(request_prep, "remember_thread_llm_model", new=AsyncMock(return_value=True)),
+        patch.object(
+            tp_mod,
+            "remember_picks",
+            new=create_autospec(
+                tp_mod.remember_picks,
+                return_value=Tuning("gpt-6.2-sol", None, False),
+            ),
+        ),
         patch.object(threads_read, "get_thread_auth_meta", new=holder_meta),
         patch.object(thread_lifecycle_feed, "publish_thread_model", new=pub_model),
-        patch("src.server.database.shared_workspaces.is_holder", side_effect=lambda v: isinstance(v, str) and v.startswith("shared_ws:")),
+        patch.object(thread_lifecycle_feed, "publish_thread_tuning", new=pub_tuning),
+        patch(
+            "src.server.database.shared_workspaces.is_holder",
+            side_effect=lambda v: isinstance(v, str) and v.startswith("shared_ws:"),
+        ),
     ):
-        await request_prep.keep_named_model(
-            THREAD_ID, NamedModel("gemini-4-neon-low-oauth", seen=None)
-        )
+        await tp_mod.ThreadPicks(
+            model=Pick("gpt-6.2-sol", seen=None)
+        ).after_admission(THREAD_ID, USER_ID, WS_ID)
     pub_model.assert_not_awaited()
+    pub_tuning.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handoff_thread_picks_antigravity_precomputes_before_start_and_aligns_remapped_variant():
+    """Handoff picking a built-in Antigravity variant decides effort clear BEFORE START
+    (never calling get_model_preference inside START txn), aligns any remapped
+    variant (e.g. Low + effort=high -> High), calls upstream remember_picks then
+    finish_antigravity_picks on the START conn, and broadcasts the cleared tuning."""
+    from types import SimpleNamespace
+
+    from src.server.database.conversation.thread_settings import Pick, Tuning
+    from src.server.handlers.chat import thread_picks as tp_mod
+    from src.server.models.chat import ChatRequest
+    from src.server.services.llm import user_models
+
+    req = ChatRequest(
+        workspace_id=WS_ID,
+        messages=[{"role": "user", "content": "Analyze NVDA"}],
+        origin={"type": "agent", "agent": "chief_of_staff", "id": "home-1"},
+        llm_model="gemini-4-neon-low-oauth",
+        reasoning_effort="high",
+    )
+    thread_meta = {"llm_model": "gpt-6.2-sol", "reasoning_effort": "medium"}
+    picks = tp_mod.ThreadPicks.for_send(req, thread_meta, dispatched=True)
+
+    # Simulate resolve_llm_config mapping Neon Low + effort=high -> Neon High.
+    resolved_cfg = SimpleNamespace(
+        llm=SimpleNamespace(name="gemini-4-neon-high-oauth"),
+        llm_client=SimpleNamespace(metadata={"manifest_model": "gemini-4-neon-high-oauth"}),
+    )
+    with patch.object(
+        thread_model_dalton, "is_builtin_antigravity_variant", return_value=True
+    ):
+        thread_model_dalton.reconcile_antigravity_thread_picks(
+            picks, resolved_cfg, thread_meta
+        )
+
+    assert picks.model == Pick("gemini-4-neon-high-oauth", "gpt-6.2-sol")
+    assert picks.effort is None
+
+    remember_spy = create_autospec(
+        tp_mod.remember_picks,
+        return_value=Tuning("gemini-4-neon-high-oauth", "medium", False),
+    )
+    finish_spy = create_autospec(
+        thread_model_dalton.finish_antigravity_picks,
+        return_value=Tuning("gemini-4-neon-high-oauth", None, False),
+    )
+    pub_tuning = create_autospec(tp_mod.publish_thread_tuning)
+    pref_spy = create_autospec(user_models.get_model_preference)
+    fake_conn = object()
+
+    with (
+        patch.object(tp_mod, "remember_picks", new=remember_spy),
+        patch.object(tp_mod, "finish_antigravity_picks", new=finish_spy),
+        patch.object(tp_mod, "publish_thread_tuning", new=pub_tuning),
+        patch.object(user_models, "get_model_preference", new=pref_spy),
+    ):
+        hook = picks.in_start(THREAD_ID, None)
+        assert hook is not None
+        await hook(fake_conn)
+        await picks.after_admission(THREAD_ID, USER_ID, WS_ID)
+
+    # Zero preference DB reads inside START transaction.
+    pref_spy.assert_not_awaited()
+    remember_spy.assert_awaited_once_with(
+        THREAD_ID,
+        model=Pick("gemini-4-neon-high-oauth", "gpt-6.2-sol"),
+        effort=None,
+        conn=fake_conn,
+    )
+    finish_spy.assert_awaited_once_with(
+        THREAD_ID,
+        Tuning("gemini-4-neon-high-oauth", "medium", False),
+        ("gemini-4-neon-high-oauth", "medium"),
+        conn=fake_conn,
+    )
+    pub_tuning.assert_awaited_once_with(
+        user_id=USER_ID,
+        thread_id=THREAD_ID,
+        workspace_id=WS_ID,
+        llm_model="gemini-4-neon-high-oauth",
+        reasoning_effort=None,
+        fast_mode=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_finish_antigravity_picks_uses_cas_seen_effort_and_reuses_conn():
+    """finish_antigravity_picks guards reasoning_effort against seen_effort in SQL
+    so a concurrent tab's effort edit is never clobbered, falls back to the
+    passed Tuning when no row matched, and uses only the passed conn."""
+    from contextlib import asynccontextmanager
+
+    from src.server.database import pool
+    from src.server.database.conversation.thread_settings import Pick, Tuning
+
+    executed: list[tuple[str, tuple]] = []
+    next_row: list[dict | None] = [
+        {
+            "llm_model": "gemini-4-neon-low-oauth",
+            "reasoning_effort": None,
+            "fast_mode": False,
+        }
+    ]
+
+    class _FakeCursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, sql, params):
+            executed.append((sql, params))
+
+        async def fetchone(self):
+            return next_row[0]
+
+    class _FakeConn:
+        def cursor(self, row_factory=None):
+            return _FakeCursor()
+
+    passed_conn = _FakeConn()
+    seen_conns: list[object] = []
+
+    @asynccontextmanager
+    async def _fake_get_conn(conn=None):
+        seen_conns.append(conn)
+        yield conn
+
+    # 1) Empty antigravity_clear -> passes Tuning through with zero DB calls.
+    prior = Tuning("gpt-6.2-sol", "high", False)
+    with patch.object(pool, "get_db_connection", autospec=True, side_effect=_fake_get_conn):
+        assert (
+            await thread_model_dalton.finish_antigravity_picks(
+                THREAD_ID, prior, None, conn=passed_conn
+            )
+            == prior
+        )
+    assert seen_conns == []
+
+    # 2) Matching model + seen_effort -> clears reasoning_effort on passed conn and returns new Tuning.
+    with patch.object(pool, "get_db_connection", autospec=True, side_effect=_fake_get_conn):
+        result = await thread_model_dalton.finish_antigravity_picks(
+            THREAD_ID,
+            None,
+            ("gemini-4-neon-low-oauth", "medium"),
+            conn=passed_conn,
+        )
+
+    assert result == Tuning("gemini-4-neon-low-oauth", None, False)
+    assert seen_conns == [passed_conn]
+    assert len(executed) == 1
+    sql, params = executed[0]
+    assert "llm_model = %s" in sql
+    assert "reasoning_effort IS NOT DISTINCT FROM %s" in sql
+    assert "reasoning_effort IS NOT NULL" in sql
+    assert params == (THREAD_ID, "gemini-4-neon-low-oauth", "medium")
+
+    # 3) Concurrent tab changed effort (0 rows updated) -> returns prior Tuning unchanged.
+    next_row[0] = None
+    prior_ag = Tuning("gemini-4-neon-low-oauth", "high", False)
+    with patch.object(pool, "get_db_connection", autospec=True, side_effect=_fake_get_conn):
+        unchanged = await thread_model_dalton.finish_antigravity_picks(
+            THREAD_ID,
+            prior_ag,
+            ("gemini-4-neon-low-oauth", "medium"),
+            conn=passed_conn,
+        )
+    assert unchanged == prior_ag
+
+    # 4) Custom model shadowing an Antigravity key must NOT trigger effort clear.
+    from types import SimpleNamespace
+    from src.server.handlers.chat import thread_picks as tp_mod
+
+    custom_picks = tp_mod.ThreadPicks(model=Pick("gemini-4-neon-low-oauth", seen=None))
+    custom_cfg = SimpleNamespace(
+        llm=SimpleNamespace(name="gemini-4-neon-low-oauth"),
+        llm_client=SimpleNamespace(metadata={"is_custom_model": True}),
+    )
+    thread_model_dalton.reconcile_antigravity_thread_picks(
+        custom_picks, custom_cfg, {"llm_model": None, "reasoning_effort": "high"}
+    )
+    assert custom_picks._antigravity_clear is None

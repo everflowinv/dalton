@@ -2620,10 +2620,10 @@ async def test_notice_uses_actual_rejected_model_when_stale_held_model_cleared()
             ),
         ),
         patch.object(
-            thread_model.threads_write,
+            thread_model.thread_settings,
             "clear_thread_llm_model",
             create_autospec(
-                thread_model.threads_write.clear_thread_llm_model, return_value=True
+                thread_model.thread_settings.clear_thread_llm_model, return_value=True
             ),
         ) as clear_mock,
         patch.object(

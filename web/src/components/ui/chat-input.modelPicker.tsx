@@ -76,6 +76,7 @@ export interface ModelListProps {
   /** This thread's models and the current one that are not favorites, listed
    *  under the favorites so the current model is always on the first tab. */
   recent: string[];
+  recentLabel?: string;
   onToggleFavorite: (model: string, favorite: boolean) => void;
   // DALTON-HOOK(antigravity-series): optional batch toggle for collapsed series favorites & series catalogs
   onToggleFavoriteMany?: (models: readonly string[], favorite: boolean) => void;
@@ -141,7 +142,7 @@ function usePickerRoom(container: HTMLElement | null | undefined, isOpen: boolea
  * closes it, as a level or a speed never does.
  */
 export function ModelPicker({
-  triggerRef, isOpen, onOpenChange, direction, container, draftRef, onPick, onManage, notice, tuning, disabled = false, ...list
+  triggerRef, isOpen, onOpenChange, direction, container, draftRef, onPick, onManage, notice, tuning, inheritedModel, align = 'end', disabled = false, ...list
 }: ModelListProps & {
   /** A warning about the next send on the current model, heading the picker. */
   notice?: ComposerNotice | null;
@@ -157,6 +158,9 @@ export function ModelPicker({
   draftRef?: RefObject<HTMLElement | null>;
   onPick: (model: string) => void;
   onManage: () => void;
+  align?: 'start' | 'end';
+  /** An explicit choice to let the destination resolve the model. */
+  inheritedModel?: { label: string; meta?: ModelMetadataEntry; payer?: Payer };
   /** The current model's tuning. Without it the picker lists models alone. */
   tuning?: ModelTuning;
   disabled?: boolean;
@@ -167,7 +171,7 @@ export function ModelPicker({
   const room = usePickerRoom(container ?? host, isOpen);
   const wide = !!tuning && room >= LIST_WIDTH + PANE_WIDTH;
   const { selectedModel, metadata, payers } = list;
-  const currentMeta = selectedModel ? metadata?.[selectedModel] : undefined;
+  const currentMeta = selectedModel ? metadata?.[selectedModel] : inheritedModel?.meta;
   const range = useMemo(() => catalogCostRange(metadata), [metadata]);
   const close = () => {
     pickToDraft();
@@ -190,7 +194,7 @@ export function ModelPicker({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       direction={direction}
-      align="end"
+      align={align}
       container={container}
       label={t('chat.modelSelector.select')}
       // A height of its own, not its content's: it opens up from the pill, so
@@ -232,20 +236,33 @@ export function ModelPicker({
               const pickedHasSeriesTuning = Boolean(
                 pickedSeries && (list.selectableSeries?.find((s) => s.seriesId === pickedSeries.series.series_id)?.efforts.length ?? 0) > 1,
               );
-              if (!tuning || model === selectedModel || (!modelHasTuning(metadata?.[model]) && !pickedHasSeriesTuning)) close();
+              if (!tuning || model === selectedModel || (!modelHasTuning(metadata?.[model], !!tuning.onFastModeChange) && !pickedHasSeriesTuning)) close();
             }}
             onManage={() => {
               onOpenChange(false);
               onManage();
             }}
           />
+          {inheritedModel && (
+            <div className="rule-t flex-none p-1">
+              <Button
+                className={cn(MENU_ROW, 'w-full justify-between')}
+                isDisabled={disabled}
+                aria-pressed={!selectedModel}
+                onPress={() => onPick('')}
+              >
+                {inheritedModel.label}
+                {!selectedModel && <Check aria-hidden className="h-4 w-4 text-(--color-accent-primary)" />}
+              </Button>
+            </div>
+          )}
           {tuning && !wide && <TuningStrip tuning={tuning} meta={currentMeta} disabled={disabled} />}
         </div>
         {tuning && wide && (
           <TuningPane
             tuning={tuning}
             meta={currentMeta}
-            payer={selectedModel ? payers[selectedModel] : undefined}
+            payer={selectedModel ? payers[selectedModel] : inheritedModel?.payer}
             range={range}
             disabled={disabled}
           />
@@ -394,7 +411,7 @@ function viewOf({
 function ModelList({
   selectedModel, metadata, payers, groups, favorites, recent, onToggleFavorite, onToggleFavoriteMany,
   seriesCatalog, selectableSeries, rawMetadata, customModels, rowStatus, planMeter, onPick, onManage,
-  taskCostBaseline, searchRef: inputRef,
+  taskCostBaseline, recentLabel, searchRef: inputRef,
 }: ModelListProps & {
   onPick: (model: string) => void;
   onManage: () => void;
@@ -686,7 +703,7 @@ function ModelList({
             {inThread.length > 0 && (
               <GridListSection>
                 <GridListHeader data-slot="menu-label" className="px-2 pb-1 pt-2.5 text-xs text-(--color-text-tertiary)">
-                  {t('chat.modelSelector.inThread')}
+                  {recentLabel ?? t('chat.modelSelector.inThread')}
                 </GridListHeader>
                 {inThread.map((r) => row(r))}
               </GridListSection>

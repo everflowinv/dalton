@@ -110,7 +110,6 @@ async def _capture_graph_config(
             ("_resolve_fork", create_autospec(ptc_run._resolve_fork, return_value=("system", None))),
             ("_resolve_origin_meta", create_autospec(ptc_run._resolve_origin_meta, return_value={})),
             ("begin_run", create_autospec(ptc_run.begin_run, return_value=run_handle)),
-            ("keep_named_model", create_autospec(ptc_run.keep_named_model, return_value=None)),
             ("init_tracking", create_autospec(ptc_run.init_tracking, return_value=(object(), object()))),
             ("build_run_credit_gate", create_autospec(ptc_run.build_run_credit_gate, return_value=None)),
             ("apply_fetch_override", create_autospec(ptc_run.apply_fetch_override, return_value=None)),
