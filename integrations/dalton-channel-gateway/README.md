@@ -64,7 +64,7 @@ pnpm test        # 运行 Vitest 单元测试
      - 所需权限（Scope）：**`im:message.reactions:write_only`**（或已包含表情写入能力的 `im:message`）。飞书企业自建应用新增权限后需创建新版本并由企业管理员审批发布；缺少该权限时网关仅记日志跳过，不影响消息收发。
   2. **Discord**：
      - 机制：对原消息调用 `PUT /channels/{channel_id}/messages/{message_id}/reactions/%E2%8F%B3/@me` 添加 `⏳`；私聊与机器人所在子区（Thread）同步调用 `POST /channels/{channel_id}/typing`（每 8 秒续期一次，最长 120 秒），公开频道仅加表情不发 typing。首条回复成功后 `DELETE` 移除 `⏳` 并停止 typing；彻底失败时补加 `⚠️`。
-     - 所需 Bot 权限：**`Add Reactions`（`ADD_REACTIONS`）**、`Read Message History`（`READ_MESSAGE_HISTORY`）、`View Channel`（`VIEW_CHANNEL`）、`Send Messages`（`SEND_MESSAGES`，子区需 `Send Messages in Threads`；私聊默认具备）。缺少权限（如 HTTP `403` / `50013`）时仅记日志跳过，不影响消息收发。
+     - 所需 Bot 权限：**`Add Reactions`（ADD_REACTIONS）**、`Read Message History`（`READ_MESSAGE_HISTORY`）、`View Channel`（`VIEW_CHANNEL`）、`Send Messages`（`SEND_MESSAGES`，子区需 `Send Messages in Threads`；私聊默认具备）。缺少权限（如 HTTP `403` / `50013`）时仅记日志跳过，不影响消息收发。
   3. **微信（iLink）**：
      - 机制：缺失 `typing_ticket` 时调用 `POST ilink/bot/getconfig` 获取并在进程内存缓存，再调用 `POST ilink/bot/sendtyping`（`status=1` 开启、每 10 秒续期一次、最长 120 秒；结束时 `status=2` 取消）。
      - 所需权限：复用现有扫码登录后的 `bot_token` 与 `context_token`，无需额外权限审批。
@@ -73,16 +73,17 @@ pnpm test        # 运行 Vitest 单元测试
 
 ## 平台原生命令菜单注册（`dalton-native-commands`）
 
-> **当前状态说明**：入站原生命令交互处理器（`Orchestrator.handleNativeCommandInteraction` 与 Discord 交互分发 `src/channels/discord/interactions.ts`）与固定命令清单均已合并；生产环境新增或调整命令描述后，使用下面的 `dalton-native-commands` CLI 先只读预览、再显式传入 `--apply` 增量同步即可（飞书服务端更新后客户端菜单约有 5 分钟本地缓存）。更多自动化报告投递逻辑见 [automations.md](../../docs/dalton/features/automations.md)。
+> **当前状态说明**：入站原生命令交互处理器（`Orchestrator.handleNativeCommandInteraction` 与 Discord 交互分发 `src/channels/discord/interactions.ts`）与固定命令清单均已合并；生产环境新增或调整命令描述后，使用下面的 `dalton-native-commands` CLI 先只读预览、再显式传入 `--apply` 增量同步即可（飞书服务端更新后客户端菜单约有 5 分钟本地缓存）。更多自动化报告投递逻辑见 [automations.md](../../docs/dalton/features/automations.md)，私聊 `/bot` 切换与 Bot 架构见 [bots.md](../../docs/dalton/features/bots.md)。
 
 ### 固定原生命令清单
 
-共享命令清单（`src/native-commands/manifest.ts`）固定包含以下 4 条命令，不包含任何私人工作区名称：
+共享命令清单（`src/native-commands/manifest.ts`）固定包含以下 5 条命令，不包含任何私人工作区名称或个人 Bot 名称：
 
 | 命令名 | 中文说明 | 参数结构 |
 |---|---|---|
 | `main` | 返回 Chief of Staff | 无参数 |
 | `workspace` | 查看可访问的工作区 | Discord：1 个可选 `STRING` 参数 `workspace`（`autocomplete: true`，无静态选项）；飞书：使用平台支持的命令描述结构 |
+| `bot` | 查看或切换个人 Bot（仅私聊） | Discord：1 个可选 `STRING` 参数 `bot`（`autocomplete: false`，仅在机器人私聊上下文 `BOT_DM = 1` 注册，指定 `--guild-id` 同步时不注册）；飞书：使用平台支持的命令描述结构（运行时仅私聊生效） |
 | `new` | 在当前工作区新建会话 | 无参数 |
 | `stop` | 停止当前任务 | 无参数 |
 

@@ -6,6 +6,7 @@
   "compare/memory-memo-or-scratchpad.mdx": "ce64f0f2b83526f95bf256ff8b6057eef26ed2bf91720b4f4d3f9ccce9ac5797",
   "compare/skill-plugin-or-mcp.mdx": "b3451a82b391f82c7ed2bf9cbc6c48a6e8cde56e4f75d12e65acdcca28fda844",
   "concepts/automations-wakeups-commands.mdx": "a0fa51a12f18255a2a6e6e3c8c398b5e495839421c6010292bc33aceba554533",
+  "concepts/bots.mdx": "2fbb5c5211de1f515ef76b35f15817aeff9dc19ebed016b2a1f94e930cb21876",
   "concepts/chief-of-staff-and-analysts.mdx": "674c113b338b0b7bc3ec0032179be18f74eb3bdf8929a3350ff286d0932f955c",
   "concepts/claude-code.mdx": "b412a42bcee5509359921b7ee5a42df911e479f59e9be911e6859946f16bf58a",
   "concepts/computers-and-sandboxes.mdx": "025488bd80b4b6286236e8b8969ad8aa152cfc08e05f320ad0a609977e49003a",
@@ -37,5 +38,5 @@
   "get-started/standalone-core.mdx": "3f54e8bf4f0ffcaaafdc44759889d27a2ba1c2517e8767465817e6cc505e6802",
   "get-started/what-is-everflow.mdx": "b2c540e790922ba27795905b6e12ac501cdd11a49377fe7c98761a248fce7dc8",
   "index.mdx": "47d4e1a7a335e0cabfa85529e914d5a4aeb6f82604cff03d8aa53aaa021447c4",
-  "whats-new.mdx": "84244d50275ab424dd1acd6e3a00e6a1b8e659976b5f8fd350ca9c351aef5ffe"
+  "whats-new.mdx": "4a721a6eb31e0126fa2eb505a34134b54272f140af0049baf1ac5a366bc812a9"
 }

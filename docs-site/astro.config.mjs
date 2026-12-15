@@ -51,6 +51,7 @@ const sidebar = [
       { label: '工作区', slug: 'concepts/workspaces' },
       { label: '对话与回合', slug: 'concepts/threads-and-turns' },
       { label: '分析师与研究总监', slug: 'concepts/chief-of-staff-and-analysts' },
+      { label: 'Bot（智能体机器人）', slug: 'concepts/bots' },
       { label: '电脑与沙箱', slug: 'concepts/computers-and-sandboxes' },
       { label: '文件', slug: 'concepts/files' },
       { label: '记忆、资料与草稿本', slug: 'concepts/memory-memos-scratchpad' },
