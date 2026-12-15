@@ -4,32 +4,34 @@
 
 ---
 
-## 0. 生产方案：转写独立存储
+## 0. 生产方案：转写独立存储与聊天大文件附件存储
 
-生产**不配置**全局 `STORAGE_*` 对象存储并保持关闭：上游 20 多处功能（截图、工作区备份 / 恢复、头像、技能归档、备忘录、对话记录、下载链接、多模态上下文……）都以它为开关，一旦打开会同时改变行为，且给浏览器的链接会用到不适合浏览器的地址。录音转写（A1）因此使用一套独立的存储配置 `DALTON_ASR_STORAGE_*`，全局存储保持关闭、上游功能零影响。
+录音转写（A1）使用独立存储配置 `DALTON_ASR_STORAGE_*`（Everflow 对应 `configure_minio.sh --role secondary`），与上游全局主存储（`STORAGE_*`，对应 `configure_minio.sh --role main`）相互隔离、按需分别启停。聊天输入框大文件附件的存储与沙箱取件路径按部署形态区分：
+- **独立核心安装（Standalone Core）**：默认给聊天附件配置专用辅桶与 `DALTON_CHAT_UPLOAD_STORAGE_*` 环境变量（见 `src/dalton/chat_upload_storage.py:_has_dedicated_env`）；沙箱位于隔离网络 `sandbox-net`，落盘时经后端受短期 HMAC 令牌保护的流式中继接口 `GET /api/v1/dalton/chat-uploads/sandbox-object`（请求头 `X-Dalton-Relay-Token`，见 `src/dalton/services/chat_uploads.py:build_sandbox_object_relay_request`）拉取并双端校验 SHA-256。
+- **Everflow 生产**：四项主变量 `DALTON_CHAT_UPLOAD_STORAGE_{ENDPOINT_URL,BUCKET_NAME,ACCESS_KEY_ID,SECRET_ACCESS_KEY}` 全部配齐时优先使用聊天专用存储，未配齐时整组回退复用 `DALTON_ASR_STORAGE_*`；沙箱落盘时由 `src/dalton/chat_upload_storage.py:signing_endpoint_url` 签发短期预签名 GET URL（专用配置优先读 `DALTON_CHAT_UPLOAD_STORAGE_SIGNING_ENDPOINT_URL`，回退模式读 `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT`），直拉校验字节数与 SHA-256（直连受限时按 4 MiB `_FALLBACK_CHUNK_BYTES` 流式分块回退）。
 
-三个角色经不同地址访问同一个 MinIO（MinIO 只绑定宿主机 `127.0.0.1:9000`，见 `docker-compose.dalton.yml`；不需要公网域名、不需要 Caddy 反代、不需要沙箱接入 Compose 网络）：
+三个角色经不同地址访问同一个 MinIO（MinIO 仅绑定宿主机 `127.0.0.1:9000`，见 `docker-compose.dalton.yml`；全链路走本机回环或 Docker 网桥直连，沙箱保持与 Compose 网络隔离）：
 
 | 角色 | 访问地址 | 配置 |
 |---|---|---|
 | 后端容器（上传 / 组装 / 校验） | `http://host.docker.internal:9000` | `DALTON_ASR_STORAGE_ENDPOINT_URL=http://host.docker.internal:9000` |
-| 沙箱（分片 PUT 的目标；`dalton_asr.py`） | `http://host.docker.internal:9000` | `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT=http://host.docker.internal:9000` —— 预签名分片 URL 按此地址签名；未设置时使用 `DALTON_ASR_STORAGE_ENDPOINT_URL` |
-| 桥（宿主机上流式下载音频；`asr_jobs.py`） | `http://127.0.0.1:9000` | `DALTON_ASR_STORAGE_ENDPOINT_URL=http://127.0.0.1:9000`（在桥自己的环境文件里单独设置，不与后端共用） |
+| 沙箱（分片 PUT 的目标；`dalton_asr.py`） | Everflow：`http://host.docker.internal:9000`；核心安装：`http://minio-s3:9000` | `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT` —— 预签名分片 URL 按此地址签名；未设置时沿用 `DALTON_ASR_STORAGE_ENDPOINT_URL` |
+| 独立转写服务（流式下载音频；`dalton-transcription`，`src/dalton/transcription_service/worker_base.py:SourceObjectStore`） | Everflow 宿主机：`http://127.0.0.1:9000`；核心容器：`http://minio:9000` | Everflow 在 `~/.config/dalton/transcription.env` 独立配置 `DALTON_ASR_STORAGE_ENDPOINT_URL=http://127.0.0.1:9000`；核心安装由 `docker-compose.core.yml` 注入 `transcription` 容器 |
 
-其余变量：`DALTON_ASR_STORAGE_BUCKET_NAME`、`DALTON_ASR_STORAGE_ACCESS_KEY_ID`、`DALTON_ASR_STORAGE_SECRET_ACCESS_KEY` 必填（这四项——含端点——齐备，`is_transcription_storage_configured()` 才为真，能力开关 `DALTON_CAP_TRANSCRIPTION` 开启还要求它）；`DALTON_ASR_STORAGE_REGION` 默认 `us-east-1`；`DALTON_ASR_STORAGE_ADDRESSING_STYLE` 默认 `path`（MinIO 必须用 path 寻址）；`DALTON_ASR_STORAGE_KEY_PREFIX` 为可选的对象键前缀。
+其余变量：`DALTON_ASR_STORAGE_BUCKET_NAME`、`DALTON_ASR_STORAGE_ACCESS_KEY_ID`、`DALTON_ASR_STORAGE_SECRET_ACCESS_KEY` 必填（这四项——含端点——齐备时 `is_transcription_storage_configured()` 为真，能力开关 `DALTON_CAP_TRANSCRIPTION` 开启以此为前置条件）；`DALTON_ASR_STORAGE_REGION` 默认 `us-east-1`；`DALTON_ASR_STORAGE_ADDRESSING_STYLE` 默认 `path`（MinIO 统一使用 path 寻址）；`DALTON_ASR_STORAGE_KEY_PREFIX` 为可选的对象键前缀。
 
 实现与一致性约束：
 
-- 后端实现是 `src/dalton/transcription_storage.py`（与全局 `src/utils/storage/` 完全独立）；桥侧由 `scripts/dalton/asr_jobs.py` 的 `SourceObjectStore` 读取同一组变量。
-- 对象键前缀规则两侧**必须完全一致**（后端 `resolve_full_key` 与桥 `SourceObjectStore.resolve_full_key`），否则后端上传的对象桥会找不到；该一致性由 `tests/unit/dalton/test_transcription_storage.py` 的 `test_resolve_full_key_matches_bridge_source_object_store` 钉死。
+- 后端实现位于 `src/dalton/transcription_storage.py`（与全局 `src/utils/storage/` 相互独立）；转写服务侧由 `src/dalton/transcription_service/worker_base.py` 的 `SourceObjectStore` 读取同一组变量（Everflow 宿主机通过 `scripts/dalton/seed_asr_worker.py` 的 `RealAsrWorker` 接入火山 Seed-ASR 2.0，独立核心通过 `src/dalton/transcription_service/whisper_worker.py` 的 `OpenAICompatibleWhisperWorker` 接入 Whisper 兼容接口）。
+- 对象键前缀规则两侧保持字节级一致（后端 `resolve_full_key` 与转写服务 `SourceObjectStore.resolve_full_key`），由 `tests/unit/dalton/test_transcription_storage.py` 的 `test_resolve_full_key_matches_worker_source_object_store` 回归锁定。
 - 分片上传的行为与全局实现一致：每个分片的字节长度签入预签名 URL（`sign_upload_part` 的 `ContentLength` 绑定），`list_uploaded_parts` 返回 `{"part_number", "size", "etag"}` 且以存储侧清单为准。
-- 沙箱向 `host.docker.internal` 的分片 PUT 走沙箱普通出网，不经出口代理；部署时确认 Docker 沙箱内能解析 `host.docker.internal`（Docker Desktop 内建；原生 Linux 由本仓库 Compose 与 Docker 沙箱 provider 添加的 `host.docker.internal:host-gateway` 映射提供，Docker Engine 需 20.10+）。
-- `VOLC_TOS_ENDPOINT`（桥经 boto3 把音频分片上传到火山 TOS 临时对象、预签名与删除，见 `scripts/dalton/seed_asr_client.py` 的 `VolcTosClient`）可填火山原生端点（`tos-<region>.volces.com` / `tos-<region>.ivolces.com`）或 S3 兼容端点（`tos-s3-<region>.volces.com` / `tos-s3-<region>.ivolces.com`），代码会自动把原生端点映射为 S3 兼容端点使用（boto3 走 S3 协议，打原生端点会 400；未配置时默认 `tos-s3-cn-beijing.volces.com`）。
-- **聊天输入框大文件附件复用同一独立存储（前缀隔离，不开启全局 `STORAGE_*`）**：
-  - 聊天输入框对小于等于 30 MiB（整条消息内联总计 60 MiB）的图片/PDF 等小文件保持既有内联行为；超出内联预算、单文件不超过 200 MiB（整条消息上限 600 MiB，最多 10 个附件，`src/dalton/services/chat_uploads.py`）的大文件走 `/api/v1/dalton/chat-uploads*` 鉴权分片中继（默认每片 8 MiB，浏览器最多 2 片并发，后端信号量限流至 MinIO 并对分片请求体施加分块空闲超时与整片总时长截止保护），**无需将私有 MinIO（`127.0.0.1:9000`）暴露到公网或开放浏览器直传 CORS**，全局 `STORAGE_*` 仍保持关闭。每用户未采纳上传（含上传中、合并中及未发送的 `ready` 状态）统一受 20 个文件（`MAX_ACTIVE_USER_UPLOADS = 2 * MAX_MESSAGE_ATTACHMENTS`）/ 1000 MiB 配额保护。
-  - 对象键固定落在 `<DALTON_ASR_STORAGE_KEY_PREFIX>chat-uploads/<workspace_id>/<upload_id>/<safe_name>`（`src/dalton/chat_upload_storage.py`），与录音转写的 `transcriptions/` 前缀严格隔离；任何非 `chat-uploads/` 键在聊天附件存储封装中一律被拒绝。
-  - 发送或插话（steer）时先对整批内联与 `chat_upload` 附件做全量校验并登记有界临时请求租约（`pending_claims`），仅在轮次准入（`start_run`）或插话持久化（`admit_steer`）事务提交时才将 `used_at` 置位、`expires_at` 置为 `NULL`（被拒绝或冲突的请求自动释放临时租约且保持可取消、可过期）；轮次与插话落盘阶段在 `path_write_lock` 内核验所属工作区文件夹（含 Chief of Staff 的 `Home`），由沙箱经 `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT` 短期预签名 GET URL 直接拉取（`pull_direct`，校验字节数与 SHA-256；不可直连时按 4 MiB 流式分块回退）落盘至对应工作区的 `work/uploads/`，仅向模型上下文注入 `<system-reminder>` 路径提示，用户可见历史保持原始文本与附件卡片。
-  - 跨 worker 状态保存在 Postgres `dalton_chat_file_uploads` 表（迁移 `d033_chat_file_uploads.py`），每次合并完成与清理批次均绑定独立 `claim_token` 做 CAS 校验（数据库检查约束保证仅 `aborted` / `failed` 终态允许记录 `cleaned_at`），租约超时回收后迟到的旧 worker 会被 CAS 拦截、保持已生效对象完整。由于全局 `STORAGE_PROVIDER` 为 `none` 时工作区数据库文件备份仅收纳 `<= 100 MiB` 的文件（`INLINE_MAX_BYTES`），已被对话持久采纳的附件源对象（`used_at IS NOT NULL`）归属该工作区的持久内容保留（共享工作区协作者权限变更后，工作区所有者冷恢复仍可重放，仅保有写权限的成员可继续上传或发送）：沙箱停止回收后冷重建（`persistence/restore.py`）及后续轮次引用现有附件路径时自动从 `chat-uploads/` 重新拉取落盘，用户无需重新上传。仅显式删除文件（`DELETE /api/v1/workspaces/{id}/files`）、删除工作区（`WorkspaceManager.delete_workspace`），或取消、失败、超时未采纳的上传（上传中 6 小时、已完成未发送 24 小时）会回收 `chat-uploads/` 前缀下的分片与对象（后台清理循环按 `FOR UPDATE SKIP LOCKED` 兜底），`transcriptions/` 下的 ASR 数据保持隔离。
+- 沙箱向 `host.docker.internal` 的分片 PUT 走沙箱普通出网；部署时确认 Docker 沙箱内能解析 `host.docker.internal`（Docker Desktop 内建；原生 Linux 由本仓库 Compose 与 Docker 沙箱 provider 添加的 `host.docker.internal:host-gateway` 映射提供，Docker Engine 需 20.10+）。
+- `VOLC_TOS_ENDPOINT`（Seed-ASR 工作器经 `boto3` 将音频分片上传到火山 TOS 临时对象、预签名与删除，见 `scripts/dalton/seed_asr_client.py` 的 `VolcTosClient`）支持填写火山原生端点（`tos-<region>.volces.com` / `tos-<region>.ivolces.com`）或 S3 兼容端点（`tos-s3-<region>.volces.com` / `tos-s3-<region>.ivolces.com`），代码会自动把原生端点映射为 S3 兼容端点使用（默认 `DEFAULT_TOS_ENDPOINT = "tos-s3-cn-beijing.volces.com"`）。
+- **聊天输入框大文件附件（按形态区分专用辅桶与拉取路径）**：
+  - 聊天输入框对小于等于 30 MiB（整条消息内联总计 60 MiB）的图片/PDF 等小文件保持既有内联行为；超出内联预算、单文件上限 200 MiB（整条消息上限 600 MiB，最多 10 个附件，`src/dalton/services/chat_uploads.py` 的 `MAX_CHAT_UPLOAD_BYTES` / `MAX_TOTAL_MESSAGE_UPLOAD_BYTES` / `MAX_MESSAGE_ATTACHMENTS`）的大文件走 `/api/v1/dalton/chat-uploads*` 鉴权分片中继（默认每片 8 MiB `CHAT_UPLOAD_PART_SIZE`，浏览器最多 2 片并发，后端信号量限流至 MinIO 并对分片请求体施加分块空闲超时与整片总时长截止保护），私有 MinIO（`127.0.0.1:9000`）仅留在内网与回环。每用户未采纳上传（含上传中、合并中及未发送的 `ready` 状态）统一受 20 个文件（`MAX_ACTIVE_USER_UPLOADS = 2 * MAX_MESSAGE_ATTACHMENTS`）/ 1000 MiB（`MAX_ACTIVE_USER_UPLOAD_BYTES`）配额保护。
+  - 对象存储解析优先读取完整的四项主变量 `DALTON_CHAT_UPLOAD_STORAGE_{ENDPOINT_URL,BUCKET_NAME,ACCESS_KEY_ID,SECRET_ACCESS_KEY}`（`src/dalton/chat_upload_storage.py:_has_dedicated_env`，独立核心默认配置专用辅桶），四项未配齐时整组回退至 `DALTON_ASR_STORAGE_*`（Everflow 默认复用转写桶）。对象键固定落在 `<对应 KEY_PREFIX>chat-uploads/<workspace_id>/<upload_id>/<safe_name>`（以及私有路径前缀 `private-media/chat-uploads/`），与录音转写的 `transcriptions/` 前缀严格隔离，聊天附件存储封装仅接受 `chat-uploads/` 键。
+  - 发送或插话（steer）时先对整批内联与 `chat_upload` 附件做全量校验并登记有界临时请求租约（`pending_claims`），在轮次准入（`start_run`）或插话持久化（`admit_steer`）事务提交时将 `used_at` 置位、`expires_at` 置为 `NULL`（被拒绝或冲突的请求自动释放临时租约并保持可取消、可过期）；轮次与插话落盘阶段在 `path_write_lock` 内核验所属工作区文件夹（含 Chief of Staff 的 `Home`），并按形态拉取落盘至 `work/uploads/`：独立核心经后端流式中继 `GET /api/v1/dalton/chat-uploads/sandbox-object`（`X-Dalton-Relay-Token`）拉取，Everflow 经 `signing_endpoint_url()` 签发的短期预签名 GET URL 直接拉取（`pull_direct`，校验字节数与 SHA-256；直连受限时按 4 MiB `_FALLBACK_CHUNK_BYTES` 流式分块回退），随后仅向模型上下文注入 `<system-reminder>` 路径提示，用户可见历史保持原始文本与附件卡片。
+  - 跨 worker 状态保存在 Postgres `dalton_chat_file_uploads` 表（迁移 `d033_chat_file_uploads.py`），每次合并完成与清理批次均绑定独立 `claim_token` 做 CAS 校验（数据库检查约束限定仅 `aborted` / `failed` 终态记录 `cleaned_at`），租约超时回收后迟到的旧 worker 会被 CAS 拦截以保持已生效对象完整。当全局 `STORAGE_PROVIDER` 为 `none` 时，工作区数据库文件备份收纳上限为 `INLINE_MAX_BYTES`（100 MiB），已被对话持久采纳的附件源对象（`used_at IS NOT NULL`）作为工作区持久内容保留（共享工作区协作者权限变更后，工作区所有者冷恢复仍可重放，仅保有写权限的成员可继续上传或发送）：沙箱停止回收后冷重建（`persistence/restore.py`）及后续轮次引用现有附件路径时自动从 `chat-uploads/` 重新拉取落盘。显式删除文件（`DELETE /api/v1/workspaces/{id}/files`）、删除工作区（`WorkspaceManager.delete_workspace`），或取消、失败、超时未采纳的上传（上传中 6 小时 `UPLOADING_TTL`、已完成未发送 24 小时 `READY_UNUSED_TTL`）会回收 `chat-uploads/` 前缀下的分片与对象（后台清理循环按 `FOR UPDATE SKIP LOCKED` 兜底），`transcriptions/` 下的 ASR 数据保持隔离。
 
 ---
 
@@ -66,7 +68,7 @@
 3. **Docker 沙箱网络配置（`sandbox.docker.network_mode`）**：
    - 仅工作区直传拉取（`workspace_upload_pull.py`）在 `STORAGE_BLOB_TRANSFER=direct` 时需要沙箱加入 Compose 网络：因为后端 `sign_get_url` 使用 `STORAGE_ENDPOINT_URL=http://minio:9000` 签名，Docker 沙箱容器必须与 `backend`、`minio` 处于同一 Compose 网络，才能解析 `minio` 并通过签名校验；该项在生产保持关闭。
    - 录音转写（A1）的沙箱分片上传使用独立的 `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT`（见第 0 节生产方案），沙箱保持默认桥接网络即可。
-   - 实际配置字段位于 `agent_config.yaml` / `agent_config.dalton.yaml` 的 `sandbox.docker.network_mode`（见 `src/harness/config/core.py:1003`、`src/harness/core/sandbox/providers/docker.py:1045`；Dalton 默认值为 `"bridge"`，见 `agent_config.yaml:127`；**注意不是 `config.dalton.yaml` 的 `sandbox.docker.network`**）。
+   - 实际配置字段位于 `agent_config.yaml` / `agent_config.dalton.yaml` 的 `sandbox.docker.network_mode`（见 `src/harness/config/core.py:DockerConfig.network_mode`、`src/harness/core/sandbox/providers/docker.py:DockerProvider`；默认值为 `"bridge"`，见 `agent_config.yaml`）。
    - **仅非生产方案使用**：工作区直传拉取（`STORAGE_BLOB_TRANSFER=direct` + 沙箱接入 Compose 网络）是非生产方案，生产保持关闭（`STORAGE_BLOB_TRANSFER` 不设置或保持默认，`network_mode` 维持默认 `"bridge"`，沙箱不接入 Compose 网络）；只有启用该方案时，才在 `agent_config.dalton.yaml`（或 `agent_config.yaml`）中将其设为 Compose 网络名（可通过 `docker network ls` 查看，通常为 `<project>_default`，如 `repo_default`）：
      ```yaml
      sandbox:
@@ -83,7 +85,7 @@
 
 | 变量名 | 代码默认值 | 直传推荐值 / 示例 | 说明 |
 |---|---|---|---|
-| `STORAGE_PROVIDER` | `"s3"`（`agent_config.yaml:206` 已固定） | `s3` | S3 兼容存储；若未配置 `STORAGE_BUCKET_NAME`，运行时自动降级为 `"none"`（`__init__.py:65-70`） |
+| `STORAGE_PROVIDER` | `"s3"`（`agent_config.yaml` 基准值；`agent_config.core.yaml` 留空交由 `.env` 控制） | `s3` | S3 兼容存储；由 `src/dalton/storage_config.py:resolve_storage_provider` 解析（显式 `STORAGE_PROVIDER=none` 最高优先关闭主存储；若未配置 `STORAGE_BUCKET_NAME` 则在 `src/utils/storage/__init__.py` 自动降级为 `"none"`） |
 | `STORAGE_BUCKET_NAME` | 无（必填） | `langalpha-uploads` | S3 / MinIO 桶名（桶必须为私有） |
 | `STORAGE_ACCESS_KEY_ID` / `MINIO_ROOT_USER` | 无（必填，**无默认凭据**） | `<随机高强度用户名>` | MinIO 启动必填凭据，未设置时 `minio` 容器拒绝启动 |
 | `STORAGE_SECRET_ACCESS_KEY` / `MINIO_ROOT_PASSWORD` | 无（必填，**无默认凭据**） | `<随机高强度密钥>` | MinIO 启动必填密钥，未设置时 `minio` 容器拒绝启动 |
@@ -92,7 +94,7 @@
 | `STORAGE_ENDPOINT_URL` | 无（必填） | `http://minio:9000` | 后端容器在 Compose 网络内访问 MinIO 的地址；沙箱仅在非生产的工作区直传拉取方案（`STORAGE_BLOB_TRANSFER=direct`，生产保持关闭）下使用它，A1 转写与浏览器直传都不经过该地址 |
 | `STORAGE_BROWSER_ENDPOINT_URL` | 回退到 `STORAGE_ENDPOINT_URL` | `https://storage.example.com` | 浏览器直传 `PUT` 分片的公网 HTTPS 反代地址 |
 | `STORAGE_BLOB_TRANSFER` | **`auto`**（`__init__.py`） | **生产：不设置（保持默认 `auto`）** | 工作区直传拉取的路径开关：`direct` 要求 Docker 沙箱接入 Compose 网络（见第 1 节），是**非生产方案**，生产不设置或保持默认——`auto` 仅对远程沙箱（Daytona/E2B）启用 `direct`，对 Docker 沙箱回退为 `relay`。生产不开 `direct` 时，文件面板 / 工作区上传全部走后端内存中继（`POST /{workspace_id}/files/upload`），单文件上限即中继上限：`RELAY_MAX_BYTES` = 256 MiB（`src/server/database/blob_keys.py`；生效值为 `min(RELAY_MAX_BYTES, scan_cap)`），超过直接返回 `413`（见第 6 节）。**只有 A1 转写的沙箱分片上传**不依赖本变量也不依赖全局存储——它使用独立的 `DALTON_ASR_STORAGE_*` 存储（第 0 节），由沙箱直接 `PUT` 到 `DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT`（不检查传输模式与 `browser_uploads_enabled`）；但录音需先放进工作区，单个录音文件因此也受中继上限约束（常见 2 小时 mp3 约 115 MB，在 256 MiB 上限内；超大的无损 WAV 需先转码或压缩） |
-| `STORAGE_BROWSER_UPLOADS` | **`false`**（`__init__.py:85-87`） | **生产：不设置（默认 `false`）**；仅与非生产的 `direct` 方案一起设为 `true` | 浏览器分片直传开关，须同时配合 `direct` 传输模式生效：`direct_available()`（`uploads.py:108-118`）要求传输模式已解析为 `direct`（即 `scan_cap_bytes` 返回 `None`，`transfer.py:224-238`）且沙箱非 SSH；`relay` 模式下上传统一走后端中继单请求路径。生产（`auto` → Docker 回退 `relay`）保持未设置；A1 转写的沙箱分片上传独立使用第 0 节配置 |
+| `STORAGE_BROWSER_UPLOADS` | **`false`**（`src/utils/storage/__init__.py:BROWSER_UPLOADS`） | 仅与非生产的 `direct` 方案一起设为 `true` | 浏览器分片直传开关，须同时配合 `direct` 传输模式生效：`direct_available()`（`src/server/app/workspace_files/uploads.py`）要求传输模式已解析为 `direct`（即 `scan_cap_bytes` 返回 `None`，`src/server/services/persistence/transfer.py`）且沙箱非 SSH；`relay` 模式下上传统一走后端中继单请求路径。A1 转写的沙箱分片上传独立使用第 0 节配置 |
 | `STORAGE_KEY_PREFIX` | 空字符串 `""` | `dalton/`（或保持空） | 对象键全局前缀；**一旦上线切勿修改**（见第 4 节） |
 | `DALTON_CORS_ALLOWED_ORIGINS` | 无（必填） | `https://dalton.example.com` | 逗号分隔的允许浏览器源（禁止 `*`）；在 `docker-compose.dalton.yml` 中注入为 `MINIO_API_CORS_ALLOW_ORIGIN` |
 | `DALTON_UPLOADS_EXPIRE_DAYS` | `2` | `2`（仅允许 `1` 或 `2`） | `configure_minio.sh` 为 `<STORAGE_KEY_PREFIX>uploads/` 配置的对象过期天数 |
@@ -100,45 +102,48 @@
 | `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` | `6h` | `6h` | MinIO 扫描并清理未完成分片上传的周期 |
 | `STORAGE_PUBLIC_URL_BASE` | 无 | **留空 / 不设置** | 桶为私有，所有拉取均走短期预签名 URL |
 | `STORAGE_MAX_UPLOAD_SIZE` | `10485760`（代码默认 10 MiB，`.env.example` 30 MiB） | **保持现有值不改** | 仅控制后端内存中转接口与聊天附件上限；工作区直传有独立的 2 GiB 上限（`MAX_DIRECT_UPLOAD_BYTES`），**切勿调大 `STORAGE_MAX_UPLOAD_SIZE`** |
-| `DALTON_CAP_TRANSCRIPTION` | 未设置（**默认关闭**） | `true`（或 `1`/`yes`/`on`，大小写不敏感，算开启） | 录音转写能力开关（A1）：关闭时 `prepare_transcription` 工具不注册、`dalton-transcript-polish` 技能隐藏、`/api/v1/dalton/transcriptions*` 返回 404、对账循环不跑；**必须先配好第 0 节的转写独立存储（`DALTON_ASR_STORAGE_*`）与火山 ASR / TOS 凭据、并用真实凭据端到端验证后再开启**（开启还要求 `is_transcription_storage_configured()` 为真，见 `src/dalton/transcription_storage.py`；与全局 `STORAGE_*` 是否配置无关）；开启前还需在**桥所用的 Python**（launchd 里配置的那个，通常为 `/opt/homebrew/bin/python3`）安装 `boto3`——桥现在没有 boto3 也能启动，但转写任务会以不可重试的 `asr_boto3_missing` 失败 |
+| `DALTON_CAP_TRANSCRIPTION` | 未设置（默认关闭） | `true`（或 `1`/`yes`/`on`，大小写不敏感） | 录音转写能力开关（A1）：开启时注册 `prepare_transcription` 工具、显示 `dalton-transcript-polish` 技能、开放 `/api/v1/dalton/transcriptions*` 路由并运行后台对账循环。开启前先完成第 0 节独立存储（`DALTON_ASR_STORAGE_*`，要求 `is_transcription_storage_configured()` 为真，见 `src/dalton/transcription_storage.py`）与转写工作器凭据（Everflow 为火山 Seed-ASR / TOS，核心安装为 Whisper）的端到端验证；Everflow 宿主机服务 `com.dalton.transcription` 运行在仓库虚拟环境 `<repo>/.venv/bin/python`（预装 `fastapi`、`uvicorn`、`boto3`、`httpx`，见 `scripts/dalton/launchd/com.dalton.transcription.plist.template`） |
 | `DALTON_TRANSCRIPTION_RECONCILE_ENABLED` | `1`（默认开启） | `1` | 5 分钟后台对账循环的独立关闭开关；受 `DALTON_CAP_TRANSCRIPTION` 能力开关约束 |
 
 ---
 
 ## 3. 配置来源：`agent_config.yaml` 与环境变量的分工
 
-请对照 `src/utils/storage/__init__.py:36-87` 与 `src/utils/storage/s3_client.py` 的 `StorageConfig` 注意两类配置的不同读取来源：
+对照 `src/dalton/storage_config.py`、`src/utils/storage/__init__.py` 与 `src/utils/storage/s3_client.py`（`StorageConfig`），主存储配置分三类来源，随时可运行 `python -m src.dalton.storage_config show` 只读查看生效结果：
 
-1. **由 `_load_storage_setting` 读取的 3 个开关项（`agent_config.yaml` 优先于环境变量）**：
-   - `src/utils/storage/__init__.py:36` 中的 `_load_storage_setting(name, env_var, default)` 会先读取 `agent_config.yaml`（及其环境覆盖文件 `agent_config.dalton.yaml`）中的 `storage.<name>`，未设置时才读取环境变量：
-     - `storage.provider` → `STORAGE_PROVIDER`（`agent_config.yaml:202-206` 已固定 `provider: "s3"`）
-     - `storage.blob_transfer` → `STORAGE_BLOB_TRANSFER`
-     - `storage.browser_uploads` → `STORAGE_BROWSER_UPLOADS`
-   - 注意：这 3 个开关项在 YAML 中的显式值（包括 `false` / `relay` 这类假值）会直接覆盖 `.env` 中的同名环境变量——`_load_storage_setting` 先读 YAML、未设置时才回退环境变量（`__init__.py:36-48`）。生产不开启 `direct`：`STORAGE_BLOB_TRANSFER` 不设置即保持默认 `auto`（Docker 沙箱解析为 `relay`）；浏览器分片直传是否开启以 `STORAGE_BROWSER_UPLOADS` 为准（见第 2 节——仅与非生产的 `direct` 方案一起设置）。
-2. **仅从环境变量读取的 S3 连接与桶参数（不读 YAML）**：
-   - `StorageConfig`（`src/utils/storage/s3_client.py` 的 `StorageConfig`）与 `src/utils/storage/key_prefix.py` **只从环境变量**读取 `STORAGE_BUCKET_NAME`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_REGION`、`STORAGE_ENDPOINT_URL`、`STORAGE_BROWSER_ENDPOINT_URL`、`STORAGE_ADDRESSING_STYLE`、`STORAGE_KEY_PREFIX`、`STORAGE_MAX_UPLOAD_SIZE`，须统一配置在 `.env` 中。
-
----
-
-## 4. `STORAGE_KEY_PREFIX` 上线后不可修改
-
-如 `.env.example:133` 与 `src/utils/storage/key_prefix.py` 所示：
-
-- 数据库（如 `workspace_file_uploads.object_key`、工作区文件归档、笔记附件等）持久化的是**不带 prefix 的相对 key**（例如 `uploads/<user_id>/<upload_id>`）。
-- 每次调用 `head_object`、`sign_get_url`、`delete_object` 时，后端都会通过 `full_key()` 动态拼接当前的 `STORAGE_KEY_PREFIX`。
-- **一旦上线产生数据后修改 `STORAGE_KEY_PREFIX`，所有已入库的对象都将因路径不匹配而报 404 Not Found**。上线前确定好值后请勿再改动。
+1. **主存储提供商（`resolve_storage_provider`，`src/dalton/storage_config.py`）**：
+   - ① 显式环境变量 `STORAGE_PROVIDER=none` 最高优先并直接关闭主存储；
+   - ② 合并后 `agent_config.yaml`（含形态叠加文件）中的非空 `storage.provider`（`agent_config.core.yaml` 将其留空以交由 `.env` 控制）；
+   - ③ 环境变量 `STORAGE_PROVIDER`（默认 `"none"`）。独立核心安装由 `validate_core_storage_provider` 限定仅支持 `s3` 与 `none`。
+2. **由 `_load_storage_setting` 读取的传输与直传开关（`src/utils/storage/__init__.py`，YAML 优先于环境变量）**：
+   - `storage.blob_transfer` → `STORAGE_BLOB_TRANSFER`（默认 `auto`，Docker 沙箱解析为 `relay`）
+   - `storage.browser_uploads` → `STORAGE_BROWSER_UPLOADS`（默认 `false`；YAML 显式填写的布尔值覆盖同名环境变量）
+3. **仅从环境变量读取的 S3 连接与桶参数**：
+   - `StorageConfig`（`src/utils/storage/s3_client.py`）、`resolve_storage_bucket`（`src/dalton/storage_config.py`）与 `src/utils/storage/key_prefix.py` 从环境变量读取 `STORAGE_BUCKET_NAME`（回退 `S3_BUCKET_NAME`）、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_REGION`、`STORAGE_ENDPOINT_URL`（回退 `S3_ENDPOINT_URL`）、`STORAGE_BROWSER_ENDPOINT_URL`、`STORAGE_ADDRESSING_STYLE`、`STORAGE_KEY_PREFIX`、`STORAGE_MAX_UPLOAD_SIZE`。
 
 ---
 
-## 5. 桶安全、CORS 与生命周期清理（`configure_minio.sh`）
+## 4. `STORAGE_KEY_PREFIX` 上线后保持固定
 
-### 桶必须私有 & 严禁默认凭据 & 镜像说明
-- 存储桶包含用户的原始录音、工作区文件与内部资料，**严禁设为 `public` 或 `download`（匿名可读）**，必须保持 `mc anonymous set none`（完全私有）。
-- `docker-compose.dalton.yml` 中的 `minio` 服务强制显式配置凭据，无内置默认账号；启用 `--profile storage` 时必须提供 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`（或 `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY`）及 `DALTON_CORS_ALLOWED_ORIGINS`。
-- MinIO 官方已不再发布社区镜像（Docker Hub / Quay 已停更或拒拉），`docker-compose.dalton.yml` 使用 Chainguard 镜像按 digest 固定（`cgr.dev/chainguard/minio@sha256:e70b2b1e74d79457f808710483bd726ff364529ca30736eaa15a6ab547d3a5a7`），离线镜像备份见 `~/Backups/dalton/images/`。
+如 `.env.example` 与 `src/utils/storage/key_prefix.py` 所示：
 
-### 启动与一键初始化校验
-1. 启动 `minio` 容器（CORS 与未完成分片清理参数在容器启动时通过环境变量生效，无需重启服务）：
+- 数据库（如 `workspace_file_uploads.object_key`、工作区文件归档、笔记附件等）持久化的是**相对 key**（例如 `uploads/<user_id>/<upload_id>`）。
+- 每次调用 `head_object`、`sign_get_url`、`delete_object` 时，后端通过 `full_key()` 动态拼接当前的 `STORAGE_KEY_PREFIX`。
+- 上线产生数据前确定 `STORAGE_KEY_PREFIX` 并保持固定，以确保全部已入库对象的路径解析保持一致。
+
+---
+
+## 5. 桶安全、CORS 与生命周期清理（`configure_minio.sh` 与 `scripts/standalone/minio_init.py`）
+
+> **脚本分工**：Everflow 生产使用 `scripts/dalton/configure_minio.sh`（按 `--role main|secondary` 管理双桶策略、版本控制、生命周期与 CORS）；独立核心安装通过 `docker-compose.core.yml` 的一次性 `minio-init` 服务运行 `scripts/standalone/minio_init.py`，经 `src.dalton.storage_bucket_rules.apply_bucket_rules` 初始化内置 MinIO 桶：内置主桶（默认 `dalton-storage`，`ROLE_MAIN`）允许匿名读取当前版本头像（`<prefix>avatars/*` 的 `s3:GetObject`）并启用版本控制、`uploads/` 过期规则（默认保留 2 天，可通过 `DALTON_UPLOADS_EXPIRE_DAYS` 设为 1 天）与 30 天历史版本过期规则；内置辅桶（`chat-uploads` 及可选转写桶，`ROLE_SECONDARY`）保持严格私有并启用版本控制与 7 天 `transcriptions/` / 30 天历史版本过期规则；外部 S3 主桶跳过内置初始化，由外部服务自行管理。
+
+### 桶安全策略、显式凭据与镜像说明
+- 存储桶包含用户的原始录音、工作区文件与内部资料，统一经 `mc anonymous set none` 关闭桶级匿名访问；`secondary` 桶保持严格私有（零桶策略），`main` 桶仅由 `src/dalton/storage_bucket_rules.py` 开放 `<STORAGE_KEY_PREFIX>avatars/*` 的当前版本只读 `s3:GetObject`。
+- `docker-compose.dalton.yml` 中的 `minio` 服务在启动入口检查 `MINIO_ROOT_USER` 与 `MINIO_ROOT_PASSWORD`（默认从 `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` 回退）非空后才启动；CORS 允许源由 `scripts/dalton/configure_minio.sh` 按角色检查（读取 `DALTON_CORS_ALLOWED_ORIGINS`，支持回退别名 `MINIO_API_CORS_ALLOW_ORIGIN`、`CORS_ALLOWED_ORIGINS`）。
+- `docker-compose.dalton.yml` 使用按 digest 固定的 Chainguard MinIO 镜像（`cgr.dev/chainguard/minio@sha256:e70b2b1e74d79457f808710483bd726ff364529ca30736eaa15a6ab547d3a5a7`），离线镜像备份见 `~/Backups/dalton/images/`。
+
+### 启动与一键初始化校验（Everflow 生产）
+1. 启动 `minio` 容器（CORS 与未完成分片清理参数在容器启动时经环境变量生效）：
    ```bash
    export STORAGE_BUCKET_NAME="langalpha-uploads"
    export STORAGE_ACCESS_KEY_ID="<your-access-key>"
@@ -148,16 +153,23 @@
 
    docker compose -f docker-compose.yml -f docker-compose.dalton.yml --profile storage up -d minio
    ```
-2. 运行幂等配置与校验脚本（需安装 MinIO Client `mc`）：
+2. 运行幂等配置与校验脚本（需安装 MinIO Client `mc`；按桶角色分别执行）：
    ```bash
    export STORAGE_ENDPOINT_URL="http://127.0.0.1:9000"
-   bash scripts/dalton/configure_minio.sh
+   # 主桶（默认 --role main，桶名默认取 STORAGE_BUCKET_NAME / S3_BUCKET_NAME）
+   bash scripts/dalton/configure_minio.sh --role main
+   # 转写与聊天大文件独立桶（--role secondary 必传 --bucket）
+   bash scripts/dalton/configure_minio.sh --role secondary --bucket <asr-bucket-name>
    ```
-   该脚本幂等地完成以下配置与严格校验（任一步失败或 `mc` 缺失均以非零状态码退出，绝不静默跳过；且不执行 `mc admin service restart`，避免中断进行中的分片上传）：
-   - **创建 Bucket 并强制私有**：执行 `mc mb --ignore-existing` 与 `mc anonymous set none`，并读回校验匿名权限为 `none`、清空桶策略。
-   - **校验 CORS 真实生效**：对 `DALTON_CORS_ALLOWED_ORIGINS` 中的每个源发起真实 HTTP `OPTIONS` 预检请求（`Access-Control-Request-Method: PUT`），校验响应头允许该源、允许 `PUT`/`GET`/`HEAD`、未放行未授权源。
-   - **配置并读回校验 `uploads/` 过期规则**：通过 S3 Lifecycle 配置 `<STORAGE_KEY_PREFIX>uploads/` 前缀 `Expiration (Days: DALTON_UPLOADS_EXPIRE_DAYS)`（1–2 天自动删除残留在中转前缀下的完整对象），并读回校验规则已启用。
-   - **校验未完成分片清理**：未完成分片由 MinIO 内置 `api` 子系统的 `stale_uploads_expiry`（默认 `24h`，通过 `MINIO_API_STALE_UPLOADS_EXPIRY` 注入）与 `stale_uploads_cleanup_interval`（默认 `6h`，通过 `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` 注入）自动回收（MinIO 的 S3 ILM XML 无 `AbortIncompleteMultipartUpload` 动作）；脚本通过 `mc admin config get dalton api` 校验该机制处于激活状态。
+   该脚本幂等地完成以下配置与读回校验（任一步失败均以非零退出；全程保持 MinIO 在线运行，避免中断进行中的分片上传）：
+   - **创建 Bucket 与按角色收紧策略**：执行 `mc mb --ignore-existing` 与 `mc anonymous set none`，经 `src/dalton/storage_bucket_rules.py` 写入并读回校验策略（`main` 仅允许 `avatars/*` `s3:GetObject`，`secondary` 清空桶策略保持严格私有）。
+   - **开启并校验版本控制（Bucket Versioning）**：对两种角色统一开启 `Status=Enabled` 并读回确认（版本控制开启后仅支持 `Suspended` 挂起）。
+   - **按角色配置并校验生命周期规则**（合并保留未托管规则 ID）：
+     - `main`：`dalton-uploads-expire`（`<prefix>uploads/` 1–2 天过期）、`dalton-noncurrent-expire`（历史版本 30 天过期）、`dalton-expired-delete-marker`；
+     - `secondary`：`dalton-transcription-audio-expire`（`<prefix>transcriptions/` 7 天过期）、`dalton-noncurrent-expire`（30 天）、`dalton-expired-delete-marker`，并移除 `dalton-uploads-expire` 以永久保留聊天附件对象。
+   - **核对未完成分片清理配置键**：通过 `mc admin config get dalton api` 确认输出包含 `stale_uploads_expiry`（默认 `24h`，经 `MINIO_API_STALE_UPLOADS_EXPIRY` 注入）与 `stale_uploads_cleanup_interval`（默认 `6h`，经 `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` 注入）两个配置键。
+   - **校验 CORS 生效**：`secondary` 角色必填允许源，`main` 角色在 `STORAGE_BROWSER_UPLOADS` 为真时必填允许源（依次读取 `DALTON_CORS_ALLOWED_ORIGINS` → `MINIO_API_CORS_ALLOW_ORIGIN` → `CORS_ALLOWED_ORIGINS`），对其中每个源发起 HTTP `OPTIONS` 预检请求（`Access-Control-Request-Method: PUT`），校验允许源与方法并确认拒绝未授权源。
+   - 调整 `.env` 存储变量后须重建 `backend` 容器使 Compose 重新加载 `env_file`；关闭主桶前先运行 `python -m src.dalton.storage_refs check --strict` 确认退出码为 `0`。
 
 ---
 
@@ -170,7 +182,7 @@
    - **第 2 份（沙箱 Staging 临时文件）**：`workspace_upload_pull.py` 拉取期间写入工作区根目录 `.wsfiles-upload-<upload_id>`，校验通过后原子重命名为工作区目标文件。
    - **第 3 份（工作区原音频文件）**：落盘后的原始音频文件（如 `recordings/interview.wav`）。
    - **第 4–5 份及分段文件（后续转写流水线与归档）**：后续录音转文字（A1b）进行切分生成的音频分段（chunks）、重采样中间文件以及沙箱工作区备份归档。
-   - **容量公式建议**：若单次长录音为 `500 MB`，单任务峰值磁盘消耗按 `500 MB × (3 ~ 5) ≈ 1.5 GB ~ 2.5 GB` 预留；支持并发上传时按同一电脑上所有上传者的预留总和叠加，并保留至少 `50 MiB`（`CRITICAL_FREE_BYTES`，见 `src/server/services/computer_disk.py:29`）的电脑级安全余量。
+   - **容量公式建议**：若单次长录音为 `500 MB`，单任务峰值磁盘消耗按 `500 MB × (3 ~ 5) ≈ 1.5 GB ~ 2.5 GB` 预留；支持并发上传时按同一电脑上所有上传者的预留总和叠加，并保留至少 `50 MiB`（`CRITICAL_FREE_BYTES`，见 `src/server/services/computer_disk.py`）的电脑级安全余量。
 2. **内存边界保护**：
    - `backend` 容器内存限制为 `6g`（见 `docker-compose.dalton.yml` 中的 `mem_limit: 6g`、`memswap_limit: 6g`）。
    - 当 `direct_available()` 为假（对象存储未启用或沙箱未开直拉）时，超过内存中转上限（`relay_cap` = `min(RELAY_MAX_BYTES, scan_cap)`：对象存储启用、走中继时为 `RELAY_MAX_BYTES` 256 MiB，对象存储未启用时收紧为 `INLINE_MAX_BYTES` 100 MiB，均见 `src/server/database/blob_keys.py`）的大文件会直接返回 `413 Payload Too Large`（提示*"大文件需要对象存储直传，当前未启用"*），保护后端内存边界。

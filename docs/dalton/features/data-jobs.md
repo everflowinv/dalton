@@ -6,8 +6,9 @@
 
 - **是否可用由能力 `CapabilityId.DATA_JOBS` 决定**（`src/dalton/capabilities.py`）：Everflow 形态默认开启，独立核心安装默认关闭。能力开启时调度循环启动，数据任务的接口与「自动化」页里的数据任务条目可用。开关按这个顺序取值：环境变量 `DALTON_CAP_DATA_JOBS=true|false`、配置文件的 `capabilities.data_jobs`、形态默认值。
 - **内存保护**：最低空闲内存保护阈值 `min_free_mem_mb: 1280`。
-- **单任务默认安全阀**：登记在 `plugins/dalton_data/data_jobs/manifest.yaml` 里的任务（当前共 41 项）默认都以 `enabled: false` 合入。真正在不在生产跑，看数据库 `dalton_data_task_defs` 表的运行期开关，免得合一次代码就把新任务意外拉起来。
-- **表结构**：迁移 `d029_data_tasks` 建了三张表——`dalton_data_task_defs`（任务定义同步）、`dalton_data_task_slot`（调度槽位防重）和 `dalton_data_task_runs`（执行历史与输出摘要）。
+- **单任务默认安全阀**：登记在 `plugins/dalton_data/data_jobs/manifest.yaml` 里的任务（当前共 41 项，含 7 项 `runner: "host"` 任务）默认以 `enabled: false` 合入，生产实际调度以数据库 `dalton_data_task_defs` 表的运行期开关为准。
+- **表结构**：迁移 `d029_data_tasks` 建立 `dalton_data_task_defs`（任务定义同步）、`dalton_data_task_slot`（调度槽位防重）和 `dalton_data_task_runs`（执行历史与输出摘要）；迁移 `d080_execution_data_gaps` 为 `dalton_data_task_runs`（与 `automation_executions`）增加 `data_gaps` JSONB 列。
+- **脚本目录分工**：Everflow 生产侧数据任务守护进程、部署后漂移巡检与同步脚本位于 `scripts/dalton/ops/prod/`（`host_task_daemon.py`、`check_data_assets_drift.py`）和 `scripts/dalton/seed_openclaw_data.sh`；独立核心安装使用 `scripts/standalone/` 管理部署，默认关闭 `CapabilityId.DATA_JOBS` 并加载内置空清单 `src/dalton/data_jobs/manifest.yaml`。
 
 ## 2. Manifest 字段契约（`DataTaskManifestEntry`）
 
@@ -21,6 +22,7 @@
 | `runner` | `"container"` \| `"host"` | 指定走独立临时 Docker 容器还是宿主任务守护进程 |
 | `host_mode` | `"mirror"` \| `"run"` \| `null` | `runner="host"` 时的运行模式 |
 | `cron` / `timezone` | Cron 表达式与 IANA 时区 | 比如 `"45 17 * * 1-5"` 和 `"Asia/Shanghai"`；可选 `cutover_cron` / `cutover_timezone` |
+| `source_lag_retry_crons` / `source_lag_retry_timezone` | 字符串列表（默认空）与可选 IANA 时区 | 数据源延迟时的当日补跑重试 Cron 列表与时区 |
 | `timeout_seconds` | 超时秒数 | 没填时用 `DEFAULT_TIMEOUT_SECONDS = 1800`；还支持 `no_output_timeout_seconds`（无输出超时）和 `output_max_bytes` |
 | `cwd` | 执行工作目录（清单显式填写的路径照用；默认值与工作区占位符按环境变量 `DALTON_DATA_TASK_CONTAINER_WORKSPACE` → Everflow 叠加配置 → 核心默认 `/workspace` 解析，容器 `HOME` 核心默认 `/home/dalton`，见 `src/dalton/data_jobs/task_config.py`） | 容器里会映射到受管工作副本目录 |
 | `command` / `command_argv` | Shell 命令串与显式 `argv` 列表 | 容器里用 `/app/.venv/bin/python`（`CONTAINER_PYTHON_BIN`）跑 Python 脚本 |
@@ -37,7 +39,8 @@
 | `monitor_failure_state_dir` | 数据目录下的相对路径 \| `null`（默认） | 面板发布失败时，从这个目录的 `index_meta.json`、`status.json` 读出数据日期与失败原因，补进失败提示 |
 | `message_builder` | 拼装器名 \| `null`（默认） | 把运行输出拼成要发的消息。核心提供 `"plain_text"`、`"announce_stdout"`（`src/dalton/data_jobs/batch3_messages.py:MESSAGE_BUILDERS`）；部署在清单旁的 `builders.py` 里登记自己的拼装器和发送后写回（`MESSAGE_BUILDERS`、`DELIVERY_WRITEBACKS`），核心按文件路径加载并合并。留空时按 `payload_source` 取到的内容原样发送 |
 | `message_target` | `{channel: "discord" \| "feishu", env: <设置名>}` \| `null` | 拼好的消息发到哪：`env` 写保存目标编号的设置名，取值依次读环境变量、工作区 `config/data_tasks.env`、部署默认值 `everflow_defaults.yaml` |
-| `discord_mirror` | 运行目录下的相对路径 \| `null`（默认） | 写上部署写回（`DELIVERY_WRITEBACKS`）记下的 Discord 副本快照路径（如 `writeback/<名字>.json`）后，主消息发出时再把这份副本发到快照记录的目标；留空时只发主消息 |
+| `discord_mirror` | 运行目录下的相对路径 \| `null`（默认） | 声明供 Discord 投递目标构造投递计划（`build_data_task_delivery_plan`）时读取的快照路径（如 `writeback/<名字>.json`）；仅当本次投递平台为 `discord` 且匹配快照目标条件（`_discord_mirror_applies`）时按该快照构造 Discord 投递计划（写上路径本身仅声明读取位置，副本快照由部署写回 `DELIVERY_WRITEBACKS` 生成并交由 Discord 投递流程发送） |
+| `outbox_contract` | `OutboxContractDecl`（`{format: "feishu_cards" \| "items", item_count?: int, items_need_text_and_media?: bool}`）\| `null`（默认） | 构造投递计划时校验 outbox 载荷格式、条目数量以及是否要求同时具备文本与媒体 |
 
 清单顶层还有三个字段：
 
@@ -48,12 +51,12 @@
 ## 3. 容器执行器与宿主机执行器
 
 - **容器执行器（`src/dalton/data_jobs/container_runner.py`）**：
-  - 调度器通过 `aiodocker`（`docker.sock`）为每次运行拉起**独立的临时 Docker 容器**（`dalton-dt-<job_key>-<run_id8>`，镜像默认 `dalton-langalpha-backend`），并加上资源与挂载硬限：内存硬限 `1 GiB`（`Memory = MemorySwap = 1 GiB`）、CPU 限额 `2.0` 核（`NanoCpus`）、进程上限 `PidsLimit = 256`、读写挂载 `var/dalton/openclaw-data` 到解析后的工作区挂载路径（核心默认 `/workspace`，Everflow 由叠加配置指定）、只读挂载 `var/dalton/run-secrets/<run_id>` 和宿主机 `src/`（`/app/src`），再加上 `16 MiB` `tmpfs`（`/run/dalton-outbox`，`src/dalton/data_jobs/runner_wrapper.py:DEFAULT_TMPFS_OUTBOX_DIR`）。排查任务日志和容器资源占用时，直接看对应的临时任务容器。
-  - **并发与内存保护**：`src/dalton/data_jobs/scheduler.py` 在派发前检查宿主机或容器可用空闲内存不少于 `min_free_mem_mb`（`1280` MiB），防止多个大内存行情计算或绘图脚本同时拉起来把机器打爆。
+  - 调度器通过 `aiodocker`（`docker.sock`）为每次运行拉起**独立的临时 Docker 容器**（`dalton-dt-<job_key>-<run_id8>`，镜像默认 `DEFAULT_TASK_CONTAINER_IMAGE = "dalton-langalpha-backend"`），并施加资源与挂载硬限（`DataTaskPathMap.docker_binds`）：内存硬限 `1 GiB`（`CONTAINER_MEMORY_BYTES = CONTAINER_MEMORY_SWAP_BYTES = 1 GiB`）、CPU 限额 `2.0` 核（`CONTAINER_NANO_CPUS`）、进程上限 `CONTAINER_PIDS_LIMIT = 256`；挂载 5 处宿主目录——读写挂载 `var/dalton/openclaw-data` 到解析后的工作区挂载路径（核心默认 `/workspace`，Everflow 由叠加配置指定），以及 4 处只读挂载：`var/dalton/run-secrets/<run_id>`（`/run/dalton-secrets`）、宿主机 `src/`（`/app/src`，可用 `DALTON_HOST_SRC_DIR` 覆盖）、宿主机 `scripts/dalton/`（`/app/scripts/dalton`，可用 `DALTON_HOST_SCRIPTS_DIR` 覆盖）、宿主机 `plugins/dalton_data/data_jobs/`（`/app/plugins/dalton_data/data_jobs`）——再加上 `16 MiB` `tmpfs`（`/run/dalton-outbox`，`CONTAINER_OUTBOX_TMPFS_OPTS = "rw,noexec,nosuid,size=16m"`）。排查任务日志和容器资源占用时，直接查看对应的临时任务容器。
+  - **并发与内存保护**：`src/dalton/data_jobs/scheduler.py` 的内存门槛只检查 `runner == "container"` 任务，读取调度器进程可见的 `/proc/meminfo`（`read_host_available_memory_mb`）核对可用空闲内存达到 `min_free_mem_mb`（默认 `1280` MiB，`get_data_task_min_free_mem_mb`），避免多个高内存行情计算或绘图脚本并发耗尽内存；当队首容器任务低于门槛且尚未到截止时间时，本次扫描记录 `low_mem_since_utc` 后直接结束，排在后面的宿主机任务（`runner == "host"`）随队列顺延至下一次扫描，轮到队首为宿主机任务时跳过该检查并交由宿主任务守护进程执行。
 - **宿主机执行器（`src/dalton/data_jobs/host_runner.py`）**：
-  - 用来跑必须在宿主机执行的任务，比如要通过 SSH 触发另一台机器刷新数据、或要读取宿主机本地文件的任务；清单里 `runner: "host"` 的任务走这里，其余走容器。Everflow 生产当前的宿主机任务清单见 [scripts/dalton/ops/prod/README.md](../../../scripts/dalton/ops/prod/README.md)「宿主机任务」。
-  - 请求发给宿主任务守护进程（`scripts/dalton/ops/prod/host_task_daemon.py`，`launchd` 服务 `com.dalton.host-task-daemon`，`127.0.0.1:8952`）的 `/internal/data-tasks/host-run` 与 `/internal/data-tasks/host-kill`，地址由 `DALTON_HOST_RUNNER_URL` 指定，未设置时宿主任务报 `host_runner_unconfigured`；用 **`DALTON_HOST_TASK_ADMIN_TOKEN`** 鉴权，同时通过 `Authorization: Bearer` 和 `X-Dalton-Host-Task-Token` 发送，守护进程由 `_require_admin_token` 校验。执行端只按任务 `secret_names` 从解密通道按需注入指定密钥，其余宿主机凭据一律剥掉。
-  - **宿主机任务通知投递**：宿主机定时任务运行结束后，调度器同样通过 `read_run_artifacts` 读取宿主任务运行器留在 `.dalton-runs/<run_id>/outbox.json` 中的投递载荷再发通知；无通知产物时正常跳过投递，严格读取或校验运行元数据（`outbox.json`、`frozen_manifest.json`）报出 `SafeFsError` 时（包括符号链接、文件打开失败、内容解析或校验失败），与容器任务一致按 `invalid_run_metadata:<错误码>` 记失败。
+  - 承接需在宿主机运行的任务（如通过 SSH 触发远端刷新数据或读取宿主机本地文件）；清单里 `runner: "host"` 的任务走此路径，其余走容器执行器。Everflow 生产当前的宿主机任务清单见 [scripts/dalton/ops/prod/README.md](../../../scripts/dalton/ops/prod/README.md)「宿主机任务」。
+  - 请求发给 Everflow 生产宿主任务守护进程（`scripts/dalton/ops/prod/host_task_daemon.py`，`launchd` 服务 `com.dalton.host-task-daemon`，`127.0.0.1:8952`）的 `/internal/data-tasks/host-run` 与 `/internal/data-tasks/host-kill`，地址由 `DALTON_HOST_RUNNER_URL` 指定（未配置时返回 `host_runner_unconfigured`）；鉴权使用 **`DALTON_HOST_TASK_ADMIN_TOKEN`**，同时通过 `Authorization: Bearer` 与 `X-Dalton-Host-Task-Token` 发送，守护进程由 `_require_admin_token` 校验。执行端仅按任务 `secret_names` 从解密通道注入指定密钥，其余宿主机凭据保持剥离。
+  - **宿主机任务通知投递**：宿主机定时任务运行结束后，调度器通过 `read_run_artifacts` 读取宿主任务运行器留在 `.dalton-runs/<run_id>/outbox.json` 中的投递载荷再发通知；无通知产物时正常跳过投递，严格读取或校验运行元数据（`outbox.json`、`frozen_manifest.json`）报出 `SafeFsError` 时（包括符号链接、文件打开失败、内容解析或校验失败），与容器任务一致按 `invalid_run_metadata:<错误码>` 记失败。
 
 ## 4. 任务调度与面板自动发布联动
 
