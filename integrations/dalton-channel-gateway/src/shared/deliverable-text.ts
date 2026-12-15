@@ -29,6 +29,18 @@ const BLANK_LINE_RE = /\n[ \t\r]*\n/;
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"]);
 const IMAGE_MD_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
 const IMAGE_REF_RE = /(!?)\[([^\]]*)\]\(([^)]+)\)/g;
+const MESSAGE_TOOL = "send_message";
+const CONVERSATION_MESSAGE_ARTIFACT_TYPE = "conversation_message";
+
+function marksPost(artifact: unknown): boolean {
+  return (
+    artifact !== null &&
+    typeof artifact === "object" &&
+    !Array.isArray(artifact) &&
+    (artifact as Record<string, unknown>).type ===
+      CONVERSATION_MESSAGE_ARTIFACT_TYPE
+  );
+}
 
 export interface DeliverableExtractionResult {
   text: string;
@@ -410,10 +422,24 @@ export class DeliverableTextAccumulator {
   private pendingToolCallsByMsg = new Map<string, Set<string>>();
   private hasPendingUnnamedToolCall = false;
   private toolCallToMsgId: Record<string, string> = {};
+  private postCandidates = new Map<
+    string,
+    { msgId: string | null; text: string }
+  >();
+  private confirmedPostIds = new Set<string>();
+  private _postedNothing = false;
   // Legacy (pre-strict) fallback tracking when DALTON_STRICT_DELIVERABLE_TEXT=0.
   private legacyCurrentSegmentText = "";
   private legacyLastCompletedSegmentText = "";
-  public sawBusinessToolCall = false;
+  private _sawBusinessToolCall = false;
+
+  public get postedNothing(): boolean {
+    return this._postedNothing;
+  }
+
+  public get sawBusinessToolCall(): boolean {
+    return this._postedNothing ? false : this._sawBusinessToolCall;
+  }
 
   private resetActive(): void {
     this.segments = [];
@@ -441,7 +467,7 @@ export class DeliverableTextAccumulator {
       this.legacyLastCompletedSegmentText = this.legacyCurrentSegmentText;
       this.legacyCurrentSegmentText = "";
     }
-    this.sawBusinessToolCall = true;
+    this._sawBusinessToolCall = true;
     this.resetActive();
   }
 
@@ -482,9 +508,18 @@ export class DeliverableTextAccumulator {
     if (!payload || typeof payload !== "object") {
       return;
     }
+    if (eventType === "user_message") {
+      if (typeof payload.posted_nothing === "boolean") {
+        this._postedNothing = payload.posted_nothing;
+      }
+      return;
+    }
     if (eventType === "run_end") {
       ingestImageMap(this.imageUrlMap, payload.images);
       ingestImagesByMessage(this.imagesByMessage, payload.images_by_message);
+      if (typeof payload.posted_nothing === "boolean") {
+        this._postedNothing = payload.posted_nothing;
+      }
       return;
     }
     if (!isMainAgentLane(payload.agent)) {
@@ -497,6 +532,19 @@ export class DeliverableTextAccumulator {
         typeof payload.id === "string" && payload.id.length > 0
           ? payload.id
           : null;
+      if (
+        payload.images &&
+        typeof payload.images === "object" &&
+        !Array.isArray(payload.images)
+      ) {
+        if (msgId) {
+          const bucket =
+            this.imagesByMessage[msgId] ?? (this.imagesByMessage[msgId] = {});
+          ingestImageMap(bucket, payload.images);
+        } else {
+          ingestImageMap(this.imageUrlMap, payload.images);
+        }
+      }
       if (payload.close_out === true) {
         if (Array.isArray(rawCalls)) {
           for (const tc of rawCalls) {
@@ -533,6 +581,25 @@ export class DeliverableTextAccumulator {
               set.add(tcId);
               this.toolCallToMsgId[tcId] = msgId;
             }
+            if (
+              rec.name === MESSAGE_TOOL &&
+              !(msgId && this.discardedIds.has(msgId))
+            ) {
+              const args = rec.args;
+              if (args && typeof args === "object" && !Array.isArray(args)) {
+                const argsRec = args as Record<string, unknown>;
+                const postText = argsRec.text;
+                const target = argsRec.target;
+                if (
+                  typeof postText === "string" &&
+                  postText.trim().length > 0 &&
+                  !(typeof target === "string" && target.trim().length > 0) &&
+                  !this.postCandidates.has(tcId)
+                ) {
+                  this.postCandidates.set(tcId, { msgId, text: postText });
+                }
+              }
+            }
           } else {
             this.hasPendingUnnamedToolCall = true;
           }
@@ -565,10 +632,17 @@ export class DeliverableTextAccumulator {
           : null;
       if (payload.discarded === true) {
         this.dropPendingToolCall(tcId);
+        if (tcId) {
+          this.postCandidates.delete(tcId);
+          this.confirmedPostIds.delete(tcId);
+        }
         return;
       }
       if (tcId && this.closeOutToolCallIds.has(tcId)) {
         return;
+      }
+      if (tcId && marksPost(payload.artifact)) {
+        this.confirmedPostIds.add(tcId);
       }
       this.confirmBusinessToolExecution(tcId);
       return;
@@ -586,6 +660,12 @@ export class DeliverableTextAccumulator {
               this.pendingToolCallIds.delete(tcId);
             }
             this.pendingToolCallsByMsg.delete(id);
+          }
+        }
+        for (const [tcId, candidate] of this.postCandidates.entries()) {
+          if (candidate.msgId !== null && discarded.has(candidate.msgId)) {
+            this.postCandidates.delete(tcId);
+            this.confirmedPostIds.delete(tcId);
           }
         }
         this.segments = this.segments.filter(
@@ -714,6 +794,41 @@ export class DeliverableTextAccumulator {
   }
 
   public result(): DeliverableExtractionResult {
+    if (this._postedNothing) {
+      return {
+        text: "",
+        sawBusinessToolCall: false,
+      };
+    }
+    if (this.confirmedPostIds.size > 0 && this.postCandidates.size > 0) {
+      const postedTexts: string[] = [];
+      const hasGlobal = Object.keys(this.imageUrlMap).length > 0;
+      const hasPerMsg = Object.keys(this.imagesByMessage).length > 0;
+      for (const [tcId, candidate] of this.postCandidates.entries()) {
+        if (!this.confirmedPostIds.has(tcId)) {
+          continue;
+        }
+        let resolved = candidate.text;
+        if (hasGlobal || hasPerMsg) {
+          const own = candidate.msgId
+            ? this.imagesByMessage[candidate.msgId]
+            : undefined;
+          const segMap = own
+            ? { ...this.imageUrlMap, ...own }
+            : this.imageUrlMap;
+          if (Object.keys(segMap).length > 0) {
+            resolved = resolveImagePaths(resolved, segMap);
+          }
+        }
+        postedTexts.push(resolved);
+      }
+      if (postedTexts.length > 0) {
+        return {
+          text: postedTexts.join("\n\n"),
+          sawBusinessToolCall: this.sawBusinessToolCall,
+        };
+      }
+    }
     const raw = this.segments.map((s) => s.text).join("");
     let cleaned = stripOpeningThinkingLeak(raw);
     if (cleaned.trim().length === 0) {
@@ -758,6 +873,15 @@ export class DeliverableTextAccumulator {
 
   /** Legacy pre-strict text extraction used when ``DALTON_STRICT_DELIVERABLE_TEXT=0``. */
   public legacyResult(): string {
+    if (this._postedNothing) {
+      return "";
+    }
+    if (this.confirmedPostIds.size > 0 && this.postCandidates.size > 0) {
+      const strict = this.result();
+      if (strict.text.length > 0) {
+        return strict.text;
+      }
+    }
     return this.legacyCurrentSegmentText.trim().length > 0
       ? this.legacyCurrentSegmentText
       : this.legacyLastCompletedSegmentText;

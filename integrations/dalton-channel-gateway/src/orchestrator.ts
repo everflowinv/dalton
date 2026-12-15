@@ -6376,7 +6376,7 @@ export class ChannelGatewayOrchestrator {
       deliverableAcc.getImagesByMessage(),
     );
     const liveToolCallMessageIds = deliverableAcc.getToolCallMessageIds();
-    let skipTargetArtifacts = false;
+    let skipTargetArtifacts = deliverableAcc.postedNothing;
     let permanentFallbackFailure = false;
     if (
       !sawInterrupt &&
@@ -6422,6 +6422,7 @@ export class ChannelGatewayOrchestrator {
       params.isAttachedStream &&
       trimmedAssistant.length === 0 &&
       !extractedDeliverable.sawBusinessToolCall &&
+      !deliverableAcc.postedNothing &&
       !prog.has_delivered_current_agent_send &&
       !prog.has_in_flight_or_unknown_current_text &&
       currentThreadId
@@ -6908,6 +6909,8 @@ export class ChannelGatewayOrchestrator {
     let foundImageUrls: Record<string, string> = {};
     let foundImagesByMessage: Record<string, Record<string, string>> = {};
     let foundToolCallMsgIds: Record<string, string> = {};
+    let matchedAcc: DeliverableTextAccumulator | null = null;
+    let foundPostedNothing = false;
     let foundTargetTurn = false;
     let resolvedRunId = runId;
     let anyPageSucceeded = false;
@@ -6941,6 +6944,8 @@ export class ChannelGatewayOrchestrator {
       tipInterruptDeliveryFailed = false;
       terminalEmptyOutcome = null;
       terminalEmptyErrorText = null;
+      matchedAcc = null;
+      foundPostedNothing = false;
 
       while (true) {
         const isFirstPage = beforeTurn === undefined;
@@ -7197,26 +7202,40 @@ export class ChannelGatewayOrchestrator {
               const hasOpenReportRunMismatch =
                 reportRunId !== null && reportRunId !== terminalUserMsgRunId;
               if (
+                sse.event === "user_message" &&
                 currentEventTurnIndex !== null &&
                 (hasEarlierAttemptMismatch || hasOpenReportRunMismatch)
               ) {
                 mismatchedAttemptTurnsInBatch.add(currentEventTurnIndex);
-              } else if (
-                sse.event === "user_message" &&
-                (terminalUserMsgRunId !== null ||
-                  typeof data.run_completed_at === "string")
-              ) {
-                if (currentEventTurnIndex !== null) {
-                  settledTurnsInBatch.add(currentEventTurnIndex);
-                }
-                if (evtRunId) {
-                  settledRunsInBatch.add(evtRunId);
-                  let cMap = replayChartsByRun.get(evtRunId);
-                  if (!cMap) {
-                    cMap = new Map<string, CollectedChartLayerRef>();
-                    replayChartsByRun.set(evtRunId, cMap);
+              } else if (sse.event === "user_message") {
+                if (typeof data.posted_nothing === "boolean") {
+                  if (currentEventTurnIndex !== null) {
+                    getTurnAcc(currentEventTurnIndex).pushEvent(
+                      "user_message",
+                      data,
+                    );
                   }
-                  collectReportSourceChartLayers(data.metadata, cMap);
+                  if (evtRunId) {
+                    getRunAcc(evtRunId).pushEvent("user_message", data);
+                  }
+                  lastTurnAcc.pushEvent("user_message", data);
+                }
+                if (
+                  terminalUserMsgRunId !== null ||
+                  typeof data.run_completed_at === "string"
+                ) {
+                  if (currentEventTurnIndex !== null) {
+                    settledTurnsInBatch.add(currentEventTurnIndex);
+                  }
+                  if (evtRunId) {
+                    settledRunsInBatch.add(evtRunId);
+                    let cMap = replayChartsByRun.get(evtRunId);
+                    if (!cMap) {
+                      cMap = new Map<string, CollectedChartLayerRef>();
+                      replayChartsByRun.set(evtRunId, cMap);
+                    }
+                    collectReportSourceChartLayers(data.metadata, cMap);
+                  }
                 }
               }
               continue;
@@ -7601,6 +7620,9 @@ export class ChannelGatewayOrchestrator {
               ...(liveSettled.toolCallMessageIds ?? {}),
             };
             foundTargetTurn = true;
+            if (liveSettled.postedNothing) {
+              foundPostedNothing = true;
+            }
             resolvedRunId = activeMainRunFromSnapshot.runId;
             if (liveSettled.charts.length > 0) {
               let cMap = replayChartsByRun.get(resolvedRunId);
@@ -7860,6 +7882,9 @@ export class ChannelGatewayOrchestrator {
 
         const collectAccImages = (acc: DeliverableTextAccumulator | undefined): void => {
           if (!acc) return;
+          if (acc.postedNothing) {
+            foundPostedNothing = true;
+          }
           foundImageUrls = { ...foundImageUrls, ...acc.getGlobalImageUrlMap() };
           foundImagesByMessage = mergeImagesByMessage(
             foundImagesByMessage,
@@ -7900,6 +7925,7 @@ export class ChannelGatewayOrchestrator {
             foundText = candidateText;
             foundLegacyText = candidateLegacyText;
             foundSawBusinessToolCall = candidateSawTools;
+            matchedAcc = accByTurn.get(turnIndex) ?? null;
             collectAccImages(accByTurn.get(turnIndex));
             foundTargetTurn = true;
             if (isTipTurnWithHandledInterrupt && candidateText.trim().length === 0) {
@@ -7957,6 +7983,7 @@ export class ChannelGatewayOrchestrator {
             foundText = runCandidateText;
             foundLegacyText = runCandidateLegacyText;
             foundSawBusinessToolCall = runCandidateSawTools;
+            matchedAcc = accByRun.get(runId) ?? null;
             collectAccImages(accByRun.get(runId));
             foundTargetTurn = true;
             break;
@@ -7983,6 +8010,7 @@ export class ChannelGatewayOrchestrator {
             foundText = latestTurnRes?.text ?? "";
             foundLegacyText = latestTurnLegacy;
             foundSawBusinessToolCall = Boolean(latestTurnRes?.sawBusinessToolCall);
+            matchedAcc = accByTurn.get(latestTurnInBatch) ?? null;
             collectAccImages(accByTurn.get(latestTurnInBatch));
             foundTargetTurn = true;
             break;
@@ -8008,7 +8036,8 @@ export class ChannelGatewayOrchestrator {
                 runCandidateSawTools ||
                 Boolean(
                   runCandidateTurnIdx !== null
-                    ? accByTurn.get(runCandidateTurnIdx)?.sawBusinessToolCall
+                    ? accByTurn.get(runCandidateTurnIdx)?.result()
+                        .sawBusinessToolCall
                     : false,
                 );
               collectAccImages(accByRun.get(runId));
@@ -8041,6 +8070,7 @@ export class ChannelGatewayOrchestrator {
             foundText = latestTurnRes?.text ?? "";
             foundLegacyText = latestTurnLegacy;
             foundSawBusinessToolCall = Boolean(latestTurnRes?.sawBusinessToolCall);
+            matchedAcc = accByTurn.get(latestTurnInBatch) ?? null;
             collectAccImages(accByTurn.get(latestTurnInBatch));
             foundTargetTurn = true;
             if (!resolvedRunId) {
@@ -8056,6 +8086,7 @@ export class ChannelGatewayOrchestrator {
             foundText = lastTurnRes.text;
             foundLegacyText = lastTurnAcc.legacyResult();
             foundSawBusinessToolCall = lastTurnRes.sawBusinessToolCall;
+            matchedAcc = lastTurnAcc;
             collectAccImages(lastTurnAcc);
             foundTargetTurn = true;
             if (!resolvedRunId && replayDoneMeta.latest_run_id) {
@@ -8162,6 +8193,16 @@ export class ChannelGatewayOrchestrator {
       prog.has_in_flight_or_unknown_current_text
     ) {
       return false;
+    }
+
+    if (
+      matchedAcc &&
+      (prog.resolved_run_images || prog.resolved_run_images_by_message)
+    ) {
+      matchedAcc.setImageUrlMap(prog.resolved_run_images);
+      matchedAcc.setImagesByMessage(prog.resolved_run_images_by_message);
+      foundText = matchedAcc.result().text;
+      foundLegacyText = matchedAcc.legacyResult();
     }
 
     const fallbackEntryKey =
@@ -8309,7 +8350,7 @@ export class ChannelGatewayOrchestrator {
         }
         return true;
       } else if (
-        terminalEmptyOutcome === "completed" &&
+        (terminalEmptyOutcome === "completed" || foundPostedNothing) &&
         !prog.has_in_flight_or_unknown_current_text
       ) {
         // Turn completed in terminal state (`user_message.run_id` + `run_completed_at`, `items.py:56-60`)
@@ -8356,7 +8397,7 @@ export class ChannelGatewayOrchestrator {
       !prog.has_in_flight_or_unknown_current_text;
 
     let fallbackTextDeliveryFailed = false;
-    let skipReplayTargetArtifacts = false;
+    let skipReplayTargetArtifacts = foundPostedNothing;
     if (canSettleFallback) {
       const settledOk = await this.settleTurnFallbackAndPartialNotice({
         fallbackDeliveryKey,
@@ -8540,6 +8581,7 @@ export class ChannelGatewayOrchestrator {
     assistantText: string;
     legacyText: string;
     sawBusinessToolCall: boolean;
+    postedNothing?: boolean;
     charts: CollectedChartLayerRef[];
     widgets: CollectedHtmlWidgetRef[];
     chartSnapshots: ChartSnapshotItem[];
@@ -8599,6 +8641,7 @@ export class ChannelGatewayOrchestrator {
 
         if (sse.event === "user_message") {
           collectReportSourceChartLayers(payload.metadata, collectedCharts);
+          deliverableAcc.pushEvent("user_message", payload);
           continue;
         }
 
@@ -8746,6 +8789,26 @@ export class ChannelGatewayOrchestrator {
         };
       }
       if (sawRunEnd && runEndOutcome === "completed") {
+        if (deliverableAcc.postedNothing) {
+          if (sawStreamGap) {
+            return { settled: false, runEnded: true, assistantText: "", ...emptyArtifacts };
+          }
+          return {
+            settled: true,
+            runEnded: true,
+            assistantText: "",
+            legacyText: "",
+            sawBusinessToolCall: false,
+            postedNothing: true,
+            charts: [...collectedCharts.values()],
+            widgets: [...collectedWidgets.values()],
+            chartSnapshots: runEndChartSnapshots,
+            outboundBlocked: runEndOutboundBlocked,
+            resolvedImageUrls: deliverableAcc.getGlobalImageUrlMap(),
+            resolvedImagesByMessage: deliverableAcc.getImagesByMessage(),
+            toolCallMessageIds: deliverableAcc.getToolCallMessageIds(),
+          };
+        }
         const postCursorRes = deliverableAcc.result();
         const postCursorText = postCursorRes.text;
         const postCursorLegacyText = deliverableAcc.legacyResult();
@@ -9424,6 +9487,7 @@ export class ChannelGatewayOrchestrator {
                 continue;
               }
               if (sse.event === "run_end") {
+                deliverableAcc.pushEvent("run_end", payload);
                 const outcome = String(
                   payload.outcome ?? payload.status ?? "",
                 )
@@ -10769,7 +10833,7 @@ export class ChannelGatewayOrchestrator {
             deliverableAcc.getImagesByMessage(),
           );
           const bgToolCallMessageIds = deliverableAcc.getToolCallMessageIds();
-          let skipBgTargetArtifacts = false;
+          let skipBgTargetArtifacts = deliverableAcc.postedNothing;
           if (
             !sawStreamErrorOrGap &&
             (trimmed.length > 0 || bgHasUnresolvedAgentSendImages) &&
@@ -10850,7 +10914,8 @@ export class ChannelGatewayOrchestrator {
               keepFallbackPending = true;
             }
           } else if (
-            (trimmed.length === 0 || sawStreamErrorOrGap) &&
+            ((trimmed.length === 0 && !deliverableAcc.postedNothing) ||
+              sawStreamErrorOrGap) &&
             !prog.has_in_flight_or_unknown_current_text
           ) {
             const settled = await this.deliverReplayFallback({

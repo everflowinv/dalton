@@ -1328,3 +1328,363 @@ async def test_r5_same_path_two_image_versions_delivery_context_finalize_and_i7(
         "msg-v1": {"charts/price.png": "https://cdn.example/v1.png"},
         "msg-v2": {"charts/price.png": "https://cdn.example/v2.png"},
     }
+
+
+def _bot_post_call(
+    call_id: str,
+    text: str,
+    *,
+    target: str | None = None,
+    msg_id: str | None = None,
+    captured_images: dict[str, str] | None = None,
+) -> AIMessage:
+    args: dict[str, object] = {"text": text}
+    if target is not None:
+        args["target"] = target
+    response_metadata = (
+        {"captured_images": captured_images} if captured_images else {}
+    )
+    return AIMessage(
+        id=msg_id,
+        content="",
+        tool_calls=[
+            {"id": call_id, "name": "send_message", "args": args, "type": "tool_call"}
+        ],
+        response_metadata=response_metadata,
+    )
+
+
+def _bot_post_result(call_id: str, *, posted: bool = True) -> ToolMessage:
+    return ToolMessage(
+        content="status: sent" if posted else "status: failed",
+        tool_call_id=call_id,
+        name="send_message",
+        artifact={"type": "conversation_message"} if posted else None,
+    )
+
+
+def test_bot_messages_extraction_single_multi_out_of_order_target_and_images() -> None:
+    # 1. Single bubble + hidden closing prose ignored
+    single_msgs = [
+        HumanMessage(content="同步最新进展"),
+        _bot_post_call("tc-1", "已完成核对。"),
+        _bot_post_result("tc-1", posted=True),
+        AIMessage(id="m-close", content="已回复。"),
+    ]
+    res_single = extract_deliverable_text_from_messages(single_msgs)
+    assert res_single.text == "已完成核对。"
+    assert res_single.saw_business_tool_call is True
+
+    # 2. Multi-bubble with out-of-order ToolMessage results preserves call order,
+    #    ignores outbound target send_message and refused local post, and resolves images.
+    multi_msgs = [
+        HumanMessage(content="发两张图和结论"),
+        AIMessage(
+            id="m-call-1",
+            content="",
+            tool_calls=[
+                {
+                    "id": "tc-a",
+                    "name": "send_message",
+                    "args": {"text": "第一段：\n![图1](charts/p.png)"},
+                    "type": "tool_call",
+                },
+                {
+                    "id": "tc-out",
+                    "name": "send_message",
+                    "args": {"target": "feishu:oc_group_1", "text": "发往外群不误收"},
+                    "type": "tool_call",
+                },
+                {
+                    "id": "tc-refused",
+                    "name": "send_message",
+                    "args": {"text": "被拒绝的气泡"},
+                    "type": "tool_call",
+                },
+            ],
+            response_metadata={
+                "captured_images": {"charts/p.png": "https://cdn.example/v1.png"}
+            },
+        ),
+        _bot_post_call(
+            "tc-b",
+            "第二段：\n![图2](charts/p.png)\n![图3](charts/q.png)",
+            msg_id="m-call-2",
+            captured_images={"charts/p.png": "https://cdn.example/v2.png"},
+        ),
+        # Out-of-order confirmations: tc-b arrives before tc-a
+        _bot_post_result("tc-b", posted=True),
+        ToolMessage(
+            content="status: sent",
+            tool_call_id="tc-out",
+            name="send_message",
+            artifact={"type": "message_delivery", "status": "sent"},
+        ),
+        _bot_post_result("tc-refused", posted=False),
+        _bot_post_result("tc-a", posted=True),
+        AIMessage(id="m-close-2", content="隐藏收尾短句"),
+    ]
+    res_multi = extract_deliverable_text_from_messages(
+        multi_msgs,
+        resolve_images=True,
+        image_url_map={
+            "charts/p.png": "https://cdn.example/global.png",
+            "charts/q.png": "https://cdn.example/q.png",
+        },
+    )
+    assert res_multi.text == (
+        "第一段：\n![图1](https://cdn.example/v1.png)\n\n"
+        "第二段：\n![图2](https://cdn.example/v2.png)\n![图3](https://cdn.example/q.png)"
+    )
+    assert res_multi.saw_business_tool_call is True
+
+
+def test_bot_accumulator_posted_nothing_suppresses_empty_delivery_notice_and_subagent_posts() -> None:
+    from src.dalton.channels.deliverable_text import DeliverableTextAccumulator
+
+    # Live run_end with posted_nothing=True suppresses both hidden closing text and empty notice
+    live_acc = DeliverableTextAccumulator()
+    live_acc.push_event(
+        "tool_calls",
+        {
+            "agent": "main",
+            "id": "m-1",
+            "tool_calls": [{"id": "tc-1", "name": "sec_query", "args": {}}],
+        },
+    )
+    live_acc.push_event(
+        "tool_call_result",
+        {"agent": "main", "tool_call_id": "tc-1", "content": "ok"},
+    )
+    live_acc.push_event(
+        "message_chunk",
+        {
+            "agent": "main",
+            "id": "m-2",
+            "content_type": "text",
+            "content": "后台巡检无变化。",
+        },
+    )
+    live_acc.push_event(
+        "run_end",
+        {"outcome": "completed", "posted_nothing": True},
+    )
+    live_res = live_acc.result()
+    assert live_acc.posted_nothing is True
+    assert live_res.text == ""
+    assert live_res.saw_business_tool_call is False
+    assert (
+        build_channel_empty_delivery_notice(
+            saw_business_tool_call=live_res.saw_business_tool_call,
+            sent_to_current_count=0,
+        )
+        is None
+    )
+
+    # Subagent send_message with conversation_message artifact must be ignored
+    sub_acc = DeliverableTextAccumulator()
+    sub_acc.push_event(
+        "tool_calls",
+        {
+            "agent": "task:sub-1",
+            "id": "s-1",
+            "tool_calls": [
+                {"id": "tc-sub", "name": "send_message", "args": {"text": "子任务气泡"}}
+            ],
+        },
+    )
+    sub_acc.push_event(
+        "tool_call_result",
+        {
+            "agent": "task:sub-1",
+            "tool_call_id": "tc-sub",
+            "artifact": {"type": "conversation_message"},
+        },
+    )
+    sub_acc.push_event(
+        "message_chunk",
+        {"agent": "main", "id": "m-main", "content_type": "text", "content": "主回复"},
+    )
+    assert sub_acc.result().text == "主回复"
+
+
+@pytest.mark.asyncio
+async def test_read_run_answer_resolves_settled_run_images_for_bot_posted_bubbles() -> None:
+    from src.server.services.history.reader import CheckpointHistoryReader
+    from src.server.services.runs import finalization as finalization_mod
+
+    turn = SimpleNamespace(
+        run_id="run-bot-img",
+        messages=[
+            HumanMessage(content="定时总结"),
+            _bot_post_call("tc-p1", "结论一：\n![走势](charts/trend.png)", msg_id="m-p1"),
+            _bot_post_result("tc-p1", posted=True),
+            _bot_post_call(
+                "tc-p2",
+                "结论二：\n![估值](charts/val.png)",
+                msg_id="m-p2",
+                captured_images={"charts/val.png": "https://cdn.example/val_own.png"},
+            ),
+            _bot_post_result("tc-p2", posted=True),
+            AIMessage(id="m-close", content="隐藏收尾文字"),
+        ],
+    )
+    reader_mock = create_autospec(CheckpointHistoryReader, instance=True)
+    reader_mock.aget_run_turn.return_value = turn
+    settled_mock = create_autospec(
+        finalization_mod.settled_run,
+        return_value=(
+            {
+                "charts/trend.png": "https://cdn.example/trend.png",
+                "charts/val.png": "https://cdn.example/val_global.png",
+            },
+            False,
+        ),
+    )
+
+    with (
+        patch.object(
+            CheckpointHistoryReader,
+            "get_instance",
+            autospec=True,
+            return_value=reader_mock,
+        ),
+        patch.object(finalization_mod, "settled_run", settled_mock),
+    ):
+        ans = await read_run_answer("th-bot-1", "run-bot-img")
+
+    assert ans == RunAnswer(
+        text=(
+            "结论一：\n![走势](https://cdn.example/trend.png)\n\n"
+            "结论二：\n![估值](https://cdn.example/val_own.png)"
+        ),
+        sent=None,
+    )
+    settled_mock.assert_awaited_once_with("run-bot-img")
+
+
+@pytest.mark.asyncio
+async def test_read_run_answer_respects_drew_nothing_and_calls_posted_in_once() -> None:
+    from src.server.services.history import committed as committed_mod
+    from src.server.services.history.reader import CheckpointHistoryReader
+    from src.server.services.runs import finalization as finalization_mod
+
+    # 1. drew_nothing=True suppresses hidden closing prose in checkpoint
+    silent_turn = SimpleNamespace(
+        run_id="run-silent",
+        messages=[
+            HumanMessage(content="后台巡检"),
+            AIMessage(
+                id="m-work",
+                content="",
+                tool_calls=[
+                    {"id": "tc-w", "name": "sec_query", "args": {}, "type": "tool_call"}
+                ],
+            ),
+            ToolMessage(content="no updates", tool_call_id="tc-w", name="sec_query"),
+            AIMessage(id="m-close", content="已检查完毕，本次无需发送消息。"),
+        ],
+    )
+    reader_silent = create_autospec(CheckpointHistoryReader, instance=True)
+    reader_silent.aget_run_turn.return_value = silent_turn
+    settled_silent = create_autospec(
+        finalization_mod.settled_run,
+        return_value=({}, True),
+    )
+
+    with (
+        patch.object(
+            CheckpointHistoryReader,
+            "get_instance",
+            autospec=True,
+            return_value=reader_silent,
+        ),
+        patch.object(finalization_mod, "settled_run", settled_silent),
+    ):
+        silent_ans = await read_run_answer("th-silent", "run-silent")
+
+    assert silent_ans == RunAnswer(text=None, sent=None)
+
+    # 2. posted_in is invoked at most once per read_run_answer call
+    posted_turn = SimpleNamespace(
+        run_id="run-once",
+        messages=[
+            HumanMessage(content="汇报"),
+            _bot_post_call("tc-1", "气泡正文", msg_id="m-1"),
+            _bot_post_result("tc-1", posted=True),
+        ],
+    )
+    reader_once = create_autospec(CheckpointHistoryReader, instance=True)
+    reader_once.aget_run_turn.return_value = posted_turn
+    settled_once = create_autospec(
+        finalization_mod.settled_run,
+        return_value=({}, False),
+    )
+    posted_in_spy = create_autospec(
+        committed_mod.posted_in,
+        side_effect=committed_mod.posted_in,
+    )
+
+    with (
+        patch.object(
+            CheckpointHistoryReader,
+            "get_instance",
+            autospec=True,
+            return_value=reader_once,
+        ),
+        patch.object(finalization_mod, "settled_run", settled_once),
+        patch.object(committed_mod, "posted_in", posted_in_spy),
+    ):
+        once_ans = await read_run_answer("th-once", "run-once")
+
+    assert once_ans == RunAnswer(text="气泡正文", sent=None)
+    assert posted_in_spy.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_bot_retried_attempt_bubble_ignored_in_checkpoint_extraction() -> None:
+    from src.server.services.history.reader import CheckpointHistoryReader
+    from src.server.services.runs import finalization as finalization_mod
+
+    retried_msg = AIMessage(
+        id="m-retried-post",
+        content="",
+        tool_calls=[
+            {
+                "id": "tc-old-post",
+                "name": "send_message",
+                "args": {"text": "旧尝试气泡"},
+                "type": "tool_call",
+            }
+        ],
+        additional_kwargs={RETRIED_ATTEMPT_KWARG: True},
+    )
+    messages = [
+        HumanMessage(content="总结一下"),
+        retried_msg,
+        _bot_post_result("tc-old-post", posted=True),
+        AIMessage(id="m-final-retry", content="重试后的正式正文。"),
+    ]
+    turn = SimpleNamespace(run_id="run-retried-bubble", messages=messages)
+    reader_mock = create_autospec(CheckpointHistoryReader, instance=True)
+    reader_mock.aget_run_turn.return_value = turn
+    settled_mock = create_autospec(
+        finalization_mod.settled_run,
+        return_value=({}, False),
+    )
+
+    with (
+        patch.object(
+            CheckpointHistoryReader,
+            "get_instance",
+            autospec=True,
+            return_value=reader_mock,
+        ),
+        patch.object(finalization_mod, "settled_run", settled_mock),
+    ):
+        ans = await read_run_answer("th-retried", "run-retried-bubble")
+
+    assert ans == RunAnswer(text="重试后的正式正文。", sent=None)
+    res = extract_deliverable_text_from_messages(messages)
+    assert res.text == "重试后的正式正文。"
+    assert res.saw_business_tool_call is False

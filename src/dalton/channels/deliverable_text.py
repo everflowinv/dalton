@@ -37,6 +37,7 @@ from harness.agent.middleware.image_capture import (
 from harness.agent.middleware.plan_close_out import is_close_out_reply
 from src.dalton.history_phase import split_content_blocks_by_phase
 from src.dalton.thinking_leak import visible_assistant_text
+from src.server.contracts.conversation_messages import MESSAGE_TOOL, marks_post
 
 #: Stamped on superseded non-continuation retry attempts kept in injected history.
 RETRIED_ATTEMPT_KWARG = "dalton_retried_attempt"
@@ -117,6 +118,63 @@ def _extract_ai_message_deliverable_text(
     return cleaned
 
 
+def _is_retried_attempt(msg: Any) -> bool:
+    if not isinstance(msg, AIMessage):
+        return False
+    kwargs = getattr(msg, "additional_kwargs", None) or {}
+    return bool(kwargs.get(RETRIED_ATTEMPT_KWARG))
+
+
+def _non_retried_messages(messages: Sequence[Any]) -> list[Any]:
+    return [msg for msg in messages if not _is_retried_attempt(msg)]
+
+
+def resolve_posted_message_images(
+    messages: Sequence[Any],
+    posted: Sequence[tuple[str, str]],
+    image_url_map: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Resolve sandbox image paths in confirmed conversation posts using
+    ``image_url_map`` overridden by each owning ``AIMessage``'s ``recorded_images``."""
+    own_by_call: dict[str, dict[str, str]] = {}
+    for msg in messages:
+        if not isinstance(msg, AIMessage):
+            continue
+        own = recorded_images(msg)
+        if not own:
+            continue
+        for tc in getattr(msg, "tool_calls", None) or ():
+            if isinstance(tc, Mapping):
+                tc_id = tc.get("id")
+                if isinstance(tc_id, str) and tc_id:
+                    own_by_call.setdefault(tc_id, own)
+    base_map = dict(image_url_map) if image_url_map else {}
+    resolved_posts: list[str] = []
+    for call_id, post_text in posted:
+        own = own_by_call.get(call_id)
+        merged_map = {**base_map, **own} if own else base_map
+        resolved_posts.append(
+            resolve_image_paths(post_text, merged_map)
+            if merged_map
+            else post_text
+        )
+    return resolved_posts
+
+
+async def prepare_automation_turn_messages(
+    thread_id: str,
+    run_id: str,
+    messages: Sequence[Any],
+) -> tuple[list[Any], dict[str, str], bool]:
+    """Cache raw turn messages, load ``settled_run`` image map and ``drew_nothing``
+    verdict, and drop superseded ``dalton_retried_attempt`` messages."""
+    from src.server.services.runs.finalization import settled_run
+
+    cache_run_turn_messages(thread_id, run_id, messages)
+    image_url_map, drew_nothing = await settled_run(run_id)
+    return _non_retried_messages(messages), image_url_map, bool(drew_nothing)
+
+
 def extract_deliverable_text_from_messages(
     messages: Sequence[Any],
     *,
@@ -124,18 +182,29 @@ def extract_deliverable_text_from_messages(
     image_url_map: Mapping[str, str] | None = None,
 ) -> DeliverableExtractionResult:
     """Extract the final deliverable text from a turn's checkpoint messages."""
+    from src.server.services.history.committed import posted_in, reply_text
+
+    live_messages = _non_retried_messages(messages)
+    if posted := posted_in(live_messages):
+        texts = (
+            resolve_posted_message_images(live_messages, posted, image_url_map)
+            if resolve_images
+            else [post_text for _, post_text in posted]
+        )
+        return DeliverableExtractionResult(
+            text=reply_text(texts, ""),
+            saw_business_tool_call=True,
+        )
+
     active_parts: list[str] = []
     active_chain_ids: set[str] = set()
     active_msg_id: str | None = None
     saw_business_tool_call = False
 
-    for msg in messages:
+    for msg in live_messages:
         if not isinstance(msg, AIMessage):
             continue
         kwargs = getattr(msg, "additional_kwargs", None) or {}
-        if kwargs.get(RETRIED_ATTEMPT_KWARG):
-            continue
-
         if is_close_out_reply(msg):
             # Silent plan close-out UpdatePlan never resets the user's final answer.
             continue
@@ -245,8 +314,19 @@ class DeliverableTextAccumulator:
         self._pending_tool_calls_by_msg: dict[str, set[str]] = {}
         self._has_pending_unnamed_tool_call: bool = False
         self._tool_call_to_msg_id: dict[str, str] = {}
+        self._send_message_calls: list[tuple[str | None, dict[str, Any]]] = []
+        self._confirmed_post_ids: set[str] = set()
+        self._posted_nothing: bool = False
         self._archive_mode = archive_mode
-        self.saw_business_tool_call: bool = False
+        self._saw_business_tool_call: bool = False
+
+    @property
+    def posted_nothing(self) -> bool:
+        return self._posted_nothing
+
+    @property
+    def saw_business_tool_call(self) -> bool:
+        return False if self._posted_nothing else self._saw_business_tool_call
 
     def _reset_active(self) -> None:
         self._segments = []
@@ -265,7 +345,7 @@ class DeliverableTextAccumulator:
         self._drop_pending_tool_call(tc_id)
         if tc_id is None:
             self._has_pending_unnamed_tool_call = False
-        self.saw_business_tool_call = True
+        self._saw_business_tool_call = True
         self._reset_active()
 
     def set_image_url_map(self, images: Mapping[str, str] | None) -> None:
@@ -280,11 +360,20 @@ class DeliverableTextAccumulator:
         if not isinstance(data, Mapping):
             return
 
+        if event_type == "user_message":
+            raw_posted_nothing = data.get("posted_nothing")
+            if isinstance(raw_posted_nothing, bool):
+                self._posted_nothing = raw_posted_nothing
+            return
+
         if event_type == "run_end":
             _ingest_image_map(self._image_url_map, data.get("images"))
             _ingest_images_by_message(
                 self._images_by_message, data.get("images_by_message")
             )
+            raw_posted_nothing = data.get("posted_nothing")
+            if isinstance(raw_posted_nothing, bool):
+                self._posted_nothing = raw_posted_nothing
             return
 
         if not is_main_agent_lane(data.get("agent")):
@@ -294,6 +383,14 @@ class DeliverableTextAccumulator:
             raw_calls = data.get("tool_calls")
             raw_id = data.get("id")
             msg_id = raw_id if isinstance(raw_id, str) and raw_id else None
+            raw_images = data.get("images")
+            if isinstance(raw_images, Mapping):
+                if msg_id:
+                    _ingest_image_map(
+                        self._images_by_message.setdefault(msg_id, {}), raw_images
+                    )
+                else:
+                    _ingest_image_map(self._image_url_map, raw_images)
             if data.get("close_out") is True:
                 if isinstance(raw_calls, list):
                     for tc in raw_calls:
@@ -317,6 +414,12 @@ class DeliverableTextAccumulator:
                         if msg_id:
                             self._pending_tool_calls_by_msg.setdefault(msg_id, set()).add(tc_id)
                             self._tool_call_to_msg_id[tc_id] = msg_id
+                        if name == MESSAGE_TOOL and not (
+                            msg_id and msg_id in self._discarded_ids
+                        ):
+                            self._send_message_calls.append(
+                                (msg_id, tc if isinstance(tc, dict) else dict(tc))
+                            )
                     else:
                         self._has_pending_unnamed_tool_call = True
             if data.get("execution_started") is True or data.get("confirmed") is True:
@@ -336,9 +439,18 @@ class DeliverableTextAccumulator:
             tc_id = raw_tc_id if isinstance(raw_tc_id, str) and raw_tc_id else None
             if data.get("discarded") is True:
                 self._drop_pending_tool_call(tc_id)
+                if tc_id:
+                    self._send_message_calls = [
+                        (m_id, call)
+                        for m_id, call in self._send_message_calls
+                        if call.get("id") != tc_id
+                    ]
+                    self._confirmed_post_ids.discard(tc_id)
                 return
             if tc_id and tc_id in self._close_out_tool_call_ids:
                 return
+            if tc_id and marks_post(data.get("artifact")):
+                self._confirmed_post_ids.add(tc_id)
             self._confirm_business_tool_execution(tc_id)
             return
 
@@ -350,6 +462,15 @@ class DeliverableTextAccumulator:
                     seg for seg in self._segments if seg[0] not in discarded
                 ]
                 self._chain_ids.difference_update(discarded)
+                kept_send_calls: list[tuple[str | None, dict[str, Any]]] = []
+                for m_id, call in self._send_message_calls:
+                    if m_id in discarded:
+                        call_id = call.get("id")
+                        if isinstance(call_id, str) and call_id:
+                            self._confirmed_post_ids.discard(call_id)
+                    else:
+                        kept_send_calls.append((m_id, call))
+                self._send_message_calls = kept_send_calls
                 for d_id in discarded:
                     stale_tcs = self._pending_tool_calls_by_msg.pop(d_id, None)
                     if stale_tcs:
@@ -425,6 +546,38 @@ class DeliverableTextAccumulator:
                     self._active_msg_id = None
 
     def result(self) -> DeliverableExtractionResult:
+        if self._posted_nothing:
+            return DeliverableExtractionResult(
+                text="",
+                saw_business_tool_call=False,
+            )
+        if self._confirmed_post_ids and self._send_message_calls:
+            from src.server.services.history.committed import _posts, reply_text
+
+            posted = _posts(
+                (call for _, call in self._send_message_calls),
+                self._confirmed_post_ids,
+            )
+            if posted:
+                posted_texts: list[str] = []
+                has_images = bool(self._image_url_map or self._images_by_message)
+                for tc_id, post_text in posted:
+                    resolved = post_text
+                    if has_images:
+                        msg_id = self._tool_call_to_msg_id.get(tc_id)
+                        own = self._images_by_message.get(msg_id) if msg_id else None
+                        seg_map = (
+                            {**self._image_url_map, **own}
+                            if own
+                            else self._image_url_map
+                        )
+                        if seg_map:
+                            resolved = resolve_image_paths(resolved, seg_map)
+                    posted_texts.append(resolved)
+                return DeliverableExtractionResult(
+                    text=reply_text(posted_texts, ""),
+                    saw_business_tool_call=self.saw_business_tool_call,
+                )
         raw = "".join(seg[1] for seg in self._segments)
         cleaned = _clean_visible_text(raw)
         if not cleaned:

@@ -2296,3 +2296,592 @@ describe("channel fallback standalone notice delivery across feishu / weixin / d
     }
   });
 });
+
+describe("Bot send_message bubbles and posted_nothing silent suppression (seam 3a)", () => {
+  it("deliverReplayFallback suppresses hidden closing prose and empty notice when user_message carries posted_nothing=true", async () => {
+    for (const strictEnabled of [true, false]) {
+      const h = createTestHarness();
+      try {
+        vi.mocked(h.backend.replayThreadMessages).mockResolvedValueOnce({
+          status: 200,
+          isSse: true,
+          events: makeSseEventsFromFixture([
+            {
+              event: "user_message",
+              data: {
+                thread_id: THREAD_ID,
+                turn_index: 2,
+                run_id: RUN_ID,
+                run_completed_at: "2026-12-15T08:00:00Z",
+                query_type: "system",
+                posted_nothing: true,
+                content: "后台唤醒巡检",
+              },
+            },
+            {
+              event: "tool_calls",
+              data: {
+                agent: "main",
+                turn_index: 2,
+                response_id: RUN_ID,
+                id: "m-work",
+                tool_calls: [{ id: "tc-work", name: "sec_query", args: {} }],
+              },
+            },
+            {
+              event: "tool_call_result",
+              data: {
+                agent: "main",
+                turn_index: 2,
+                response_id: RUN_ID,
+                tool_call_id: "tc-work",
+                content: "no changes",
+              },
+            },
+            {
+              event: "message_chunk",
+              data: {
+                agent: "main",
+                turn_index: 2,
+                response_id: RUN_ID,
+                id: "m-hidden-close",
+                content_type: "text",
+                content: "已检查完毕，本次无需发送消息。",
+              },
+            },
+            {
+              event: "replay_done",
+              data: {
+                thread_id: THREAD_ID,
+                latest_run_id: RUN_ID,
+                latest_turn_index: 2,
+                oldest_turn_index: 2,
+                has_more: false,
+              },
+            },
+          ]),
+        });
+        vi.mocked(h.backend.updateInboundProgress).mockResolvedValue({
+          ok: true,
+          run_id: RUN_ID,
+          has_in_flight_current_text: false,
+          has_unknown_current_text: false,
+          has_in_flight_or_unknown_current_text: false,
+          sent_to_current_count: 0,
+          has_delivered_current_agent_send: false,
+          has_failed_current_agent_send: false,
+          strict_deliverable_text_enabled: strictEnabled,
+        });
+
+        const orch = h.app.orchestrator as unknown as {
+          deliverReplayFallback: (p: Record<string, unknown>) => Promise<boolean>;
+        };
+        const ok = await orch.deliverReplayFallback({
+          userId: USER_ID,
+          threadId: THREAD_ID,
+          runId: RUN_ID,
+          turnIndex: 2,
+          platform: "feishu",
+          targetAddress: "feishu:@me",
+          scopeKey: "feishu:dm:ou_alice",
+          generation: 1,
+          isBackgroundRun: true,
+        });
+        expect(ok).toBe(true);
+        expect(h.feishuAdapter.sentTexts).toHaveLength(0);
+        expect(h.backend.deliveryClaims).toHaveLength(0);
+      } finally {
+        await h.cleanup();
+      }
+    }
+  });
+
+  it("deliverReplayFallback delivers confirmed bot send_message bubbles in call order with resolved images and ignores hidden closing prose", async () => {
+    const h = createTestHarness();
+    try {
+      vi.mocked(h.backend.replayThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture([
+          {
+            event: "user_message",
+            data: {
+              thread_id: THREAD_ID,
+              turn_index: 3,
+              run_id: RUN_ID,
+              run_completed_at: "2026-12-15T08:05:00Z",
+              posted_nothing: false,
+              content: "帮我总结财报",
+            },
+          },
+          {
+            event: "tool_calls",
+            data: {
+              agent: "main",
+              turn_index: 3,
+              response_id: RUN_ID,
+              id: "m-bubbles",
+              tool_calls: [
+                {
+                  id: "tc-b1",
+                  name: "send_message",
+                  args: { text: "气泡一：营收增长 18%。\n![图表](charts/rev.png)" },
+                },
+                {
+                  id: "tc-out",
+                  name: "send_message",
+                  args: { target: "feishu:oc_other", text: "外群消息不误收" },
+                },
+                {
+                  id: "tc-b2",
+                  name: "send_message",
+                  args: { text: "气泡二：毛利率维持高位。" },
+                },
+              ],
+            },
+          },
+          {
+            event: "tool_call_result",
+            data: {
+              agent: "main",
+              turn_index: 3,
+              response_id: RUN_ID,
+              tool_call_id: "tc-b2",
+              content: "status: sent",
+              artifact: { type: "conversation_message" },
+            },
+          },
+          {
+            event: "tool_call_result",
+            data: {
+              agent: "main",
+              turn_index: 3,
+              response_id: RUN_ID,
+              tool_call_id: "tc-out",
+              content: "status: sent",
+              artifact: { type: "message_delivery", status: "sent" },
+            },
+          },
+          {
+            event: "tool_call_result",
+            data: {
+              agent: "main",
+              turn_index: 3,
+              response_id: RUN_ID,
+              tool_call_id: "tc-b1",
+              content: "status: sent",
+              artifact: { type: "conversation_message" },
+            },
+          },
+          {
+            event: "message_chunk",
+            data: {
+              agent: "main",
+              turn_index: 3,
+              response_id: RUN_ID,
+              id: "m-closing",
+              content_type: "text",
+              content: "隐藏收尾短句。",
+            },
+          },
+          {
+            event: "replay_done",
+            data: {
+              thread_id: THREAD_ID,
+              latest_run_id: RUN_ID,
+              latest_turn_index: 3,
+              oldest_turn_index: 3,
+              has_more: false,
+            },
+          },
+        ]),
+      });
+      vi.mocked(h.backend.updateInboundProgress).mockResolvedValue({
+        ok: true,
+        run_id: RUN_ID,
+        has_in_flight_current_text: false,
+        has_unknown_current_text: false,
+        has_in_flight_or_unknown_current_text: false,
+        sent_to_current_count: 0,
+        has_delivered_current_agent_send: false,
+        has_failed_current_agent_send: false,
+        resolved_run_images: {
+          "charts/rev.png": "https://cdn.example/rev_signed.png",
+        },
+        strict_deliverable_text_enabled: true,
+      });
+
+      const orch = h.app.orchestrator as unknown as {
+        deliverReplayFallback: (p: Record<string, unknown>) => Promise<boolean>;
+      };
+      const ok = await orch.deliverReplayFallback({
+        userId: USER_ID,
+        threadId: THREAD_ID,
+        runId: RUN_ID,
+        turnIndex: 3,
+        platform: "feishu",
+        targetAddress: "feishu:@me",
+        inboundMessageId: "om_bot_replay_bubbles",
+        scopeKey: "feishu:dm:ou_alice",
+        generation: 1,
+      });
+      expect(ok).toBe(true);
+      expect(h.feishuAdapter.sentTexts.map((s) => s.text)).toEqual([
+        "气泡一：营收增长 18%。\n![图表](https://cdn.example/rev_signed.png)\n\n气泡二：毛利率维持高位。",
+      ]);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("live stream suppresses closing prose and empty notice on run_end posted_nothing=true", async () => {
+    const h = createTestHarness();
+    try {
+      const events = [
+        {
+          event: "metadata",
+          data: { thread_id: THREAD_ID, run_id: RUN_ID, turn_index: 1 },
+        },
+        {
+          event: "tool_calls",
+          data: {
+            agent: "main",
+            id: "m-work",
+            tool_calls: [{ id: "tc-w1", name: "sec_query", args: {} }],
+          },
+        },
+        {
+          event: "tool_call_result",
+          data: {
+            agent: "main",
+            tool_call_id: "tc-w1",
+            content: "ok",
+          },
+        },
+        {
+          event: "message_chunk",
+          data: {
+            agent: "main",
+            id: "m-close",
+            content_type: "text",
+            content: "无需汇报。",
+          },
+        },
+        {
+          event: "run_end",
+          data: {
+            thread_id: THREAD_ID,
+            run_id: RUN_ID,
+            outcome: "completed",
+            posted_nothing: true,
+          },
+        },
+      ];
+      vi.mocked(h.backend.createThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture(events),
+      });
+      vi.mocked(h.backend.appendThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture(events),
+      });
+
+      await h.app.orchestrator.handleInboundEvent({
+        platform: "feishu",
+        messageId: "om_live_posted_nothing",
+        platformUserId: "ou_alice",
+        chatType: "dm",
+        chatId: "oc_dm_alice",
+        chatAddress: "feishu:@me",
+        threadScopeKey: "feishu:dm:ou_alice",
+        text: "后台检查",
+      });
+
+      expect(h.feishuAdapter.sentTexts).toHaveLength(0);
+      expect(h.backend.deliveryClaims).toHaveLength(0);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("posted_nothing=true suppresses charts/widgets and DM deliverables across live, replay, and background streams", async () => {
+    const deliverableItem = {
+      workspace_id: WORKSPACE_ID,
+      path: "reports/silent.html",
+      filename: "silent.html",
+      sha256: "sha_silent_html",
+      size: 1024,
+    };
+    const chartSnapshot = {
+      chart_id: "chart-silent-1",
+      layer_id: "layer-silent-1",
+      title: "Silent Chart",
+      image_url: "https://cdn.example/silent_chart.png",
+    };
+
+    // 1. Live stream
+    const hLive = createTestHarness();
+    try {
+      const orchSpy = hLive.app.orchestrator as unknown as {
+        settleDmTurnDeliverables: (...args: unknown[]) => Promise<boolean>;
+        settleTurnChartsAndWidgets: (...args: unknown[]) => Promise<void>;
+      };
+      const delivSpy = vi.spyOn(orchSpy, "settleDmTurnDeliverables");
+      const chartSpy = vi.spyOn(orchSpy, "settleTurnChartsAndWidgets");
+
+      const liveEvents = [
+        {
+          event: "metadata",
+          data: { thread_id: THREAD_ID, run_id: RUN_ID, turn_index: 1 },
+        },
+        {
+          event: "message_chunk",
+          data: {
+            agent: "main",
+            id: "m-close",
+            content_type: "text",
+            content: "静默收尾。",
+          },
+        },
+        {
+          event: "run_end",
+          data: {
+            thread_id: THREAD_ID,
+            run_id: RUN_ID,
+            outcome: "completed",
+            posted_nothing: true,
+            turn_deliverables: [deliverableItem],
+            chart_snapshots: [chartSnapshot],
+          },
+        },
+      ];
+      vi.mocked(hLive.backend.createThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture(liveEvents),
+      });
+      vi.mocked(hLive.backend.appendThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture(liveEvents),
+      });
+
+      await hLive.app.orchestrator.handleInboundEvent({
+        platform: "feishu",
+        messageId: "om_live_silent_artifacts",
+        platformUserId: "ou_alice",
+        chatType: "dm",
+        chatId: "oc_dm_alice",
+        chatAddress: "feishu:@me",
+        threadScopeKey: "feishu:dm:ou_alice",
+        text: "静默测试",
+      });
+
+      expect(delivSpy).not.toHaveBeenCalled();
+      expect(chartSpy).not.toHaveBeenCalled();
+      expect(hLive.feishuAdapter.sentTexts).toHaveLength(0);
+    } finally {
+      await hLive.cleanup();
+    }
+
+    // 2. Replay fallback
+    const hReplay = createTestHarness();
+    try {
+      const orch = hReplay.app.orchestrator as unknown as {
+        deliverReplayFallback: (p: Record<string, unknown>) => Promise<boolean>;
+        settleDmTurnDeliverables: (...args: unknown[]) => Promise<boolean>;
+        settleTurnChartsAndWidgets: (...args: unknown[]) => Promise<void>;
+      };
+      const delivSpy = vi.spyOn(orch, "settleDmTurnDeliverables");
+      const chartSpy = vi.spyOn(orch, "settleTurnChartsAndWidgets");
+
+      vi.mocked(hReplay.backend.replayThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture([
+          {
+            event: "user_message",
+            data: {
+              thread_id: THREAD_ID,
+              turn_index: 4,
+              run_id: RUN_ID,
+              run_completed_at: "2026-12-15T08:10:00Z",
+              posted_nothing: true,
+              content: "后台巡检",
+            },
+          },
+          {
+            event: "message_chunk",
+            data: {
+              agent: "main",
+              turn_index: 4,
+              response_id: RUN_ID,
+              id: "m-close-r",
+              content_type: "text",
+              content: "静默收尾。",
+            },
+          },
+          {
+            event: "replay_done",
+            data: {
+              thread_id: THREAD_ID,
+              latest_run_id: RUN_ID,
+              latest_turn_index: 4,
+              oldest_turn_index: 4,
+              has_more: false,
+              turn_deliverables_by_run: { [RUN_ID]: [deliverableItem] },
+              chart_snapshots_by_run: { [RUN_ID]: [chartSnapshot] },
+            },
+          },
+        ]),
+      });
+
+      const ok = await orch.deliverReplayFallback({
+        userId: USER_ID,
+        threadId: THREAD_ID,
+        runId: RUN_ID,
+        turnIndex: 4,
+        platform: "feishu",
+        targetAddress: "feishu:@me",
+        scopeKey: "feishu:dm:ou_alice",
+        generation: 1,
+        isBackgroundRun: true,
+      });
+
+      expect(ok).toBe(true);
+      expect(delivSpy).not.toHaveBeenCalled();
+      expect(chartSpy).not.toHaveBeenCalled();
+      expect(hReplay.feishuAdapter.sentTexts).toHaveLength(0);
+    } finally {
+      await hReplay.cleanup();
+    }
+
+    // 3. Background stream
+    const hBg = createTestHarness();
+    try {
+      const orch = hBg.app.orchestrator as unknown as {
+        consumeBackgroundRunStream: (p: Record<string, unknown>) => Promise<boolean>;
+        settleDmTurnDeliverables: (...args: unknown[]) => Promise<boolean>;
+        settleTurnChartsAndWidgets: (...args: unknown[]) => Promise<void>;
+      };
+      const delivSpy = vi.spyOn(orch, "settleDmTurnDeliverables");
+      const chartSpy = vi.spyOn(orch, "settleTurnChartsAndWidgets");
+
+      vi.mocked(hBg.backend.streamThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture([
+          {
+            event: "message_chunk",
+            data: {
+              agent: "main",
+              id: "m-bg-close",
+              content_type: "text",
+              content: "后台静默收尾。",
+            },
+          },
+          {
+            event: "run_end",
+            data: {
+              thread_id: THREAD_ID,
+              run_id: RUN_ID,
+              outcome: "completed",
+              posted_nothing: true,
+              turn_deliverables: [deliverableItem],
+              chart_snapshots: [chartSnapshot],
+            },
+          },
+        ]),
+      });
+
+      const ok = await orch.consumeBackgroundRunStream({
+        handle: {
+          threadId: THREAD_ID,
+          userId: USER_ID,
+          platform: "feishu",
+          targetAddress: "feishu:@me",
+          scopeKey: "feishu:dm:ou_alice",
+          generation: 1,
+          lastSeenTurnIndex: 0,
+          active: true,
+          needsReconnectSync: false,
+          inFlightRuns: new Set<string>(),
+        },
+        runId: RUN_ID,
+        turnIndex: 5,
+      });
+
+      expect(ok).toBe(true);
+      expect(delivSpy).not.toHaveBeenCalled();
+      expect(chartSpy).not.toHaveBeenCalled();
+      expect(hBg.feishuAdapter.sentTexts).toHaveLength(0);
+    } finally {
+      await hBg.cleanup();
+    }
+
+    // 4. Background stream with posted_nothing=true still queries ledger progress and keeps fallback_pending=true when an explicit send is in_flight/unknown
+    const hBgPending = createTestHarness();
+    try {
+      const orch = hBgPending.app.orchestrator as unknown as {
+        consumeBackgroundRunStream: (p: Record<string, unknown>) => Promise<boolean>;
+      };
+      vi.mocked(hBgPending.backend.streamThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture([
+          {
+            event: "run_end",
+            data: {
+              thread_id: THREAD_ID,
+              run_id: RUN_ID,
+              outcome: "completed",
+              posted_nothing: true,
+            },
+          },
+        ]),
+      });
+      vi.mocked(hBgPending.backend.updateInboundProgress).mockResolvedValueOnce({
+        ok: true,
+        run_id: RUN_ID,
+        has_in_flight_current_text: true,
+        has_unknown_current_text: false,
+        has_in_flight_or_unknown_current_text: true,
+        sent_to_current_count: 0,
+        has_delivered_current_agent_send: false,
+        has_failed_current_agent_send: false,
+        strict_deliverable_text_enabled: true,
+      });
+
+      const handle = {
+        threadId: THREAD_ID,
+        userId: USER_ID,
+        platform: "feishu" as const,
+        targetAddress: "feishu:@me",
+        scopeKey: "feishu:dm:ou_alice",
+        generation: 1,
+        lastSeenTurnIndex: 0,
+        active: true,
+        needsReconnectSync: false,
+        inFlightRuns: new Set<string>(),
+      };
+      const ok = await orch.consumeBackgroundRunStream({
+        handle,
+        runId: RUN_ID,
+        turnIndex: 6,
+      });
+
+      expect(ok).toBe(false);
+      expect(handle.needsReconnectSync).toBe(true);
+      expect(handle.lastSeenTurnIndex).toBe(0);
+      const bgWrite = vi
+        .mocked(hBgPending.backend.updateInboundProgress)
+        .mock.calls.map(([arg]) => arg)
+        .find((arg) => Boolean(arg.background_run));
+      expect(bgWrite?.background_run?.fallback_pending).toBe(true);
+    } finally {
+      await hBgPending.cleanup();
+    }
+  });
+});
