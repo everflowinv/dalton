@@ -9,57 +9,13 @@
 # 用法: bash scripts/run_json_task.sh <命令...>
 # 退出码: 0 = 命令退出 0 且 JSON 没说 ok:false；1 = 其余情况。stdout 原样透传。
 #
-# 配置项（优先读环境变量，其次读 $DALTON_DATA_TASKS_CONFIG 或 <runtime_workspace>/config/data_tasks.env）：
-#   DALTON_DATA_TASK_WORKSPACE  数据任务工作目录（兼容 DALTON_WORKSPACE / OPENCLAW_WORKSPACE / WORKDIR；均未设置时使用当前运行目录 $PWD）
+# 配置项（工作区与配置文件查找顺序见同目录 data_tasks_env.sh）：
+#   DALTON_DATA_TASK_WORKSPACE  数据任务工作目录
 set -uo pipefail
 
-RUNTIME_PWD="${PWD}"
-CFG_FILE="${DALTON_DATA_TASKS_CONFIG:-$RUNTIME_PWD/config/data_tasks.env}"
-
-_read_cfg_key() {
-  local key="$1" file="$2" line lhs val last_val="" found=0
-  [[ -f "$file" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%$'\r'}"
-    line="${line#"${line%%[![:space:]]*}"}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    if [[ "$line" == export\ * ]]; then
-      line="${line#export }"
-      line="${line#"${line%%[![:space:]]*}"}"
-    fi
-    [[ "$line" == *=* ]] || continue
-    lhs="${line%%=*}"
-    lhs="${lhs%"${lhs##*[![:space:]]}"}"
-    if [[ "$lhs" == "$key" ]]; then
-      val="${line#*=}"
-      val="${val#"${val%%[![:space:]]*}"}"
-      val="${val%"${val##*[![:space:]]}"}"
-      if [[ ${#val} -ge 2 ]]; then
-        if [[ "${val:0:1}" == '"' && "${val: -1}" == '"' ]]; then
-          val="${val:1:${#val}-2}"
-        elif [[ "${val:0:1}" == "'" && "${val: -1}" == "'" ]]; then
-          val="${val:1:${#val}-2}"
-        fi
-      fi
-      last_val="$val"
-      found=1
-    fi
-  done < "$file"
-  if [[ "$found" -eq 1 ]]; then
-    printf '%s' "$last_val"
-  fi
-}
-
-WORKSPACE="${DALTON_DATA_TASK_WORKSPACE:-${DALTON_WORKSPACE:-${OPENCLAW_WORKSPACE:-${WORKDIR:-}}}}"
-if [[ -z "$WORKSPACE" ]]; then
-  WORKSPACE="$(_read_cfg_key "DALTON_DATA_TASK_WORKSPACE" "$CFG_FILE")"
-fi
-if [[ -z "$WORKSPACE" ]]; then
-  WORKSPACE="$(_read_cfg_key "DALTON_WORKSPACE" "$CFG_FILE")"
-fi
-if [[ -z "$WORKSPACE" ]]; then
-  WORKSPACE="$RUNTIME_PWD"
-fi
+# shellcheck source=data_tasks_env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/data_tasks_env.sh"
+resolve_data_task_env
 
 cd "$WORKSPACE" || exit 1
 
