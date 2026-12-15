@@ -279,6 +279,18 @@
   "cancelEditing": "Cancel editing",
   "close": "Close",
   "sortFiles": "Sort files",
+  "sort": {
+    "name-asc": "Name A-Z",
+    "name-desc": "Name Z-A",
+    "type": "Type"
+  },
+  "types": {
+    "Docs": "Docs",
+    "Code": "Code",
+    "Data": "Data",
+    "Image": "Image",
+    "Other": "Other"
+  },
   "filterAll": "All",
   "searchFiles": "Search files",
   "clearSearch": "Clear search",
@@ -332,5 +344,47 @@
   "reloadPage": "Reload page",
   "uploadingNth": "Uploading {{current}} / {{total}}: {{name}} — {{percent}}%",
   "uploadFailedSummary_one": "1 file failed to upload: {{details}}",
-  "uploadFailedSummary_other": "{{count}} files failed to upload: {{details}}"
+  "uploadFailedSummary_other": "{{count}} files failed to upload: {{details}}",
+  "sandboxSettings": {
+    "title": "Sandbox Settings",
+    "tabs": {
+      "overview": "Overview",
+      "mcp": "MCP",
+      "skills": "Skills",
+      "storage": "Storage",
+      "packages": "Packages",
+      "runtime": "Runtime"
+    },
+    "offlinePlaceholder": "Start the workspace to view {{tab}}",
+    "storage": {
+      "unavailable": "Disk usage information unavailable",
+      "dockerNoQuota": "Local sandboxes run without a disk quota, so total usage would describe the host filesystem rather than this sandbox. The per-directory sizes below are sandbox-scoped.",
+      "used": "{{value}} used",
+      "available": "{{value}} available",
+      "percentUsed": "{{value}} used",
+      "total": "{{value}} total",
+      "details": "Details ({{count}} directories)"
+    },
+    "packages": {
+      "filterPlaceholder": "Filter packages...",
+      "noMatches": "No matching packages",
+      "noneInstalled": "No packages installed",
+      "defaultBadge": "default",
+      "installPlaceholder": "Package names (e.g. torch transformers>=4.0)",
+      "install": "Install",
+      "done": "Done"
+    },
+    "tools": {
+      "connectedMcp": "Connected MCP Servers",
+      "noMcp": "No MCP servers connected",
+      "availableSkills": "Available Skills",
+      "noSkills": "No skills installed",
+      "syncButton": "Sync Tools & Skills",
+      "toolsRefreshed": "Tools refreshed: {{value}}",
+      "skillsUploaded": "Skills uploaded: {{value}}",
+      "serversConnected": "Servers: {{count}} connected",
+      "yes": "Yes",
+      "no": "No"
+    }
+  }
 }

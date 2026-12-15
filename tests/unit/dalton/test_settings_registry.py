@@ -3513,3 +3513,17 @@ def test_page_tabs_setting_registered_for_both_profiles():
     assert set(entry["profiles"]) == {"everflow", "core"}
     assert "顶部页面标签" in str(entry["web_entry"])
     assert "PUT /api/v1/features/page_tabs" in str(entry["stored_in"])
+
+
+def test_wakeups_setting_registered_for_both_profiles():
+    """B-23: Wakeups toggle in General settings is registered in
+    ``settings_registry.yaml`` for both everflow and core profiles."""
+    items = _load_registry()
+    entry = next(
+        (item for item in items if item["key"] == "user_preferences.other_preference.feature_overrides.wakeups"),
+        None,
+    )
+    assert entry is not None, "wakeups setting must be registered in settings_registry.yaml"
+    assert set(entry["profiles"]) == {"everflow", "core"}
+    assert "唤醒" in str(entry["web_entry"])
+    assert "PUT /api/v1/features/wakeups" in str(entry["stored_in"])

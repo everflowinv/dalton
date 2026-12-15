@@ -759,8 +759,22 @@ export function DaltonCoverageCard() {
     },
   });
 
-  if (!canManageCoverage || coverageQuery.isLoading) {
+  if (!canManageCoverage) {
     return null;
+  }
+
+  if (coverageQuery.isLoading) {
+    return (
+      <DaltonSettingsCard
+        id="dalton-coverage"
+        testId="dalton-coverage-card"
+        title={t('dalton.coverage.title')}
+        description={t('dalton.coverage.description')}
+        layout="padded"
+      >
+        <DaltonLoadingRow label={t('dalton.common.loading')} />
+      </DaltonSettingsCard>
+    );
   }
 
   const units = coverageQuery.data?.units ?? [];

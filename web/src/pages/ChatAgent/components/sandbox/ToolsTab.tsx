@@ -1,4 +1,5 @@
 import { BookOpen, RefreshCw, Server } from 'lucide-react';
+import { useTranslation } from 'react-i18next'; // DALTON-HOOK(sandbox-i18n)
 import { Loader } from '@/components/ui/loader';
 import type { RefreshResult, SandboxStats } from './sandboxTypes';
 
@@ -10,12 +11,13 @@ interface ToolsTabProps {
 }
 
 export function ToolsTab({ stats, refreshing, refreshResult, onRefresh }: ToolsTabProps) {
+  const { t } = useTranslation(); // DALTON-HOOK(sandbox-i18n)
   return (
     <div className="flex flex-col gap-5">
       {/* MCP Servers list */}
       <div>
         <h3 className="text-sm font-medium mb-3" style={{ color: 'var(--color-text-primary)' }}>
-          Connected MCP Servers
+          {t('filePanel:sandboxSettings.tools.connectedMcp')}
         </h3>
         {stats.mcp_servers && stats.mcp_servers.length > 0 ? (
           <div className="flex flex-col gap-1">
@@ -32,15 +34,15 @@ export function ToolsTab({ stats, refreshing, refreshResult, onRefresh }: ToolsT
           </div>
         ) : (
           <div className="py-4 text-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-            No MCP servers connected
+            {t('filePanel:sandboxSettings.tools.noMcp')}
           </div>
         )}
       </div>
 
-      {/* Skills list */}
+      {/* Skills list — DALTON-HOOK(sandbox-i18n) */}
       <div>
         <h3 className="text-sm font-medium mb-3" style={{ color: 'var(--color-text-primary)' }}>
-          Available Skills
+          {t('filePanel:sandboxSettings.tools.availableSkills')}
         </h3>
         {stats.skills && stats.skills.length > 0 ? (
           <div className="flex flex-col gap-1">
@@ -64,12 +66,12 @@ export function ToolsTab({ stats, refreshing, refreshResult, onRefresh }: ToolsT
           </div>
         ) : (
           <div className="py-4 text-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-            No skills installed
+            {t('filePanel:sandboxSettings.tools.noSkills')}
           </div>
         )}
       </div>
 
-      {/* Sync button */}
+      {/* Sync button — DALTON-HOOK(sandbox-i18n) */}
       <div
         className="flex flex-col gap-3 pt-3 border-t"
         style={{ borderColor: 'var(--color-border-muted)' }}
@@ -85,7 +87,7 @@ export function ToolsTab({ stats, refreshing, refreshResult, onRefresh }: ToolsT
           }}
         >
           {refreshing ? <Loader size={16} className="text-current" /> : <RefreshCw className="h-4 w-4" />}
-          Sync Tools & Skills
+          {t('filePanel:sandboxSettings.tools.syncButton')}
         </button>
 
         {refreshResult && (
@@ -99,11 +101,28 @@ export function ToolsTab({ stats, refreshing, refreshResult, onRefresh }: ToolsT
             {refreshResult.status === 'error' ? (
               refreshResult.message
             ) : (
+              /* DALTON-HOOK(sandbox-i18n): localize refresh result status lines */
               <div className="flex flex-col gap-1">
-                <span>Tools refreshed: {refreshResult.refreshed_tools ? 'Yes' : 'No'}</span>
-                <span>Skills uploaded: {refreshResult.skills_uploaded ? 'Yes' : 'No'}</span>
+                <span>
+                  {t('filePanel:sandboxSettings.tools.toolsRefreshed', {
+                    value: refreshResult.refreshed_tools
+                      ? t('filePanel:sandboxSettings.tools.yes')
+                      : t('filePanel:sandboxSettings.tools.no'),
+                  })}
+                </span>
+                <span>
+                  {t('filePanel:sandboxSettings.tools.skillsUploaded', {
+                    value: refreshResult.skills_uploaded
+                      ? t('filePanel:sandboxSettings.tools.yes')
+                      : t('filePanel:sandboxSettings.tools.no'),
+                  })}
+                </span>
                 {refreshResult.servers && refreshResult.servers.length > 0 && (
-                  <span>Servers: {refreshResult.servers.length} connected</span>
+                  <span>
+                    {t('filePanel:sandboxSettings.tools.serversConnected', {
+                      count: refreshResult.servers.length,
+                    })}
+                  </span>
                 )}
               </div>
             )}

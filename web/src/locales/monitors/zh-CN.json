@@ -7,6 +7,7 @@
   "backToList": "返回面板列表",
   "copyLink": "复制链接",
   "linkCopied": "已复制固定链接",
+  "copyLinkFailed": "无法复制链接",
   "openInNewWindow": "新窗口打开",
   "goToSource": "前往源文件",
   "versionSelect": "切换版本",

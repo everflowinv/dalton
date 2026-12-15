@@ -40,6 +40,13 @@ export function canShowDaltonOpsNotifyTargetsCard(
   ]);
 }
 
+/** Artifact inline-comment preferences visibility: hidden when deployment disables artifact publishing. */
+export function canShowDaltonArtifactCommentSettings(
+  ctx?: DaltonSettingVisibilityContext | null,
+): boolean {
+  return ctx?.artifactCommentsEnabled !== false;
+}
+
 export {
   canShowDaltonCosSharingCard,
   canShowDaltonHomeTeamMemoryCard,

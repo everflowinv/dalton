@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(drive-feature-gate)
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { PageIntroModal } from '../engine/PageIntroModal';
@@ -43,11 +44,14 @@ describe('intro scenes', () => {
   it('give the thread intro its own share scene, without the chat intro’s', async () => {
     imported.clear();
     const thread = byId('thread');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }); // DALTON-HOOK(drive-feature-gate)
     await act(async () => {
       render(
-        <Suspense fallback={null}>
-          <PageIntroModal intro={thread} onClose={vi.fn()} onAbandon={vi.fn()} />
-        </Suspense>
+        <QueryClientProvider client={queryClient}>
+          <Suspense fallback={null}>
+            <PageIntroModal intro={thread} onClose={vi.fn()} onAbandon={vi.fn()} />
+          </Suspense>
+        </QueryClientProvider>
       );
       await loadIntroScenes(thread.steps.map((s) => s.visual));
     });

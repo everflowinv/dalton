@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   createInvite: vi.fn<(tier?: string) => Promise<DaltonInviteCreateResponse>>(),
   revokeInvite: vi.fn<(inviteId: string) => Promise<DaltonInviteItem>>(),
   copyText: vi.fn<(text: string) => Promise<void>>(),
+  toast: vi.fn(),
 }));
 
 vi.mock('@/config/daltonAuth', () => ({
@@ -89,6 +90,10 @@ vi.mock('@/hooks/useLocale', () => ({
 
 vi.mock('@/lib/clipboard', () => ({
   copyText: (text: string) => h.copyText(text),
+}));
+
+vi.mock('@/components/ui/use-toast', () => ({
+  toast: (...args: unknown[]) => h.toast(...args),
 }));
 
 vi.mock('@/pages/Settings/utils/daltonApi', () => ({
@@ -329,5 +334,30 @@ describe('DaltonInvitesCard', () => {
     renderCard();
     await screen.findByTestId('dalton-invites-generate');
     expect(screen.queryByTestId('dalton-invites-tier-select')).not.toBeInTheDocument();
+  });
+
+  it('shows a destructive toast when copying an invite link fails', async () => {
+    h.toast.mockClear();
+    h.fetchInvites.mockResolvedValue({ invites: [], active_count: 0, max_active: 20 });
+    h.createInvite.mockResolvedValueOnce({
+      invite_id: 'inv-fail',
+      status: 'pending',
+      created_at: '2026-12-05T00:00:00Z',
+      expires_at: '2026-12-12T00:00:00Z',
+      token: 'tok-fail',
+      url: 'https://dalton.test/signup?invite=tok-fail',
+    });
+    h.copyText.mockRejectedValueOnce(new Error('clipboard blocked'));
+
+    renderCard();
+    fireEvent.click(await screen.findByTestId('dalton-invites-generate'));
+    fireEvent.click(await screen.findByTestId('dalton-invites-copy'));
+
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledWith({
+        description: 'settings:dalton.invites.copyFailed',
+        variant: 'destructive',
+      });
+    });
   });
 });

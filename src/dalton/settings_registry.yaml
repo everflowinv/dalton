@@ -443,6 +443,12 @@ settings:
     cos: excluded:前端界面顶部标签栏布局偏好，由用户在设置页调整
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.feature_overrides.wakeups
+    stored_in: user_preferences.other_preference.feature_overrides.wakeups（通过 PUT /api/v1/features/wakeups 写入）
+    web_entry: 设置 → 通用与外观 → 自动跟进 → 允许研究助手自动回来跟进（唤醒）
+    cos: excluded:涉及自动发起计费回合的个人开关，且关闭会取消所有待触发提醒，由本人在设置页切换
+    profiles: [everflow, core]
+
   - key: user_preferences.other_preference.account_setup_completed_at
     stored_in: user_preferences.other_preference.account_setup_completed_at
     web_entry: 托管引导完成时间（服务端只读标记）

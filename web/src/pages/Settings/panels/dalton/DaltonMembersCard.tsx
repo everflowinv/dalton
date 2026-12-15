@@ -24,6 +24,7 @@ import {
   type DaltonMemberItem,
   type DaltonMemberRemovalMode,
   type DaltonMemberTier,
+  type DaltonMembersListResponse,
   type DaltonRemovedMemberItem,
 } from '@/pages/Settings/utils/daltonApi';
 import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
@@ -38,6 +39,35 @@ import {
   DaltonStatusBadge,
   type DaltonStatusTone,
 } from '@/components/dalton/primitives';
+
+export function daltonMemberDisplayName(
+  member: Pick<DaltonMemberItem, 'display_name' | 'name' | 'email'>,
+): string | null {
+  return member.display_name || member.name || member.email || null;
+}
+
+export function buildDaltonMemberNameMap(
+  data: DaltonMembersListResponse | undefined,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const m of data?.members ?? []) {
+    const label = daltonMemberDisplayName(m);
+    if (label) map.set(m.user_id, label);
+  }
+  for (const m of data?.removed_members ?? []) {
+    const label = daltonMemberDisplayName(m);
+    if (label && !map.has(m.user_id)) map.set(m.user_id, label);
+  }
+  return map;
+}
+
+export function useDaltonMembersQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.dalton.members(),
+    queryFn: fetchDaltonMembers,
+    enabled,
+  });
+}
 
 export function canShowDaltonMembersCard(
   ctx?: DaltonSettingVisibilityContext | null,
@@ -116,11 +146,7 @@ export function DaltonMembersCard({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const membersQuery = useQuery({
-    queryKey: queryKeys.dalton.members(),
-    queryFn: fetchDaltonMembers,
-    enabled: allowed,
-  });
+  const membersQuery = useDaltonMembersQuery(allowed);
 
   const members = useMemo(
     () => membersQuery.data?.members ?? [],
@@ -157,13 +183,10 @@ export function DaltonMembersCard({
     };
   }, [removedMembers]);
 
-  const displayNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const m of members) {
-      map.set(m.user_id, m.display_name || m.name || m.email || m.user_id);
-    }
-    return map;
-  }, [members]);
+  const displayNameById = useMemo(
+    () => buildDaltonMemberNameMap(membersQuery.data),
+    [membersQuery.data],
+  );
 
   const tierLabel = (tier: DaltonMemberTier): string => {
     switch (tier) {
@@ -206,7 +229,7 @@ export function DaltonMembersCard({
       updateDaltonMemberTier(userId, tier),
     onSuccess: (res) => {
       const updated = res.member;
-      const name = updated.display_name || updated.name || updated.email || updated.user_id;
+      const name = daltonMemberDisplayName(updated) ?? updated.user_id;
       setErrorMessage(null);
       setSavedMessage(
         t('settings:dalton.members.savedNotice', {
@@ -231,7 +254,7 @@ export function DaltonMembersCard({
     }) => removeDaltonMember(userId, keepData, expectedMode),
     onSuccess: (res) => {
       const removed = res.removed_member;
-      const name = removed.display_name || removed.name || removed.email || removed.user_id;
+      const name = daltonMemberDisplayName(removed) ?? removed.user_id;
       setPendingRemove(null);
       setErrorMessage(null);
       setRemovedSectionOpen(true);
@@ -255,7 +278,7 @@ export function DaltonMembersCard({
       restoreDaltonMember(userId, removalId),
     onSuccess: (res) => {
       const restored = res.member;
-      const name = restored.display_name || restored.name || restored.email || restored.user_id;
+      const name = daltonMemberDisplayName(restored) ?? restored.user_id;
       setErrorMessage(null);
       setSavedMessage(t('settings:dalton.members.restoreSuccess', { name }));
       void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.members() });
@@ -345,11 +368,7 @@ export function DaltonMembersCard({
 
   const confirmMessage = (change: PendingTierChange | null): string => {
     if (!change) return '';
-    const name =
-      change.member.display_name ||
-      change.member.name ||
-      change.member.email ||
-      change.member.user_id;
+    const name = daltonMemberDisplayName(change.member) ?? change.member.user_id;
     switch (change.nextTier) {
       case 'external':
         return t('settings:dalton.members.confirmToExternal', { name });
@@ -361,7 +380,7 @@ export function DaltonMembersCard({
   };
 
   const renderRemovedRow = (item: DaltonRemovedMemberItem) => {
-    const displayName = item.display_name || item.name || item.email || item.user_id;
+    const displayName = daltonMemberDisplayName(item) ?? item.user_id;
     const showEmail = Boolean(item.email && item.email !== displayName);
     const isRestoringThis =
       restoreMutation.isPending && restoreMutation.variables?.userId === item.user_id;
@@ -477,8 +496,7 @@ export function DaltonMembersCard({
         <>
           <DaltonKeyValueList isEmpty={members.length === 0} empty={t('settings:dalton.members.empty')}>
             {members.map((member) => {
-              const displayName =
-                member.display_name || member.name || member.email || member.user_id;
+              const displayName = daltonMemberDisplayName(member) ?? member.user_id;
               const showEmail = Boolean(member.email && member.email !== displayName);
               const sourceText = grantorLabel(member.granted_by);
               const isUpdatingThis =

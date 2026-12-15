@@ -234,7 +234,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                         className={`file-panel-sort-item ${filter.sortBy === opt.value ? 'active' : ''}`}
                         onClick={() => onSort(opt.value)}
                       >
-                        {opt.label}
+                        {/* DALTON-HOOK(filepanel-i18n): localize sort menu option labels */}
+                        {t(`filePanel:sort.${opt.value}`, opt.label)}
                       </button>
                     ))}
                   </div>
@@ -345,7 +346,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 className={`file-panel-chip open-style:control-voice ${filter.filterType === type ? 'active' : ''}`}
                 onClick={() => filter.setFilterType(filter.filterType === type ? 'All' : type)}
               >
-                {type}
+                {/* DALTON-HOOK(filepanel-i18n): localize file type filter chip labels while keeping internal type keys */}
+                {t(`filePanel:types.${type}`, type)}
               </button>
             ))}
           </div>
@@ -427,7 +429,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
             <p className="file-panel-empty-note px-3 py-6 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:noFilesYet')}</p>
           ) : showList && filter.filteredSortedFiles.length === 0 ? (
             <p className="file-panel-empty-note px-3 py-6 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {trimmed ? t('filePanel:noSearchMatches') : t('filePanel:noTypeMatches', { type: filter.filterType.toLowerCase() })}
+              {/* DALTON-HOOK(filepanel-i18n): localize empty type filter message */}
+              {trimmed ? t('filePanel:noSearchMatches') : t('filePanel:noTypeMatches', { type: t(`filePanel:types.${filter.filterType}`, filter.filterType).toLowerCase() })}
             </p>
           ) : (
             filter.fileTree.map((node) => (

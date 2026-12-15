@@ -26,14 +26,55 @@ import {
   type MonitorSummary,
   type SharedDocumentSummary,
 } from './api';
-import { MonitorVisibilityDialog } from './MonitorVisibilityDialog';
+import { MonitorVisibilityDialog, type VisibilityTarget } from './MonitorVisibilityDialog';
 import {
   canDeleteMonitor,
   canEditMonitorVisibility,
+  canEditSharedDocumentVisibility,
   extractMonitorErrorDetail,
 } from './monitorVisibility';
 import './Monitors.css';
 import '../Automations/Automations.css';
+
+function VisibilityTrigger({
+  canEdit,
+  label,
+  title,
+  testId,
+  onEdit,
+}: {
+  canEdit: boolean;
+  label: string;
+  title: string;
+  testId: string;
+  onEdit: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!canEdit) {
+    return <TagBadge soft>{label}</TagBadge>;
+  }
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onEdit}
+      title={t('monitors:visibilityDialog.trigger')}
+      aria-label={t('monitors:visibilityDialog.editAria', {
+        title,
+        visibility: label,
+      })}
+      className="tap-target relative z-10 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-(--color-bg-hover)"
+      style={{
+        borderColor: 'var(--color-border-muted)',
+        backgroundColor: 'var(--tag-badge-fill, var(--color-bg-tag))',
+        color: 'var(--color-text-secondary)',
+      }}
+    >
+      <span>{label}</span>
+      <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-75" />
+    </button>
+  );
+}
 
 export function MonitorsList(): React.ReactElement {
   const { t } = useTranslation();
@@ -45,7 +86,7 @@ export function MonitorsList(): React.ReactElement {
   const dataJobsEnabled = hasCapability('data_jobs');
   const [revokeTarget, setRevokeTarget] = useState<SharedDocumentSummary | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [visibilityTarget, setVisibilityTarget] = useState<MonitorSummary | null>(null);
+  const [visibilityTarget, setVisibilityTarget] = useState<VisibilityTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MonitorSummary | null>(null);
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
   const { data, isLoading, isError, isFetching, refetch } = useQuery<MonitorSummary[]>({
@@ -156,6 +197,7 @@ export function MonitorsList(): React.ReactElement {
       defaultValue: t(`monitors:visibility.${doc.visibility}`),
     });
     const isRevoking = revokingId === doc.artifact_id;
+    const canEditVisibility = allowRevoke && canEditSharedDocumentVisibility(doc, userId);
 
     return (
       <li
@@ -177,7 +219,13 @@ export function MonitorsList(): React.ReactElement {
               >
                 {doc.file_name}
               </span>
-              <TagBadge soft>{visibilityLabel}</TagBadge>
+              <VisibilityTrigger
+                canEdit={canEditVisibility}
+                label={visibilityLabel}
+                title={doc.file_name}
+                testId={`shared-doc-visibility-${doc.artifact_id}`}
+                onEdit={() => setVisibilityTarget({ kind: 'sharedDocument', item: doc })}
+              />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5">
               <MetaText>
@@ -317,31 +365,13 @@ export function MonitorsList(): React.ReactElement {
                               </span>
                             </Link>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              {canEditVisibility ? (
-                                <button
-                                  type="button"
-                                  data-testid={`monitor-card-visibility-${item.slug}`}
-                                  onClick={() => setVisibilityTarget(item)}
-                                  title={t('monitors:visibilityDialog.trigger')}
-                                  aria-label={t('monitors:visibilityDialog.editAria', {
-                                    title: item.title,
-                                    visibility: t(`monitors:visibility.${item.visibility}`),
-                                  })}
-                                  className="tap-target relative z-10 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-(--color-bg-hover)"
-                                  style={{
-                                    borderColor: 'var(--color-border-muted)',
-                                    backgroundColor: 'var(--tag-badge-fill, var(--color-bg-tag))',
-                                    color: 'var(--color-text-secondary)',
-                                  }}
-                                >
-                                  <span>{t(`monitors:visibility.${item.visibility}`)}</span>
-                                  <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-75" />
-                                </button>
-                              ) : (
-                                <TagBadge soft>
-                                  {t(`monitors:visibility.${item.visibility}`)}
-                                </TagBadge>
-                              )}
+                              <VisibilityTrigger
+                                canEdit={canEditVisibility}
+                                label={t(`monitors:visibility.${item.visibility}`)}
+                                title={item.title}
+                                testId={`monitor-card-visibility-${item.slug}`}
+                                onEdit={() => setVisibilityTarget({ kind: 'monitor', item })}
+                              />
                             </div>
                           </div>
 
@@ -464,7 +494,7 @@ export function MonitorsList(): React.ReactElement {
 
       <MonitorVisibilityDialog
         open={visibilityTarget !== null}
-        monitor={visibilityTarget}
+        target={visibilityTarget}
         onClose={() => setVisibilityTarget(null)}
       />
 

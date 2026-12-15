@@ -7,6 +7,7 @@
   "backToList": "All monitors",
   "copyLink": "Copy link",
   "linkCopied": "Permalink copied",
+  "copyLinkFailed": "Couldn't copy link",
   "openInNewWindow": "Open in new window",
   "goToSource": "Source file",
   "versionSelect": "Version",

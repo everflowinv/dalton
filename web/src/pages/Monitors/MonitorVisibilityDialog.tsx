@@ -18,16 +18,20 @@ import { queryKeys } from '@/lib/queryKeys';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import {
   getMonitorDetail,
+  getSharedDocumentByArtifact,
   listCompanyMembers,
   updateMonitor,
+  updateSharedDocument,
   type CompanyMemberOption,
   type MonitorDetail,
   type MonitorSummary,
   type MonitorVisibility,
+  type SharedDocumentSummary,
 } from './api';
 import { MonitorVisibilityFields } from './MonitorVisibilityFields';
 import {
   canEditMonitorVisibility,
+  canEditSharedDocumentVisibility,
   resolveEffectiveMonitorVisibility,
   useMonitorPublicAllowed,
 } from './monitorVisibility';
@@ -42,21 +46,32 @@ function sameMemberSet(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+export type VisibilityTarget =
+  | { kind: 'monitor'; item: MonitorSummary }
+  | { kind: 'sharedDocument'; item: SharedDocumentSummary };
+
+interface LoadedVisibilityTarget {
+  title: string;
+  visibility: MonitorVisibility;
+  member_user_ids: string[];
+  workspace_id: string | null | undefined;
+  monitor?: MonitorSummary;
+  sharedDocument?: SharedDocumentSummary;
+}
+
 export interface MonitorVisibilityDialogProps {
   open: boolean;
-  monitor: MonitorSummary | null;
+  target: VisibilityTarget | null;
   onClose: () => void;
-  onUpdated?: (detail: MonitorDetail) => void;
 }
 
 export function MonitorVisibilityDialog({
   open,
-  monitor,
+  target,
   onClose,
-  onUpdated,
 }: MonitorVisibilityDialogProps): React.ReactElement {
   const busyRef = useRef(false);
-  const isOpen = open && monitor !== null;
+  const isOpen = open && target !== null;
 
   return (
     <Dialog
@@ -70,14 +85,13 @@ export function MonitorVisibilityDialog({
       <DialogContent
         className="sm:max-w-md"
       >
-        {isOpen && (
+        {isOpen && target && (
           <MonitorVisibilityForm
-            key={monitor.monitor_id}
+            key={target.kind === 'monitor' ? `monitor:${target.item.monitor_id}` : `doc:${target.item.artifact_id}`}
             open={isOpen}
-            monitor={monitor}
+            target={target}
             busyRef={busyRef}
             onClose={onClose}
-            onUpdated={onUpdated}
           />
         )}
       </DialogContent>
@@ -87,16 +101,14 @@ export function MonitorVisibilityDialog({
 
 function MonitorVisibilityForm({
   open,
-  monitor,
+  target,
   busyRef,
   onClose,
-  onUpdated,
 }: {
   open: boolean;
-  monitor: MonitorSummary;
+  target: VisibilityTarget;
   busyRef: RefObject<boolean>;
   onClose: () => void;
-  onUpdated?: (detail: MonitorDetail) => void;
 }): React.ReactElement {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -107,41 +119,87 @@ function MonitorVisibilityForm({
   const [detailState, setDetailState] = useState<{
     attempt: number;
     status: 'loading' | 'ready' | 'error';
-    monitor: MonitorSummary | null;
-  }>({ attempt: 0, status: 'loading', monitor: null });
+    loaded: LoadedVisibilityTarget | null;
+  }>({ attempt: 0, status: 'loading', loaded: null });
+
+  const targetKey =
+    target.kind === 'monitor' ? target.item.slug : target.item.artifact_id;
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    void getMonitorDetail(monitor.slug)
-      .then((detail) => {
-        if (cancelled) return;
-        qc.setQueryData<MonitorDetail>(queryKeys.daltonMonitors.detail(monitor.slug), detail);
-        setDetailState({ attempt: loadAttempt, status: 'ready', monitor: detail.monitor });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setDetailState({ attempt: loadAttempt, status: 'error', monitor: null });
-      });
+    if (target.kind === 'monitor') {
+      void getMonitorDetail(target.item.slug)
+        .then((detail) => {
+          if (cancelled) return;
+          qc.setQueryData<MonitorDetail>(queryKeys.daltonMonitors.detail(target.item.slug), detail);
+          setDetailState({
+            attempt: loadAttempt,
+            status: 'ready',
+            loaded: {
+              title: detail.monitor.title,
+              visibility: detail.monitor.visibility,
+              member_user_ids: detail.monitor.member_user_ids ?? [],
+              workspace_id: detail.monitor.workspace_id,
+              monitor: detail.monitor,
+            },
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setDetailState({ attempt: loadAttempt, status: 'error', loaded: null });
+        });
+    } else {
+      void getSharedDocumentByArtifact(target.item.artifact_id)
+        .then((doc) => {
+          if (cancelled) return;
+          if (!doc) {
+            setDetailState({ attempt: loadAttempt, status: 'error', loaded: null });
+            return;
+          }
+          qc.setQueryData(queryKeys.daltonMonitors.sharedDocumentByArtifact(target.item.artifact_id), doc);
+          setDetailState({
+            attempt: loadAttempt,
+            status: 'ready',
+            loaded: {
+              title: doc.file_name || doc.title,
+              visibility: doc.visibility,
+              member_user_ids: doc.member_user_ids ?? [],
+              workspace_id: doc.workspace_id,
+              sharedDocument: doc,
+            },
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setDetailState({ attempt: loadAttempt, status: 'error', loaded: null });
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [open, monitor.slug, loadAttempt, qc]);
+  }, [open, target.kind, targetKey, loadAttempt, qc]);
 
   const detailLoading = detailState.attempt !== loadAttempt || detailState.status === 'loading';
   const detailError = detailState.attempt === loadAttempt && detailState.status === 'error';
-  const freshMonitor =
+  const freshTarget =
     detailState.attempt === loadAttempt && detailState.status === 'ready'
-      ? detailState.monitor
+      ? detailState.loaded
       : null;
 
   const isExternal = identity.isExternal;
   const isAdmin = identity.canPublishPublic;
   const isIdentityBlocked = identity.status !== 'ready' || identity.isConfirming;
   const publicLinksAllowed = useMonitorPublicAllowed(
-    freshMonitor?.workspace_id ?? monitor.workspace_id,
+    freshTarget?.workspace_id ?? target.item.workspace_id,
   );
-  const canEditFresh = freshMonitor !== null && canEditMonitorVisibility(freshMonitor, userId);
+  const canEditFresh =
+    freshTarget !== null &&
+    (freshTarget.monitor
+      ? canEditMonitorVisibility(freshTarget.monitor, userId)
+      : freshTarget.sharedDocument
+        ? canEditSharedDocumentVisibility(freshTarget.sharedDocument, userId)
+        : false);
 
   const [visibilityDraft, setVisibilityDraft] = useState<MonitorVisibility | null>(null);
   const [membersDraft, setMembersDraft] = useState<string[] | null>(null);
@@ -159,7 +217,7 @@ function MonitorVisibilityForm({
     prevReadyTierRef.current = identity.tier;
     if (prevTier === 'admin' && identity.tier === 'internal') {
       setPublicConfirmOpen(false);
-      if (visibilityDraft === 'public' || freshMonitor?.visibility === 'public') {
+      if (visibilityDraft === 'public' || freshTarget?.visibility === 'public') {
         setVisibilityDraft(null);
         setPublicReselectRequired(true);
       }
@@ -173,20 +231,20 @@ function MonitorVisibilityForm({
     } else if (identity.tier === 'admin') {
       setPublicReselectRequired(false);
     }
-  }, [identity.status, identity.tier, visibilityDraft, freshMonitor?.visibility]);
+  }, [identity.status, identity.tier, visibilityDraft, freshTarget?.visibility]);
 
   useEffect(() => {
     busyRef.current = saving;
   }, [saving, busyRef]);
 
   const rawVisibility: MonitorVisibility | null =
-    freshMonitor === null
+    freshTarget === null
       ? null
       : publicReselectRequired && visibilityDraft === null
         ? null
-        : (visibilityDraft ?? freshMonitor.visibility);
+        : (visibilityDraft ?? freshTarget.visibility);
   const effectiveVisibility =
-    freshMonitor === null
+    freshTarget === null
       ? null
       : resolveEffectiveMonitorVisibility({
           visibility: rawVisibility,
@@ -194,14 +252,14 @@ function MonitorVisibilityForm({
           isAdmin,
           publicAllowed: publicLinksAllowed,
         });
-  const effectiveMembers = membersDraft ?? freshMonitor?.member_user_ids ?? [];
+  const effectiveMembers = membersDraft ?? freshTarget?.member_user_ids ?? [];
 
   const companyMembersQuery = useQuery<CompanyMemberOption[]>({
     queryKey: queryKeys.daltonMonitors.companyMembers(),
     queryFn: listCompanyMembers,
     enabled:
       open &&
-      freshMonitor !== null &&
+      freshTarget !== null &&
       canEditFresh &&
       identity.status === 'ready' &&
       !isExternal &&
@@ -211,11 +269,11 @@ function MonitorVisibilityForm({
 
   const membersInvalid = effectiveVisibility === 'members' && effectiveMembers.length === 0;
   const hasChanges =
-    freshMonitor !== null &&
+    freshTarget !== null &&
     effectiveVisibility !== null &&
-    (effectiveVisibility !== freshMonitor.visibility ||
+    (effectiveVisibility !== freshTarget.visibility ||
       (effectiveVisibility === 'members' &&
-        !sameMemberSet(effectiveMembers, freshMonitor.member_user_ids ?? [])));
+        !sameMemberSet(effectiveMembers, freshTarget.member_user_ids)));
 
   const canSave =
     !saving &&
@@ -252,24 +310,37 @@ function MonitorVisibilityForm({
   const executeSave = async () => {
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready') return;
-    if (!freshMonitor || !canSave || effectiveVisibility === null) return;
+    if (!freshTarget || !canSave || effectiveVisibility === null) return;
     if (latest.isExternal && effectiveVisibility !== 'own') return;
     if (effectiveVisibility === 'public' && (!latest.canPublishPublic || !publicLinksAllowed)) return;
 
+    const payload = {
+      visibility: effectiveVisibility,
+      member_user_ids: effectiveVisibility === 'members' ? effectiveMembers : [],
+    };
     setSaving(true);
     try {
-      const updated = await updateMonitor(freshMonitor.slug, {
-        visibility: effectiveVisibility,
-        member_user_ids: effectiveVisibility === 'members' ? effectiveMembers : [],
-      });
-      qc.setQueryData<MonitorDetail>(queryKeys.daltonMonitors.detail(freshMonitor.slug), updated);
-      qc.setQueryData<MonitorSummary[]>(queryKeys.daltonMonitors.list(), (prev) =>
-        prev?.map((item) => (item.monitor_id === updated.monitor.monitor_id ? updated.monitor : item)),
-      );
-      const artifactId = updated.monitor.artifact_id ?? freshMonitor.artifact_id;
-      const workspaceId = updated.monitor.workspace_id ?? freshMonitor.workspace_id;
+      let artifactId: string | null | undefined;
+      let workspaceId: string | null | undefined;
+      if (freshTarget.monitor) {
+        const updated = await updateMonitor(freshTarget.monitor.slug, payload);
+        qc.setQueryData<MonitorDetail>(queryKeys.daltonMonitors.detail(freshTarget.monitor.slug), updated);
+        qc.setQueryData<MonitorSummary[]>(queryKeys.daltonMonitors.list(), (prev) =>
+          prev?.map((item) => (item.monitor_id === updated.monitor.monitor_id ? updated.monitor : item)),
+        );
+        artifactId = updated.monitor.artifact_id ?? freshTarget.monitor.artifact_id;
+        workspaceId = updated.monitor.workspace_id ?? freshTarget.monitor.workspace_id;
+        if (artifactId) {
+          qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifactId), updated.monitor);
+        }
+      } else if (freshTarget.sharedDocument) {
+        const doc = freshTarget.sharedDocument;
+        const updated = await updateSharedDocument(doc.artifact_id, payload);
+        qc.setQueryData(queryKeys.daltonMonitors.sharedDocumentByArtifact(doc.artifact_id), updated.document);
+        artifactId = doc.artifact_id;
+        workspaceId = updated.document.workspace_id ?? doc.workspace_id;
+      }
       if (artifactId) {
-        qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifactId), updated.monitor);
         refreshArtifactRecord(qc, { artifactId, workspaceId: workspaceId ?? undefined });
       } else if (workspaceId) {
         void qc.invalidateQueries({ queryKey: queryKeys.artifacts.pathsIn(workspaceId) });
@@ -277,7 +348,6 @@ function MonitorVisibilityForm({
       }
       void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
       toast({ description: t('monitors:visibilityDialog.savedToast') });
-      onUpdated?.(updated);
       onClose();
     } catch (err) {
       if (isForbiddenError(err)) {
@@ -296,8 +366,8 @@ function MonitorVisibilityForm({
   const handleSave = () => {
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready') return;
-    if (!freshMonitor || !canSave || effectiveVisibility === null) return;
-    if (effectiveVisibility === 'public' && freshMonitor.visibility !== 'public') {
+    if (!freshTarget || !canSave || effectiveVisibility === null) return;
+    if (effectiveVisibility === 'public' && freshTarget.visibility !== 'public') {
       if (!latest.canPublishPublic || !publicLinksAllowed) return;
       setPublicConfirmOpen(true);
       return;
@@ -305,7 +375,9 @@ function MonitorVisibilityForm({
     void executeSave();
   };
 
-  const displayTitle = freshMonitor?.title ?? monitor.title;
+  const displayTitle =
+    freshTarget?.title ??
+    (target.kind === 'monitor' ? target.item.title : target.item.file_name);
 
   return (
     <>
@@ -358,7 +430,7 @@ function MonitorVisibilityForm({
               <Loader size={14} />
               <span>{t('common.loading')}</span>
             </div>
-          ) : detailError || !freshMonitor ? (
+          ) : detailError || !freshTarget ? (
             <div
               role="alert"
               className="flex items-center justify-between gap-2 text-xs"
@@ -400,7 +472,7 @@ function MonitorVisibilityForm({
                   {identity.isInternal &&
                     (!isAdmin || !publicLinksAllowed) &&
                     !publicReselectRequired &&
-                    freshMonitor.visibility === 'public' &&
+                    freshTarget.visibility === 'public' &&
                     effectiveVisibility === null && (
                       <p className="text-[0.6875rem]" role="note" style={{ color: 'var(--color-warning)' }}>
                         {t('monitors:dialog.nonAdminPublicDowngradeHint')}
