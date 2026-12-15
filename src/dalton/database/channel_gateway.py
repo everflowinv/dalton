@@ -53,6 +53,7 @@ from src.dalton.company_identity import reject_company_system_auth
 from src.dalton.database import weixin_multi_account as wx_db
 from src.dalton.notify.channel_transport import NON_RETRYABLE_DELIVERY_FAILURE_CODES
 from src.dalton.settings import is_colleague_dispatch_enabled
+from src.dalton.thread_handles import authorized_thread_handle
 from src.server.database import pool as db_pool
 from src.server.database.conversation.threads_read import lookup_thread_by_external_id
 from src.config.encryption import get_encryption_key
@@ -2067,6 +2068,7 @@ def _serialize_inbound_row(
         ),
         "steered_into_run_id": row.get("steered_into_run_id"),
         "thread_id": str(row["thread_id"]) if row.get("thread_id") else None,
+        "thread_handle": None,
         "run_id": row.get("run_id"),
         "turn_index": row.get("turn_index"),
         "workspace_id": str(row["workspace_id"]) if row.get("workspace_id") else None,
@@ -2159,6 +2161,28 @@ async def register_and_resolve_inbound(
                 require_gateway_epoch=require_gateway_epoch,
                 conn=attempt_conn,
             ),
+        )
+    cleaned_plat = str(platform or "").strip().lower()
+    if (
+        isinstance(result, dict)
+        and result.get("allowed") is True
+        and result.get("dalton_user_id")
+        and str(chat_type or "").strip().lower() == "dm"
+        and not str(result.get("resolved_scope_key") or "").startswith("chat:")
+        and not str(result.get("external_thread_id") or "").startswith(
+            f"{cleaned_plat}:chat:"
+        )
+    ):
+        uid = str(result["dalton_user_id"]).strip()
+        tid = str(result.get("thread_id") or "").strip() or None
+        if not tid and result.get("external_thread_id"):
+            tid = await lookup_thread_by_external_id(
+                cleaned_plat,
+                str(result["external_thread_id"]).strip(),
+                uid,
+            )
+        result["thread_handle"] = (
+            await authorized_thread_handle(uid, tid) if tid else None
         )
     return result
 
@@ -7133,15 +7157,21 @@ async def get_channel_internal_state(
             # Optional session routing lookup by (thread_id, run_id) or (platform, external_thread_id)
             current_conversation: dict[str, Any] | None = None
             resolved_thread_id: str | None = None
+            dm_candidate_thread_id: str | None = None
+            dm_candidate_external: tuple[str, str] | None = None
 
             if platform and external_thread_id:
+                cleaned_plat_q = platform.strip().lower()
+                cleaned_ext_q = external_thread_id.strip()
                 resolved_thread_id = await lookup_thread_by_external_id(
-                    platform.strip().lower(), external_thread_id.strip(), cleaned_uid
+                    cleaned_plat_q, cleaned_ext_q, cleaned_uid
                 )
                 if resolved_thread_id:
+                    if cleaned_ext_q.startswith(f"{cleaned_plat_q}:dm:"):
+                        dm_candidate_thread_id = resolved_thread_id
                     current_conversation = {
-                        "platform": platform.strip().lower(),
-                        "external_thread_id": external_thread_id.strip(),
+                        "platform": cleaned_plat_q,
+                        "external_thread_id": cleaned_ext_q,
                         "thread_id": resolved_thread_id,
                     }
 
@@ -7161,7 +7191,7 @@ async def get_channel_internal_state(
                     params.append(platform.strip().lower())
                 await cur.execute(
                     f"""
-                    SELECT platform, chat_address, thread_scope_key, thread_id, run_id, external_thread_id
+                    SELECT platform, chat_type, chat_address, thread_scope_key, thread_id, run_id, external_thread_id
                     FROM dalton_channel_inbound_events
                     WHERE {" AND ".join(clauses)}
                     ORDER BY created_at DESC
@@ -7171,15 +7201,36 @@ async def get_channel_internal_state(
                 )
                 in_match = await cur.fetchone()
                 if in_match:
+                    in_tid = (
+                        str(in_match["thread_id"])
+                        if in_match.get("thread_id")
+                        else norm_tid
+                    )
+                    in_plat = str(in_match.get("platform") or "").strip().lower()
+                    in_is_dm = (
+                        str(in_match.get("chat_type") or "").strip().lower() == "dm"
+                        or _is_dm_address(
+                            in_plat,
+                            str(in_match.get("chat_address") or ""),
+                        )
+                    )
+                    if in_is_dm:
+                        dm_candidate_thread_id = in_tid
+                        dm_candidate_external = (
+                            (in_plat, str(in_match["external_thread_id"]).strip())
+                            if not in_tid
+                            and in_plat
+                            and in_match.get("external_thread_id")
+                            else None
+                        )
+                    else:
+                        dm_candidate_thread_id = None
+                        dm_candidate_external = None
                     current_conversation = {
                         "address": in_match["chat_address"],
                         "platform": in_match["platform"],
                         "thread_scope_key": in_match.get("thread_scope_key"),
-                        "thread_id": (
-                            str(in_match["thread_id"])
-                            if in_match.get("thread_id")
-                            else norm_tid
-                        ),
+                        "thread_id": in_tid,
                         "run_id": in_match.get("run_id") or cleaned_rid,
                         "external_thread_id": in_match.get("external_thread_id"),
                     }
@@ -7207,16 +7258,26 @@ async def get_channel_internal_state(
                     )
                     bg_match = await cur.fetchone()
                     if bg_match:
+                        bg_tid = str(bg_match["thread_id"])
                         bg_scope_key = await _resolve_thread_scope_key_for_thread(
                             cur,
-                            str(bg_match["thread_id"]),
+                            bg_tid,
                             target_address=str(bg_match["target_address"]),
                         )
+                        dm_candidate_thread_id = (
+                            bg_tid
+                            if _is_dm_address(
+                                str(bg_match.get("platform") or ""),
+                                str(bg_match.get("target_address") or ""),
+                            )
+                            else None
+                        )
+                        dm_candidate_external = None
                         current_conversation = {
                             "address": bg_match["target_address"],
                             "platform": bg_match["platform"],
                             "thread_scope_key": bg_scope_key,
-                            "thread_id": str(bg_match["thread_id"]),
+                            "thread_id": bg_tid,
                             "run_id": bg_match["run_id"],
                             "external_thread_id": None,
                         }
@@ -7240,9 +7301,10 @@ async def get_channel_internal_state(
                                 == platform.strip().lower()
                             )
                         ):
+                            w_tid = str(w_match["thread_id"])
                             w_scope_key = await _resolve_thread_scope_key_for_thread(
                                 cur,
-                                str(w_match["thread_id"]),
+                                w_tid,
                                 fallback_scope_key=(
                                     str(w_match["thread_scope_key"])
                                     if w_match.get("thread_scope_key")
@@ -7250,14 +7312,35 @@ async def get_channel_internal_state(
                                 ),
                                 target_address=str(w_match["target_address"]),
                             )
+                            dm_candidate_thread_id = (
+                                w_tid
+                                if _is_dm_address(
+                                    str(w_match.get("platform") or ""),
+                                    str(w_match.get("target_address") or ""),
+                                )
+                                else None
+                            )
+                            dm_candidate_external = None
                             current_conversation = {
                                 "address": w_match["target_address"],
                                 "platform": w_match["platform"],
                                 "thread_scope_key": w_scope_key,
-                                "thread_id": str(w_match["thread_id"]),
+                                "thread_id": w_tid,
                                 "run_id": cleaned_rid,
                                 "external_thread_id": None,
                             }
+
+    resolved_thread_handle: str | None = None
+    if dm_candidate_thread_id is None and dm_candidate_external is not None:
+        dm_candidate_thread_id = await lookup_thread_by_external_id(
+            dm_candidate_external[0], dm_candidate_external[1], cleaned_uid
+        )
+    if dm_candidate_thread_id:
+        resolved_thread_handle = await authorized_thread_handle(
+            cleaned_uid, dm_candidate_thread_id
+        )
+    if current_conversation is not None and resolved_thread_handle:
+        current_conversation["thread_handle"] = resolved_thread_handle
 
     return {
         "user_id": cleaned_uid,
@@ -7271,6 +7354,7 @@ async def get_channel_internal_state(
         "chat_bindings": chat_bindings,
         "current_conversation": current_conversation,
         "resolved_thread_id": resolved_thread_id,
+        "thread_handle": resolved_thread_handle,
     }
 
 

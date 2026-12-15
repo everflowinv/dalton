@@ -182,6 +182,7 @@ export interface I1RegisterAndResolveResponse {
   resubmitted_request_key: string | null;
   steered_into_run_id: string | null;
   thread_id: string | null;
+  thread_handle?: string | null;
   run_id: string | null;
   turn_index: number | null;
   workspace_id: string | null;
@@ -468,11 +469,13 @@ export interface I4StateResponse {
     address: string;
     platform: string;
     thread_id: string | null;
+    thread_handle?: string | null;
     run_id: string | null;
     external_thread_id: string | null;
     thread_scope_key?: string | null;
   } | null;
   resolved_thread_id?: string | null;
+  thread_handle?: string | null;
 }
 
 export interface I5SettingsPutRequest {

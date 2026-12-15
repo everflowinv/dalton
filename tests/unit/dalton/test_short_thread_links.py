@@ -1100,3 +1100,132 @@ def test_render_coverage_html_renders_handle_and_falls_back_to_uuid() -> None:
     assert f'<a href="/chat/t/{HANDLE_OWN}"><code>{HANDLE_OWN}</code></a>' in html_out
     assert f'<a href="/chat/t/{TID_OWN}">' not in html_out
     assert f'<a href="/chat/t/{TID_NO_HANDLE}"><code>{TID_NO_HANDLE[:8]}</code></a>' in html_out
+
+
+# ---------------------------------------------------------------------------
+# 8. src/dalton/database/channel_gateway.py (I-4 authorized handle lookup)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_channel_gateway_i4_omits_thread_handle_after_read_access_revoked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    import psycopg
+    from src.dalton.database import channel_gateway as cg_db
+
+    _forbid_unfiltered_handles(monkeypatch)
+
+    current_tier = {"value": "internal"}
+    inbound_row_state: dict[str, Any] = {
+        "platform": "feishu",
+        "chat_type": "dm",
+        "chat_address": "feishu:@me",
+        "thread_scope_key": "dm:ou_alice",
+        "thread_id": TID_OWN,
+        "run_id": "run-1",
+        "external_thread_id": "feishu:dm:ou_alice:gen:1",
+    }
+
+    async def _fake_get_user_tier(uid: str, *, conn: Any = None) -> str:
+        return current_tier["value"]
+
+    monkeypatch.setattr(
+        cg_db,
+        "get_user_tier",
+        create_autospec(cg_db.get_user_tier, side_effect=_fake_get_user_tier),
+    )
+    monkeypatch.setattr(
+        cg_db,
+        "has_capability",
+        create_autospec(cg_db.has_capability, return_value=False),
+    )
+
+    # Real `authorized_thread_handle` delegates to `th_svc.resolve(caller, tid)`:
+    # succeeds while Alice has read access, returns None after she loses access
+    # (e.g., downgraded to external / colleague workspace access revoked per #956).
+    async def _fake_resolve(
+        caller: str,
+        ref: str,
+        *,
+        shared: bool = True,
+    ) -> th_svc.HandledThread | None:
+        if current_tier["value"] == "internal" and caller == USER_A and ref == TID_OWN:
+            return th_svc.HandledThread(
+                thread_id=TID_OWN,
+                workspace_id=WS_B,
+                title="Colleague DM Thread",
+                handle=HANDLE_OWN,
+            )
+        return None
+
+    resolve_spy = create_autospec(_REAL_RESOLVE, side_effect=_fake_resolve)
+    monkeypatch.setattr(th_svc, "resolve", resolve_spy)
+
+    def _make_fake_conn() -> Any:
+        cursor = create_autospec(psycopg.AsyncCursor, instance=True)
+        last_sql = {"sql": ""}
+
+        async def _execute(sql: Any, params: Any = None) -> None:
+            last_sql["sql"] = " ".join(str(sql).split())
+
+        async def _fetchone() -> Any:
+            if "FROM dalton_channel_inbound_events" in last_sql["sql"]:
+                return dict(inbound_row_state)
+            return None
+
+        async def _fetchall() -> list[Any]:
+            return []
+
+        cursor.execute.side_effect = _execute
+        cursor.fetchone.side_effect = _fetchone
+        cursor.fetchall.side_effect = _fetchall
+
+        @asynccontextmanager
+        async def _cursor_cm(*args: Any, **kwargs: Any):
+            yield cursor
+
+        conn = create_autospec(psycopg.AsyncConnection, instance=True)
+        conn.cursor.side_effect = _cursor_cm
+        return conn
+
+    # 1. Authorized DM caller gets the thread handle via `authorized_thread_handle`
+    state_allowed = await cg_db.get_channel_internal_state(
+        user_id=USER_A,
+        thread_id=TID_OWN,
+        platform="feishu",
+        conn=_make_fake_conn(),
+    )
+    assert state_allowed["thread_handle"] == HANDLE_OWN
+    assert state_allowed["current_conversation"]["thread_handle"] == HANDLE_OWN
+    assert resolve_spy.await_count == 1
+    assert resolve_spy.await_args.args == (USER_A, TID_OWN)
+
+    # 2. After caller loses read access (downgraded to external / access revoked),
+    #    historical DM inbound row still matches in DB, but I-4 MUST NOT leak handle.
+    current_tier["value"] = "external"
+    state_revoked = await cg_db.get_channel_internal_state(
+        user_id=USER_A,
+        thread_id=TID_OWN,
+        platform="feishu",
+        conn=_make_fake_conn(),
+    )
+    assert state_revoked["current_conversation"]["thread_id"] == TID_OWN
+    assert state_revoked["thread_handle"] is None
+    assert "thread_handle" not in state_revoked["current_conversation"]
+    assert resolve_spy.await_count == 2
+
+    # 3. Group chat inbound row never resolves or returns a handle.
+    current_tier["value"] = "internal"
+    inbound_row_state["chat_type"] = "group"
+    inbound_row_state["chat_address"] = "feishu:oc_group_1"
+    state_group = await cg_db.get_channel_internal_state(
+        user_id=USER_A,
+        thread_id=TID_OWN,
+        platform="feishu",
+        conn=_make_fake_conn(),
+    )
+    assert state_group["thread_handle"] is None
+    assert "thread_handle" not in state_group["current_conversation"]
+    assert resolve_spy.await_count == 2

@@ -102,6 +102,7 @@ import {
   extractSafeLogErrorFields,
   sanitizeLogErrorCode,
 } from "./shared/logger.js";
+import { buildPublicThreadDeepLink } from "./shared/sandbox-links.js";
 import {
   ACTIVE_WAKEUP_STATES,
   type AgentSendResponse,
@@ -158,6 +159,7 @@ export interface PendingNeedsInputNotice {
   title: string;
   question: string;
   explicitToken: string | null;
+  threadHandle?: string | null;
   deliveryKey?: string | null;
   resolvedToken?: string | null;
 }
@@ -361,6 +363,7 @@ export class ChannelGatewayOrchestrator {
       actionLabel: string;
       summary?: string;
       webUrl: string;
+      threadHandle?: string | null;
       locale: ApprovalCardLocale;
     }
   >();
@@ -1712,20 +1715,51 @@ export class ChannelGatewayOrchestrator {
     await this.handleNativeCommandInteraction(event);
   }
 
-  private buildPublicThreadDeepLink(threadId: string | null | undefined): string {
-    const cleanWebBase = this.webBaseUrl.trim().replace(/\/+$/, "");
-    const cleanTid = (threadId ?? "").trim();
-    if (
-      !cleanWebBase ||
-      !cleanTid ||
-      !/^https?:\/\//i.test(cleanWebBase) ||
-      /^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/]|$)/i.test(
-        cleanWebBase,
-      )
-    ) {
-      return "";
+  private async resolveDmThreadHandle(params: {
+    userId: string | null | undefined;
+    threadId: string | null | undefined;
+    explicitHandle?: string | null;
+    platform?: ChannelPlatform | null;
+    isDm: boolean;
+    lookupBackend?: boolean;
+  }): Promise<string | null> {
+    if (!params.isDm) return null;
+    const cleanExplicit = (params.explicitHandle ?? "").trim();
+    if (cleanExplicit) return cleanExplicit;
+    if (!params.lookupBackend || !params.userId || !params.threadId) {
+      return null;
     }
-    return `${cleanWebBase}/chat/t/${encodeURIComponent(cleanTid)}`;
+    try {
+      const st = await this.backend.getChannelState({
+        user_id: params.userId,
+        thread_id: params.threadId,
+        ...(params.platform ? { platform: params.platform } : {}),
+      });
+      if (
+        st?.current_conversation?.address &&
+        !isDmTargetAddress(st.current_conversation.address)
+      ) {
+        return null;
+      }
+      return (
+        (
+          st?.thread_handle ??
+          st?.current_conversation?.thread_handle ??
+          ""
+        ).trim() || null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  private buildPublicThreadDeepLink(
+    threadId: string | null | undefined,
+    threadHandle?: string | null,
+  ): string {
+    return (
+      buildPublicThreadDeepLink(this.webBaseUrl, threadId, threadHandle) ?? ""
+    );
   }
 
   private formatContextMenuDenyMessage(denyReason: string | null | undefined): string {
@@ -3817,7 +3851,13 @@ export class ChannelGatewayOrchestrator {
 
     // Category 2: `web_only_approval` — never approve from chat; direct user to web UI (`web/src/Main.tsx:145-146`)
     if (kind === "web_only_approval") {
-      const threadUrl = `${this.webBaseUrl}/chat/t/${threadId}`;
+      const isDm =
+        event.chatType === "dm" || isDmTargetAddress(event.chatAddress);
+      const dmThreadHandle =
+        isDm && (!resolved.thread_id || resolved.thread_id === threadId)
+          ? (resolved.thread_handle?.trim() || null)
+          : null;
+      const threadUrl = this.buildPublicThreadDeepLink(threadId, dmThreadHandle);
       await this.backend.updateInboundProgress({
         platform: event.platform,
         message_id: event.messageId,
@@ -4053,7 +4093,11 @@ export class ChannelGatewayOrchestrator {
       platform: event.platform,
       turn_platform: event.platform,
       chat_type: event.chatType, // DALTON-HOOK(personal-integrations)
-      surface_rules: buildSurfaceRules(event.platform),
+      surface_rules: buildSurfaceRules(
+        event.platform,
+        this.webBaseUrl,
+        event.chatType,
+      ),
       steer_only: false,
       hitl_response: hitlResponse,
     };
@@ -4149,7 +4193,11 @@ export class ChannelGatewayOrchestrator {
       platform: event.platform,
       turn_platform: event.platform,
       chat_type: event.chatType, // DALTON-HOOK(personal-integrations)
-      surface_rules: buildSurfaceRules(event.platform),
+      surface_rules: buildSurfaceRules(
+        event.platform,
+        this.webBaseUrl,
+        event.chatType,
+      ),
       steer_only: false,
       hitl_response: hitlResponse,
     };
@@ -4223,7 +4271,11 @@ export class ChannelGatewayOrchestrator {
             workspace_id: resolved.workspace_id,
             platform: event.platform,
             turn_platform: event.platform,
-            surface_rules: buildSurfaceRules(event.platform),
+            surface_rules: buildSurfaceRules(
+              event.platform,
+              this.webBaseUrl,
+              event.chatType,
+            ),
             steer_only: true,
           },
         );
@@ -4589,7 +4641,11 @@ export class ChannelGatewayOrchestrator {
       platform: event.platform,
       turn_platform: event.platform,
       chat_type: event.chatType, // DALTON-HOOK(personal-integrations)
-      surface_rules: buildSurfaceRules(event.platform),
+      surface_rules: buildSurfaceRules(
+        event.platform,
+        this.webBaseUrl,
+        event.chatType,
+      ),
     });
 
     if (resp.isSse && resp.events) {
@@ -4677,7 +4733,11 @@ export class ChannelGatewayOrchestrator {
       platform: event.platform,
       turn_platform: event.platform,
       chat_type: event.chatType, // DALTON-HOOK(personal-integrations)
-      surface_rules: buildSurfaceRules(event.platform),
+      surface_rules: buildSurfaceRules(
+        event.platform,
+        this.webBaseUrl,
+        event.chatType,
+      ),
       ...(steerOnly ? { steer_only: true } : {}),
     };
 
@@ -5172,6 +5232,7 @@ export class ChannelGatewayOrchestrator {
       // B1: `reason == "running"`
       if (reason === "running") {
         let targetTid = conflictThreadId;
+        let resolvedForAttach = resolved;
         if (!targetTid && resolved.external_thread_id) {
           const st = await this.backend.getChannelState({
             user_id: userId,
@@ -5182,6 +5243,17 @@ export class ChannelGatewayOrchestrator {
             st.resolved_thread_id ??
             st.current_conversation?.thread_id ??
             null;
+          const stHandle =
+            event.chatType === "dm"
+              ? (
+                  st.thread_handle ??
+                  st.current_conversation?.thread_handle ??
+                  ""
+                ).trim() || null
+              : null;
+          if (targetTid && stHandle) {
+            resolvedForAttach = { ...resolved, thread_handle: stHandle };
+          }
         }
 
         if (targetTid) {
@@ -5209,7 +5281,7 @@ export class ChannelGatewayOrchestrator {
               runId: conflictRunId,
               turnIndex: detail.turn_index ?? resolved.turn_index,
               event,
-              resolved,
+              resolved: resolvedForAttach,
             });
             return;
           }
@@ -5499,6 +5571,8 @@ export class ChannelGatewayOrchestrator {
       detail.error_type === "external_id_conflict"
     ) {
       let resolvedTid = detail.thread_id ?? null;
+      let resolvedHandle =
+        event.chatType === "dm" ? (resolved.thread_handle ?? null) : null;
       if (!resolvedTid && resolved.external_thread_id) {
         const st = await this.backend.getChannelState({
           user_id: userId,
@@ -5509,6 +5583,17 @@ export class ChannelGatewayOrchestrator {
           st.resolved_thread_id ??
           st.current_conversation?.thread_id ??
           null;
+        if (event.chatType === "dm") {
+          const stHandle =
+            (
+              st.thread_handle ??
+              st.current_conversation?.thread_handle ??
+              ""
+            ).trim() || null;
+          if (stHandle) {
+            resolvedHandle = stHandle;
+          }
+        }
       }
       if (resolvedTid && retryAttempt < 3) {
         const nextAttempt = retryAttempt + 1;
@@ -5520,7 +5605,11 @@ export class ChannelGatewayOrchestrator {
         await this.dispatchConversationTurn({
           event,
           userId,
-          resolved: { ...resolved, thread_id: resolvedTid },
+          resolved: {
+            ...resolved,
+            thread_id: resolvedTid,
+            ...(resolvedHandle ? { thread_handle: resolvedHandle } : {}),
+          },
           messageContent,
           requestKey,
           steerOnly: false,
@@ -5596,6 +5685,11 @@ export class ChannelGatewayOrchestrator {
       busyWaitStartedAtMs,
     } = params;
     let currentThreadId = params.threadId;
+    const isDmEvent =
+      event.chatType === "dm" || isDmTargetAddress(event.chatAddress);
+    const liveDmThreadHandle = isDmEvent
+      ? (resolved.thread_handle?.trim() || null)
+      : null;
     let currentRunId = resolved.run_id;
     let currentTurnIndex = resolved.turn_index;
     const deliverableAcc = new DeliverableTextAccumulator();
@@ -5743,7 +5837,10 @@ export class ChannelGatewayOrchestrator {
               !ctxEntry.responder.isExpired()
             ) {
               ctxEntry.webThreadNotified = true;
-              const deepLink = this.buildPublicThreadDeepLink(currentThreadId);
+              const deepLink = this.buildPublicThreadDeepLink(
+                currentThreadId,
+                ctxEntry.deliveryMode === "dm" ? liveDmThreadHandle : null,
+              );
               const targetLabel =
                 ctxEntry.deliveryMode === "public_thread"
                   ? "所属公开频道的新建子区"
@@ -5847,6 +5944,7 @@ export class ChannelGatewayOrchestrator {
             payload,
             userId,
             threadId: currentThreadId,
+            threadHandle: liveDmThreadHandle,
             runId: currentRunId,
             turnIndex: currentTurnIndex,
             platform: event.platform,
@@ -6389,6 +6487,7 @@ export class ChannelGatewayOrchestrator {
         partialNoticeKeyId: currentRunId,
         userId,
         threadId: currentThreadId,
+        threadHandle: liveDmThreadHandle,
         runId: currentRunId,
         platform: event.platform,
         targetAddress: event.chatAddress,
@@ -6431,6 +6530,7 @@ export class ChannelGatewayOrchestrator {
       const settled = await this.deliverReplayFallback({
         userId,
         threadId: currentThreadId,
+        threadHandle: liveDmThreadHandle,
         runId: currentRunId,
         turnIndex: currentTurnIndex,
         platform: event.platform,
@@ -6466,6 +6566,7 @@ export class ChannelGatewayOrchestrator {
       const delivOk = await this.settleDmTurnDeliverables({
         userId,
         threadId: currentThreadId,
+        threadHandle: liveDmThreadHandle,
         runId: currentRunId,
         platform: event.platform,
         targetAddress: event.chatAddress,
@@ -6497,6 +6598,7 @@ export class ChannelGatewayOrchestrator {
       await this.settleTurnChartsAndWidgets({
         userId,
         threadId: currentThreadId,
+        threadHandle: liveDmThreadHandle,
         runId: currentRunId,
         platform: event.platform,
         targetAddress: event.chatAddress,
@@ -6647,6 +6749,11 @@ export class ChannelGatewayOrchestrator {
                 payload,
                 userId,
                 threadId,
+                threadHandle:
+                  event.chatType === "dm" ||
+                  isDmTargetAddress(event.chatAddress)
+                    ? (resolved.thread_handle?.trim() || null)
+                    : null,
                 runId:
                   typeof payload.run_id === "string"
                     ? payload.run_id
@@ -6877,6 +6984,7 @@ export class ChannelGatewayOrchestrator {
   async deliverReplayFallback(params: {
     userId: string;
     threadId: string;
+    threadHandle?: string | null;
     runId: string | null;
     turnIndex: number | null;
     platform: ChannelPlatform;
@@ -6891,6 +6999,7 @@ export class ChannelGatewayOrchestrator {
     const {
       userId,
       threadId,
+      threadHandle: explicitThreadHandle,
       runId,
       turnIndex,
       platform,
@@ -6902,6 +7011,22 @@ export class ChannelGatewayOrchestrator {
       isBackgroundRun,
       deferFinalCompletion,
     } = params;
+    const isDmReplay = isDmTargetAddress(targetAddress);
+    let replayThreadHandlePromise: Promise<string | null> | null = null;
+    const getReplayThreadHandle = (): Promise<string | null> => {
+      if (!isDmReplay) return Promise.resolve(null);
+      if (!replayThreadHandlePromise) {
+        replayThreadHandlePromise = this.resolveDmThreadHandle({
+          userId,
+          threadId,
+          explicitHandle: explicitThreadHandle,
+          platform,
+          isDm: true,
+          lookupBackend: explicitThreadHandle === undefined,
+        });
+      }
+      return replayThreadHandlePromise;
+    };
 
     let foundText = "";
     let foundLegacyText = "";
@@ -7704,10 +7829,12 @@ export class ChannelGatewayOrchestrator {
               (!liveStatus.run_id || liveStatus.run_id === interruptRunId)
             ) {
               try {
+                const replayHandle = await getReplayThreadHandle();
                 const intOk = await this.handleInterruptEvent({
                   payload: pendingTipInterrupt,
                   userId,
                   threadId,
+                  threadHandle: replayHandle,
                   runId: interruptRunId,
                   turnIndex:
                     liveStatus.latest_turn_index ??
@@ -7831,10 +7958,12 @@ export class ChannelGatewayOrchestrator {
                     thread_id: threadId,
                   };
                 try {
+                  const replayHandle = await getReplayThreadHandle();
                   const intOk = await this.handleInterruptEvent({
                     payload: syntheticPayload,
                     userId,
                     threadId,
+                    threadHandle: replayHandle,
                     runId: interruptRunId,
                     turnIndex:
                       targetTurnIdx ??
@@ -8399,11 +8528,13 @@ export class ChannelGatewayOrchestrator {
     let fallbackTextDeliveryFailed = false;
     let skipReplayTargetArtifacts = foundPostedNothing;
     if (canSettleFallback) {
+      const replayHandle = await getReplayThreadHandle();
       const settledOk = await this.settleTurnFallbackAndPartialNotice({
         fallbackDeliveryKey,
         partialNoticeKeyId,
         userId,
         threadId,
+        threadHandle: replayHandle,
         runId: resolvedRunId,
         platform,
         targetAddress,
@@ -8442,9 +8573,11 @@ export class ChannelGatewayOrchestrator {
     ) {
       const replayDeliverables = replayDeliverablesByRun.get(resolvedRunId) ?? [];
       if (replayDeliverables.length > 0) {
+        const replayHandle = await getReplayThreadHandle();
         const delivOk = await this.settleDmTurnDeliverables({
           userId,
           threadId,
+          threadHandle: replayHandle,
           runId: resolvedRunId,
           platform,
           targetAddress,
@@ -8485,9 +8618,11 @@ export class ChannelGatewayOrchestrator {
         replayCharts.length > 0 ||
         replayWidgets.length > 0
       ) {
+        const replayHandle = await getReplayThreadHandle();
         await this.settleTurnChartsAndWidgets({
           userId,
           threadId,
+          threadHandle: replayHandle,
           runId: resolvedRunId,
           platform,
           targetAddress,
@@ -8868,6 +9003,7 @@ export class ChannelGatewayOrchestrator {
     payload: Record<string, unknown>;
     userId: string;
     threadId: string;
+    threadHandle?: string | null;
     runId: string;
     turnIndex: number | null;
     platform: ChannelPlatform;
@@ -8883,6 +9019,7 @@ export class ChannelGatewayOrchestrator {
       payload,
       userId,
       threadId,
+      threadHandle: explicitThreadHandle,
       runId,
       turnIndex,
       platform,
@@ -9040,13 +9177,26 @@ export class ChannelGatewayOrchestrator {
     // and fall through straight to the standard web link delivery below.
     // When `mint` returns L3 (no card) or card send fails, preserve any `action_labels`
     // returned by backend `mint` so the web-fallback prompt uses the same label source.
+    const originChatTypeForLinks: "dm" | "group" =
+      chatType === "dm" || chatType === "group"
+        ? chatType
+        : scopeKey.startsWith("dm:") || isDmTargetAddress(targetAddress)
+          ? "dm"
+          : "group";
+    const effectiveThreadHandle =
+      originChatTypeForLinks === "dm"
+        ? await this.resolveDmThreadHandle({
+            userId,
+            threadId,
+            explicitHandle: explicitThreadHandle,
+            platform,
+            isDm: true,
+            lookupBackend: explicitThreadHandle === undefined,
+          })
+        : null;
+
     if (kind === "web_only_approval" && !isStaleSessionInterrupt) {
-      const originChatType: "dm" | "group" =
-        chatType === "dm" || chatType === "group"
-          ? chatType
-          : scopeKey.startsWith("dm:") || isDmTargetAddress(targetAddress)
-            ? "dm"
-            : "group";
+      const originChatType = originChatTypeForLinks;
       const initiatorPlatformUserId =
         (typeof platformUserId === "string" && platformUserId.trim()) ||
         (scopeKey.startsWith("dm:") ? scopeKey.slice(3).trim() : "");
@@ -9061,6 +9211,7 @@ export class ChannelGatewayOrchestrator {
           scopeKey,
           generation: hasKnownGeneration ? generation : 1,
           threadId,
+          threadHandle: effectiveThreadHandle,
           runId,
           interruptId,
           platform,
@@ -9082,12 +9233,14 @@ export class ChannelGatewayOrchestrator {
       pendingState,
       isStaleSessionInterrupt,
       effectiveLocale,
+      effectiveThreadHandle,
     );
     const deliveryRes = await this.deliveryService.executeDelivery({
       deliveryKey: `interrupt:${runId}:${interruptId}`,
       kind: "interrupt",
       userId,
       threadId,
+      threadHandle: effectiveThreadHandle,
       runId,
       platform,
       target: targetAddress,
@@ -9112,6 +9265,7 @@ export class ChannelGatewayOrchestrator {
       actionLabel: string;
       summary?: string;
       webUrl: string;
+      threadHandle?: string | null;
       locale: ApprovalCardLocale;
     },
   ): void {
@@ -9142,6 +9296,7 @@ export class ChannelGatewayOrchestrator {
     scopeKey: string;
     generation: number;
     threadId: string;
+    threadHandle?: string | null;
     runId: string;
     interruptId: string;
     platform: ChannelPlatform;
@@ -9158,7 +9313,14 @@ export class ChannelGatewayOrchestrator {
       return { sent: false };
     }
 
-    const threadLink = `${this.webBaseUrl}/chat/t/${params.threadId}`;
+    const dmThreadHandle =
+      params.originChatType === "dm"
+        ? (params.threadHandle?.trim() || null)
+        : null;
+    const threadLink = this.buildPublicThreadDeepLink(
+      params.threadId,
+      dmThreadHandle,
+    );
     const groupCopy = GROUP_APPROVAL_POINTER_COPY[params.locale];
     const summaryText = params.pendingState.prompt?.trim() || undefined;
 
@@ -9323,6 +9485,7 @@ export class ChannelGatewayOrchestrator {
         actionLabel,
         summary: summaryText,
         webUrl: threadLink,
+        threadHandle: dmThreadHandle,
         locale: params.locale,
       },
     );
@@ -9506,6 +9669,7 @@ export class ChannelGatewayOrchestrator {
                   payload,
                   userId: cardCtx.userId,
                   threadId: claim.threadId,
+                  threadHandle: cardCtx.threadHandle ?? null,
                   runId:
                     typeof payload.run_id === "string"
                       ? payload.run_id
@@ -9553,6 +9717,7 @@ export class ChannelGatewayOrchestrator {
                   kind: "fallback",
                   userId: cardCtx.userId,
                   threadId: claim.threadId,
+                  threadHandle: cardCtx.threadHandle ?? null,
                   runId: resumedRunId ?? claim.runId,
                   platform: claim.platform,
                   target: cardCtx.targetAddress,
@@ -9670,7 +9835,7 @@ export class ChannelGatewayOrchestrator {
           status: terminalStatus,
           actorName: claim.actorName ?? null,
           webUrl:
-            cardCtx?.webUrl ?? `${this.webBaseUrl}/chat/t/${claim.threadId}`,
+            cardCtx?.webUrl ?? this.buildPublicThreadDeepLink(claim.threadId),
           locale: cardCtx?.locale,
         });
         patchStatus = patchRes.patchStatus;
@@ -9725,8 +9890,12 @@ export class ChannelGatewayOrchestrator {
     state: PendingInterruptState,
     isStaleSessionInterrupt = false,
     locale: ApprovalCardLocale = "zh",
+    threadHandle?: string | null,
   ): string {
-    const threadLink = `${this.webBaseUrl}/chat/t/${state.thread_id}`;
+    const threadLink = this.buildPublicThreadDeepLink(
+      state.thread_id,
+      threadHandle,
+    );
     if (state.kind === "web_only_approval") {
       return webOnlyApprovalText(state.action_labels, threadLink, locale);
     }
@@ -10252,13 +10421,22 @@ export class ChannelGatewayOrchestrator {
       deliveryKey,
       resolvedToken,
     };
+    const analystThreadHandle = isDmTargetAddress(handle.targetAddress)
+      ? (notice.threadHandle?.trim() || null)
+      : null;
+    const analystThreadUrl = this.buildPublicThreadDeepLink(
+      analystThreadId,
+      analystThreadHandle,
+    );
     const sentOk = await this.sendNoticeDelivery({
       deliveryKey,
       userId: handle.userId,
       threadId: handle.threadId,
       platform: handle.platform,
       target: handle.targetAddress,
-      text: `Analyst in ${notice.wsName}${notice.title} needs your input${notice.question} Open ${this.webBaseUrl}/chat/t/${analystThreadId}`,
+      text: analystThreadUrl
+        ? `Analyst in ${notice.wsName}${notice.title} needs your input${notice.question} Open ${analystThreadUrl}`
+        : `Analyst in ${notice.wsName}${notice.title} needs your input${notice.question}`,
       threadScopeKey: handle.scopeKey,
     });
     if (!sentOk) {
@@ -10311,11 +10489,18 @@ export class ChannelGatewayOrchestrator {
         typeof item.title === "string" && item.title.length > 0
           ? ` (${item.title})`
           : "";
+      const itemHandle =
+        typeof item.thread_handle === "string" && item.thread_handle.trim()
+          ? item.thread_handle.trim()
+          : typeof item.handle === "string" && item.handle.trim()
+            ? item.handle.trim()
+            : null;
       const candidateNotice: PendingNeedsInputNotice = {
         wsName,
         title,
         question: ".",
         explicitToken: null,
+        ...(itemHandle ? { threadHandle: itemHandle } : {}),
       };
 
       let subSt: ThreadStatusInfo | null = null;
@@ -10430,6 +10615,12 @@ export class ChannelGatewayOrchestrator {
             : typeof ni.run_id === "string" && ni.run_id.length > 0
               ? ni.run_id
               : null;
+        const niHandle =
+          typeof ni.thread_handle === "string" && ni.thread_handle.trim()
+            ? ni.thread_handle.trim()
+            : typeof ni.handle === "string" && ni.handle.trim()
+              ? ni.handle.trim()
+              : null;
         noticeDelivered = await this.deliverOrDeferNeedsInputNotice(
           handle,
           analystThreadId,
@@ -10438,6 +10629,7 @@ export class ChannelGatewayOrchestrator {
             title,
             question,
             explicitToken,
+            ...(niHandle ? { threadHandle: niHandle } : {}),
           },
         );
       } else if (
@@ -10447,6 +10639,7 @@ export class ChannelGatewayOrchestrator {
         const analystThreadId = data.needs_input;
         let wsName = "workspace";
         let title = "";
+        let matchedHandle: string | null = null;
         try {
           const st = await this.backend.getThreadStatus(
             handle.userId,
@@ -10469,6 +10662,11 @@ export class ChannelGatewayOrchestrator {
               ) {
                 title = ` (${matched.title})`;
               }
+              const matchedRec = matched as unknown as Record<string, unknown>;
+              const rawHandle = matchedRec.thread_handle ?? matchedRec.handle;
+              if (typeof rawHandle === "string" && rawHandle.trim()) {
+                matchedHandle = rawHandle.trim();
+              }
             }
           }
         } catch {
@@ -10482,6 +10680,7 @@ export class ChannelGatewayOrchestrator {
             title,
             question: ".",
             explicitToken: null,
+            ...(matchedHandle ? { threadHandle: matchedHandle } : {}),
           },
         );
       }
@@ -12057,7 +12256,11 @@ export class ChannelGatewayOrchestrator {
               workspace_id: row.workspace_id,
               platform: row.platform,
               turn_platform: row.platform,
-              surface_rules: buildSurfaceRules(row.platform),
+              surface_rules: buildSurfaceRules(
+                row.platform,
+                this.webBaseUrl,
+                row.chat_type,
+              ),
               steer_only: true,
             },
           );
@@ -12699,6 +12902,7 @@ export class ChannelGatewayOrchestrator {
   private async settleDmTurnDeliverables(params: {
     userId: string;
     threadId: string | null;
+    threadHandle?: string | null;
     runId: string;
     platform: ChannelPlatform;
     targetAddress: string;
@@ -12825,6 +13029,7 @@ export class ChannelGatewayOrchestrator {
         deliveryKey,
         userId: params.userId,
         threadId: params.threadId,
+        threadHandle: params.threadHandle ?? null,
         workspaceId: sorted[0]?.workspace_id ?? null,
         runId: params.runId,
         platform: params.platform,
@@ -12873,6 +13078,7 @@ export class ChannelGatewayOrchestrator {
     deliveryKey: string;
     userId: string;
     threadId: string | null;
+    threadHandle?: string | null;
     workspaceId: string | null;
     runId: string;
     platform: ChannelPlatform;
@@ -12895,6 +13101,7 @@ export class ChannelGatewayOrchestrator {
       kind: "fallback",
       userId: params.userId,
       threadId: params.threadId,
+      threadHandle: params.threadHandle ?? null,
       workspaceId: params.workspaceId,
       runId: params.runId,
       platform: params.platform,
@@ -12919,6 +13126,7 @@ export class ChannelGatewayOrchestrator {
         kind: "fallback",
         userId: params.userId,
         threadId: params.threadId,
+        threadHandle: params.threadHandle ?? null,
         workspaceId: params.workspaceId,
         runId: params.runId,
         platform: params.platform,
@@ -13087,6 +13295,7 @@ export class ChannelGatewayOrchestrator {
   private async settleTurnChartsAndWidgets(params: {
     userId: string;
     threadId: string | null;
+    threadHandle?: string | null;
     runId: string;
     platform: ChannelPlatform;
     targetAddress: string;
@@ -13109,12 +13318,23 @@ export class ChannelGatewayOrchestrator {
       return await existing;
     }
     const task = (async (): Promise<boolean> => {
+      const chartThreadHandle = isDmTargetAddress(params.targetAddress)
+        ? await this.resolveDmThreadHandle({
+            userId: params.userId,
+            threadId: params.threadId,
+            explicitHandle: params.threadHandle,
+            platform: params.platform,
+            isDm: true,
+            lookupBackend: params.threadHandle === undefined,
+          })
+        : null;
       const res = await deliverTurnChartsAndWidgets({
         backend: this.backend,
         adapters: this.adapters,
         webBaseUrl: this.webBaseUrl,
         userId: params.userId,
         threadId: params.threadId,
+        threadHandle: chartThreadHandle,
         runId: params.runId,
         platform: params.platform,
         targetAddress: params.targetAddress,
@@ -13159,6 +13379,7 @@ export class ChannelGatewayOrchestrator {
     partialNoticeKeyId: string;
     userId: string;
     threadId: string | null;
+    threadHandle?: string | null;
     runId: string | null;
     platform: ChannelPlatform;
     targetAddress: string;
@@ -13226,6 +13447,9 @@ export class ChannelGatewayOrchestrator {
           kind: "fallback",
           userId: params.userId,
           threadId: params.threadId,
+          threadHandle: isDmTargetAddress(params.targetAddress)
+            ? (params.threadHandle ?? null)
+            : null,
           runId: params.runId,
           platform: params.platform,
           target: params.targetAddress,
@@ -13276,11 +13500,15 @@ export class ChannelGatewayOrchestrator {
         sourceScopeKey: params.sourceScopeKey ?? params.threadScopeKey ?? null,
         sourceGeneration: params.sourceGeneration ?? null,
       });
+      const fallbackDmThreadHandle = isDmTargetAddress(params.targetAddress)
+        ? (params.threadHandle ?? null)
+        : null;
       let deliveryRes = await this.deliveryService.executeDelivery({
         deliveryKey: params.fallbackDeliveryKey,
         kind: "fallback",
         userId: params.userId,
         threadId: params.threadId,
+        threadHandle: fallbackDmThreadHandle,
         runId: params.runId,
         platform: params.platform,
         target: params.targetAddress,
@@ -13302,6 +13530,7 @@ export class ChannelGatewayOrchestrator {
           kind: "fallback",
           userId: params.userId,
           threadId: params.threadId,
+          threadHandle: params.threadHandle ?? null,
           runId: params.runId,
           platform: params.platform,
           target: `${params.platform}:@me`,
@@ -13355,7 +13584,18 @@ export class ChannelGatewayOrchestrator {
             params.inboundMessageId,
           );
           if (ctxEntry && !ctxEntry.responder.isExpired()) {
-            const deepLink = this.buildPublicThreadDeepLink(params.threadId);
+            const dmFallbackHandle = await this.resolveDmThreadHandle({
+              userId: params.userId,
+              threadId: params.threadId,
+              explicitHandle: params.threadHandle,
+              platform: params.platform,
+              isDm: true,
+              lookupBackend: params.threadHandle === undefined,
+            });
+            const deepLink = this.buildPublicThreadDeepLink(
+              params.threadId,
+              dmFallbackHandle,
+            );
             const fallbackNotice = deepLink
               ? `已生成研判结果，但你的 Discord 隐私设置关闭了服务器成员私信（50007），无法私聊投递，请前往网页端查看：${deepLink}`
               : "已生成研判结果，但你的 Discord 隐私设置关闭了服务器成员私信（50007），无法私聊投递，请前往网页工作区查看。";
@@ -13388,7 +13628,10 @@ export class ChannelGatewayOrchestrator {
           isDiscordContextPublicThreadCreateFailure ||
           isDiscordContextPublicThreadSendFailure
         ) {
-          const deepLink = this.buildPublicThreadDeepLink(params.threadId);
+          const deepLink = this.buildPublicThreadDeepLink(
+            params.threadId,
+            params.threadHandle ?? null,
+          );
           const failurePrefix = isDiscordContextPublicThreadCreateFailure
             ? "无法在该频道新建子区，请到网页查看"
             : "无法在新建的子区发送消息，请到网页查看";
@@ -13509,6 +13752,9 @@ export class ChannelGatewayOrchestrator {
             kind: "fallback",
             userId: params.userId,
             threadId: params.threadId,
+            threadHandle: isDmTargetAddress(params.targetAddress)
+              ? (params.threadHandle ?? null)
+              : null,
             runId: params.runId,
             platform: params.platform,
             target: params.targetAddress,
@@ -13574,6 +13820,20 @@ export class ChannelGatewayOrchestrator {
     }
 
     if (needsPartialNotice && params.threadId) {
+      const partialThreadHandle = isDmTargetAddress(params.targetAddress)
+        ? await this.resolveDmThreadHandle({
+            userId: params.userId,
+            threadId: params.threadId,
+            explicitHandle: params.threadHandle,
+            platform: params.platform,
+            isDm: true,
+            lookupBackend: params.threadHandle === undefined,
+          })
+        : null;
+      const partialLink = this.buildPublicThreadDeepLink(
+        params.threadId,
+        partialThreadHandle,
+      );
       const partialNoticeOk = await this.sendNoticeDelivery({
         deliveryKey: `notice:partial:${params.partialNoticeKeyId}`,
         userId: params.userId,
@@ -13582,7 +13842,9 @@ export class ChannelGatewayOrchestrator {
         platform: params.platform,
         target: params.targetAddress,
         inboundMessageId: params.inboundMessageId ?? null,
-        text: `后续内容未能发送，请在网页查看：${this.webBaseUrl}/chat/t/${params.threadId}`,
+        text: partialLink
+          ? `后续内容未能发送，请在网页查看：${partialLink}`
+          : "后续内容未能发送，请在网页工作区查看。",
         threadScopeKey: params.threadScopeKey ?? null,
       });
       if (!partialNoticeOk) {

@@ -11,6 +11,7 @@
 
 import { randomBytes } from "node:crypto";
 import { ChannelDeliveryError } from "../adapter.js";
+import { buildPublicThreadDeepLink } from "../../shared/sandbox-links.js";
 import { isDiscordThreadChannelType } from "./inbound.js";
 import { classifyDiscordDeliveryError, type DiscordFilePart, type RequestClient } from "./rest.js";
 import { createThreadDiscord, ensureThreadUnarchived, getDiscordChannel, sanitizeDiscordThreadName } from "./threading.js";
@@ -306,15 +307,7 @@ export async function sendMessageDiscord(
   const nonce = createDiscordMessageNonce();
   let outboundContent = params.text;
   if (fallbackDeletedMessageNotice) {
-    const cleanWebBase = params.webBaseUrl?.trim().replace(/\/+$/, "") || "";
-    const cleanTid = params.threadId?.trim() || "";
-    const webUrl =
-      cleanWebBase &&
-      cleanTid &&
-      /^https?:\/\//i.test(cleanWebBase) &&
-      !/^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/]|$)/i.test(cleanWebBase)
-        ? `${cleanWebBase}/chat/t/${encodeURIComponent(cleanTid)}`
-        : "";
+    const webUrl = buildPublicThreadDeepLink(params.webBaseUrl, params.threadId) ?? "";
     outboundContent = webUrl
       ? `原消息已删除，无法创建子区；回复已生成，请前往网页查看：${webUrl}`
       : "原消息已删除，无法创建子区；回复已生成，请前往网页工作区查看。";

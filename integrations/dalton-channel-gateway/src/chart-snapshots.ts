@@ -27,6 +27,10 @@ import {
 } from "./channels/adapter.js";
 import { buildFeishuChartSnapshotCard } from "./channels/feishu/format.js";
 import { isStaleGatewayEpochError } from "./gateway-lease.js";
+import {
+  buildPublicThreadDeepLink,
+  normalizePublicWebBaseUrl,
+} from "./shared/sandbox-links.js";
 import type { ChannelPlatform } from "./types.js";
 
 export const DEFAULT_CHART_SNAPSHOT_WAIT_TIMEOUT_MS = 20_000;
@@ -532,33 +536,18 @@ export async function extractRunChartsAndWidgetsFromReplay(params: {
   };
 }
 
-export function isPublicWebBaseUrl(webBaseUrl?: string | null): boolean {
-  const cleaned = (webBaseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!cleaned) return false;
-  if (!/^https?:\/\//i.test(cleaned)) return false;
-  if (
-    /^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/]|$)/i.test(
-      cleaned,
-    )
-  ) {
-    return false;
-  }
-  return true;
-}
-
 export function buildChartLayerDeepLink(
   webBaseUrl: string | null | undefined,
   threadId: string | null | undefined,
   chartId: string,
   layerId: string,
+  threadHandle?: string | null,
 ): string | null {
-  if (!isPublicWebBaseUrl(webBaseUrl)) return null;
-  const tid = (threadId ?? "").trim();
+  const threadUrl = buildPublicThreadDeepLink(webBaseUrl, threadId, threadHandle);
   const cid = chartId.trim();
   const lid = layerId.trim();
-  if (!tid || !cid || !lid) return null;
-  const base = webBaseUrl!.trim().replace(/\/+$/, "");
-  return `${base}/chat/t/${encodeURIComponent(tid)}?chart=${encodeURIComponent(cid)}&layer=${encodeURIComponent(lid)}`;
+  if (!threadUrl || !cid || !lid) return null;
+  return `${threadUrl}?chart=${encodeURIComponent(cid)}&layer=${encodeURIComponent(lid)}`;
 }
 
 export function buildHtmlWidgetDeepLink(
@@ -566,17 +555,18 @@ export function buildHtmlWidgetDeepLink(
   threadId: string | null | undefined,
   artifactId: string,
   monitorSlug?: string | null,
+  threadHandle?: string | null,
 ): string | null {
-  if (!isPublicWebBaseUrl(webBaseUrl)) return null;
-  const base = webBaseUrl!.trim().replace(/\/+$/, "");
+  const base = normalizePublicWebBaseUrl(webBaseUrl);
+  if (!base) return null;
   const slug = (monitorSlug ?? "").trim();
   if (slug) {
     return `${base}/monitors/${encodeURIComponent(slug)}`;
   }
-  const tid = (threadId ?? "").trim();
+  const threadUrl = buildPublicThreadDeepLink(base, threadId, threadHandle);
   const aid = artifactId.trim();
-  if (!tid || !aid) return null;
-  return `${base}/chat/t/${encodeURIComponent(tid)}?widget=${encodeURIComponent(aid)}`;
+  if (!threadUrl || !aid) return null;
+  return `${threadUrl}?widget=${encodeURIComponent(aid)}`;
 }
 
 export function buildDiscordLinkButtonRow(
@@ -961,6 +951,7 @@ export interface DeliverChartsAndWidgetsParams {
   webBaseUrl?: string | null;
   userId: string;
   threadId: string | null;
+  threadHandle?: string | null;
   runId: string;
   platform: ChannelPlatform;
   targetAddress: string;
@@ -1213,6 +1204,7 @@ export async function deliverTurnChartsAndWidgets(
   const deliveryAttempt =
     typeof claim.delivery_attempt === "number" ? claim.delivery_attempt : undefined;
   const isDm = isDmTargetAddress(effectiveTarget);
+  const effectiveThreadHandle = isDm ? (params.threadHandle?.trim() || null) : null;
   const externalTopicId = claim.external_topic_id ?? null;
   const replyToMessageId =
     !isDm && params.platform === "feishu"
@@ -1535,6 +1527,7 @@ export async function deliverTurnChartsAndWidgets(
       params.threadId,
       chart.chartId,
       chart.layerId,
+      effectiveThreadHandle,
     );
     const snap = waited.snapshotsByKey.get(
       chartLayerCompositeKey(chart.chartId, chart.layerId),
@@ -1596,6 +1589,7 @@ export async function deliverTurnChartsAndWidgets(
       params.threadId,
       widget.artifactId,
       widget.monitorSlug,
+      effectiveThreadHandle,
     );
     const outcome = await sendChartOrWidgetItem({
       title: "交互组件",
