@@ -391,8 +391,8 @@ def _resolve_in_memory_dalton_meta() -> Mapping[str, Any]:
 
 
 def _validate_assist_fallback_models(raw: str) -> tuple[str | None, str | None]:
-    """Validate comma-separated assist fallback models against non-contributor catalog entries."""
-    from src.dalton.llm.role_policy import is_forbidden_for_roles
+    """Validate comma-separated assist fallback models against eligible catalog entries."""
+    from src.dalton.llm.role_policy import is_assist_fallback_eligible
     from src.dalton.services.team_model_catalog.billing import (
         _SCOPED_DALTON_META,
         bind_billing_dalton_meta,
@@ -411,7 +411,7 @@ def _validate_assist_fallback_models(raw: str) -> tuple[str | None, str | None]:
         deduped: list[str] = []
         seen: set[str] = set()
         for item in items:
-            if is_forbidden_for_roles(item):
+            if not is_assist_fallback_eligible(item):
                 return None, "forbidden_model_variant"
             if catalog_models and item not in catalog_models:
                 return None, "unknown_model"

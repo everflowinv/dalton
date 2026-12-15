@@ -1320,7 +1320,7 @@ export interface TeamCatalogDaltonMeta {
   family?: string | null;
   billing?: TeamCatalogBillingMode | null;
   tool_calling?: boolean | null;
-  forbidden_for_roles?: string[] | null;
+  forbidden_for_roles?: string[] | boolean | null;
   notional_pricing?: TeamCatalogPricingCard | null;
   notional_ref?: string | null;
   series?: string | null;
@@ -1358,6 +1358,8 @@ export interface TeamCatalogModelItem {
   pricing: TeamCatalogPricingCard | null;
   pricing_meta: TeamCatalogPricingMeta | null;
   dalton_meta: TeamCatalogDaltonMeta;
+  /** Backend-computed eligibility for `DALTON_ASSIST_FALLBACK_MODEL` (excludes role-forbidden and Claude Code models). */
+  assist_fallback_eligible?: boolean;
   /** Backend-resolved billing mode ("cash" | "subscription"). */
   billing_resolved?: TeamCatalogBillingMode | null;
   /** Backend-resolved notional pricing card (inline or via notional_ref). */

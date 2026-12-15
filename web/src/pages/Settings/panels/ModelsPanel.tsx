@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'; // DALTON-HOOK(settings-reorg)
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutationState } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Search, Pin } from 'lucide-react';
+import { Search, Pin } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { Button } from '@/components/ui/button';
-import { Disclosure } from '@/components/ui/Disclosure';
 import { cn } from '@/lib/utils';
 import { Select } from '@/components/ui/select';
 import { SkeletonBar } from '@/components/ui/skeleton';
@@ -238,27 +236,10 @@ export function ModelsPanel() {
   };
   const defaultModelScope = readDefaultModelScope(prefsData);
 
-  // DALTON-HOOK(settings-reorg): collapse background model routing by default under Advanced, fail closed on pending/error team-credentials read
+  // DALTON-HOOK(settings-reorg): fail closed on pending/error team-credentials read for personal ModelAccess scope
   const { isShared: isTeamShared, callerTierPending, callerTierError } = useTeamCredentials();
   const accessPending = isDaltonAuth && callerTierPending === true;
   const usePersonalAccessScope = isDaltonAuth && (isTeamShared || callerTierError === true);
-  const { hash: activeHash } = useLocation();
-  // DALTON-HOOK(settings-reorg): auto-expand folded advanced block when navigating directly to tuning or routing anchors
-  const routingAnchorSet = useMemo(
-    () =>
-      new Set([
-        `#${SETTINGS.accountDefaults.anchor}`,
-        `#${SETTINGS.perModel.anchor}`,
-        `#${SETTINGS.daltonRouting.anchor}`,
-      ]),
-    [],
-  );
-  const [daltonRoutingOpen, setDaltonRoutingOpen] = useState(() => routingAnchorSet.has(activeHash));
-  useEffect(() => {
-    if (routingAnchorSet.has(activeHash)) {
-      setDaltonRoutingOpen(true);
-    }
-  }, [activeHash, routingAnchorSet]);
 
   // Close starred-model picker on click outside
   useEffect(() => {
@@ -531,6 +512,31 @@ export function ModelsPanel() {
 
       {isAdvanced && (
         <>
+          <SettingsGroup title={t(SETTINGS.accountDefaults.labelKey)}>
+            <SettingsCardBody id={SETTINGS.accountDefaults.anchor}>
+              <AccountTuningDefaults
+                metadata={modelMetadata}
+                validModelNames={validModelNames}
+                compactionProfiles={compactionProfiles}
+              />
+            </SettingsCardBody>
+          </SettingsGroup>
+
+          <SettingsGroup title={t(SETTINGS.perModel.labelKey)}>
+            <SettingsCardBody id={SETTINGS.perModel.anchor}>
+              {/* DALTON-HOOK(antigravity-series): pass seriesCatalog to PerModelMatrix */}
+              <PerModelMatrix
+                metadata={modelMetadata}
+                validModelNames={validModelNames}
+                compactionProfiles={compactionProfiles}
+                pinnedGuidance={hookSystemDefaults?.prompt_guidance ?? null}
+                seriesCatalog={seriesCatalog}
+                rawMetadata={rawMetadata}
+                customModels={customModels}
+              />
+            </SettingsCardBody>
+          </SettingsGroup>
+
           <SettingsGroup title={t(SETTINGS.routing.labelKey)}>
             {/* DALTON-HOOK(antigravity-series): pass seriesCatalog, missingLabel & series pickers to Routing controls */}
             <SettingsCardBody id={SETTINGS.routing.anchor} className="flex flex-col gap-4">
@@ -618,76 +624,6 @@ export function ModelsPanel() {
                 </p>
               )}
             </SettingsCardBody>
-          </SettingsGroup>
-
-          {/* DALTON-HOOK(settings-reorg): collapsed-by-default group combining account defaults and per-model tuning */}
-          <SettingsGroup
-            id={SETTINGS.daltonRouting.anchor}
-            title={t('settings:modelTuning.daltonHeading')}
-            description={t('settings:modelTuning.daltonRoutingDesc')}
-            action={
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                aria-expanded={daltonRoutingOpen}
-                onClick={() => setDaltonRoutingOpen((open) => !open)}
-                data-testid="dalton-routing-toggle"
-              >
-                {daltonRoutingOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {t(
-                    daltonRoutingOpen
-                      ? 'settings:modelTuning.collapseGroup'
-                      : 'settings:modelTuning.expandGroup',
-                  )}
-                </span>
-              </Button>
-            }
-          >
-            <Disclosure open={daltonRoutingOpen}>
-              <SettingsCardBody className="flex flex-col gap-5">
-                {/* DALTON-HOOK(settings-reorg): keep account defaults & compaction presets folded inside the advanced group */}
-                <div
-                  id={SETTINGS.accountDefaults.anchor}
-                  className="space-y-3 border-b pb-4"
-                  style={{ borderColor: 'var(--color-border-muted)' }}
-                >
-                  <div className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                    {t(SETTINGS.accountDefaults.labelKey)}
-                  </div>
-                  <AccountTuningDefaults
-                    metadata={modelMetadata}
-                    validModelNames={validModelNames}
-                    compactionProfiles={compactionProfiles}
-                  />
-                </div>
-                <div
-                  id={SETTINGS.perModel.anchor}
-                  className="space-y-3 border-b pb-4"
-                  style={{ borderColor: 'var(--color-border-muted)' }}
-                >
-                  <div className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                    {t(SETTINGS.perModel.labelKey)}
-                  </div>
-                  {/* DALTON-HOOK(antigravity-series): pass seriesCatalog to PerModelMatrix */}
-                  <PerModelMatrix
-                    metadata={modelMetadata}
-                    validModelNames={validModelNames}
-                    compactionProfiles={compactionProfiles}
-                    pinnedGuidance={hookSystemDefaults?.prompt_guidance ?? null}
-                    seriesCatalog={seriesCatalog}
-                    rawMetadata={rawMetadata}
-                    customModels={customModels}
-                  />
-                </div>
-              </SettingsCardBody>
-            </Disclosure>
           </SettingsGroup>
         </>
       )}

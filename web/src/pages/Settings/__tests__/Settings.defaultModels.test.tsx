@@ -368,12 +368,15 @@ describe('Settings: Auto defaults', () => {
 });
 
 // DALTON-HOOK(settings-reorg): background-task models follow the deployment for every member,
-// so the advanced group holds account defaults and per-model settings only.
+// so the single advanced layer holds account defaults, per-model settings, and routing only.
 describe('Settings: advanced group without background-task model pickers', () => {
   it('shows no background-task model controls once expanded', async () => {
     localStorage.setItem('settings:modelMode', 'advanced');
     renderModelTab();
-    fireEvent.click(await screen.findByTestId('dalton-routing-toggle'));
+    await screen.findByRole('combobox', { name: 'Web fetch model' });
+    expect(document.getElementById('account-defaults')).toBeInTheDocument();
+    expect(document.getElementById('per-model')).toBeInTheDocument();
+    expect(screen.queryByTestId('dalton-routing-toggle')).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Figure audit model' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Language review model' })).toBeNull();
     expect(screen.queryByTestId('dalton-audit-timeout-input')).toBeNull();
@@ -485,20 +488,24 @@ describe('payers in the default fallbacks and favorites', () => {
     expect(chip).toHaveTextContent('Your key');
   });
 
-  // DALTON-HOOK(settings-reorg): verify AccountDefaults + PerModelMatrix live inside the single collapsed advanced group with Expand/Collapse
-  it('folds account defaults & per-model matrix into the single collapsed group with Expand/Collapse toggle', () => {
-    localStorage.setItem('settings:modelMode', 'advanced');
+  // DALTON-HOOK(settings-reorg): verify single-layer Advanced toggle reveals routing, account defaults & per-model matrix directly with no nested fold
+  it('reveals account defaults, per-model matrix, and routing behind the single Advanced toggle', () => {
     renderModelTab();
 
-    const toggle = screen.getByTestId('dalton-routing-toggle');
-    expect(toggle).toHaveTextContent('Expand');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById('account-defaults')).toBeNull();
+    expect(document.getElementById('per-model')).toBeNull();
+    expect(document.getElementById('routing')).toBeNull();
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent('Collapse');
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const advancedSwitch = screen.getByRole('switch', { name: /Advanced model settings/i });
+    expect(advancedSwitch).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(advancedSwitch);
+    expect(advancedSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(localStorage.getItem('settings:modelMode')).toBe('advanced');
     expect(document.getElementById('account-defaults')).toBeInTheDocument();
     expect(document.getElementById('per-model')).toBeInTheDocument();
+    expect(document.getElementById('routing')).toBeInTheDocument();
+    expect(screen.queryByTestId('dalton-routing-toggle')).toBeNull();
   });
 
   // DALTON-HOOK(settings-reorg): ModelAccess on personal Models tab shows skeleton while loading and fails closed to personal-only on error

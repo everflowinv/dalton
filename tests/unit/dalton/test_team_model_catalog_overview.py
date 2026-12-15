@@ -1906,3 +1906,49 @@ def test_catalog_middleware_confirms_on_thread_and_preference_writes_only(
     assert _confirm_calls("PUT", "/api/v1/users/me/preferences") >= 1
     assert _confirm_calls("GET", "/api/v1/threads/th-1") == 0
     assert _confirm_calls("POST", "/api/v1/workspaces") == 0
+
+
+def test_overview_emits_assist_fallback_eligible_excluding_claude_code_and_forbidden_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Overview exposes backend-computed `assist_fallback_eligible` matching save validation."""
+    upstream_models = _sample_upstream_models()
+    upstream_models["claude-sonnet-code"] = {
+        "model_id": "claude-sonnet-code",
+        "provider": "claude-code",
+        "display_name": "Claude Code Sonnet",
+        "visible": True,
+        "context": 200000,
+        "input_modalities": ["text"],
+    }
+    upstream_models["claude-contributor"] = {
+        "model_id": "claude-contributor",
+        "provider": "anthropic",
+        "display_name": "Contributor Variant",
+        "visible": True,
+        "context": 200000,
+        "input_modalities": ["text"],
+    }
+    upstream_providers = _sample_upstream_providers()
+    upstream_providers["provider_config"]["claude-code"] = {
+        "display_name": "Claude Code",
+        "sdk": "claude-code",
+        "access_type": "oauth",
+    }
+    compiled = compile_catalog_from_payload(
+        compiled_mod.empty_catalog_payload(),
+        revision=5,
+        native_overlay_override={
+            "claude-contributor": {"forbidden_for_roles": True},
+        },
+        upstream_models_override=upstream_models,
+        upstream_providers_override=upstream_providers,
+    )
+    compiled_mod.cache_compiled_catalog(compiled)
+    _patch_overview_dependencies(monkeypatch, compiled)
+
+    overview = asyncio.run(service_mod.get_team_catalog_overview())
+    by_key = {item["model_key"]: item for item in overview["models"]}
+    assert by_key["gpt-5"]["assist_fallback_eligible"] is True
+    assert by_key["claude-sonnet-code"]["assist_fallback_eligible"] is False
+    assert by_key["claude-contributor"]["assist_fallback_eligible"] is False

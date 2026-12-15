@@ -621,77 +621,82 @@ async def get_team_catalog_overview() -> dict[str, Any]:
         else {}
     )
 
+    from src.dalton.llm.role_policy import is_assist_fallback_eligible
+    from src.dalton.services.team_model_catalog.billing import bind_billing_dalton_meta
+
     items: list[dict[str, Any]] = []
-    for key, entry in (mc.llm_config or {}).items():
-        if not isinstance(entry, Mapping):
-            continue
-        prov = str(entry.get("provider") or "")
-        prov_info = mc.get_provider_info(prov)
-        model_id = str(entry.get("model_id") or key)
-        meta_entry = compiled.dalton_meta.get(key) or {}
-        view = compiled.model_view.get(key) or {}
-        cash_card = mc.get_model_info(prov, model_id) or _find_provider_pricing_card(
-            mc, prov, model_id
-        )
-        raw_aliases = (cash_card or {}).get("alias") if isinstance(cash_card, Mapping) else None
-        aliases = (
-            [str(a).strip() for a in raw_aliases if isinstance(a, str) and str(a).strip()]
-            if isinstance(raw_aliases, list)
-            else []
-        )
-        bound_out: dict[str, Any] | None = None
-        if key in compiled_bounds:
-            b_model, b_times = compiled_bounds[key]
-            bound_out = {"model": str(b_model), "times": float(b_times)}
-        elif key in raw_db_bounds and isinstance(raw_db_bounds[key], Mapping):
-            raw_b = raw_db_bounds[key]
-            if (
-                isinstance(raw_b.get("model"), str)
-                and raw_b["model"].strip()
-                and isinstance(raw_b.get("times"), (int, float))
-                and not isinstance(raw_b.get("times"), bool)
-            ):
-                bound_out = {"model": raw_b["model"].strip(), "times": float(raw_b["times"])}
-        is_variant = bool(prov_info.get("catalog_defined"))
-        source = "team_added" if key in db_models else ("team_overridden" if key in db_overrides else "factory")
-        prompt_guidance = entry.get("prompt_guidance")
-        items.append(
-            {
-                "model_key": key,
-                "model_id": model_id,
-                "provider": prov,
-                "provider_sdk": prov_info.get("sdk"),
-                "provider_display_name": prov_info.get("display_name") or prov,
-                "provider_connected": prov in connected_providers,
-                "catalog_defined_provider": is_variant,
-                "display_name": entry["display_name"],
-                "visible": entry.get("visible", True) is not False,
-                "source": source,
-                "status": "visible" if entry.get("visible", True) is not False else "hidden",
-                "intelligence": entry.get("intelligence"),
-                "speed": entry.get("speed"),
-                "plain_language": entry.get("plain_language"),
-                "context": entry.get("context"),
-                "compaction_profile": entry.get("compaction_profile"),
-                "input_modalities": entry.get("input_modalities") or ["text"],
-                "reasoning": entry.get("reasoning"),
-                "parameters": _sanitize_public_parameters(entry.get("parameters")),
-                "prompt_guidance": prompt_guidance if isinstance(prompt_guidance, str) else None,
-                "task_costs_bound": bound_out,
-                "alias": aliases or None,
-                "pricing": (cash_card or {}).get("pricing") if isinstance(cash_card, Mapping) else None,
-                "pricing_meta": (cash_card or {}).get("pricing_meta") if isinstance(cash_card, Mapping) else None,
-                "dalton_meta": meta_entry,
-                "billing_resolved": view.get("billing"),
-                "notional_pricing_resolved": (
-                    copy.deepcopy(dict(view["notional_pricing"]))
-                    if isinstance(view.get("notional_pricing"), Mapping)
-                    else None
-                ),
-                "notional_from": view.get("notional_from"),
-                "price_source": view.get("price_source"),
-            }
-        )
+    with bind_billing_dalton_meta(compiled.dalton_meta):
+        for key, entry in (mc.llm_config or {}).items():
+            if not isinstance(entry, Mapping):
+                continue
+            prov = str(entry.get("provider") or "")
+            prov_info = mc.get_provider_info(prov)
+            model_id = str(entry.get("model_id") or key)
+            meta_entry = compiled.dalton_meta.get(key) or {}
+            view = compiled.model_view.get(key) or {}
+            cash_card = mc.get_model_info(prov, model_id) or _find_provider_pricing_card(
+                mc, prov, model_id
+            )
+            raw_aliases = (cash_card or {}).get("alias") if isinstance(cash_card, Mapping) else None
+            aliases = (
+                [str(a).strip() for a in raw_aliases if isinstance(a, str) and str(a).strip()]
+                if isinstance(raw_aliases, list)
+                else []
+            )
+            bound_out: dict[str, Any] | None = None
+            if key in compiled_bounds:
+                b_model, b_times = compiled_bounds[key]
+                bound_out = {"model": str(b_model), "times": float(b_times)}
+            elif key in raw_db_bounds and isinstance(raw_db_bounds[key], Mapping):
+                raw_b = raw_db_bounds[key]
+                if (
+                    isinstance(raw_b.get("model"), str)
+                    and raw_b["model"].strip()
+                    and isinstance(raw_b.get("times"), (int, float))
+                    and not isinstance(raw_b.get("times"), bool)
+                ):
+                    bound_out = {"model": raw_b["model"].strip(), "times": float(raw_b["times"])}
+            is_variant = bool(prov_info.get("catalog_defined"))
+            source = "team_added" if key in db_models else ("team_overridden" if key in db_overrides else "factory")
+            prompt_guidance = entry.get("prompt_guidance")
+            items.append(
+                {
+                    "model_key": key,
+                    "model_id": model_id,
+                    "provider": prov,
+                    "provider_sdk": prov_info.get("sdk"),
+                    "provider_display_name": prov_info.get("display_name") or prov,
+                    "provider_connected": prov in connected_providers,
+                    "catalog_defined_provider": is_variant,
+                    "display_name": entry["display_name"],
+                    "visible": entry.get("visible", True) is not False,
+                    "source": source,
+                    "status": "visible" if entry.get("visible", True) is not False else "hidden",
+                    "intelligence": entry.get("intelligence"),
+                    "speed": entry.get("speed"),
+                    "plain_language": entry.get("plain_language"),
+                    "context": entry.get("context"),
+                    "compaction_profile": entry.get("compaction_profile"),
+                    "input_modalities": entry.get("input_modalities") or ["text"],
+                    "reasoning": entry.get("reasoning"),
+                    "parameters": _sanitize_public_parameters(entry.get("parameters")),
+                    "prompt_guidance": prompt_guidance if isinstance(prompt_guidance, str) else None,
+                    "task_costs_bound": bound_out,
+                    "alias": aliases or None,
+                    "pricing": (cash_card or {}).get("pricing") if isinstance(cash_card, Mapping) else None,
+                    "pricing_meta": (cash_card or {}).get("pricing_meta") if isinstance(cash_card, Mapping) else None,
+                    "dalton_meta": meta_entry,
+                    "assist_fallback_eligible": is_assist_fallback_eligible(key),
+                    "billing_resolved": view.get("billing"),
+                    "notional_pricing_resolved": (
+                        copy.deepcopy(dict(view["notional_pricing"]))
+                        if isinstance(view.get("notional_pricing"), Mapping)
+                        else None
+                    ),
+                    "notional_from": view.get("notional_from"),
+                    "price_source": view.get("price_source"),
+                }
+            )
 
     retired_items: list[dict[str, Any]] = []
     for rec in (compiled.payload.get("retired") or []):
