@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(drive-feature-gate)
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import i18n from '@/i18n';
@@ -24,11 +25,14 @@ beforeAll(() => loadIntroScenes(INTRO_VISUALS));
 
 /** Renders the modal, and lets it suspend on its load and retry once that is in. */
 async function renderIntro(shown: PageIntroDef = intro, onClose = vi.fn(), onAbandon = vi.fn()) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }); // DALTON-HOOK(drive-feature-gate)
   await act(async () => {
     render(
-      <Suspense fallback={null}>
-        <PageIntroModal intro={shown} onClose={onClose} onAbandon={onAbandon} />
-      </Suspense>
+      <QueryClientProvider client={queryClient}>
+        <Suspense fallback={null}>
+          <PageIntroModal intro={shown} onClose={onClose} onAbandon={onAbandon} />
+        </Suspense>
+      </QueryClientProvider>
     );
   });
   return { onClose, onAbandon };

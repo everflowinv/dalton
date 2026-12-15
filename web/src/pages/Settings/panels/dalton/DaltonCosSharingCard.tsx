@@ -31,6 +31,8 @@ export interface DaltonSettingVisibilityContext {
   isSingleUserOss?: boolean;
   /** The wakeups switch is drawn: the person may set the flag themselves. */
   wakeupsSettable?: boolean;
+  /** Whether artifact publishing / inline comments are enabled (`useCapabilities().artifactCommentsEnabled`). */
+  artifactCommentsEnabled?: boolean;
 }
 
 export interface UserSharingSettingsResponse {

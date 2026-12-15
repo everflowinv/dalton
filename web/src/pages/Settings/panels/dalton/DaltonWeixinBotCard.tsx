@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useInRouterContext } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ import {
   type DaltonWeixinAdminMemberItem,
   type DaltonWeixinAdminUnbindReason,
 } from '@/pages/Settings/utils/daltonApi';
+import { buildDaltonMemberNameMap, useDaltonMembersQuery } from './DaltonMembersCard';
 import {
   DaltonInlineNotice,
   DaltonItemRow,
@@ -96,6 +97,12 @@ function pendingStageLabel(stage: string | null | undefined, t: (key: string) =>
   return key ? t(key) : t('dalton.weixinBot.stageWait');
 }
 
+function shortUserId(userId: string): string {
+  const trimmed = userId.trim();
+  if (trimmed.length <= 12) return trimmed;
+  return `${trimmed.slice(0, 8)}…`;
+}
+
 function ManageOwnWeixinLink({ label }: { label: string }) {
   const inRouter = useInRouterContext();
   const className =
@@ -151,6 +158,23 @@ export function DaltonWeixinBotCard() {
     enabled: isAdmin && canWeixin,
     retry: false,
   });
+
+  const membersQuery = useDaltonMembersQuery(
+    isAdmin && canWeixin && Boolean(overviewQuery.data?.audit_logs.length),
+  );
+
+  const memberNameById = useMemo(() => {
+    const map = buildDaltonMemberNameMap(membersQuery.data);
+    for (const acc of overviewQuery.data?.accounts ?? []) {
+      const label = acc.user_name || acc.user_email;
+      if (label && !map.has(acc.user_id)) {
+        map.set(acc.user_id, label);
+      }
+    }
+    return map;
+  }, [membersQuery.data, overviewQuery.data?.accounts]);
+
+  const resolveAuditUser = (id: string) => memberNameById.get(id) ?? shortUserId(id);
 
   const configMutation = useMutation({
     mutationFn: updateDaltonWeixinAdminConfig,
@@ -513,11 +537,11 @@ export function DaltonWeixinBotCard() {
                       <div style={{ color: 'var(--color-text-tertiary)' }}>
                         {entry.target_user_id
                           ? t('dalton.weixinBot.auditActorTarget', {
-                              operator: entry.operator_user_id,
-                              target: entry.target_user_id,
+                              operator: resolveAuditUser(entry.operator_user_id),
+                              target: resolveAuditUser(entry.target_user_id),
                             })
                           : t('dalton.weixinBot.auditActorOnly', {
-                              operator: entry.operator_user_id,
+                              operator: resolveAuditUser(entry.operator_user_id),
                             })}
                       </div>
                     </div>

@@ -513,6 +513,9 @@
   "claudeConnectFailed": "Failed to initiate Claude OAuth",
   "claudeOpenAgain": "Open authorize page again",
   "dalton": {
+    "invites": {
+      "copyFailed": "Couldn't copy invite link"
+    },
     "mcpConsent": {
       "submitError": "Could not submit authorization. Please return to your client and try again.",
       "authRequired": "Please sign in again to complete authorization.",

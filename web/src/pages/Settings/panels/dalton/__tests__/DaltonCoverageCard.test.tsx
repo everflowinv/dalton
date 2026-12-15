@@ -426,7 +426,10 @@ describe('DaltonCoverageCard', () => {
     h.colleagueSharing = true;
     h.unitsLoading = true;
     const loading = renderCard();
-    expect(screen.queryByTestId('dalton-coverage-card')).not.toBeInTheDocument();
+    const loadingCard = screen.getByTestId('dalton-coverage-card');
+    expect(loadingCard).toBeInTheDocument();
+    expect(loadingCard).toHaveAttribute('id', 'dalton-coverage');
+    expect(screen.getByText('dalton.common.loading')).toBeInTheDocument();
     loading.unmount();
 
     h.unitsLoading = false;

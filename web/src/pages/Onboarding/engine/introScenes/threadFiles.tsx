@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useFeatureEnabled } from '@/hooks/useFeatures'; // DALTON-HOOK(drive-feature-gate)
 import type { BaseIntroVisualId } from '../../registry';
 import { BarChart, type Bar } from './charts';
 import { CLOSE, Camera, REST, shot, type Shot } from './camera';
@@ -173,6 +174,7 @@ function TreeColumn({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const driveEnabled = useFeatureEnabled('drive'); // DALTON-HOOK(drive-feature-gate)
   return (
     <div
       className={cn('flex flex-col overflow-hidden', width == null && 'flex-1')}
@@ -180,7 +182,7 @@ function TreeColumn({
     >
       <div className="flex min-w-[148px] flex-1 flex-col">
         <div className="flex items-center gap-px px-[3.5px] pb-[2.5px] pt-[3.5px]">
-          {TREE_TOOLS.map((icon, i) => (
+          {TREE_TOOLS.filter((icon) => driveEnabled || icon !== HardDrive).map((icon, i) => ( // DALTON-HOOK(drive-feature-gate)
             <TreeTool key={i} icon={icon} />
           ))}
           <span className="ml-auto" />
@@ -217,7 +219,7 @@ function TreeColumn({
           style={{ borderColor: 'var(--color-border-muted)' }}
         >
           <StoreRow icon={BookMarked} name={t('filePanel:tabs.memory')} />
-          <StoreRow icon={HardDrive} name={t('filePanel:tabs.drive')} />
+          {driveEnabled && <StoreRow icon={HardDrive} name={t('filePanel:tabs.drive')} />}{/* DALTON-HOOK(drive-feature-gate) */}
           <StoreRow icon={CandlestickChart} name={t('filePanel:chartTab')} />
         </div>
         <div className="flex flex-col">{children}</div>

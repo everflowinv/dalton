@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- entry file, not a module */
 import { StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(drive-feature-gate)
 import i18n, { initI18n } from '@/i18n';
 import { applyCardStyle, CARD_STYLES, getCardStyle, setCardStyle } from '@/lib/cardStyle';
 import { switchLocale } from '@/lib/locale';
@@ -189,13 +190,18 @@ const cardStyleParam = CARD_STYLES.find((s) => s === params.get('cardStyle'));
 if (cardStyleParam) setCardStyle(cardStyleParam);
 else applyCardStyle(getCardStyle());
 
+const previewQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }); // DALTON-HOOK(drive-feature-gate)
+
 void Promise.all([
   initI18n().then(() => i18n.loadNamespaces('intros')),
   loadIntroScenes(INTRO_VISUALS),
 ]).then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Preview />
+      {/* DALTON-HOOK(drive-feature-gate) */}
+      <QueryClientProvider client={previewQueryClient}>
+        <Preview />
+      </QueryClientProvider>
     </StrictMode>
   ),
 );

@@ -19,6 +19,7 @@ import { artifactPathKey } from '@/hooks/useArtifact';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useLocale } from '@/hooks/useLocale';
 import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
+import { copyMonitorShareLink } from '@/lib/dalton/monitorShareLink'; // DALTON-HOOK(monitors)
 import { formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
@@ -251,16 +252,8 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
     ? monitorShareUrl(monitor.slug, monitor.visibility)
     : monitorPermalink(slug);
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(permalink);
-      setCopied(true);
-      toast({ description: t('monitors:linkCopied') });
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast({ description: permalink });
-    }
-  };
+  // DALTON-HOOK(monitors): shared copy helper (clipboard, copied state, failure toast)
+  const copyLink = () => copyMonitorShareLink(permalink, setCopied, t('monitors:copyLinkFailed'), t('monitors:linkCopied'));
 
   const handleDownloadMarkdown = () => {
     if (!activeVersionPrefix) return;
@@ -618,7 +611,7 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
       {canEditVisibility && (
         <MonitorVisibilityDialog
           open={visibilityDialogOpen}
-          monitor={monitor}
+          target={{ kind: 'monitor', item: monitor }}
           onClose={() => setVisibilityDialogOpen(false)}
         />
       )}

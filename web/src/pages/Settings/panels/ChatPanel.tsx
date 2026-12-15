@@ -21,6 +21,7 @@ import { AgentPanel } from './AgentPanel';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { DaltonCosSharingCard, isDaltonCosSharingSettingVisible } from './dalton/DaltonCosSharingCard';
 import { DaltonHomeTeamMemoryCard, isDaltonHomeTeamMemorySettingVisible } from './dalton/DaltonHomeTeamMemoryCard';
+import { canShowDaltonArtifactCommentSettings } from './dalton/settingsVisibility'; // DALTON-HOOK(artifact-comments-gate)
 
 /** Chat: how a reply streams in, what the transcript shows while it runs and
  *  where the view goes meanwhile, and the composer's voice input. */
@@ -99,7 +100,8 @@ export function ChatPanel() {
 
       {/* DALTON-HOOK(settings-reorg): merged Agent, Artifacts, and collaboration controls */}
       <AgentPanel />
-      <ArtifactsPanel />
+      {/* DALTON-HOOK(artifact-comments-gate): hide inline-comment preferences when artifact publishing is disabled */}
+      {canShowDaltonArtifactCommentSettings(daltonVisibility) && <ArtifactsPanel />}
       {isDaltonCosSharingSettingVisible(daltonVisibility) && (
         <DaltonCosSharingCard ctx={daltonVisibility} />
       )}

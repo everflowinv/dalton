@@ -612,6 +612,9 @@
   "claudeConnectFailed": "启动 Claude OAuth 失败",
   "claudeOpenAgain": "重新打开授权页面",
   "dalton": {
+    "invites": {
+      "copyFailed": "无法复制邀请链接"
+    },
     "mcpConsent": {
       "submitError": "授权提交失败，请返回客户端重试。",
       "authRequired": "请重新登录后继续完成授权。",

@@ -207,13 +207,14 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
     }
   }
 
+  // DALTON-HOOK(sandbox-i18n): localize sandbox settings tab labels
   const tabs = [
-    { key: 'overview', label: 'Overview' },
-    { key: 'mcp', label: 'MCP' },
-    { key: 'skills', label: 'Skills' },
-    { key: 'storage', label: 'Storage' },
-    { key: 'packages', label: 'Packages' },
-    { key: 'tools', label: 'Runtime' },
+    { key: 'overview', label: t('filePanel:sandboxSettings.tabs.overview') },
+    { key: 'mcp', label: t('filePanel:sandboxSettings.tabs.mcp') },
+    { key: 'skills', label: t('filePanel:sandboxSettings.tabs.skills') },
+    { key: 'storage', label: t('filePanel:sandboxSettings.tabs.storage') },
+    { key: 'packages', label: t('filePanel:sandboxSettings.tabs.packages') },
+    { key: 'tools', label: t('filePanel:sandboxSettings.tabs.runtime') },
   ];
 
   // Canonical value only. Provider synonyms are the API's job to translate — see
@@ -279,7 +280,8 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
                 onToggleBreakdown={() => setShowDirBreakdown(!showDirBreakdown)}
               />
             ) : (
-              <OfflineTabPlaceholder tabName="storage" />
+              // DALTON-HOOK(sandbox-i18n): pass localized tab name to offline placeholder
+              <OfflineTabPlaceholder tabName={t('filePanel:sandboxSettings.tabs.storage')} />
             )
           )}
           {activeTab === 'packages' && (
@@ -291,7 +293,8 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
                 onInstalled={loadStats}
               />
             ) : (
-              <OfflineTabPlaceholder tabName="packages" />
+              // DALTON-HOOK(sandbox-i18n)
+              <OfflineTabPlaceholder tabName={t('filePanel:sandboxSettings.tabs.packages')} />
             )
           )}
           {activeTab === 'tools' && (
@@ -303,7 +306,8 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
                 onRefresh={handleRefresh}
               />
             ) : (
-              <OfflineTabPlaceholder tabName="runtime" />
+              // DALTON-HOOK(sandbox-i18n)
+              <OfflineTabPlaceholder tabName={t('filePanel:sandboxSettings.tabs.runtime')} />
             )
           )}
         </>
@@ -414,6 +418,7 @@ export function SandboxSettingsContent({ workspaceId }: { workspaceId: string })
  * SandboxSettingsPanel -- full-screen overlay showing sandbox details.
  */
 export default function SandboxSettingsPanel({ onClose, workspaceId }: SandboxSettingsPanelProps) {
+  const { t } = useTranslation(); // DALTON-HOOK(sandbox-i18n)
   const titleId = useId();
   const dialogRef = useDialogA11y<HTMLDivElement>(onClose);
   const backdrop = useBackdropDismiss<HTMLDivElement>(onClose);
@@ -444,14 +449,14 @@ export default function SandboxSettingsPanel({ onClose, workspaceId }: SandboxSe
           onClick={onClose}
           className="absolute top-4 right-4 p-1 rounded-full transition-colors hover:bg-foreground/10"
           style={{ color: 'var(--color-text-primary)' }}
-          aria-label="Close"
+          aria-label={t('common.close')}
         >
           <X className="h-5 w-5" />
         </button>
 
-        {/* Title */}
+        {/* Title — DALTON-HOOK(sandbox-i18n) */}
         <h2 id={titleId} className="text-xl font-semibold mb-6" style={{ color: 'var(--color-text-primary)' }}>
-          Sandbox Settings
+          {t('filePanel:sandboxSettings.title')}
         </h2>
 
         <SandboxSettingsContent workspaceId={workspaceId} />
@@ -463,6 +468,7 @@ export default function SandboxSettingsPanel({ onClose, workspaceId }: SandboxSe
 /** Panel-level load failure. Not `ListError`: this one owns the retry that is
  *  the only way back — nothing polls the stats endpoint. */
 function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation(); // DALTON-HOOK(sandbox-i18n)
   return (
     <div className="flex flex-col items-center gap-4 py-8">
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{message}</p>
@@ -471,12 +477,13 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
         className="px-4 py-2 text-sm rounded-md transition-colors hover:bg-foreground/10"
         style={{ color: 'var(--color-text-primary)', border: '1px solid var(--color-border-elevated)' }}
       >
-        Retry
+        {t('common.retry')}
       </button>
     </div>
   );
 }
 
 function OfflineTabPlaceholder({ tabName }: { tabName: string }) {
-  return <ListEmpty>Start the workspace to view {tabName}</ListEmpty>;
+  const { t } = useTranslation(); // DALTON-HOOK(sandbox-i18n)
+  return <ListEmpty>{t('filePanel:sandboxSettings.offlinePlaceholder', { tab: tabName })}</ListEmpty>;
 }

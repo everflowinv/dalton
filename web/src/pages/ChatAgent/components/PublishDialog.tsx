@@ -60,7 +60,8 @@ import {
   type MonitorVisibility,
   type SharedDocumentSummary,
 } from '@/pages/Monitors/api';
-import { resolvePublishStatus } from '@/lib/dalton/publishStatus';
+import { copyMonitorShareLink } from '@/lib/dalton/monitorShareLink'; // DALTON-HOOK(monitors)
+import { resolvePublishStatus } from '@/lib/dalton/publishStatus'; // DALTON-HOOK(monitors)
 // DALTON-HOOK(colleague-access): publish-response auto-publish pause tokens kept for this browser session
 import {
   deletePendingPauseToken,
@@ -961,10 +962,8 @@ function PublishReview({ open, workspaceId, path, busyRef, onClose, unshareOnly 
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready' || latest.isExternal || !latest.canActAsOwner) return;
     if (existingMonitor) {
-      void navigator.clipboard.writeText(monitorShareUrl(existingMonitor.slug, existingMonitor.visibility)).then(() => {
-        setCopiedPermalink(true);
-        window.setTimeout(() => setCopiedPermalink(false), 2000);
-      });
+      // DALTON-HOOK(monitors): copy monitor share URL with failure toast
+      void copyMonitorShareLink(monitorShareUrl(existingMonitor.slug, existingMonitor.visibility), setCopiedPermalink, t('filePanel:shareLinkFailed'));
       return;
     }
     if (artifact) void copy(artifact.code);

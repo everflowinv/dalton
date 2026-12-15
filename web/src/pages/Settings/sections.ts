@@ -27,7 +27,7 @@ import {
 } from '@/hooks/useCapabilities';
 import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
-import { canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonMembersCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
+import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonMembersCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
 import { DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
@@ -352,9 +352,10 @@ const BASE_SETTINGS = {
   composerTray: { section: 'chat', anchor: 'composer-tray', labelKey: 'settings:composerTray', descKey: 'settings:composerTrayDesc' },
   voiceInput: { section: 'chat', anchor: 'voice-input', labelKey: 'settings:voiceInput', descKey: 'settings:voiceInputDesc' },
   // DALTON-HOOK(settings-section): bilingual search keywords for artifacts & output settings
-  commentDestination: { section: 'chat', anchor: 'comment-destination', labelKey: 'settings:artifacts.destination', descKey: 'settings:artifacts.destinationDesc', keywords: '评论去向 comment destination' },
-  commentEnter: { section: 'chat', anchor: 'comment-enter', labelKey: 'settings:artifacts.enter', descKey: 'settings:artifacts.enterDesc', keywords: '评论 回车 comment enter' },
-  artifactAnswers: { section: 'chat', anchor: 'artifact-answers', labelKey: 'settings:artifacts.answers', descKey: 'settings:artifacts.answersDesc', keywords: '评论 回答 artifact answers' },
+  // DALTON-HOOK(artifact-comments-gate): hide inline-comment search entries when artifact publishing is disabled
+  commentDestination: { section: 'chat', anchor: 'comment-destination', labelKey: 'settings:artifacts.destination', descKey: 'settings:artifacts.destinationDesc', keywords: '评论去向 comment destination', visibleWhen: canShowDaltonArtifactCommentSettings },
+  commentEnter: { section: 'chat', anchor: 'comment-enter', labelKey: 'settings:artifacts.enter', descKey: 'settings:artifacts.enterDesc', keywords: '评论 回车 comment enter', visibleWhen: canShowDaltonArtifactCommentSettings },
+  artifactAnswers: { section: 'chat', anchor: 'artifact-answers', labelKey: 'settings:artifacts.answers', descKey: 'settings:artifacts.answersDesc', keywords: '评论 回答 artifact answers', visibleWhen: canShowDaltonArtifactCommentSettings },
   outputFormat: { section: 'chat', anchor: 'output-format', labelKey: 'settings:outputFormat', descKey: 'settings:outputFormatDesc', keywords: '输出格式 output format' },
   researchDepth: { section: 'chat', anchor: 'research-depth', labelKey: 'settings:researchDepth', descKey: 'settings:researchDepthDesc' },
   reachingOut: { section: 'chat', anchor: 'reaching-out', labelKey: 'settings:reachingOut', descKey: 'settings:reachingOutDesc' },

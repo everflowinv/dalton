@@ -8,7 +8,7 @@ import { LOCAL_USER_ID } from '@/config/localUser';
 import { queryKeys } from '@/lib/queryKeys';
 import type { CallerIdentity, CallerIdentitySnapshot } from '@/hooks/useCallerIdentity';
 import type { AccountPolicy, User } from '@/types/api';
-import type { MonitorDetail, MonitorSummary } from '../api';
+import type { MonitorDetail, MonitorSummary, SharedDocumentSummary } from '../api';
 
 const identityState = vi.hoisted(() => ({
   callerTier: 'internal' as 'external' | 'internal' | 'admin' | 'unknown',
@@ -109,30 +109,38 @@ vi.mock('../api', async (importOriginal) => {
     listSharedDocuments: vi.fn<typeof actual.listSharedDocuments>(async () => []),
     getMonitorDetail: vi.fn<typeof actual.getMonitorDetail>(),
     getPublicMonitorDetail: vi.fn<typeof actual.getPublicMonitorDetail>(),
+    getSharedDocumentByArtifact: vi.fn<typeof actual.getSharedDocumentByArtifact>(),
     listCompanyMembers: vi.fn<typeof actual.listCompanyMembers>(),
     updateMonitor: vi.fn<typeof actual.updateMonitor>(),
+    updateSharedDocument: vi.fn<typeof actual.updateSharedDocument>(),
   };
 });
 
 import { getCurrentUser } from '@/api/user';
+import { toast } from '@/components/ui/use-toast';
 import {
   getMonitorDetail,
   getPublicMonitorDetail,
+  getSharedDocumentByArtifact,
   listCompanyMembers,
   listMonitors,
   listSharedDocuments,
   updateMonitor,
+  updateSharedDocument,
 } from '../api';
 import Monitors from '../Monitors';
 import PublicMonitorPage from '../PublicMonitorPage';
 
 const mockGetCurrentUser = vi.mocked(getCurrentUser);
+const mockToast = vi.mocked(toast);
 const mockListMonitors = vi.mocked(listMonitors);
 const mockListSharedDocuments = vi.mocked(listSharedDocuments);
 const mockGetMonitorDetail = vi.mocked(getMonitorDetail);
 const mockGetPublicMonitorDetail = vi.mocked(getPublicMonitorDetail);
+const mockGetSharedDocumentByArtifact = vi.mocked(getSharedDocumentByArtifact);
 const mockListCompanyMembers = vi.mocked(listCompanyMembers);
 const mockUpdateMonitor = vi.mocked(updateMonitor);
+const mockUpdateSharedDocument = vi.mocked(updateSharedDocument);
 
 function makeUserWithPolicy(publicLinks: boolean): User {
   const policy: AccountPolicy = {
@@ -699,5 +707,130 @@ describe('Monitor visibility editing', () => {
       expect(screen.getByTestId('location-probe')).toHaveTextContent('/monitors/portfolio-beta');
     });
     third.unmount();
+  });
+
+  it('allows changing visibility on Shared by me documents via MonitorVisibilityDialog and keeps Shared with me read-only', async () => {
+    const user = userEvent.setup();
+    const myDoc: SharedDocumentSummary = {
+      doc_id: 'doc-1',
+      artifact_id: 'art-doc-1',
+      artifact_code: 'code-doc-1',
+      workspace_id: 'ws-1',
+      entry_path: 'reports/memo.md',
+      file_name: 'memo.md',
+      title: 'Q3 Memo',
+      owner_user_id: LOCAL_USER_ID,
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company',
+      member_user_ids: [],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: 'https://example.test/a/code-doc-1',
+      created_at: '2026-11-16T10:00:00Z',
+      updated_at: '2026-11-16T11:00:00Z',
+      can_manage: true,
+      is_owner: true,
+    };
+    const otherDoc: SharedDocumentSummary = {
+      ...myDoc,
+      doc_id: 'doc-2',
+      artifact_id: 'art-doc-2',
+      file_name: 'colleague.md',
+      owner_user_id: 'other-user',
+      owner_name: 'Bob',
+      can_manage: false,
+      is_owner: false,
+    };
+    mockListMonitors.mockResolvedValue([]);
+    const updatedDocInList: SharedDocumentSummary = {
+      ...myDoc,
+      visibility: 'members',
+      member_user_ids: ['u-colleague'],
+    };
+    mockListSharedDocuments
+      .mockResolvedValueOnce([myDoc, otherDoc])
+      .mockResolvedValue([updatedDocInList, otherDoc]);
+    // Match real backend GET/PATCH detail responses where serialize_shared_document omits viewer_id (is_owner: false).
+    mockGetSharedDocumentByArtifact.mockResolvedValue({ ...myDoc, is_owner: false });
+    mockListCompanyMembers.mockResolvedValue([
+      { user_id: 'u-colleague', name: 'Bob', email: 'bob@company.com', tier: 'internal' },
+    ]);
+    mockUpdateSharedDocument.mockResolvedValue({
+      document: { ...updatedDocInList, is_owner: false },
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/monitors" element={<Monitors />} />
+      </Routes>,
+      { route: '/monitors' },
+    );
+
+    const trigger = await screen.findByTestId('shared-doc-visibility-art-doc-1');
+    expect(screen.queryByTestId('shared-doc-visibility-art-doc-2')).toBeNull();
+
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: /Selected colleagues/i }));
+    await user.click(await within(dialog).findByRole('button', { name: /Bob/i }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(mockUpdateSharedDocument).toHaveBeenCalledWith('art-doc-1', {
+        visibility: 'members',
+        member_user_ids: ['u-colleague'],
+      });
+    });
+
+    // Document stays under "Shared by me" and is refreshed from listSharedDocuments rather than overwritten with is_owner: false.
+    await waitFor(() => {
+      expect(within(screen.getByTestId('shared-documents-by-me')).getByText('memo.md')).toBeInTheDocument();
+      expect(within(screen.getByTestId('shared-documents-with-me')).queryByText('memo.md')).toBeNull();
+    });
+    expect(mockListSharedDocuments.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows destructive copy failure toast instead of raw URL when MonitorViewer clipboard copy fails', async () => {
+    const user = userEvent.setup();
+    const summary = makeSummary({
+      slug: 'portfolio-beta',
+      title: 'Portfolio Beta Monitor',
+      visibility: 'company',
+      can_manage: true,
+    });
+    mockGetMonitorDetail.mockResolvedValue(makeDetail(summary));
+    mockToast.mockClear();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => { throw new Error('blocked'); }) },
+    });
+    const origExecCommand = document.execCommand;
+    document.execCommand = vi.fn(() => false);
+
+    try {
+      renderWithProviders(
+        <Routes>
+          <Route path="/monitors/:slug" element={<Monitors />} />
+        </Routes>,
+        { route: '/monitors/portfolio-beta' },
+      );
+
+      const copyBtn = await screen.findByRole('button', { name: /Copy link/i });
+      await user.click(copyBtn);
+
+      await waitFor(() => {
+        expect(mockToast).toHaveBeenCalledWith({
+          description: "Couldn't copy link",
+          variant: 'destructive',
+        });
+      });
+      expect(mockToast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ description: expect.stringContaining('/monitors/portfolio-beta') }),
+      );
+    } finally {
+      document.execCommand = origExecCommand;
+    }
   });
 });

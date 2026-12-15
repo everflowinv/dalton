@@ -382,4 +382,20 @@ describe('Settings sections & search capability gating', () => {
     expect(mcpAnchors.has('dalton-notify-targets')).toBe(false);
     expect(mcpAnchors.has('dalton-channel-bindings')).toBe(false);
   });
+
+  it('hides artifact inline-comment search entries when artifactCommentsEnabled is false', () => {
+    const enabledAnchors = new Set(
+      searchableSettings(false, { ...everflowAdminCtx, artifactCommentsEnabled: true }).map((e) => e.anchor),
+    );
+    expect(enabledAnchors.has('comment-destination')).toBe(true);
+    expect(enabledAnchors.has('comment-enter')).toBe(true);
+    expect(enabledAnchors.has('artifact-answers')).toBe(true);
+
+    const disabledAnchors = new Set(
+      searchableSettings(false, { ...everflowAdminCtx, artifactCommentsEnabled: false }).map((e) => e.anchor),
+    );
+    expect(disabledAnchors.has('comment-destination')).toBe(false);
+    expect(disabledAnchors.has('comment-enter')).toBe(false);
+    expect(disabledAnchors.has('artifact-answers')).toBe(false);
+  });
 });

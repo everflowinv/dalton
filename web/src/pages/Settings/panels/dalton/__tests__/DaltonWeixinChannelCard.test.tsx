@@ -10,6 +10,7 @@ import { encodeQrCodeMatrix } from '../qrCodeSvg';
 import type {
   DaltonChannelBindingsResponse,
   DaltonChannelUnbindResponse,
+  DaltonMembersListResponse,
   DaltonWeixinAdminConfigUpdatePayload,
   DaltonWeixinAdminConfigUpdateResponse,
   DaltonWeixinAdminOverviewResponse,
@@ -45,6 +46,7 @@ const h = vi.hoisted(() => ({
   adminRevokeUser: vi.fn<
     (targetUserId: string, reason: DaltonWeixinAdminUnbindReason) => Promise<DaltonChannelUnbindResponse>
   >(),
+  fetchMembers: vi.fn<() => Promise<DaltonMembersListResponse>>(),
 }));
 
 vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
@@ -129,11 +131,15 @@ vi.mock('@/pages/Settings/utils/daltonApi', async (importOriginal) => {
       targetUserId: string,
       reason: DaltonWeixinAdminUnbindReason,
     ) => h.adminRevokeUser(targetUserId, reason),
+    fetchDaltonMembers: () => h.fetchMembers(),
   };
 });
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
 }));
 
 function makeWeixinAccount(
@@ -303,6 +309,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     h.updateAdminConfig.mockReset();
     h.adminUnbindAccount.mockReset();
     h.adminRevokeUser.mockReset();
+    h.fetchMembers.mockReset().mockResolvedValue({ members: [], removed_members: [] });
   });
 
   afterEach(() => {
@@ -1067,5 +1074,65 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     await waitFor(() =>
       expect(h.adminRevokeUser).toHaveBeenCalledWith('u-bob', '手机遗失应急'),
     );
+  });
+
+  it('maps audit log operator and target IDs via members query (including operators not in WeChat accounts), falls back to WeChat accounts, and shortens unknown UUIDs', async () => {
+    h.callerTier = 'admin';
+    h.fetchMembers.mockResolvedValueOnce({
+      members: [
+        {
+          user_id: 'u-admin-no-wx',
+          name: 'Carol',
+          email: 'carol@example.com',
+          display_name: 'Admin Carol',
+          tier: 'admin',
+          granted_by: null,
+          updated_at: null,
+          is_credential_holder: false,
+        },
+      ],
+      removed_members: [],
+    });
+    h.fetchAdminOverview.mockResolvedValueOnce(
+      makeAdminOverview({
+        audit_logs: [
+          {
+            audit_id: 'audit-mapped',
+            action: 'admin_unbind',
+            operator_user_id: 'u-admin-no-wx',
+            target_user_id: 'u-bob',
+            weixin_account_id: 'acc-bob',
+            ilink_bot_id: 'bot-b',
+            masked_ilink_user_id: '****b2c3',
+            reason: '离职交接',
+            metadata: {},
+            created_at: '2026-11-26T03:00:00Z',
+          },
+          {
+            audit_id: 'audit-unknown',
+            action: 'admin_unbind',
+            operator_user_id: '12345678-90ab-cdef-1234-567890abcdef',
+            target_user_id: 'abcdef12-3456-7890-abcd-ef1234567890',
+            weixin_account_id: 'acc-old',
+            ilink_bot_id: 'bot-old',
+            masked_ilink_user_id: '****0001',
+            reason: '其他原因',
+            metadata: {},
+            created_at: '2026-11-26T02:00:00Z',
+          },
+        ],
+      }),
+    );
+
+    renderWithClient(<DaltonWeixinBotCard />);
+    const auditBox = await screen.findByTestId('dalton-weixin-audit-logs');
+    await waitFor(() => {
+      expect(auditBox).toHaveTextContent('"operator":"Admin Carol"');
+    });
+    expect(h.fetchMembers).toHaveBeenCalledTimes(1);
+    expect(auditBox).toHaveTextContent('"target":"Bob"');
+    expect(auditBox).toHaveTextContent('"operator":"12345678…"');
+    expect(auditBox).toHaveTextContent('"target":"abcdef12…"');
+    expect(auditBox).not.toHaveTextContent('12345678-90ab-cdef-1234-567890abcdef');
   });
 });

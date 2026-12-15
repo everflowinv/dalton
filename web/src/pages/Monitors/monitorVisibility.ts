@@ -4,7 +4,17 @@ import { useAccount } from '@/hooks/useAccount';
 import { useShareOut } from '@/hooks/useSharedWorkspaces';
 import { useUser } from '@/hooks/useUser';
 import { RULE, allows } from '@/lib/accountRules';
-import type { MonitorSummary, MonitorVisibility } from './api';
+import type { MonitorSummary, MonitorVisibility, SharedDocumentSummary } from './api';
+
+function canOwnerManageVisibility(
+  item: { can_manage?: boolean; owner_user_id?: string | null },
+  currentUserId: string | null | undefined,
+): boolean {
+  if (!item.can_manage) return false;
+  const uid = currentUserId?.trim();
+  const ownerId = item.owner_user_id?.trim();
+  return Boolean(uid && ownerId && uid === ownerId);
+}
 
 export function canEditMonitorVisibility(
   monitor: Pick<MonitorSummary, 'source_kind' | 'can_manage' | 'owner_user_id'>,
@@ -13,10 +23,14 @@ export function canEditMonitorVisibility(
 ): boolean {
   if (publicMode) return false;
   if (monitor.source_kind === 'data_job') return false;
-  if (!monitor.can_manage) return false;
-  const uid = currentUserId?.trim();
-  const ownerId = monitor.owner_user_id?.trim();
-  return Boolean(uid && ownerId && uid === ownerId);
+  return canOwnerManageVisibility(monitor, currentUserId);
+}
+
+export function canEditSharedDocumentVisibility(
+  doc: Pick<SharedDocumentSummary, 'can_manage' | 'owner_user_id'>,
+  currentUserId: string | null | undefined,
+): boolean {
+  return canOwnerManageVisibility(doc, currentUserId);
 }
 
 export function canDeleteMonitor(

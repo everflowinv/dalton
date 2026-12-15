@@ -5,6 +5,7 @@ import { Check, Copy, UserPlus } from 'lucide-react';
 import { apiErrorDetail, formatApiErrorDetail, isForbiddenError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { toast } from '@/components/ui/use-toast';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useLocale } from '@/hooks/useLocale';
 import { isDaltonAuth } from '@/config/daltonAuth';
@@ -119,7 +120,8 @@ export function DaltonInvitesCard({
       await copyText(url);
       setCopied(true);
     } catch {
-      /* clipboard blocked */
+      setCopied(false);
+      toast({ description: t('settings:dalton.invites.copyFailed'), variant: 'destructive' });
     }
   };
 

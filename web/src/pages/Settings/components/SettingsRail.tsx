@@ -119,7 +119,8 @@ function currentLinkId(view: Exclude<SettingsView, { kind: 'away' }>, nav: Porta
 export function useDaltonSettingsVisibility(
   identityOptions?: UseCallerIdentityOptions,
 ): DaltonSettingVisibilityContext {
-  const { capabilities, isLoading: capabilitiesLoading, hasCapability } = useCapabilities();
+  // DALTON-HOOK(artifact-comments-gate): forward artifactCommentsEnabled to hide comment settings & search entries when publishing is off
+  const { capabilities, isLoading: capabilitiesLoading, hasCapability, artifactCommentsEnabled } = useCapabilities();
   const identity = useCallerIdentity(identityOptions);
   const { data, error: cosSharingError } = useUserCosSharingQuery(
     identity.isInternal && hasCapability('colleague_sharing'),
@@ -148,6 +149,7 @@ export function useDaltonSettingsVisibility(
     // DALTON-HOOK(deployment-credentials): expose single-user OSS mode for static login-mode notice
     isSingleUserOss: identity.isSingleUserOss,
     wakeupsSettable, // DALTON-HOOK(wakeups)
+    artifactCommentsEnabled, // DALTON-HOOK(artifact-comments-gate)
   };
 }
 
