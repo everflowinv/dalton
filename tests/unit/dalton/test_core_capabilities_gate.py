@@ -1254,6 +1254,9 @@ def _scan_setup_py_background_loops_full() -> list[tuple[int, str]]:
                 found.append((node.lineno, "IdleCompactionSweeper"))
             elif isinstance(node.func, ast.Name) and node.func.id == "start_mcp_builtin_reconnect_task":
                 found.append((node.lineno, "mcp-builtin-reconnect"))
+            elif isinstance(node.func, ast.Name) and node.func.id == "deferred_outbox_drainer_lifespan":
+                # starts HookOutboxDrainer once loopback HTTP listens
+                found.append((node.lineno, "HookOutboxDrainer"))
             elif isinstance(node.func, ast.Attribute) and node.func.attr == "start":
                 target = node.func.value
                 if isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute):

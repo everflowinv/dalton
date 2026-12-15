@@ -898,11 +898,7 @@ async def _lifespan(
     )
 
     register_thread_model_handoff_runners()
-    try:
-        HookOutboxDrainer.get_instance().start()
-        logger.info("HookOutboxDrainer started")
-    except Exception as e:
-        logger.warning(f"Failed to start HookOutboxDrainer: {e}")
+    # DALTON-HOOK(loopback-ready): the drainer now starts at yield (deferred_outbox_drainer_lifespan), after loopback HTTP listens, not before the sweep as described above
 
     # Recovery scanner (turn lifecycle v4, Phase 2.2): one startup pass
     # (assume_dead covers the unfenced case: the presence lock above makes this
@@ -1255,10 +1251,13 @@ async def _lifespan(
 
     settle = asyncio.create_task(heap_settle.run(), name="heap-settle")
 
+    # DALTON-HOOK(loopback-ready): scope deferred HookOutboxDrainer start so startup failure or shutdown cancels it
+    from src.dalton.services.loopback_ready import deferred_outbox_drainer_lifespan
     # DALTON-HOOK(mcp-gateway): run stateless MCP gateway session manager lifespan when enabled
     from src.dalton.mcp_gateway.server import mcp_gateway_lifespan as _mcp_gateway_lifespan
 
-    async with _mcp_gateway_lifespan():
+    # DALTON-HOOK(loopback-ready): innermost so leaving yield cancels the pending drainer start first
+    async with _mcp_gateway_lifespan(), deferred_outbox_drainer_lifespan(HookOutboxDrainer.get_instance()):
         yield  # Server is running
 
     # Shutdown
