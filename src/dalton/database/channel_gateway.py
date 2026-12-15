@@ -59,6 +59,11 @@ from src.server.database.conversation.threads_read import lookup_thread_by_exter
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.home_workspace import get_home_workspace_id
+from src.server.models.bot import (
+    clean_handle as clean_bot_handle,
+    settings_of as bot_settings_of,
+)
+from src.server.services.bots import service as bots_service
 from src.server.services.channel_settings import (
     _App,
     _Binding,
@@ -160,7 +165,7 @@ async def _lock_or_create_session_row(
     inserted_new = (await cur.fetchone()) is not None
     await cur.execute(
         """
-        SELECT generation, override_workspace_id, pending_interrupt,
+        SELECT generation, override_workspace_id, override_bot_id, pending_interrupt,
                last_conversation_activity_at, selection_initialized_at
         FROM dalton_channel_session_generations
         WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
@@ -175,6 +180,7 @@ async def _lock_or_create_session_row(
         else {
             "generation": 1,
             "override_workspace_id": None,
+            "override_bot_id": None,
             "pending_interrupt": None,
             "last_conversation_activity_at": None,
             "selection_initialized_at": None,
@@ -182,6 +188,601 @@ async def _lock_or_create_session_row(
     )
     db_now = await _fetch_db_now(cur)
     return row, inserted_new, db_now
+
+
+BOT_COMMAND_PLATFORMS: tuple[str, ...] = ("feishu", "discord")
+
+
+def _format_bot_fallback_notice() -> str:
+    return (
+        f"The selected bot is no longer available; switched back to "
+        f"{CHIEF_OF_STAFF_DISPLAY_NAME} (/main)."
+    )
+
+
+def _is_verified_dm_context(
+    *,
+    platform: str,
+    chat_type: str | None,
+    chat_address: str | None,
+    scope_key: str,
+    bound_platform_user_id: str | None = None,
+    raw_payload: Mapping[str, Any] | None = None,
+) -> bool:
+    """Verify the request explicitly belongs to a 1:1 DM for the bound platform user."""
+    if str(chat_type or "").strip().lower() != "dm":
+        return False
+    if isinstance(raw_payload, Mapping) and str(
+        raw_payload.get("group_id") or ""
+    ).strip():
+        return False
+    if not _is_dm_address(platform, str(chat_address or "")):
+        return False
+    cleaned_scope = str(scope_key or "").strip()
+    if not cleaned_scope.startswith("dm:") or cleaned_scope.startswith("chat:"):
+        return False
+    scope_puid = cleaned_scope[3:].strip()
+    if not scope_puid:
+        return False
+    if bound_platform_user_id and scope_puid != str(bound_platform_user_id).strip():
+        return False
+    return True
+
+
+def _serialize_home_bot_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "bot_id": str(row["bot_id"]),
+        "name": str(row["name"]),
+        "handle": str(row["handle"]),
+        "thread_id": str(row["thread_id"]),
+        "workspace_id": str(row["thread_workspace_id"]),
+        "reply_style": bot_settings_of(row).reply_style,
+    }
+
+
+async def _query_personal_home_bots(
+    cur: Any,
+    *,
+    dalton_user_id: str,
+    home_workspace_id: str | None = None,
+    bot_id: str | None = None,
+    handle: str | None = None,
+    thread_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Single query for a user's active personal ``reach='all'`` Home bots."""
+    cleaned_uid = str(dalton_user_id or "").strip()
+    if not cleaned_uid:
+        return []
+    eff_home_ws = home_workspace_id or get_home_workspace_id(cleaned_uid)
+    clauses = [
+        "b.user_id = %s",
+        "b.reach = 'all'",
+        "t.workspace_id = %s",
+        "t.archived_at IS NULL",
+    ]
+    params: list[Any] = [cleaned_uid, eff_home_ws]
+    if bot_id is not None:
+        norm_bid = normalize_uuid(bot_id)
+        if not norm_bid:
+            return []
+        clauses.append("b.bot_id = %s")
+        params.append(norm_bid)
+    if handle is not None:
+        clauses.append("lower(b.handle) = %s")
+        params.append(handle.lower())
+    if thread_id is not None:
+        norm_tid = normalize_uuid(thread_id)
+        if not norm_tid:
+            return []
+        clauses.append("t.conversation_thread_id = %s")
+        params.append(norm_tid)
+    await cur.execute(
+        f"""
+        SELECT b.bot_id, b.user_id, b.name, b.handle, b.reach,
+               b.settings, b.keeps_description,
+               t.conversation_thread_id AS thread_id,
+               t.workspace_id AS thread_workspace_id,
+               t.archived_at
+        FROM bots b
+        JOIN conversation_threads t
+          ON t.bot_id = b.bot_id AND t.bot_role = 'conversation'
+        WHERE {" AND ".join(clauses)}
+        ORDER BY b.created_at ASC, b.bot_id ASC
+        """,
+        tuple(params),
+    )
+    return [_serialize_home_bot_row(r) for r in await cur.fetchall()]
+
+
+async def _resolve_active_bot_override_in_tx(
+    cur: Any,
+    *,
+    platform: str,
+    dalton_user_id: str,
+    home_workspace_id: str,
+    override_bot_id: str | None,
+    is_verified_dm: bool,
+    preloaded_bots: list[dict[str, Any]] | None = None,
+    bots_enabled: bool | None = None,
+) -> dict[str, Any] | None:
+    """Resolve an active personal Home Bot override if the caller is in a verified DM."""
+    if not override_bot_id or platform not in BOT_COMMAND_PLATFORMS or not is_verified_dm:
+        return None
+    enabled = await bots_service.enabled(dalton_user_id) if bots_enabled is None else bots_enabled
+    if not enabled:
+        return None
+    if preloaded_bots is not None:
+        return next((b for b in preloaded_bots if b["bot_id"] == override_bot_id), None)
+    matched = await _query_personal_home_bots(
+        cur,
+        dalton_user_id=dalton_user_id,
+        home_workspace_id=home_workspace_id,
+        bot_id=override_bot_id,
+    )
+    return matched[0] if matched else None
+
+
+async def _normalize_session_state_in_tx(
+    cur: Any,
+    *,
+    platform: str,
+    scope_key: str,
+    dalton_user_id: str,
+    home_workspace_id: str,
+    chat_type: str,
+    generation: int,
+    override_ws_id: str | None,
+    override_bot_id: str | None,
+    pending_interrupt: Any,
+    is_uninitialized: bool,
+    inserted_new: bool,
+    is_expired: bool,
+    is_verified_dm: bool,
+    preloaded_bots: list[dict[str, Any]] | None = None,
+    bots_enabled: bool | None = None,
+    check_orphaned_interrupt: bool = False,
+) -> tuple[str | None, str | None, dict[str, Any] | None, Any, bool, str | None]:
+    """Single source of truth for session target & pending-interrupt normalization.
+
+    6-hour inactivity expires only ``override_workspace_id``; ``override_bot_id`` persists.
+    When the active Bot is still valid, a ``pending_interrupt`` belonging to that Bot's
+    conversation is preserved; one pointing to another thread clears and advances generation.
+    """
+    need_advance = False
+    bot_fallback_notice: str | None = None
+    if is_uninitialized:
+        if not inserted_new and (
+            override_ws_id is not None
+            or override_bot_id is not None
+            or chat_type == "group"
+        ):
+            need_advance = True
+            pending_interrupt = None
+        override_ws_id = None
+        override_bot_id = None
+    elif is_expired and override_ws_id is not None:
+        override_ws_id = None
+        need_advance = True
+        pending_interrupt = None
+
+    if (
+        isinstance(pending_interrupt, dict)
+        and pending_interrupt.get("generation") is not None
+        and int(pending_interrupt["generation"]) != generation
+    ):
+        pending_interrupt = None
+
+    active_bot = await _resolve_active_bot_override_in_tx(
+        cur,
+        platform=platform,
+        dalton_user_id=dalton_user_id,
+        home_workspace_id=home_workspace_id,
+        override_bot_id=override_bot_id,
+        is_verified_dm=is_verified_dm,
+        preloaded_bots=preloaded_bots,
+        bots_enabled=bots_enabled,
+    )
+    if override_bot_id is not None:
+        if active_bot is None:
+            override_bot_id = None
+            override_ws_id = None
+            need_advance = True
+            pending_interrupt = None
+            bot_fallback_notice = _format_bot_fallback_notice()
+        else:
+            override_ws_id = None
+            if (
+                isinstance(pending_interrupt, dict)
+                and pending_interrupt.get("thread_id")
+                and normalize_uuid(pending_interrupt["thread_id"])
+                != normalize_uuid(active_bot["thread_id"])
+            ):
+                need_advance = True
+                pending_interrupt = None
+    elif check_orphaned_interrupt and not need_advance:
+        orphaned_int, was_bot_int = await _resolve_orphaned_pending_interrupt_in_tx(
+            cur,
+            platform=platform,
+            scope_key=scope_key,
+            dalton_user_id=dalton_user_id,
+            chat_type=chat_type,
+            generation=generation,
+            pending_interrupt=pending_interrupt,
+        )
+        if orphaned_int:
+            need_advance = True
+            pending_interrupt = None
+            if was_bot_int:
+                bot_fallback_notice = _format_bot_fallback_notice()
+    return (
+        override_ws_id,
+        override_bot_id,
+        active_bot,
+        pending_interrupt,
+        need_advance,
+        bot_fallback_notice,
+    )
+
+
+async def _resolve_current_workspace_override_in_tx(
+    cur: Any,
+    *,
+    override_ws_id: str | None,
+    dalton_user_id: str,
+    writable_names: Mapping[str, str] | None = None,
+    conn: Any = None,
+) -> tuple[str | None, str, bool]:
+    """Resolve display name for an active workspace override, falling back to Home if write access was lost."""
+    if override_ws_id is None:
+        return None, CHIEF_OF_STAFF_DISPLAY_NAME, False
+    cached_name = writable_names.get(override_ws_id) if writable_names else None
+    if cached_name:
+        return override_ws_id, cached_name, False
+    ok, _, w_row = await _verify_workspace_write_permission(
+        cur, override_ws_id, dalton_user_id, conn=conn
+    )
+    if not ok or w_row is None:
+        return None, CHIEF_OF_STAFF_DISPLAY_NAME, True
+    ws_name = str(w_row["name"]) if w_row.get("name") else override_ws_id
+    return override_ws_id, ws_name, False
+
+
+async def _handover_bot_thread_watch_in_tx(
+    cur: Any,
+    *,
+    thread_id: str,
+    dalton_user_id: str,
+    platform: str,
+    target_address: str,
+    scope_key: str,
+    generation: int,
+) -> None:
+    """Atomically transfer a personal Home Bot thread watch to the speaking DM session.
+
+    Preserves existing ``last_seen_turn_index`` and ``pending_interrupt`` without
+    comparing independent DM generations.
+    """
+    await cur.execute(
+        """
+        INSERT INTO dalton_channel_thread_watches (
+            thread_id, dalton_user_id, platform, target_address,
+            scope_key, generation, last_seen_turn_index, watch_active,
+            created_at, updated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE, NOW(), NOW())
+        ON CONFLICT (thread_id) DO UPDATE SET
+            platform = EXCLUDED.platform,
+            target_address = EXCLUDED.target_address,
+            scope_key = EXCLUDED.scope_key,
+            generation = EXCLUDED.generation,
+            watch_active = TRUE,
+            updated_at = NOW()
+        WHERE dalton_channel_thread_watches.dalton_user_id = EXCLUDED.dalton_user_id
+        """,
+        (
+            thread_id,
+            dalton_user_id,
+            platform,
+            target_address,
+            scope_key,
+            generation,
+        ),
+    )
+
+
+async def _write_session_target_in_tx(
+    cur: Any,
+    *,
+    platform: str,
+    scope_key: str,
+    dalton_user_id: str,
+    generation: int,
+    override_workspace_id: str | None,
+    override_bot_id: str | None,
+    pending_interrupt: Any,
+    db_now: datetime,
+    advance_generation: bool = False,
+    inserted_new: bool = False,
+) -> tuple[int, Any]:
+    """Single write entry point for session target transitions (Home / workspace / bot).
+
+    When ``advance_generation`` is True, increments ``generation`` (or sets 2 on a
+    newly inserted row) and clears ``pending_interrupt`` atomically in one UPDATE.
+    """
+    if override_workspace_id is not None and override_bot_id is not None:
+        raise ValueError(
+            "override_workspace_id and override_bot_id are mutually exclusive"
+        )
+    new_gen = (2 if inserted_new else generation + 1) if advance_generation else generation
+    new_int = None if advance_generation else pending_interrupt
+    await cur.execute(
+        """
+        UPDATE dalton_channel_session_generations
+        SET generation = %s,
+            override_workspace_id = %s,
+            pending_interrupt = %s,
+            selection_initialized_at = COALESCE(selection_initialized_at, %s),
+            last_conversation_activity_at = %s,
+            updated_at = %s,
+            override_bot_id = %s
+        WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
+        """,
+        (
+            new_gen,
+            override_workspace_id,
+            Jsonb(new_int) if new_int is not None else None,
+            db_now,
+            db_now,
+            db_now,
+            override_bot_id,
+            platform,
+            scope_key,
+            dalton_user_id,
+        ),
+    )
+    return new_gen, new_int
+
+
+async def _resolve_orphaned_pending_interrupt_in_tx(
+    cur: Any,
+    *,
+    platform: str,
+    scope_key: str,
+    dalton_user_id: str,
+    chat_type: str,
+    generation: int,
+    pending_interrupt: Any,
+) -> tuple[bool, bool]:
+    """Detect a ``pending_interrupt`` whose thread no longer matches this non-bot session."""
+    if not isinstance(pending_interrupt, dict):
+        return False, False
+    pending_tid = normalize_uuid(pending_interrupt.get("thread_id"))
+    if not pending_tid:
+        return False, False
+    expected_ext_tid = format_external_thread_id(
+        platform, scope_key, dalton_user_id, generation, chat_type
+    )
+    await cur.execute(
+        """
+        SELECT conversation_thread_id, workspace_id, external_id,
+               archived_at, bot_id, bot_role
+        FROM conversation_threads
+        WHERE conversation_thread_id = %s
+        """,
+        (pending_tid,),
+    )
+    th_row = await cur.fetchone()
+    if th_row is not None:
+        th_ext = str(th_row.get("external_id") or "").strip()
+        is_archived = th_row.get("archived_at") is not None
+        is_bot_row = (
+            th_row.get("bot_id") is not None
+            or str(th_row.get("bot_role") or "") == "conversation"
+        )
+        if is_archived or is_bot_row or th_ext != expected_ext_tid:
+            was_bot = is_bot_row or not th_ext or bool(pending_interrupt.get("bot_id"))
+            return True, was_bot
+        return False, False
+    if pending_interrupt.get("bot_id"):
+        return True, True
+    await cur.execute(
+        """
+        SELECT 1 FROM dalton_channel_inbound_events
+        WHERE platform = %s
+          AND dalton_user_id = %s
+          AND thread_scope_key = %s
+          AND thread_id = %s
+          AND external_thread_id IS NULL
+        LIMIT 1
+        """,
+        (platform, dalton_user_id, scope_key, pending_tid),
+    )
+    if await cur.fetchone() is not None:
+        return True, True
+    return False, False
+
+
+async def _is_run_owned_by_channel_session_in_tx(
+    cur: Any,
+    *,
+    run_id: str,
+    thread_id: str,
+    platform: str,
+    scope_key: str,
+    dalton_user_id: str,
+    chat_address: str,
+) -> bool:
+    """Return True only when ``run_id`` was initiated by or registered to this channel session.
+
+    Steering into someone else's run (``steered_into_run_id``) and mutable
+    ``dalton_channel_thread_watches`` rows never confer ownership.
+    """
+    await cur.execute(
+        """
+        SELECT 1 FROM dalton_channel_inbound_events
+        WHERE platform = %s
+          AND dalton_user_id = %s
+          AND thread_scope_key = %s
+          AND thread_id = %s
+          AND run_id = %s
+          AND COALESCE(event_kind, 'message') = 'message'
+        LIMIT 1
+        """,
+        (platform, dalton_user_id, scope_key, thread_id, run_id),
+    )
+    if await cur.fetchone() is not None:
+        return True
+    is_dm_target = _is_dm_address(platform, chat_address)
+    await cur.execute(
+        """
+        SELECT 1
+        FROM dalton_channel_background_runs bg
+        LEFT JOIN dalton_channel_thread_watches tw
+          ON tw.thread_id = bg.thread_id
+        WHERE bg.run_id = %s
+          AND bg.thread_id = %s
+          AND bg.platform = %s
+          AND bg.dalton_user_id = %s
+          AND bg.target_address = %s
+          AND (
+            (tw.platform = bg.platform AND tw.scope_key = %s)
+            OR (
+              (tw.thread_id IS NULL OR tw.platform <> bg.platform)
+              AND (
+                NOT %s
+                OR EXISTS (
+                  SELECT 1 FROM dalton_channel_inbound_events ie
+                  WHERE ie.platform = bg.platform
+                    AND ie.dalton_user_id = bg.dalton_user_id
+                    AND ie.thread_id = bg.thread_id
+                    AND ie.thread_scope_key = %s
+                    AND COALESCE(ie.event_kind, 'message') = 'message'
+                )
+              )
+            )
+          )
+        LIMIT 1
+        """,
+        (
+            run_id,
+            thread_id,
+            platform,
+            dalton_user_id,
+            chat_address,
+            scope_key,
+            is_dm_target,
+            scope_key,
+        ),
+    )
+    return (await cur.fetchone()) is not None
+
+
+async def _select_stoppable_channel_run_in_tx(
+    cur: Any,
+    *,
+    thread_id: str,
+    platform: str,
+    scope_key: str,
+    dalton_user_id: str,
+    chat_address: str,
+) -> str | None:
+    """Pick the active run on ``thread_id`` only if it belongs to this channel session."""
+    await cur.execute(
+        """
+        SELECT conversation_response_id, metadata
+        FROM conversation_responses
+        WHERE conversation_thread_id = %s AND status = 'in_progress'
+        ORDER BY run_seq DESC
+        LIMIT 1
+        """,
+        (thread_id,),
+    )
+    r_row = await cur.fetchone()
+    if r_row and r_row.get("conversation_response_id"):
+        meta = r_row.get("metadata")
+        if isinstance(meta, Mapping) and (
+            meta.get("automation_id")
+            or str(meta.get("run_origin") or "").strip().lower() == "automation"
+        ):
+            return None
+        cand_rid = str(r_row["conversation_response_id"])
+        if await _is_run_owned_by_channel_session_in_tx(
+            cur,
+            run_id=cand_rid,
+            thread_id=thread_id,
+            platform=platform,
+            scope_key=scope_key,
+            dalton_user_id=dalton_user_id,
+            chat_address=chat_address,
+        ):
+            return cand_rid
+        return None
+
+    await cur.execute(
+        """
+        SELECT run_id FROM dalton_channel_inbound_events
+        WHERE thread_id = %s AND status IN ('accepted', 'streaming', 'dispatched')
+          AND run_id IS NOT NULL
+          AND COALESCE(event_kind, 'message') = 'message'
+          AND platform = %s
+          AND dalton_user_id = %s
+          AND thread_scope_key = %s
+        ORDER BY created_at DESC
+        LIMIT 1
+        """,
+        (thread_id, platform, dalton_user_id, scope_key),
+    )
+    in_run = await cur.fetchone()
+    if in_run and in_run.get("run_id"):
+        return str(in_run["run_id"])
+
+    is_dm_target = _is_dm_address(platform, chat_address)
+    await cur.execute(
+        """
+        SELECT bg.run_id
+        FROM dalton_channel_background_runs bg
+        LEFT JOIN dalton_channel_thread_watches tw
+          ON tw.thread_id = bg.thread_id
+        WHERE bg.thread_id = %s
+          AND bg.status IN ('running', 'streaming')
+          AND bg.run_id IS NOT NULL
+          AND bg.platform = %s
+          AND bg.dalton_user_id = %s
+          AND bg.target_address = %s
+          AND (
+            (tw.platform = bg.platform AND tw.scope_key = %s)
+            OR (
+              (tw.thread_id IS NULL OR tw.platform <> bg.platform)
+              AND (
+                NOT %s
+                OR EXISTS (
+                  SELECT 1 FROM dalton_channel_inbound_events ie
+                  WHERE ie.platform = bg.platform
+                    AND ie.dalton_user_id = bg.dalton_user_id
+                    AND ie.thread_id = bg.thread_id
+                    AND ie.thread_scope_key = %s
+                    AND COALESCE(ie.event_kind, 'message') = 'message'
+                )
+              )
+            )
+          )
+        ORDER BY bg.created_at DESC
+        LIMIT 1
+        """,
+        (
+            thread_id,
+            platform,
+            dalton_user_id,
+            chat_address,
+            scope_key,
+            is_dm_target,
+            scope_key,
+        ),
+    )
+    bg_run = await cur.fetchone()
+    if bg_run and bg_run.get("run_id"):
+        return str(bg_run["run_id"])
+    return None
 
 
 class _WeixinSettingsLockSetChanged(Exception):
@@ -2040,6 +2641,11 @@ def _serialize_inbound_row(
     external_topic_id: str | None = None,
     topic_initiator_platform_user_id: str | None = None,
     topic_newly_registered: bool = False,
+    bot_id: str | None = None,
+    bot_handle: str | None = None,
+    bot_name: str | None = None,
+    bot_reply_style: str | None = None,
+    bot_fallback_notice: str | None = None,
 ) -> dict[str, Any]:
     raw_p = _sanitize_native_payload_dict(
         _strip_sensitive_from_raw_payload(row.get("raw_payload") or {})
@@ -2069,6 +2675,11 @@ def _serialize_inbound_row(
         "steered_into_run_id": row.get("steered_into_run_id"),
         "thread_id": str(row["thread_id"]) if row.get("thread_id") else None,
         "thread_handle": None,
+        "bot_id": bot_id,
+        "bot_handle": bot_handle,
+        "bot_name": bot_name,
+        "bot_reply_style": bot_reply_style,
+        "bot_fallback_notice": bot_fallback_notice,
         "run_id": row.get("run_id"),
         "turn_index": row.get("turn_index"),
         "workspace_id": str(row["workspace_id"]) if row.get("workspace_id") else None,
@@ -2102,7 +2713,7 @@ async def register_and_resolve_inbound(
     *,
     platform: str,
     platform_user_id: str,
-    chat_type: str,
+    chat_type: str | None = None,
     chat_address: str,
     thread_scope_key: str,
     message_id: str,
@@ -3075,7 +3686,7 @@ async def _register_and_resolve_inbound_once(
     *,
     platform: str,
     platform_user_id: str,
-    chat_type: str,
+    chat_type: str | None = None,
     chat_address: str,
     thread_scope_key: str,
     message_id: str,
@@ -3089,7 +3700,8 @@ async def _register_and_resolve_inbound_once(
 ) -> dict[str, Any]:
     cleaned_platform = str(platform or "").strip().lower()
     cleaned_msg_id = str(message_id or "").strip()
-    cleaned_chat_type = str(chat_type or "dm").strip().lower()
+    raw_chat_type = str(chat_type or "").strip().lower()
+    cleaned_chat_type = raw_chat_type or "dm"
     cleaned_scope = str(thread_scope_key or "").strip()
     cleaned_address = str(chat_address or "").strip()
     cleaned_puid = str(platform_user_id or "").strip()
@@ -3397,6 +4009,48 @@ async def _register_and_resolve_inbound_once(
                         if gen_val is None or cur_gen == gen_val:
                             pending_int = gen_row.get("pending_interrupt")
 
+                    ex_bot_id: str | None = None
+                    ex_bot_handle: str | None = None
+                    ex_bot_name: str | None = None
+                    ex_bot_reply_style: str | None = None
+                    if (
+                        existing.get("thread_id")
+                        and not existing.get("external_thread_id")
+                        and isinstance(existing_payload, dict)
+                        and existing_payload.get("bot_id")
+                    ):
+                        raw_ex_bid = str(existing_payload["bot_id"]).strip()
+                        live_ex_bots = (
+                            await _query_personal_home_bots(
+                                cur,
+                                dalton_user_id=str(ex_uid),
+                                home_workspace_id=home_ws_id,
+                                bot_id=raw_ex_bid,
+                            )
+                            if raw_ex_bid and await bots_service.enabled(str(ex_uid))
+                            else []
+                        )
+                        live_ex_bot = live_ex_bots[0] if live_ex_bots else None
+                        if live_ex_bot is not None:
+                            ex_bot_id = live_ex_bot["bot_id"]
+                            ex_bot_handle = live_ex_bot["handle"]
+                            ex_bot_name = live_ex_bot["name"]
+                            ex_bot_reply_style = live_ex_bot["reply_style"]
+                        else:
+                            ex_bot_id = raw_ex_bid or None
+                            ex_bot_handle = (
+                                str(existing_payload.get("bot_handle") or "").strip()
+                                or None
+                            )
+                            ex_bot_name = (
+                                str(existing_payload.get("bot_name") or "").strip()
+                                or None
+                            )
+                            ex_bot_reply_style = (
+                                str(existing_payload.get("bot_reply_style") or "").strip()
+                                or None
+                            )
+
                     return _serialize_inbound_row(
                         existing,
                         existing_status=existing["status"],
@@ -3408,6 +4062,10 @@ async def _register_and_resolve_inbound_once(
                         workspace_owner_id=ws_owner_id,
                         generation=gen_val,
                         pending_interrupt=pending_int,
+                        bot_id=ex_bot_id,
+                        bot_handle=ex_bot_handle,
+                        bot_name=ex_bot_name,
+                        bot_reply_style=ex_bot_reply_style,
                     )
 
                 inbound_row = dict(inserted)
@@ -3653,101 +4311,180 @@ async def _register_and_resolve_inbound_once(
                     if gen_row.get("override_workspace_id")
                     else None
                 )
+                override_bot_id = (
+                    str(gen_row["override_bot_id"])
+                    if gen_row.get("override_bot_id")
+                    else None
+                )
                 pending_interrupt = gen_row.get("pending_interrupt")
                 selection_init_at = gen_row.get("selection_initialized_at")
                 last_activity_at = gen_row.get("last_conversation_activity_at")
 
-                if selection_init_at is None:
-                    if not inserted_new and (
-                        override_ws_id is not None or cleaned_chat_type == "group"
-                    ):
-                        generation += 1
-                        pending_interrupt = None
-                    override_ws_id = None
-                elif _is_session_expired(last_activity_at, db_now):
-                    if override_ws_id is not None:
-                        override_ws_id = None
-                        generation += 1
-                        pending_interrupt = None
+                # 4. Normalize session target & resolve bot / workspace write permission
+                home_ws_id = get_home_workspace_id(dalton_user_id)
+                is_verified_dm = _is_verified_dm_context(
+                    platform=cleaned_platform,
+                    chat_type=raw_chat_type,
+                    chat_address=cleaned_address,
+                    scope_key=cleaned_scope,
+                    bound_platform_user_id=cleaned_puid,
+                    raw_payload=payload_dict,
+                )
+                (
+                    override_ws_id,
+                    override_bot_id,
+                    resolved_bot,
+                    pending_interrupt,
+                    need_advance,
+                    bot_fallback_notice,
+                ) = await _normalize_session_state_in_tx(
+                    cur,
+                    platform=cleaned_platform,
+                    scope_key=cleaned_scope,
+                    dalton_user_id=dalton_user_id,
+                    home_workspace_id=home_ws_id,
+                    chat_type=cleaned_chat_type,
+                    generation=generation,
+                    override_ws_id=override_ws_id,
+                    override_bot_id=override_bot_id,
+                    pending_interrupt=pending_interrupt,
+                    is_uninitialized=selection_init_at is None,
+                    inserted_new=inserted_new,
+                    is_expired=_is_session_expired(last_activity_at, db_now),
+                    is_verified_dm=is_verified_dm,
+                    check_orphaned_interrupt=True,
+                )
 
-                if (
-                    isinstance(pending_interrupt, dict)
-                    and pending_interrupt.get("generation") is not None
-                    and int(pending_interrupt["generation"]) != generation
-                ):
-                    pending_interrupt = None
-
-                # 4. Resolve target workspace & write permission (personal selection for both DM and Group)
                 target_ws_id: str | None = None
                 workspace_status: str | None = None
                 workspace_owner_id: str | None = None
 
-                if override_ws_id:
-                    ok, deny_reason, ws_row = (
-                        await _verify_workspace_write_permission(
-                            cur, override_ws_id, dalton_user_id, conn=owned_conn
-                        )
-                    )
-                    if not ok or ws_row is None:
-                        await cur.execute(
-                            """
-                            UPDATE dalton_channel_inbound_events
-                            SET dalton_user_id = %s, status = 'ignored', updated_at = NOW()
-                            WHERE platform = %s AND message_id = %s
-                            RETURNING *
-                            """,
-                            (dalton_user_id, cleaned_platform, cleaned_msg_id),
-                        )
-                        inbound_row = dict(await cur.fetchone())
-                        return _serialize_inbound_row(
-                            inbound_row,
-                            existing_status=None,
-                            linked=True,
-                            allowed=False,
-                            deny_reason=deny_reason or "workspace_write_denied",
-                            user_tier=user_tier,
-                        )
-                    target_ws_id = str(ws_row["workspace_id"])
-                    workspace_status = ws_row.get("status")
-                    workspace_owner_id = str(ws_row["user_id"])
-
-                if target_ws_id is None:
-                    home_ws_id = get_home_workspace_id(dalton_user_id)
+                if resolved_bot is not None:
                     target_ws_id = home_ws_id
                     home_row = await _fetch_workspace_row(cur, home_ws_id)
                     workspace_status = home_row.get("status") if home_row else None
                     workspace_owner_id = (
                         str(home_row["user_id"]) if home_row else dalton_user_id
                     )
+                else:
+                    if override_ws_id:
+                        ok, deny_reason, ws_row = (
+                            await _verify_workspace_write_permission(
+                                cur, override_ws_id, dalton_user_id, conn=owned_conn
+                            )
+                        )
+                        if not ok or ws_row is None:
+                            await cur.execute(
+                                """
+                                UPDATE dalton_channel_inbound_events
+                                SET dalton_user_id = %s, status = 'ignored', updated_at = NOW()
+                                WHERE platform = %s AND message_id = %s
+                                RETURNING *
+                                """,
+                                (dalton_user_id, cleaned_platform, cleaned_msg_id),
+                            )
+                            inbound_row = dict(await cur.fetchone())
+                            return _serialize_inbound_row(
+                                inbound_row,
+                                existing_status=None,
+                                linked=True,
+                                allowed=False,
+                                deny_reason=deny_reason or "workspace_write_denied",
+                                user_tier=user_tier,
+                            )
+                        target_ws_id = str(ws_row["workspace_id"])
+                        workspace_status = ws_row.get("status")
+                        workspace_owner_id = str(ws_row["user_id"])
 
-                # Update session row with initialized selection and activity timestamp
-                await cur.execute(
-                    """
-                    UPDATE dalton_channel_session_generations
-                    SET generation = %s,
-                        override_workspace_id = %s,
-                        pending_interrupt = %s,
-                        selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                        last_conversation_activity_at = %s,
-                        updated_at = %s
-                    WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                    """,
-                    (
-                        generation,
-                        override_ws_id,
-                        Jsonb(pending_interrupt)
-                        if pending_interrupt is not None
-                        else None,
-                        db_now,
-                        db_now,
-                        db_now,
-                        cleaned_platform,
-                        cleaned_scope,
-                        dalton_user_id,
-                    ),
+                    if target_ws_id is None:
+                        target_ws_id = home_ws_id
+                        home_row = await _fetch_workspace_row(cur, home_ws_id)
+                        workspace_status = home_row.get("status") if home_row else None
+                        workspace_owner_id = (
+                            str(home_row["user_id"]) if home_row else dalton_user_id
+                        )
+
+                generation, pending_interrupt = await _write_session_target_in_tx(
+                    cur,
+                    platform=cleaned_platform,
+                    scope_key=cleaned_scope,
+                    dalton_user_id=dalton_user_id,
+                    generation=generation,
+                    override_workspace_id=override_ws_id,
+                    override_bot_id=override_bot_id,
+                    pending_interrupt=pending_interrupt,
+                    db_now=db_now,
+                    advance_generation=need_advance,
                 )
 
-                # 5. Compute external_thread_id and update inbound row
+                # 5. Route directly to bot conversation thread or compute external_thread_id
+                payload_dict["generation"] = generation
+                if resolved_bot is not None:
+                    payload_dict["bot_id"] = resolved_bot["bot_id"]
+                    payload_dict["bot_handle"] = resolved_bot["handle"]
+                    payload_dict["bot_name"] = resolved_bot["name"]
+                    payload_dict["bot_reply_style"] = resolved_bot["reply_style"]
+                    await cur.execute(
+                        """
+                        UPDATE dalton_channel_inbound_events
+                        SET dalton_user_id = %s,
+                            workspace_id = %s,
+                            thread_id = %s,
+                            external_thread_id = NULL,
+                            session_generation = %s,
+                            pending_interrupt_snapshot = %s,
+                            raw_payload = %s,
+                            thread_scope_key = %s,
+                            updated_at = NOW()
+                        WHERE platform = %s AND message_id = %s
+                        RETURNING *
+                        """,
+                        (
+                            dalton_user_id,
+                            target_ws_id,
+                            resolved_bot["thread_id"],
+                            generation,
+                            Jsonb(pending_interrupt)
+                            if pending_interrupt is not None
+                            else None,
+                            Jsonb(payload_dict),
+                            cleaned_scope,
+                            cleaned_platform,
+                            cleaned_msg_id,
+                        ),
+                    )
+                    inbound_row = dict(await cur.fetchone())
+                    await _handover_bot_thread_watch_in_tx(
+                        cur,
+                        thread_id=resolved_bot["thread_id"],
+                        dalton_user_id=dalton_user_id,
+                        platform=cleaned_platform,
+                        target_address=cleaned_address,
+                        scope_key=cleaned_scope,
+                        generation=generation,
+                    )
+                    return _serialize_inbound_row(
+                        inbound_row,
+                        existing_status=None,
+                        linked=True,
+                        allowed=True,
+                        deny_reason=None,
+                        user_tier=user_tier,
+                        workspace_status=workspace_status,
+                        workspace_owner_id=workspace_owner_id,
+                        generation=generation,
+                        pending_interrupt=pending_interrupt,
+                        resolved_scope_key=cleaned_scope,
+                        external_topic_id=resolved_ext_topic_id,
+                        topic_initiator_platform_user_id=topic_initiator_puid,
+                        topic_newly_registered=topic_newly_registered,
+                        bot_id=resolved_bot["bot_id"],
+                        bot_handle=resolved_bot["handle"],
+                        bot_name=resolved_bot["name"],
+                        bot_reply_style=resolved_bot["reply_style"],
+                        bot_fallback_notice=None,
+                    )
+
                 external_thread_id = format_external_thread_id(
                     cleaned_platform,
                     cleaned_scope,
@@ -3755,7 +4492,6 @@ async def _register_and_resolve_inbound_once(
                     generation,
                     cleaned_chat_type,
                 )
-                payload_dict["generation"] = generation
                 await cur.execute(
                     """
                     UPDATE dalton_channel_inbound_events
@@ -3800,6 +4536,7 @@ async def _register_and_resolve_inbound_once(
                     external_topic_id=resolved_ext_topic_id,
                     topic_initiator_platform_user_id=topic_initiator_puid,
                     topic_newly_registered=topic_newly_registered,
+                    bot_fallback_notice=bot_fallback_notice,
                 )
 
 
@@ -4010,6 +4747,7 @@ async def _bind_identity_in_tx(
             UPDATE dalton_channel_session_generations
             SET generation = generation + 1,
                 override_workspace_id = NULL,
+                override_bot_id = NULL,
                 pending_interrupt = NULL,
                 selection_initialized_at = NOW(),
                 last_conversation_activity_at = NULL,
@@ -4091,6 +4829,7 @@ async def _bind_identity_in_tx(
         UPDATE dalton_channel_session_generations
         SET generation = generation + 1,
             override_workspace_id = NULL,
+            override_bot_id = NULL,
             pending_interrupt = NULL,
             selection_initialized_at = NOW(),
             last_conversation_activity_at = NOW(),
@@ -4717,6 +5456,7 @@ async def _consume_bind_code_or_unbind_once(
                         UPDATE dalton_channel_session_generations
                         SET generation = generation + 1,
                             override_workspace_id = NULL,
+                            override_bot_id = NULL,
                             pending_interrupt = NULL,
                             selection_initialized_at = NOW(),
                             last_conversation_activity_at = NULL,
@@ -4866,7 +5606,7 @@ async def execute_session_command(
     platform: str,
     dalton_user_id: str | None = None,
     platform_user_id: str | None = None,
-    chat_type: str = "dm",
+    chat_type: str | None = None,
     chat_address: str | None = None,
     chat_id: str | None = None,
     chat_name: str | None = None,
@@ -4881,6 +5621,7 @@ async def execute_session_command(
     weixin_context_source: str | None = None,
     weixin_context_seq: int | None = None,
     command_arg: str | None = None,
+    bot_handle: str | None = None,
     workspace_id: str | None = None,
     workspace_query: str | None = None,
     target_kind: str | None = None,
@@ -4893,9 +5634,13 @@ async def execute_session_command(
     require_gateway_epoch: bool = False,
     conn: Any = None,
 ) -> dict[str, Any]:
-    """I-3: Atomically execute session commands (`workspace_list`, `workspace_switch`, `new`, `stop`)."""
+    """I-3: Atomically execute session commands (`workspace_list`, `workspace_switch`, `bot_list`, `bot_switch`, `new`, `stop`)."""
     cleaned_cmd = _normalize_session_cmd(cmd)
-    _ = command_arg
+    eff_bot_handle = (
+        bot_handle
+        if bot_handle is not None
+        else (command_arg if cleaned_cmd == "bot_switch" else None)
+    )
     return await _run_session_command_with_d11(
         cleaned_cmd=cleaned_cmd,
         platform=platform,
@@ -4915,6 +5660,7 @@ async def execute_session_command(
         weixin_bot_generation=weixin_bot_generation,
         weixin_context_source=weixin_context_source,
         weixin_context_seq=weixin_context_seq,
+        bot_handle=eff_bot_handle,
         workspace_id=workspace_id,
         workspace_query=workspace_query,
         target_kind=target_kind,
@@ -4943,7 +5689,7 @@ async def _run_session_command_with_d11(
     platform: str,
     dalton_user_id: str | None,
     platform_user_id: str | None,
-    chat_type: str,
+    chat_type: str | None,
     chat_address: str | None,
     chat_id: str | None,
     chat_name: str | None,
@@ -4957,6 +5703,7 @@ async def _run_session_command_with_d11(
     weixin_bot_generation: int | None,
     weixin_context_source: str | None,
     weixin_context_seq: int | None,
+    bot_handle: str | None,
     workspace_id: str | None,
     workspace_query: str | None,
     target_kind: str | None,
@@ -4993,6 +5740,7 @@ async def _run_session_command_with_d11(
                     weixin_bot_generation=weixin_bot_generation,
                     weixin_context_source=weixin_context_source,
                     weixin_context_seq=weixin_context_seq,
+                    bot_handle=bot_handle,
                     workspace_id=workspace_id,
                     workspace_query=workspace_query,
                     target_kind=target_kind,
@@ -5149,7 +5897,7 @@ async def _execute_session_command_once(
     platform: str,
     dalton_user_id: str | None = None,
     platform_user_id: str | None = None,
-    chat_type: str = "dm",
+    chat_type: str | None = None,
     chat_address: str | None = None,
     chat_id: str | None = None,
     chat_name: str | None = None,
@@ -5163,6 +5911,7 @@ async def _execute_session_command_once(
     weixin_bot_generation: int | None = None,
     weixin_context_source: str | None = None,
     weixin_context_seq: int | None = None,
+    bot_handle: str | None = None,
     workspace_id: str | None = None,
     workspace_query: str | None = None,
     target_kind: str | None = None,
@@ -5176,7 +5925,14 @@ async def _execute_session_command_once(
     conn: Any = None,
 ) -> dict[str, Any]:
     cleaned_cmd = str(cmd or "").strip().lower()
-    if cleaned_cmd not in ("workspace_list", "workspace_switch", "new", "stop"):
+    if cleaned_cmd not in (
+        "workspace_list",
+        "workspace_switch",
+        "bot_list",
+        "bot_switch",
+        "new",
+        "stop",
+    ):
         raise HTTPException(
             status_code=400, detail=f"Unsupported session command: {cmd!r}"
         )
@@ -5187,10 +5943,17 @@ async def _execute_session_command_once(
     cleaned_uid = str(dalton_user_id or "").strip()
     cleaned_puid = str(platform_user_id or "").strip()
     req_puid = cleaned_puid
-    cleaned_chat_type = str(chat_type or "dm").strip().lower()
+    raw_chat_type = str(chat_type or "").strip().lower()
+    cleaned_chat_type = raw_chat_type or "dm"
     cleaned_scope = str(scope_key or "").strip()
-    cleaned_address = str(chat_address or f"{cleaned_platform}:@me").strip()
+    raw_chat_address = str(chat_address or "").strip()
+    cleaned_address = raw_chat_address or f"{cleaned_platform}:@me"
     cleaned_msg_id = str(message_id or "").strip() or None
+    if cleaned_cmd in ("bot_list", "bot_switch") and not cleaned_msg_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"message_id is required for {cleaned_cmd}",
+        )
     cleaned_target_kind = str(target_kind or "").strip().lower() or None
 
     req_uuid = (
@@ -5212,6 +5975,7 @@ async def _execute_session_command_once(
         "cmd": cleaned_cmd,
         "workspace_id": workspace_id,
         "workspace_query": workspace_query,
+        "bot_handle": bot_handle,
         "target_kind": cleaned_target_kind,
         "external_thread_id": external_thread_id,
     }
@@ -5526,11 +6290,25 @@ async def _execute_session_command_once(
 
                 wx_acc_row: dict[str, Any] | None = None
                 pending_wx_account: dict[str, Any] | None = None
+                identity: dict[str, Any] | None = None
                 is_readonly_query = (
                     cleaned_cmd == "workspace_list"
                     and bool(is_internal_query)
                     and not cleaned_msg_id
                 )
+                if (
+                    cleaned_cmd in ("bot_list", "bot_switch")
+                    and cleaned_platform not in BOT_COMMAND_PLATFORMS
+                ):
+                    bot_plat_deny = {
+                        "ok": False,
+                        "linked": False,
+                        "allowed": False,
+                        "deny_reason": "bot_platform_unsupported",
+                    }
+                    if existing_inbound is not None:
+                        return bot_plat_deny
+                    return await _deny_and_ignore_command(bot_plat_deny, uid_val=None)
                 # R5 (Decision #1): Reject Weixin group commands BEFORE any account lookup
                 # or first-message verification.
                 if cleaned_platform == "weixin" and (
@@ -5918,6 +6696,60 @@ async def _execute_session_command_once(
 
                 home_ws_id = get_home_workspace_id(cleaned_uid)
 
+                bound_puid = (
+                    str(identity.get("platform_user_id") or "").strip()
+                    if isinstance(identity, dict)
+                    else ""
+                )
+                if cleaned_cmd in ("bot_list", "bot_switch") and not bound_puid:
+                    await cur.execute(
+                        """
+                        SELECT platform_user_id
+                        FROM dalton_channel_identities
+                        WHERE user_id = %s AND platform = %s
+                        LIMIT 1
+                        """,
+                        (cleaned_uid, cleaned_platform),
+                    )
+                    id_dm_row = await cur.fetchone()
+                    bound_puid = (
+                        str(id_dm_row.get("platform_user_id") or "").strip()
+                        if id_dm_row
+                        else ""
+                    )
+                    if not bound_puid:
+                        return await _deny_and_ignore_command(
+                            {
+                                "ok": False,
+                                "linked": False,
+                                "allowed": False,
+                                "deny_reason": "not_linked",
+                            },
+                            uid_val=None,
+                        )
+
+                is_verified_dm = _is_verified_dm_context(
+                    platform=cleaned_platform,
+                    chat_type=raw_chat_type,
+                    chat_address=raw_chat_address,
+                    scope_key=cleaned_scope,
+                    bound_platform_user_id=bound_puid or cleaned_puid or None,
+                    raw_payload=payload_dict,
+                )
+
+                if cleaned_cmd in ("bot_list", "bot_switch") and not is_verified_dm:
+                    return await _deny_and_ignore_command(
+                        {
+                            "ok": False,
+                            "linked": True,
+                            "allowed": False,
+                            "dalton_user_id": cleaned_uid,
+                            "user_tier": user_tier,
+                            "deny_reason": "bot_dm_only",
+                        },
+                        uid_val=cleaned_uid,
+                    )
+
                 # 3. Idempotent return for a command that already has a result for this message_id.
                 # Success re-checks live write permission. Any other stored result is final.
                 if existing_inbound is not None and isinstance(
@@ -5925,7 +6757,84 @@ async def _execute_session_command_once(
                 ):
                     stored_res = dict(existing_inbound["command_result"])
                     if stored_res.get("ok") is True:
-                        if cleaned_cmd == "workspace_list":
+                        if cleaned_cmd == "bot_list":
+                            live_bots_on = await bots_service.enabled(cleaned_uid)
+                            live_bots = (
+                                await _query_personal_home_bots(
+                                    cur,
+                                    dalton_user_id=cleaned_uid,
+                                    home_workspace_id=home_ws_id,
+                                )
+                                if live_bots_on
+                                else []
+                            )
+                            stored_res["bots_enabled"] = live_bots_on
+                            stored_res["bots"] = live_bots
+                            cur_bid = normalize_uuid(stored_res.get("override_bot_id"))
+                            if cur_bid:
+                                matched_live = next(
+                                    (b for b in live_bots if b["bot_id"] == cur_bid),
+                                    None,
+                                )
+                                if matched_live is None:
+                                    stored_res["override_bot_id"] = None
+                                    stored_res["current_bot"] = None
+                                    stored_res["bot_reply_style"] = None
+                                    stored_res["current_target_type"] = "home"
+                                    stored_res["is_home"] = True
+                                else:
+                                    stored_res["current_bot"] = matched_live
+                                    stored_res["bot_reply_style"] = matched_live[
+                                        "reply_style"
+                                    ]
+                        elif cleaned_cmd == "bot_switch":
+                            target_bid = normalize_uuid(
+                                stored_res.get("bot_id")
+                                or stored_res.get("override_bot_id")
+                            )
+                            live_bots_sw = (
+                                await _query_personal_home_bots(
+                                    cur,
+                                    dalton_user_id=cleaned_uid,
+                                    home_workspace_id=home_ws_id,
+                                    bot_id=target_bid,
+                                )
+                                if target_bid
+                                and await bots_service.enabled(cleaned_uid)
+                                else []
+                            )
+                            live_bot = live_bots_sw[0] if live_bots_sw else None
+                            if live_bot is None:
+                                was_reply_pending = bool(
+                                    existing_inbound.get(
+                                        "command_reply_pending", False
+                                    )
+                                )
+                                denied_dup = await _deny_and_ignore_command(
+                                    {
+                                        "ok": False,
+                                        "linked": True,
+                                        "allowed": False,
+                                        "dalton_user_id": cleaned_uid,
+                                        "user_tier": user_tier,
+                                        "deny_reason": "bot_not_found",
+                                    },
+                                    uid_val=cleaned_uid,
+                                )
+                                return {
+                                    **denied_dup,
+                                    "duplicate": True,
+                                    "command_effect_status": "done",
+                                    "command_reply_pending": (
+                                        was_reply_pending if is_native else False
+                                    ),
+                                    "existing_status": "ignored",
+                                }
+                            stored_res["bot_name"] = live_bot["name"]
+                            stored_res["bot_handle"] = live_bot["handle"]
+                            stored_res["bot_reply_style"] = live_bot["reply_style"]
+                            stored_res["thread_id"] = live_bot["thread_id"]
+                        elif cleaned_cmd == "workspace_list":
                             writable_names = await _get_writable_workspace_names(
                                 cleaned_uid
                             )
@@ -6168,22 +7077,20 @@ async def _execute_session_command_once(
                         act_at = g_row.get("last_conversation_activity_at")
                         if init_at is not None and not _is_session_expired(act_at, db_now):
                             eff_override_ws = raw_ov
-                    if (
-                        eff_override_ws is not None
-                        and eff_override_ws not in writable_names
-                        and normalize_uuid(eff_override_ws) != normalize_uuid(home_ws_id)
-                    ):
-                        ok, _, ws_row = await _verify_workspace_write_permission(
-                            cur, eff_override_ws, cleaned_uid, conn=owned_conn
+                    from src.server.database.home_workspace import is_home_id
+
+                    if is_home_id(cleaned_uid, eff_override_ws):
+                        eff_override_ws = None
+                    eff_override_ws, current_ws_name, _ = (
+                        await _resolve_current_workspace_override_in_tx(
+                            cur,
+                            override_ws_id=eff_override_ws,
+                            dalton_user_id=cleaned_uid,
+                            writable_names=writable_names,
+                            conn=owned_conn,
                         )
-                        if not ok or ws_row is None:
-                            eff_override_ws = None
-                    current_ws_id = eff_override_ws or home_ws_id
-                    current_ws_name = (
-                        CHIEF_OF_STAFF_DISPLAY_NAME
-                        if eff_override_ws is None
-                        else (writable_names.get(eff_override_ws) or eff_override_ws)
                     )
+                    current_ws_id = eff_override_ws or home_ws_id
                     return {
                         "ok": True,
                         "linked": True,
@@ -6355,6 +7262,11 @@ async def _execute_session_command_once(
                     if gen_row.get("override_workspace_id")
                     else None
                 )
+                override_bot_id = (
+                    str(gen_row["override_bot_id"])
+                    if gen_row.get("override_bot_id")
+                    else None
+                )
                 pending_interrupt = gen_row.get("pending_interrupt")
                 selection_init_at = gen_row.get("selection_initialized_at")
                 last_activity_at = gen_row.get("last_conversation_activity_at")
@@ -6364,72 +7276,244 @@ async def _execute_session_command_once(
                 cmd_result: dict[str, Any]
                 effect_status = "done"
 
-                if cleaned_cmd == "workspace_list":
-                    writable_names = await _get_writable_workspace_names(cleaned_uid)
-                    if is_uninitialized:
-                        if not inserted_new and (
-                            override_ws_id is not None or cleaned_chat_type == "group"
-                        ):
-                            generation += 1
-                            pending_interrupt = None
-                        override_ws_id = None
-                    elif is_expired:
-                        if override_ws_id is not None:
-                            override_ws_id = None
-                            generation += 1
-                            pending_interrupt = None
+                if cleaned_cmd == "bot_list":
+                    bots_enabled = await bots_service.enabled(cleaned_uid)
+                    bots = (
+                        await _query_personal_home_bots(
+                            cur,
+                            dalton_user_id=cleaned_uid,
+                            home_workspace_id=home_ws_id,
+                        )
+                        if bots_enabled
+                        else []
+                    )
+                    (
+                        override_ws_id,
+                        override_bot_id,
+                        active_bot,
+                        pending_interrupt,
+                        need_advance,
+                        _,
+                    ) = await _normalize_session_state_in_tx(
+                        cur,
+                        platform=cleaned_platform,
+                        scope_key=cleaned_scope,
+                        dalton_user_id=cleaned_uid,
+                        home_workspace_id=home_ws_id,
+                        chat_type=cleaned_chat_type,
+                        generation=generation,
+                        override_ws_id=override_ws_id,
+                        override_bot_id=override_bot_id,
+                        pending_interrupt=pending_interrupt,
+                        is_uninitialized=is_uninitialized,
+                        inserted_new=inserted_new,
+                        is_expired=is_expired,
+                        is_verified_dm=is_verified_dm,
+                        preloaded_bots=bots,
+                        bots_enabled=bots_enabled,
+                        check_orphaned_interrupt=True,
+                    )
 
-                    current_ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
-                    if override_ws_id is not None:
-                        current_ws_name = writable_names.get(override_ws_id) or ""
-                        if not current_ws_name:
-                            ok, _, w_row = await _verify_workspace_write_permission(
-                                cur, override_ws_id, cleaned_uid, conn=owned_conn
+                    if active_bot is not None:
+                        cur_target_type = "bot"
+                        current_ws_id = home_ws_id
+                        current_ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
+                    else:
+                        override_ws_id, current_ws_name, ws_lost = (
+                            await _resolve_current_workspace_override_in_tx(
+                                cur,
+                                override_ws_id=override_ws_id,
+                                dalton_user_id=cleaned_uid,
+                                conn=owned_conn,
                             )
-                            if not ok or w_row is None:
-                                override_ws_id = None
-                                generation += 1
-                                pending_interrupt = None
-                                current_ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
-                            else:
-                                current_ws_name = (
-                                    str(w_row["name"])
-                                    if w_row and w_row.get("name")
-                                    else override_ws_id
-                                )
+                        )
+                        if ws_lost:
+                            need_advance = True
+                        cur_target_type = (
+                            "workspace" if override_ws_id is not None else "home"
+                        )
+                        current_ws_id = override_ws_id or home_ws_id
 
-                    await cur.execute(
-                        """
-                        UPDATE dalton_channel_session_generations
-                        SET generation = %s,
-                            override_workspace_id = %s,
-                            pending_interrupt = %s,
-                            selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                            last_conversation_activity_at = %s,
-                            updated_at = %s
-                        WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                        """,
-                        (
-                            generation,
-                            override_ws_id,
-                            Jsonb(pending_interrupt)
-                            if pending_interrupt is not None
-                            else None,
-                            db_now,
-                            db_now,
-                            db_now,
+                    generation, pending_interrupt = await _write_session_target_in_tx(
+                        cur,
+                        platform=cleaned_platform,
+                        scope_key=cleaned_scope,
+                        dalton_user_id=cleaned_uid,
+                        generation=generation,
+                        override_workspace_id=override_ws_id,
+                        override_bot_id=override_bot_id,
+                        pending_interrupt=pending_interrupt,
+                        db_now=db_now,
+                        advance_generation=need_advance,
+                    )
+                    cmd_result = {
+                        "ok": True,
+                        "linked": True,
+                        "allowed": True,
+                        "dalton_user_id": cleaned_uid,
+                        "user_tier": user_tier,
+                        "bots_enabled": bots_enabled,
+                        "bots": bots,
+                        "current_target_type": cur_target_type,
+                        "current_bot": active_bot,
+                        "override_bot_id": active_bot["bot_id"] if active_bot else None,
+                        "bot_reply_style": (
+                            active_bot["reply_style"] if active_bot else None
+                        ),
+                        "current_workspace_id": current_ws_id,
+                        "current_workspace_name": current_ws_name,
+                        "default_target_name": CHIEF_OF_STAFF_DISPLAY_NAME,
+                        "is_home": cur_target_type == "home",
+                        "home_workspace_id": home_ws_id,
+                        "generation": generation,
+                    }
+
+                elif cleaned_cmd == "bot_switch":
+                    raw_handle = str(bot_handle or "").strip()
+                    deny_reason: str | None = None
+                    target_bot: dict[str, Any] | None = None
+                    if not await bots_service.enabled(cleaned_uid):
+                        deny_reason = "bots_disabled"
+                    elif not raw_handle:
+                        deny_reason = "bot_handle_required"
+                    else:
+                        try:
+                            norm_handle = clean_bot_handle(raw_handle)
+                        except ValueError:
+                            norm_handle = ""
+                        if not norm_handle:
+                            deny_reason = "bot_not_found"
+                        else:
+                            matched_bots = await _query_personal_home_bots(
+                                cur,
+                                dalton_user_id=cleaned_uid,
+                                home_workspace_id=home_ws_id,
+                                handle=norm_handle,
+                            )
+                            target_bot = matched_bots[0] if matched_bots else None
+                            if target_bot is None:
+                                deny_reason = "bot_not_found"
+
+                    if deny_reason is not None or target_bot is None:
+                        cmd_result = {
+                            "ok": False,
+                            "linked": True,
+                            "allowed": False,
+                            "dalton_user_id": cleaned_uid,
+                            "user_tier": user_tier,
+                            "deny_reason": deny_reason or "bot_not_found",
+                            "bot_handle": raw_handle,
+                        }
+                    else:
+                        target_bot_id = target_bot["bot_id"]
+                        switched = (
+                            is_uninitialized
+                            or override_ws_id is not None
+                            or normalize_uuid(override_bot_id)
+                            != normalize_uuid(target_bot_id)
+                        )
+                        mismatched_int = (
+                            isinstance(pending_interrupt, dict)
+                            and bool(pending_interrupt.get("thread_id"))
+                            and normalize_uuid(pending_interrupt["thread_id"])
+                            != normalize_uuid(target_bot["thread_id"])
+                        )
+                        new_gen, _ = await _write_session_target_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            scope_key=cleaned_scope,
+                            dalton_user_id=cleaned_uid,
+                            generation=generation,
+                            override_workspace_id=None,
+                            override_bot_id=target_bot_id,
+                            pending_interrupt=pending_interrupt,
+                            db_now=db_now,
+                            advance_generation=switched or mismatched_int,
+                            inserted_new=inserted_new,
+                        )
+                        cmd_result = {
+                            "ok": True,
+                            "linked": True,
+                            "allowed": True,
+                            "dalton_user_id": cleaned_uid,
+                            "user_tier": user_tier,
+                            "bot_id": target_bot_id,
+                            "bot_name": target_bot["name"],
+                            "bot_handle": target_bot["handle"],
+                            "bot_reply_style": target_bot["reply_style"],
+                            "override_bot_id": target_bot_id,
+                            "override_workspace_id": None,
+                            "workspace_id": home_ws_id,
+                            "workspace_name": CHIEF_OF_STAFF_DISPLAY_NAME,
+                            "home_workspace_id": home_ws_id,
+                            "is_home": False,
+                            "thread_id": target_bot["thread_id"],
+                            "external_thread_id": None,
+                            "generation": new_gen,
+                            "switched": switched,
+                        }
+
+                elif cleaned_cmd == "workspace_list":
+                    writable_names = await _get_writable_workspace_names(cleaned_uid)
+                    (
+                        override_ws_id,
+                        override_bot_id,
+                        active_bot_wl,
+                        pending_interrupt,
+                        need_advance,
+                        _,
+                    ) = await _normalize_session_state_in_tx(
+                        cur,
+                        platform=cleaned_platform,
+                        scope_key=cleaned_scope,
+                        dalton_user_id=cleaned_uid,
+                        home_workspace_id=home_ws_id,
+                        chat_type=cleaned_chat_type,
+                        generation=generation,
+                        override_ws_id=override_ws_id,
+                        override_bot_id=override_bot_id,
+                        pending_interrupt=pending_interrupt,
+                        is_uninitialized=is_uninitialized,
+                        inserted_new=inserted_new,
+                        is_expired=is_expired,
+                        is_verified_dm=is_verified_dm,
+                    )
+
+                    override_ws_id, current_ws_name, ws_lost = (
+                        await _resolve_current_workspace_override_in_tx(
+                            cur,
+                            override_ws_id=override_ws_id,
+                            dalton_user_id=cleaned_uid,
+                            writable_names=writable_names,
+                            conn=owned_conn,
+                        )
+                    )
+                    if ws_lost:
+                        need_advance = True
+
+                    generation, pending_interrupt = await _write_session_target_in_tx(
+                        cur,
+                        platform=cleaned_platform,
+                        scope_key=cleaned_scope,
+                        dalton_user_id=cleaned_uid,
+                        generation=generation,
+                        override_workspace_id=override_ws_id,
+                        override_bot_id=override_bot_id,
+                        pending_interrupt=pending_interrupt,
+                        db_now=db_now,
+                        advance_generation=need_advance,
+                    )
+                    current_ws_id = override_ws_id or home_ws_id
+                    ext_id = (
+                        None
+                        if active_bot_wl is not None
+                        else format_external_thread_id(
                             cleaned_platform,
                             cleaned_scope,
                             cleaned_uid,
-                        ),
-                    )
-                    current_ws_id = override_ws_id or home_ws_id
-                    ext_id = format_external_thread_id(
-                        cleaned_platform,
-                        cleaned_scope,
-                        cleaned_uid,
-                        generation,
-                        cleaned_chat_type,
+                            generation,
+                            cleaned_chat_type,
+                        )
                     )
                     cmd_result = {
                         "ok": True,
@@ -6439,7 +7523,14 @@ async def _execute_session_command_once(
                         "user_tier": user_tier,
                         "current_workspace_id": current_ws_id,
                         "current_workspace_name": current_ws_name,
-                        "is_home": override_ws_id is None,
+                        "is_home": override_ws_id is None and active_bot_wl is None,
+                        "override_bot_id": (
+                            active_bot_wl["bot_id"] if active_bot_wl else None
+                        ),
+                        "current_bot": active_bot_wl,
+                        "bot_reply_style": (
+                            active_bot_wl["reply_style"] if active_bot_wl else None
+                        ),
                         "home_workspace_id": home_ws_id,
                         "generation": generation,
                         "external_thread_id": ext_id,
@@ -6559,77 +7650,62 @@ async def _execute_session_command_once(
                         if candidates is not None:
                             cmd_result["candidates"] = candidates
                     else:
+                        orphaned_ws_int = False
+                        if override_bot_id is None:
+                            orphaned_ws_int, _ = (
+                                await _resolve_orphaned_pending_interrupt_in_tx(
+                                    cur,
+                                    platform=cleaned_platform,
+                                    scope_key=cleaned_scope,
+                                    dalton_user_id=cleaned_uid,
+                                    chat_type=cleaned_chat_type,
+                                    generation=generation,
+                                    pending_interrupt=pending_interrupt,
+                                )
+                            )
                         if is_uninitialized:
                             if resolved_ws_id is not None:
                                 switched = True
                             elif not inserted_new and (
                                 override_ws_id is not None
+                                or override_bot_id is not None
+                                or orphaned_ws_int
                                 or cleaned_chat_type == "group"
                             ):
                                 switched = True
                             else:
                                 switched = False
                         elif is_expired:
-                            if override_ws_id is not None or resolved_ws_id is not None:
+                            if (
+                                override_ws_id is not None
+                                or override_bot_id is not None
+                                or orphaned_ws_int
+                                or resolved_ws_id is not None
+                            ):
                                 switched = True
                             else:
                                 switched = False
                         else:
-                            switched = normalize_uuid(
-                                override_ws_id
-                            ) != normalize_uuid(resolved_ws_id)
+                            switched = (
+                                normalize_uuid(override_ws_id)
+                                != normalize_uuid(resolved_ws_id)
+                                or override_bot_id is not None
+                                or orphaned_ws_int
+                            )
 
-                        if switched:
-                            new_gen = 2 if inserted_new else generation + 1
-                            await cur.execute(
-                                """
-                                UPDATE dalton_channel_session_generations
-                                SET generation = %s,
-                                    override_workspace_id = %s,
-                                    pending_interrupt = NULL,
-                                    selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                    last_conversation_activity_at = %s,
-                                    updated_at = %s
-                                WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                                """,
-                                (
-                                    new_gen,
-                                    resolved_ws_id,
-                                    db_now,
-                                    db_now,
-                                    db_now,
-                                    cleaned_platform,
-                                    cleaned_scope,
-                                    cleaned_uid,
-                                ),
-                            )
-                        else:
-                            new_gen = generation
-                            await cur.execute(
-                                """
-                                UPDATE dalton_channel_session_generations
-                                SET generation = %s,
-                                    override_workspace_id = %s,
-                                    pending_interrupt = %s,
-                                    selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                    last_conversation_activity_at = %s,
-                                    updated_at = %s
-                                WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                                """,
-                                (
-                                    new_gen,
-                                    resolved_ws_id,
-                                    Jsonb(pending_interrupt)
-                                    if pending_interrupt is not None
-                                    else None,
-                                    db_now,
-                                    db_now,
-                                    db_now,
-                                    cleaned_platform,
-                                    cleaned_scope,
-                                    cleaned_uid,
-                                ),
-                            )
+                        new_gen, _ = await _write_session_target_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            scope_key=cleaned_scope,
+                            dalton_user_id=cleaned_uid,
+                            generation=generation,
+                            override_workspace_id=resolved_ws_id,
+                            override_bot_id=None,
+                            pending_interrupt=pending_interrupt,
+                            db_now=db_now,
+                            advance_generation=switched,
+                            inserted_new=inserted_new,
+                        )
                         ext_id = format_external_thread_id(
                             cleaned_platform,
                             cleaned_scope,
@@ -6647,6 +7723,7 @@ async def _execute_session_command_once(
                             "workspace_name": resolved_ws_name,
                             "is_home": resolved_ws_id is None,
                             "override_workspace_id": resolved_ws_id,
+                            "override_bot_id": None,
                             "home_workspace_id": home_ws_id,
                             "generation": new_gen,
                             "external_thread_id": ext_id,
@@ -6654,97 +7731,147 @@ async def _execute_session_command_once(
                         }
 
                 elif cleaned_cmd == "new":
-                    eff_override_ws = (
-                        None if (is_uninitialized or is_expired) else override_ws_id
-                    )
-                    deny_reason = None
-                    ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
-                    if eff_override_ws is not None:
-                        ok, perm_deny, ws_row = (
-                            await _verify_workspace_write_permission(
-                                cur, eff_override_ws, cleaned_uid, conn=owned_conn
-                            )
+                    active_bot_new = (
+                        await _resolve_active_bot_override_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            dalton_user_id=cleaned_uid,
+                            home_workspace_id=home_ws_id,
+                            override_bot_id=override_bot_id,
+                            is_verified_dm=is_verified_dm,
                         )
-                        if not ok or ws_row is None:
-                            deny_reason = perm_deny or "workspace_write_denied"
-                        else:
-                            eff_override_ws = str(ws_row["workspace_id"])
-                            ws_name = str(ws_row.get("name") or eff_override_ws)
-
-                    if deny_reason is not None:
+                        if not is_uninitialized
+                        else None
+                    )
+                    if active_bot_new is not None:
+                        generation, pending_interrupt = await _write_session_target_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            scope_key=cleaned_scope,
+                            dalton_user_id=cleaned_uid,
+                            generation=generation,
+                            override_workspace_id=None,
+                            override_bot_id=active_bot_new["bot_id"],
+                            pending_interrupt=pending_interrupt,
+                            db_now=db_now,
+                            advance_generation=False,
+                        )
                         cmd_result = {
                             "ok": False,
                             "linked": True,
                             "allowed": False,
                             "dalton_user_id": cleaned_uid,
                             "user_tier": user_tier,
-                            "deny_reason": deny_reason,
+                            "deny_reason": "bot_continuous_conversation",
+                            "bot_id": active_bot_new["bot_id"],
+                            "bot_name": active_bot_new["name"],
+                            "bot_handle": active_bot_new["handle"],
+                            "bot_reply_style": active_bot_new["reply_style"],
+                            "override_bot_id": active_bot_new["bot_id"],
+                            "workspace_id": home_ws_id,
+                            "workspace_name": CHIEF_OF_STAFF_DISPLAY_NAME,
+                            "home_workspace_id": home_ws_id,
+                            "is_home": False,
+                            "thread_id": active_bot_new["thread_id"],
+                            "generation": generation,
+                            "message": (
+                                f"You are currently in the continuous conversation with "
+                                f"@{active_bot_new['handle']}. To start a new thread, use "
+                                f"/main ({CHIEF_OF_STAFF_DISPLAY_NAME}) or /workspace <name>."
+                            ),
                         }
                     else:
-                        new_gen = 2 if inserted_new else generation + 1
-                        await cur.execute(
-                            """
-                            UPDATE dalton_channel_session_generations
-                            SET generation = %s,
-                                override_workspace_id = %s,
-                                pending_interrupt = NULL,
-                                selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                last_conversation_activity_at = %s,
-                                updated_at = %s
-                            WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                            """,
-                            (
-                                new_gen,
-                                eff_override_ws,
-                                db_now,
-                                db_now,
-                                db_now,
+                        eff_override_ws = (
+                            None if (is_uninitialized or is_expired) else override_ws_id
+                        )
+                        deny_reason = None
+                        ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
+                        if eff_override_ws is not None:
+                            ok, perm_deny, ws_row = (
+                                await _verify_workspace_write_permission(
+                                    cur, eff_override_ws, cleaned_uid, conn=owned_conn
+                                )
+                            )
+                            if not ok or ws_row is None:
+                                deny_reason = perm_deny or "workspace_write_denied"
+                            else:
+                                eff_override_ws = str(ws_row["workspace_id"])
+                                ws_name = str(ws_row.get("name") or eff_override_ws)
+
+                        if deny_reason is not None:
+                            cmd_result = {
+                                "ok": False,
+                                "linked": True,
+                                "allowed": False,
+                                "dalton_user_id": cleaned_uid,
+                                "user_tier": user_tier,
+                                "deny_reason": deny_reason,
+                            }
+                        else:
+                            new_gen, _ = await _write_session_target_in_tx(
+                                cur,
+                                platform=cleaned_platform,
+                                scope_key=cleaned_scope,
+                                dalton_user_id=cleaned_uid,
+                                generation=generation,
+                                override_workspace_id=eff_override_ws,
+                                override_bot_id=None,
+                                pending_interrupt=pending_interrupt,
+                                db_now=db_now,
+                                advance_generation=True,
+                                inserted_new=inserted_new,
+                            )
+                            ext_id = format_external_thread_id(
                                 cleaned_platform,
                                 cleaned_scope,
                                 cleaned_uid,
-                            ),
-                        )
-                        ext_id = format_external_thread_id(
-                            cleaned_platform,
-                            cleaned_scope,
-                            cleaned_uid,
-                            new_gen,
-                            cleaned_chat_type,
-                        )
-                        cmd_result = {
-                            "ok": True,
-                            "linked": True,
-                            "allowed": True,
-                            "dalton_user_id": cleaned_uid,
-                            "user_tier": user_tier,
-                            "workspace_id": eff_override_ws or home_ws_id,
-                            "workspace_name": ws_name,
-                            "is_home": eff_override_ws is None,
-                            "override_workspace_id": eff_override_ws,
-                            "home_workspace_id": home_ws_id,
-                            "generation": new_gen,
-                            "external_thread_id": ext_id,
-                        }
+                                new_gen,
+                                cleaned_chat_type,
+                            )
+                            cmd_result = {
+                                "ok": True,
+                                "linked": True,
+                                "allowed": True,
+                                "dalton_user_id": cleaned_uid,
+                                "user_tier": user_tier,
+                                "workspace_id": eff_override_ws or home_ws_id,
+                                "workspace_name": ws_name,
+                                "is_home": eff_override_ws is None,
+                                "override_workspace_id": eff_override_ws,
+                                "override_bot_id": None,
+                                "home_workspace_id": home_ws_id,
+                                "generation": new_gen,
+                                "external_thread_id": ext_id,
+                            }
 
                 else:  # cleaned_cmd == "stop"
-                    expired_switched_to_home = False
-                    if is_uninitialized:
-                        if not inserted_new and (
-                            override_ws_id is not None or cleaned_chat_type == "group"
-                        ):
-                            generation += 1
-                            pending_interrupt = None
-                            expired_switched_to_home = True
-                        override_ws_id = None
-                    elif is_expired:
-                        if override_ws_id is not None:
-                            override_ws_id = None
-                            generation += 1
-                            pending_interrupt = None
-                            expired_switched_to_home = True
+                    (
+                        override_ws_id,
+                        override_bot_id,
+                        active_bot_stop,
+                        pending_interrupt,
+                        expired_switched_to_home,
+                        _,
+                    ) = await _normalize_session_state_in_tx(
+                        cur,
+                        platform=cleaned_platform,
+                        scope_key=cleaned_scope,
+                        dalton_user_id=cleaned_uid,
+                        home_workspace_id=home_ws_id,
+                        chat_type=cleaned_chat_type,
+                        generation=generation,
+                        override_ws_id=override_ws_id,
+                        override_bot_id=override_bot_id,
+                        pending_interrupt=pending_interrupt,
+                        is_uninitialized=is_uninitialized,
+                        inserted_new=inserted_new,
+                        is_expired=is_expired,
+                        is_verified_dm=is_verified_dm,
+                        check_orphaned_interrupt=True,
+                    )
 
                     deny_reason = None
-                    if override_ws_id is not None:
+                    if active_bot_stop is None and override_ws_id is not None:
                         ok, perm_deny, ws_row = (
                             await _verify_workspace_write_permission(
                                 cur, override_ws_id, cleaned_uid, conn=owned_conn
@@ -6763,118 +7890,85 @@ async def _execute_session_command_once(
                             "deny_reason": deny_reason,
                         }
                     else:
-                        if expired_switched_to_home:
-                            ext_id = format_external_thread_id(
-                                cleaned_platform,
-                                cleaned_scope,
-                                cleaned_uid,
-                                generation,
-                                cleaned_chat_type,
-                            )
-                        else:
-                            ext_id = (external_thread_id or "").strip() or format_external_thread_id(
-                                cleaned_platform,
-                                cleaned_scope,
-                                cleaned_uid,
-                                generation,
-                                cleaned_chat_type,
-                            )
-
+                        generation, pending_interrupt = await _write_session_target_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            scope_key=cleaned_scope,
+                            dalton_user_id=cleaned_uid,
+                            generation=generation,
+                            override_workspace_id=override_ws_id,
+                            override_bot_id=override_bot_id,
+                            pending_interrupt=pending_interrupt,
+                            db_now=db_now,
+                            advance_generation=expired_switched_to_home,
+                        )
                         thread_id: str | None = None
                         active_run_id: str | None = None
-                        if not expired_switched_to_home:
-                            thread_id = await lookup_thread_by_external_id(
-                                cleaned_platform, ext_id, cleaned_uid
+                        ext_id: str | None = None
+                        if active_bot_stop is not None:
+                            thread_id = active_bot_stop["thread_id"]
+                            active_run_id = await _select_stoppable_channel_run_in_tx(
+                                cur,
+                                thread_id=thread_id,
+                                platform=cleaned_platform,
+                                scope_key=cleaned_scope,
+                                dalton_user_id=cleaned_uid,
+                                chat_address=cleaned_address,
                             )
-                            if not thread_id:
-                                await cur.execute(
-                                    """
-                                    SELECT thread_id FROM dalton_channel_inbound_events
-                                    WHERE platform = %s AND dalton_user_id = %s
-                                      AND external_thread_id = %s AND thread_id IS NOT NULL
-                                    ORDER BY created_at DESC
-                                    LIMIT 1
-                                    """,
-                                    (cleaned_platform, cleaned_uid, ext_id),
+                        else:
+                            if expired_switched_to_home:
+                                ext_id = format_external_thread_id(
+                                    cleaned_platform,
+                                    cleaned_scope,
+                                    cleaned_uid,
+                                    generation,
+                                    cleaned_chat_type,
                                 )
-                                in_row = await cur.fetchone()
-                                if in_row and in_row.get("thread_id"):
-                                    thread_id = str(in_row["thread_id"])
-
-                            if thread_id:
-                                await cur.execute(
-                                    """
-                                    SELECT conversation_response_id
-                                    FROM conversation_responses
-                                    WHERE conversation_thread_id = %s AND status = 'in_progress'
-                                    ORDER BY run_seq DESC
-                                    LIMIT 1
-                                    """,
-                                    (thread_id,),
+                            else:
+                                ext_id = (
+                                    external_thread_id or ""
+                                ).strip() or format_external_thread_id(
+                                    cleaned_platform,
+                                    cleaned_scope,
+                                    cleaned_uid,
+                                    generation,
+                                    cleaned_chat_type,
                                 )
-                                r_row = await cur.fetchone()
-                                if r_row and r_row.get("conversation_response_id"):
-                                    active_run_id = str(
-                                        r_row["conversation_response_id"]
-                                    )
-                                else:
+                            if not expired_switched_to_home:
+                                thread_id = await lookup_thread_by_external_id(
+                                    cleaned_platform, ext_id, cleaned_uid
+                                )
+                                if not thread_id:
                                     await cur.execute(
                                         """
-                                        SELECT run_id FROM dalton_channel_inbound_events
-                                        WHERE thread_id = %s AND status IN ('accepted', 'streaming', 'dispatched')
-                                          AND run_id IS NOT NULL
+                                        SELECT thread_id FROM dalton_channel_inbound_events
+                                        WHERE platform = %s AND dalton_user_id = %s
+                                          AND external_thread_id = %s AND thread_id IS NOT NULL
                                         ORDER BY created_at DESC
                                         LIMIT 1
                                         """,
-                                        (thread_id,),
+                                        (cleaned_platform, cleaned_uid, ext_id),
                                     )
-                                    in_run = await cur.fetchone()
-                                    if in_run and in_run.get("run_id"):
-                                        active_run_id = str(in_run["run_id"])
-                                    else:
-                                        await cur.execute(
-                                            """
-                                            SELECT run_id FROM dalton_channel_background_runs
-                                            WHERE thread_id = %s AND status IN ('running', 'streaming')
-                                              AND run_id IS NOT NULL
-                                            ORDER BY created_at DESC
-                                            LIMIT 1
-                                            """,
-                                            (thread_id,),
+                                    in_row = await cur.fetchone()
+                                    if in_row and in_row.get("thread_id"):
+                                        thread_id = str(in_row["thread_id"])
+
+                                if thread_id:
+                                    active_run_id = (
+                                        await _select_stoppable_channel_run_in_tx(
+                                            cur,
+                                            thread_id=thread_id,
+                                            platform=cleaned_platform,
+                                            scope_key=cleaned_scope,
+                                            dalton_user_id=cleaned_uid,
+                                            chat_address=cleaned_address,
                                         )
-                                        bg_run = await cur.fetchone()
-                                        if bg_run and bg_run.get("run_id"):
-                                            active_run_id = str(bg_run["run_id"])
+                                    )
 
                         effect_status = (
                             "pending_cancel"
                             if (thread_id and active_run_id and cleaned_msg_id)
                             else "done"
-                        )
-                        await cur.execute(
-                            """
-                            UPDATE dalton_channel_session_generations
-                            SET generation = %s,
-                                override_workspace_id = %s,
-                                pending_interrupt = %s,
-                                selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                last_conversation_activity_at = %s,
-                                updated_at = %s
-                            WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
-                            """,
-                            (
-                                generation,
-                                override_ws_id,
-                                Jsonb(pending_interrupt)
-                                if pending_interrupt is not None
-                                else None,
-                                db_now,
-                                db_now,
-                                db_now,
-                                cleaned_platform,
-                                cleaned_scope,
-                                cleaned_uid,
-                            ),
                         )
                         cmd_result = {
                             "ok": True,
@@ -6883,7 +7977,22 @@ async def _execute_session_command_once(
                             "dalton_user_id": cleaned_uid,
                             "user_tier": user_tier,
                             "workspace_id": override_ws_id or home_ws_id,
-                            "is_home": override_ws_id is None,
+                            "is_home": override_ws_id is None
+                            and active_bot_stop is None,
+                            "override_bot_id": (
+                                active_bot_stop["bot_id"] if active_bot_stop else None
+                            ),
+                            "bot_id": (
+                                active_bot_stop["bot_id"] if active_bot_stop else None
+                            ),
+                            "bot_handle": (
+                                active_bot_stop["handle"] if active_bot_stop else None
+                            ),
+                            "bot_reply_style": (
+                                active_bot_stop["reply_style"]
+                                if active_bot_stop
+                                else None
+                            ),
                             "generation": generation,
                             "thread_id": thread_id,
                             "run_id": active_run_id,
@@ -14453,6 +15562,141 @@ async def _update_inbound_progress_once(
                 # including brand-new threads that have no persisted channel record yet,
                 # enforcing Weixin X-Gateway-Epoch and rejecting cross-platform attachment (409).
                 thread_platforms: dict[str, str] = {}
+                owned_home_bot_cache: dict[tuple[str, str], bool] = {}
+
+                async def _is_owned_home_bot_thread(
+                    tid_val: str | None,
+                    uid_val: str | None,
+                    req_plat: str | None = None,
+                ) -> bool:
+                    norm_t = normalize_uuid(tid_val) if tid_val else None
+                    clean_u = str(uid_val or "").strip()
+                    if not norm_t or not clean_u:
+                        return False
+                    cache_key = (norm_t, clean_u)
+                    if cache_key not in owned_home_bot_cache:
+                        is_bot = bool(
+                            await _query_personal_home_bots(
+                                cur,
+                                dalton_user_id=clean_u,
+                                thread_id=norm_t,
+                            )
+                        )
+                        if not is_bot:
+                            eff_home = get_home_workspace_id(clean_u)
+                            await cur.execute(
+                                """
+                                SELECT workspace_id, external_id, bot_role
+                                FROM conversation_threads
+                                WHERE conversation_thread_id = %s
+                                """,
+                                (norm_t,),
+                            )
+                            th_row = await cur.fetchone()
+                            if th_row is not None:
+                                is_bot = (
+                                    normalize_uuid(th_row.get("workspace_id"))
+                                    == normalize_uuid(eff_home)
+                                    and not str(
+                                        th_row.get("external_id") or ""
+                                    ).strip()
+                                    and str(th_row.get("bot_role") or "")
+                                    == "conversation"
+                                )
+                            if (
+                                not is_bot
+                                and req_plat
+                                and (
+                                    th_row is None
+                                    or not str(
+                                        th_row.get("external_id") or ""
+                                    ).strip()
+                                )
+                            ):
+                                await cur.execute(
+                                    """
+                                    SELECT 1 FROM dalton_channel_inbound_events
+                                    WHERE platform = %s
+                                      AND dalton_user_id = %s
+                                      AND thread_id = %s
+                                      AND external_thread_id IS NULL
+                                    LIMIT 1
+                                    """,
+                                    (req_plat, clean_u, norm_t),
+                                )
+                                is_bot = (await cur.fetchone()) is not None
+                        owned_home_bot_cache[cache_key] = is_bot
+                    return owned_home_bot_cache[cache_key]
+
+                async def _is_cross_dm_bot_handover(
+                    tid: str | None,
+                    uid: str,
+                    existing_plat: str | None,
+                    req_plat: str | None,
+                    *,
+                    existing_uid: str | None = None,
+                    existing_scope: str | None = None,
+                    existing_addr: str | None = None,
+                    req_scope: str | None = None,
+                    req_addr: str | None = None,
+                    req_is_dm: bool | None = None,
+                ) -> bool:
+                    """Single check for same-user cross-DM traffic on a (live or deleted) Home Bot thread."""
+                    clean_ex_p = str(existing_plat or "").strip().lower()
+                    clean_req_p = str(req_plat or "").strip().lower()
+                    clean_u = str(uid or "").strip()
+                    if (
+                        not clean_u
+                        or clean_ex_p not in BOT_COMMAND_PLATFORMS
+                        or clean_req_p not in BOT_COMMAND_PLATFORMS
+                    ):
+                        return False
+                    clean_ex_scope = str(existing_scope or "").strip()
+                    clean_req_scope = str(req_scope or "").strip()
+                    if clean_ex_p == clean_req_p and not (
+                        clean_ex_scope
+                        and clean_req_scope
+                        and clean_ex_scope != clean_req_scope
+                    ):
+                        return False
+                    if existing_uid is not None and str(existing_uid).strip() != clean_u:
+                        return False
+                    if req_is_dm is False:
+                        return False
+                    if req_scope is not None and not clean_req_scope.startswith("dm:"):
+                        return False
+                    if req_addr is not None and not _is_dm_address(
+                        clean_req_p, str(req_addr)
+                    ):
+                        return False
+                    if existing_scope is not None and not clean_ex_scope.startswith(
+                        "dm:"
+                    ):
+                        return False
+                    if existing_addr is not None and not _is_dm_address(
+                        clean_ex_p, str(existing_addr)
+                    ):
+                        return False
+                    return await _is_owned_home_bot_thread(tid, clean_u, clean_req_p)
+
+                async def _verify_handover_platform(
+                    db_plat: str | None,
+                    req_plat: str | None,
+                ) -> str | None:
+                    clean_db = str(db_plat or "").strip().lower() or None
+                    clean_req = str(req_plat or "").strip().lower() or None
+                    for p in (clean_db, clean_req):
+                        if not p:
+                            continue
+                        require_channel_platform_capability(p)
+                        if p == "weixin":
+                            await wx_db.verify_gateway_epoch_in_tx(
+                                cur,
+                                gateway_epoch,
+                                required=require_gateway_epoch,
+                                platform="weixin",
+                            )
+                    return clean_req or clean_db
 
                 async def _claim_thread_platform(
                     tid: str | None,
@@ -14477,49 +15721,127 @@ async def _update_inbound_progress_once(
                             thread_platforms[tid] = resolved
                     return resolved
 
+                async def _claim_or_allow_bot_dm(
+                    tid: str | None,
+                    uid: str,
+                    db_plat: str | None,
+                    req_plat: str | None,
+                    entity_label: str,
+                    *,
+                    is_dm: bool,
+                    claim: bool = True,
+                ) -> str | None:
+                    if await _is_cross_dm_bot_handover(
+                        tid,
+                        uid,
+                        db_plat,
+                        req_plat,
+                        req_is_dm=is_dm,
+                    ):
+                        eff = await _verify_handover_platform(db_plat, req_plat)
+                        return (
+                            await _claim_thread_platform(tid, eff, entity_label)
+                            if claim
+                            else eff
+                        )
+                    await _claim_thread_platform(tid, db_plat, entity_label)
+                    eff = await _enforce_db_platform(db_plat, req_plat, entity_label)
+                    return await _claim_thread_platform(tid, eff, entity_label)
+
+                db_tw_plat_for_wx: str | None = None
                 if norm_top_tid:
                     db_top_tid_plat = await _lookup_persisted_thread_platform(
                         norm_top_tid, effective_run_id
                     )
-                    await _claim_thread_platform(
-                        norm_top_tid, db_top_tid_plat, "inbound_event"
+                    top_uid = (
+                        str(
+                            (thread_watch or {}).get("dalton_user_id")
+                            or (session_interrupt_update or {}).get("dalton_user_id")
+                            or (background_run or {}).get("dalton_user_id")
+                            or ""
+                        ).strip()
                     )
-                    top_eff_plat = await _enforce_db_platform(
-                        db_top_tid_plat, cleaned_p, "inbound_event"
-                    )
-                    await _claim_thread_platform(
-                        norm_top_tid, top_eff_plat, "inbound_event"
+                    top_inb_is_dm = False
+                    if cleaned_p and cleaned_mid:
+                        await cur.execute(
+                            """
+                            SELECT dalton_user_id, chat_type, chat_address, thread_scope_key
+                            FROM dalton_channel_inbound_events
+                            WHERE platform = %s AND message_id = %s
+                            """,
+                            (cleaned_p, cleaned_mid),
+                        )
+                        top_inb_row = await cur.fetchone()
+                        if top_inb_row:
+                            top_uid = top_uid or str(
+                                top_inb_row.get("dalton_user_id") or ""
+                            ).strip()
+                            top_inb_is_dm = _is_verified_dm_context(
+                                platform=cleaned_p,
+                                chat_type=str(top_inb_row.get("chat_type") or ""),
+                                chat_address=str(top_inb_row.get("chat_address") or ""),
+                                scope_key=str(top_inb_row.get("thread_scope_key") or ""),
+                            )
+                    elif isinstance(thread_watch, dict) and cleaned_p:
+                        top_inb_is_dm = _is_dm_address(
+                            cleaned_p, str(thread_watch.get("target_address") or "")
+                        ) and str(thread_watch.get("scope_key") or "").strip().startswith(
+                            "dm:"
+                        )
+                    await _claim_or_allow_bot_dm(
+                        norm_top_tid,
+                        top_uid,
+                        db_top_tid_plat,
+                        cleaned_p,
+                        "inbound_event",
+                        is_dm=top_inb_is_dm,
                     )
 
                 # Pre-check thread_watch, session_interrupt_update, and background_run DB platforms
                 resolved_tw_plat: str | None = None
                 if thread_watch:
-                    pre_tw_tid = pre_tw_tid_init
-                    pre_tw_req_plat = str(thread_watch.get("platform") or "").strip().lower() or None
-                    db_tw_plat = await _lookup_persisted_thread_platform(pre_tw_tid, effective_run_id)
-                    await _claim_thread_platform(
-                        pre_tw_tid, db_tw_plat, "thread_watch"
+                    pre_tw_req_plat = (
+                        str(thread_watch.get("platform") or "").strip().lower() or None
                     )
-                    tw_eff_plat = await _enforce_db_platform(
-                        db_tw_plat, pre_tw_req_plat, "thread_watch"
+                    db_tw_plat = await _lookup_persisted_thread_platform(
+                        pre_tw_tid_init, effective_run_id
                     )
-                    resolved_tw_plat = await _claim_thread_platform(
-                        pre_tw_tid, tw_eff_plat, "thread_watch"
+                    db_tw_plat_for_wx = db_tw_plat
+                    resolved_tw_plat = await _claim_or_allow_bot_dm(
+                        pre_tw_tid_init,
+                        str(thread_watch.get("dalton_user_id") or "").strip(),
+                        db_tw_plat,
+                        pre_tw_req_plat,
+                        "thread_watch",
+                        is_dm=bool(
+                            pre_tw_req_plat
+                            and _is_dm_address(
+                                pre_tw_req_plat,
+                                str(thread_watch.get("target_address") or ""),
+                            )
+                            and str(thread_watch.get("scope_key") or "")
+                            .strip()
+                            .startswith("dm:")
+                        ),
                     )
 
                 resolved_si_plat: str | None = None
                 if session_interrupt_update:
                     pre_si_val = pre_si_val_init
-                    pre_si_tid = pre_si_tid_init
                     pre_si_rid = (
                         session_interrupt_update.get("run_id")
                         or (pre_si_val.get("run_id") if isinstance(pre_si_val, dict) else None)
                         or effective_run_id
                         or (background_run.get("run_id") if isinstance(background_run, dict) else None)
                     )
-                    pre_si_req_plat = str(session_interrupt_update.get("platform") or "").strip().lower() or None
+                    pre_si_req_plat = (
+                        str(session_interrupt_update.get("platform") or "")
+                        .strip()
+                        .lower()
+                        or None
+                    )
                     db_si_plat = await _lookup_persisted_thread_platform(
-                        pre_si_tid, str(pre_si_rid).strip() if pre_si_rid else None
+                        pre_si_tid_init, str(pre_si_rid).strip() if pre_si_rid else None
                     )
                     if forced_si_platform is not None:
                         if db_si_plat is not None and db_si_plat != forced_si_platform:
@@ -14527,14 +15849,16 @@ async def _update_inbound_progress_once(
                                 f"Concurrent thread_watch platform changed to {db_si_plat!r} during retry."
                             )
                         db_si_plat = db_si_plat or forced_si_platform
-                    await _claim_thread_platform(
-                        pre_si_tid, db_si_plat, "session_interrupt_update"
-                    )
-                    si_eff_plat = await _enforce_db_platform(
-                        db_si_plat, pre_si_req_plat, "session_interrupt_update"
-                    )
-                    resolved_si_plat = await _claim_thread_platform(
-                        pre_si_tid, si_eff_plat, "session_interrupt_update"
+                    resolved_si_plat = await _claim_or_allow_bot_dm(
+                        pre_si_tid_init,
+                        str(session_interrupt_update.get("dalton_user_id") or "").strip(),
+                        db_si_plat,
+                        pre_si_req_plat,
+                        "session_interrupt_update",
+                        is_dm=str(session_interrupt_update.get("scope_key") or "")
+                        .strip()
+                        .startswith("dm:"),
+                        claim=False,
                     )
 
                 resolved_bg_plat: str | None = None
@@ -14543,7 +15867,11 @@ async def _update_inbound_progress_once(
                     pre_bg_rid = str(background_run.get("run_id") or "").strip() or None
                     pre_bg_rid_init = pre_bg_rid
                     pre_bg_tid = pre_bg_tid_init
-                    pre_bg_req_plat = str(background_run.get("platform") or "").strip().lower() or None
+                    pre_bg_uid = str(background_run.get("dalton_user_id") or "").strip()
+                    pre_bg_req_plat = (
+                        str(background_run.get("platform") or "").strip().lower()
+                        or None
+                    )
                     db_bg_plat: str | None = None
                     if pre_bg_rid:
                         await cur.execute(
@@ -14559,27 +15887,42 @@ async def _update_inbound_progress_once(
                     db_bg_thread_plat = await _lookup_persisted_thread_platform(
                         pre_bg_tid, pre_bg_rid
                     )
-                    if db_bg_thread_plat is not None:
-                        await _claim_thread_platform(
-                            pre_bg_tid, db_bg_thread_plat, "background_run"
+                    is_bg_bot_handover = await _is_cross_dm_bot_handover(
+                        pre_bg_tid,
+                        pre_bg_uid,
+                        db_bg_thread_plat,
+                        db_bg_plat or pre_bg_req_plat,
+                        req_addr=str(background_run.get("target_address") or ""),
+                    )
+                    if is_bg_bot_handover:
+                        await _verify_handover_platform(
+                            db_bg_thread_plat, db_bg_plat or pre_bg_req_plat
                         )
-                        await _enforce_db_platform(
-                            db_bg_thread_plat,
-                            db_bg_plat or pre_bg_req_plat,
+                        resolved_bg_plat = await _enforce_db_platform(
+                            db_bg_plat, pre_bg_req_plat, "background_run"
+                        )
+                    else:
+                        if db_bg_thread_plat is not None:
+                            await _claim_thread_platform(
+                                pre_bg_tid, db_bg_thread_plat, "background_run"
+                            )
+                            await _enforce_db_platform(
+                                db_bg_thread_plat,
+                                db_bg_plat or pre_bg_req_plat,
+                                "background_run",
+                            )
+                        if db_bg_plat is not None:
+                            await _claim_thread_platform(
+                                pre_bg_tid, db_bg_plat, "background_run"
+                            )
+                        bg_eff_plat = await _enforce_db_platform(
+                            db_bg_plat or db_bg_thread_plat,
+                            pre_bg_req_plat,
                             "background_run",
                         )
-                    if db_bg_plat is not None:
-                        await _claim_thread_platform(
-                            pre_bg_tid, db_bg_plat, "background_run"
+                        resolved_bg_plat = await _claim_thread_platform(
+                            pre_bg_tid, bg_eff_plat, "background_run"
                         )
-                    bg_eff_plat = await _enforce_db_platform(
-                        db_bg_plat or db_bg_thread_plat,
-                        pre_bg_req_plat,
-                        "background_run",
-                    )
-                    resolved_bg_plat = await _claim_thread_platform(
-                        pre_bg_tid, bg_eff_plat, "background_run"
-                    )
 
                 # 0b. R13/R14 (Codex #2, #4): Align Weixin FK lock order with unbind_weixin_account
                 # (weixin_accounts FOR KEY SHARE [sorted by account_id] -> session_generations
@@ -14597,7 +15940,7 @@ async def _update_inbound_progress_once(
                         resolved_tw_plat
                         or str(thread_watch.get("platform") or "").strip().lower()
                     )
-                    if eff_tw_p == "weixin":
+                    if eff_tw_p == "weixin" or db_tw_plat_for_wx == "weixin":
                         tw_u = str(thread_watch.get("dalton_user_id") or "").strip()
                         if tw_u:
                             wx_lock_uids.add(tw_u)
@@ -14871,7 +16214,7 @@ async def _update_inbound_progress_once(
                     if si_expected_tid:
                         await cur.execute(
                             """
-                            SELECT platform, dalton_user_id, scope_key, generation, pending_interrupt
+                            SELECT platform, dalton_user_id, target_address, scope_key, generation, pending_interrupt
                             FROM dalton_channel_thread_watches
                             WHERE thread_id = %s
                             FOR UPDATE
@@ -14879,15 +16222,30 @@ async def _update_inbound_progress_once(
                             (si_expected_tid,),
                         )
                         live_si_tw = await cur.fetchone()
+                        si_watch_is_other_bot_dm = False
                         if live_si_tw and live_si_tw.get("platform"):
-                            si_plat = (
-                                await _enforce_db_platform(
-                                    live_si_tw["platform"],
-                                    si_plat,
-                                    "session_interrupt_update",
+                            live_si_plat = str(live_si_tw["platform"]).strip().lower()
+                            if await _is_cross_dm_bot_handover(
+                                si_expected_tid,
+                                si_uid,
+                                live_si_plat,
+                                si_plat,
+                                existing_uid=live_si_tw.get("dalton_user_id"),
+                                existing_scope=live_si_tw.get("scope_key"),
+                                existing_addr=live_si_tw.get("target_address"),
+                                req_scope=si_scope,
+                            ):
+                                await _verify_handover_platform(live_si_plat, si_plat)
+                                si_watch_is_other_bot_dm = True
+                            else:
+                                si_plat = (
+                                    await _enforce_db_platform(
+                                        live_si_tw["platform"],
+                                        si_plat,
+                                        "session_interrupt_update",
+                                    )
+                                    or si_plat
                                 )
-                                or si_plat
-                            )
                         elif forced_si_platform is not None:
                             _reject_platform_mismatch(
                                 "Concurrent thread_watch disappeared during platform retry."
@@ -15081,13 +16439,21 @@ async def _update_inbound_progress_once(
                     # when the locked live watch row already belongs to a strictly newer
                     # generation than this request's effective generation, even if
                     # dalton_channel_session_generations happens to still match eff_expected_gen.
+                    live_si_tw_same_session = bool(
+                        live_si_tw is not None
+                        and str(live_si_tw.get("platform") or "").strip().lower()
+                        == si_plat
+                        and str(live_si_tw.get("scope_key") or "").strip() == si_scope
+                    )
                     watch_has_newer_gen = bool(
                         live_si_tw is not None
+                        and live_si_tw_same_session
                         and live_si_tw_gen > 0
                         and (eff_expected_gen is None or live_si_tw_gen > eff_expected_gen)
                     )
                     watch_should_update_int = bool(
                         not watch_has_newer_gen
+                        and not si_watch_is_other_bot_dm
                         and (
                             (
                                 should_update_session_int
@@ -15288,25 +16654,70 @@ async def _update_inbound_progress_once(
                         (tw_tid,),
                     )
                     ex_tw = await cur.fetchone()
-                    if ex_tw:
-                        if ex_tw.get("platform"):
-                            tw_plat = await _enforce_db_platform(
-                                ex_tw["platform"], tw_plat, "thread_watch"
-                            ) or tw_plat
-                        if (not tw_scope or tw_scope == tw_addr) and ex_tw.get(
-                            "scope_key"
-                        ):
-                            tw_scope = str(ex_tw["scope_key"]).strip()
-                        if tw_gen <= 0 and ex_tw.get("generation"):
-                            tw_gen = int(ex_tw["generation"])
-                    db_tw_gen = int(ex_tw.get("generation") or 0) if ex_tw else 0
-                    stale_tw_gen = bool(
-                        ex_tw and db_tw_gen > 0 and tw_gen > 0 and tw_gen < db_tw_gen
+                    ex_tw_plat = (
+                        str(ex_tw.get("platform") or "").strip().lower()
+                        if ex_tw and ex_tw.get("platform")
+                        else None
                     )
-                    if stale_tw_gen:
+                    ex_tw_scope = (
+                        str(ex_tw.get("scope_key") or "").strip()
+                        if ex_tw and ex_tw.get("scope_key")
+                        else None
+                    )
+                    ex_tw_uid = (
+                        str(ex_tw.get("dalton_user_id") or "").strip()
+                        if ex_tw and ex_tw.get("dalton_user_id")
+                        else None
+                    )
+                    ex_tw_addr = (
+                        str(ex_tw.get("target_address") or "").strip()
+                        if ex_tw and ex_tw.get("target_address")
+                        else ""
+                    )
+                    # Cross-DM watch takeover happens ONLY on a new I-1 inbound message.
+                    # If another DM of the same user already owns the watch on this Home Bot
+                    # thread (live or deleted), keep the newer DM's watch untouched rather
+                    # than reclaiming it or failing the completion.
+                    watch_owned_by_other_bot_dm = bool(
+                        ex_tw
+                        and await _is_cross_dm_bot_handover(
+                            tw_tid,
+                            tw_uid,
+                            ex_tw_plat,
+                            tw_plat,
+                            existing_uid=ex_tw_uid,
+                            existing_scope=ex_tw_scope,
+                            existing_addr=ex_tw_addr,
+                            req_scope=tw_scope,
+                            req_addr=tw_addr,
+                        )
+                    )
+                    if watch_owned_by_other_bot_dm:
+                        await _verify_handover_platform(ex_tw_plat, tw_plat)
                         if watch_interrupt_patch and watch_interrupt_patch[0] == tw_tid:
                             watch_interrupt_patch = None
                             watch_interrupt_patch_gen = None
+                        stale_tw_gen = True
+                    else:
+                        if ex_tw:
+                            if ex_tw.get("platform"):
+                                tw_plat = await _enforce_db_platform(
+                                    ex_tw["platform"], tw_plat, "thread_watch"
+                                ) or tw_plat
+                            if (not tw_scope or tw_scope == tw_addr) and ex_tw.get(
+                                "scope_key"
+                            ):
+                                tw_scope = str(ex_tw["scope_key"]).strip()
+                            if tw_gen <= 0 and ex_tw.get("generation"):
+                                tw_gen = int(ex_tw["generation"])
+                        db_tw_gen = int(ex_tw.get("generation") or 0) if ex_tw else 0
+                        stale_tw_gen = bool(
+                            ex_tw and db_tw_gen > 0 and tw_gen > 0 and tw_gen < db_tw_gen
+                        )
+                        if stale_tw_gen:
+                            if watch_interrupt_patch and watch_interrupt_patch[0] == tw_tid:
+                                watch_interrupt_patch = None
+                                watch_interrupt_patch_gen = None
                     if not stale_tw_gen:
                         if not tw_scope:
                             tw_scope = tw_addr
@@ -15473,7 +16884,7 @@ async def _update_inbound_progress_once(
                     # authoritative DB platform, and enforce epoch + platform match before updating.
                     await cur.execute(
                         """
-                        SELECT platform, generation
+                        SELECT platform, dalton_user_id, target_address, scope_key, generation
                         FROM dalton_channel_thread_watches
                         WHERE thread_id = %s
                         FOR UPDATE
@@ -15481,6 +16892,34 @@ async def _update_inbound_progress_once(
                         (patch_tid,),
                     )
                     locked_watch_for_patch = await cur.fetchone()
+                    if locked_watch_for_patch is not None:
+                        locked_w_plat = (
+                            str(locked_watch_for_patch.get("platform") or "")
+                            .strip()
+                            .lower()
+                            or None
+                        )
+                        patch_uid = (
+                            str(session_interrupt_update.get("dalton_user_id") or "").strip()
+                            if isinstance(session_interrupt_update, dict)
+                            else ""
+                        )
+                        patch_scope = (
+                            str(session_interrupt_update.get("scope_key") or "").strip()
+                            if isinstance(session_interrupt_update, dict)
+                            else None
+                        )
+                        if await _is_cross_dm_bot_handover(
+                            patch_tid,
+                            patch_uid,
+                            locked_w_plat,
+                            patch_req_plat,
+                            existing_uid=locked_watch_for_patch.get("dalton_user_id"),
+                            existing_scope=locked_watch_for_patch.get("scope_key"),
+                            existing_addr=locked_watch_for_patch.get("target_address"),
+                            req_scope=patch_scope,
+                        ):
+                            locked_watch_for_patch = None
                     if locked_watch_for_patch is not None:
                         locked_patch_plat = await _enforce_db_platform(
                             locked_watch_for_patch.get("platform"),
@@ -15531,6 +16970,9 @@ async def _update_inbound_progress_once(
                         await cur.execute(
                             """
                             SELECT platform,
+                                   dalton_user_id,
+                                   target_address,
+                                   scope_key,
                                    weixin_account_id::text AS weixin_account_id,
                                    weixin_recipient_id,
                                    weixin_bot_generation
@@ -15542,9 +16984,27 @@ async def _update_inbound_progress_once(
                         )
                         live_bg_tw = await cur.fetchone()
                         if live_bg_tw and live_bg_tw.get("platform"):
-                            bg_plat = await _enforce_db_platform(
-                                live_bg_tw["platform"], bg_plat, "background_run"
-                            ) or bg_plat
+                            live_bg_tw_plat = str(live_bg_tw["platform"]).strip().lower()
+                            if await _is_cross_dm_bot_handover(
+                                bg_tid,
+                                bg_uid,
+                                live_bg_tw_plat,
+                                bg_plat,
+                                existing_uid=live_bg_tw.get("dalton_user_id"),
+                                existing_scope=live_bg_tw.get("scope_key"),
+                                existing_addr=live_bg_tw.get("target_address"),
+                                req_addr=bg_addr,
+                            ):
+                                await _verify_handover_platform(live_bg_tw_plat, bg_plat)
+                            else:
+                                bg_plat = (
+                                    await _enforce_db_platform(
+                                        live_bg_tw["platform"],
+                                        bg_plat,
+                                        "background_run",
+                                    )
+                                    or bg_plat
+                                )
                     await cur.execute(
                         """
                         SELECT platform,
@@ -19340,30 +20800,53 @@ async def consume_discord_context_menu_draft(
                             if gen_row.get("override_workspace_id")
                             else None
                         )
+                        override_bot_id = (
+                            str(gen_row["override_bot_id"])
+                            if gen_row.get("override_bot_id")
+                            else None
+                        )
                         pending_interrupt = gen_row.get("pending_interrupt")
                         selection_init_at = gen_row.get("selection_initialized_at")
                         last_activity_at = gen_row.get("last_conversation_activity_at")
 
-                        if selection_init_at is None:
-                            if not inserted_new and (
-                                override_ws_id is not None
-                                or target_chat_type == "group"
-                            ):
-                                generation += 1
-                                pending_interrupt = None
-                            override_ws_id = None
-                        elif _is_session_expired(last_activity_at, db_now):
-                            if override_ws_id is not None:
-                                override_ws_id = None
-                                generation += 1
-                                pending_interrupt = None
-
                         home_ws_id = get_home_workspace_id(dalton_user_id)
+                        is_verified_dm = _is_verified_dm_context(
+                            platform="discord",
+                            chat_type=target_chat_type,
+                            chat_address=target_chat_address,
+                            scope_key=target_scope_key,
+                            bound_platform_user_id=cleaned_puid,
+                        )
+                        (
+                            override_ws_id,
+                            override_bot_id,
+                            resolved_bot,
+                            pending_interrupt,
+                            need_advance,
+                            _,
+                        ) = await _normalize_session_state_in_tx(
+                            cur,
+                            platform="discord",
+                            scope_key=target_scope_key,
+                            dalton_user_id=dalton_user_id,
+                            home_workspace_id=home_ws_id,
+                            chat_type=target_chat_type,
+                            generation=generation,
+                            override_ws_id=override_ws_id,
+                            override_bot_id=override_bot_id,
+                            pending_interrupt=pending_interrupt,
+                            is_uninitialized=selection_init_at is None,
+                            inserted_new=inserted_new,
+                            is_expired=_is_session_expired(last_activity_at, db_now),
+                            is_verified_dm=is_verified_dm,
+                            check_orphaned_interrupt=True,
+                        )
+
                         target_ws_id: str | None = None
                         workspace_status: str | None = None
                         workspace_owner_id: str = dalton_user_id
 
-                        if override_ws_id:
+                        if resolved_bot is None and override_ws_id:
                             ok_ws, _, ws_row = await _verify_workspace_write_permission(
                                 cur, override_ws_id, dalton_user_id, conn=owned_conn
                             )
@@ -19376,8 +20859,7 @@ async def consume_discord_context_menu_draft(
                             else:
                                 # Lost write access on current workspace -> fallback to Home
                                 override_ws_id = None
-                                generation += 1
-                                pending_interrupt = None
+                                need_advance = True
 
                         if target_ws_id is None:
                             target_ws_id = home_ws_id
@@ -19391,39 +20873,36 @@ async def consume_discord_context_menu_draft(
                                 else dalton_user_id
                             )
 
-                        await cur.execute(
-                            """
-                            UPDATE dalton_channel_session_generations
-                            SET generation = %s,
-                                override_workspace_id = %s,
-                                pending_interrupt = %s,
-                                selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                last_conversation_activity_at = %s,
-                                updated_at = %s
-                            WHERE platform = 'discord'
-                              AND scope_key = %s
-                              AND dalton_user_id = %s
-                            """,
-                            (
-                                generation,
-                                override_ws_id,
-                                Jsonb(pending_interrupt)
-                                if pending_interrupt is not None
-                                else None,
-                                db_now,
-                                db_now,
-                                db_now,
-                                target_scope_key,
-                                dalton_user_id,
-                            ),
+                        generation, pending_interrupt = (
+                            await _write_session_target_in_tx(
+                                cur,
+                                platform="discord",
+                                scope_key=target_scope_key,
+                                dalton_user_id=dalton_user_id,
+                                generation=generation,
+                                override_workspace_id=override_ws_id,
+                                override_bot_id=override_bot_id,
+                                pending_interrupt=pending_interrupt,
+                                db_now=db_now,
+                                advance_generation=need_advance,
+                            )
                         )
 
-                        external_thread_id = format_external_thread_id(
-                            "discord",
-                            target_scope_key,
-                            dalton_user_id,
-                            generation,
-                            target_chat_type,
+                        resolved_thread_id: str | None = (
+                            resolved_bot["thread_id"]
+                            if resolved_bot is not None
+                            else None
+                        )
+                        external_thread_id: str | None = (
+                            None
+                            if resolved_bot is not None
+                            else format_external_thread_id(
+                                "discord",
+                                target_scope_key,
+                                dalton_user_id,
+                                generation,
+                                target_chat_type,
+                            )
                         )
                         raw_payload_dict: dict[str, Any] = {
                             "kind": CONTEXT_MENU_RAW_KIND,
@@ -19448,38 +20927,79 @@ async def consume_discord_context_menu_draft(
                             "target_message_id": preview_draft["target_message_id"],
                             "question": cleaned_question,
                         }
+                        if resolved_bot is not None:
+                            raw_payload_dict["bot_id"] = resolved_bot["bot_id"]
+                            raw_payload_dict["bot_handle"] = resolved_bot["handle"]
+                            raw_payload_dict["bot_name"] = resolved_bot["name"]
+                            raw_payload_dict["bot_reply_style"] = resolved_bot[
+                                "reply_style"
+                            ]
 
                         # Level 7a: insert locked `ctx:` inbound row
-                        await cur.execute(
-                            """
-                            INSERT INTO dalton_channel_inbound_events (
-                                platform, message_id, request_key, dalton_user_id,
-                                chat_type, chat_address, thread_scope_key,
-                                workspace_id, external_thread_id, session_generation,
-                                status, fallback_pending, raw_payload, event_kind
+                        if resolved_bot is not None:
+                            await cur.execute(
+                                """
+                                INSERT INTO dalton_channel_inbound_events (
+                                    platform, message_id, request_key, dalton_user_id,
+                                    chat_type, chat_address, thread_scope_key,
+                                    workspace_id, thread_id, external_thread_id,
+                                    session_generation, status, fallback_pending,
+                                    raw_payload, event_kind
+                                )
+                                VALUES (
+                                    'discord', %s, %s, %s,
+                                    %s, %s, %s,
+                                    %s, %s, NULL,
+                                    %s, 'pending', FALSE,
+                                    %s, 'message'
+                                )
+                                ON CONFLICT (platform, message_id) DO NOTHING
+                                RETURNING *
+                                """,
+                                (
+                                    inbound_message_id,
+                                    request_key,
+                                    dalton_user_id,
+                                    target_chat_type,
+                                    target_chat_address,
+                                    target_scope_key,
+                                    target_ws_id,
+                                    resolved_thread_id,
+                                    generation,
+                                    Jsonb(raw_payload_dict),
+                                ),
                             )
-                            VALUES (
-                                'discord', %s, %s, %s,
-                                %s, %s, %s,
-                                %s, %s, %s,
-                                'pending', FALSE, %s, 'message'
+                        else:
+                            await cur.execute(
+                                """
+                                INSERT INTO dalton_channel_inbound_events (
+                                    platform, message_id, request_key, dalton_user_id,
+                                    chat_type, chat_address, thread_scope_key,
+                                    workspace_id, external_thread_id, session_generation,
+                                    status, fallback_pending, raw_payload, event_kind
+                                )
+                                VALUES (
+                                    'discord', %s, %s, %s,
+                                    %s, %s, %s,
+                                    %s, %s, %s,
+                                    'pending', FALSE, %s, 'message'
+                                )
+                                ON CONFLICT (platform, message_id) DO NOTHING
+                                RETURNING *
+                                """,
+                                (
+                                    inbound_message_id,
+                                    request_key,
+                                    dalton_user_id,
+                                    target_chat_type,
+                                    target_chat_address,
+                                    target_scope_key,
+                                    target_ws_id,
+                                    external_thread_id,
+                                    generation,
+                                    Jsonb(raw_payload_dict),
+                                ),
                             )
-                            ON CONFLICT (platform, message_id) DO NOTHING
-                            RETURNING *
-                            """,
-                            (
-                                inbound_message_id,
-                                request_key,
-                                dalton_user_id,
-                                target_chat_type,
-                                target_chat_address,
-                                target_scope_key,
-                                target_ws_id,
-                                external_thread_id,
-                                generation,
-                                Jsonb(raw_payload_dict),
-                            ),
-                        )
                         inserted_inbound = await cur.fetchone()
                         if not inserted_inbound:
                             raise _ContextMenuConsumeAborted(
@@ -19593,6 +21113,17 @@ async def consume_discord_context_menu_draft(
                                 }
                             )
 
+                        if resolved_bot is not None and resolved_thread_id is not None:
+                            await _handover_bot_thread_watch_in_tx(
+                                cur,
+                                thread_id=resolved_thread_id,
+                                dalton_user_id=dalton_user_id,
+                                platform="discord",
+                                target_address=target_chat_address,
+                                scope_key=target_scope_key,
+                                generation=generation,
+                            )
+
                         return {
                             "ok": True,
                             "linked": True,
@@ -19610,7 +21141,20 @@ async def consume_discord_context_menu_draft(
                             "chat_type": target_chat_type,
                             "chat_address": target_chat_address,
                             "thread_scope_key": target_scope_key,
+                            "thread_id": resolved_thread_id,
                             "external_thread_id": external_thread_id,
+                            "bot_id": resolved_bot["bot_id"]
+                            if resolved_bot is not None
+                            else None,
+                            "bot_handle": resolved_bot["handle"]
+                            if resolved_bot is not None
+                            else None,
+                            "bot_name": resolved_bot["name"]
+                            if resolved_bot is not None
+                            else None,
+                            "bot_reply_style": resolved_bot["reply_style"]
+                            if resolved_bot is not None
+                            else None,
                             "delivery_mode": cleaned_mode,
                             "source_chat_type": locked_draft["source_chat_type"],
                             "source_chat_address": locked_draft["source_chat_address"],

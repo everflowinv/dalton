@@ -526,6 +526,29 @@ class InMemoryChannelStore:
                 if r.get("run_id") == rid and (not only_fb or r.get("fallback_pending"))
             ]
 
+        if (
+            "SELECT 1 FROM dalton_channel_inbound_events WHERE platform = %s AND dalton_user_id = %s AND thread_scope_key = %s AND thread_id = %s AND run_id = %s"
+            in norm
+        ):
+            plat, uid, scope, tid, rid = (
+                str(params[0]),
+                str(params[1]),
+                str(params[2]),
+                str(params[3]),
+                str(params[4]),
+            )
+            for r in self.inbound_events.values():
+                if (
+                    r.get("platform") == plat
+                    and r.get("dalton_user_id") == uid
+                    and r.get("thread_scope_key") == scope
+                    and str(r.get("thread_id") or "") == tid
+                    and r.get("run_id") == rid
+                    and (r.get("event_kind") or "message") == "message"
+                ):
+                    return [{"?column?": 1}]
+            return []
+
         if "SELECT run_id FROM dalton_channel_inbound_events WHERE thread_id = %s AND status IN" in norm:
             tid = str(params[0])
             for r in reversed(list(self.inbound_events.values())):
@@ -644,7 +667,7 @@ class InMemoryChannelStore:
                 if "thread_id = %s" in norm:
                     row["thread_id"] = UUID(str(params[p_idx])) if params[p_idx] else None
                     p_idx += 1
-                if "run_id = %s" in norm:
+                if " run_id = %s" in norm:
                     row["run_id"] = str(params[p_idx]) if params[p_idx] else None
                     p_idx += 1
                 if "turn_index = %s" in norm:
@@ -1180,7 +1203,7 @@ class InMemoryChannelStore:
                 and str(prev.get("platform") or "").strip().lower() != plat.lower()
             ):
                 return []
-            if len(params) >= 9:
+            if "pending_interrupt" in norm and len(params) >= 9:
                 p_int_arg = params[8]
                 p_int = p_int_arg.obj if hasattr(p_int_arg, "obj") else p_int_arg
             else:
@@ -1337,6 +1360,74 @@ class InMemoryChannelStore:
             and "SELECT" in norm
             and "SELECT COALESCE(MAX(sent_to_current_count)" not in norm
         ):
+            def _bg_matches_scope(
+                br: dict[str, Any],
+                tid_s: str,
+                plat_s: str,
+                uid_s: str,
+                addr_s: str,
+                scope_s: str,
+                is_dm_flag: bool,
+            ) -> bool:
+                if not (
+                    str(br.get("thread_id") or "") == tid_s
+                    and br.get("platform") == plat_s
+                    and br.get("dalton_user_id") == uid_s
+                    and br.get("target_address") == addr_s
+                ):
+                    return False
+                tw = self.thread_watches.get(tid_s)
+                if tw is not None and tw.get("platform") == plat_s:
+                    return str(tw.get("scope_key") or "") == scope_s
+                if not is_dm_flag:
+                    return True
+                return any(
+                    r.get("platform") == plat_s
+                    and r.get("dalton_user_id") == uid_s
+                    and str(r.get("thread_id") or "") == tid_s
+                    and r.get("thread_scope_key") == scope_s
+                    and (r.get("event_kind") or "message") == "message"
+                    for r in self.inbound_events.values()
+                )
+
+            if (
+                "FROM dalton_channel_background_runs bg LEFT JOIN dalton_channel_thread_watches tw"
+                in norm
+            ):
+                if "WHERE bg.run_id = %s" in norm:
+                    rid, tid, plat, uid, addr, scope, is_dm_flag = (
+                        str(params[0]),
+                        str(params[1]),
+                        str(params[2]),
+                        str(params[3]),
+                        str(params[4]),
+                        str(params[5]),
+                        bool(params[6]),
+                    )
+                    br = self.background_runs.get(rid)
+                    if br and _bg_matches_scope(
+                        br, tid, plat, uid, addr, scope, is_dm_flag
+                    ):
+                        return [{"?column?": 1}]
+                    return []
+                if "WHERE bg.thread_id = %s AND bg.status IN" in norm:
+                    tid, plat, uid, addr, scope, is_dm_flag = (
+                        str(params[0]),
+                        str(params[1]),
+                        str(params[2]),
+                        str(params[3]),
+                        str(params[4]),
+                        bool(params[5]),
+                    )
+                    for rid, br in reversed(list(self.background_runs.items())):
+                        if br.get("status") in (
+                            "running",
+                            "streaming",
+                        ) and _bg_matches_scope(
+                            br, tid, plat, uid, addr, scope, is_dm_flag
+                        ):
+                            return [{"run_id": rid}]
+                    return []
             if "WHERE thread_id = %s AND status IN ('running', 'streaming')" in norm:
                 tid = str(params[0])
                 for r in reversed(list(self.background_runs.values())):
@@ -1772,11 +1863,19 @@ class InMemoryChannelStore:
             row = self.hook_outbox.get(ikey)
             return [dict(row)] if row else []
 
-        if "SELECT conversation_response_id FROM conversation_responses WHERE conversation_thread_id = %s AND status = 'in_progress'" in norm:
+        if (
+            "FROM conversation_responses WHERE conversation_thread_id = %s AND status = 'in_progress'"
+            in norm
+        ):
             tid = str(params[0])
             for rid, r in reversed(list(self.conversation_responses.items())):
                 if str(r.get("conversation_thread_id") or "") == tid and r.get("status") == "in_progress":
-                    return [{"conversation_response_id": rid}]
+                    return [
+                        {
+                            "conversation_response_id": rid,
+                            "metadata": r.get("metadata") or {},
+                        }
+                    ]
             return []
 
         if "SELECT status FROM conversation_responses WHERE conversation_response_id = %s" in norm:
@@ -5669,8 +5768,32 @@ def test_ch1_stop_pinning_reauth_hitl_source_and_delivery_immutability_unit(
         == "done"
     )
 
-    # 4. `/stop` when an active run IS in progress: pins `run_id = rid_g2_active` and `command_effect_status = 'pending_cancel'`
+    # 4. `/stop` when an active channel-owned run IS in progress: pins `run_id = rid_g2_active` and `command_effect_status = 'pending_cancel'`
     rid_g2_active = str(uuid4())
+    client.post(
+        "/api/v1/dalton/channels/internal/inbound/register-and-resolve",
+        headers=headers,
+        json={
+            "platform": "feishu",
+            "platform_user_id": "ou_alice_sec",
+            "chat_type": "dm",
+            "chat_address": "feishu:@me",
+            "thread_scope_key": dm_scope,
+            "message_id": "om_sec_turn_2",
+        },
+    )
+    client.post(
+        "/api/v1/dalton/channels/internal/inbound/progress",
+        headers=headers,
+        json={
+            "platform": "feishu",
+            "message_id": "om_sec_turn_2",
+            "status": "streaming",
+            "thread_id": tid_g2,
+            "run_id": rid_g2_active,
+            "turn_index": 2,
+        },
+    )
     store.conversation_responses[rid_g2_active] = {
         "conversation_thread_id": tid_g2,
         "status": "in_progress",

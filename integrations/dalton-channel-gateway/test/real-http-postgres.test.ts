@@ -1897,6 +1897,30 @@ describe.skipIf(feishuSuiteGate === "skip")("Real HTTP End-to-End: FeishuChannel
           "No active run to stop in the current session.",
         );
 
+        const registerStopOwnedRun = async (
+          messageId: string,
+          runId: string,
+        ): Promise<void> => {
+          await realBackendClient.registerAndResolveInbound({
+            platform: "feishu",
+            platform_user_id: boot.puid_a,
+            chat_type: "dm",
+            chat_address: "feishu:@me",
+            thread_scope_key: dmScopeA,
+            message_id: messageId,
+            request_key: makeInboundRequestKey("feishu", messageId),
+            raw_payload: { platform_user_id: boot.puid_a },
+          });
+          await realBackendClient.updateInboundProgress({
+            platform: "feishu",
+            message_id: messageId,
+            thread_id: curThreadId,
+            run_id: runId,
+            status: "completed",
+            fallback_pending: false,
+          });
+        };
+
         // 7b. Set an active `in_progress` run on `curThreadId`, configure `/cancel` to return 503, and send `/stop`
         const activeRunRes = await fetch(
           `${baseUrl}/test-harness/set-active-run`,
@@ -1913,6 +1937,10 @@ describe.skipIf(feishuSuiteGate === "skip")("Real HTTP End-to-End: FeishuChannel
         const { run_id: pinnedRunId } = (await activeRunRes.json()) as {
           run_id: string;
         };
+        await registerStopOwnedRun(
+          `${boot.prefix}_om_turn_stop_503`,
+          pinnedRunId,
+        );
         await fetch(`${baseUrl}/test-harness/cancel-config`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2021,6 +2049,10 @@ describe.skipIf(feishuSuiteGate === "skip")("Real HTTP End-to-End: FeishuChannel
         const { run_id: deniedRunId } = (await active403Res.json()) as {
           run_id: string;
         };
+        await registerStopOwnedRun(
+          `${boot.prefix}_om_turn_stop_403`,
+          deniedRunId,
+        );
         await fetch(`${baseUrl}/test-harness/cancel-config`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
