@@ -280,7 +280,8 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
 
   if (detailQuery.isLoading || (!publicMode && capsLoading)) {
     return (
-      <div className="monitors-viewer items-center justify-center">
+      // DALTON-HOOK(mobile-web): standalone public monitor uses dvh and bottom safe-area inset
+      <div className={`monitors-viewer items-center justify-center${publicMode ? ' monitors-viewer--public' : ''}`}>
         <Loader size={20} label={t('common.loading')} className="text-(--color-text-tertiary)" />
       </div>
     );
@@ -292,7 +293,8 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
     const title = status === 403 ? t('monitors:forbiddenTitle') : t('monitors:notFoundTitle');
     const desc = status === 403 ? t('monitors:forbiddenDesc') : t('monitors:notFoundDesc');
     return (
-      <div className="monitors-page">
+      // DALTON-HOOK(mobile-web): standalone public monitor uses dvh and bottom safe-area inset
+      <div className={`monitors-page${publicMode ? ' monitors-page--public' : ''}`}>
         <div className="monitors-scroll">
           <div className="monitors-container">
             {!publicMode && (
@@ -355,7 +357,8 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
   };
 
   return (
-    <div className="monitors-viewer">
+    // DALTON-HOOK(mobile-web): standalone public monitor uses dvh and bottom safe-area inset
+    <div className={`monitors-viewer${publicMode ? ' monitors-viewer--public' : ''}`}>
       <header className="monitors-topbar">
         {!publicMode && (
           <>

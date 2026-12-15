@@ -10,6 +10,7 @@ import { useCapabilities } from '@/hooks/useCapabilities';
 import { usePreferences } from '@/hooks/usePreferences';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { queryKeys } from '@/lib/queryKeys';
+import { resolveTargetDisplayItems } from '@/lib/dalton/automationNotify';
 import {
   fetchDaltonChannelBindings,
   fetchDaltonFeishuGroups,
@@ -301,11 +302,13 @@ const CHIP_STYLE: React.CSSProperties = {
 /** One selected target. Without `onRemove` it is read-only. */
 export function TargetChip({
   label,
+  secondaryText,
   title,
   onRemove,
   removeDisabled = false,
 }: {
   label: string;
+  secondaryText?: string;
   title?: string;
   onRemove?: () => void;
   removeDisabled?: boolean;
@@ -314,10 +317,18 @@ export function TargetChip({
   return (
     <span
       title={title ?? label}
-      className="inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs"
+      className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-full border px-2.5 py-0.5 text-xs"
       style={CHIP_STYLE}
     >
       <span className="max-w-[200px] truncate">{label}</span>
+      {secondaryText && (
+        <span
+          className="break-all font-mono text-xs"
+          style={{ color: 'var(--color-text-tertiary)' }}
+        >
+          {secondaryText}
+        </span>
+      )}
       {onRemove && (
         <button
           type="button"
@@ -382,6 +393,15 @@ export function TargetPickerPopover({
       };
     })
     .filter((section) => section.options.length > 0);
+  const allOptionTargets = visible.flatMap((section) => section.options.map((opt) => opt.target));
+  const labelByTarget = new Map<string, string>();
+  for (const section of visible) {
+    for (const opt of section.options) {
+      if (!labelByTarget.has(opt.target)) {
+        labelByTarget.set(opt.target, opt.label);
+      }
+    }
+  }
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
@@ -401,14 +421,24 @@ export function TargetPickerPopover({
           <ChevronDown className="h-3 w-3" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-1.5">
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        className="w-72 max-w-[calc(100vw-16px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-1.5"
+      >
         <p className="px-2 py-1 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           {hint}
         </p>
         {notice}
         {visible.length > 0 ? (
           <div className="max-h-60 overflow-y-auto" aria-busy={optionsDisabled || undefined}>
-            {visible.map((section, index) => (
+            {visible.map((section, index) => {
+              const displayItems = resolveTargetDisplayItems(
+                section.options.map((opt) => opt.target),
+                (target) => labelByTarget.get(target) ?? target,
+                allOptionTargets,
+              );
+              return (
               <div key={section.id} className={index > 0 ? 'mt-1.5' : undefined}>
                 <p
                   className="px-2 pt-1 pb-0.5 text-[11px] font-semibold"
@@ -417,7 +447,9 @@ export function TargetPickerPopover({
                   {section.title}
                 </p>
                 <div className="flex flex-col">
-                  {section.options.map((opt) => (
+                  {section.options.map((opt, optIndex) => {
+                    const secondaryText = displayItems[optIndex]?.secondaryText;
+                    return (
                     <CheckboxChoice
                       key={opt.target}
                       checked={opt.checked}
@@ -433,20 +465,27 @@ export function TargetPickerPopover({
                           style={{ color: 'var(--color-text-primary)' }}
                         >
                           {opt.label}
-                        </span>{' '}
-                        <span
-                          className="line-clamp-2 break-all font-mono text-[11px]"
-                          title={opt.target}
-                          style={{ color: 'var(--color-text-tertiary)' }}
-                        >
-                          {opt.target}
                         </span>
+                        {secondaryText && (
+                          <>
+                            {' '}
+                            <span
+                              className="line-clamp-2 break-all font-mono text-[11px]"
+                              title={secondaryText}
+                              style={{ color: 'var(--color-text-tertiary)' }}
+                            >
+                              {secondaryText}
+                            </span>
+                          </>
+                        )}
                       </span>
                     </CheckboxChoice>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           empty
@@ -503,21 +542,19 @@ export default function ChannelTargetPicker({
   };
 
   const showManualEditor = manualOpen || manualInput.length > 0 || groups.length === 0;
+  const displayItems = resolveTargetDisplayItems(value, (tgt) => resolveTargetLabel(tgt) ?? tgt);
 
   return (
     <div role="group" aria-label={ariaLabel} className="flex flex-wrap items-center gap-1.5">
-      {value.map((tgt) => {
-        const resolved = resolveTargetLabel(tgt);
-        const labelText = resolved ?? tgt;
-        return (
-          <TargetChip
-            key={tgt}
-            label={labelText}
-            title={resolved ? `${labelText} (${tgt})` : tgt}
-            onRemove={disabled ? undefined : () => toggleTarget(tgt)}
-          />
-        );
-      })}
+      {displayItems.map(({ target: tgt, label: labelText, secondaryText }) => (
+        <TargetChip
+          key={tgt}
+          label={labelText}
+          secondaryText={secondaryText}
+          title={labelText !== tgt ? `${labelText} (${tgt})` : tgt}
+          onRemove={disabled ? undefined : () => toggleTarget(tgt)}
+        />
+      ))}
 
       <TargetPickerPopover
         open={open}

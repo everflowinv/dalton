@@ -27,7 +27,9 @@ export function ThreadSharePopoverContent({ threadId, workspaceId = null, botCon
     <PopoverContent
       align="end"
       sideOffset={8}
-      className="w-80 p-0 rounded-lg shadow-lg"
+      collisionPadding={8}
+      // DALTON-HOOK(mobile-web): keep 8px from viewport edges; cap popover width and available height with scrolling across all viewport widths
+      className="w-80 max-w-[calc(100vw-16px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-0 rounded-lg shadow-lg"
       style={{
         backgroundColor: 'var(--color-bg-elevated, var(--color-bg-card))',
         borderColor: 'var(--color-border-muted)',

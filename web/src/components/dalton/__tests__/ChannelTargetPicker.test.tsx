@@ -169,9 +169,13 @@ describe('ChannelTargetPicker', () => {
     expect(screen.getByText('Discord')).toBeInTheDocument();
     expect(screen.getByText('微信')).toBeInTheDocument();
 
-    const eveOption = screen.getByRole('checkbox', { name: /Eve tracking.*feishu:chat:oc_eve_1/ });
-    const dmOption = screen.getByRole('checkbox', { name: /我的飞书私聊（张三）.*feishu:user:ou_me_1/ });
-    const discordOption = screen.getByRole('checkbox', { name: /投研同步频道.*discord:channel:123456789012345678/ });
+    // Unique options display readable names only, without raw target IDs
+    const eveOption = screen.getByRole('checkbox', { name: 'Eve tracking' });
+    const dmOption = screen.getByRole('checkbox', { name: '我的飞书私聊（张三）' });
+    const discordOption = screen.getByRole('checkbox', { name: '投研同步频道' });
+    expect(screen.queryByText('feishu:chat:oc_eve_1')).not.toBeInTheDocument();
+    expect(screen.queryByText('feishu:user:ou_me_1')).not.toBeInTheDocument();
+    expect(screen.queryByText('discord:channel:123456789012345678')).not.toBeInTheDocument();
 
     fireEvent.click(eveOption);
     fireEvent.click(dmOption);
@@ -383,6 +387,65 @@ describe('ChannelTargetPicker', () => {
     await screen.findByRole('checkbox', { name: /Eve tracking/ });
 
     expect(screen.getByLabelText('手动输入目标标识')).toHaveValue('feishu:user:ou_partial');
+  });
+
+  it('portals the target picker popover outside an overflow-hidden container and closes on Escape', async () => {
+    renderWithProviders(
+      <div data-testid="clipped-parent" style={{ overflow: 'hidden' }}>
+        <StatefulPicker />
+      </div>,
+    );
+
+    const clipped = screen.getByTestId('clipped-parent');
+    const trigger = screen.getByRole('button', { name: /选择目标/ });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(dialog).toHaveAttribute('data-slot', 'popover');
+    expect(clipped.contains(dialog)).toBe(false);
+    expect(await within(dialog).findByRole('checkbox', { name: /Eve tracking/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows distinguishing target IDs directly in popover options and chips only when two groups share the same name', async () => {
+    h.groups = [
+      { chat_id: 'oc_dup_1', name: '投研讨论群' },
+      { chat_id: 'oc_dup_2', name: '投研讨论群' },
+      { chat_id: 'oc_unique_1', name: '宏观早报群' },
+    ];
+    const onChangeSpy = vi.fn();
+    renderWithProviders(
+      <StatefulPicker
+        initial={['feishu:chat:oc_dup_1', 'feishu:chat:oc_dup_2']}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const group = screen.getByRole('group', { name: '报告卡片目标' });
+    expect(await within(group).findAllByText('投研讨论群')).toHaveLength(2);
+    expect(within(group).getByText('feishu:chat:oc_dup_1')).toBeInTheDocument();
+    expect(within(group).getByText('feishu:chat:oc_dup_2')).toBeInTheDocument();
+
+    // Popover options show target IDs for the two duplicate-name groups, but omit ID for the unique group
+    fireEvent.click(within(group).getByRole('button', { name: /选择目标/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('checkbox', { name: /投研讨论群.*feishu:chat:oc_dup_1/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: /投研讨论群.*feishu:chat:oc_dup_2/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: '宏观早报群' })).toBeInTheDocument();
+    expect(within(dialog).queryByText('feishu:chat:oc_unique_1')).not.toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+
+    const removeButtons = within(group).getAllByRole('button', { name: '移除 投研讨论群' });
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[0]);
+    expect(onChangeSpy).toHaveBeenLastCalledWith(['feishu:chat:oc_dup_2']);
   });
 });
 
@@ -742,7 +805,7 @@ describe('ReportDeliveryConfirmDialog target names', () => {
     h.fetchBindings.mockImplementation(async () => h.bindings);
   });
 
-  it('prefers server precheck target_labels, falls back to directory label, then raw ID', async () => {
+  it('prefers directory readable label for unique targets without showing raw ID, falls back to server target_labels, then raw ID', async () => {
     renderWithProviders(
       <ReportDeliveryConfirmDialog
         open
@@ -769,13 +832,57 @@ describe('ReportDeliveryConfirmDialog target names', () => {
       />,
     );
 
-    // Server precheck label takes precedence over directory label
-    expect(await screen.findByText('Eve tracking（群，feishu:chat:oc_eve_1）')).toBeInTheDocument();
-    expect(screen.getByText('feishu:user:ou_other_9（非本人私信）')).toBeInTheDocument();
-    // Missing from target_labels -> falls back to directory readable name
+    // Unique targets resolved from directory display readable names only, never leaking raw IDs
+    expect(await screen.findByText('Eve tracking')).toBeInTheDocument();
+    expect(screen.queryByText(/feishu:chat:oc_eve_1/)).not.toBeInTheDocument();
     expect(await screen.findByText('我的飞书私聊（张三）')).toBeInTheDocument();
+    expect(screen.queryByText(/feishu:user:ou_me_1/)).not.toBeInTheDocument();
+    // Missing from directory -> falls back to server target_labels
+    expect(screen.getByText('feishu:user:ou_other_9（非本人私信）')).toBeInTheDocument();
     // Missing from both -> falls back to raw ID
     expect(screen.getByText('feishu:chat:oc_unknown_404')).toBeInTheDocument();
+  });
+
+  it('displays distinguishing target IDs directly in secondary text for same-name groups even when server labels embed IDs', async () => {
+    h.groups = [
+      { chat_id: 'oc_same_1', name: '投研周报群' },
+      { chat_id: 'oc_same_2', name: '投研周报群' },
+    ];
+    renderWithProviders(
+      <ReportDeliveryConfirmDialog
+        open
+        loading={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        precheck={{
+          needs_confirmation: true,
+          action: 'create',
+          automation_id: null,
+          automation_name: '周度行业跟踪',
+          config_version: null,
+          profile: 'daily-filing-alert',
+          report_targets: ['feishu:chat:oc_same_1', 'feishu:chat:oc_same_2'],
+          text_targets: [],
+          failure_targets: [],
+          group_targets: ['feishu:chat:oc_same_1', 'feishu:chat:oc_same_2'],
+          non_caller_dm_targets: [],
+          target_labels: {
+            'feishu:chat:oc_same_1': '投研周报群（群，feishu:chat:oc_same_1）',
+            'feishu:chat:oc_same_2': '投研周报群（群，feishu:chat:oc_same_2）',
+          },
+        }}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      const items = within(dialog).getAllByRole('listitem');
+      expect(items).toHaveLength(2);
+      expect(within(items[0]).getByText('投研周报群')).toBeInTheDocument();
+      expect(within(items[0]).getByText('feishu:chat:oc_same_1')).toBeInTheDocument();
+      expect(within(items[1]).getByText('投研周报群')).toBeInTheDocument();
+      expect(within(items[1]).getByText('feishu:chat:oc_same_2')).toBeInTheDocument();
+    });
   });
 
   it('displays localized profile name alongside profile ID for general-card-report', async () => {

@@ -864,8 +864,8 @@ export default function SharedChatView({
   return (
     <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
-      // DALTON-HOOK(mobile-web): use dynamic viewport height on phones so Safari bottom toolbar never covers the footer
-      className={cn('pf-shell relative flex w-full overflow-hidden', isMobile ? 'h-dvh' : 'h-screen')}
+      // DALTON-HOOK(mobile-web): use dynamic viewport height across mobile and tablet browsers so Safari toolbar never covers the footer
+      className="pf-shell relative flex w-full overflow-hidden h-dvh"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {/* Left Side: Topbar + Chat Window — identical structure to ChatView,

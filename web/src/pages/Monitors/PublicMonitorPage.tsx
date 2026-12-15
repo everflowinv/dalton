@@ -10,7 +10,8 @@ export default function PublicMonitorPage(): React.ReactElement {
 
   if (!slug) {
     return (
-      <div className="monitors-page">
+      // DALTON-HOOK(mobile-web): standalone public monitor uses dvh and bottom safe-area inset
+      <div className="monitors-page monitors-page--public">
         <div className="monitors-scroll">
           <div className="monitors-container">
             <h1 className="text-base font-semibold" style={{ color: 'var(--color-text-primary)' }}>

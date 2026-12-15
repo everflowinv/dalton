@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
+import { resolveTargetDisplayItems } from '@/lib/dalton/automationNotify';
 import type { ReportDeliveryPrecheckResponse } from '@/lib/dalton/reportDeliveryConfirmation';
 import { useReportProfileCatalog } from '@/lib/dalton/useReportProfileCatalog';
 import { formatReportProfileLabel } from './AutomationNotifySection';
@@ -29,6 +30,7 @@ function TargetList({
   label,
   note,
   targets,
+  contextTargets,
   labels,
   resolveTargetLabel,
   emptyText,
@@ -36,10 +38,18 @@ function TargetList({
   label: string;
   note?: string | null;
   targets: string[] | null;
+  contextTargets: readonly string[];
   labels: Record<string, string>;
   resolveTargetLabel: (target: string) => string | null;
   emptyText: string;
 }) {
+  const displayItems = targets
+    ? resolveTargetDisplayItems(
+        targets,
+        (target) => resolveTargetLabel(target) || labels[target]?.trim() || target,
+        contextTargets,
+      )
+    : [];
   return (
     <div className="space-y-1 text-sm">
       <div className="font-medium flex items-center gap-1.5" style={{ color: 'var(--color-text-secondary)' }}>
@@ -50,20 +60,25 @@ function TargetList({
           </span>
         )}
       </div>
-      {targets && targets.length > 0 ? (
+      {displayItems.length > 0 ? (
         <ul className="list-disc pl-5 space-y-0.5" style={{ color: 'var(--color-text-primary)' }}>
-          {targets.map((target) => {
-            const displayName = labels[target]?.trim() || resolveTargetLabel(target) || target;
-            return (
-              <li
-                key={target}
-                className="break-all"
-                title={displayName !== target ? target : undefined}
-              >
-                {displayName}
-              </li>
-            );
-          })}
+          {displayItems.map(({ target, label: displayName, secondaryText }) => (
+            <li
+              key={target}
+              className="break-words"
+              title={displayName !== target ? target : undefined}
+            >
+              <span>{displayName}</span>
+              {secondaryText && (
+                <span
+                  className="ml-1.5 break-all font-mono text-xs"
+                  style={{ color: 'var(--color-text-tertiary)' }}
+                >
+                  {secondaryText}
+                </span>
+              )}
+            </li>
+          ))}
         </ul>
       ) : (
         <div style={{ color: 'var(--color-text-tertiary)' }}>{emptyText}</div>
@@ -92,6 +107,13 @@ export default function ReportDeliveryConfirmDialog({
 
   const isCreate = precheck.action === 'create';
   const labels = precheck.target_labels || {};
+  const effectiveTextTargets =
+    precheck.text_targets === null ? precheck.report_targets : precheck.text_targets;
+  const allDialogTargets = [
+    ...precheck.report_targets,
+    ...effectiveTextTargets,
+    ...(precheck.failure_targets ?? []),
+  ];
   const profileLabel = precheck.profile ? formatReportProfileLabel(precheck.profile, t, reportProfileCatalog) : '';
   const profileDisplay =
     precheck.profile && profileLabel && profileLabel !== precheck.profile
@@ -140,6 +162,7 @@ export default function ReportDeliveryConfirmDialog({
             <TargetList
               label={t('automation:reportDeliveryConfirmReportTargets', '报告卡片目标')}
               targets={precheck.report_targets}
+              contextTargets={allDialogTargets}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={t('automation:reportDeliveryTargetNone', '无')}
@@ -151,11 +174,8 @@ export default function ReportDeliveryConfirmDialog({
                   ? t('automation:reportDeliveryTextInheritedNote', '沿用报告卡片目标')
                   : null
               }
-              targets={
-                precheck.text_targets === null
-                  ? precheck.report_targets
-                  : precheck.text_targets
-              }
+              targets={effectiveTextTargets}
+              contextTargets={allDialogTargets}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={t('automation:reportDeliveryTextDisabled', '不发送纯文本')}
@@ -163,6 +183,7 @@ export default function ReportDeliveryConfirmDialog({
             <TargetList
               label={t('automation:reportDeliveryConfirmFailureTargets', '失败告警目标')}
               targets={precheck.failure_targets}
+              contextTargets={allDialogTargets}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={

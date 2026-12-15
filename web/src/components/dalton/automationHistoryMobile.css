@@ -1,0 +1,77 @@
+/* Mobile-only single-column wrapping layout for AutomationInspector and ScriptInspector run history; desktop stays unchanged. */
+@media (max-width: 767px) {
+  .automation-history-scroll {
+    overflow-x: visible;
+  }
+
+  .automation-history {
+    display: block;
+    min-width: 0;
+  }
+
+  .automation-history thead {
+    display: none;
+  }
+
+  .automation-history tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .automation-history tr {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+    border-bottom: 1px var(--cs-rule-style, solid) var(--color-shell-divider, var(--color-border-muted));
+  }
+
+  .automation-history tr.has-error {
+    border-bottom: 0;
+    padding-bottom: 4px;
+  }
+
+  .automation-history tr.automation-history-error {
+    padding-top: 0;
+  }
+
+  .automation-history td {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .automation-history td:empty {
+    display: none;
+  }
+
+  .automation-history td.automation-history-delivery {
+    min-width: 0;
+  }
+
+  .automation-history td.text-right {
+    text-align: left;
+  }
+
+  .automation-history-attempt {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .automation-script-runs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .automation-script-runs > li {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

@@ -910,7 +910,7 @@ export function TeamModelCatalogCard() {
         >
         {mobileActionModel && (
           <div
-            className="space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            className="space-y-2 pb-3"
             data-testid="mobile-model-action-sheet"
           >
             <div className="px-1 pb-2 border-b" style={{ borderColor: 'var(--color-border-muted)' }}>

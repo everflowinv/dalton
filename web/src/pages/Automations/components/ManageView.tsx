@@ -19,6 +19,7 @@ import { ManageScopes, type ScopePage } from './ManageScopes'; // DALTON-HOOK(au
 import ScriptInspector from './ScriptInspector';
 import ScriptScheduleForm, { type ScriptScheduleFormProps } from './ScriptScheduleForm';
 import './ManageView.css';
+import '@/components/dalton/automationHistoryMobile.css'; // DALTON-HOOK(mobile-web)
 
 // DALTON-HOOK(company-automations): the form key is the task id, so a version refresh does not reset the draft.
 /** The open form: the props it mounts with, and the key that remounts it
@@ -196,7 +197,8 @@ export default function ManageView({
       <div ref={paneRef} className={cn('automations-manage-mobile', formPane && 'has-form')}>
         {formPane}
         {list}
-        <MobileBottomSheet open={sheetOpen} onClose={() => onSelect(null)} height="88vh">
+        {/* DALTON-HOOK(mobile-web): use dynamic viewport height for mobile bottom sheet */}
+        <MobileBottomSheet open={sheetOpen} onClose={() => onSelect(null)} height="88dvh">
           <div className="px-1 pb-6">{inspector}</div>
         </MobileBottomSheet>
       </div>

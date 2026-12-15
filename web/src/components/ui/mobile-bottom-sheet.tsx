@@ -93,9 +93,9 @@ function SheetPanel({
           ref={contentRef}
           className={`overflow-y-auto overflow-x-hidden px-4 mobile-scroll-contain${sizing === 'fixed' ? ' flex-1' : ''}${className ? ` ${className}` : ''}`}
           style={{
-            // DALTON-HOOK(mobile-web): cap inner scroll region to visualViewport-clamped sheet height
+            // DALTON-HOOK(mobile-web): cap inner scroll region to visualViewport-clamped sheet height and include bottom safe-area inset
             ...(sizing === 'auto' ? { maxHeight: `calc(min(${height}, calc(var(--visual-viewport-height, 100dvh) - 1rem)) - 36px)` } : {}),
-            paddingBottom: 14,
+            paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
             overscrollBehaviorY: 'contain',
             ...style,
           }}
@@ -111,7 +111,8 @@ function MobileBottomSheet({
   open,
   onClose,
   sizing = 'auto',
-  height = '80vh',
+  // DALTON-HOOK(mobile-web): default sheet height uses dvh instead of static vh
+  height = '80dvh',
   className,
   style,
   children,

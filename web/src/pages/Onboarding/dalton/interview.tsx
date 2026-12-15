@@ -110,12 +110,12 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center px-6 py-12"
+      className="h-dvh overflow-y-auto flex justify-center px-6 pt-12 pb-[max(3rem,env(safe-area-inset-bottom))]"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
       data-testid="dalton-core-onboarding-gate"
     >
       <div
-        className="w-full max-w-md rounded-2xl border p-8 flex flex-col gap-5"
+        className="my-auto w-full max-w-md rounded-2xl border p-8 flex flex-col gap-5"
         style={{
           backgroundColor: 'var(--color-bg-card)',
           borderColor: 'var(--color-border-muted)',

@@ -46,7 +46,8 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
 
   return (
     <div
-      className="flex flex-col items-center justify-center min-h-screen gap-4 px-4 text-center"
+      // DALTON-HOOK(mobile-web): use dynamic viewport height and safe-area bottom inset on standalone unavailable view
+      className="flex flex-col items-center justify-center min-h-dvh gap-4 px-4 pb-[env(safe-area-inset-bottom)] text-center"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {BRAND_MARK === 'everflow' ? <BrandMark className="h-8 w-8 opacity-60" /> : <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />} {/* DALTON-HOOK(brand-name) */}

@@ -1098,4 +1098,108 @@ describe('round-4 review regressions', () => {
     expect(scriptDeliveryPollMs([attemptsExhaustedReconcilable])).toBe(IDLE_POLL_MS);
     expect(scriptDeliveryPollMs([terminalFailedNotReconcilable])).toBe(false);
   });
+
+  it('renders ScriptInspector execution records in a single-column semantic list with one item per run', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const makeRun = (
+      id: string,
+      status: string,
+      startedAt: string,
+      completedAt: string,
+      deliverySummary: ExecutionDeliverySummary | null,
+    ): ScriptAutomationRunRead => ({
+      automation_execution_id: id,
+      automation_id: 'script-runs-list',
+      automation_name: '每日收盘脚本',
+      engine_kind: 'script',
+      status,
+      scheduled_at: startedAt,
+      created_at: startedAt,
+      started_at: startedAt,
+      completed_at: completedAt,
+      conversation_thread_id: null,
+      workspace_id: null,
+      excerpt: null,
+      exit_code: status === 'succeeded' ? 0 : 1,
+      failure_reason: null,
+      notify_status: null,
+      delivery_summary: deliverySummary,
+      triggered_by_user_id: null,
+      log_tail: null,
+      trigger_source: 'schedule',
+    });
+
+    const runs: ScriptAutomationRunRead[] = [
+      makeRun('srun-1', 'succeeded', '2026-11-21T13:00:00Z', '2026-11-21T13:02:00Z', {
+        status: 'failed',
+        total_targets: 1,
+        sent_count: 0,
+        failed_count: 1,
+        retrying_count: 0,
+        failure_code: 'card_limit_exceeded',
+        failure_reason: '卡片内容超限导致投递失败的长说明文案',
+      }),
+      makeRun('srun-2', 'succeeded', '2026-11-20T13:00:00Z', '2026-11-20T13:01:00Z', null),
+      makeRun('srun-3', 'failed', '2026-11-19T13:00:00Z', '2026-11-19T13:01:00Z', null),
+    ];
+
+    const script: ScriptAutomationRead = {
+      automation_id: 'script-runs-list',
+      scope: 'company',
+      engine_kind: 'script',
+      name: '每日收盘脚本',
+      description: null,
+      status: 'active',
+      enabled: true,
+      paused_by_user: false,
+      cron_expression: '0 21 * * 1-5',
+      timezone: 'Asia/Shanghai',
+      next_run_at: '2026-11-22T13:00:00Z',
+      last_run_at: '2026-11-21T13:00:00Z',
+      config_version: 1,
+      active_version: 1,
+      updated_at: '2026-11-21T00:00:00Z',
+      updated_by: null,
+      notify_storage_mode: 'task_row',
+      dalton_notify_category: 'data_task',
+      dalton_notify_effective: true,
+      dalton_notify_source: 'task_row',
+      dalton_notify_route_targets: [],
+      last_execution: null,
+    };
+
+    vi.mocked(api.listAutomationExecutionReads).mockResolvedValue({
+      data: { executions: runs, has_more: false },
+    } as never);
+    vi.mocked(api.listAutomationHistory).mockResolvedValue({
+      data: {
+        automation_id: script.automation_id,
+        scope: 'company',
+        engine_kind: 'script',
+        config_version: 1,
+        active_version: 1,
+        entries: [],
+        total: 0,
+        limit: 50,
+        offset: 0,
+      },
+    } as never);
+
+    renderWithProviders(
+      <ScriptInspector
+        script={script}
+        runId={null}
+        configVersion={1}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onRunsForbidden={vi.fn()}
+      />,
+    );
+
+    const list = await screen.findByRole('list');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent(/投递失败.*卡片超过 30 KB 上限/);
+    expect(items[2]).toHaveTextContent(/失败|Failed/);
+  });
 });

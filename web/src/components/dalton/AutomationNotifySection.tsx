@@ -17,6 +17,7 @@ import {
   resolveDaltonAutomationNotifyState,
   splitPreferenceWrite,
 } from '@/lib/modelPreferences';
+import { resolveTargetDisplayItems } from '@/lib/dalton/automationNotify';
 import { resolveNotifyRouteEntry } from '@/lib/dalton/notifyRouteEntry';
 import {
   fetchDaltonChannelBindings,
@@ -482,9 +483,22 @@ export function AutomationNotifySection({
       : t('automation:notifySaveFailed');
   };
 
-  const renderChip = (target: string, labelText: string, onRemove?: () => void) => (
-    <TargetChip key={target} label={labelText} onRemove={onRemove} removeDisabled={saving} />
+  const renderChip = (
+    target: string,
+    labelText: string,
+    onRemove?: () => void,
+    secondaryText?: string,
+  ) => (
+    <TargetChip
+      key={target}
+      label={labelText}
+      secondaryText={secondaryText}
+      onRemove={onRemove}
+      removeDisabled={saving}
+    />
   );
+
+  const reportCardTargetItems = resolveTargetDisplayItems(reportCardTargets, formatTargetLabel);
 
   const contentDescriptionBlock = (
     <div
@@ -495,11 +509,16 @@ export function AutomationNotifySection({
       }}
     >
       <p data-testid="automation-notify-content-desc">{contentDescription}</p>
-      {reportCardTargets.length > 0 && (
+      {reportCardTargetItems.length > 0 && (
         <p data-testid="automation-notify-report-targets">
           {/* Company tasks are edited elsewhere, so only personal tasks get the "change in Edit" pointer. */}
           {t(isCompany ? 'automation:notifyReportCardTargetsReadOnly' : 'automation:notifyReportCardTargets', {
-            targets: formatUnitList(reportCardTargets.map(formatTargetLabel), locale),
+            targets: formatUnitList(
+              reportCardTargetItems.map((item) =>
+                item.secondaryText ? `${item.label} (${item.secondaryText})` : item.label,
+              ),
+              locale,
+            ),
           })}
         </p>
       )}
@@ -635,12 +654,14 @@ export function AutomationNotifySection({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {companyTargets.length > 0 ? (
-                  companyTargets.map((tgt) =>
-                    renderChip(
-                      tgt,
-                      formatTargetLabel(tgt),
-                      canAdminEdit ? () => toggleCompanyTarget(tgt) : undefined,
-                    ),
+                  resolveTargetDisplayItems(companyTargets, formatTargetLabel).map(
+                    ({ target, label, secondaryText }) =>
+                      renderChip(
+                        target,
+                        label,
+                        canAdminEdit ? () => toggleCompanyTarget(target) : undefined,
+                        secondaryText,
+                      ),
                   )
                 ) : (
                   <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -832,10 +853,22 @@ export function AutomationNotifySection({
     },
   ];
 
+  const defaultPersonalItems = resolveTargetDisplayItems(
+    globalTargets,
+    (tgt) => effectiveLabels[tgt] || tgt,
+  );
+  const defaultPersonalSummary =
+    defaultPersonalItems.length > 0
+      ? formatUnitList(
+          defaultPersonalItems.map((item) =>
+            item.secondaryText ? `${item.label} (${item.secondaryText})` : item.label,
+          ),
+          locale,
+        )
+      : '';
   const defaultPersonalTooltip =
-    globalTargets.length > 0
-      ? globalTargets.map((tgt) => effectiveLabels[tgt] || tgt).join('、')
-      : t('automation:notifyDefaultPersonalTargets');
+    defaultPersonalSummary || t('automation:notifyDefaultPersonalTargets');
+  const selectedTargetItems = resolveTargetDisplayItems(selectedTargets, formatTargetLabel);
 
   return (
     <section className="automation-inspector-section" data-testid="automation-notify-section">
@@ -881,13 +914,27 @@ export function AutomationNotifySection({
                   {t('automation:notifySendTo')}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {usesDefaultPersonal
-                    ? renderChip('default-personal', t('automation:notifyDefaultPersonalTargets'))
-                    : selectedTargets.length > 0
-                      ? selectedTargets.map((tgt) =>
-                          renderChip(tgt, formatTargetLabel(tgt)),
-                        )
-                      : (
+                  {usesDefaultPersonal ? (
+                    <>
+                      <TargetChip
+                        label={t('automation:notifyDefaultPersonalTargets')}
+                        title={defaultPersonalTooltip}
+                      />
+                      {defaultPersonalSummary && (
+                        <span
+                          className="text-xs break-words"
+                          style={{ color: 'var(--color-text-tertiary)' }}
+                          data-testid="automation-notify-default-targets-detail"
+                        >
+                          {defaultPersonalSummary}
+                        </span>
+                      )}
+                    </>
+                  ) : selectedTargetItems.length > 0 ? (
+                    selectedTargetItems.map(({ target, label, secondaryText }) =>
+                      renderChip(target, label, undefined, secondaryText),
+                    )
+                  ) : (
                         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                           {t('automation:notifyNoTargetsConfigured')}
                         </span>
@@ -937,13 +984,24 @@ export function AutomationNotifySection({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {usesDefaultPersonal ? (
-                  <TargetChip
-                    label={t('automation:notifyDefaultPersonalTargets')}
-                    title={defaultPersonalTooltip}
-                  />
-                ) : selectedTargets.length > 0 ? (
-                  selectedTargets.map((tgt) =>
-                    renderChip(tgt, formatTargetLabel(tgt), () => togglePersonalTarget(tgt)),
+                  <>
+                    <TargetChip
+                      label={t('automation:notifyDefaultPersonalTargets')}
+                      title={defaultPersonalTooltip}
+                    />
+                    {defaultPersonalSummary && (
+                      <span
+                        className="text-xs break-words"
+                        style={{ color: 'var(--color-text-tertiary)' }}
+                        data-testid="automation-notify-default-targets-detail"
+                      >
+                        {defaultPersonalSummary}
+                      </span>
+                    )}
+                  </>
+                ) : selectedTargetItems.length > 0 ? (
+                  selectedTargetItems.map(({ target, label, secondaryText }) =>
+                    renderChip(target, label, () => togglePersonalTarget(target), secondaryText),
                   )
                 ) : (
                   <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
