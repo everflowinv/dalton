@@ -38,6 +38,8 @@ interface TimezonePickerProps {
   className?: string;
   /** The trigger's own classes, for a form whose fields take another fill. */
   triggerClassName?: string;
+  // DALTON-HOOK(deployment-credentials): allow disabling picker when deployment timezone is env-locked
+  disabled?: boolean;
   'aria-label'?: string;
 }
 
@@ -55,6 +57,8 @@ export default function TimezonePicker({
   placeholder,
   className,
   triggerClassName,
+  // DALTON-HOOK(deployment-credentials): allow disabling picker when deployment timezone is env-locked
+  disabled,
   'aria-label': ariaLabel,
 }: TimezonePickerProps) {
   const { t } = useTranslation();
@@ -108,6 +112,8 @@ export default function TimezonePicker({
   return (
     <Select
       aria-label={ariaLabel ?? t('settings:timezone')}
+      // DALTON-HOOK(deployment-credentials): forward disabled state to react-aria Select
+      isDisabled={disabled}
       selectedKey={selected || null}
       onSelectionChange={(k) => {
         if (k != null) onChange(String(k));

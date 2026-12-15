@@ -397,8 +397,6 @@ const BASE_SETTINGS = {
   agentLocation: { section: 'server', anchor: 'agent-location', labelKey: 'settings:server.location', descKey: 'settings:server.locationDesc' },
   marketDataKeys: { section: 'server', anchor: 'market-data', labelKey: 'setup:services.marketData', descKey: 'settings:server.marketDataDesc' },
   webSearchKeys: { section: 'server', anchor: 'web-search', labelKey: 'setup:services.webSearch', descKey: 'settings:server.webSearchDesc' },
-  // DALTON-HOOK(settings-section): register the advanced disclosure (account defaults + per-model settings) under Personal -> Models
-  daltonRouting: { section: 'model', anchor: 'dalton-routing', labelKey: 'settings:modelTuning.daltonHeading', descKey: 'settings:dalton.routingDesc', advanced: true, keywords: '账户默认值 按模型设置 推理设置 account defaults per-model settings' },
 
   plan: { section: 'budget', anchor: 'plan', labelKey: 'settings:planUsage.plan', descKey: 'settings:planUsage.planDesc', visibleWhen: () => isPlatformMode },
   usage: { section: 'budget', anchor: 'usage', labelKey: 'settings:planUsage.usage', descKey: 'settings:planUsage.usageDesc', visibleWhen: () => isPlatformMode },
@@ -437,6 +435,8 @@ const BASE_SETTINGS = {
   // DALTON-HOOK(team-model-catalog): register team model catalog card in Team Management -> Models & Providers
   daltonTeamModelCatalog: { section: 'teamModels', anchor: 'dalton-team-model-catalog', labelKey: 'settings:dalton.teamCatalogLabel', descKey: 'settings:dalton.teamCatalogDesc', keywords: '团队模型目录 新增模型 模型价格 评分 退役 回滚 供应商变体 team model catalog pricing ratings retire rollback provider variant' },
   daltonProviders: { section: 'teamModels', anchor: 'dalton-providers', labelKey: 'settings:dalton.providersLabel', descKey: 'settings:dalton.providersDesc', keywords: '团队凭据 模型与数据源状态 团队共享凭据 供应商 team credentials provider status' },
+  // DALTON-HOOK(team-model-catalog): advanced deployment model policies (disabled providers & assist fallback models) under Team Management -> Models & Providers
+  daltonTeamModelAdvanced: { section: 'teamModels', anchor: 'dalton-team-model-advanced', labelKey: 'settings:dalton.teamModelAdvancedLabel', descKey: 'settings:dalton.teamModelAdvancedDesc', keywords: '禁用供应商 全局熔断 辅助任务兜底模型 兜底模型 disabled providers assist fallback models' },
   daltonNativeModels: { section: 'teamModels', anchor: 'dalton-native-models', labelKey: 'dalton.nativeModels.title', descKey: 'dalton.nativeModels.footnote', keywords: '模型目录同步 同步模型 退役模型 model catalog sync', capability: 'native_oauth_sync' },
 
   // DALTON-HOOK(settings-section): admin-only team member tier management card
@@ -529,6 +529,7 @@ const ENTRIES: readonly SettingEntry[] = Object.values(SETTINGS);
 // DALTON-HOOK(settings-reorg): redirect removed/renamed anchor hashes such as #connected-accounts and #dalton-weixin-channel
 export const LEGACY_ANCHORS: Record<string, { section: Section; targetAnchor: string }> = {
   'connected-accounts': { section: 'model', targetAnchor: SETTINGS.modelAccess.anchor },
+  'dalton-routing': { section: 'model', targetAnchor: SETTINGS.accountDefaults.anchor },
   'dalton-weixin': { section: 'integrations', targetAnchor: SETTINGS.daltonWeixinBind.anchor },
   'dalton-weixin-channel': { section: 'integrations', targetAnchor: SETTINGS.daltonWeixinBind.anchor },
   'dalton-coverage-unclassified': { section: 'coverage', targetAnchor: 'dalton-coverage-unclassified' },

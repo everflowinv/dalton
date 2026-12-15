@@ -7059,6 +7059,31 @@ class TestStep4cPrimeOwnerGating:
             assert r_ok.status_code == 200
             assert fake_db.rows["DALTON_ASSIST_FALLBACK_MODEL"] == sample_model
             assert psycopg_spy.call_count == 0
+
+            # 3. Claude Code CLI model in catalog is rejected with 422 forbidden_model_variant.
+            claude_code_models = [
+                k
+                for k, v in base_compiled.model_config.llm_config.items()
+                if base_compiled.model_config.get_provider_info(str(v.get("provider") or "")).get("sdk")
+                == "claude-code"
+            ]
+            assert claude_code_models, "expected at least one built-in Claude Code catalog model"
+            r_cc = client.put(
+                ENDPOINT,
+                headers={"Authorization": "Bearer local-jwt"},
+                json={
+                    "expected_revision": 2,
+                    "values": {"DALTON_ASSIST_FALLBACK_MODEL": claude_code_models[0]},
+                },
+            )
+            assert r_cc.status_code == 422
+            assert r_cc.json()["errors"] == [
+                {
+                    "setting_name": "DALTON_ASSIST_FALLBACK_MODEL",
+                    "reason": "forbidden_model_variant",
+                }
+            ]
+            assert psycopg_spy.call_count == 0
         finally:
             tmc_compiled.reset_catalog_caches_for_tests()
             dc_catalog.invalidate_catalog_llm_specs_cache()

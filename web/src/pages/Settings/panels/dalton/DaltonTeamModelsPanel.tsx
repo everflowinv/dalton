@@ -1,8 +1,11 @@
+import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import { ModelAccessSection } from '../ModelAccessSection';
 import { ProviderStatusCard } from './ProviderStatusCard';
 import { TeamModelCatalogCard } from './TeamModelCatalogCard';
+
+const TeamModelAdvancedCard = lazy(() => import('./TeamModelAdvancedCard'));
 
 /** Team Management -> Models & Providers panel (admin-only). */
 export function DaltonTeamModelsPanel() {
@@ -20,6 +23,9 @@ export function DaltonTeamModelsPanel() {
       </SettingsGroup>
       <TeamModelCatalogCard />
       <ProviderStatusCard />
+      <Suspense fallback={null}>
+        <TeamModelAdvancedCard />
+      </Suspense>
     </div>
   );
 }

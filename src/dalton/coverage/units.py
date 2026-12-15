@@ -228,7 +228,7 @@ async def register_coverage_unit(
     owner_user_id: str,
     *,
     kind: str,
-    slug: str,
+    slug: str | None = None,
     display_name: str = "",
     ticker: str | None = None,
     workspace_id: str | None = None,
@@ -244,7 +244,22 @@ async def register_coverage_unit(
     if norm_kind not in VALID_UNIT_KINDS:
         raise ValueError(f"kind must be one of {sorted(VALID_UNIT_KINDS)}, got {kind!r}")
 
+    norm_ticker: str | None = None
+    norm_ticker_key: str | None = None
+    raw_ticker = str(ticker or "").strip()
+    if norm_kind == "sector":
+        if raw_ticker:
+            raise ValueError("a sector coverage unit never carries a ticker")
+    elif raw_ticker:
+        norm_ticker = _normalize_ticker(raw_ticker)
+        norm_ticker_key = normalize_ticker_key(norm_ticker)
+
+    norm_display_name = str(display_name or "").strip()
     norm_slug = str(slug or "").strip().lower()
+    if not norm_slug:
+        slug_source = norm_ticker if (norm_kind == "company" and norm_ticker) else norm_display_name
+        if slug_source:
+            norm_slug = _slugify_for_unit(slug_source, kind=norm_kind)
     if not _SLUG_RE.match(norm_slug):
         raise ValueError(
             f"invalid slug {slug!r}: 1-64 chars, lowercase letters/digits, then "
@@ -261,22 +276,12 @@ async def register_coverage_unit(
     if workspace_id is not None and str(workspace_id).strip():
         norm_ws = _require_uuid(str(workspace_id), "workspace_id")
 
-    norm_ticker: str | None = None
-    norm_ticker_key: str | None = None
-    raw_ticker = str(ticker or "").strip()
-    if norm_kind == "sector":
-        if raw_ticker:
-            raise ValueError("a sector coverage unit never carries a ticker")
-    elif raw_ticker:
-        norm_ticker = _normalize_ticker(raw_ticker)
-        norm_ticker_key = normalize_ticker_key(norm_ticker)
-
     insert_kwargs: dict[str, Any] = {
         "kind": norm_kind,
         "owner_user_id": uid,
         "lead_analyst_user_id": uid,
         "slug": norm_slug,
-        "display_name": str(display_name or "").strip() or norm_slug,
+        "display_name": norm_display_name or norm_slug,
         "ticker": norm_ticker,
         "ticker_key": norm_ticker_key,
         "research_tz": (str(research_tz).strip() or None) if research_tz else None,
@@ -598,7 +603,13 @@ def _format_auto_register_failure(
 
     code, _ = classify_coverage_unit_error(exc)
     if code == "ticker_conflict":
-        params = {"ticker": ticker} if ticker else {}
+        norm_t = ticker
+        if ticker:
+            try:
+                norm_t = _normalize_ticker(ticker)
+            except ValueError:
+                norm_t = ticker
+        params = {"ticker": norm_t} if norm_t else {}
         return _build_auto_register_warning("ticker_conflict", params, fallback_exc=exc)
     if code == "slug_conflict":
         return _build_auto_register_warning("slug_conflict", fallback_exc=exc)
@@ -675,17 +686,10 @@ async def auto_register_workspace_coverage_unit(
         return None, msg, detail
 
     try:
-        if raw_kind == "company" and eff_ticker:
-            norm_ticker = _normalize_ticker(eff_ticker)
-            slug = _slugify_for_unit(norm_ticker, kind=raw_kind)
-            eff_ticker = norm_ticker
-        else:
-            slug = _slugify_for_unit(eff_display_name or workspace_name, kind=raw_kind)
-
         row = await register_coverage_unit(
             uid,
             kind=raw_kind,
-            slug=slug,
+            slug=None,
             display_name=eff_display_name,
             ticker=eff_ticker,
             workspace_id=workspace_id,

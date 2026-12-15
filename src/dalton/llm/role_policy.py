@@ -404,6 +404,26 @@ def is_forbidden_for_roles(model_key: str | None) -> bool:
     return False
 
 
+def is_assist_fallback_eligible(model_key: str | None) -> bool:
+    """Return True if ``model_key`` can be configured in ``DALTON_ASSIST_FALLBACK_MODEL``.
+
+    Excludes role-forbidden variants (``is_forbidden_for_roles``) and Claude Code CLI
+    models (``is_claude_code_model``), which cannot run single-shot assist API calls.
+    """
+    from src.llms.claude_code import is_claude_code_model
+
+    if not model_key:
+        return False
+    key = str(model_key).strip()
+    if not key:
+        return False
+    if is_forbidden_for_roles(key):
+        return False
+    if is_claude_code_model(key):
+        return False
+    return True
+
+
 def annotate_model_metadata_tool_calling(
     metadata: dict[str, Any],
     *,

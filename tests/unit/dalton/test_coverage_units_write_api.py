@@ -262,6 +262,87 @@ def test_register_sector_normalizes_and_returns_row(
     )
 
 
+def test_register_omitted_slug_derives_via_backend_slugify(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_flag(monkeypatch, True)
+    tx_conn = _install_tx_conn(monkeypatch)
+    expected_slug = cu_svc._slugify_for_unit("半导体", kind="sector")
+    row = _unit_row(slug=expected_slug, display_name="半导体")
+    insert = create_autospec(cu_db.insert_coverage_unit, return_value=row)
+    monkeypatch.setattr(cu_db, "insert_coverage_unit", insert)
+
+    resp = client.post(
+        "/api/v1/dalton/coverage/units",
+        json={"kind": "sector", "display_name": "半导体"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == row
+    insert.assert_awaited_once_with(
+        kind="sector",
+        owner_user_id=USER,
+        lead_analyst_user_id=USER,
+        slug=expected_slug,
+        display_name="半导体",
+        ticker=None,
+        ticker_key=None,
+        research_tz=None,
+        conn=tx_conn,
+    )
+
+
+def test_register_omitted_slug_without_display_name_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_flag(monkeypatch, True)
+    insert = create_autospec(cu_db.insert_coverage_unit)
+    monkeypatch.setattr(cu_db, "insert_coverage_unit", insert)
+
+    resp = client.post(
+        "/api/v1/dalton/coverage/units",
+        json={"kind": "sector"},
+    )
+    assert resp.status_code == 400
+    assert _detail(resp)["error"] == "invalid_slug"
+    insert.assert_not_called()
+
+
+def test_register_company_omitted_slug_and_validation_order_match_service(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_flag(monkeypatch, True)
+    tx_conn = _install_tx_conn(monkeypatch)
+    row = _unit_row(kind="company", slug="nvda", display_name="NVIDIA", ticker="NVDA")
+    insert = create_autospec(cu_db.insert_coverage_unit, return_value=row)
+    monkeypatch.setattr(cu_db, "insert_coverage_unit", insert)
+
+    resp = client.post(
+        "/api/v1/dalton/coverage/units",
+        json={"kind": " COMPANY ", "ticker": " nvda ", "display_name": "NVIDIA"},
+    )
+    assert resp.status_code == 200, resp.text
+    insert.assert_awaited_once_with(
+        kind="company",
+        owner_user_id=USER,
+        lead_analyst_user_id=USER,
+        slug="nvda",
+        display_name="NVIDIA",
+        ticker="NVDA",
+        ticker_key="NVDA",
+        research_tz=None,
+        conn=tx_conn,
+    )
+
+    # Both omitted and explicit slug report invalid_ticker before invalid_research_tz
+    for body in (
+        {"kind": "company", "ticker": "NOT A TICKER!", "research_tz": "Not/AZone"},
+        {"kind": "company", "slug": "ex", "ticker": "NOT A TICKER!", "research_tz": "Not/AZone"},
+    ):
+        err_resp = client.post("/api/v1/dalton/coverage/units", json=body)
+        assert err_resp.status_code == 400, f"{body}: {err_resp.text}"
+        assert _detail(err_resp)["error"] == "invalid_ticker"
+
+
 def test_register_sector_with_ticker_refused_before_db(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

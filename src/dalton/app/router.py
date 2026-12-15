@@ -174,7 +174,7 @@ class CoverageUnitRegisterRequest(BaseModel):
     """`POST /coverage/units` body — normalization and refusal rules live in the service layer."""
 
     kind: str
-    slug: str
+    slug: str | None = None
     display_name: str = ""
     ticker: str | None = None
     workspace_id: str | None = None

@@ -339,6 +339,118 @@ export function parseDeploymentSettingsError(err: unknown): ParsedDeploymentSett
   };
 }
 
+// ── Shared draft revision fence & pending-apply confirmation helpers ─────────
+
+export interface PendingApplyTarget {
+  revision: number;
+  savedAtSeq: number;
+}
+
+/** Record the revision active when a group starts editing (keeps the first revision until cleared or rebased). */
+export function recordDraftBaseRevision<G extends string>(
+  prev: Partial<Record<G, number>>,
+  group: G,
+  revision: number,
+): Partial<Record<G, number>> {
+  return prev[group] === undefined ? { ...prev, [group]: revision } : prev;
+}
+
+/** True when a group's draft started on an older revision than the latest server snapshot. */
+export function isDraftRevisionStale<G extends string>(
+  draftBaseRevisions: Partial<Record<G, number>>,
+  group: G,
+  currentRevision: number,
+): boolean {
+  const baseRev = draftBaseRevisions[group];
+  return baseRev !== undefined && baseRev !== currentRevision;
+}
+
+/** Resolve the `expected_revision` for save/reset, fenced by the draft's opening revision. */
+export function resolveExpectedRevision<G extends string>(
+  draftBaseRevisions: Partial<Record<G, number>>,
+  group: G | null,
+  currentRevision: number,
+): number {
+  return group === null ? currentRevision : (draftBaseRevisions[group] ?? currentRevision);
+}
+
+/** Remove draft base revision entries for saved or discarded groups. */
+export function clearDraftBaseRevisions<G extends string>(
+  prev: Partial<Record<G, number>>,
+  groups: Iterable<G>,
+): Partial<Record<G, number>> {
+  let changed = false;
+  const next = { ...prev };
+  for (const grp of groups) {
+    if (grp in next) {
+      delete next[grp];
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}
+
+/** Track the highest written revision and the snapshot sequence active at save time. */
+export function mergePendingApplyTarget(
+  prev: PendingApplyTarget | null,
+  revision: number,
+  savedAtSeq: number,
+): PendingApplyTarget {
+  return {
+    revision: prev === null ? revision : Math.max(prev.revision, revision),
+    savedAtSeq,
+  };
+}
+
+/** True once a post-save GET snapshot confirms all workers applied at least `target.revision`. */
+export function isPendingApplyConfirmed(
+  target: PendingApplyTarget | null,
+  snapshot: Pick<DeploymentSettingsResponse, 'applied_revision' | 'pending_apply'> | undefined,
+  snapshotSeq: number,
+  isError: boolean,
+): boolean {
+  if (target === null || !snapshot || isError || snapshotSeq <= target.savedAtSeq) {
+    return false;
+  }
+  return (
+    typeof snapshot.applied_revision === 'number' &&
+    snapshot.applied_revision >= target.revision &&
+    snapshot.pending_apply === false
+  );
+}
+
+/** True while either the server snapshot or a local post-save target is still syncing across workers. */
+export function isPendingApplyActive(
+  target: PendingApplyTarget | null,
+  snapshot: Pick<DeploymentSettingsResponse, 'revision' | 'applied_revision' | 'pending_apply'>,
+  snapshotSeq: number,
+  hasRefreshError: boolean,
+): boolean {
+  const serverPending =
+    Boolean(snapshot.pending_apply) ||
+    (typeof snapshot.applied_revision === 'number' &&
+      snapshot.applied_revision < snapshot.revision);
+  const localPending =
+    target !== null &&
+    (hasRefreshError ||
+      snapshotSeq <= target.savedAtSeq ||
+      typeof snapshot.applied_revision !== 'number' ||
+      snapshot.applied_revision < target.revision ||
+      snapshot.pending_apply !== false);
+  return serverPending || localPending;
+}
+
+/** Refresh the latest deployment settings after a 409 conflict while keeping local drafts intact for discard/rebase. */
+export function refreshAfterRevisionConflict(opts: {
+  clearNotice: () => void;
+  refetch: () => unknown;
+  onBeforeRefetch?: () => void;
+}): void {
+  opts.clearNotice();
+  opts.onBeforeRefetch?.();
+  void opts.refetch();
+}
+
 // ── Research Data Source External Access ─────────────────────────────────────
 
 export interface ResearchSourceAccessItem {

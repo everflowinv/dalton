@@ -398,7 +398,7 @@ export interface CoverageUnitRecord {
 
 export interface RegisterCoverageUnitPayload {
   kind: CoverageUnitKind;
-  slug: string;
+  slug?: string;
   display_name?: string;
   ticker?: string | null;
   research_tz?: string | null;

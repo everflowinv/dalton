@@ -27,6 +27,7 @@ import { Loader } from '@/components/ui/loader';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import TimezonePicker from '@/components/TimezonePicker';
 import {
   DaltonAdvancedFold,
   DaltonInlineNotice,
@@ -37,12 +38,21 @@ import {
   type DaltonStatusTone,
 } from '@/components/dalton/primitives';
 import { DEFAULT_DALTON_INVITE_EMAIL_DOMAIN, isDaltonAuth } from '@/config/daltonAuth';
+import { deviceTimezone } from '@/lib/deviceTimezone';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import {
   ADMIN_INTEGRATIONS_HELP_URL,
+  clearDraftBaseRevisions,
   fetchDeploymentSettings,
+  isDraftRevisionStale,
+  isPendingApplyActive,
+  isPendingApplyConfirmed,
+  mergePendingApplyTarget,
   parseDeploymentSettingsError,
+  recordDraftBaseRevision,
+  refreshAfterRevisionConflict,
+  resolveExpectedRevision,
   testDeploymentCredentials,
   updateDeploymentSettings,
   type CloudSandboxProvider,
@@ -54,11 +64,13 @@ import {
   type EmbeddingProviderOption,
   type FirecrawlKeyPoolItem,
   type ParsedDeploymentSettingsError,
+  type PendingApplyTarget,
   type ProbeTarget,
   type SandboxProviderOption,
   type SearchProviderRouteStatus,
   type StaticProbeTarget,
 } from '@/lib/dalton/deploymentCredentials';
+import { DeploymentStaleDraftNotice } from '@/lib/dalton/DeploymentSettingsNotice';
 import { queryKeys } from '@/lib/queryKeys';
 import { openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { FirecrawlKeyPoolField } from './components/FirecrawlKeyPoolField';
@@ -89,8 +101,6 @@ const E2B_API_KEY = 'E2B_API_KEY';
 const BRAND_NAME_KEY = 'BRAND_NAME';
 const DALTON_TIMEZONE_KEY = 'DALTON_TIMEZONE';
 const DALTON_INVITE_EMAIL_DOMAIN_KEY = 'DALTON_INVITE_EMAIL_DOMAIN';
-const DALTON_DISABLED_PROVIDERS_KEY = 'DALTON_DISABLED_PROVIDERS';
-const DALTON_ASSIST_FALLBACK_MODEL_KEY = 'DALTON_ASSIST_FALLBACK_MODEL';
 const DALTON_BUDGET_GATE_KEY = 'DALTON_BUDGET_GATE';
 const DALTON_ARTIFACT_PUBLISHING_ENABLED_KEY = 'DALTON_ARTIFACT_PUBLISHING_ENABLED';
 const DALTON_CAP_COLLEAGUE_SHARING_KEY = 'DALTON_CAP_COLLEAGUE_SHARING';
@@ -215,8 +225,6 @@ type StaticEditableGroup =
   | 'brand_name'
   | 'timezone'
   | 'invite_domain'
-  | 'disabled_providers'
-  | 'assist_fallback'
   | 'plugin_marketplace'
   | 'apns'
   | 'feishu_send_card_timeout'
@@ -245,8 +253,6 @@ const GROUP_FIELDS: Record<StaticEditableGroup, readonly string[]> = {
   brand_name: [BRAND_NAME_KEY],
   timezone: [DALTON_TIMEZONE_KEY],
   invite_domain: [DALTON_INVITE_EMAIL_DOMAIN_KEY],
-  disabled_providers: [DALTON_DISABLED_PROVIDERS_KEY],
-  assist_fallback: [DALTON_ASSIST_FALLBACK_MODEL_KEY],
   plugin_marketplace: [PLUGIN_MARKETPLACE_URL_KEY, PLUGIN_MARKETPLACE_TOKEN_KEY],
   apns: [APNS_KEY_ID_KEY, APNS_TEAM_ID_KEY, APNS_PRIVATE_KEY_KEY, APNS_BUNDLE_IDS_KEY],
   feishu_send_card_timeout: [FEISHU_SEND_CARD_TIMEOUT_S_KEY],
@@ -277,8 +283,6 @@ const FIELD_TO_GROUP: Record<string, StaticEditableGroup> = {
   [BRAND_NAME_KEY]: 'brand_name',
   [DALTON_TIMEZONE_KEY]: 'timezone',
   [DALTON_INVITE_EMAIL_DOMAIN_KEY]: 'invite_domain',
-  [DALTON_DISABLED_PROVIDERS_KEY]: 'disabled_providers',
-  [DALTON_ASSIST_FALLBACK_MODEL_KEY]: 'assist_fallback',
   [PLUGIN_MARKETPLACE_URL_KEY]: 'plugin_marketplace',
   [PLUGIN_MARKETPLACE_TOKEN_KEY]: 'plugin_marketplace',
   [APNS_KEY_ID_KEY]: 'apns',
@@ -359,8 +363,6 @@ const DRAFT_RULES: Readonly<Record<string, DraftRule>> = {
   [BRAND_NAME_KEY]: 'setting',
   [DALTON_TIMEZONE_KEY]: 'setting',
   [DALTON_INVITE_EMAIL_DOMAIN_KEY]: 'setting',
-  [DALTON_DISABLED_PROVIDERS_KEY]: 'setting',
-  [DALTON_ASSIST_FALLBACK_MODEL_KEY]: 'setting',
   [FEISHU_SEND_CARD_TIMEOUT_S_KEY]: 'setting',
   [DALTON_WEIXIN_MAX_CONCURRENT_ACCOUNTS_KEY]: 'setting',
   [WEB_BASE_URL_KEY]: 'setting',
@@ -401,6 +403,8 @@ interface FieldRow {
   /** A cloud sandbox key: confirm before rotating under live computers, keep while required. */
   cloudProvider?: CloudSandboxProvider;
   inputType?: 'text' | 'url';
+  /** Specialised picker control replacing the plain text Input. */
+  control?: 'timezone';
   inputWidth?: string;
   placeholder?: string;
   /** Catalog key of the line under the row. */
@@ -497,6 +501,7 @@ const policyRow = (row: {
   key: string;
   group: StaticEditableGroup;
   noteKey: string;
+  control?: 'timezone';
 }): FieldRow => ({
   ...row,
   kind: 'setting',
@@ -515,21 +520,12 @@ const POLICY_ROWS: readonly FieldRow[] = [
     key: DALTON_TIMEZONE_KEY,
     group: 'timezone',
     noteKey: 'settings:dalton.deploymentCredentials.timezoneHint',
+    control: 'timezone',
   }),
   policyRow({
     key: DALTON_INVITE_EMAIL_DOMAIN_KEY,
     group: 'invite_domain',
     noteKey: 'settings:dalton.deploymentCredentials.inviteEmailDomainHint',
-  }),
-  policyRow({
-    key: DALTON_DISABLED_PROVIDERS_KEY,
-    group: 'disabled_providers',
-    noteKey: 'settings:dalton.deploymentCredentials.disabledProvidersHint',
-  }),
-  policyRow({
-    key: DALTON_ASSIST_FALLBACK_MODEL_KEY,
-    group: 'assist_fallback',
-    noteKey: 'settings:dalton.deploymentCredentials.assistFallbackHint',
   }),
 ];
 
@@ -867,18 +863,6 @@ const SAVE_REFUSAL_WORDS: ReadonlyArray<{ reason: string; messageKey: string }> 
   {
     reason: 'invalid_domain',
     messageKey: 'settings:dalton.deploymentCredentials.errInvalidDomain',
-  },
-  {
-    reason: 'invalid_provider_id',
-    messageKey: 'settings:dalton.deploymentCredentials.errInvalidProviderId',
-  },
-  {
-    reason: 'forbidden_model_variant',
-    messageKey: 'settings:dalton.deploymentCredentials.errInvalidAssistModel',
-  },
-  {
-    reason: 'unknown_model',
-    messageKey: 'settings:dalton.deploymentCredentials.errInvalidAssistModel',
   },
   {
     reason: 'invalid_apns_id',
@@ -1312,10 +1296,7 @@ export default function DaltonDeploymentCredentialsPanel() {
   // Set by the last save; kept apart from statusNotice so the applied-revision success
   // message that replaces that notice leaves it in place.
   const [googleSaveWarning, setGoogleSaveWarning] = useState<string | null>(null);
-  const [pendingApplyTarget, setPendingApplyTarget] = useState<{
-    revision: number;
-    savedAtSeq: number;
-  } | null>(null);
+  const [pendingApplyTarget, setPendingApplyTarget] = useState<PendingApplyTarget | null>(null);
   const [poolSaveSuccessSeq, setPoolSaveSuccessSeq] = useState(0);
 
   // Card E collapsible groups: plugin_marketplace expanded by default, apns collapsed by default (§5.2.1).
@@ -1428,29 +1409,24 @@ export default function DaltonDeploymentCredentialsPanel() {
 
   useEffect(() => {
     if (
-      pendingApplyTarget === null ||
-      !settingsQuery.data ||
-      settingsQuery.isError ||
-      snapshotSeq <= pendingApplyTarget.savedAtSeq
+      !isPendingApplyConfirmed(
+        pendingApplyTarget,
+        settingsQuery.data,
+        snapshotSeq,
+        settingsQuery.isError,
+      ) ||
+      pendingApplyTarget === null
     ) {
       return;
     }
-    const appliedRev = settingsQuery.data.applied_revision;
-    const serverPending = settingsQuery.data.pending_apply;
-    if (
-      typeof appliedRev === 'number' &&
-      appliedRev >= pendingApplyTarget.revision &&
-      serverPending === false
-    ) {
-      const confirmedRevision = pendingApplyTarget.revision;
-      setPendingApplyTarget(null);
-      setStatusNotice({
-        tone: 'success',
-        text: t('settings:dalton.deploymentCredentials.saveSuccess', {
-          revision: confirmedRevision,
-        }),
-      });
-    }
+    const confirmedRevision = pendingApplyTarget.revision;
+    setPendingApplyTarget(null);
+    setStatusNotice({
+      tone: 'success',
+      text: t('settings:dalton.deploymentCredentials.saveSuccess', {
+        revision: confirmedRevision,
+      }),
+    });
   }, [pendingApplyTarget, settingsQuery.data, settingsQuery.isError, snapshotSeq, t]);
 
   // A refetch that finds the callback address eligible retires the save-time Google warning.
@@ -1507,13 +1483,7 @@ export default function DaltonDeploymentCredentialsPanel() {
         setApnsPrivateKeyRevealed(false);
       }
       if (touchedGroups.size > 0) {
-        setDraftBaseRevisions((prev) => {
-          const next = { ...prev };
-          for (const grp of touchedGroups) {
-            delete next[grp];
-          }
-          return next;
-        });
+        setDraftBaseRevisions((prev) => clearDraftBaseRevisions(prev, touchedGroups));
         for (const grp of touchedGroups) {
           invalidateProbeForGroup(grp);
         }
@@ -1542,10 +1512,7 @@ export default function DaltonDeploymentCredentialsPanel() {
       if (touchedTranscriptionHintField) {
         setShowTranscriptionRestartHint(true);
       }
-      setPendingApplyTarget((prev) => ({
-        revision: prev === null ? targetRevision : Math.max(prev.revision, targetRevision),
-        savedAtSeq,
-      }));
+      setPendingApplyTarget((prev) => mergePendingApplyTarget(prev, targetRevision, savedAtSeq));
       setStatusNotice({
         tone: 'warning',
         text: t('settings:dalton.deploymentCredentials.savePendingApply', {
@@ -1968,17 +1935,13 @@ export default function DaltonDeploymentCredentialsPanel() {
     const group = resolveGroupForKey(name);
     setDrafts((prev) => ({ ...prev, [name]: val }));
     if (group) {
-      setDraftBaseRevisions((prev) =>
-        prev[group] === undefined ? { ...prev, [group]: data.revision } : prev,
-      );
+      setDraftBaseRevisions((prev) => recordDraftBaseRevision(prev, group, data.revision));
       invalidateProbeForGroup(group);
     }
   };
 
-  const isGroupDraftStale = (group: EditableGroup): boolean => {
-    const baseRev = draftBaseRevisions[group];
-    return baseRev !== undefined && baseRev !== data.revision;
-  };
+  const isGroupDraftStale = (group: EditableGroup): boolean =>
+    isDraftRevisionStale(draftBaseRevisions, group, data.revision);
 
   const discardGroupDraft = (group: EditableGroup) => {
     const groupKeys = resolveFieldsForGroup(group);
@@ -1989,11 +1952,7 @@ export default function DaltonDeploymentCredentialsPanel() {
       }
       return next;
     });
-    setDraftBaseRevisions((prev) => {
-      const next = { ...prev };
-      delete next[group];
-      return next;
-    });
+    setDraftBaseRevisions((prev) => clearDraftBaseRevisions(prev, [group]));
     if (group === 'plugin_marketplace') {
       setMarketplaceClearTokenOnRebind(false);
     }
@@ -2156,8 +2115,7 @@ export default function DaltonDeploymentCredentialsPanel() {
     group: EditableGroup | null,
     values: Record<string, string | null>,
   ): DeploymentSettingsUpdatePayload => ({
-    expected_revision:
-      group === null ? data.revision : (draftBaseRevisions[group] ?? data.revision),
+    expected_revision: resolveExpectedRevision(draftBaseRevisions, group, data.revision),
     values,
   });
 
@@ -2550,59 +2508,23 @@ export default function DaltonDeploymentCredentialsPanel() {
   const discordBotProbe = getProbeResult('discord_bot');
   const discordBotProbeError = getProbeError('discord_bot');
 
-  const serverPendingApply =
-    Boolean(data.pending_apply) ||
-    (typeof data.applied_revision === 'number' && data.applied_revision < data.revision);
-  const localPendingApply =
-    pendingApplyTarget !== null &&
-    (hasRefreshError ||
-      snapshotSeq <= pendingApplyTarget.savedAtSeq ||
-      typeof data.applied_revision !== 'number' ||
-      data.applied_revision < pendingApplyTarget.revision ||
-      data.pending_apply !== false);
-  const showPendingApplyBanner = serverPendingApply || localPendingApply;
+  const showPendingApplyBanner = isPendingApplyActive(
+    pendingApplyTarget,
+    data,
+    snapshotSeq,
+    hasRefreshError,
+  );
   const pendingBannerRevision = Math.max(pendingApplyTarget?.revision ?? 0, data.revision);
 
-  const renderStaleDraftBanner = (group: EditableGroup) => {
-    const baseRev = draftBaseRevisions[group];
-    if (baseRev === undefined || baseRev === data.revision) return null;
-    return (
-      <DaltonInlineNotice tone="warning" testId={`${group}-stale-draft-notice`}>
-        <div className="space-y-2">
-          <div>
-            {t('settings:dalton.deploymentCredentials.staleDraftNotice', {
-              current: data.revision,
-              base: baseRev,
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="tap-target h-7 text-xs"
-              data-testid={`${group}-discard-draft-btn`}
-              onClick={() => discardGroupDraft(group)}
-            >
-              {t('settings:dalton.deploymentCredentials.discardDraft')}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="tap-target h-7 text-xs"
-              data-testid={`${group}-rebase-draft-btn`}
-              onClick={() => rebaselineGroupDraft(group)}
-            >
-              {t('settings:dalton.deploymentCredentials.confirmDraftRebase', {
-                revision: data.revision,
-              })}
-            </Button>
-          </div>
-        </div>
-      </DaltonInlineNotice>
-    );
-  };
+  const renderStaleDraftBanner = (group: EditableGroup) => (
+    <DeploymentStaleDraftNotice
+      groupKey={group}
+      baseRevision={draftBaseRevisions[group]}
+      currentRevision={data.revision}
+      onDiscard={() => discardGroupDraft(group)}
+      onRebase={() => rebaselineGroupDraft(group)}
+    />
+  );
 
   const generalPolicyPlaceholder = (key: string): string => {
     switch (key) {
@@ -2612,10 +2534,6 @@ export default function DaltonDeploymentCredentialsPanel() {
         return data.defaults?.timezone ?? '';
       case DALTON_INVITE_EMAIL_DOMAIN_KEY:
         return DEFAULT_DALTON_INVITE_EMAIL_DOMAIN;
-      case DALTON_DISABLED_PROVIDERS_KEY:
-        return 'provider-a,provider-b';
-      case DALTON_ASSIST_FALLBACK_MODEL_KEY:
-        return 'model-a,model-b';
       default:
         return '';
     }
@@ -2689,30 +2607,44 @@ export default function DaltonDeploymentCredentialsPanel() {
       />
     );
 
-    const input = (
-      <Input
-        id={inputId}
-        type={secret ? 'password' : (row.inputType ?? 'text')}
-        value={secret ? draft : getTextOrCurrentValue(key, field)}
-        disabled={field.readonly || isProbing || busy}
-        onChange={(e) => setDraft(key, e.target.value)}
-        placeholder={
-          secret
-            ? resolveFieldPlaceholder(field, {
-                readonly: field.readonly,
-                secret: true,
-                emptyPlaceholder: t('settings:dalton.deploymentCredentials.secretEmptyPlaceholder'),
-                t,
-              })
-            : (row.placeholder ?? generalPolicyPlaceholder(key))
-        }
-        autoComplete={secret ? 'new-password' : 'off'}
-        className={
-          row.layout === 'stacked' ? undefined : (row.inputWidth ?? 'flex-1 min-w-[200px]')
-        }
-        data-testid={`input-${key}`}
-      />
-    );
+    const fieldLabel = isZh ? field.label_zh : field.label_en;
+    const input =
+      row.control === 'timezone' ? (
+        <div className="flex-1 min-w-[200px]" data-testid={`select-${key}`}>
+          <TimezonePicker
+            value={getTextOrCurrentValue(key, field)}
+            onChange={(tz) => setDraft(key, tz)}
+            disabled={field.readonly || busy}
+            home={{ zone: deviceTimezone(), label: t('timezone.thisDevice') }}
+            placeholder={generalPolicyPlaceholder(key) || t('settings:selectTimezone')}
+            aria-label={fieldLabel}
+            className="w-full"
+          />
+        </div>
+      ) : (
+        <Input
+          id={inputId}
+          type={secret ? 'password' : (row.inputType ?? 'text')}
+          value={secret ? draft : getTextOrCurrentValue(key, field)}
+          disabled={field.readonly || isProbing || busy}
+          onChange={(e) => setDraft(key, e.target.value)}
+          placeholder={
+            secret
+              ? resolveFieldPlaceholder(field, {
+                  readonly: field.readonly,
+                  secret: true,
+                  emptyPlaceholder: t('settings:dalton.deploymentCredentials.secretEmptyPlaceholder'),
+                  t,
+                })
+              : (row.placeholder ?? generalPolicyPlaceholder(key))
+          }
+          autoComplete={secret ? 'new-password' : 'off'}
+          className={
+            row.layout === 'stacked' ? undefined : (row.inputWidth ?? 'flex-1 min-w-[200px]')
+          }
+          data-testid={`input-${key}`}
+        />
+      );
 
     const buttons = (
       <>
@@ -2786,9 +2718,13 @@ export default function DaltonDeploymentCredentialsPanel() {
     return (
       <div key={key} className={layout.wrapper} data-testid={row.testId}>
         <div className={layout.header}>
-          <label htmlFor={inputId} className={layout.label}>
-            {isZh ? field.label_zh : field.label_en}
-          </label>
+          {row.control === 'timezone' ? (
+            <span className={layout.label}>{fieldLabel}</span>
+          ) : (
+            <label htmlFor={inputId} className={layout.label}>
+              {fieldLabel}
+            </label>
+          )}
           {secret ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {existingCount > 0 && (
@@ -3015,11 +2951,13 @@ export default function DaltonDeploymentCredentialsPanel() {
                     variant="outline"
                     size="sm"
                     className="tap-target h-7 text-xs"
-                    onClick={() => {
-                      setStatusNotice(null);
-                      invalidateAllProbes();
-                      void settingsQuery.refetch();
-                    }}
+                    onClick={() =>
+                      refreshAfterRevisionConflict({
+                        clearNotice: () => setStatusNotice(null),
+                        onBeforeRefetch: invalidateAllProbes,
+                        refetch: settingsQuery.refetch,
+                      })
+                    }
                   >
                     {t('settings:dalton.deploymentCredentials.reloadLatest')}
                   </Button>
@@ -4155,47 +4093,32 @@ export default function DaltonDeploymentCredentialsPanel() {
               </div>
             )}
 
-            {/* Collapsible group 2: apns (collapsed by default per §5.2.1) */}
+            {/* Collapsible group 2: apns folded under Advanced by default */}
             {(apnsKeyIdField || apnsTeamIdField || apnsPrivateKeyField || apnsBundleIdsField) && (
-              <div
-                className="rounded-md border border-[var(--color-border-muted)]"
-                data-testid="apns-section"
+              <DaltonAdvancedFold
+                testId="apns-advanced"
+                open={apnsOpen}
+                onOpenChange={(next) => {
+                  if (!next) setApnsPrivateKeyRevealed(false);
+                  setApnsOpen(next);
+                }}
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setApnsOpen((open) => {
-                      if (open) setApnsPrivateKeyRevealed(false);
-                      return !open;
-                    })
-                  }
-                  aria-expanded={apnsOpen}
-                  data-testid="toggle-apns-section"
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
+                <div
+                  className="space-y-3 rounded-md border border-[var(--color-border-muted)] p-3"
+                  data-testid="apns-section"
                 >
-                  <div className="flex items-center gap-2">
-                    {apnsOpen ? (
-                      <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">
                       {t('settings:dalton.deploymentCredentials.apnsGroupTitle')}
                     </span>
+                    <DaltonStatusBadge
+                      tone={SOURCE_TONE[apnsSource]}
+                      dot
+                      label={sourceBadgeLabel(apnsSource, t, apnsLockedEnvKey)}
+                      testId="apns-source-badge"
+                    />
                   </div>
-                  <DaltonStatusBadge
-                    tone={SOURCE_TONE[apnsSource]}
-                    dot
-                    label={sourceBadgeLabel(apnsSource, t, apnsLockedEnvKey)}
-                    testId="apns-source-badge"
-                  />
-                </button>
-
-                {apnsOpen && (
-                  <div
-                    className="space-y-3 border-t border-[var(--color-border-muted)] p-3"
-                    data-testid="apns-section-body"
-                  >
+                  <div className="space-y-3" data-testid="apns-section-body">
                     <p className="text-xs text-[var(--color-text-tertiary)]">
                       {t('settings:dalton.deploymentCredentials.apnsGroupDesc')}
                     </p>
@@ -4385,8 +4308,8 @@ export default function DaltonDeploymentCredentialsPanel() {
                       )}
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              </DaltonAdvancedFold>
             )}
           </div>
         </DaltonSettingsCard>

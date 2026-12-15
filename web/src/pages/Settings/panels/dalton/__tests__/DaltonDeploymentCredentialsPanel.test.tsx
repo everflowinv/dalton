@@ -1849,9 +1849,9 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       screen.queryByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED'),
     ).not.toBeInTheDocument();
 
-    // Card E: APNs is collapsed by default and expands to show env-locked APNS_PRIVATE_KEY_PATH notice
+    // Card E: APNs is folded under Advanced by default and expands to show env-locked APNS_PRIVATE_KEY_PATH notice
     expect(screen.queryByTestId('apns-section-body')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('toggle-apns-section'));
+    fireEvent.click(screen.getByTestId('apns-advanced-toggle'));
     expect(screen.getByTestId('apns-section-body')).toBeInTheDocument();
     expect(screen.getByTestId('apns-env-locked-notice')).toHaveTextContent('APNS_PRIVATE_KEY_PATH');
     expect(screen.getByTestId('input-APNS_PRIVATE_KEY')).toBeDisabled();
@@ -2538,7 +2538,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     renderPanel();
     await screen.findByTestId('extensions-push-card');
 
-    fireEvent.click(screen.getByTestId('toggle-apns-section'));
+    fireEvent.click(screen.getByTestId('apns-advanced-toggle'));
     const pemInput = screen.getByTestId('input-APNS_PRIVATE_KEY');
     expect(pemInput.tagName).toBe('TEXTAREA');
     expect(pemInput).toHaveAttribute('data-masked', 'true');
@@ -4004,11 +4004,29 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         [
           'policy text save',
           () => {
-            type('input-DALTON_TIMEZONE', '');
+            type('input-BRAND_NAME', '');
+            click('save-BRAND_NAME-btn');
+          },
+          { BRAND_NAME: null },
+        ],
+        [
+          'policy timezone picker save',
+          () => {
+            const tzBtn = screen
+              .getByTestId('select-DALTON_TIMEZONE')
+              .querySelector('button');
+            expect(tzBtn).not.toBeNull();
+            fireEvent.click(tzBtn!);
+            const tokyo = screen
+              .getAllByRole('option')
+              .find((opt) => opt.textContent?.includes('Tokyo'));
+            expect(tokyo).toBeDefined();
+            fireEvent.click(tokyo!);
             click('save-DALTON_TIMEZONE-btn');
           },
-          { DALTON_TIMEZONE: null },
+          { DALTON_TIMEZONE: 'Asia/Tokyo' },
         ],
+        ['policy timezone clear', () => click('clear-DALTON_TIMEZONE-btn'), { DALTON_TIMEZONE: null }],
         ['policy text clear', () => click('clear-BRAND_NAME-btn'), { BRAND_NAME: null }],
         [
           'marketplace save',
@@ -4026,7 +4044,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         [
           'apns save',
           () => {
-            click('toggle-apns-section');
+            click('apns-advanced-toggle');
             type('input-APNS_KEY_ID', 'NEWKEYID12');
             click('save-apns-btn');
           },
@@ -4039,7 +4057,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         [
           'apns clear',
           () => {
-            click('toggle-apns-section');
+            click('apns-advanced-toggle');
             click('clear-apns-btn');
           },
           {
@@ -4218,6 +4236,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       expect(visibleControls(container)).toEqual(
         EVERFLOW_CONTROLS.filter((id) => !ADVANCED_CONTROLS.has(id)),
       );
+      click('apns-advanced-toggle');
       click('channels-advanced-toggle');
       click('embedding-advanced-toggle');
       click('whisper-advanced-toggle');
@@ -4232,6 +4251,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       expect(visibleControls(container)).toEqual(
         CORE_CONTROLS.filter((id) => !ADVANCED_CONTROLS.has(id)),
       );
+      click('apns-advanced-toggle');
       click('embedding-advanced-toggle');
       click('whisper-advanced-toggle');
       expect(visibleControls(container)).toEqual(CORE_CONTROLS);
@@ -4241,6 +4261,12 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
 // Rows inside the folded "Advanced" groups, shown once each group is opened.
 const ADVANCED_CONTROLS: ReadonlySet<string> = new Set([
+  'input-APNS_KEY_ID',
+  'input-APNS_TEAM_ID',
+  'input-APNS_PRIVATE_KEY',
+  'input-APNS_BUNDLE_IDS',
+  'save-apns-btn',
+  'clear-apns-btn',
   'switch-row-DALTON_STATUS_FEEDBACK_ENABLED',
   'switch-row-DALTON_FEISHU_STATUS_FEEDBACK_ENABLED',
   'switch-row-DALTON_DISCORD_STATUS_FEEDBACK_ENABLED',
@@ -4315,18 +4341,12 @@ const EVERFLOW_CONTROLS: string[] = [
   'input-BRAND_NAME',
   'save-BRAND_NAME-btn',
   'clear-BRAND_NAME-btn',
-  'input-DALTON_TIMEZONE',
+  'select-DALTON_TIMEZONE',
   'save-DALTON_TIMEZONE-btn',
   'clear-DALTON_TIMEZONE-btn',
   'input-DALTON_INVITE_EMAIL_DOMAIN',
   'save-DALTON_INVITE_EMAIL_DOMAIN-btn',
   'clear-DALTON_INVITE_EMAIL_DOMAIN-btn',
-  'input-DALTON_DISABLED_PROVIDERS',
-  'save-DALTON_DISABLED_PROVIDERS-btn',
-  'clear-DALTON_DISABLED_PROVIDERS-btn',
-  'input-DALTON_ASSIST_FALLBACK_MODEL',
-  'save-DALTON_ASSIST_FALLBACK_MODEL-btn',
-  'clear-DALTON_ASSIST_FALLBACK_MODEL-btn',
   'switch-row-DALTON_BUDGET_GATE',
   'switch-row-DALTON_ARTIFACT_PUBLISHING_ENABLED',
   'switch-row-DALTON_CAP_COLLEAGUE_SHARING',
@@ -4335,6 +4355,12 @@ const EVERFLOW_CONTROLS: string[] = [
   'save-plugin-marketplace-btn',
   'test-plugin-marketplace-btn',
   'clear-plugin-marketplace-btn',
+  'input-APNS_KEY_ID',
+  'input-APNS_TEAM_ID',
+  'input-APNS_PRIVATE_KEY',
+  'input-APNS_BUNDLE_IDS',
+  'save-apns-btn',
+  'clear-apns-btn',
   'switch-row-DALTON_CAP_CHANNEL_GATEWAY',
   'switch-row-DALTON_CAP_CHANNEL_FEISHU',
   'switch-row-DALTON_CAP_CHANNEL_DISCORD',
@@ -4444,18 +4470,12 @@ const CORE_CONTROLS: string[] = [
   'input-BRAND_NAME',
   'save-BRAND_NAME-btn',
   'clear-BRAND_NAME-btn',
-  'input-DALTON_TIMEZONE',
+  'select-DALTON_TIMEZONE',
   'save-DALTON_TIMEZONE-btn',
   'clear-DALTON_TIMEZONE-btn',
   'input-DALTON_INVITE_EMAIL_DOMAIN',
   'save-DALTON_INVITE_EMAIL_DOMAIN-btn',
   'clear-DALTON_INVITE_EMAIL_DOMAIN-btn',
-  'input-DALTON_DISABLED_PROVIDERS',
-  'save-DALTON_DISABLED_PROVIDERS-btn',
-  'clear-DALTON_DISABLED_PROVIDERS-btn',
-  'input-DALTON_ASSIST_FALLBACK_MODEL',
-  'save-DALTON_ASSIST_FALLBACK_MODEL-btn',
-  'clear-DALTON_ASSIST_FALLBACK_MODEL-btn',
   'switch-row-DALTON_BUDGET_GATE',
   'switch-row-DALTON_ARTIFACT_PUBLISHING_ENABLED',
   'switch-row-DALTON_CAP_COLLEAGUE_SHARING',
@@ -4464,6 +4484,12 @@ const CORE_CONTROLS: string[] = [
   'save-plugin-marketplace-btn',
   'test-plugin-marketplace-btn',
   'clear-plugin-marketplace-btn',
+  'input-APNS_KEY_ID',
+  'input-APNS_TEAM_ID',
+  'input-APNS_PRIVATE_KEY',
+  'input-APNS_BUNDLE_IDS',
+  'save-apns-btn',
+  'clear-apns-btn',
   'input-OPENAI_API_KEY',
   'save-OPENAI_API_KEY-btn',
   'test-OPENAI_API_KEY-btn',

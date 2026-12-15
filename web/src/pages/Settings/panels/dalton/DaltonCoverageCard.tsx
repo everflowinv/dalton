@@ -34,6 +34,7 @@ type CoverageSectorPayload = NonNullable<CoverageUnitDetail['sector']>;
 import { queryKeys } from '@/lib/queryKeys';
 import {
   DaltonActionConfirmButton,
+  DaltonAdvancedFold,
   DaltonInlineNotice,
   DaltonItemRow,
   DaltonKeyValueList,
@@ -695,12 +696,16 @@ export function DaltonCoverageCard() {
     return t('dalton.coverage.errors.fallback');
   };
 
+  const trimmedDisplayName = displayNameInput.trim();
+  const trimmedSlug = slugInput.trim();
+  const canRegister = Boolean(trimmedDisplayName || trimmedSlug);
+
   const registerMutation = useMutation({
     mutationFn: () =>
       registerDaltonCoverageUnit({
         kind: 'sector',
-        slug: slugInput.trim(),
-        display_name: displayNameInput.trim() || undefined,
+        ...(trimmedSlug ? { slug: trimmedSlug } : {}),
+        display_name: trimmedDisplayName || undefined,
         research_tz: tzInput.trim() || undefined,
       }),
     onSuccess: (created) => {
@@ -942,18 +947,11 @@ export function DaltonCoverageCard() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Input
-            value={slugInput}
-            onChange={(e) => setSlugInput(e.target.value)}
-            placeholder={t('dalton.coverage.fieldSlug')}
-            data-testid="dalton-coverage-slug-input"
-            className="h-9 md:h-8 w-full md:w-52 text-xs"
-          />
-          <Input
             value={displayNameInput}
             onChange={(e) => setDisplayNameInput(e.target.value)}
             placeholder={t('dalton.coverage.fieldDisplayName')}
             data-testid="dalton-coverage-name-input"
-            className="h-9 md:h-8 w-full md:w-44 text-xs"
+            className="h-9 md:h-8 w-full md:w-52 text-xs"
           />
           <TimezonePicker
             value={tzInput}
@@ -965,8 +963,8 @@ export function DaltonCoverageCard() {
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 text-xs"
-            disabled={!slugInput.trim() || registerMutation.isPending}
+            className="h-9 md:h-8 text-xs"
+            disabled={!canRegister || registerMutation.isPending}
             onClick={() => registerMutation.mutate()}
             data-testid="dalton-coverage-register-btn"
           >
@@ -975,6 +973,21 @@ export function DaltonCoverageCard() {
               : t('dalton.coverage.register')}
           </Button>
         </div>
+        <DaltonAdvancedFold testId="dalton-coverage-register-advanced">
+          <div className="space-y-1.5">
+            <Input
+              value={slugInput}
+              onChange={(e) => setSlugInput(e.target.value)}
+              placeholder={t('dalton.coverage.fieldSlug')}
+              aria-label={t('dalton.coverage.fieldSlug')}
+              data-testid="dalton-coverage-slug-input"
+              className="h-9 md:h-8 w-full md:w-64 text-xs font-mono"
+            />
+            <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+              {t('dalton.coverage.slugAutoHint')}
+            </p>
+          </div>
+        </DaltonAdvancedFold>
       </div>
 
       {coverageQuery.isError && !notice && (
