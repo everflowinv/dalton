@@ -236,9 +236,14 @@ class _FakeCursor:
             return
 
         if "UPDATE DALTON_CHANNEL_SESSION_GENERATIONS" in norm:
+            ov_bot = None
+            has_ov_bot = "OVERRIDE_BOT_ID = %S" in norm
             if "WHERE PLATFORM = 'DISCORD'" in norm:
                 gen, ov_ws, pend, sel_init, last_act, upd, scope, uid = params
                 key = ("discord", str(scope), str(uid))
+            elif has_ov_bot:
+                gen, ov_ws, pend, sel_init, last_act, upd, ov_bot, plat, scope, uid = params
+                key = (str(plat), str(scope), str(uid))
             else:
                 gen, ov_ws, pend, sel_init, last_act, upd, plat, scope, uid = params
                 key = (str(plat), str(scope), str(uid))
@@ -246,6 +251,8 @@ class _FakeCursor:
             if row:
                 row["generation"] = gen
                 row["override_workspace_id"] = ov_ws
+                if has_ov_bot:
+                    row["override_bot_id"] = ov_bot
                 row["pending_interrupt"] = _unwrap_jsonb(pend)
                 if row.get("selection_initialized_at") is None:
                     row["selection_initialized_at"] = sel_init

@@ -270,7 +270,7 @@ class InboundRegisterResolveRequest(BaseModel):
 
     platform: str
     platform_user_id: str
-    chat_type: str = "dm"
+    chat_type: str | None = None
     chat_address: str
     thread_scope_key: str
     message_id: str
@@ -317,13 +317,14 @@ class SessionCommandRequest(BaseModel):
     platform: str
     dalton_user_id: str | None = None
     platform_user_id: str | None = None
-    chat_type: str = "dm"
+    chat_type: str | None = None
     chat_address: str | None = None
     chat_id: str | None = None
     chat_name: str | None = None
     scope_key: str
     workspace_id: str | None = None
     workspace_query: str | None = None
+    bot_handle: str | None = None
     target_kind: str | None = None
     external_thread_id: str | None = None
     message_id: str | None = None
@@ -1413,7 +1414,7 @@ async def internal_inbound_register_and_resolve_endpoint(
     _reject_nested_company_user_ids(body.raw_payload)
     try:
         epoch = _parse_gateway_epoch(request, required=False)
-        return await register_and_resolve_inbound(
+        result = await register_and_resolve_inbound(
             platform=body.platform,
             platform_user_id=body.platform_user_id,
             chat_type=body.chat_type,
@@ -1434,6 +1435,9 @@ async def internal_inbound_register_and_resolve_endpoint(
             gateway_epoch=epoch,
             require_gateway_epoch=True,
         )
+        if isinstance(result, dict):
+            result.setdefault("bot_reply_style", None)
+        return result
     except HTTPException as exc:
         return _handle_structured_http_error(exc)
 
@@ -1489,7 +1493,7 @@ async def internal_session_command_endpoint(
     body: SessionCommandRequest,
     request: Request,
 ) -> Any:
-    """I-3: Execute session commands (`/workspace`, `/main`, `/new`, `/stop`)."""
+    """I-3: Execute session commands (`/workspace`, `/main`, `/bot`, `/new`, `/stop`)."""
     require_channel_platform_capability(body.platform)
     eff_uid = await _resolve_optional_internal_user_id(
         request,
@@ -1522,6 +1526,7 @@ async def internal_session_command_endpoint(
             scope_key=body.scope_key,
             workspace_id=body.workspace_id,
             workspace_query=body.workspace_query,
+            bot_handle=body.bot_handle,
             target_kind=body.target_kind,
             external_thread_id=body.external_thread_id,
             message_id=body.message_id,

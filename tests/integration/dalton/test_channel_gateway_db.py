@@ -2659,8 +2659,24 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
     assert stop_idle["run_id"] is None
     assert stop_idle["command_effect_status"] == "done"
 
-    # When an active run IS in progress, `/stop` pins `run_id = rid_g2_active` and `command_effect_status = 'pending_cancel'`
+    # When an active channel-owned run IS in progress, `/stop` pins `run_id = rid_g2_active` and `command_effect_status = 'pending_cancel'`
     rid_g2_active = str(uuid4())
+    await cg_db.register_and_resolve_inbound(
+        platform="feishu",
+        platform_user_id=puid_a,
+        chat_type="dm",
+        chat_address="feishu:@me",
+        thread_scope_key=scope_a,
+        message_id=f"{prefix}_sec_turn_2",
+    )
+    await cg_db.update_inbound_progress(
+        platform="feishu",
+        message_id=f"{prefix}_sec_turn_2",
+        thread_id=tid_g2,
+        run_id=rid_g2_active,
+        turn_index=2,
+        status="streaming",
+    )
     async with pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
