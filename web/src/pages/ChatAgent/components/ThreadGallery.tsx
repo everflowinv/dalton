@@ -67,7 +67,8 @@ import {
   useTeamReadOnly,
   useTeamWorkspaces,
 } from './dalton/TeamSharing';
-import { resolveNavThreadPermissions } from './NavigationRows';
+// DALTON-HOOK(colleague-dispatch): thread action permissions live in lib/dalton/navPermissions
+import { resolveNavThreadPermissions } from '@/lib/dalton/navPermissions';
 // DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle
 import { WorkspaceTrackingToggle } from './dalton/WorkspaceTrackingToggle';
 // DALTON-HOOK(workspace-sharing-settings): per-workspace sharing settings modal

@@ -868,14 +868,14 @@ async def test_search_index_turns_closed_range_guard_and_expected_gen():
         search_db.TurnSource(2, str(uuid.uuid4()), "private Q2", "follow_up", now),
         search_db.TurnSource(3, str(uuid.uuid4()), "new post-purge Q3", "follow_up", now),
     ]
-    committed = SimpleNamespace(
-        texts={
+    committed = committed_mod.CommittedTexts(
+        replies={
             sources[0].response_id: "public A0",
             sources[1].response_id: "private A1",
             sources[2].response_id: "private A2",
             sources[3].response_id: "new post-purge A3",
         },
-        unread=set(),
+        unread=frozenset(),
     )
     captured: list[dict] = []
 

@@ -1404,6 +1404,12 @@ async def threads_delete(
     ):
         return err
 
+    # DALTON-HOOK(bot-conversation-delete): refuse deleting a bot's own conversation before HITL confirmation
+    from src.dalton.tools.thread_settings import refuse_bot_conversation_delete
+
+    if err := await refuse_bot_conversation_delete(thread_id, tool_call_id):
+        return err
+
     approved, _ = hitl_confirm(
         "delete_thread",
         {"thread_id": thread_id},
@@ -1449,7 +1455,7 @@ async def threads_delete(
 
         # Invalidate thread existence cache (matches HTTP delete endpoint)
         try:
-            from src.server.database.conversation.threads_write import thread_exists_key
+            from src.server.database.conversation.thread_existence import thread_exists_key
             from src.utils.cache.redis_cache import get_cache_client
             cache = get_cache_client()
             if cache.enabled and cache.client:

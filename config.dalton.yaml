@@ -55,6 +55,11 @@ features:
   wakeups:
     enabled: true
     gate: opt_in
+  # Bots (user decision 12-14): enabled for everyone in Everflow production
+  # with no opt-in required; standalone core keeps upstream's default (off).
+  bots:
+    enabled: true
+    gate: none
   # SYNC2 decision 13 (#643): upstream's Claude Code runtime merges but stays
   # off. The kill switch keeps the feature flag dark for every user (the code
   # default is off with an opt-in gate, so this also pins it against a future

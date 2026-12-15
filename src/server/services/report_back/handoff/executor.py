@@ -35,6 +35,7 @@ from src.server.contracts.handoff_keys import (
 )
 # DALTON-HOOK(handoff-keep-on-resumable): shared resumable-interruption check
 from src.server.services.report_back.notify_turn import NotOwed, is_resumable_failure
+from src.server.services.thread_handles import shown_one
 
 if TYPE_CHECKING:
     from src.server.models.chat import AnalystReport
@@ -1008,6 +1009,8 @@ async def report_message(
         ws_label = f'the "{ws_name}" workspace'
     else:
         ws_label = "a workspace"
+    # Shown to the agent by its handle, as the hand-off's result showed it.
+    thread = await shown_one(analyst_thread_id)
     # DALTON-HOOK(handoff-report-quiescence): the wait cap's honest report.
     # The run itself ended, but work it depended on is still open, so the one
     # thing the line must never say is "has completed" — whichever way the
@@ -1020,16 +1023,16 @@ async def report_message(
         else:
             pending = "未能列出具体条目"
         outcome_line = (
-            f"The analysis you dispatched (thread {analyst_thread_id} in {ws_label}) "
+            f"The analysis you dispatched (thread {thread} in {ws_label}) "
             f"分析师回合已结束，但后台仍有工作未完成（{pending}），"
             "请勿当作已完成交付。"
         )
     else:
         outcome = _OUTCOME_INSTRUCTIONS[final_status]
         if final_status == "completed" and owed.messaged_before and not owed.last_step_messages:
-            outcome += _MESSAGED_BEFORE.format(thread=analyst_thread_id)
+            outcome += _MESSAGED_BEFORE.format(thread=thread)
         outcome_line = (
-            f"The analysis you dispatched (thread {analyst_thread_id} in {ws_label}) "
+            f"The analysis you dispatched (thread {thread} in {ws_label}) "
             f"{outcome}"
         )
     # DALTON-HOOK(handoff-keep-on-resumable): tell Home when a failed analyst

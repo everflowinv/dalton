@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { ToggleSwitch } from '@/components/ui/switch';
+import { BOTS_FEATURE } from '@/hooks/useBots';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { DisplayOptionsButton } from './DisplayOptionsTrigger';
 import {
   setNavPrefs,
@@ -94,12 +97,26 @@ interface ControlledPopoverProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** A yes-or-no option: its name toggles it as well as the switch. */
+function ToggleOption({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={id} className="text-xs font-medium cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
+        {label}
+      </label>
+      <ToggleSwitch id={id} checked={checked} onChange={onChange} />
+    </div>
+  );
+}
+
 /**
  * Lazy-loaded popover body for the workspace navigation panel display options.
  */
 export function NavDisplayOptionsPopover({ open, onOpenChange }: ControlledPopoverProps) {
   const { t } = useTranslation();
-  const { workspaceLimit, threadPageSize, orderBy } = useNavPrefs();
+  const { workspaceLimit, threadPageSize, orderBy, groupBotThreads } = useNavPrefs();
+  const botsOn = useFeatureEnabled(BOTS_FEATURE);
 
   return (
     <DisplayOptionsPopover open={open} onOpenChange={onOpenChange}>
@@ -124,6 +141,13 @@ export function NavDisplayOptionsPopover({ open, onOpenChange }: ControlledPopov
         format={(c) => String(c)}
         onSelect={(c) => setNavPrefs({ threadPageSize: c })}
       />
+      {botsOn && (
+        <ToggleOption
+          label={t('nav.bots.groupThreads')}
+          checked={groupBotThreads}
+          onChange={() => setNavPrefs({ groupBotThreads: !groupBotThreads })}
+        />
+      )}
     </DisplayOptionsPopover>
   );
 }

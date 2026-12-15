@@ -24,7 +24,7 @@ import {
 // the file viewers.
 // DALTON-HOOK(monitors): SharedChatView and OwnerArtifactView reach PublishDialog ('monitors')
 const SharedChatView = React.lazy(withCopy(() => import('./SharedChatView'), [
-  'automation', 'filePanel', 'mcp', 'monitors', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'vault', ...__PACK_COPY_SHARED_CHAT__,
+  'automation', 'bots', 'filePanel', 'mcp', 'monitors', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'vault', ...__PACK_COPY_SHARED_CHAT__,
 ]));
 const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
   'filePanel', 'pageViewer', 'toolArtifact',

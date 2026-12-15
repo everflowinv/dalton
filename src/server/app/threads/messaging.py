@@ -2250,6 +2250,8 @@ async def get_dispatches_liveness(
                 "title": row["title"],
                 # Current, where a hand-off recorded the name at the time.
                 "workspace_name": row["workspace_name"],
+                # Null until the thread has a handle, as ``title`` is.
+                "handle": row.get("handle"),
             }
         )
 

@@ -8,14 +8,11 @@ chats its agent didn't reach the result it ended on sending, else the answer.
 
 import html
 import re
+from collections.abc import Collection
 from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
 
-from harness.agent.middleware.image_capture import (
-    recorded_images,
-    resolve_image_paths,
-)
 from harness.agent.tools.plan import PLAN_TOOL_NAME
 
 # Markup is stripped from this raw head, so it leaves room for links and
@@ -74,7 +71,8 @@ def plain_excerpt(answer: str) -> str:
 
 class RunAnswer(NamedTuple):
     """What a completed run said: ``text``, the last text its agent wrote,
-    and ``sent``, the text of the ``send_message`` it ended on."""
+    or in a bot's conversation the messages it posted there, and ``sent``,
+    the text of the ``send_message`` it ended on."""
 
     text: Optional[str] = None
     sent: Optional[str] = None
@@ -90,12 +88,21 @@ _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
 _NOT_WORK = frozenset({PLAN_TOOL_NAME})
 
 
-def _result_sent(messages: list[Any]) -> Optional[str]:
-    """The text of the send a run ended on: its last ``send_message`` call
-    with text, whether it went out or not, since a chat it didn't reach is
-    owed the result the agent wrote for it. A call that sent only files is
-    passed over. None when the run did other work after its last send: that
-    send was an update along the way, and the answer is the result."""
+def _result_sent(
+    messages: list[Any], posted: Optional[Collection[Any]] = None
+) -> Optional[tuple[Any, str]]:
+    """The call id and text of the send a run ended on: its last
+    ``send_message`` call with text, whether it went out or not, since a
+    chat it didn't reach is owed the result the agent wrote for it. A call
+    that sent only files is passed over. None when the run did other work
+    after its last send: that send was an update along the way, and the
+    answer is the result. The id tells a post here from a send elsewhere
+    with the same words.
+
+    ``posted`` holds the calls that posted in a bot's conversation, given for
+    a run that posted there: a call with no target was then a post here, the
+    result only if it posted. One the tool refused reached no one, so it is
+    passed over too."""
     for message in reversed(messages):
         if not isinstance(message, AIMessage):
             continue
@@ -109,14 +116,21 @@ def _result_sent(messages: list[Any]) -> Optional[str]:
                 continue
             args = call.get("args")
             text = args.get("text") if isinstance(args, dict) else None
-            if isinstance(text, str) and text.strip():
-                return text
+            if not (isinstance(text, str) and text.strip()):
+                continue
+            target = args.get("target")
+            here = not (isinstance(target, str) and target.strip())
+            if posted is not None and here and call.get("id") not in posted:
+                continue
+            return call.get("id"), text
     return None
 
 
 async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """What the run said: the last text its agent wrote, and the text of the
-    send it ended on. Both are None when it has none.
+    send it ended on. Both are None when it has none. A run in a bot's
+    conversation that posted messages there said those, a blank line apart,
+    as the chat shows its reply; its own text is closing prose the chat hides.
 
     A run that sends its result writes something else last, such as a line
     saying where it sent it, so the send is the result a chat it didn't
@@ -130,7 +144,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     answer only heads a list or is what the chats its agent didn't reach are
     handed.
     """
-    from src.server.services.history.projector import split_content_blocks
+    from src.server.services.history.committed import posted_in, reply_text
     from src.server.services.history.reader import CheckpointHistoryReader
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
@@ -139,18 +153,23 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     # DALTON-HOOK(deliverable-text): delegate final deliverable text extraction (with replay_facts image map) to unified Dalton extractor;
     # the run's own final text is its result and the send is only the fallback (resolve_automation_final_text), unlike the docstring above.
     from src.dalton.channels.deliverable_text import cache_run_turn_messages, extract_deliverable_text_from_messages
-    from src.server.services.runs.finalization import settled_images
+    from src.server.services.runs.finalization import settled_run
+
     cache_run_turn_messages(thread_id, run_id, turn.messages)
-    extracted = extract_deliverable_text_from_messages(turn.messages, resolve_images=True, image_url_map=await settled_images(run_id))
-    return RunAnswer(text=extracted.text or None, sent=_result_sent(turn.messages))
-    text = None
-    for message in reversed(turn.messages):
-        if not isinstance(message, AIMessage):
-            continue
-        written, _, _ = split_content_blocks(message.content)
-        if written and written.strip():
-            # The chats it goes to have no sandbox: the images show as their
-            # captures.
-            text = resolve_image_paths(written, recorded_images(message))
-            break
-    return RunAnswer(text=text, sent=_result_sent(turn.messages))
+    if posted := posted_in(turn.messages):
+        posted_ids = dict(posted)
+        sent = _result_sent(turn.messages, posted_ids)
+        # A run that ended on a post here gave its reply as all its posts:
+        # the chats are owed the whole of it, not its last message.
+        if sent is not None and sent[0] in posted_ids:
+            sent = None
+        return RunAnswer(
+            text=reply_text([text for _, text in posted], ""),
+            sent=sent[1] if sent else None,
+        )
+    sent = _result_sent(turn.messages)
+    image_url_map, _ = await settled_run(run_id)
+    extracted = extract_deliverable_text_from_messages(
+        turn.messages, resolve_images=True, image_url_map=image_url_map
+    )
+    return RunAnswer(text=extracted.text or None, sent=sent[1] if sent else None)

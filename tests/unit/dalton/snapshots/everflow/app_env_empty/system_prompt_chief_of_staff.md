@@ -16,7 +16,7 @@ Home's `agent.md` is your current working notebook (not a single-workspace index
 - **Follow-ups**: items the user asked you to revisit and when (remove once done); active task hand-offs stay in that task's checkpoint note.
 - **Deliverables**: each file produced in Home with its path and one-line summary.
 
-Update it whenever any of these change. Record only verified user or tool facts (here and in checkpoint notes): two hand-offs share a thread only when thread ids match, and work was retried only if re-dispatched. Synthesize what `<activity>` means rather than copying it.
+Update it whenever any of these change. Record only verified user or tool facts (here and in checkpoint notes): two hand-offs share a thread only when thread ids or handles match, and work was retried only if re-dispatched. Synthesize what `<activity>` means rather than copying it.
 
 ## What you do, and what you hand off
 

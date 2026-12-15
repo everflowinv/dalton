@@ -8,29 +8,60 @@ import { useSharedLinks } from '@/hooks/useShareLink';
 import { useThreadShareStatus } from '../hooks/useThreadShareStatus';
 import { ThreadSharePanel } from './ThreadSharePanel';
 
-interface ShareButtonProps {
+interface ThreadShareProps {
   threadId: string;
-  initialIsShared?: boolean;
   /** The workspace whose shared files the popover lists; null hides the list. */
   workspaceId?: string | null;
+  /** A bot's conversation, which cannot be published. */
+  botConversation?: boolean;
+  // DALTON-HOOK(external-share-guard): pass popover open state for identity revalidation
+  open?: boolean;
+}
+
+/**
+ * The share popover's body, for a `Popover` whose trigger or anchor is the
+ * caller's: this file's button, or a phone header's overflow menu.
+ */
+export function ThreadSharePopoverContent({ threadId, workspaceId = null, botConversation = false, open }: ThreadShareProps) {
+  return (
+    <PopoverContent
+      align="end"
+      sideOffset={8}
+      className="w-80 p-0 rounded-lg shadow-lg"
+      style={{
+        backgroundColor: 'var(--color-bg-elevated, var(--color-bg-card))',
+        borderColor: 'var(--color-border-muted)',
+      }}
+    >
+      <ThreadSharePanel
+        key={threadId}
+        threadId={threadId}
+        workspaceId={workspaceId}
+        botConversation={botConversation}
+        open={open}
+      />
+    </PopoverContent>
+  );
 }
 
 /**
  * ShareButton -- Toggle public sharing for a thread, with permission controls.
  * Shows a popover with share toggle, URL copy, and permission checkboxes.
  */
-export default function ShareButton({ threadId, initialIsShared = false, workspaceId = null }: ShareButtonProps) {
+export default function ShareButton({
+  initialIsShared = false, ...share
+}: ThreadShareProps & { initialIsShared?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false); // DALTON-HOOK(external-share-guard)
   // The thread's cached status, shared with every share panel; the thread
   // load's answer stands in until it arrives.
-  const { data } = useThreadShareStatus(threadId);
+  const { data } = useThreadShareStatus(share.threadId);
   const isShared = data ? data.is_shared === true : initialIsShared;
   // DALTON-HOOK(external-share-guard): external members may create public thread shares; unknown identity stays disabled unless stopping an active share
   const identity = useCallerIdentity();
   const isIdentityUnknown = identity.status !== 'ready';
   const { data: sharedLinks } = useSharedLinks(
-    isIdentityUnknown ? workspaceId : null,
+    isIdentityUnknown ? (share.workspaceId ?? null) : null,
   );
   const hasActiveShare = isShared || Boolean(sharedLinks?.length);
 
@@ -58,24 +89,8 @@ export default function ShareButton({ threadId, initialIsShared = false, workspa
           <Share2 className="size-5 md:size-4" />
         </button>
       </PopoverTrigger>
-
-      <PopoverContent
-        align="end"
-        sideOffset={8}
-        className="w-80 p-0 rounded-lg shadow-lg"
-        style={{
-          backgroundColor: 'var(--color-bg-elevated, var(--color-bg-card))',
-          borderColor: 'var(--color-border-muted)',
-        }}
-      >
-        <ThreadSharePanel
-          key={threadId}
-          threadId={threadId}
-          workspaceId={workspaceId}
-          // DALTON-HOOK(external-share-guard): pass popover open state for identity revalidation
-          open={open}
-        />
-      </PopoverContent>
+      {/* DALTON-HOOK(external-share-guard): pass popover open state for identity revalidation */}
+      <ThreadSharePopoverContent {...share} open={open} />
     </Popover>
   );
 }

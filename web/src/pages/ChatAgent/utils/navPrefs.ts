@@ -19,6 +19,9 @@ export interface NavDisplayPrefs {
   /** Workspace order: recency ('activity'), alphabetical ('name'), or the
    *  manual/pinned arrangement ('custom', synced with the gallery). */
   orderBy: NavOrderBy;
+  /** Under each bot, the threads it handed work to; off, a bot is one row. */
+  groupBotThreads: boolean;
+  // DALTON-HOOK(coverage-sidebar): display prefs for coverage tree & standalone companies sections
   /** Top-level sectors visible in the coverage tree before "Show more"; 'all' shows everything. */
   coverageLimit: DisplayLimit;
   /** Ordering for the coverage tree ('custom' keeps API/document order; 'name'/'activity' re-sort siblings). */
@@ -38,6 +41,8 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   workspaceLimit: 'all',
   threadPageSize: 10,
   orderBy: 'custom',
+  groupBotThreads: true,
+  // DALTON-HOOK(coverage-sidebar): default limits & ordering for Dalton sidebar sections
   coverageLimit: 'all',
   coverageOrderBy: 'custom',
   standaloneLimit: 'all',
@@ -59,6 +64,8 @@ function sanitize(raw: unknown): NavDisplayPrefs {
       workspaceLimit,
       threadPageSize,
       orderBy,
+      groupBotThreads,
+      // DALTON-HOOK(coverage-sidebar)
       coverageLimit,
       coverageOrderBy,
       standaloneLimit,
@@ -73,6 +80,8 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     if (isValidOrderBy(orderBy)) {
       prefs.orderBy = orderBy;
     }
+    if (typeof groupBotThreads === 'boolean') prefs.groupBotThreads = groupBotThreads;
+    // DALTON-HOOK(coverage-sidebar)
     if (isValidLimit(coverageLimit)) {
       prefs.coverageLimit = coverageLimit;
     }
@@ -125,6 +134,7 @@ export function resetNavPrefs(): void {
   _listeners.forEach((fn) => fn());
 }
 
+// DALTON-HOOK(coverage-sidebar): test helper to re-read navPrefs from localStorage
 /** Re-read preferences from localStorage (used by tests simulating a page reload). */
 export function reloadNavPrefs(): NavDisplayPrefs {
   _prefs = load();

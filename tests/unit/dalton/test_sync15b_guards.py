@@ -461,7 +461,11 @@ class TestEditCommentMessageGuards:
 class TestMigrationHeads:
     def test_upstream_and_dalton_chains_have_single_expected_heads(self) -> None:
         upstream_dir = ScriptDirectory(str(REPO_ROOT / "migrations"))
-        assert upstream_dir.get_heads() == ["171"]
+        assert upstream_dir.get_heads() == ["173"]
+        rev_173 = upstream_dir.get_revision("173")
+        assert rev_173 is not None and rev_173.down_revision == "172"
+        rev_172 = upstream_dir.get_revision("172")
+        assert rev_172 is not None and rev_172.down_revision == "171"
         rev_171 = upstream_dir.get_revision("171")
         assert rev_171 is not None and rev_171.down_revision == "170"
         rev_170 = upstream_dir.get_revision("170")
@@ -527,3 +531,61 @@ class TestMigrationHeads:
         assert rev_d067 is not None and rev_d067.down_revision == "d066"
         rev_d065 = dalton_dir.get_revision("d065")
         assert rev_d065 is not None and rev_d065.down_revision == "d064"
+
+
+class TestBotsFeatureOverlay:
+    """User 12-14 decision: bots enabled for everyone in Everflow (config.dalton.yaml),
+    still off (404) in standalone core (config.core.yaml)."""
+
+    @pytest.mark.asyncio
+    async def test_bots_route_enabled_in_everflow_and_404_in_core(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import create_autospec
+
+        from httpx import ASGITransport, AsyncClient
+
+        from src.config import core as config_core
+        from src.config.features import effective_flags, is_feature_enabled_system
+        from src.dalton.settings import _clear_dalton_config_caches
+        from src.server.app import bots as bots_app
+        from src.server.services import features as features_service
+        from src.server.services.bots import service as bots_service
+        from tests.conftest import create_test_app
+
+        app = create_test_app(bots_app.router)
+        list_mock = create_autospec(bots_service.list_bots, return_value=[])
+        monkeypatch.setattr(bots_service, "list_bots", list_mock)
+        monkeypatch.setattr(
+            features_service,
+            "_get_overrides",
+            create_autospec(features_service._get_overrides, return_value={}),
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                # Everflow (APP_ENV=dalton): bots enabled for all, /api/v1/bots -> 200
+                monkeypatch.setenv("DALTON_PROFILE", "everflow")
+                monkeypatch.setenv("APP_ENV", "dalton")
+                config_core.clear_config_cache()
+                _clear_dalton_config_caches()
+                assert is_feature_enabled_system("bots") is True
+                assert effective_flags(None)["bots"] is True
+                resp_everflow = await client.get("/api/v1/bots")
+                assert resp_everflow.status_code == 200
+                assert resp_everflow.json() == {"bots": []}
+
+                # Core (APP_ENV=core): bots remains off (upstream default), /api/v1/bots -> 404
+                monkeypatch.setenv("DALTON_PROFILE", "core")
+                monkeypatch.setenv("APP_ENV", "core")
+                config_core.clear_config_cache()
+                _clear_dalton_config_caches()
+                assert is_feature_enabled_system("bots") is False
+                assert effective_flags(None)["bots"] is False
+                resp_core = await client.get("/api/v1/bots")
+                assert resp_core.status_code == 404
+        finally:
+            config_core.clear_config_cache()
+            _clear_dalton_config_caches()

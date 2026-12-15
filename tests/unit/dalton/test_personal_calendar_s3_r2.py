@@ -988,7 +988,7 @@ async def test_personal_thread_outbound_gates_send_message_and_delegate_to_analy
             return_value=(False, "personal blocked"),
         ),
     )
-    msg_text, artifact = await messaging_tools_mod._send(
+    msg_text, artifact = await messaging_tools_mod.send(
         text="Meeting at 3pm with CEO",
         files=None,
         target="feishu:oc_group_999",

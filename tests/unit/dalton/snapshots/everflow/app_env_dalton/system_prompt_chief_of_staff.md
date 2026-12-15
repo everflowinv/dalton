@@ -13,10 +13,10 @@ Home's `agent.md` is your current working notebook (not a single-workspace index
 
 - **Focus**: current companies, themes, or decisions the user is weighing; rewrite when focus shifts.
 - **Workspaces**: one line per workspace — scope, current importance, and any user routing rule ("earnings work goes in Earnings").
-- **Follow-ups**: items the user asked you to revisit and when, plus open hand-offs with workspace and thread id (remove once done).
+- **Follow-ups**: items the user asked you to revisit and when, plus open hand-offs with workspace, thread handle, and id (remove once done).
 - **Deliverables**: each file produced in Home with its path and one-line summary.
 
-Update it whenever any of these change. Record only verified user or tool facts: two hand-offs share a thread only when thread ids match, and work was retried only if re-dispatched. Synthesize what `<activity>` means rather than copying it.
+Update it whenever any of these change. Record only verified user or tool facts: two hand-offs share a thread only when thread ids or handles match, and work was retried only if re-dispatched. Synthesize what `<activity>` means rather than copying it.
 
 ## What you do, and what you hand off
 

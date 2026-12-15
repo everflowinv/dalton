@@ -896,9 +896,9 @@ async def test_thread_maintenance_aligns_is_automation_turn_with_latest_attempt(
 
     monkeypatch.setattr(
         conv_db,
-        "get_thread_with_summary",
+        "get_thread_by_id",
         create_autospec(
-            conv_db.get_thread_with_summary,
+            conv_db.get_thread_by_id,
             return_value={"workspace_id": "ws-1", "workspace_owner_id": "user-1"},
         ),
     )

@@ -8,7 +8,7 @@ import {
   useFilter, type Key,
 } from 'react-aria-components';
 import { SearchField } from './aria-search-field';
-import { ComposerPopover, MENU_ROW, usePickToDraft } from './chat-input.composerPopover';
+import { ComposerPopover, MENU_ROW, useComposerPopoverHost, usePickToDraft } from './chat-input.composerPopover';
 import { getModelDisplayName } from './chat-input.helpers';
 import { NoticeHeader, type ComposerNotice } from './chat-input.notices';
 import { cn } from '@/lib/utils';
@@ -45,7 +45,7 @@ import { effortLabelFor, modelHasTuning } from '@/lib/modelTuning';
 import { useLocale } from '@/hooks/useLocale';
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
 // DALTON-HOOK(team-model-catalog): shared price source badge resolver for model picker rows
-import { DaltonStatusBadge } from '@/components/dalton/primitives';
+import { DaltonStatusBadge } from '@/components/dalton/primitives/DaltonStatusBadge'; // direct file: the barrel pulls McpPrimitives (mcp i18n) into lazy bot chunks
 import {
   priceSourceBadgeTone,
   priceSourceLabelKey,
@@ -150,7 +150,8 @@ export function ModelPicker({
   onOpenChange: (open: boolean) => void;
   direction: 'up' | 'down';
   /** The composer, which a phone portals the picker into and whose width
-   *  says whether the tuning fits beside the list. */
+   *  says whether the tuning fits beside the list. In a dialog with no
+   *  composer, the dialog's own box (ComposerPopoverHost) says it. */
   container?: HTMLElement | null;
   /** The message the pick is for, which takes focus after a pick by pointer. */
   draftRef?: RefObject<HTMLElement | null>;
@@ -162,7 +163,8 @@ export function ModelPicker({
 }) {
   const { t } = useTranslation();
   const pickToDraft = usePickToDraft(isOpen, draftRef);
-  const room = usePickerRoom(container, isOpen);
+  const host = useComposerPopoverHost();
+  const room = usePickerRoom(container ?? host, isOpen);
   const wide = !!tuning && room >= LIST_WIDTH + PANE_WIDTH;
   const { selectedModel, metadata, payers } = list;
   const currentMeta = selectedModel ? metadata?.[selectedModel] : undefined;

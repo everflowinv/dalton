@@ -1,4 +1,5 @@
-"""What the hand-off tool answers with, and the checks it runs before acting.
+"""What the hand-off tool answers with, and the approval it asks for before
+acting.
 
 Every answer is a ``Command`` carrying one ``ToolMessage``, and a hand-off
 pauses on ``interrupt()`` for the user's approval, the same pattern the
@@ -6,7 +7,7 @@ onboarding tools use.
 """
 
 import json
-import logging
+import logging  # DALTON-HOOK(computer-cli-tokens-off)
 from collections.abc import Mapping  # DALTON-HOOK(computer-cli-tokens-off)
 from typing import Any
 

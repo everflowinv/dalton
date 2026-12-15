@@ -16,7 +16,13 @@ from unittest.mock import create_autospec, patch
 
 import pytest
 
-from src.server.database.conversation.threads_read import get_thread_by_id
+from fastapi import HTTPException
+
+from src.server.app.threads.crud import _refuse_bot_conversation
+from src.server.database.conversation.threads_read import (
+    get_thread_auth_meta,
+    get_thread_by_id,
+)
 from src.server.database.conversation.threads_write import delete_thread
 from src.server.database.runs import command_runs as cr_db
 from src.server.services.thread_mutation import (
@@ -47,7 +53,7 @@ def _content(cmd) -> dict:
     return json.loads(cmd.update["messages"][0].content)
 
 
-def _patches(runner, delete_mock):
+def _patches(runner, delete_mock, *, auth_meta=None):
     disabled_cache = create_autospec(RedisCacheClient, instance=True)
     disabled_cache.enabled = False
     disabled_cache.client = None
@@ -61,6 +67,10 @@ def _patches(runner, delete_mock):
             sec_tools,
             "hitl_confirm",
             create_autospec(sec_tools.hitl_confirm, return_value=(True, None)),
+        ),
+        patch(
+            "src.server.database.conversation.threads_read.get_thread_auth_meta",
+            create_autospec(get_thread_auth_meta, return_value=auth_meta),
         ),
         patch(
             "src.server.database.conversation.threads_read.get_thread_by_id",
@@ -88,8 +98,8 @@ def _patches(runner, delete_mock):
 @pytest.mark.asyncio
 async def test_delete_runs_on_the_fenced_session():
     delete_mock = create_autospec(delete_thread)
-    p1, p2, p3, p4, p5, p6, p7 = _patches(_runner(), delete_mock)
-    with p1, p2, p3, p4, p5, p6, p7:
+    p1, p2, p3, p4, p5, p6, p7, p8 = _patches(_runner(), delete_mock)
+    with p1, p2, p3, p4, p5, p6, p7, p8:
         cmd = await sec_tools.threads_delete("u-1", "t-1", "tc-1")
 
     delete_mock.assert_awaited_once_with("t-1", conn=_FENCED_CONN)
@@ -102,8 +112,8 @@ async def test_delete_refused_while_thread_is_busy():
     as an error command and the DELETE never executes."""
     delete_mock = create_autospec(delete_thread)
     conflict = MutationConflict("busy_thread", "delete", "Thread has an active run")
-    p1, p2, p3, p4, p5, p6, p7 = _patches(_runner(enter_exc=conflict), delete_mock)
-    with p1, p2, p3, p4, p5, p6, p7:
+    p1, p2, p3, p4, p5, p6, p7, p8 = _patches(_runner(enter_exc=conflict), delete_mock)
+    with p1, p2, p3, p4, p5, p6, p7, p8:
         cmd = await sec_tools.threads_delete("u-1", "t-1", "tc-1")
 
     delete_mock.assert_not_awaited()
@@ -115,13 +125,35 @@ async def test_delete_refused_while_thread_is_busy():
 @pytest.mark.asyncio
 async def test_delete_unavailable_surfaces_retriable_error():
     delete_mock = create_autospec(delete_thread)
-    p1, p2, p3, p4, p5, p6, p7 = _patches(
+    p1, p2, p3, p4, p5, p6, p7, p8 = _patches(
         _runner(enter_exc=MutationUnavailable("no session")), delete_mock
     )
-    with p1, p2, p3, p4, p5, p6, p7:
+    with p1, p2, p3, p4, p5, p6, p7, p8:
         cmd = await sec_tools.threads_delete("u-1", "t-1", "tc-1")
 
     delete_mock.assert_not_awaited()
     body = _content(cmd)
     assert body["success"] is False
     assert "retry" in body["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_delete_refuses_bot_conversation_before_confirmation():
+    """A bot's own conversation cannot be deleted through Chief of Staff, and
+    the refusal happens before HITL confirmation with the same message as HTTP."""
+    meta = {"user_id": "u-1", "bot_id": "bot-1", "bot_role": "conversation"}
+    with pytest.raises(HTTPException) as exc_info:
+        _refuse_bot_conversation(meta)
+    expected_message = exc_info.value.detail["message"]
+
+    delete_mock = create_autospec(delete_thread)
+    confirm_mock = create_autospec(sec_tools.hitl_confirm, return_value=(True, None))
+    p1, _p2, p3, p4, p5, p6, p7, p8 = _patches(_runner(), delete_mock, auth_meta=meta)
+    with p1, patch.object(sec_tools, "hitl_confirm", confirm_mock), p3, p4, p5, p6, p7, p8:
+        cmd = await sec_tools.threads_delete("u-1", "t-bot", "tc-bot")
+
+    confirm_mock.assert_not_called()
+    delete_mock.assert_not_awaited()
+    body = _content(cmd)
+    assert body["success"] is False
+    assert body["error"] == expected_message

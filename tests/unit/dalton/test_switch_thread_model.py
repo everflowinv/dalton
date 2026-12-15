@@ -2049,6 +2049,7 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
     inputs_mock = SimpleNamespace(
         project=None,
         direct_mcp=None,
+        bot=None,
         build_kwargs=lambda: {},
     )
     async def _fake_get_registry(_tid: str):

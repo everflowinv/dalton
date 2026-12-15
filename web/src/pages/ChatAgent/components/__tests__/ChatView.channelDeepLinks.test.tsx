@@ -17,7 +17,7 @@ import {
   parseChartDeepLinkParam,
   useChannelDeepLinks,
 } from '../chatView/useChannelDeepLinks';
-import { MessageContentSegments } from '../messageList/MessageContentSegments';
+import { ProjectedSegments } from '../messageList/__tests__/projected';
 
 function ChannelDeepLinksHost({
   workspaceId,
@@ -39,7 +39,7 @@ function ChannelDeepLinksHost({
   return (
     <div>
       <span data-testid="loc-search">{location.search}</span>
-      <MessageContentSegments
+      <ProjectedSegments
         segments={[{ type: 'html_widget', widgetId: 'widget-widget_abc123', order: 1 }]}
         reasoningProcesses={{}}
         toolCallProcesses={{}}

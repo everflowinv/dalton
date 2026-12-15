@@ -277,7 +277,7 @@ _DALTON_HARNESS_ABOVE_ALLOWLIST: Counter[tuple[str, str]] = Counter({
 })
 
 _DALTON_HARNESS_INTERNAL_DELTA: Counter[tuple[str, str]] = Counter({
-    ("server", "agent.middleware"): 2,
+    ("server", "agent.middleware"): 1,
     # browser-kill-switch: src/server/services/toolset.py filters the table with
     # toolset_runtime.units (upstream #971 dropped its own import of it).
     ("server", "core.sandbox"): 1,

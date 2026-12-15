@@ -764,7 +764,7 @@ async def test_execution_post_wait_dispatch_uses_frozen_snapshot_after_automatio
     from types import SimpleNamespace
 
     from src.dalton.autonomy import preflight as dalton_preflight
-    from src.server.database.conversation import threads_write
+    from src.server.database.conversation import thread_existence
     from src.server.handlers import chat as chat_handler_mod
     from src.server.services import account as account_mod
     from src.server.services import automation_executor as exec_mod
@@ -777,7 +777,7 @@ async def test_execution_post_wait_dispatch_uses_frozen_snapshot_after_automatio
     _c1_id, _c2_id, ws_id = await _setup_user_and_two_computers(user_id)
 
     thread_id = str(uuid.uuid4())
-    await threads_write.ensure_thread_exists(ws_id, thread_id, user_id, "Check NVDA.")
+    await thread_existence.ensure_thread_exists(ws_id, thread_id, user_id, "Check NVDA.")
 
     now = datetime.now(UTC)
     auto = await auto_db.create_automation(

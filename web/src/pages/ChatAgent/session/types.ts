@@ -109,6 +109,9 @@ interface SSEEvent {
   /** Where each sandbox image the run's reply named was captured, by the path
    *  as written, on a `run_end` frame. */
   images?: Record<string, string>;
+  /** Whether a bot's chat draws nothing of the turn, as the server decided
+   *  it, on a settled turn's `user_message` and on a `run_end` frame. */
+  posted_nothing?: boolean;
   // DALTON-HOOK(deliverable-text): per-message captured image map on `run_end`
   images_by_message?: Record<string, Record<string, string>>;
   [key: string]: unknown;

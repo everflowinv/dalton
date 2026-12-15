@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 
 const capturedWidgetBlocks = vi.hoisted(() => [] as Array<{ widgetId: string }>);
 
@@ -13,14 +13,14 @@ vi.mock('../../viewers/WidgetBlock', () => ({
   },
 }));
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 describe('MessageContentSegments: html_widget deep-link and storage identity', () => {
   it('uses persistent widget_id for both data-widget-id and WidgetBlock storage key, falling back to call id', () => {
     capturedWidgetBlocks.length = 0;
     const { container } = render(
       <MemoryRouter>
-        <MessageContentSegments
+        <ProjectedSegments
           segments={[
             { type: 'html_widget', order: 0, widgetId: 'widget-call_1' },
             { type: 'html_widget', order: 1, widgetId: 'widget-call_2' },

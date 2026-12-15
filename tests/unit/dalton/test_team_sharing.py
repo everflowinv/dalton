@@ -1384,6 +1384,14 @@ class TestWriteEndpointsRejectColleagues:
             "get_thread_owner_id",
             create_autospec(conv_db.get_thread_owner_id, return_value="u-richard"),
         )
+        monkeypatch.setattr(
+            threads_crud,
+            "get_thread_auth_meta",
+            create_autospec(
+                threads_crud.get_thread_auth_meta,
+                return_value={"user_id": "u-richard", "workspace_id": "ws-1"},
+            ),
+        )
 
         with pytest.raises(HTTPException) as exc_del:
             await threads_crud.delete_thread_endpoint(

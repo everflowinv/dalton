@@ -14,7 +14,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api/skills';
 // DALTON-HOOK(colleague-dispatch): palette reads the sidebar's workspace permissions
-import { resolveNavWorkspacePermissions } from '@/pages/ChatAgent/components/NavigationRows';
+import { resolveNavWorkspacePermissions } from '@/lib/dalton/navPermissions';
 import { workspacePath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { useSaveFailureToast } from '@/pages/Settings/panels/usePreferenceWrite';
 // DALTON-HOOK(settings-section): palette settings use the rail's card visibility
