@@ -613,3 +613,139 @@ def load_backend_extensions() -> BackendExtensions:
     if is_core_profile():
         return BackendExtensions()
     return _load_backend_extensions_cached(_BUILTIN_PLUGINS_DIR)
+
+
+_BOT_PRESET_LOCALES: tuple[str, ...] = ("zh-CN", "en-US")
+
+
+def _validate_bilingual_map(
+    raw: Any,
+    field_name: str,
+) -> dict[str, str]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{field_name} must be a bilingual mapping")
+    result: dict[str, str] = {}
+    for loc in _BOT_PRESET_LOCALES:
+        val = raw.get(loc)
+        if not isinstance(val, str):
+            raise ValueError(f"{field_name}[{loc!r}] must be a string")
+        cleaned = val.strip()
+        if not cleaned:
+            raise ValueError(f"{field_name}[{loc!r}] must be non-empty")
+        result[loc] = cleaned
+    return result
+
+
+def _validate_bot_preset(raw: Any) -> dict[str, Any]:
+    from src.server.models.bot import BotCreateIn, BotSettings
+
+    if not isinstance(raw, Mapping):
+        raise ValueError("preset entry must be a JSON object")
+
+    raw_id = raw.get("id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        raise ValueError("preset 'id' must be a non-empty string")
+    preset_id = raw_id.strip()
+
+    name_map = _validate_bilingual_map(raw.get("name"), "name")
+    summary_map = _validate_bilingual_map(raw.get("summary"), "summary")
+    description_map = _validate_bilingual_map(raw.get("description"), "description")
+
+    remaining = {
+        k: v
+        for k, v in raw.items()
+        if k not in ("id", "name", "summary", "description")
+    }
+    for forbidden in ("reach", "workspace_id", "settings", "keeps_description"):
+        if forbidden in remaining:
+            raise ValueError(f"preset must not declare {forbidden!r}")
+
+    settings_data: dict[str, Any] = {}
+    for style_key in ("work_style", "reply_style"):
+        if style_key in remaining:
+            settings_data[style_key] = remaining.pop(style_key)
+
+    settings_obj = BotSettings.model_validate(settings_data) if settings_data else BotSettings()
+
+    validated_names: dict[str, str] = {}
+    validated_descriptions: dict[str, str] = {}
+    validated: BotCreateIn | None = None
+    for loc in _BOT_PRESET_LOCALES:
+        validated = BotCreateIn.model_validate(
+            {
+                **remaining,
+                "name": name_map[loc],
+                "description": description_map[loc],
+                "settings": settings_obj,
+            }
+        )
+        validated_names[loc] = validated.name
+        validated_descriptions[loc] = validated.description
+
+    assert validated is not None
+    return {
+        "id": preset_id,
+        "handle": validated.handle,
+        "name": validated_names,
+        "summary": summary_map,
+        "description": validated_descriptions,
+        "work_style": settings_obj.work_style,
+        "reply_style": settings_obj.reply_style,
+    }
+
+
+def load_declared_bot_presets() -> list[dict[str, Any]]:
+    """Read and validate ``extensions['ai.dalton']['bot_presets']`` from enabled bundles.
+
+    Consumes ``harness.config.plugins.bundles_on_disk()`` directly (which already
+    merges extra plugin dirs and applies ``is_bundled_plugin_enabled_by_capability``).
+    Presets always create all-workspace bots; invalid entries are logged and skipped
+    so the capabilities endpoint never fails.
+    """
+    from harness.config.plugins import bundles_on_disk
+
+    presets: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for bundle in bundles_on_disk():
+        if not isinstance(bundle.manifest, Mapping):
+            continue
+        bundle_name = bundle.package or bundle.name
+        extensions = bundle.manifest.get("extensions")
+        if not isinstance(extensions, Mapping):
+            continue
+        dalton_ext = extensions.get(DALTON_EXTENSION_NAMESPACE)
+        if not isinstance(dalton_ext, Mapping):
+            continue
+        raw_presets = dalton_ext.get("bot_presets")
+        if raw_presets is None:
+            continue
+        if not isinstance(raw_presets, list):
+            logger.warning(
+                "Skipping bot_presets in bundle %r: expected list, got %s",
+                bundle_name,
+                type(raw_presets).__name__,
+            )
+            continue
+        for idx, raw_entry in enumerate(raw_presets):
+            try:
+                validated = _validate_bot_preset(raw_entry)
+            except Exception as exc:
+                logger.warning(
+                    "Skipping invalid bot preset in bundle %r (index %d): %s",
+                    bundle_name,
+                    idx,
+                    exc,
+                )
+                continue
+            preset_id = validated["id"]
+            if preset_id in seen_ids:
+                logger.warning(
+                    "Skipping duplicate bot preset id %r in bundle %r (index %d)",
+                    preset_id,
+                    bundle_name,
+                    idx,
+                )
+                continue
+            seen_ids.add(preset_id)
+            presets.append(validated)
+    return presets

@@ -54,7 +54,9 @@
     "whereAll": "All workspaces",
     "shortNote": "Where it works can't be changed later. Work it hands off runs on your default model.",
     "shortNoteInWorkspace": "Where it works can't be changed later.",
-    "whereAllHint": "Works across all your workspaces and hands work to the one that fits."
+    "whereAllHint": "Works across all your workspaces and hands work to the one that fits.",
+    "presetsLabel": "Presets",
+    "presetCreate": "Create"
   },
   "fields": {
     "name": "Name",

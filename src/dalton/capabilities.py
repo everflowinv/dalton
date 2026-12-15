@@ -788,6 +788,8 @@ def substitute_feature_skill(name: str, allowed: set[str] | None = None) -> str:
 def get_capabilities_payload() -> dict[str, Any]:
     """Build the read-only ``GET /api/v1/dalton/capabilities`` response payload."""
     from src.config.env import LANGALPHA_DATA_ENABLED
+    from src.config.features import system_flag
+    from src.dalton.plugin_loader import load_declared_bot_presets
     from src.dalton.settings import (
         get_brand_name,
         is_artifact_publishing_enabled,
@@ -814,6 +816,8 @@ def get_capabilities_payload() -> dict[str, Any]:
         "delivery_dismiss_supported": True,
         # The skill the chat's market-watch toggle sends, from the skills' declared feature.
         "market_watch_skill": active_feature_skill("market_watch"),
+        # Plugin-declared bot creation presets (empty when bots feature is off).
+        "bot_presets": load_declared_bot_presets() if system_flag("bots").enabled else [],
     }
 
 
@@ -1160,6 +1164,7 @@ BUNDLED_PLUGIN_CAPABILITY_MAP: Mapping[str, CapabilityRequirement] = MappingProx
         "dalton-market-regime": CapabilityId.DATA_JOBS,
         "dalton-community": CapabilityId.COMMUNITY_SOURCES,
         "dalton-discord-history": CapabilityId.CHANNEL_DISCORD,
+        "dalton-presets": CORE_CAPABILITY,
         "firecrawl": CORE_CAPABILITY,
         "langalpha-deliverables": CORE_CAPABILITY,
         "langalpha-market-data": CORE_CAPABILITY,

@@ -10,6 +10,7 @@ import {
 } from '@/config/brand';
 import { setRuntimeBrandName, syncDocumentTitle } from '@/config/publicConfig';
 import { queryKeys } from '@/lib/queryKeys';
+import type { BotReplyStyle, BotWorkStyle } from '@/types/bots'; // DALTON-HOOK(bot-presets)
 
 /**
  * Capability identifiers published by `GET /api/v1/dalton/capabilities`
@@ -81,6 +82,24 @@ export function hasRequiredCapability(
   return required.some((cap) => active.has(cap));
 }
 
+// DALTON-HOOK(bot-presets): plugin-declared bot creation preset types
+export interface BotPresetLocalizedText {
+  'zh-CN': string;
+  'en-US': string;
+}
+
+export interface BotPreset {
+  id: string;
+  handle: string;
+  name: BotPresetLocalizedText;
+  summary: BotPresetLocalizedText;
+  description: BotPresetLocalizedText;
+  work_style?: BotWorkStyle;
+  reply_style?: BotReplyStyle;
+}
+
+const EMPTY_BOT_PRESETS: readonly BotPreset[] = [];
+
 export interface CapabilitiesApiResponse {
   profile: DaltonProfile;
   capabilities: CapabilityId[];
@@ -97,6 +116,8 @@ export interface CapabilitiesApiResponse {
   delivery_dismiss_supported?: boolean;
   /** The skill the chat's market-watch toggle sends (`null`: none is on). */
   market_watch_skill?: string | null;
+  // DALTON-HOOK(bot-presets): plugin-declared bot creation presets (`[]` when bots feature is off or none declared)
+  bot_presets?: BotPreset[];
 }
 
 /** The deployment switches saved beside the capability list. */
@@ -231,6 +252,8 @@ export interface UseCapabilitiesResult {
    * `null` when it names none, `undefined` while nothing is known.
    */
   marketWatchSkill?: string | null;
+  // DALTON-HOOK(bot-presets): plugin-declared bot creation presets (`[]` unless capabilities response is ready)
+  botPresets?: readonly BotPreset[];
   /**
    * True while the first request is in flight with nothing saved to show
    * (`status === 'loading'`), so views can hold a placeholder rather than
@@ -313,6 +336,11 @@ export function useCapabilities(options: { enabled?: boolean } = {}): UseCapabil
   const artifactCommentsEnabled = switches.artifact_comments !== false;
   const deliveryDismissSupported = switches.delivery_dismiss_supported === true;
   const marketWatchSkill = query.data || saved?.switches ? switches.market_watch_skill : undefined;
+  // DALTON-HOOK(bot-presets): expose presets only from a live ready response, never cached fallback
+  const botPresets: readonly BotPreset[] =
+    status === 'ready' && Array.isArray(query.data?.bot_presets)
+      ? query.data.bot_presets
+      : EMPTY_BOT_PRESETS;
 
   const hasCapability = useMemo(
     () => (required: CapabilityRequirement) => hasRequiredCapability(capabilities, required),
@@ -347,6 +375,8 @@ export function useCapabilities(options: { enabled?: boolean } = {}): UseCapabil
     artifactCommentsEnabled,
     deliveryDismissSupported,
     marketWatchSkill,
+    // DALTON-HOOK(bot-presets): expose live preset list
+    botPresets,
     isLoading,
     isLoaded,
     isCoreBuild: isCoreProfileBuild,

@@ -54,7 +54,9 @@
     "whereAll": "所有工作区",
     "shortNote": "工作范围创建后无法更改。它交出去的工作使用你的默认模型。",
     "shortNoteInWorkspace": "工作范围创建后无法更改。",
-    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。"
+    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。",
+    "presetsLabel": "快速预设",
+    "presetCreate": "一键创建"
   },
   "fields": {
     "name": "名称",

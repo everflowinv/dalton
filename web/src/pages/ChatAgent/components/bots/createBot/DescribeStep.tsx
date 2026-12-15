@@ -2,7 +2,7 @@
  * The New bot dialog's first step: what the bot should do, or "Not sure yet",
  * which goes on with no description and lets the bot work it out.
  */
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react'; // DALTON-HOOK(bot-presets)
 import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ import { isImeComposing } from '@/lib/ime';
 import { BOT_DESCRIPTION_MAX } from '@/lib/bots';
 import { FIELD_LABEL, StickyFooter } from './layout';
 
-export function DescribeStep({ description, onDescription, asking, onContinue, onNotSure, onCancel }: {
+export function DescribeStep({ description, onDescription, asking, onContinue, onNotSure, onCancel, busy = false, presetsSlot }: {
   description: string;
   onDescription: (description: string) => void;
   /** The first names being asked for, and for which path. */
@@ -20,14 +20,20 @@ export function DescribeStep({ description, onDescription, asking, onContinue, o
   onContinue: () => void;
   onNotSure: () => void;
   onCancel: () => void;
+  // DALTON-HOOK(bot-presets): lock controls while creating and render optional presets above input
+  busy?: boolean;
+  presetsSlot?: ReactNode;
 }) {
   const { t } = useTranslation();
   const ids = { description: useId(), learnNote: useId() };
+  const locked = !!asking || busy; // DALTON-HOOK(bot-presets)
   return (
     <form
       className="flex flex-col gap-2"
-      onSubmit={(e) => { e.preventDefault(); onContinue(); }}
+      onSubmit={(e) => { e.preventDefault(); if (!locked) onContinue(); }}
     >
+      {/* DALTON-HOOK(bot-presets): optional preset cards above description input */}
+      {presetsSlot}
       <label htmlFor={ids.description} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
         {t('bots:create.whatLabel')}
       </label>
@@ -38,7 +44,7 @@ export function DescribeStep({ description, onDescription, asking, onContinue, o
         value={description}
         maxLength={BOT_DESCRIPTION_MAX}
         placeholder={t('bots:create.whatPlaceholder')}
-        disabled={!!asking}
+        disabled={locked}
         onChange={(e) => onDescription(e.target.value)}
         onKeyDown={(e) => {
           if (isImeComposing(e)) return;
@@ -57,10 +63,11 @@ export function DescribeStep({ description, onDescription, asking, onContinue, o
           </span>
         ) : t('bots:create.whatHint')}
       </p>
+      {/* DALTON-HOOK(bot-presets): disable describe-step actions while creating */}
       <button
         type="button"
         onClick={onNotSure}
-        disabled={!!asking}
+        disabled={locked}
         aria-describedby={ids.learnNote}
         className="press group mt-2 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
         style={{ borderColor: 'var(--color-border-muted)' }}
@@ -79,11 +86,12 @@ export function DescribeStep({ description, onDescription, asking, onContinue, o
           style={{ color: 'var(--color-text-tertiary)' }}
         />
       </button>
+      {/* DALTON-HOOK(bot-presets): disable footer buttons while creating */}
       <StickyFooter>
-        <Button type="button" variant="ghost" onClick={onCancel} disabled={!!asking}>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={locked}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" disabled={!description.trim() || !!asking} aria-busy={asking === 'described'}>
+        <Button type="submit" disabled={!description.trim() || locked} aria-busy={asking === 'described'}>
           {t('bots:create.continue')}
         </Button>
       </StickyFooter>
