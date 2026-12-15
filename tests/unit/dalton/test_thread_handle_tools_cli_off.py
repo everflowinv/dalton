@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import create_autospec, patch
+from unittest.mock import call, create_autospec, patch
 
 import pytest
 
@@ -84,11 +84,15 @@ async def test_agent_output_resolves_handle_and_reads_thread(
             config={"configurable": {"user_id": USER_ID}},
         )
 
-    resolve.assert_awaited_once_with(USER_ID, "NVDA-Margins-4821")
+    assert resolve.await_args_list == [
+        call(USER_ID, "NVDA-Margins-4821"),
+        call(USER_ID, THREAD_ID),
+    ]
     verify.assert_awaited_once_with(THREAD_ID, USER_ID, "call-ao-1")
     extract.assert_awaited_once_with(THREAD_ID, 1, timezone="UTC")
     body = _payload(cmd)
     assert body["thread_id"] == THREAD_ID
+    assert body["handle"] == HANDLE
     assert body["text"] == "gross margin 75%"
 
 

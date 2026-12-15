@@ -85,7 +85,6 @@ _VALID_ACTIONS = frozenset(
 )
 
 _UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-_THREAD_LINK_RE = re.compile(rf"/chat/t/({_UUID_PATTERN})(?:[/?#]|$)", re.IGNORECASE)
 _WORKSPACE_LINK_RE = re.compile(rf"/chat/(?!t/)({_UUID_PATTERN})(?:[/?#]|$)", re.IGNORECASE)
 _READ_ONLY_DENIAL_TOKEN = "只读"
 
@@ -94,22 +93,23 @@ def extract_workspace_id(raw: str | None) -> tuple[str | None, str | None]:
     """Extract workspace UUID from a raw id or ``/chat/<workspace_id>`` link.
 
     Returns ``(workspace_id, hint_error)``. If the caller passed a
-    ``/chat/t/<thread_id>`` link in ``workspace_id``, returns a hint error so the
-    model routes to ``action="read_thread"`` instead.
+    ``/chat/t/<handle or thread_id>`` link in ``workspace_id``, returns a hint
+    error so the model routes to ``action="read_thread"`` instead.
     """
     text = str(raw or "").strip()
     if not text:
         return None, None
-    thread_match = _THREAD_LINK_RE.search(text)
-    if thread_match:
-        return (
-            None,
-            f"传入的是对话链接（/chat/t/{thread_match.group(1)}），"
-            '请改用 action="read_thread" 并传入 thread_id。',
-        )
     ws_match = _WORKSPACE_LINK_RE.search(text)
     if ws_match:
         return ws_match.group(1).lower(), None
+    if "/chat/t/" in text.lower():
+        parsed_thread = thread_ref(text)
+        if parsed_thread is not None:
+            return (
+                None,
+                f"传入的是对话链接（/chat/t/{parsed_thread}），"
+                '请改用 action="read_thread" 并传入 thread_id。',
+            )
     return text, None
 
 
@@ -124,9 +124,6 @@ def extract_thread_id(raw: str | None) -> tuple[str | None, str | None]:
     parsed = thread_ref(text)
     if parsed is not None:
         return parsed, None
-    thread_match = _THREAD_LINK_RE.search(text)
-    if thread_match:
-        return thread_match.group(1).lower(), None
     ws_match = _WORKSPACE_LINK_RE.search(text)
     if ws_match:
         return (

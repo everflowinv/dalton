@@ -32,6 +32,7 @@ from src.dalton.coverage.identity import (
 )
 from src.dalton.database.coverage_units import load_active_units_by_workspace
 from src.dalton.settings import get_dalton_settings, is_coverage_units_enabled
+from src.dalton.thread_handles import authorized_thread_handles
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -1028,6 +1029,28 @@ async def build_coverage_board(
             )
     except Exception as e:
         logger.warning("[DALTON_BOARD] DB query fallback: %s", e)
+
+    handles = await authorized_thread_handles(
+        user_id,
+        [
+            *(item.get("thread_id") for item in pending_approvals),
+            *(
+                comp["last_verdict"].get("thread_id")
+                for comp in companies
+                if isinstance(comp.get("last_verdict"), dict)
+            ),
+        ],
+    )
+    if handles:
+        for item in pending_approvals:
+            if handle := handles.get(str(item.get("thread_id") or "").strip()):
+                item["thread_handle"] = handle
+        for comp in companies:
+            lv = comp.get("last_verdict")
+            if isinstance(lv, dict) and (
+                handle := handles.get(str(lv.get("thread_id") or "").strip())
+            ):
+                lv["thread_handle"] = handle
 
     raw_candidates.sort(key=lambda c: (-float(c["score"]), str(c["ticker"])))
     selected_candidates: list[dict[str, Any]] = []

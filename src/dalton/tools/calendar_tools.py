@@ -100,7 +100,7 @@ from src.dalton.services.personal_integration_approval import (
     ELICITATION_APPROVAL_TTL_SECONDS,
     L1_APPROVAL_TTL_SECONDS,
     L2_APPROVAL_TTL_SECONDS,
-    build_private_thread_web_deep_link,
+    resolve_private_thread_web_deep_link,
     canonical_payload_sha256,
     compute_calendar_confirm_token,
     compute_elicitation_confirm_token,
@@ -739,7 +739,9 @@ async def _notify_dm_for_web_approval(
     summary_text: str,
 ) -> dict[str, Any]:
     """Build desensitized 1:1 DM notice metadata with web login deep link (§4.4 item 6)."""
-    deep_link = build_private_thread_web_deep_link(surface.thread_id)
+    deep_link = await resolve_private_thread_web_deep_link(
+        surface.caller_user_id, surface.thread_id
+    )
     return {
         "web_approval_url": deep_link,
         "dm_notice": (

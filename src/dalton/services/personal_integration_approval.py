@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 import hmac
 import logging
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -382,11 +383,28 @@ async def verify_personal_integration_interrupt_resume(
     return True
 
 
-def build_private_thread_web_deep_link(thread_id: str) -> str:
+def build_private_thread_web_deep_link(
+    thread_id: str,
+    *,
+    thread_handle: str | None = None,
+) -> str:
     """Build the web login deep link for approving a personal integration action from 1:1 DM (§4.4 item 6)."""
     origin = get_dalton_public_app_url().strip().rstrip("/")
-    path = f"/chat/t/{thread_id}"
+    slug = str(thread_handle or "").strip() or str(thread_id or "").strip()
+    path = f"/chat/t/{quote(slug, safe='')}"
     return f"{origin}{path}" if origin else path
+
+
+async def resolve_private_thread_web_deep_link(
+    caller_user_id: str,
+    thread_id: str,
+) -> str:
+    """Resolve the authorized thread handle (falling back to UUID) for a 1:1 DM approval deep link."""
+    from src.dalton.thread_handles import authorized_thread_handle
+
+    tid = str(thread_id or "").strip()
+    resolved_handle = await authorized_thread_handle(caller_user_id, tid)
+    return build_private_thread_web_deep_link(tid, thread_handle=resolved_handle)
 
 
 __all__ = [
@@ -398,6 +416,7 @@ __all__ = [
     "canonical_payload_sha256",
     "compute_calendar_confirm_token",
     "compute_elicitation_confirm_token",
+    "resolve_private_thread_web_deep_link",
     "validate_elicitation_responses",
     "verify_personal_integration_interrupt_resume",
 ]

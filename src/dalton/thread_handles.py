@@ -7,7 +7,7 @@ preserving exact upstream wording whenever ``computer_cli_tokens`` is enabled.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from langchain_core.tools import BaseTool
@@ -17,6 +17,55 @@ _DELEGATE_UPSTREAM_HANDLE_CLAUSE = "which thread_id and `la` take"
 _DELEGATE_CLI_OFF_HANDLE_CLAUSE = (
     "which thread_id, `agent_output`, and `manage_threads` take"
 )
+
+
+async def authorized_thread_handle(
+    user_id: str | None,
+    thread_id: str | None,
+) -> str | None:
+    """Return the current handle of ``thread_id`` when ``user_id`` may read it, else ``None``.
+
+    Single Dalton entry point for authorized handle lookup: delegates to
+    ``src.server.services.thread_handles.resolve`` with its default visibility
+    rules and returns ``None`` on any failure so callers fall back to UUID.
+    """
+    uid = str(user_id or "").strip()
+    tid = str(thread_id or "").strip()
+    if not uid or not tid:
+        return None
+    try:
+        from src.server.services import thread_handles
+
+        found = await thread_handles.resolve(uid, tid)
+    except Exception:
+        return None
+    handle = str(found.handle or "").strip() if found is not None else ""
+    return handle or None
+
+
+async def authorized_thread_handles(
+    user_id: str | None,
+    thread_ids: Iterable[Any],
+) -> dict[str, str]:
+    """Resolve current handles for ``thread_ids`` readable by ``user_id``.
+
+    Deduplicates IDs, delegates each lookup to :func:`authorized_thread_handle`,
+    and returns only entries with a non-empty handle.
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return {}
+    handles: dict[str, str] = {}
+    seen: set[str] = set()
+    for raw in thread_ids:
+        tid = str(raw or "").strip()
+        if not tid or tid in seen:
+            continue
+        seen.add(tid)
+        handle = await authorized_thread_handle(uid, tid)
+        if handle:
+            handles[tid] = handle
+    return handles
 
 
 async def resolve_thread_ref(
@@ -44,6 +93,30 @@ async def resolve_thread_ref(
     if resolved is None:
         return error_command(not_found_error, tool_call_id)
     return resolved
+
+
+async def resolve_thread_ref_with_handle(
+    user_id: str,
+    thread_id: str,
+    tool_call_id: str,
+    *,
+    not_found_error: str = "thread not found or not owned by user",
+) -> tuple[str, str | None] | Command:
+    """Resolve a thread UUID or handle via :func:`resolve_thread_ref` and read its authorized handle."""
+    resolved_id = await resolve_thread_ref(
+        user_id, thread_id, tool_call_id, not_found_error=not_found_error
+    )
+    if isinstance(resolved_id, Command):
+        return resolved_id
+    return resolved_id, await authorized_thread_handle(user_id, resolved_id)
+
+
+def attach_handle(result: dict[str, Any], handle: str | None) -> dict[str, Any]:
+    """Attach a non-empty authorized ``handle`` to a tool result dict in place."""
+    cleaned = str(handle or "").strip()
+    if cleaned:
+        result["handle"] = cleaned
+    return result
 
 
 def placeholder_note(upstream_note: str) -> str:
