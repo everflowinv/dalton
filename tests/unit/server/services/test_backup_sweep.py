@@ -12,11 +12,12 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(backup-session-probe)
 
 import pytest
 
 from harness.core.paths import SandboxLayout
+from harness.core.sandbox.runtime import RuntimeState, SandboxRuntime  # DALTON-HOOK(backup-session-probe)
 from src.server.services.computer_manager import _machine_backup
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin
@@ -72,7 +73,10 @@ class _Manager(MachineBackupMixin):
 
 
 def _session(sandbox_id=SANDBOX_ID):
-    return SimpleNamespace(sandbox=SimpleNamespace(sandbox_id=sandbox_id))
+    # DALTON-HOOK(backup-session-probe): healthy live sessions carry a runtime that answers refresh_state()
+    runtime = create_autospec(SandboxRuntime, instance=True)
+    runtime.refresh_state.return_value = RuntimeState.RUNNING
+    return SimpleNamespace(sandbox=SimpleNamespace(sandbox_id=sandbox_id, runtime=runtime))
 
 
 def _row(ws, mark=MARK, dir_name="default"):
