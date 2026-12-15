@@ -119,10 +119,17 @@ def render_coverage_html(board: dict[str, Any]) -> str:
     for req in pending_approvals:
         t = _esc(req.get("ticker") or "")
         title = _esc(req.get("title") or "")
-        thread_id = _esc(req.get("thread_id") or "")
+        raw_handle = str(req.get("thread_handle") or "").strip()
+        raw_tid = str(req.get("thread_id") or "").strip()
+        if raw_handle:
+            href_ref = _esc(raw_handle)
+            label_ref = href_ref
+        else:
+            href_ref = _esc(raw_tid)
+            label_ref = _esc(raw_tid[:8])
         pm_items_html.append(
             f"<li><strong>[{t} 待批发布]</strong> {title} "
-            f'(线程: <a href="/chat/t/{thread_id}"><code>{thread_id[:8]}</code></a>)</li>'
+            f'(线程: <a href="/chat/t/{href_ref}"><code>{label_ref}</code></a>)</li>'
         )
     for ho in pm_handoffs:
         t = _esc(ho.get("ticker") or "")

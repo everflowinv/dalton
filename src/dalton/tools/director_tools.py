@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from fastapi import HTTPException
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, tool
+from langgraph.types import Command
 
 from src.dalton.auth import (
     resolve_caller_home_workspace_id,
@@ -54,6 +55,10 @@ from src.dalton.coverage.units import (
 from src.dalton.database import plans as plans_db
 from src.dalton.database import watch as watch_db
 from src.dalton.settings import is_coverage_units_enabled
+from src.dalton.thread_handles import (
+    authorized_thread_handles,
+    resolve_thread_ref_with_handle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -679,7 +684,7 @@ def build_director_tools(
             evidence_needed: Evidence items to collect (list of strings).
             completion_condition: What counts as done.
             status: `"open"` | `"dispatched"` | `"fulfilled"` | `"gap"` | `"cancelled"`.
-            dispatch_thread_id: `delegate_to_analyst` thread ID (required when marking `dispatched` unless already set).
+            dispatch_thread_id: `delegate_to_analyst` thread ID or handle (required when marking `dispatched` unless already set).
             result: Outcome entries (completion state, knowledge doc versions, artifact refs); required when marking `fulfilled` unless already set.
 
         Returns:
@@ -726,6 +731,32 @@ def build_director_tools(
                     f"dispatch_thread_id={raw_thread_id} 不存在，或不属于目标工作区 {effective_target}。",
                 )
 
+        async def _attach_dispatch_handles(
+            items: list[Any],
+            *,
+            pre_resolved: Mapping[str, str | None] | None = None,
+        ) -> list[Any]:
+            known: dict[str, str | None] = dict(pre_resolved or {})
+            missing = [
+                r.get("dispatch_thread_id")
+                for r in items
+                if isinstance(r, Mapping)
+                and str(r.get("dispatch_thread_id") or "").strip() not in known
+            ]
+            if missing:
+                known.update(await authorized_thread_handles(user_id, missing))
+            enriched: list[Any] = []
+            for item in items:
+                if not isinstance(item, Mapping):
+                    enriched.append(item)
+                    continue
+                copy = dict(item)
+                handle = known.get(str(copy.get("dispatch_thread_id") or "").strip())
+                if handle:
+                    copy["dispatch_thread_handle"] = handle
+                enriched.append(copy)
+            return enriched
+
         act = str(action or "").strip().lower()
         try:
             if act == "create":
@@ -762,6 +793,7 @@ def build_director_tools(
             if act == "list":
                 clean_status = str(status or "").strip() or None
                 rows = await cur_db.list_requests(user_id, status=clean_status)
+                rows = await _attach_dispatch_handles(rows)
                 counts: dict[str, int] = {}
                 for r in rows:
                     counts[str(r.get("status"))] = counts.get(str(r.get("status")), 0) + 1
@@ -797,6 +829,21 @@ def build_director_tools(
                     if dispatch_thread_id and str(dispatch_thread_id).strip()
                     else ""
                 )
+                pre_resolved_handles: dict[str, str | None] = {}
+                if new_thread:
+                    resolved_ref = await resolve_thread_ref_with_handle(
+                        user_id,
+                        new_thread,
+                        tool_call_id="",
+                        not_found_error=f"dispatch_thread_id={new_thread} 不存在，或当前用户无权访问该对话。",
+                    )
+                    if isinstance(resolved_ref, Command):
+                        raise _InputRefused(
+                            "invalid_dispatch_thread",
+                            f"dispatch_thread_id={new_thread} 不存在，或当前用户无权访问该对话。",
+                        )
+                    new_thread, resolved_handle = resolved_ref
+                    pre_resolved_handles[new_thread] = resolved_handle
                 # codex r2 #5：校验【合并后的有效值】，不是只看本次传入——
                 # 保留旧行的 target/thread 时同样要过归属检查。
                 eff_target = new_target or str(existing.get("target_workspace_id") or "")
@@ -845,6 +892,12 @@ def build_director_tools(
                         r if isinstance(r, dict) else {"note": str(r)} for r in result
                     ]
                 row = await cur_db.update_request(rid, user_id, **update_kwargs)
+                if isinstance(row, Mapping):
+                    row = (
+                        await _attach_dispatch_handles(
+                            [row], pre_resolved=pre_resolved_handles
+                        )
+                    )[0]
                 return json.dumps({"ok": True, "request": row}, ensure_ascii=False, default=str)
 
             if act == "retry":

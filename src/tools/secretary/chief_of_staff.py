@@ -31,7 +31,7 @@ from src.tools.secretary._commands import (
     verify_thread_owner,
 )
 # DALTON-HOOK(computer-cli-tokens-off): shared handle resolver for retained server-side thread tools.
-from src.dalton.thread_handles import resolve_thread_ref
+from src.dalton.thread_handles import attach_handle, resolve_thread_ref, resolve_thread_ref_with_handle
 # DALTON-HOOK(cos-settings-tools): import approval_snapshot for frozen create snapshots
 from src.tools.secretary.approvals import approval_snapshot
 from src.tools.secretary.dispatch import dispatch
@@ -286,9 +286,10 @@ async def agent_output(
     if not user_id:
         return error_command("user_id not found in config", tool_call_id)
 
-    # DALTON-HOOK(computer-cli-tokens-off): accept thread handles alongside UUIDs in agent_output.
-    if isinstance(thread_id := await resolve_thread_ref(user_id, thread_id, tool_call_id), Command):
-        return thread_id
+    # DALTON-HOOK(short-thread-links): resolve thread handle/UUID and retain authorized handle.
+    if isinstance(resolved := await resolve_thread_ref_with_handle(user_id, thread_id, tool_call_id), Command):
+        return resolved
+    thread_id, resolved_handle = resolved
 
     if err := await verify_thread_owner(thread_id, user_id, tool_call_id):
         return err
@@ -310,6 +311,7 @@ async def agent_output(
     else:
         result = {"thread_id": thread_id, **output._asdict()}
         result["workspace_id"] = result["workspace_id"] or ""
+        attach_handle(result, resolved_handle)  # DALTON-HOOK(short-thread-links)
 
     # A read of a thread mid-run is marked for the loop guard, which cannot
     # tell a poll from the text: a live run's text grows between reads.

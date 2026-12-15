@@ -896,6 +896,7 @@ def build_workspace_file_deep_link(
     *,
     public_base: str | None,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
 ) -> str | None:
     """Build sign-in-protected deep link URL for a classified workspace file."""
@@ -907,12 +908,14 @@ def build_workspace_file_deep_link(
         return None
     target_ws = str(classification.get("workspace_id") or "").strip()
     cleaned_tid = str(thread_id or "").strip()
+    cleaned_handle = str(thread_handle or "").strip()
     if target_ws:
         if not cleaned_tid:
             return None
         return f"{base}/chat/{quote(target_ws, safe='')}?file={_encode_file_query_param(deep_path)}"
-    if cleaned_tid:
-        return f"{base}/chat/t/{quote(cleaned_tid, safe='')}?file={_encode_file_query_param(deep_path)}"
+    thread_slug = cleaned_handle or cleaned_tid
+    if thread_slug:
+        return f"{base}/chat/t/{quote(thread_slug, safe='')}?file={_encode_file_query_param(deep_path)}"
     cleaned_ws = str(workspace_id or "").strip()
     if cleaned_ws:
         return f"{base}/chat/{quote(cleaned_ws, safe='')}?file={_encode_file_query_param(deep_path)}"
@@ -926,6 +929,7 @@ def _format_ws_file_replacement(
     public_base: str | None,
     thread_id: str | None,
     workspace_id: str | None,
+    thread_handle: str | None = None,
     fallback_mode: str = "hint",
     rewritten_links: set[str] | None = None,
 ) -> str:
@@ -933,6 +937,7 @@ def _format_ws_file_replacement(
         classification,
         public_base=public_base,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
     )
     display_path = str(classification.get("display_path") or "")
@@ -1494,6 +1499,7 @@ def _rewrite_bare_sandbox_paths_in_prose(
     public_base: str | None,
     thread_id: str | None,
     workspace_id: str | None,
+    thread_handle: str | None = None,
     fallback_mode: str = "hint",
     rewritten_links: set[str] | None = None,
 ) -> str:
@@ -1525,6 +1531,7 @@ def _rewrite_bare_sandbox_paths_in_prose(
                 cls,
                 public_base=public_base,
                 thread_id=thread_id,
+                thread_handle=thread_handle,
                 workspace_id=workspace_id,
                 fallback_mode=fallback_mode,
                 rewritten_links=rewritten_links,
@@ -1545,6 +1552,7 @@ def _rewrite_plain_prose_segment(
     public_base: str | None,
     thread_id: str | None,
     workspace_id: str | None,
+    thread_handle: str | None = None,
     fallback_mode: str = "hint",
     rewritten_links: set[str] | None = None,
 ) -> str:
@@ -1563,6 +1571,7 @@ def _rewrite_plain_prose_segment(
                     segment[prose_start:until],
                     public_base=public_base,
                     thread_id=thread_id,
+                    thread_handle=thread_handle,
                     workspace_id=workspace_id,
                     fallback_mode=fallback_mode,
                     rewritten_links=rewritten_links,
@@ -1605,6 +1614,7 @@ def _rewrite_plain_prose_segment(
                             cls,
                             public_base=public_base,
                             thread_id=thread_id,
+                            thread_handle=thread_handle,
                             workspace_id=workspace_id,
                             fallback_mode=fallback_mode,
                             rewritten_links=rewritten_links,
@@ -1633,6 +1643,7 @@ def _rewrite_plain_prose_segment(
                                     cls,
                                     public_base=public_base,
                                     thread_id=thread_id,
+                                    thread_handle=thread_handle,
                                     workspace_id=workspace_id,
                                     fallback_mode=fallback_mode,
                                     rewritten_links=rewritten_links,
@@ -1652,6 +1663,7 @@ def _rewrite_workspace_links_for_external_with_links(
     *,
     public_base: str | None = None,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     fallback_mode: str = "hint",
 ) -> tuple[str, set[str]]:
@@ -1716,6 +1728,7 @@ def _rewrite_workspace_links_for_external_with_links(
                         used_ref_ids=used_ref_ids,
                         public_base=resolved_base,
                         thread_id=thread_id,
+                        thread_handle=thread_handle,
                         workspace_id=workspace_id,
                         fallback_mode=fallback_mode,
                         rewritten_links=rewritten_links,
@@ -1769,6 +1782,7 @@ def _rewrite_workspace_links_for_external_with_links(
             cls,
             public_base=resolved_base,
             thread_id=thread_id,
+            thread_handle=thread_handle,
             workspace_id=workspace_id,
             fallback_mode=fallback_mode,
             rewritten_links=rewritten_links,
@@ -1783,6 +1797,7 @@ def rewrite_workspace_links_for_external(
     *,
     public_base: str | None = None,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     fallback_mode: str = "hint",
 ) -> str:
@@ -1791,6 +1806,7 @@ def rewrite_workspace_links_for_external(
         text,
         public_base=public_base,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
         fallback_mode=fallback_mode,
     )
@@ -2090,6 +2106,7 @@ def extract_summary_lines(
     max_lines: int = 6,
     max_chars: int = MAX_CARD_SECTION_CHARS,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     public_base: str | None = None,
 ) -> list[str]:
@@ -2102,6 +2119,7 @@ def extract_summary_lines(
         str(text).strip(),
         public_base=public_base,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
         fallback_mode="label",
     )
@@ -2174,6 +2192,7 @@ def format_notify_message(
     verdict_word: str | None = None,
     final_text: str | None = None,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     frontend_base_url: str | None = None,
     max_summary_chars: int = MAX_CARD_SECTION_CHARS,
@@ -2203,14 +2222,17 @@ def format_notify_message(
         max_lines=6,
         max_chars=max_summary_chars,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
         public_base=frontend_base_url,
     )
     lines.extend(summary_lines)
 
     cleaned_tid = (thread_id or "").strip()
-    if resolved_base and cleaned_tid:
-        lines.append(f"{resolved_base}/chat/t/{cleaned_tid}")
+    cleaned_handle = (thread_handle or "").strip()
+    thread_slug = cleaned_handle or cleaned_tid
+    if resolved_base and thread_slug:
+        lines.append(f"{resolved_base}/chat/t/{quote(thread_slug, safe='')}")
 
     return "\n".join(lines)
 
@@ -2249,6 +2271,7 @@ def extract_card_sections(
     max_total_chars: int = MAX_CARD_TOTAL_BODY_CHARS,
     is_excerpt: bool = False,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     public_base: str | None = None,
 ) -> list[tuple[str, str]]:
@@ -2266,6 +2289,7 @@ def extract_card_sections(
         str(final_text).strip(),
         public_base=public_base,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
         fallback_mode="label",
     )
@@ -2341,6 +2365,7 @@ def build_feishu_notify_card(
     verdict_word: str | None = None,
     final_text: str | None = None,
     thread_id: str | None = None,
+    thread_handle: str | None = None,
     workspace_id: str | None = None,
     frontend_base_url: str | None = None,
     timestamp_str: str | None = None,
@@ -2392,6 +2417,7 @@ def build_feishu_notify_card(
         max_total_chars=max_total_chars,
         is_excerpt=is_excerpt,
         thread_id=thread_id,
+        thread_handle=thread_handle,
         workspace_id=workspace_id,
         public_base=frontend_base_url,
     )
@@ -2428,10 +2454,12 @@ def build_feishu_notify_card(
         else str(frontend_base_url).strip().rstrip("/")
     )
     cleaned_tid = (thread_id or "").strip()
-    if resolved_base and cleaned_tid:
+    cleaned_handle = (thread_handle or "").strip()
+    thread_slug = cleaned_handle or cleaned_tid
+    if resolved_base and thread_slug:
         if elements and elements[-1].get("tag") != "hr":
             elements.append({"tag": "hr"})
-        target_url = f"{resolved_base}/chat/t/{cleaned_tid}"
+        target_url = f"{resolved_base}/chat/t/{quote(thread_slug, safe='')}"
         elements.append(
             {
                 "tag": "button",
@@ -7228,6 +7256,36 @@ async def on_automation_settled(
         else:
             targets = deliverable_targets
 
+        dm_owner_id = (
+            (thread_creator_id or "").strip()
+            if is_personal_private_thread
+            else user_id
+        )
+        owner_dm_targets: set[str] = set()
+        if dm_owner_id and thread_id and str(thread_id).strip():
+            for tgt in deliverable_targets:
+                _, cleaned_tgt = _split_target_channel(tgt)
+                if not _is_personal_dm_notify_target(cleaned_tgt):
+                    continue
+                if is_personal_private_thread:
+                    owner_dm_targets.add(cleaned_tgt)
+                    continue
+                try:
+                    if await verify_personal_dm_target_bound(
+                        dm_owner_id, cleaned_tgt
+                    ):
+                        owner_dm_targets.add(cleaned_tgt)
+                except Exception:
+                    pass
+
+        from src.dalton.thread_handles import authorized_thread_handle
+
+        dm_thread_handle = (
+            await authorized_thread_handle(dm_owner_id, thread_id)
+            if owner_dm_targets
+            else None
+        )
+
         message_text = format_notify_message(
             classification,
             verdict_word=verdict_word or None,
@@ -7247,6 +7305,33 @@ async def on_automation_settled(
             title_override=payoff_title_override,
         )
         card_dict, _ = normalize_feishu_card(card_dict, strip_inline_code=True)
+        if dm_thread_handle:
+            dm_message_text = format_notify_message(
+                classification,
+                verdict_word=verdict_word or None,
+                final_text=final_text,
+                thread_id=thread_id,
+                thread_handle=dm_thread_handle,
+                workspace_id=ws_id_notify or None,
+                frontend_base_url=resolved_frontend_url,
+                title_override=payoff_title_override,
+            )
+            dm_card_dict = build_feishu_notify_card(
+                classification,
+                verdict_word=verdict_word or None,
+                final_text=final_text,
+                thread_id=thread_id,
+                thread_handle=dm_thread_handle,
+                workspace_id=ws_id_notify or None,
+                frontend_base_url=resolved_frontend_url,
+                title_override=payoff_title_override,
+            )
+            dm_card_dict, _ = normalize_feishu_card(
+                dm_card_dict, strip_inline_code=True
+            )
+        else:
+            dm_message_text = message_text
+            dm_card_dict = card_dict
         via_gateway = (
             post_notify_fn is None and claim_execution_fn is None
         )
@@ -7308,8 +7393,20 @@ async def on_automation_settled(
                             "transport": "gateway" if target_via_gateway else "bridge",
                         }
                     else:
+                        use_dm_handle = (
+                            bool(dm_thread_handle)
+                            and cleaned_tgt in owner_dm_targets
+                        )
                         target_payload = {
                             **base_payload_record,
+                            **(
+                                {
+                                    "text": dm_message_text,
+                                    "card": dm_card_dict,
+                                }
+                                if use_dm_handle
+                                else {}
+                            ),
                             **(
                                 {"personal_private_dm_redirect": True}
                                 if is_personal_private_thread
@@ -7390,15 +7487,20 @@ async def on_automation_settled(
                             target=cleaned_tgt,
                         )
                     else:
+                        use_dm_handle = (
+                            not is_group_notice
+                            and bool(dm_thread_handle)
+                            and cleaned_tgt in owner_dm_targets
+                        )
                         bridge_res = await _invoke_post_notify(
                             post_notify_fn,
                             [cleaned_tgt],
                             PERSONAL_INTEGRATION_GROUP_REDIRECT_NOTICE
                             if is_group_notice
-                            else message_text,
+                            else (dm_message_text if use_dm_handle else message_text),
                             (feishu_redirect_card if ch == "feishu" else None)
                             if is_group_notice
-                            else card_dict,
+                            else (dm_card_dict if use_dm_handle else card_dict),
                         )
                 except asyncio.CancelledError:
                     if target_via_gateway:
