@@ -376,12 +376,13 @@ import type { PanelAccess } from '@/pages/ChatAgent/components/filePanel/types';
 import HtmlViewer from '@/pages/ChatAgent/components/viewers/HtmlViewer';
 import ChatView from '@/pages/ChatAgent/components/ChatView';
 import ThreadCard from '@/pages/ChatAgent/components/ThreadCard';
+import { ThreadTreeRow } from '@/pages/ChatAgent/components/navThreadRow';
+import { WorkspaceTreeRow } from '@/pages/ChatAgent/components/NavigationRows';
+// DALTON-HOOK(colleague-dispatch): nav permission resolvers live in the Dalton module
 import {
-  ThreadTreeRow,
-  WorkspaceTreeRow,
   resolveNavThreadPermissions,
   resolveNavWorkspacePermissions,
-} from '@/pages/ChatAgent/components/NavigationRows';
+} from '@/lib/dalton/navPermissions';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
 import {
   applyFeedEvent,

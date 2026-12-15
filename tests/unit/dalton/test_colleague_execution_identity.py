@@ -572,9 +572,9 @@ async def test_thread_maintenance_summarize_uses_workspace_owner_for_session_and
 
     monkeypatch.setattr(
         qr_db,
-        "get_thread_with_summary",
+        "get_thread_by_id",
         create_autospec(
-            qr_db.get_thread_with_summary,
+            qr_db.get_thread_by_id,
             return_value={
                 "conversation_thread_id": thread_id,
                 "workspace_id": ws_id,

@@ -9,7 +9,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import {
   resolveNavThreadPermissions,
   resolveNavWorkspacePermissions,
-} from '@/pages/ChatAgent/components/NavigationRows';
+} from '@/lib/dalton/navPermissions';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import type { Thread, Workspace } from '@/types/api';
 import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
@@ -452,6 +452,11 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
           : null
         : !pages
           ? null
-          : { fallback: place?.kind === 'thread' ? { kind: 'thread', threadId: place.threadId } : undefined },
+          : {
+              fallback:
+                place?.kind === 'thread'
+                  ? { kind: 'thread', threadId: place.threadId, conversationOf: place.conversationOf }
+                  : undefined,
+            },
   };
 }

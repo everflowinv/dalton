@@ -539,14 +539,19 @@ async def test_thread_output_does_not_attach_previous_turn_when_latest_empty() -
     async def _recent(_tid: str, limit: int = 1):
         return rows[-limit:]
 
+    from src.server.services.history.committed import CommittedTexts
+
     async def _committed(_tid: str, turns_map):
-        return {rid: ("上一轮正文" if rid == "r-prev" else "") for rid in turns_map}
+        return CommittedTexts(
+            {rid: ("上一轮正文" if rid == "r-prev" else "") for rid in turns_map},
+            frozenset(),
+        )
 
     with (
         patch.object(to_mod, "get_thread_by_id", create_autospec(to_mod.get_thread_by_id, return_value={"workspace_id": None, "current_status": "completed"})),
         patch.object(to_mod.tl_db, "get_active_run", create_autospec(to_mod.tl_db.get_active_run, return_value=None)),
         patch.object(to_mod, "get_recent_responses_for_thread", create_autospec(to_mod.get_recent_responses_for_thread, side_effect=_recent)),
-        patch.object(to_mod, "committed_texts", create_autospec(to_mod.committed_texts, side_effect=_committed)),
+        patch.object(to_mod, "read_committed_texts", create_autospec(to_mod.read_committed_texts, side_effect=_committed)),
     ):
         out = await to_mod.extract_text_from_thread("th-empty-curr", turns=1)
 
@@ -740,7 +745,7 @@ async def test_r3_automation_excerpt_uses_generic_text_notice_on_binding_failure
     with (
         patch("src.dalton.database.channel_gateway.get_execution_agent_send_delivery_status", db_status_reuse),
         patch("src.server.services.history.reader.CheckpointHistoryReader.get_instance", return_value=reuse_reader),
-        patch("src.server.services.runs.finalization.settled_images", AsyncMock(return_value={})),
+        patch("src.server.services.runs.finalization.settled_run", AsyncMock(return_value=({}, None))),
     ):
         ans = await read_run_answer("th-reuse", "run-reuse-1")
         assert reuse_reader.aget_run_turn.await_count == 1
@@ -771,7 +776,7 @@ async def test_r3_committed_archived_stream_runs_strict_extraction_on_retained_f
         patch.object(committed, "get_branch_pointer", AsyncMock(return_value=None)),
         patch.object(committed, "get_replay_responses", AsyncMock(return_value=rows)),
     ):
-        strict_texts = await committed.committed_texts("t-arch", {"r-arch": 0})
+        strict_texts = (await committed.read_committed_texts("t-arch", {"r-arch": 0})).replies
     assert strict_texts == {"r-arch": "最终归档结论"}
 
 

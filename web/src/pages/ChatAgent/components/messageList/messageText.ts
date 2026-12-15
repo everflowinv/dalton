@@ -1,4 +1,5 @@
 import type { ArtifactCommentsShown } from '@/types/api';
+import { ownSaid, type ReplyRecord, type ReplySaid } from './conversationMessage';
 // DALTON-HOOK(deliverable-text): reuse collapsed deliverable text selector for copy/preview
 import { selectDeliverableAssistantText } from '@/lib/dalton/deliverableProjection';
 
@@ -6,6 +7,14 @@ import { selectDeliverableAssistantText } from '@/lib/dalton/deliverableProjecti
 export function assistantText(message: { contentSegments?: unknown; content?: unknown; toolCallProcesses?: unknown }, max = Infinity): string {
   // DALTON-HOOK(deliverable-text): exclude commentary and pre-tool preamble identically to collapsed view
   return selectDeliverableAssistantText(message, max);
+}
+
+/** What a reply said to the person, as `said` reads it (`ConversationVoice`
+ *  in a bot's conversation): the messages it posted, one paragraph apart, or
+ *  its prose. */
+export function replyText(message: ReplyRecord, said: ReplySaid = ownSaid, max = Infinity): string {
+  const posted = said(message);
+  return posted ? posted.join('\n\n').slice(0, max) : assistantText(message, max);
 }
 
 /** A user message's text as its bubble shows it: its words, then a line for each file comment it sent. For Copy and the minimap preview. */

@@ -857,15 +857,18 @@ def test_purge_fence_search_rows_blank_user_text_for_notification_types(
 ) -> None:
     """``build_guarded_search_rows`` uses ``is_notification_type`` by default
     so ``agent_message`` and ``automation_stopped`` never index as user_text."""
+    from src.server.database.search.index import TurnSource
+    from src.server.services.history.committed import CommittedTexts
+
     now = datetime.now(UTC)
-    source = SimpleNamespace(
-        response_id="resp-1",
+    source = TurnSource(
         turn_index=1,
-        query_type=query_type,
+        response_id="resp-1",
         user_text="<agent_message>internal text</agent_message>",
+        query_type=query_type,
         turn_at=now,
     )
-    read = SimpleNamespace(texts={"resp-1": "answer"}, unread=set())
+    read = CommittedTexts(replies={"resp-1": "answer"}, unread=frozenset())
     rows, _ = purge_fence.build_guarded_search_rows(
         [source], read, None, lambda x: x or ""
     )

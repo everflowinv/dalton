@@ -1,7 +1,10 @@
-"""A thread's output: the text each of its latest runs committed, one labeled block per run.
+"""A thread's output: the reply each of its latest runs committed, one labeled block per run.
 
 ``GET /api/v1/threads/{id}/output`` serves it, which ``la threads output``
-prints; the Chief of Staff reads its analysts' threads that way. Relative file
+prints; the Chief of Staff reads its analysts' threads that way. A run's
+reply is its text, except a bot's turn that posted messages, which replies
+with them as the chat shows it (``committed.reply_text``), live or settled,
+and one the chat draws nothing of, which has none. Relative file
 links are qualified with their workspace, so the reader resolves them in the
 right folder from anywhere. A fork made from a snapshot of another thread
 holds no runs before its own, so a read that reaches past them says where
@@ -12,7 +15,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
@@ -24,9 +27,15 @@ from src.server.database.conversation.responses import get_recent_responses_for_
 from src.server.database.conversation.threads_read import get_thread_by_id
 from src.server.database.runs import lifecycle as tl_db
 from src.server.services.forks.model import ForkLineage
-from src.server.services.history.committed import committed_texts
+from src.server.services.history.committed import (
+    posted_messages,
+    read_committed_texts,
+    reply_text,
+)
 from src.server.services.runs.stream_writer import stream_key
+from src.server.services.thread_handles import shown
 from src.server.contracts.handoff_keys import report_back_thread_of
+from src.server.contracts.status import drew_nothing
 from src.server.contracts.wakeup_clock import Zone, user_zone_of
 from src.utils.cache.redis_cache import get_cache_client
 
@@ -457,20 +466,25 @@ async def extract_text_from_thread(
         )
         qualified = _qualify_file_paths(raw_text, workspace_id, *where)
         answer = qualified
+        handles = await _handles([active_run], None)
         text = _truncate_single(
             _run_block(
                 active_run,
                 qualified,
                 zone,
+                handles,
             )
         )
     else:
         runs = await _runs_to_read(thread_id, turns)
+        lineage = ForkLineage.of(thread.get("metadata"))
+        handles = await _handles(runs, lineage)
         blocks = [
             _run_block(
                 run,
                 _qualify_file_paths(run["main_text"], workspace_id, *where),
                 zone,
+                handles,
             )
             for run in runs
         ]
@@ -483,9 +497,8 @@ async def extract_text_from_thread(
         text = _join_recent_turns(blocks)
         # DALTON-HOOK(deliverable-text): expose current turn's own deliverable answer explicitly ("" when empty)
         answer = _qualify_file_paths(runs[-1]["main_text"], workspace_id, *where) if runs else ""
-        lineage = ForkLineage.of(thread.get("metadata"))
         if lineage is not None and _reaches_borrowed(lineage, runs):
-            line = _forked_from_line(lineage)
+            line = _forked_from_line(lineage, handles)
             text = f"{line}\n\n{text}" if text else line
 
     return ThreadOutput(workspace_id=workspace_id or None, status=status, text=text, answer=answer)
@@ -500,22 +513,38 @@ def _reaches_borrowed(lineage: ForkLineage, runs: list[dict[str, Any]]) -> bool:
     return not runs or (runs[0].get("turn_index") or 0) <= borrow.turn_base
 
 
-def _forked_from_line(lineage: ForkLineage) -> str:
+async def _handles(runs: list[dict[str, Any]], lineage: ForkLineage | None) -> dict[str, str]:
+    """The handles of the threads the output names: a fork's source and
+    the analysts its runs report on."""
+    from src.server.services.thread_handles import handles
+
+    ids = [str(lineage.thread_id)] if lineage is not None else []
+    for run in runs:
+        metadata = run.get("metadata")
+        if isinstance(metadata, dict) and (analyst := report_back_thread_of(metadata)):
+            ids.append(str(analyst))
+    return await handles(ids) if ids else {}
+
+
+def _forked_from_line(lineage: ForkLineage, handles: Mapping[str, str] | None = None) -> str:
     """Where a snapshot fork's turns before its own are: the first
     ``turn_base`` turns of the thread it was forked from. The cut, not the
     fork's time, bounds them: that chat's later turns may predate the fork."""
     assert lineage.borrow is not None
     kept = lineage.borrow.turn_base
+    source = shown(lineage.thread_id, handles or {})
     return (
         f"[This chat carries on from the first {kept} turns of chat "
-        f"{lineage.thread_id}, which it was forked from, and holds only its own "
-        f"turns after them. `la threads output {lineage.thread_id} --turns N` "
+        f"{source}, which it was forked from, and holds only its own "
+        f"turns after them. `la threads output {source} --turns N` "
         f"prints that chat's newest N turns; any after its first {kept} are not "
         "part of this one.]"
     )
 
 
-def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
+def _run_block(
+    run: dict[str, Any], text: str, zone: Zone, handles: Mapping[str, str] | None = None
+) -> str:
     """One run's text under a line saying which run it is and how it ended.
 
     Without the line, the text of an earlier run reads as the newest run's, a
@@ -542,7 +571,7 @@ def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
     if isinstance(metadata, dict) and (
         analyst := report_back_thread_of(metadata)
     ):
-        parts.append(f"a report-back on analyst thread {analyst}")
+        parts.append(f"a report-back on analyst thread {shown(analyst, handles or {})}")
     if not text:
         parts.append("no text yet" if status == "in_progress" else "no text")
     label = "[" + ", ".join(parts) + "]"
@@ -550,7 +579,8 @@ def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
 
 
 async def _extract_from_redis(thread_id: str, run_id: str) -> str:
-    """Extract text content from Redis SSE event buffer.
+    """Extract the live run's reply from Redis SSE event buffer: the
+    messages it has posted so far, else its text.
 
     Reads the tail of the per-run Redis Stream
     (``workflow:stream:{tid}:{run_id}``) for the caller-resolved *run_id*
@@ -569,10 +599,10 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
         logger.error(f"Failed to read Redis events for thread {thread_id}: {e}")
         return ""
 
-    chunks: list[str] = []
     # DALTON-HOOK(deliverable-text): accumulate final deliverable text from Redis stream events
     from src.dalton.channels.deliverable_text import DeliverableTextAccumulator
     acc = DeliverableTextAccumulator()
+    events: list[dict[str, Any]] = []
     # XREVRANGE returns newest first; reverse so chunks concatenate in order.
     for _entry_id, fields in reversed(entries or []):
         raw = fields.get(b"event")
@@ -586,32 +616,28 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
         if parsed is None:
             continue
         event_type, data = parsed
+        if event_type in ("tool_calls", "tool_call_result"):
+            events.append({"event": event_type, "data": data})
         acc.push_event(event_type, data)  # DALTON-HOOK(deliverable-text)
-        continue
-        if (
-            event_type == "message_chunk"
-            and isinstance(data, dict)
-            and data.get("content_type") == "text"
-        ):
-            content = data.get("content", "")
-            if content:
-                chunks.append(content)
 
-    return acc.result().text  # DALTON-HOOK(deliverable-text)
-    return "".join(chunks)
+    return reply_text(posted_messages(events), acc.result().text)  # DALTON-HOOK(deliverable-text)
 
 
 async def _with_main_text(
     thread_id: str, runs: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Copies of ``runs`` each carrying ``main_text``, what the turn committed
-    (``committed_texts``). A run with no committed text to read has none."""
+    """Copies of ``runs`` each carrying ``main_text``, the reply the turn
+    committed (``CommittedTexts.replies``). A run with no committed text to
+    read has none."""
     if not runs:
         return []
-    texts = await committed_texts(
-        thread_id,
-        {str(run["conversation_response_id"]): run.get("turn_index") for run in runs},
-    )
+    # A turn the chat draws nothing of has no reply, whatever prose it wrote.
+    told = {
+        str(run["conversation_response_id"]): run.get("turn_index")
+        for run in runs
+        if not drew_nothing(run)
+    }
+    texts = (await read_committed_texts(thread_id, told)).replies if told else {}
     return [
         {**run, "main_text": texts.get(str(run["conversation_response_id"]), "")}
         for run in runs

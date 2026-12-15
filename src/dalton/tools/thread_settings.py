@@ -66,6 +66,22 @@ async def patch_thread(user_id: str, thread_id: str, fields: dict[str, Any]) -> 
     )
 
 
+async def refuse_bot_conversation_delete(
+    thread_id: str, tool_call_id: str
+) -> Command | None:
+    """Refuse deleting a bot's own conversation before asking the user,
+    reusing the HTTP endpoint's ``_refuse_bot_conversation`` check."""
+    from src.server.app.threads.crud import _refuse_bot_conversation
+    from src.server.database.conversation.threads_read import get_thread_auth_meta
+
+    meta = await get_thread_auth_meta(thread_id)
+    try:
+        _refuse_bot_conversation(meta)
+    except HTTPException as exc:
+        return error_command(http_error_text(exc), tool_call_id)
+    return None
+
+
 async def threads_update(
     user_id: str,
     thread_id: str | None,

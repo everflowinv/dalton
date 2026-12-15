@@ -34,10 +34,11 @@ interface UseThreadFieldSaveOptions<F extends ThreadField> {
   /** The live thread; null until a send creates one, when there is no row to save on. */
   threadId: string | null;
   field: F;
-  /** What the toast says when the latest save on a thread fails. */
-  failedMessage: string;
+  /** What the toast says when the latest save on a thread fails; null for a
+   *  caller that says it itself, from `onFailed`'s error. */
+  failedMessage: string | null;
   /** Puts the composer back after that failure, called only while it still shows the thread. */
-  onFailed: (save: ThreadFieldSave<FieldValue<F>>, error?: unknown) => void;
+  onFailed: (save: ThreadFieldSave<FieldValue<F>>, error: unknown) => void;
   /** Hears the server's answer to each save that lands. */
   onSaved?: (saved: Thread, save: ThreadFieldSave<FieldValue<F>>) => void;
 }
@@ -194,9 +195,9 @@ export function useThreadFieldSave<F extends ThreadField>({
       // DALTON-HOOK(antigravity-series): resolve serialized model/effort rollback via Dalton module
       const rollback = resolveDaltonFieldRollback({ queryClient, field, save, restored });
       if (rollback) writeField(save.threadId, rollback.value, rollback.extra);
-      // DALTON-HOOK(model-picker-races): pass error to onFailed and suppress destructive toast when a background conditional save yields on 409
+      // DALTON-HOOK(model-picker-races): suppress destructive toast when a background conditional save yields on 409
       if (shownThreadRef.current === save.threadId) onFailed(save, error);
-      if (!isDaltonBackgroundConflict(save.background, error)) {
+      if (failedMessage && !isDaltonBackgroundConflict(save.background, error)) {
         toast({ description: failedMessage, variant: 'destructive' });
       }
     },

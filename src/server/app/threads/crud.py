@@ -9,15 +9,10 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 import src.packs as packs
-from src.server.services.wakeups import cancel as wakeups_cancel
-from src.server.services.commands.control import (
-    delete_thread_ending_commands,
-    request_running_stops,
-)
+from src.server.services.commands.control import delete_thread_ending_commands
 from src.server.services.llm.thread_model import require_selectable_model
-from src.server.contracts.thread_lifecycle import project_lifecycle
+from src.server.services.thread_archive import thread_archived
 from src.server.services.thread_feed import (
-    publish_thread_archived,
     publish_thread_deleted,
     publish_thread_model,  # DALTON-HOOK(model-picker-races)
     publish_thread_pinned,
@@ -44,7 +39,9 @@ from src.server.utils.api import (
     CurrentUserId,
     StampThreadAuth,
 )
+from src.server.models.bot import conversation_bot_id
 from src.server.models.conversation import (
+    ThreadByHandleResponse,
     WorkspaceThreadListItem,
     WorkspaceThreadsListResponse,
     ThreadUpdateRequest,
@@ -75,48 +72,29 @@ from src.server.database.conversation.viewer_threads import (
 from src.server.services.shared_workspaces.viewer import name_thread_senders
 
 from ._deps import logger, router
+from .items import thread_list_item
 from src.server.services.shared_workspaces.feed import reach_of
 from src.server.database.conversation import thread_reach, threads_read
 from src.server.database.conversation.senders import thread_creator
 
 
-def _lifecycle_fields(row: dict, current_user_id: Optional[str] = None) -> dict:
-    """Derive the lifecycle enrichment from a list row carrying the
-    latest-attempt LATERAL columns; {} when the row wasn't enriched (detail,
-    rename, external-id sites — the model fields are optional)."""
-    # DALTON-HOOK(colleague-dispatch): attach thread_user_id, workspace_owner_id, dispatched_by, and isolate unread state for non-owner viewers.
-    meta = row.get("metadata") or {}
-    thread_user_id = (
-        str(row["thread_user_id"])
-        if row.get("thread_user_id")
-        else (str(row["user_id"]) if row.get("user_id") else None)
-    )
-    workspace_owner_id = (
-        str(row["workspace_owner_id"]) if row.get("workspace_owner_id") else None
-    )
-    dispatched_by = row.get("dispatched_by") or (
-        meta.get("dispatched_by") if isinstance(meta, dict) else None
-    )
-    extra: dict = {
-        "thread_user_id": thread_user_id,
-        "workspace_owner_id": workspace_owner_id,
-        "dispatched_by": dispatched_by if isinstance(dispatched_by, dict) else None,
-    }
-    if "latest_run_seq" not in row:
-        if current_user_id and thread_user_id and str(current_user_id) != thread_user_id:
-            extra["is_read"] = True
-        return extra
-    lc = dict(project_lifecycle(row))
-    if current_user_id and thread_user_id and str(current_user_id) != thread_user_id:
-        lc["unseen"] = False
-        lc["is_read"] = True
-        lc["last_seen_run_seq"] = max(
-            int(lc.get("last_seen_run_seq") or 0),
-            int(lc.get("latest_run_seq") or 0),
+def _refuse_bot_conversation(meta: Optional[dict]) -> None:
+    """Refuse a rename, an archive or a delete of a bot's own conversation:
+    its title is its bot's name and it lives as long as the bot, whose own
+    writes are ``database.bots``'. ``meta`` is the route's
+    ``get_thread_auth_meta`` read; a thread never becomes a bot's
+    conversation after it is made, so the check cannot go stale."""
+    if conversation_bot_id(meta) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "type": "bot_conversation",
+                "message": (
+                    "This conversation belongs to a bot and is renamed, archived or deleted "
+                    "with it: the user does that in the bot's settings in the app."
+                ),
+            },
         )
-    else:
-        lc["is_read"] = not bool(lc.get("unseen"))
-    return {**lc, **extra}
 
 
 # =============================================================================
@@ -251,33 +229,8 @@ async def list_threads(
             else:
                 threads, total = await get_threads_for_user(user_id=x_user_id, **page)
 
-        thread_items = [
-            WorkspaceThreadListItem(
-                thread_id=str(thread["conversation_thread_id"]),
-                workspace_id=str(thread["workspace_id"]),
-                thread_index=thread["thread_index"],
-                current_status=thread["current_status"],
-                msg_type=thread.get("msg_type"),
-                title=thread.get("title"),
-                first_query_content=thread.get("first_query_content"),
-                platform=thread.get("platform"),
-                metadata=thread.get("metadata") or {},
-                is_shared=bool(thread.get("is_shared", False)),
-                is_pinned=bool(thread.get("is_pinned", False)),
-                archived_at=thread.get("archived_at"),
-                llm_model=thread.get("llm_model"),
-                latest_run_model=thread.get("latest_run_model") or None,
-                subagents_allowed=thread["subagents_allowed"],
-                reasoning_effort=thread.get("reasoning_effort"),
-                fast_mode=thread.get("fast_mode"),
-                turn_count=thread.get("turn_count"),
-                created_at=thread["created_at"],
-                updated_at=thread["updated_at"],
-                # DALTON-HOOK(colleague-dispatch): preserve viewer vs thread-owner lifecycle state
-                **_lifecycle_fields(thread, current_user_id=x_user_id),
-            )
-            for thread in threads
-        ]
+        # DALTON-HOOK(colleague-dispatch): preserve viewer vs thread-owner lifecycle state
+        thread_items = [thread_list_item(t, current_user_id=x_user_id) for t in threads]
         if shared_list:
             await name_thread_senders(thread_items, x_user_id)
         elif shared_ids:
@@ -298,6 +251,38 @@ async def list_threads(
     except Exception as e:
         logger.exception(f"Error listing threads: {e}")
         raise HTTPException(status_code=500, detail="Failed to list threads")
+
+
+@router.get("/by-handle/{handle}", response_model=ThreadByHandleResponse)
+async def get_thread_by_handle(
+    handle: str,
+    principal: ReadPrincipal,
+    wait: float = Query(
+        0.0,
+        ge=0.0,
+        description="Seconds, at most 5, to wait for a new thread's title call "
+        "to give it a handle; past them it gets a placeholder.",
+    ),
+):
+    """The thread a handle names, current or a superseded placeholder,
+    in any case; an id names itself. Only a thread the caller may read:
+    any other answers 404, as a handle that names nothing does. A
+    computer's token reaches no shared workspace, as by the thread's id."""
+    from src.server.services.thread_handles import HANDLE_WAIT_S, handle_now, resolve
+
+    found = await resolve(principal.user_id, handle, shared=principal.computer_id is None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    current = found.handle
+    if current is None and wait > 0:
+        # A new thread: the hand-off's wait and rule.
+        current = await handle_now(found.thread_id, wait=min(wait, HANDLE_WAIT_S))
+    return ThreadByHandleResponse(
+        thread_id=found.thread_id,
+        workspace_id=found.workspace_id,
+        handle=current,
+        title=found.title,
+    )
 
 
 @router.get("/{thread_id}")
@@ -328,7 +313,8 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
         thread = await get_thread_by_id(thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found")
-    item = _thread_list_item(thread, current_user_id=x_user_id)
+    # DALTON-HOOK(colleague-dispatch): project thread ownership fields
+    item = thread_list_item(thread, current_user_id=x_user_id)
     if access is not None and access.is_shared:
         await name_thread_senders([item], x_user_id)
     return item
@@ -478,7 +464,9 @@ async def mark_thread_seen(
     return ThreadSeenResponse(**result)
 
 
-async def _authorize_thread_write(thread_id: str, user_id: str):
+async def _authorize_thread_write(
+    thread_id: str, user_id: str, *, meta: Optional[dict] = None
+):
     """Bridge Dalton thread ownership checks and upstream shared-workspace access."""
     # --- DALTON-HOOK(colleague-dispatch): begin ---
     from src.dalton.settings import is_dalton_supabase_auth_enabled
@@ -487,16 +475,17 @@ async def _authorize_thread_write(thread_id: str, user_id: str):
     from src.server.services.shared_workspaces.access import Access
 
     if not is_dalton_supabase_auth_enabled():
-        return await thread_access(thread_id, user_id)
+        return await thread_access(thread_id, user_id, meta=meta)
     if teams_door_open():
-        from src.server.database.conversation import get_thread_auth_meta
-
-        meta = await get_thread_auth_meta(thread_id)
+        if meta is None:
+            meta = await get_thread_auth_meta(thread_id)
         if meta is not None and is_holder(meta["user_id"]):
             return await thread_access(thread_id, user_id, meta=meta)
     await auth_api.require_thread_owner(thread_id, user_id)
     return Access(user_id)
     # --- DALTON-HOOK(colleague-dispatch): end ---
+
+
 @router.delete("/{thread_id}", response_model=ThreadDeleteResponse)
 async def delete_thread_endpoint(
     thread_id: str, principal: WorkspaceDeletePrincipal, request: Request
@@ -514,17 +503,16 @@ async def delete_thread_endpoint(
 
     x_user_id = principal.user_id
     try:
-        access = await _authorize_thread_write(thread_id, x_user_id)
+        meta = await get_thread_auth_meta(thread_id)
+        access = await _authorize_thread_write(thread_id, x_user_id, meta=meta)
         if access.is_shared and not access.may_manage:
             # Its starter or a manager deletes a shared thread.
             if await thread_creator(thread_id) != x_user_id:
                 await thread_access(thread_id, x_user_id, manage=True)
+        _refuse_bot_conversation(meta)
         # Read the row pre-delete: the thread_deleted feed event needs the
         # workspace_id and the row is gone afterwards.
-        try:
-            thread_row = await get_thread_by_id(thread_id)
-        except Exception:
-            thread_row = None
+        thread_row = await get_thread_by_id(thread_id)
         await cli_approval.thread_delete(request, principal, thread_id, thread_row)
         # A private thread's delete is told to its starter alone, named
         # while the row is there to say who.
@@ -590,34 +578,6 @@ async def delete_thread_endpoint(
         raise HTTPException(status_code=500, detail="Failed to delete thread")
 
 
-# DALTON-HOOK(colleague-dispatch): pass current_user_id to _lifecycle_fields for thread ownership projection
-def _thread_list_item(
-    row: dict, current_user_id: Optional[str] = None
-) -> WorkspaceThreadListItem:
-    """Build the list-item response from a detail/updated thread row."""
-    return WorkspaceThreadListItem(
-        thread_id=str(row["conversation_thread_id"]),
-        workspace_id=str(row["workspace_id"]),
-        thread_index=row["thread_index"],
-        current_status=row["current_status"],
-        msg_type=row.get("msg_type"),
-        title=row.get("title"),
-        platform=row.get("platform"),
-        metadata=row.get("metadata") or {},
-        is_shared=bool(row.get("is_shared", False)),
-        is_pinned=bool(row.get("is_pinned", False)),
-        archived_at=row.get("archived_at"),
-        llm_model=row.get("llm_model"),
-        subagents_allowed=row["subagents_allowed"],
-        reasoning_effort=row.get("reasoning_effort"),
-        fast_mode=row.get("fast_mode"),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        # DALTON-HOOK(colleague-dispatch): project thread ownership fields
-        **_lifecycle_fields(row, current_user_id=current_user_id),
-    )
-
-
 @router.patch("/{thread_id}", response_model=WorkspaceThreadListItem)
 async def update_thread_endpoint(
     thread_id: str, request: ThreadUpdateRequest, x_user_id: WorkspaceWriteUserId
@@ -629,7 +589,8 @@ async def update_thread_endpoint(
     (``model_fields_set``) — a pin toggle can't clear the title.
     """
     try:
-        access = await _authorize_thread_write(thread_id, x_user_id)
+        meta = await get_thread_auth_meta(thread_id)
+        access = await _authorize_thread_write(thread_id, x_user_id, meta=meta)
         provided = request.model_fields_set
         if access.is_shared and provided - {"title", "is_pinned", "archived"}:
             # A shared thread's model and tuning would be set for every
@@ -669,8 +630,7 @@ async def update_thread_endpoint(
             if request.llm_model is not None:
                 await require_selectable_model(x_user_id, request.llm_model)
             updates["llm_model"] = request.llm_model
-            prev_thread_meta = await get_thread_auth_meta(thread_id) or {}
-            switched_from = prev_thread_meta.get("llm_model")
+            switched_from = (meta or {}).get("llm_model")
             # DALTON-HOOK(cos-settings-tools): resolve previous run's actual model, run_id, and execution snapshot atomically from the same run row; keep prev_system_only=None on real read failure so same-name switches still trigger handoff
             try:
                 from src.dalton.services.automation_thread_model import (
@@ -752,6 +712,8 @@ async def update_thread_endpoint(
             raise HTTPException(
                 status_code=400, detail="No updatable fields provided"
             )
+        if "title" in updates or "archived" in updates:
+            _refuse_bot_conversation(meta)
         if member_pin is not None:
             await set_member_pin(thread_id, x_user_id, member_pin)
         updated_thread = await update_thread_fields(thread_id, **updates, **cas_guards) if updates else None
@@ -811,28 +773,21 @@ async def update_thread_endpoint(
                 fast_mode=updated_thread["fast_mode"],
             )
         if "archived" in updates:
-            # Post-commit only: the archive statement already stamped the
-            # latest terminal attempt seen, so the row's absence from the
-            # next snapshot is honest rather than truncation.
-            publish = (
-                publish_thread_archived
-                if updates["archived"]
-                else publish_thread_unarchived
-            )
-            await publish(
-                user_id=x_user_id,
-                thread_id=thread_id,
-                workspace_id=str(updated_thread["workspace_id"]),
-                shared_org=access.org_id,
-            )
             if updates["archived"]:
-                # Archiving ends the thread's scratchpad.
-                prune_thread_dirs_soon(str(updated_thread["workspace_id"]))
-                await wakeups_cancel.cancel_on_archive(thread_id)
-                # No turn starts here again, so a command's report would
-                # only be dropped; its computer need not stay up for it.
-                await request_running_stops(thread_id=thread_id, by="archive")
-        item = _thread_list_item(updated_thread)
+                await thread_archived(
+                    user_id=x_user_id,
+                    thread_id=thread_id,
+                    workspace_id=str(updated_thread["workspace_id"]),
+                    shared_org=access.org_id,
+                )
+            else:
+                await publish_thread_unarchived(
+                    user_id=x_user_id,
+                    thread_id=thread_id,
+                    workspace_id=str(updated_thread["workspace_id"]),
+                    shared_org=access.org_id,
+                )
+        item = thread_list_item(updated_thread)
         # DALTON-HOOK(cos-settings-tools): compare (model, system_only) against the latest run's actual model/flag so switching from system-only or an automation override triggers handoff with the true source model
         _handoff_source = (
             latest_run_model if latest_run_model is not None else switched_from
@@ -915,7 +870,8 @@ async def stamp_thread_external_id_endpoint(
             raise HTTPException(
                 status_code=404, detail=f"Thread not found: {thread_id}"
             )
-        return _thread_list_item(updated_thread)
+        item = thread_list_item(updated_thread)
+        return item
 
     except HTTPException:
         raise

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 import pytest
 
 from src.server.database.workspace import get_live_workspace_names
-from src.server.services.history.committed import committed_texts
+from src.server.services.history.committed import CommittedTexts, read_committed_texts
 
 
 @pytest.fixture(autouse=True)
@@ -19,8 +19,8 @@ def _no_committed_texts():
     """No test reaches the stored slices or the checkpoints: no turn has a
     committed text to read unless a test patches one in."""
     with patch(
-        "src.server.services.history.committed.committed_texts",
-        create_autospec(committed_texts, return_value={}),
+        "src.server.services.history.committed.read_committed_texts",
+        create_autospec(read_committed_texts, return_value=CommittedTexts({}, frozenset())),
     ):
         yield
 

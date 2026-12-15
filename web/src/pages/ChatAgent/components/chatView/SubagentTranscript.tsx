@@ -3,11 +3,11 @@ import { DispatchStatusProvider } from '../../hooks/useAnalystDispatchStatus';
 import { MAIN_AGENT_PROVENANCE } from '../../session/provenance';
 import { taskIdFromAgentId } from '../../utils/agentId';
 import { sendSubagentMessageNow } from '../../utils/api';
-import { AgentLaneContext } from '../commands/threadCommandsContext';
 import Markdown from '../Markdown';
 import MessageList, { normalizeSubagentText } from '../MessageList';
 import { MessageActionsProvider, type MessageActions } from '../messageList/MessageActionsContext';
 import { UserBubble } from '../messageList/UserBubble';
+import { SubagentLane } from './SubagentLane';
 import type { AgentInfo, MessageRecord } from './types';
 
 /** The same task transcript in the workspace panel and on a task route. */
@@ -62,8 +62,9 @@ export function SubagentTranscript({ agent, threadId, navigation, live, readOnly
           <MessageActionsProvider actions={actions}>
             {/* Keyed per agent: which folds are open is one
                 transcript's state, and every subagent numbers
-                its turns from 0. */}
-            <DispatchStatusProvider key={agent.id}><AgentLaneContext value={agent.id}>
+                its turns from 0. Its lane reads as a thread even in a
+                bot's conversation (SubagentLane). */}
+            <DispatchStatusProvider key={agent.id}><SubagentLane lane={agent.id}>
               <MessageList
                 messages={agent.messages as MessageRecord[]}
                 isSubagentView={true}
@@ -72,7 +73,7 @@ export function SubagentTranscript({ agent, threadId, navigation, live, readOnly
                 readOnly={readOnly}
                 allowFiles={allowFiles}
               />
-            </AgentLaneContext></DispatchStatusProvider>
+            </SubagentLane></DispatchStatusProvider>
           </MessageActionsProvider>
         </div>
       )}

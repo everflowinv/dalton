@@ -7,7 +7,7 @@ with zero process-local truth, safe across ``--workers N``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 import logging
 from typing import Any
@@ -632,6 +632,8 @@ def build_guarded_search_rows(
     purge_state: tuple[bool, int, list[list[int]]] | None,
     clean_fn: Any,
     notification_query_types: Any = None,
+    *,
+    told: Mapping[str, Any] | Collection[str] | None = None,
 ) -> tuple[list[Any], int | None]:
     """Build ``IndexedTurn`` rows for ``index_turns`` with closed-range empty-string guard.
 
@@ -648,6 +650,7 @@ def build_guarded_search_rows(
 
     expected_purge_gen = purge_state[1] if purge_state is not None else None
     purged_ranges = purge_state[2] if purge_state is not None else []
+    replies = read.replies
     indexed_rows = [
         search_db.IndexedTurn(
             response_id=s.response_id,
@@ -662,7 +665,11 @@ def build_guarded_search_rows(
             user_text=""
             if _is_notif(s.query_type)
             else clean_fn(s.user_text),
-            answer_text=clean_fn(read.texts.get(s.response_id)),
+            answer_text=(
+                clean_fn(replies.get(s.response_id))
+                if told is None or s.response_id in told
+                else ""
+            ),
             answer_read=s.response_id not in read.unread,
             turn_at=s.turn_at,
         )
@@ -680,10 +687,12 @@ async def write_guarded_search_turns(
     read_at: datetime | None,
     clean_fn: Any,
     notification_query_types: Any = None,
+    *,
+    told: Mapping[str, Any] | Collection[str] | None = None,
 ) -> int:
     """Thin-hook helper for ``search.index.index_turns``: builds guarded rows and writes with fence when enabled."""
     rows, expected_purge_gen = build_guarded_search_rows(
-        sources, read, purge_state, clean_fn, notification_query_types
+        sources, read, purge_state, clean_fn, notification_query_types, told=told
     )
     if expected_purge_gen is None:
         return await write_fn(thread_id, rows, read_at=read_at)

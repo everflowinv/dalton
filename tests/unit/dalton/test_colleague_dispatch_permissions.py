@@ -2456,7 +2456,7 @@ def test_lifecycle_fields_clamps_last_seen_run_seq_for_non_creator() -> None:
     store never shows an unread dot on a colleague's thread."""
     from datetime import UTC, datetime
 
-    from src.server.app.threads.crud import _lifecycle_fields
+    from src.server.app.threads.items import _lifecycle_fields
 
     row = {
         "conversation_thread_id": "th-colleague",
@@ -2682,6 +2682,11 @@ async def test_context_menu_backend_guards_across_four_identities(
         conv_pkg,
         "get_thread_auth_meta",
         create_autospec(conv_pkg.get_thread_auth_meta, side_effect=_fake_auth_meta),
+    )
+    monkeypatch.setattr(
+        threads_crud,
+        "get_thread_auth_meta",
+        create_autospec(threads_crud.get_thread_auth_meta, side_effect=_fake_auth_meta),
     )
     monkeypatch.setattr(
         threads_sharing,

@@ -1586,7 +1586,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         }
 
         # 1) send_message (analyst blocked, CoS unaffected)
-        text_res, artifact = await messaging_tools_mod._send(
+        text_res, artifact = await messaging_tools_mod.send(
             text="hi",
             files=None,
             target="feishu:@me",
@@ -4096,7 +4096,7 @@ class TestR6SharingAuthGating:
             ),
         )
 
-        # 1) messaging._send skips is_run_outbound_blocked DB check when switch OFF
+        # 1) messaging.send skips is_run_outbound_blocked DB check when switch OFF
         blocked_spy = create_autospec(
             guard_mod.is_run_outbound_blocked, return_value=True
         )
@@ -4107,7 +4107,7 @@ class TestR6SharingAuthGating:
             create_autospec(messaging_tools_mod._in_shared_workspace, return_value=False),
         )
         # Empty text & files fails fast on invalid_request AFTER the outbound guard check
-        _, art_res = await messaging_tools_mod._send(
+        _, art_res = await messaging_tools_mod.send(
             text="",
             files=None,
             target=None,

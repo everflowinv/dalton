@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from src.dalton.tools.thread_model_tools import create_thread_model_tools
 from src.dalton.llm import thread_model_dalton
 from src.llms.llm import ModelConfig
-from src.server.app.threads import crud
+from src.server.app.threads import crud, items
 from src.server.database.conversation import threads_read
 from src.server.database.runs import lifecycle as tl_db
 from src.server.services.llm import thread_model as thread_model_svc
@@ -41,7 +41,7 @@ def _item(**overrides: Any):
         "updated_at": now,
     }
     row.update(overrides)
-    return crud._thread_list_item(row)
+    return items.thread_list_item(row)
 
 
 async def _manage(

@@ -609,13 +609,14 @@ class AutomationExecutor:
 
             tz = zone_or_none(automation.get("timezone")) or timezone.utc
             run_date = datetime.now(tz).strftime("%Y-%m-%d")
+            title = f"{name} — {run_date}"[:255]
             await create_thread(
                 conversation_thread_id=thread_id,
                 workspace_id=workspace_id,
                 current_status="completed",
-                title=f"{name} — {run_date}"[:255],
+                title=title,
                 # DALTON-HOOK(coverage-units): pre-created thread belongs to automation owner even in colleague workspaces
-                user_id=str(automation["user_id"]),
+                user_id=str(automation["user_id"]) if automation.get("user_id") else None,
                 metadata={
                     "origin": {
                         "type": "automation",
@@ -624,6 +625,10 @@ class AutomationExecutor:
                     }
                 },
             )
+            # Its title is its own, so no title call names it.
+            from src.server.services.thread_handles import issue_new
+
+            await issue_new(thread_id, title)
         except Exception as e:
             logger.warning(f"[AUTOMATION_EXEC] Thread pre-create failed: {e}")
 

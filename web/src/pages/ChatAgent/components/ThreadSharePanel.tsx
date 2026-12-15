@@ -148,6 +148,9 @@ interface ThreadSharePanelProps {
   open?: boolean;
   /** What the heading renders as: a dialog passes its title so the dialog is named by it. */
   Heading?: ElementType;
+  /** A bot's own conversation, which the server refuses to publish to a
+   *  knowledge base: its replies are messages a page would not hold. */
+  botConversation?: boolean;
 }
 
 /**
@@ -161,6 +164,7 @@ export function ThreadSharePanel({
   workspaceId = null,
   open = true,
   Heading = 'span',
+  botConversation = false,
 }: ThreadSharePanelProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -598,7 +602,7 @@ export function ThreadSharePanel({
       )}
       {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
       {/* DALTON-HOOK(external-share-guard): hide knowledge base publish row for external callers or while identity is unconfirmed */}
-      {!isExternal && identity.status === 'ready' && identity.canActAsOwner && (
+      {!botConversation && !isExternal && identity.status === 'ready' && identity.canActAsOwner && (
         <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />
       )}
       {/* DALTON-HOOK(external-share-guard): pass unified identity to workspace shared links list */}

@@ -1,9 +1,11 @@
 """Fill ``thread_search_turns``: each settled turn's message and answer.
 
-The answer is the main agent's committed text (``committed_texts``), the same
-reading a thread's output (``la threads output``) takes, so tool output, code and
-subagent work are left out by construction. A failed or cancelled turn keeps
-whatever text it committed. The user's side is the turn's message, except for
+The answer is the turn's reply as the chat shows it (``read_committed_texts``):
+in a bot's conversation the messages the turn posted, else the main agent's
+committed text, the same reading a thread's output (``la threads output``)
+takes, so tool output, code and subagent work are left out by construction.
+A failed or cancelled turn keeps whatever it committed; a turn the chat draws
+nothing of (``drew_nothing``) has no answer. The user's side is the turn's message, except for
 a turn the server started (a report-back, a wakeup, a price watch), whose
 message is a notice nobody typed.
 
@@ -20,6 +22,7 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 
+from src.server.contracts.status import drew_nothing
 from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.search import index as db
 from src.server.utils.pg_sanitize import strip_pg_nul_str
@@ -60,7 +63,10 @@ async def index_turns(
     few. A database fault raises. A turn whose answer cannot be read is
     indexed with its message alone and counted ``unread``; its row keeps an
     answer read before."""
-    from src.server.services.history.committed import read_committed_texts
+    from src.server.services.history.committed import (
+        CommittedTexts,
+        read_committed_texts,
+    )
     # DALTON-HOOK(personal-integrations): read purge state before checkpoints and write guarded search turns
     from src.dalton.services.purge_fence import read_thread_purge_state, write_guarded_search_turns
     purge_state = await read_thread_purge_state(thread_id)
@@ -70,12 +76,18 @@ async def index_turns(
     )
     if not sources:
         return Indexed(0, 0)
+    # A turn the chat draws nothing of has no answer to find.
+    told = {
+        s.response_id: s.turn_index
+        for s in sources
+        if not drew_nothing({"status": s.status, "metadata": s.stamps})
+    }
     # Never the whole-thread claims pass: a turn waiting on it is read from
     # its checkpoints, and the sweep that calls this paces only its own reads.
-    read = await read_committed_texts(
-        thread_id,
-        {s.response_id: s.turn_index for s in sources},
-        schedule_claims_pass=False,
+    read = (
+        await read_committed_texts(thread_id, told, schedule_claims_pass=False)
+        if told
+        else CommittedTexts({}, frozenset())
     )
     # DALTON-HOOK(personal-integrations): pass guarded search write through purge fence using upstream is_notification_type
     written = await write_guarded_search_turns(
@@ -87,6 +99,7 @@ async def index_turns(
         read_at,
         _clean,
         frozenset(s.query_type for s in sources if is_notification_type(s.query_type)),
+        told=told,
     )
     return Indexed(written, len(read.unread))
 

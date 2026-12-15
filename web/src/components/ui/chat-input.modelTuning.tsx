@@ -16,7 +16,7 @@ import { formatTokenPrice } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 // DALTON-HOOK(team-model-catalog): shared price source badge resolver for API price line in tuning pane
-import { DaltonStatusBadge } from '@/components/dalton/primitives';
+import { DaltonStatusBadge } from '@/components/dalton/primitives/DaltonStatusBadge'; // direct file: the barrel pulls McpPrimitives (mcp i18n) into lazy bot chunks
 import {
   priceSourceBadgeTone,
   priceSourceLabelKey,
@@ -40,7 +40,8 @@ export interface ModelTuning {
   onReasoningEffortChange: (effort: string | null) => void;
   /** Null while the thread's own value is not known, which checks neither. */
   fastMode: boolean | null;
-  onFastModeChange: (fast: boolean) => void;
+  /** Absent where no speed is kept (a bot's model), which lists none. */
+  onFastModeChange?: (fast: boolean) => void;
   // DALTON-HOOK(antigravity-series): series-level effort ladder, verbatim default pick, and read-only stored effort display
   reasoningEfforts?: readonly string[];
   exactEffort?: boolean;
@@ -50,7 +51,7 @@ export interface ModelTuning {
 /** What the pane and the strip both list: each level the model offers with
  *  its "Default" tag and costs, and, on a Codex model, the two speeds. */
 function tuningRows(
-  { defaultEffort, onReasoningEffortChange, fastMode, reasoningEfforts, exactEffort = false }: ModelTuning,
+  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEfforts, exactEffort = false }: ModelTuning, // DALTON-HOOK(antigravity-series)
   meta: ModelMetadataEntry | undefined,
   t: TFunction,
 ) {
@@ -61,7 +62,7 @@ function tuningRows(
   // compares this model's levels and nothing else; the bar is drawn from
   // the cross-model figure, so a short bar is cheap against every model.
   const relative = costsRelativeTo(taskCost, defaultEffort);
-  const speeds = isCodexModel(meta)
+  const speeds = isCodexModel(meta) && onFastModeChange
     ? [
       { id: 'standard', fast: false, label: t('chat.modelSelector.speedStandard'), hint: undefined },
       { id: 'fast', fast: true, label: t('chat.modelSelector.speedFast'), hint: t('chat.modelSelector.speedFastHint') },
@@ -149,7 +150,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
   const onSpeed = (keys: Selection) => {
     const [key] = keys === 'all' ? [] : [...keys];
     const row = speeds.find((s) => `${SPEED}${s.id}` === key);
-    if (row) onFastModeChange(row.fast);
+    if (row) onFastModeChange?.(row.fast);
   };
 
   return (
@@ -381,7 +382,7 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
             onSelectionChange={(keys) => {
               const [key] = keys;
               const row = speeds.find((s) => s.id === key);
-              if (row) onFastModeChange(row.fast);
+              if (row) onFastModeChange?.(row.fast);
             }}
             isDisabled={disabled}
             data-slot="segmented"

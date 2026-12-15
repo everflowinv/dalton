@@ -3181,3 +3181,45 @@ def turn_reports_back_own_data(
         sender_id=user_id,
         workspace_owner_id=workspace_owner_id,
     )
+
+
+def enrich_thread_lifecycle_fields(
+    row: Mapping[str, Any],
+    base_lifecycle: Mapping[str, Any],
+    *,
+    current_user_id: str | None = None,
+) -> dict[str, Any]:
+    """Attach colleague-dispatch fields (``thread_user_id``, ``workspace_owner_id``,
+    ``dispatched_by``) and isolate unread state for non-owner viewers."""
+    meta = row.get("metadata") or {}
+    thread_user_id = (
+        str(row["thread_user_id"])
+        if row.get("thread_user_id")
+        else (str(row["user_id"]) if row.get("user_id") else None)
+    )
+    workspace_owner_id = (
+        str(row["workspace_owner_id"]) if row.get("workspace_owner_id") else None
+    )
+    dispatched_by = row.get("dispatched_by") or (
+        meta.get("dispatched_by") if isinstance(meta, Mapping) else None
+    )
+    extra: dict[str, Any] = {
+        "thread_user_id": thread_user_id,
+        "workspace_owner_id": workspace_owner_id,
+        "dispatched_by": dispatched_by if isinstance(dispatched_by, dict) else None,
+    }
+    if not base_lifecycle:
+        if current_user_id and thread_user_id and str(current_user_id) != thread_user_id:
+            extra["is_read"] = True
+        return extra
+    lc = dict(base_lifecycle)
+    if current_user_id and thread_user_id and str(current_user_id) != thread_user_id:
+        lc["unseen"] = False
+        lc["is_read"] = True
+        lc["last_seen_run_seq"] = max(
+            int(lc.get("last_seen_run_seq") or 0),
+            int(lc.get("latest_run_seq") or 0),
+        )
+    else:
+        lc["is_read"] = not bool(lc.get("unseen"))
+    return {**lc, **extra}

@@ -143,8 +143,8 @@ vi.mock('../chat-input.modelMenu', () => ({
       </button>
       <button type="button" onClick={() => tuning.onReasoningEffortChange('high')}>pick-high</button>
       <button type="button" onClick={() => tuning.onReasoningEffortChange(null)}>pick-default</button>
-      <button type="button" onClick={() => tuning.onFastModeChange(true)}>pick-fast</button>
-      <button type="button" onClick={() => tuning.onFastModeChange(false)}>pick-standard</button>
+      <button type="button" onClick={() => tuning.onFastModeChange?.(true)}>pick-fast</button>
+      <button type="button" onClick={() => tuning.onFastModeChange?.(false)}>pick-standard</button>
     </>
   ),
   ModelTriggerMeasure: () => null,
