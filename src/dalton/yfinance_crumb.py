@@ -27,6 +27,9 @@ def _forget_crumb_on_rate_limit(fetch: Callable[..., Any]) -> Callable[..., Any]
             return fetch(self, *args, **kwargs)
         except YFRateLimitError:
             self._crumb = None
+            from src.dalton.yahoo_cooldown import record_yahoo_rate_limit
+
+            record_yahoo_rate_limit()
             raise
 
     wrapper._dalton_forgets_crumb = True  # type: ignore[attr-defined]

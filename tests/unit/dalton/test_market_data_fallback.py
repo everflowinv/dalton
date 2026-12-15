@@ -55,6 +55,15 @@ def _sources():
     return fmp, yf, FallbackFinancialSource(fmp, yf)
 
 
+@pytest.fixture(autouse=True)
+def _reset_yahoo_rate_limit_cooldown(monkeypatch: pytest.MonkeyPatch):
+    from src.dalton import yahoo_cooldown as yc
+
+    monkeypatch.setattr(yc, "_yahoo_rate_limited_until", 0.0)
+    yield
+    monkeypatch.setattr(yc, "_yahoo_rate_limited_until", 0.0)
+
+
 def _call(method: str, args: tuple, source: FallbackFinancialSource) -> Any:
     kwargs = {"marketCapMoreThan": 1e12} if method == "screen_stocks" else {}
     return getattr(source, method)(*args, **kwargs)
@@ -630,3 +639,293 @@ async def test_fetch_quote_fx_served_by_yfinance_when_fmp_quota_exhausted(
     assert quote_row["price"] == pytest.approx(expected_price)
     assert "(no data:" not in content
 
+
+# ---------------------------------------------------------------------------
+# Yahoo rate-limit cooldown: skip FMP without writing long negative caches
+# ---------------------------------------------------------------------------
+
+
+def _http_429_error() -> Exception:
+    import httpx
+
+    req = httpx.Request("GET", "https://query1.finance.yahoo.com/v8/finance/chart/AAPL")
+    resp = httpx.Response(429, request=req)
+    return httpx.HTTPStatusError("429 Too Many Requests", request=req, response=resp)
+
+
+def test_importing_market_data_fallback_in_fresh_process_has_no_circular_import():
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-c", "import src.dalton.market_data_fallback; print('import ok')"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "import ok"
+
+
+def _monotonic_clock(start: float):
+    from src.dalton import yahoo_cooldown as yc
+
+    now = [start]
+
+    def _read() -> float:
+        return now[0]
+
+    return now, create_autospec(yc.time.monotonic, side_effect=_read)
+
+
+@pytest.mark.parametrize("rate_limit_kind", ["yf_error", "http_429"])
+@pytest.mark.asyncio
+async def test_realtime_quote_fallback_skips_fmp_during_yahoo_cooldown_and_recovers_after(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_kind: str,
+):
+    from yfinance.exceptions import YFRateLimitError
+
+    from src.dalton import yahoo_cooldown as yc
+
+    clock, clock_mock = _monotonic_clock(1000.0)
+    monkeypatch.setattr(yc.time, "monotonic", clock_mock)
+
+    fmp, yf, source = _sources()
+    fmp.get_realtime_quote.return_value = FMP_ROW
+
+    # 1) Yahoo rate-limit hit arms cooldown and skips FMP, returning no-data [].
+    yf.get_realtime_quote.side_effect = (
+        YFRateLimitError() if rate_limit_kind == "yf_error" else _http_429_error()
+    )
+    assert await source.get_realtime_quote("AAPL") == []
+    fmp.get_realtime_quote.assert_not_awaited()
+    assert yc.is_yahoo_rate_limited()
+
+    # 2) Still inside cooldown: empty Yahoo answer or non-429 error skips FMP.
+    clock[0] += yc.YAHOO_RATE_LIMIT_COOLDOWN_SECONDS - 1.0
+    yf.get_realtime_quote.side_effect = None
+    yf.get_realtime_quote.return_value = []
+    assert await source.get_realtime_quote("MSFT") == []
+    fmp.get_realtime_quote.assert_not_awaited()
+
+    yf.get_realtime_quote.side_effect = ValueError("transient yahoo error")
+    assert await source.get_realtime_quote("NVDA") == []
+    fmp.get_realtime_quote.assert_not_awaited()
+
+    # 3) After cooldown expires: fallback to FMP resumes normally.
+    clock[0] += 2.0
+    assert not yc.is_yahoo_rate_limited()
+    yf.get_realtime_quote.side_effect = None
+    yf.get_realtime_quote.return_value = []
+    assert await source.get_realtime_quote("AAPL") == FMP_ROW
+    fmp.get_realtime_quote.assert_awaited_once_with("AAPL")
+
+
+@pytest.mark.parametrize("rate_limit_kind", ["yf_error", "http_429"])
+@pytest.mark.asyncio
+async def test_profile_fallback_skips_fmp_via_failure_path_and_never_caches_none_in_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_kind: str,
+):
+    from yfinance.exceptions import YFRateLimitError
+
+    from src.dalton import yahoo_cooldown as yc
+    from src.data_client.financial_data_provider import FinancialDataProvider
+    from src.server.services.cache import profile_cache_service as pcs
+    from src.utils.cache.redis_cache import RedisCacheClient
+
+    clock, clock_mock = _monotonic_clock(1500.0)
+    monkeypatch.setattr(yc.time, "monotonic", clock_mock)
+
+    fmp, yf, source = _sources()
+    fmp.get_company_profile.return_value = [{"symbol": "AAPL", "companyName": "Apple Inc."}]
+    provider = FinancialDataProvider(financial=source)
+
+    def _empty_mget(keys: list[str]) -> list[Any]:
+        return [None for _ in keys]
+
+    cache = create_autospec(RedisCacheClient, instance=True)
+    cache.mget.side_effect = _empty_mget
+    monkeypatch.setattr(
+        pcs,
+        "get_cache_client",
+        create_autospec(pcs.get_cache_client, return_value=cache),
+    )
+    monkeypatch.setattr(
+        pcs,
+        "get_financial_data_provider",
+        create_autospec(pcs.get_financial_data_provider, return_value=provider),
+    )
+    monkeypatch.setattr(
+        pcs,
+        "display_names_many",
+        create_autospec(pcs.display_names_many, return_value={}),
+    )
+
+    # 1) Yahoo rate-limit error skips FMP and fails through profile_cache_service
+    # without writing a 1-hour {"profile": None} cache entry.
+    yf.get_company_profile.side_effect = (
+        YFRateLimitError() if rate_limit_kind == "yf_error" else _http_429_error()
+    )
+    res1 = await pcs.get_profiles(["AAPL"])
+    assert res1.found == {}
+    assert "AAPL" in res1.failed
+    fmp.get_company_profile.assert_not_awaited()
+    cache.set_many.assert_not_awaited()
+    assert yc.is_yahoo_rate_limited()
+
+    # 2) Still inside cooldown: empty Yahoo answer also fails without calling FMP
+    # or writing {"profile": None}.
+    clock[0] += yc.YAHOO_RATE_LIMIT_COOLDOWN_SECONDS - 1.0
+    yf.get_company_profile.side_effect = None
+    yf.get_company_profile.return_value = []
+    res2 = await pcs.get_profiles(["MSFT"])
+    assert res2.found == {}
+    assert "MSFT" in res2.failed
+    fmp.get_company_profile.assert_not_awaited()
+    cache.set_many.assert_not_awaited()
+
+    # 3) After cooldown expires: FMP fallback resumes and answers normally.
+    clock[0] += 2.0
+    assert not yc.is_yahoo_rate_limited()
+    res3 = await pcs.get_profiles(["AAPL"])
+    assert res3.failed == {}
+    assert res3.found["AAPL"] is not None
+    assert res3.found["AAPL"]["name"] == "Apple Inc."
+    fmp.get_company_profile.assert_awaited_once_with("AAPL")
+
+
+@pytest.mark.asyncio
+async def test_fmp_data_source_get_snapshots_skips_request_during_yahoo_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from src.dalton import yahoo_cooldown as yc
+    from src.data_client.fmp.data_source import FMPDataSource, _bound_fmp_client
+    from src.data_client.fmp.fmp_client import FMPClient
+
+    clock, clock_mock = _monotonic_clock(1800.0)
+    monkeypatch.setattr(yc.time, "monotonic", clock_mock)
+
+    fmp_client = create_autospec(FMPClient, instance=True)
+    fmp_client.get_batch_quotes.return_value = [
+        {"symbol": "AAPL", "price": 191.0, "change": 1.0, "previousClose": 190.0}
+    ]
+
+    token = _bound_fmp_client.set(fmp_client)
+    try:
+        source = FMPDataSource()
+
+        # Inside cooldown: direct FMPDataSource.get_snapshots() makes no request and returns [].
+        yc.record_yahoo_rate_limit()
+        assert await source.get_snapshots(["AAPL"], asset_type="stocks") == []
+        fmp_client.get_batch_quotes.assert_not_awaited()
+
+        # After cooldown elapses: FMPDataSource.get_snapshots() resumes normally.
+        clock[0] += yc.YAHOO_RATE_LIMIT_COOLDOWN_SECONDS + 1.0
+        rows = await source.get_snapshots(["AAPL"], asset_type="stocks")
+        assert len(rows) == 1
+        assert rows[0]["symbol"] == "AAPL"
+        assert rows[0]["price"] == 191.0
+        fmp_client.get_batch_quotes.assert_awaited_once_with(["AAPL"])
+    finally:
+        _bound_fmp_client.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_snapshot_fallback_skips_fmp_during_yahoo_cooldown_and_recovers_after(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from yfinance.exceptions import YFRateLimitError
+
+    from src.dalton import yahoo_cooldown as yc
+    from src.data_client.fmp.data_source import FMPDataSource, _bound_fmp_client
+    from src.data_client.fmp.fmp_client import FMPClient
+    from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
+    from src.data_client.yfinance.data_source import YFinanceDataSource
+
+    clock, clock_mock = _monotonic_clock(2000.0)
+    monkeypatch.setattr(yc.time, "monotonic", clock_mock)
+
+    yf_source = create_autospec(YFinanceDataSource, instance=True)
+    fmp_client = create_autospec(FMPClient, instance=True)
+    fmp_client.get_batch_quotes.return_value = [
+        {"symbol": "AAPL", "price": 191.0, "change": 1.0, "previousClose": 190.0}
+    ]
+
+    provider = MarketDataProvider(
+        entries=[
+            ProviderEntry(name="yfinance", source=yf_source, markets={"all"}),
+            ProviderEntry(name="fmp", source=FMPDataSource(), markets={"all"}),
+        ]
+    )
+
+    token = _bound_fmp_client.set(fmp_client)
+    try:
+        # 1) Yahoo rate limit during snapshot call: FMP sends no request, returns [].
+        yf_source.get_snapshots.side_effect = YFRateLimitError()
+        assert await provider.get_snapshots(["AAPL"], asset_type="stocks") == []
+        fmp_client.get_batch_quotes.assert_not_awaited()
+        assert yc.is_yahoo_rate_limited()
+
+        # 2) Subsequent call inside cooldown with empty Yahoo response still skips FMP.
+        clock[0] += yc.YAHOO_RATE_LIMIT_COOLDOWN_SECONDS - 5.0
+        yf_source.get_snapshots.side_effect = None
+        yf_source.get_snapshots.return_value = []
+        assert await provider.get_snapshots(["MSFT"], asset_type="stocks") == []
+        fmp_client.get_batch_quotes.assert_not_awaited()
+
+        # 3) Once cooldown elapses, FMP snapshot fallback resumes.
+        clock[0] += 10.0
+        assert not yc.is_yahoo_rate_limited()
+        rows = await provider.get_snapshots(["AAPL"], asset_type="stocks")
+        assert len(rows) == 1
+        assert rows[0]["symbol"] == "AAPL"
+        assert rows[0]["source"] == "fmp"
+        fmp_client.get_batch_quotes.assert_awaited_once_with(["AAPL"])
+    finally:
+        _bound_fmp_client.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_real_yfinance_snapshot_rate_limit_arms_cooldown_and_skips_fmp(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import yfinance as yf_mod
+    from yfinance.exceptions import YFRateLimitError
+
+    import src.data_client.yfinance.yahoo as yf_yahoo
+    from src.dalton import yahoo_cooldown as yc
+    from src.data_client.fmp.data_source import FMPDataSource, _bound_fmp_client
+    from src.data_client.fmp.fmp_client import FMPClient
+    from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
+    from src.data_client.yfinance.data_source import YFinanceDataSource
+
+    ticker = create_autospec(yf_mod.Ticker, instance=True)
+    ticker.history.side_effect = YFRateLimitError()
+    monkeypatch.setattr(
+        yf_yahoo.yf,
+        "Ticker",
+        create_autospec(yf_mod.Ticker, return_value=ticker),
+    )
+
+    fmp_client = create_autospec(FMPClient, instance=True)
+    fmp_client.get_batch_quotes.return_value = [
+        {"symbol": "AAPL", "price": 190.0, "previousClose": 189.0}
+    ]
+
+    provider = MarketDataProvider(
+        entries=[
+            ProviderEntry(name="yfinance", source=YFinanceDataSource(), markets={"all"}),
+            ProviderEntry(name="fmp", source=FMPDataSource(), markets={"all"}),
+        ]
+    )
+
+    token = _bound_fmp_client.set(fmp_client)
+    try:
+        assert await provider.get_snapshots(["AAPL"], asset_type="stocks") == []
+        assert yc.is_yahoo_rate_limited()
+        fmp_client.get_batch_quotes.assert_not_awaited()
+    finally:
+        _bound_fmp_client.reset(token)

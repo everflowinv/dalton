@@ -38,6 +38,11 @@ from .base import FetchResult, IntervalNotSupported, MarketDataSource, SeriesFet
 from .fallbacks import Fallback, error_label, record, surfaced
 from .normalize import declared_venue, route_ref as _route_ref, snapshot_tier
 
+try:  # DALTON-HOOK(market-data-fallback)
+    from src.dalton.yahoo_cooldown import note_yahoo_error as _note_yahoo_error
+except ModuleNotFoundError:
+    _note_yahoo_error = None
+
 # Fills names onto snapshot rows in place (the CN/HK local and English names).
 NameRows = Callable[[Iterable[dict[str, Any]]], Awaitable[None]]
 
@@ -641,6 +646,8 @@ class MarketDataProvider:
                     user_id=user_id,
                 )
             except Exception as exc:
+                if entry.name == "yfinance" and _note_yahoo_error is not None and _note_yahoo_error(exc):  # DALTON-HOOK(market-data-fallback)
+                    return set()
                 logger.warning(
                     "market_data.snapshot.fallback | source=%s error=%s",
                     entry.name, exc,

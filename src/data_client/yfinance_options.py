@@ -24,6 +24,20 @@ from market_protocol import AssetClass, to_canonical
 from .base import MoverRow
 from .yfinance.yahoo import yahoo_symbol
 
+try:  # DALTON-HOOK(market-data-fallback)
+    from src.dalton.yahoo_cooldown import is_rate_limit_error
+except ModuleNotFoundError:  # sandbox mirrors data_client without src.dalton
+    def is_rate_limit_error(exc: BaseException) -> bool:
+        """True when yfinance reports HTTP 429 / rate limiting."""
+        if "status_code = 429" in str(exc) or getattr(exc, "status_code", None) == 429:
+            return True
+        try:
+            from yfinance.exceptions import YFRateLimitError
+
+            return isinstance(exc, YFRateLimitError)
+        except ImportError:
+            return False
+
 logger = logging.getLogger(__name__)
 
 YFINANCE_OPTIONS_SOURCE = "yfinance"
@@ -104,18 +118,6 @@ def _is_ticker_missing_error(exc: BaseException) -> bool:
     if getattr(exc, "status_code", None) is not None or "status_code" in str(exc):
         return False
     return True
-
-
-def is_rate_limit_error(exc: BaseException) -> bool:
-    """True when yfinance reports HTTP 429 / rate limiting."""
-    if "status_code = 429" in str(exc) or getattr(exc, "status_code", None) == 429:
-        return True
-    try:
-        from yfinance.exceptions import YFRateLimitError
-
-        return isinstance(exc, YFRateLimitError)
-    except ImportError:
-        return False
 
 
 def to_occ_ticker(contract_symbol: str) -> str:
