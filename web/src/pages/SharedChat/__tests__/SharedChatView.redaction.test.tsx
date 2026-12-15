@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient } from '@tanstack/react-query';
+import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { isSharedFileBodyQueryKey } from '@/lib/dalton/shareFileGuard';
@@ -44,8 +45,18 @@ vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
   return {
     ...actual,
-    Link: ({ children, to }: { children?: React.ReactNode; to: string }) => (
-      <a href={to}>{children}</a>
+    Link: ({
+      children,
+      to,
+      title,
+    }: {
+      children?: React.ReactNode;
+      to: string;
+      title?: string;
+    }) => (
+      <a href={to} title={title}>
+        {children}
+      </a>
     ),
   };
 });
@@ -989,5 +1000,49 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
     // Silent report-back turn 1 renders neither a user bubble nor an assistant bubble
     expect(container.querySelectorAll('[data-message-role="user"]')).toHaveLength(1);
     expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(1);
+  });
+
+  it('localizes shared conversation header, workspace files button, and read-only footer across en-US and zh-CN', async () => {
+    h.replayMock.mockImplementationOnce(async (_token, onEvent) => {
+      onEvent?.({ event: 'replay_done', thread_id: 'thread-i18n' });
+    });
+
+    const emptyTitleMeta: SharedThreadMetadata = {
+      ...makeMetadata(true),
+      workspace_name: '',
+      title: '',
+    };
+
+    try {
+      await i18n.changeLanguage('en-US');
+      const { rerender } = renderWithProviders(
+        <SharedChatView shareToken="tok-i18n" metadata={emptyTitleMeta} />,
+      );
+
+      expect(
+        await screen.findByRole('heading', { name: i18n.t('publish:sharedChat.defaultTitle') }),
+      ).toBeInTheDocument();
+      expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: i18n.t('chat.workspaceFiles') }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
+
+      await act(async () => {
+        await i18n.changeLanguage('zh-CN');
+      });
+      rerender(<SharedChatView shareToken="tok-i18n" metadata={emptyTitleMeta} />);
+
+      expect(
+        screen.getByRole('heading', { name: i18n.t('publish:sharedChat.defaultTitle') }),
+      ).toBeInTheDocument();
+      expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: i18n.t('chat.workspaceFiles') }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en-US');
+    }
   });
 });

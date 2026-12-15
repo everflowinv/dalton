@@ -108,9 +108,7 @@ async def _resolve_thread_title(
     title = _clean_title(fields.get("title"))
     if allow_files:
         return title or _clean_title(fields.get("workspace_name"))
-    if not title or title == share_redaction.DEFAULT_SHARED_TITLE:
-        return None
-    return title
+    return title or None
 
 
 async def _resolve_file_title(access: LinkAccess) -> str | None:

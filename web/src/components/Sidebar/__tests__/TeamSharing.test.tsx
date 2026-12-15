@@ -5,6 +5,7 @@ vi.mock('@/contexts/AuthContext', (importOriginal) => localAuthMock(importOrigin
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
+import i18n from '@/i18n';
 import { renderWithProviders, renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { LOCAL_USER_ID } from '@/config/localUser';
 import { queryKeys } from '@/lib/queryKeys';
@@ -620,6 +621,52 @@ describe('Dalton Team Sharing', () => {
       { queryClient },
     );
     expect(ownerResult.current.isReadOnly).toBe(false);
+  });
+
+  it('localizes colleague fallback ownerName in useTeamReadOnly across en-US and zh-CN', async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.workspaces.team(), {
+      members: [
+        {
+          user_id: 'u-anon',
+          email: '',
+          display_name: '',
+          workspaces: [
+            {
+              workspace_id: 'ws-anon-colleague',
+              user_id: 'u-anon',
+              owner_name: '',
+              owner_email: '',
+              name: 'Anonymous Colleague WS',
+              web_access: 'ro',
+            },
+          ],
+        },
+      ],
+    });
+    queryClient.setQueryData(queryKeys.user.me(), {
+      user_id: 'u-chao',
+      email: 'chao.yu@dalton.test',
+      name: 'Chao Yu',
+    });
+
+    try {
+      await i18n.changeLanguage('en-US');
+      const { result: enRes } = renderHookWithProviders(
+        () => useTeamReadOnly('ws-anon-colleague', undefined),
+        { queryClient },
+      );
+      expect(enRes.current.ownerName).toBe(i18n.t('dalton.sharing.colleagueFallback'));
+
+      await i18n.changeLanguage('zh-CN');
+      const { result: zhRes } = renderHookWithProviders(
+        () => useTeamReadOnly('ws-anon-colleague', undefined),
+        { queryClient },
+      );
+      expect(zhRes.current.ownerName).toBe(i18n.t('dalton.sharing.colleagueFallback'));
+    } finally {
+      await i18n.changeLanguage('en-US');
+    }
   });
 
   it('renders HtmlViewer in colleague teamReadOnly mode via sandboxed srcDoc without requesting owner-only credentials', () => {

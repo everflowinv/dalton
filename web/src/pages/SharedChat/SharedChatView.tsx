@@ -1,4 +1,3 @@
-import { BRAND_NAME } from '@/config/brand';
 import React, { useState, useEffect, useRef, useCallback, useMemo, useContext } from 'react'; // DALTON-HOOK(share-redaction)
 import { Link } from 'react-router';
 import { QueryClientContext } from '@tanstack/react-query'; // DALTON-HOOK(share-redaction)
@@ -22,7 +21,7 @@ import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggl
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
 import { toast } from '@/components/ui/use-toast';
 import {
   handleHistoryUserMessage,
@@ -46,6 +45,7 @@ import {
   createShareFileEpoch,
   isShareDowngradeActive,
   isShareDownloadHandled,
+  normalizeSharedThreadTitle,
   runGuardedShareCardDownload,
   runGuardedShareFileRead,
   type ShareDowngradeRecord,
@@ -874,21 +874,22 @@ export default function SharedChatView({
         {/* Top bar — matches ChatView's top bar exactly */}
         <div className={cn('flex items-center justify-between py-2 border-b min-w-0 shrink-0', isMobile ? 'px-2.5 gap-2' : 'px-4')} style={{ borderColor: 'var(--color-border-muted)' }}>
           <div className={cn('flex items-center min-w-0', isMobile ? 'gap-2 flex-1' : 'gap-4 shrink')}>
+            {/* DALTON-HOOK(i18n): localize shared conversation header labels */}
             <Link
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
-              title={`Back to ${BRAND_NAME}`}
+              title={t('publish:sharedChat.backToBrand')}
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
             {/* DALTON-HOOK(mobile-web): min-w-0 allows long workspace titles to truncate without pushing the file button off-screen */}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate min-w-0" style={{ color: 'var(--color-text-primary)' }}>
-              {metadata.workspace_name || metadata.title || 'Shared Conversation'}
+              {metadata.workspace_name || normalizeSharedThreadTitle(metadata.title) || t('publish:sharedChat.defaultTitle')}
             </h1>
             {loading && (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                Loading history...
+                {t('chat.loadingHistory')}
               </span>
             )}
           </div>
@@ -903,8 +904,9 @@ export default function SharedChatView({
                 aria-pressed={showFilePanel}
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
                 style={{ color: 'var(--color-text-primary)' }}
-                title="Workspace Files"
-                aria-label="Workspace Files"
+                // DALTON-HOOK(i18n): localize workspace files toggle title and aria-label
+                title={t('chat.workspaceFiles')}
+                aria-label={t('chat.workspaceFiles')}
               >
                 <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
@@ -933,7 +935,8 @@ export default function SharedChatView({
                         <span aria-hidden="true" className="shrink-0">
                           <Loader size={20} className="text-(--color-text-tertiary)" />
                         </span>
-                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>Loading conversation...</span>
+                        {/* DALTON-HOOK(i18n): localize shared conversation loading state */}
+                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('publish:sharedChat.loadingConversation')}</span>
                       </div>
                     ) : (
                       <WorkspaceProvider
@@ -999,18 +1002,23 @@ export default function SharedChatView({
                   }}
                 >
                   <div className="flex flex-col px-3 pt-3 pb-2 gap-2">
+                    {/* DALTON-HOOK(i18n): localize read-only shared conversation footer */}
                     <div
                       className="text-sm px-1 py-2"
                       style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      This is a read-only shared conversation
+                      {t('publish:sharedChat.readOnlyNotice')}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-                        Powered by{' '}
-                        <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }}>
-                          {BRAND_NAME}
-                        </Link>
+                        <Trans
+                          i18nKey="publish:sharedChat.poweredBy"
+                          components={{
+                            brandLink: (
+                              <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }} />
+                            ),
+                          }}
+                        />
                       </span>
                       <button
                         disabled

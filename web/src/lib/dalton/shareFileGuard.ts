@@ -376,3 +376,25 @@ export function getStaleThreadFilesGate(
   if (snapshot.isError) return 'failed';
   return 'loading';
 }
+
+/**
+ * Normalize a shared-thread title returned by the server by trimming
+ * surrounding whitespace while preserving real titles verbatim.
+ */
+export function normalizeSharedThreadTitle(title: string | null | undefined): string {
+  return title?.trim() ?? '';
+}
+
+/**
+ * Resolve the browser document title for a shared link: use the thread's own
+ * title when non-empty, otherwise fall back directly to `defaultThreadTitle`
+ * (never substituting `workspace_name`).
+ */
+export function resolveShareDocumentTitle(
+  data: { kind: string; title?: string | null } | undefined,
+  upstreamTitle: string,
+  defaultThreadTitle: string,
+): string {
+  if (!data || data.kind !== 'thread') return upstreamTitle;
+  return normalizeSharedThreadTitle(data.title) || defaultThreadTitle;
+}

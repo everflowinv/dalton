@@ -73,6 +73,7 @@ from src.dalton.integrations.constants import (
     GOOGLE_IDENTITY_SCOPES,
     GOOGLE_SCOPE_CALENDAR_EVENTS,
     GOOGLE_SCOPE_GMAIL_DRAFTS_CREATE,
+    INTEGRATION_CREDENTIALS_NAV_LABEL,
     OAUTH_STATE_TTL_SECONDS,
     PENDING_CONFIRMATION_TTL_SECONDS,
     build_integration_redirect_uri,
@@ -542,7 +543,7 @@ def _load_provider_oauth_credentials(provider: str) -> tuple[str, str]:
         group = get_credential_group("google_oauth")
         if not group.ready:
             raise IntegrationCredentialsNotReadyError(
-                "管理员尚未配置 Google OAuth 客户端凭据，请先在「部署设置 → 集成凭据」配置后再连接。",
+                f"管理员尚未配置 Google OAuth 客户端凭据，请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。",
                 details={"provider": "google", "group": "google_oauth", "source": group.source},
             )
         return (
@@ -553,7 +554,7 @@ def _load_provider_oauth_credentials(provider: str) -> tuple[str, str]:
         group = get_credential_group("feishu_app")
         if not group.ready:
             raise IntegrationCredentialsNotReadyError(
-                "管理员尚未配置飞书应用凭据，请先在「部署设置 → 集成凭据」配置后再连接。",
+                f"管理员尚未配置飞书应用凭据，请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。",
                 details={"provider": "feishu", "group": "feishu_app", "source": group.source},
             )
         return (

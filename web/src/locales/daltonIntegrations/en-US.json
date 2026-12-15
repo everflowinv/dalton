@@ -1,5 +1,161 @@
 {
   "personalCalendarWrite": {
     "appPermissionMissingBanner": "The Feishu app does not have calendar write permissions (calendar:calendar.event:create / update / delete) enabled and published yet. Do not retry; ask an administrator to enable and publish these 3 permissions in the Feishu Open Platform before trying again."
+  },
+  "card": {
+    "refreshLabel": "Refresh connection status",
+    "loading": "Loading personal connection status…",
+    "loadError": "Could not load personal connection status. Click Refresh in the top-right corner to try again."
+  },
+  "services": {
+    "feishuMailSubtitle": "Connect your personal Feishu Mail and view authorization status (read-only).",
+    "googleMailSubtitle": "Search and read your emails in private chats, and save drafts on demand.",
+    "calendarShort": "Calendar",
+    "mailShort": "Mail"
+  },
+  "providers": {
+    "google": "Google",
+    "feishu": "Feishu"
+  },
+  "status": {
+    "connected": "Connected",
+    "needsReauth": "Needs re-authorization",
+    "refreshAmbiguous": "Status unconfirmed",
+    "purging": "Clearing data",
+    "unavailable": "Unavailable",
+    "credentialsRequired": "Credentials required",
+    "setupRequired": "Setup required",
+    "available": "Ready to connect"
+  },
+  "badges": {
+    "historical": "Historical connection",
+    "trackerWriteGranted": "Earnings write granted",
+    "readOnlyGrant": "Read-only access"
+  },
+  "meta": {
+    "connectedAccount": "Connected account: {{email}}",
+    "lastSynced": "Last synced: {{time}}",
+    "clientRotated": "An admin updated the OAuth client. Click \"Re-authorize\" to reconnect in place and keep your conversation history.",
+    "reauthMissingMailScope": "Please re-authorize and check mail read permissions.",
+    "reauthMissingCalendarScope": "Please re-authorize and check \"Calendar events\" permissions.",
+    "reauthExpired": "This authorization has expired. Click \"Re-authorize\" to restore access.",
+    "refreshAmbiguous": "The last token refresh could not be confirmed. Click \"Re-authorize\" to restore a stable connection.",
+    "gmailPartialGrant": "Read-only access is granted. To create email drafts, re-authorize and check draft permissions.",
+    "langsmithDisabled": "Personal calendar is unavailable while call tracing is enabled on this deployment.",
+    "credentialsNotReady": "An admin needs to finish configuration in {{path}} before you can connect.",
+    "envNotReady": "An admin needs to finish configuring the public callback URL and server encryption before you can connect."
+  },
+  "trackerWrite": {
+    "optionTitle": "Also grant earnings calendar write access",
+    "optionDesc": "Allows the earnings sync job to maintain tracking events by requesting Google Calendar event write access when connecting.",
+    "readOnlyHint": "This connection is read-only. Click \"Also grant earnings calendar write access\" to add write permissions for the earnings sync job.",
+    "grantedHint": "Includes earnings calendar write access for the earnings sync job to maintain tracking events; disconnecting also revokes this permission."
+  },
+  "trackerCalendar": {
+    "saved": "Updated the earnings sub-calendar binding.",
+    "saveError": "Failed to save the earnings sub-calendar ID. Please try again later."
+  },
+  "actions": {
+    "connect": "Connect",
+    "reauthorize": "Re-authorize",
+    "grantTrackerWrite": "Also grant earnings calendar write access",
+    "switchAccount": "Switch account",
+    "disconnect": "Disconnect"
+  },
+  "callback": {
+    "connectedPartial": "Account connected (read-only access; re-authorize and check additional write permissions if needed).",
+    "connected": "Personal account connected.",
+    "missingScopesMail": "Select required mail read permissions during authorization, then click Connect again to finish.",
+    "missingScopesCalendar": "Select required calendar event permissions during authorization, then click Connect again to finish.",
+    "unexpectedWriteScopes": "Google returned unrequested write permissions, so this connection was not saved for safety. Revoke the old access on your Google account permissions page and connect again.",
+    "missingRefreshTokenOnSwitch": "Offline access must be granted again when switching accounts. Your previous connection was kept—please try switching again.",
+    "genericError": "Authorization did not complete. Click Connect to try again.",
+    "confirmed": "Sign-in identity confirmed and personal connection enabled.",
+    "confirmError": "Something went wrong while confirming authorization. Please start the connection again."
+  },
+  "switchBanner": {
+    "running": "Switched to the new account. Personal conversation data from the previous account is being cleared in the background.",
+    "completed": "Switched to the new account and cleared personal conversation data from the previous account.",
+    "unconfirmed": "Switched to the new account. Refresh later to confirm cleanup status for the previous account.",
+    "cancelled": "Account switch cancelled. Your existing connection was kept.",
+    "confirmError": "Could not confirm the account switch. Please start switching accounts again."
+  },
+  "disconnectBanner": {
+    "googleAllRunningLocal": "Disconnected all Google services. Cleaning up local personal data in the background; Google access will be revoked once cleanup finishes.",
+    "googleAllRetryableRemote": "Disconnected all Google services and cleared local personal data. Remote revocation at Google is pending retry.",
+    "googleAllPendingRemote": "Disconnected all Google services and cleared local personal data. Revoking access at Google in the background.",
+    "googleAllSuperseded": "Disconnected the previous Google services. A newer authorization was detected, so the older Google remote revocation was cancelled.",
+    "googleAllCompletedAndRevoked": "Disconnected all Google services, cleared local personal data, and revoked access at Google.",
+    "googleAllCompleted": "Disconnected all Google services and cleared local personal data.",
+    "googleAllUnconfirmed": "Disconnected all Google services, but remote revocation at Google has not been confirmed yet. Refresh later to check.",
+    "googleServiceRunningLocal": "Disconnected. Cleaning up related personal conversation data in the background.",
+    "googleServiceRetryableRemote": "Disconnected and cleared related personal data. Remote revocation at Google is pending retry.",
+    "googleServicePendingRemote": "Disconnected and cleared related personal data. Revoking access at Google in the background.",
+    "googleServiceSuperseded": "Disconnected the previous connection. A newer authorization was detected, so the older Google remote revocation was cancelled.",
+    "googleServiceCompletedAndRevoked": "Disconnected, cleared related personal data, and revoked access at Google.",
+    "googleServiceCompleted": "Disconnected and cleared related personal data.",
+    "googleServiceUnconfirmedRemote": "Disconnected, but remote revocation at Google has not been confirmed yet. Refresh later to check.",
+    "googleServiceUnconfirmedLocal": "Disconnected. Refresh later to confirm personal data cleanup status.",
+    "feishuAmbiguousNote": " Because the previous connection had an unconfirmed refresh state, Feishu may retain a refresh token for up to 30 days—we recommend removing the app authorization in the Feishu client.",
+    "feishuTokenSuffix": " Short-lived access tokens expire within 7,200 seconds, and you can remove the app authorization in the Feishu client anytime.",
+    "feishuRunning": "Disconnected Feishu locally. Cleaning up related personal conversation data in the background.",
+    "feishuCompleted": "Disconnected Feishu locally and cleared related personal conversation data.",
+    "feishuStarted": "Disconnected Feishu locally and started clearing related personal conversation data.",
+    "feishuUnconfirmed": "Disconnected Feishu locally. Refresh later to confirm related personal conversation data cleanup status."
+  },
+  "errors": {
+    "authorizeFailed": "Failed to start authorization. Confirm with an admin that credentials are configured and try again.",
+    "disconnectFailed": "Failed to disconnect. Please try again later.",
+    "disconnectAllGoogleFailed": "Failed to disconnect all Google services. Please try again later.",
+    "disconnectCleanupInProgress": "Previous disconnect cleanup is still in progress. Please wait a moment and try again.",
+    "googleAccountAlreadyConnected": "This Google account is already connected to another member.",
+    "feishuMailSendNotEnabled": "Feishu Mail currently supports read-only authorization only.",
+    "trackerCalendarOwnerOnly": "Only the account owner can configure the earnings sub-calendar.",
+    "missingRequiredScopes": "Required permissions were not granted. Please re-authorize and select all required permissions."
+  },
+  "purge": {
+    "sectionTitle": "Disconnect & remote revocation progress",
+    "statusRunningLocal": " — Clearing local {{provider}} personal conversation data",
+    "statusRetryableRemote": " — Local data cleared; {{provider}} remote revocation pending retry",
+    "statusPendingRemote": " — Local data cleared; revoking {{provider}} access in the background",
+    "statusLocalCompleted": " — Local {{provider}} personal data cleared",
+    "retryButton": "Retry remote revocation",
+    "retryTriggered": "Triggered a retry for Google remote revocation.",
+    "retryFailed": "Remote revocation retry has not completed yet. The system will keep retrying automatically."
+  },
+  "footer": {
+    "privacyNote": "Personal connection data is only used in your private conversations and is cleared automatically when you disconnect.",
+    "privacyPolicy": "Privacy policy"
+  },
+  "mcpConsent": {
+    "pageTitle": "{{brand}} Remote MCP Authorization",
+    "notFoundTitle": "Not found",
+    "notFoundDescription": "This page could not be found.",
+    "missingReqId": "Missing authorization request ID (req_id). Please start the connection again from your external client.",
+    "loadingDetails": "Loading authorization request…",
+    "clientHeading": "Requesting client",
+    "badgeCimd": "CIMD verified client",
+    "badgeDcr": "DCR self-asserted name",
+    "selfAssertedWarning": "Note: This client name was self-asserted during dynamic registration. Verify the callback destination below before authorizing.",
+    "clientMetadataUrl": "Client metadata URL (client_id)",
+    "redirectOriginLabel": "Callback destination (scheme / host / port)",
+    "accountHeading": "Authorizing account",
+    "tierAdmin": "Admin",
+    "tierInternal": "Internal member",
+    "tierExternal": "External account",
+    "externalAccountNote": "External accounts can only access your own workspaces and authorized research data, not internal team resources.",
+    "scopesHeading": "Select permissions to grant this client ({{selected}} / {{total}} selected):",
+    "scopeDescAgentRead": "View your workspaces, files, research task progress and results, published reports, watchlists, and holdings.",
+    "scopeDescDataRead": "Search authorized research documents, real-time quotes, financial statements, filings, and macro data.",
+    "scopeDescAgentRun": "Dispatch background research, company modeling, or personal automation tasks in your workspaces.",
+    "scopeDescWorkspaceWrite": "Create personal workspaces and create or update files inside your workspaces.",
+    "scopeDescOfflineAccess": "Active sessions renew automatically and can be disconnected anytime in Settings.",
+    "scopeRequired": "Keep at least one access scope selected.",
+    "scopeRequiredNotice": "Select at least one access scope before allowing the connection.",
+    "invalidRedirectUri": "The callback URL could not be verified. Please return to your client and start the connection again.",
+    "deny": "Deny",
+    "denying": "Denying…",
+    "approve": "Allow connection",
+    "approving": "Authorizing…"
   }
 }

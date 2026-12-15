@@ -5,6 +5,7 @@ import '@testing-library/jest-dom';
 import { QueryClient } from '@tanstack/react-query';
 import { Route, Routes } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
+import i18n from '@/i18n';
 import { queryKeys } from '@/lib/queryKeys';
 import * as sharedImageCache from '@/lib/dalton/sharedImageCache';
 import { isSharedFileBodyQueryKey } from '@/lib/dalton/shareFileGuard';
@@ -191,5 +192,71 @@ describe('SharePage revocation unmount and initial revalidation gating', () => {
       expect(screen.getByText('Sensitive replay body')).toBeInTheDocument();
     });
     expect(screen.queryByText("Couldn't load this link")).not.toBeInTheDocument();
+  });
+
+  it('localizes document.title for empty thread titles regardless of workspace_name and preserves real titles verbatim', async () => {
+    const previousTitle = document.title;
+    try {
+      await i18n.changeLanguage('zh-CN');
+
+      // 1. Empty title & non-empty workspace_name (wakeup-only share) -> localized defaultTitle, NOT workspace_name
+      const qcEmptyWithWorkspace = makeQueryClient();
+      h.getSharedMetadata.mockResolvedValueOnce({
+        ...makeThreadMetadata(false),
+        title: '',
+        workspace_name: 'Research',
+      });
+      const emptyWithWsView = renderSharePage(qcEmptyWithWorkspace, 'tok-title-empty-ws');
+      await screen.findByText('Sensitive replay body');
+      expect(document.title).toBe(i18n.t('publish:sharedChat.defaultTitle'));
+      expect(document.title).toBe('分享的对话');
+
+      // 2. Switching to en-US updates empty-title document.title to English defaultTitle
+      await act(async () => {
+        await i18n.changeLanguage('en-US');
+      });
+      expect(document.title).toBe('Shared Conversation');
+      emptyWithWsView.unmount();
+
+      // 3. Empty title & empty workspace_name -> localized zh-CN defaultTitle
+      await i18n.changeLanguage('zh-CN');
+      const qcEmpty = makeQueryClient();
+      h.getSharedMetadata.mockResolvedValueOnce({
+        ...makeThreadMetadata(false),
+        title: '',
+        workspace_name: '',
+      });
+      const emptyView = renderSharePage(qcEmpty, 'tok-title-empty');
+      await screen.findByText('Sensitive replay body');
+      expect(document.title).toBe('分享的对话');
+      emptyView.unmount();
+
+      // 4. Real title literally named "Shared Conversation" is preserved verbatim even in zh-CN
+      const qcLiteral = makeQueryClient();
+      h.getSharedMetadata.mockResolvedValueOnce({
+        ...makeThreadMetadata(true),
+        title: 'Shared Conversation',
+        workspace_name: 'Research',
+      });
+      const literalView = renderSharePage(qcLiteral, 'tok-title-literal');
+      await screen.findByText('Sensitive replay body');
+      expect(document.title).toBe('Shared Conversation');
+      literalView.unmount();
+
+      // 5. Real custom title is preserved verbatim
+      const qcReal = makeQueryClient();
+      h.getSharedMetadata.mockResolvedValueOnce({
+        ...makeThreadMetadata(false),
+        title: '请总结核心结论',
+        workspace_name: 'Research',
+      });
+      const realView = renderSharePage(qcReal, 'tok-title-real');
+      await screen.findByText('Sensitive replay body');
+      expect(document.title).toBe('请总结核心结论');
+      realView.unmount();
+    } finally {
+      document.title = previousTitle;
+      await i18n.changeLanguage('en-US');
+    }
   });
 });

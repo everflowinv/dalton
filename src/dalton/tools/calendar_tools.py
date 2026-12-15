@@ -55,6 +55,7 @@ from src.dalton.database.user_integrations import (
 from src.dalton.integrations.constants import (
     FEISHU_CALENDAR_SCOPES,
     PERSONAL_INTEGRATIONS_SETTINGS_PATH,
+    format_provider_credentials_missing_guidance,
     get_connector_spec,
 )
 from src.dalton.integrations.feishu_calendar import (
@@ -423,10 +424,7 @@ def _provider_not_ready_command(
     if tracing_blocked:
         msg = "当前部署开启了调用追踪，个人日历不可用。"
     elif missing_creds:
-        msg = (
-            f"当前部署已开启{names}功能，但管理员尚未在「部署设置 → 集成凭据」完成客户端凭据配置，"
-            f"暂无法自助连接，请联系管理员完成配置后再试。"
-        )
+        msg = format_provider_credentials_missing_guidance(names)
     else:
         msg = (
             f"当前部署已开启{names}功能，但管理员尚未完成公开回调地址或服务端加密配置，"

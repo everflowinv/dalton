@@ -228,6 +228,15 @@ DEFAULT_INTEGRATIONS_RETURN_TO = "/settings?tab=integrations"
 PERSONAL_INTEGRATIONS_SETTINGS_PATH = (
     f"{DEFAULT_INTEGRATIONS_RETURN_TO}#dalton-personal-integrations"
 )
+INTEGRATION_CREDENTIALS_NAV_LABEL = "团队管理 → 集成凭据"
+
+
+def format_provider_credentials_missing_guidance(names: str) -> str:
+    """Return admin-setup guidance when personal integration client credentials are missing."""
+    return (
+        f"当前部署已开启{names}功能，但管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成客户端凭据配置，"
+        f"暂无法自助连接，请联系管理员完成配置后再试。"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +392,7 @@ __all__ = [
     "GOOGLE_SCOPE_GMAIL_READONLY",
     "GOOGLE_SCOPE_OPENID",
     "HEALTH_SWEEP_INTERVAL_SECONDS",
+    "INTEGRATION_CREDENTIALS_NAV_LABEL",
     "OAUTH_STATE_TTL_SECONDS",
     "PENDING_CONFIRMATION_TTL_SECONDS",
     "PERSONAL_INTEGRATION_CONNECTOR_SPECS",
@@ -391,6 +401,7 @@ __all__ = [
     "SCOPE_EQUIVALENTS",
     "build_feishu_integration_events_url",
     "build_integration_redirect_uri",
+    "format_provider_credentials_missing_guidance",
     "get_connector_spec",
     "has_google_calendar_event_write_scope",
     "is_feishu_mail_write_scope",

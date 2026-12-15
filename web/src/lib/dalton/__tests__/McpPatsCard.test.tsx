@@ -132,25 +132,27 @@ describe('DaltonMcpPatsCard', () => {
       expect(mocks.get).toHaveBeenCalledWith('/api/v1/oauth/mcp/pats');
     });
 
-    // Open create form and verify default scopes are strictly agent:read and data:read.
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
+    // Open create form and verify default scopes are strictly agent:read and data:read,
+    // rendered through the unified CheckboxChoice primitive.
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
     const form = screen.getByTestId('mcp-pat-create-form');
     expect(form).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'agent:read' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'data:read' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'agent:run' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'workspace:write' })).not.toBeChecked();
+    expect(form.querySelectorAll('[data-slot="checkbox"]').length).toBe(4);
+    expect(screen.getByRole('checkbox', { name: /agent:read/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /data:read/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /agent:run/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /workspace:write/ })).not.toBeChecked();
 
     // Fill token name.
-    const nameInput = screen.getByLabelText(/Token name|令牌名称/i);
+    const nameInput = screen.getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel'));
     fireEvent.change(nameInput, { target: { value: 'Claude Code' } });
 
     // Choose 90 days expiry.
-    const expirySelect = screen.getByLabelText(/Expiration|有效期/i);
+    const expirySelect = screen.getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel'));
     fireEvent.change(expirySelect, { target: { value: '90' } });
 
     // Submit form with default scopes.
-    fireEvent.click(screen.getByRole('button', { name: /Create token|确认生成/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.createSubmit') }));
 
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledWith('/api/v1/oauth/mcp/pats', {
@@ -264,16 +266,16 @@ describe('DaltonMcpPatsCard', () => {
       expect(mocks.get).toHaveBeenCalledTimes(1);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
-    fireEvent.change(screen.getByLabelText(/Token name|令牌名称/i), {
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
+    fireEvent.change(screen.getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel')), {
       target: { value: 'SDK Forever' },
     });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'agent:run' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'workspace:write' }));
-    fireEvent.change(screen.getByLabelText(/Expiration|有效期/i), {
+    fireEvent.click(screen.getByRole('checkbox', { name: /agent:run/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /workspace:write/ }));
+    fireEvent.change(screen.getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel')), {
       target: { value: 'never' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Create token|确认生成/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.createSubmit') }));
 
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledWith('/api/v1/oauth/mcp/pats', {
@@ -291,17 +293,17 @@ describe('DaltonMcpPatsCard', () => {
       expect(mocks.get).toHaveBeenCalledTimes(1);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Create token|确认生成/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.createSubmit') }));
     expect(mocks.post).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText(/Token name|令牌名称/i), {
+    fireEvent.change(screen.getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel')), {
       target: { value: 'Empty Scopes' },
     });
     for (const scope of ['agent:read', 'data:read']) {
-      fireEvent.click(screen.getByRole('checkbox', { name: scope }));
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(scope) }));
     }
-    fireEvent.click(screen.getByRole('button', { name: /Create token|确认生成/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.createSubmit') }));
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
@@ -361,56 +363,56 @@ describe('DaltonMcpPatsCard', () => {
     });
 
     // Open form, mutate all fields, and cancel via the bottom form cancel button.
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
     let form = screen.getByTestId('mcp-pat-create-form');
-    fireEvent.change(within(form).getByLabelText(/Token name|令牌名称/i), {
+    fireEvent.change(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel')), {
       target: { value: 'Draft One' },
     });
-    fireEvent.click(within(form).getByRole('checkbox', { name: 'data:read' }));
-    fireEvent.click(within(form).getByRole('checkbox', { name: 'agent:run' }));
-    fireEvent.click(within(form).getByRole('checkbox', { name: 'workspace:write' }));
-    fireEvent.change(within(form).getByLabelText(/Expiration|有效期/i), {
+    fireEvent.click(within(form).getByRole('checkbox', { name: /data:read/ }));
+    fireEvent.click(within(form).getByRole('checkbox', { name: /agent:run/ }));
+    fireEvent.click(within(form).getByRole('checkbox', { name: /workspace:write/ }));
+    fireEvent.change(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel')), {
       target: { value: 'never' },
     });
 
-    fireEvent.click(within(form).getByRole('button', { name: /Cancel|取消/i }));
+    fireEvent.click(within(form).getByRole('button', { name: i18n.t('settings:dalton.mcpPats.cancel') }));
     expect(screen.queryByTestId('mcp-pat-create-form')).not.toBeInTheDocument();
 
     // Re-open and confirm form reset to only agent:read and data:read.
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
     form = screen.getByTestId('mcp-pat-create-form');
-    expect(within(form).getByLabelText(/Token name|令牌名称/i)).toHaveValue('');
-    expect(within(form).getByLabelText(/Expiration|有效期/i)).toHaveValue('30');
-    expect(within(form).getByRole('checkbox', { name: 'agent:read' })).toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'data:read' })).toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'agent:run' })).not.toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'workspace:write' })).not.toBeChecked();
+    expect(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel'))).toHaveValue('');
+    expect(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel'))).toHaveValue('30');
+    expect(within(form).getByRole('checkbox', { name: /agent:read/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /data:read/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /agent:run/ })).not.toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /workspace:write/ })).not.toBeChecked();
 
     // Mutate fields again and cancel via the header toggle cancel button.
-    fireEvent.change(within(form).getByLabelText(/Token name|令牌名称/i), {
+    fireEvent.change(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel')), {
       target: { value: 'Draft Two' },
     });
-    fireEvent.click(within(form).getByRole('checkbox', { name: 'agent:run' }));
-    fireEvent.click(within(form).getByRole('checkbox', { name: 'workspace:write' }));
-    fireEvent.change(within(form).getByLabelText(/Expiration|有效期/i), {
+    fireEvent.click(within(form).getByRole('checkbox', { name: /agent:run/ }));
+    fireEvent.click(within(form).getByRole('checkbox', { name: /workspace:write/ }));
+    fireEvent.change(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel')), {
       target: { value: '90' },
     });
 
-    const cancelButtons = screen.getAllByRole('button', { name: /Cancel|取消/i });
+    const cancelButtons = screen.getAllByRole('button', { name: i18n.t('settings:dalton.mcpPats.cancel') });
     const headerCancel = cancelButtons.find((btn) => !form.contains(btn));
     expect(headerCancel).toBeDefined();
     fireEvent.click(headerCancel!);
     expect(screen.queryByTestId('mcp-pat-create-form')).not.toBeInTheDocument();
 
     // Re-open again and confirm only agent:read and data:read are checked.
-    fireEvent.click(screen.getByRole('button', { name: /New token|生成令牌/i }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
     form = screen.getByTestId('mcp-pat-create-form');
-    expect(within(form).getByLabelText(/Token name|令牌名称/i)).toHaveValue('');
-    expect(within(form).getByLabelText(/Expiration|有效期/i)).toHaveValue('30');
-    expect(within(form).getByRole('checkbox', { name: 'agent:read' })).toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'data:read' })).toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'agent:run' })).not.toBeChecked();
-    expect(within(form).getByRole('checkbox', { name: 'workspace:write' })).not.toBeChecked();
+    expect(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel'))).toHaveValue('');
+    expect(within(form).getByLabelText(i18n.t('settings:dalton.mcpPats.expiryLabel'))).toHaveValue('30');
+    expect(within(form).getByRole('checkbox', { name: /agent:read/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /data:read/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /agent:run/ })).not.toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /workspace:write/ })).not.toBeChecked();
   });
 
   it('distinguishes 401 re-login, 403 permission, and account_suspended status messages in both languages', async () => {
@@ -498,18 +500,26 @@ describe('DaltonMcpPatsCard', () => {
           client_name: 'Claude Code',
           registration_source: 'dcr',
           resource: 'https://dalton.example/mcp',
-          scopes: [{ scope: 'agent:read', label: 'Read', description: 'Read access' }],
+          scopes: [
+            {
+              scope: 'agent:read',
+              label: '读取智能体与工作区状态',
+              description: '查看您的工作区列表、文件、研究任务进度与结果、已发布报告、自选股与持仓。',
+            },
+          ],
           user: { user_id: 'u1', email: 'a@example.com', tier: 'internal' },
         },
       });
     mocks.post.mockRejectedValueOnce({ response: { status: 409 } });
     const consentSubmit = renderConsentPage('/oauth/mcp/consent?req_id=req-submit-1');
-    const approveBtn = await screen.findByRole('button', { name: '允许连接' });
+    const approveBtn = await screen.findByRole('button', {
+      name: i18n.t('daltonIntegrations:mcpConsent.approve'),
+    });
+    expect(consentSubmit.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(consentSubmit.container.querySelector('[data-slot="checkbox"]')).toBeInTheDocument();
     fireEvent.click(approveBtn);
     expect(
-      await screen.findByText(
-        'This authorization request has already been handled. Please check the connection status in your client.',
-      ),
+      await screen.findByText(i18n.t('settings:dalton.mcpConsent.requestHandled')),
     ).toBeInTheDocument();
     consentSubmit.unmount();
 
@@ -612,9 +622,98 @@ describe('DaltonMcpPatsCard', () => {
       ),
     );
     expect(
-      await screen.findByText('Client disconnected. Previous access tokens have been revoked.'),
+      await screen.findByText(i18n.t('settings:dalton.mcpGrants.revokedNotice')),
     ).toBeInTheDocument();
     expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    view.unmount();
+  });
+
+  it('renders OAuthMcpConsentPage in English and Chinese with localized scope labels and descriptions', async () => {
+    await i18n.changeLanguage('en-US');
+    mocks.get
+      .mockResolvedValueOnce({ status: 200, data: { resource: 'https://dalton.example/mcp' } })
+      .mockResolvedValueOnce({
+        data: {
+          req_id: 'req-i18n-1',
+          client_id: 'client-dcr',
+          client_name: 'Cursor',
+          registration_source: 'dcr',
+          redirect_uri_origin: 'http://127.0.0.1:4321',
+          resource: 'https://dalton.example/mcp',
+          // Mirror real backend SCOPE_DESCRIPTIONS (Chinese strings) plus one unknown scope.
+          scopes: [
+            {
+              scope: 'agent:read',
+              label: '读取智能体与工作区状态',
+              description: '查看您的工作区列表、文件、研究任务进度与结果、已发布报告、自选股与持仓。',
+            },
+            {
+              scope: 'offline_access',
+              label: '保持长期授权连接',
+              description: '连续使用会自动续期，可随时在设置里断开。',
+            },
+            {
+              scope: 'custom:future',
+              label: 'Future custom permission',
+              description: 'Raw description from API for an unknown scope.',
+            },
+          ],
+          user: { user_id: 'u1', email: 'ext@example.com', tier: 'external' },
+        },
+      });
+
+    const view = renderConsentPage('/oauth/mcp/consent?req_id=req-i18n-1');
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:mcpConsent.clientHeading')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: i18n.t('daltonIntegrations:mcpConsent.pageTitle') }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('daltonIntegrations:mcpConsent.badgeDcr'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('daltonIntegrations:mcpConsent.tierExternal'))).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.externalAccountNote')),
+    ).toBeInTheDocument();
+    // Known scopes resolve to English labels & descriptions despite Chinese API payload
+    expect(screen.getByText('Read workspaces & tasks')).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.scopeDescAgentRead')),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Auto-renew while active')).toBeInTheDocument();
+    expect(
+      screen.getAllByText(i18n.t('daltonIntegrations:mcpConsent.scopeDescOfflineAccess')),
+    ).toHaveLength(1);
+    // Unknown scope falls back to API label & description
+    expect(screen.getByText('Future custom permission')).toBeInTheDocument();
+    expect(
+      screen.getByText('Raw description from API for an unknown scope.'),
+    ).toBeInTheDocument();
+    expect(view.container.querySelector('[data-slot="checkbox"]')).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // Unchecking the only resource scope shows localized warning notice
+    fireEvent.click(screen.getByRole('checkbox', { name: /agent:read/ }));
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.scopeRequiredNotice')),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN');
+    });
+    expect(
+      screen.getByRole('heading', { name: i18n.t('daltonIntegrations:mcpConsent.pageTitle') }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('daltonIntegrations:mcpConsent.tierExternal'))).toBeInTheDocument();
+    expect(screen.getByText('读取工作区与任务')).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.scopeDescAgentRead')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(i18n.t('daltonIntegrations:mcpConsent.scopeDescOfflineAccess')),
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:mcpConsent.approve') }),
+    ).toBeDisabled();
     view.unmount();
   });
 });

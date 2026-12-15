@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { ApiError } from '@/api/client';
 import { getPrivacyUrl } from '@/config/supportLinks';
 import { Button } from '@/components/ui/button';
+import { CheckboxChoice } from '@/components/ui/choice';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Select } from '@/components/ui/select';
@@ -27,6 +29,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { isDesktopShell } from '@/lib/desktop';
 import { formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
+import { GROUPS, SECTIONS } from '../../sections';
 import {
   authorizePersonalIntegration,
   confirmPersonalIntegration,
@@ -74,34 +77,30 @@ interface DisconnectDialogState {
   hasGoogleSibling: boolean;
 }
 
+type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
+
 const SERVICE_META: Record<
   `${PersonalIntegrationProvider}:${PersonalIntegrationService}`,
-  { title: string; titleKey: string; subtitle: string; subtitleKey?: string; capability: CapabilityId }
+  { titleKey: string; descriptionKey: string; capability: CapabilityId }
 > = {
   'google:calendar': {
-    title: 'Google 日历',
     titleKey: 'settings:dalton.personalIntegrations.services.googleCalendar',
-    subtitle: '',
-    subtitleKey: 'settings:dalton.personalCalendarWrite.serviceSubtitle',
+    descriptionKey: 'settings:dalton.personalCalendarWrite.serviceSubtitle',
     capability: 'google_calendar',
   },
   'feishu:calendar': {
-    title: '飞书日历',
     titleKey: 'settings:dalton.personalIntegrations.services.feishuCalendar',
-    subtitle: '',
-    subtitleKey: 'settings:dalton.personalCalendarWrite.serviceSubtitle',
+    descriptionKey: 'settings:dalton.personalCalendarWrite.serviceSubtitle',
     capability: 'feishu_calendar',
   },
   'feishu:mail': {
-    title: '飞书邮箱',
     titleKey: 'settings:dalton.personalIntegrations.services.feishuMail',
-    subtitle: '连接本人飞书邮箱并查看授权状态（当前为只读授权）。',
+    descriptionKey: 'daltonIntegrations:services.feishuMailSubtitle',
     capability: 'feishu_mail',
   },
   'google:mail': {
-    title: 'Gmail',
     titleKey: 'settings:dalton.personalIntegrations.services.googleMail',
-    subtitle: '在私密对话中检索和阅读本人邮件，并可按需保存邮件草稿。',
+    descriptionKey: 'daltonIntegrations:services.googleMailSubtitle',
     capability: 'google_gmail',
   },
 };
@@ -127,6 +126,7 @@ function resolveGoogleDisconnectBanner(
     remoteMode?: 'remote_if_sole' | 'local_only';
     allowOmittedRemoteAsLocalDone?: boolean;
   },
+  t: TranslateFn,
 ): { tone: 'info' | 'success' | 'warning' | 'error'; text: string } {
   const hasRunningLocal =
     Boolean(opts.hasPurgingConn) || purges.some((p) => p.local_purge_status === 'running');
@@ -158,73 +158,73 @@ function resolveGoogleDisconnectBanner(
     if (hasRunningLocal) {
       return {
         tone: 'info',
-        text: '已断开全部 Google 服务，正在后台清理关联本地个人数据，清理完成后将自动撤销 Google 授权。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllRunningLocal'),
       };
     }
     if (hasRetryableRemote) {
       return {
         tone: 'warning',
-        text: '已断开全部 Google 服务，关联本地个人数据已清理完成，Google 远端撤销待重试。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllRetryableRemote'),
       };
     }
     if (hasPendingRemote) {
       return {
         tone: 'info',
-        text: '已断开全部 Google 服务，关联本地个人数据已清理完成，正在后台撤销 Google 授权。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllPendingRemote'),
       };
     }
     if (anyRemoteSuperseded) {
       return {
         tone: 'info',
-        text: '已断开原 Google 服务，因检测到新的授权，旧的 Google 远端撤销任务已终止。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllSuperseded'),
       };
     }
     if (allLocalCompleted && allRemoteTerminalOk && anyRemoteSucceeded) {
       return {
         tone: 'success',
-        text: '已断开全部 Google 服务，关联本地个人数据已清理完成，Google 授权已撤销。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllCompletedAndRevoked'),
       };
     }
     if ((allLocalCompleted && (allRemoteNotApplicable || allRemoteOmitted)) || (opts.allowOmittedRemoteAsLocalDone && purges.length === 0)) {
       return {
         tone: 'success',
-        text: '已断开全部 Google 服务，关联本地个人数据已清理完成。',
+        text: t('daltonIntegrations:disconnectBanner.googleAllCompleted'),
       };
     }
     return {
       tone: 'info',
-      text: '已断开全部 Google 服务，暂未收到 Google 远端撤销的明确确认结果，请稍后刷新查看。',
+      text: t('daltonIntegrations:disconnectBanner.googleAllUnconfirmed'),
     };
   }
 
   if (hasRunningLocal) {
     return {
       tone: 'info',
-      text: '已断开连接，正在后台清理关联对话个人数据。',
+      text: t('daltonIntegrations:disconnectBanner.googleServiceRunningLocal'),
     };
   }
   if (hasRetryableRemote) {
     return {
       tone: 'warning',
-      text: '已断开连接，关联个人数据已清理完成，Google 远端撤销待重试。',
+      text: t('daltonIntegrations:disconnectBanner.googleServiceRetryableRemote'),
     };
   }
   if (hasPendingRemote) {
     return {
       tone: 'info',
-      text: '已断开连接，关联个人数据已清理完成，正在后台撤销 Google 授权。',
+      text: t('daltonIntegrations:disconnectBanner.googleServicePendingRemote'),
     };
   }
   if (anyRemoteSuperseded) {
     return {
       tone: 'info',
-      text: '已断开原连接，因检测到新的授权，旧的 Google 远端撤销任务已终止。',
+      text: t('daltonIntegrations:disconnectBanner.googleServiceSuperseded'),
     };
   }
   if (allLocalCompleted && allRemoteTerminalOk && anyRemoteSucceeded) {
     return {
       tone: 'success',
-      text: '已断开连接，关联个人数据已清理完成，Google 授权已撤销。',
+      text: t('daltonIntegrations:disconnectBanner.googleServiceCompletedAndRevoked'),
     };
   }
   if (
@@ -233,45 +233,46 @@ function resolveGoogleDisconnectBanner(
   ) {
     return {
       tone: 'success',
-      text: '已断开连接，关联个人数据已清理完成。',
+      text: t('daltonIntegrations:disconnectBanner.googleServiceCompleted'),
     };
   }
   return {
     tone: 'info',
     text:
       opts.remoteMode === 'remote_if_sole'
-        ? '已断开连接，暂未收到 Google 远端撤销的明确确认结果，请稍后刷新查看。'
-        : '已断开连接，请稍后刷新确认关联个人数据清理状态。',
+        ? t('daltonIntegrations:disconnectBanner.googleServiceUnconfirmedRemote')
+        : t('daltonIntegrations:disconnectBanner.googleServiceUnconfirmedLocal'),
   };
 }
 
 function statusBadgeMeta(
   conn: PersonalIntegrationConnection | undefined,
   connector: PersonalIntegrationConnectorInfo | undefined,
+  t: TranslateFn,
 ): { label: string; tone: 'success' | 'warning' | 'accent' | 'neutral' } {
   if (conn) {
     switch (conn.status) {
       case 'connected':
-        return { label: '已连接', tone: 'success' };
+        return { label: t('daltonIntegrations:status.connected'), tone: 'success' };
       case 'needs_reauth':
-        return { label: '需重新授权', tone: 'warning' };
+        return { label: t('daltonIntegrations:status.needsReauth'), tone: 'warning' };
       case 'refresh_ambiguous':
-        return { label: '状态待确认', tone: 'warning' };
+        return { label: t('daltonIntegrations:status.refreshAmbiguous'), tone: 'warning' };
       case 'disconnect_pending':
       case 'revoked_purging':
-        return { label: '正在清理数据', tone: 'accent' };
+        return { label: t('daltonIntegrations:status.purging'), tone: 'accent' };
     }
   }
   if (connector && connector.langsmith_tracing_enabled) {
-    return { label: '不可用', tone: 'warning' };
+    return { label: t('daltonIntegrations:status.unavailable'), tone: 'warning' };
   }
   if (connector && !connector.credentials_ready) {
-    return { label: '待配置凭据', tone: 'neutral' };
+    return { label: t('daltonIntegrations:status.credentialsRequired'), tone: 'neutral' };
   }
   if (connector && !connector.ready) {
-    return { label: '待完成环境配置', tone: 'warning' };
+    return { label: t('daltonIntegrations:status.setupRequired'), tone: 'warning' };
   }
-  return { label: '可连接', tone: 'neutral' };
+  return { label: t('daltonIntegrations:status.available'), tone: 'neutral' };
 }
 
 const GOOGLE_CALENDAR_WRITE_SCOPES = new Set([
@@ -306,6 +307,104 @@ function extractApiErrorData(err: unknown): Record<string, unknown> | null {
     return data;
   }
   return null;
+}
+
+const DEPLOYMENT_CREDENTIALS_SECTION_LABEL_KEY = SECTIONS.deploymentCredentials.labelKey;
+
+function formatCredentialsNotReady(t: TFunction): string {
+  const groupKey = GROUPS.find((group) => group.sections.includes('deploymentCredentials'))?.labelKey;
+  const section = t(DEPLOYMENT_CREDENTIALS_SECTION_LABEL_KEY);
+  const path = groupKey ? `${t(groupKey)} → ${section}` : section;
+  return t('daltonIntegrations:meta.credentialsNotReady', { path });
+}
+
+const PERSONAL_INTEGRATION_ERROR_CODE_KEYS: Record<string, { messageKey: string }> = {
+  unexpected_write_scopes: {
+    messageKey: 'daltonIntegrations:callback.unexpectedWriteScopes',
+  },
+  missing_refresh_token_on_account_switch: {
+    messageKey: 'daltonIntegrations:callback.missingRefreshTokenOnSwitch',
+  },
+  calendar_write_app_permission_missing: {
+    messageKey: 'daltonIntegrations:personalCalendarWrite.appPermissionMissingBanner',
+  },
+  invalid_or_expired_confirmation: {
+    messageKey: 'daltonIntegrations:callback.confirmError',
+  },
+  account_switch_state_changed: {
+    messageKey: 'daltonIntegrations:switchBanner.confirmError',
+  },
+  disconnect_cleanup_in_progress: {
+    messageKey: 'daltonIntegrations:errors.disconnectCleanupInProgress',
+  },
+  revoke_in_progress: {
+    messageKey: 'daltonIntegrations:errors.disconnectCleanupInProgress',
+  },
+  google_account_already_connected: {
+    messageKey: 'daltonIntegrations:errors.googleAccountAlreadyConnected',
+  },
+  feishu_mail_send_not_enabled: {
+    messageKey: 'daltonIntegrations:errors.feishuMailSendNotEnabled',
+  },
+  tracker_calendar_write_owner_only: {
+    messageKey: 'daltonIntegrations:errors.trackerCalendarOwnerOnly',
+  },
+  missing_required_scopes: {
+    messageKey: 'daltonIntegrations:errors.missingRequiredScopes',
+  },
+};
+
+function resolvePersonalIntegrationError(
+  err: unknown,
+  fallback: string,
+  t: TFunction,
+): string {
+  const payload = extractApiErrorData(err);
+  const code = typeof payload?.code === 'string' ? payload.code : undefined;
+  if (!code) return fallback;
+  if (code === 'personal_integrations_not_ready') {
+    const detailsObj =
+      payload?.details && typeof payload.details === 'object'
+        ? (payload.details as Record<string, unknown>)
+        : null;
+    const rawMissing = Array.isArray(payload?.missing)
+      ? payload.missing
+      : Array.isArray(detailsObj?.missing)
+        ? detailsObj.missing
+        : [];
+    const missing = rawMissing.filter((item): item is string => typeof item === 'string');
+    if (
+      payload?.reason === 'langsmith_tracing_enabled' ||
+      missing.includes('langsmith_tracing_disabled')
+    ) {
+      return t('daltonIntegrations:meta.langsmithDisabled');
+    }
+    if (
+      missing.includes('oauth_credentials') ||
+      detailsObj?.group === 'google_oauth' ||
+      detailsObj?.group === 'feishu_app'
+    ) {
+      return formatCredentialsNotReady(t);
+    }
+    if (
+      missing.some(
+        (m) => m === 'encryption_key' || m === 'public_app_url' || m.startsWith('redirect_uri:'),
+      )
+    ) {
+      return t('daltonIntegrations:meta.envNotReady');
+    }
+    return formatCredentialsNotReady(t);
+  }
+  return personalIntegrationErrorMessage(code, t) ?? fallback;
+}
+
+/** Localized message for a known personal-integration error code (API errors and OAuth callbacks). */
+function personalIntegrationErrorMessage(code: string | null | undefined, t: TFunction): string | undefined {
+  const mapped =
+    code && Object.hasOwn(PERSONAL_INTEGRATION_ERROR_CODE_KEYS, code)
+      ? PERSONAL_INTEGRATION_ERROR_CODE_KEYS[code]
+      : undefined;
+  return mapped ? t(mapped.messageKey) : undefined;
 }
 
 function resolvePrivacyPolicyUrl(profile: string): string | null {
@@ -403,41 +502,32 @@ export function PersonalIntegrationsCard() {
       setBanner({
         tone: 'success',
         text: partialGrant
-          ? '已连接账号（当前为只读授权，如需额外写入权限可重新授权并勾选）。'
-          : '已成功连接个人账号。',
+          ? t('daltonIntegrations:callback.connectedPartial')
+          : t('daltonIntegrations:callback.connected'),
       });
       invalidate();
       return;
     }
 
     if (status === 'error') {
+      const mappedError = personalIntegrationErrorMessage(errorCode, t);
       if (errorCode === 'missing_required_scopes') {
         setBanner({
           tone: 'warning',
           text:
             cbService === 'mail'
-              ? '授权时请勾选「邮箱读取」等基础权限，重新点击连接即可完成配置。'
-              : '授权时请勾选「日历事件」等基础权限，重新点击连接即可完成配置。',
+              ? t('daltonIntegrations:callback.missingScopesMail')
+              : t('daltonIntegrations:callback.missingScopesCalendar'),
         });
-      } else if (errorCode === 'unexpected_write_scopes') {
+      } else if (mappedError) {
         setBanner({
           tone: 'warning',
-          text: 'Google 返回了未请求的写入权限，为安全起见本次连接未保存；请先在 Google 账号权限页撤销旧授权后再重新连接。',
-        });
-      } else if (errorCode === 'missing_refresh_token_on_account_switch') {
-        setBanner({
-          tone: 'warning',
-          text: '换账号时需重新授予离线访问权限，已保持原账号连接，请重试换账号。',
-        });
-      } else if (errorCode === 'calendar_write_app_permission_missing') {
-        setBanner({
-          tone: 'warning',
-          text: t('daltonIntegrations:personalCalendarWrite.appPermissionMissingBanner'),
+          text: mappedError,
         });
       } else {
         setBanner({
           tone: 'warning',
-          text: '本次授权尚未完成，请重新点击连接后再试。',
+          text: t('daltonIntegrations:callback.genericError'),
         });
       }
       invalidate();
@@ -455,7 +545,7 @@ export function PersonalIntegrationsCard() {
             confirm_account_switch: false,
           });
           if (res.status === 'connected') {
-            setBanner({ tone: 'success', text: '已确认登录身份并启用个人连接。' });
+            setBanner({ tone: 'success', text: t('daltonIntegrations:callback.confirmed') });
             invalidate();
           } else if (res.status === 'account_switch_confirmation_required') {
             setPendingSwitch({
@@ -488,15 +578,16 @@ export function PersonalIntegrationsCard() {
           }
           setBanner({
             tone: 'error',
-            text:
-              typeof payload?.message === 'string'
-                ? payload.message
-                : '确认授权时出现问题，请重新发起连接。',
+            text: resolvePersonalIntegrationError(
+              err,
+              t('daltonIntegrations:callback.confirmError'),
+              t,
+            ),
           });
         }
       })();
     }
-  }, []);
+  }, [t]);
 
   const saveTrackerCalendarMutation = useMutation({
     mutationFn: async (calendarId: string) => {
@@ -511,17 +602,19 @@ export function PersonalIntegrationsCard() {
       });
       setBanner({
         tone: 'success',
-        text: '已更新专用财报子日历绑定配置。',
+        text: t('daltonIntegrations:trackerCalendar.saved'),
       });
       invalidate();
     },
     onError: (err: unknown) => {
-      const dataObj = extractApiErrorData(err);
-      const message =
-        typeof dataObj?.message === 'string'
-          ? dataObj.message
-          : '保存财报子日历 ID 失败，请稍后重试。';
-      setBanner({ tone: 'error', text: message });
+      setBanner({
+        tone: 'error',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:trackerCalendar.saveError'),
+          t,
+        ),
+      });
     },
   });
 
@@ -608,13 +701,13 @@ export function PersonalIntegrationsCard() {
       clearRedirectGuard();
       setIsRedirecting(false);
       setPreSwitchTarget(null);
-      const payload = extractApiErrorData(err);
       setBanner({
         tone: 'warning',
-        text:
-          typeof payload?.message === 'string'
-            ? payload.message
-            : '发起授权失败，请确认管理员已完成凭据配置后重试。',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:errors.authorizeFailed'),
+          t,
+        ),
       });
     },
   });
@@ -643,7 +736,7 @@ export function PersonalIntegrationsCard() {
       if (res.status === 'connected') {
         setBanner({
           tone: 'success',
-          text: '已切换为新账号，原账号留下的对话个人数据正在后台清理。',
+          text: t('daltonIntegrations:switchBanner.running'),
           tracking: {
             kind: 'switch',
             provider: res.provider,
@@ -653,18 +746,18 @@ export function PersonalIntegrationsCard() {
           },
         });
       } else if (res.status === 'cancelled') {
-        setBanner({ tone: 'info', text: '已取消换账号，继续保留原账号连接。' });
+        setBanner({ tone: 'info', text: t('daltonIntegrations:switchBanner.cancelled') });
       }
       invalidate();
     },
     onError: (err) => {
-      const payload = extractApiErrorData(err);
       setBanner({
         tone: 'error',
-        text:
-          typeof payload?.message === 'string'
-            ? payload.message
-            : '换账号确认失败，请重新发起换账号。',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:switchBanner.confirmError'),
+          t,
+        ),
       });
     },
   });
@@ -695,17 +788,16 @@ export function PersonalIntegrationsCard() {
       if (provider === 'feishu') {
         const ambiguousNote =
           prevStatus === 'refresh_ambiguous'
-            ? ' 此前连接处于待确认刷新状态，飞书侧可能留存最长 30 天刷新令牌，建议前往飞书客户端移除应用授权。'
+            ? t('daltonIntegrations:disconnectBanner.feishuAmbiguousNote')
             : '';
         const feishuSuffix =
-          '短期访问令牌最长在 7,200 秒内自然失效，可随时在飞书客户端移除应用授权。' +
-          ambiguousNote;
+          t('daltonIntegrations:disconnectBanner.feishuTokenSuffix') + ambiguousNote;
         const purgeSentence =
           localPurgeStatus === 'running'
-            ? '已在本地断开飞书连接，正在后台清理相关对话个人数据。'
+            ? t('daltonIntegrations:disconnectBanner.feishuRunning')
             : localPurgeStatus === 'completed' || localPurgeStatus === 'not_required'
-              ? '已在本地断开飞书连接，相关对话个人数据已清理完成。'
-              : '已在本地断开飞书连接并启动关联对话个人数据清理。';
+              ? t('daltonIntegrations:disconnectBanner.feishuCompleted')
+              : t('daltonIntegrations:disconnectBanner.feishuStarted');
         setBanner({
           tone: 'info',
           text: purgeSentence + feishuSuffix,
@@ -736,6 +828,7 @@ export function PersonalIntegrationsCard() {
             remoteMode: mode,
             allowOmittedRemoteAsLocalDone: true,
           },
+          t,
         );
         const needsTracking =
           localPurgeStatus === 'running' ||
@@ -759,13 +852,13 @@ export function PersonalIntegrationsCard() {
       invalidate();
     },
     onError: (err) => {
-      const payload = extractApiErrorData(err);
       setBanner({
         tone: 'error',
-        text:
-          typeof payload?.message === 'string'
-            ? payload.message
-            : '断开连接失败，请稍后重试。',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:errors.disconnectFailed'),
+          t,
+        ),
       });
     },
   });
@@ -791,11 +884,16 @@ export function PersonalIntegrationsCard() {
               remoteMode: 'remote_if_sole',
             }
           : undefined;
-      const resolved = resolveGoogleDisconnectBanner('provider_all', purges, {
-        allTrackedFound: true,
-        remoteMode: 'remote_if_sole',
-        allowOmittedRemoteAsLocalDone: true,
-      });
+      const resolved = resolveGoogleDisconnectBanner(
+        'provider_all',
+        purges,
+        {
+          allTrackedFound: true,
+          remoteMode: 'remote_if_sole',
+          allowOmittedRemoteAsLocalDone: true,
+        },
+        t,
+      );
       setBanner({
         ...resolved,
         tracking,
@@ -803,13 +901,13 @@ export function PersonalIntegrationsCard() {
       invalidate();
     },
     onError: (err) => {
-      const payload = extractApiErrorData(err);
       setBanner({
         tone: 'error',
-        text:
-          typeof payload?.message === 'string'
-            ? payload.message
-            : '断开全部 Google 服务失败，请稍后重试。',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:errors.disconnectAllGoogleFailed'),
+          t,
+        ),
       });
     },
   });
@@ -817,17 +915,17 @@ export function PersonalIntegrationsCard() {
   const retryRevokeMutation = useMutation({
     mutationFn: (purgeId: string) => retryPersonalIntegrationRevoke(purgeId),
     onSuccess: () => {
-      setBanner({ tone: 'success', text: '已触发 Google 远端撤销重试。' });
+      setBanner({ tone: 'success', text: t('daltonIntegrations:purge.retryTriggered') });
       invalidate();
     },
     onError: (err) => {
-      const payload = extractApiErrorData(err);
       setBanner({
         tone: 'warning',
-        text:
-          typeof payload?.message === 'string'
-            ? payload.message
-            : '远端撤销重试暂未完成，系统会继续自动重试。',
+        text: resolvePersonalIntegrationError(
+          err,
+          t('daltonIntegrations:purge.retryFailed'),
+          t,
+        ),
       });
     },
   });
@@ -869,13 +967,11 @@ export function PersonalIntegrationsCard() {
           key: k,
           provider: k.split(':')[0] as PersonalIntegrationProvider,
           service,
-          title: meta.title,
+          title: t(meta.titleKey),
           subtitle:
             service === 'calendar' && !liveCapOn
               ? t('settings:dalton.personalCalendarWrite.serviceSubtitleReadOnly')
-              : meta.subtitleKey
-                ? t(meta.subtitleKey)
-                : meta.subtitle,
+              : t(meta.descriptionKey),
           capOn,
           liveCapOn,
           connector,
@@ -963,29 +1059,34 @@ export function PersonalIntegrationsCard() {
       );
 
     if (tracking.kind === 'provider_all') {
-      return resolveGoogleDisconnectBanner('provider_all', trackedPurges, {
-        allTrackedFound,
-        hasPurgingConn,
-        remoteMode: tracking.remoteMode,
-      });
+      return resolveGoogleDisconnectBanner(
+        'provider_all',
+        trackedPurges,
+        {
+          allTrackedFound,
+          hasPurgingConn,
+          remoteMode: tracking.remoteMode,
+        },
+        t,
+      );
     }
 
     if (tracking.kind === 'switch') {
       if (hasRunningLocal) {
         return {
           tone: 'info',
-          text: '已切换为新账号，原账号留下的对话个人数据正在后台清理。',
+          text: t('daltonIntegrations:switchBanner.running'),
         };
       }
       if (allLocalCompleted) {
         return {
           tone: 'success',
-          text: '已切换为新账号，原账号留下的对话个人数据已清理完成。',
+          text: t('daltonIntegrations:switchBanner.completed'),
         };
       }
       return {
         tone: 'info',
-        text: '已切换为新账号，请稍后刷新确认原账号数据清理状态。',
+        text: t('daltonIntegrations:switchBanner.unconfirmed'),
       };
     }
 
@@ -994,27 +1095,32 @@ export function PersonalIntegrationsCard() {
       if (hasRunningLocal) {
         return {
           tone: 'info',
-          text: '已在本地断开飞书连接，正在后台清理相关对话个人数据。' + suffix,
+          text: t('daltonIntegrations:disconnectBanner.feishuRunning') + suffix,
         };
       }
       if (allLocalCompleted) {
         return {
           tone: 'info',
-          text: '已在本地断开飞书连接，相关对话个人数据已清理完成。' + suffix,
+          text: t('daltonIntegrations:disconnectBanner.feishuCompleted') + suffix,
         };
       }
       return {
         tone: 'info',
-        text: '已在本地断开飞书连接，请稍后刷新确认相关对话个人数据清理状态。' + suffix,
+        text: t('daltonIntegrations:disconnectBanner.feishuUnconfirmed') + suffix,
       };
     }
 
-    return resolveGoogleDisconnectBanner('service', trackedPurges, {
-      allTrackedFound,
-      hasPurgingConn,
-      remoteMode: tracking.remoteMode,
-    });
-  }, [banner, data]);
+    return resolveGoogleDisconnectBanner(
+      'service',
+      trackedPurges,
+      {
+        allTrackedFound,
+        hasPurgingConn,
+        remoteMode: tracking.remoteMode,
+      },
+      t,
+    );
+  }, [banner, data, t]);
 
   const privacyUrl = resolvePrivacyPolicyUrl(profile);
   const hasExistingHistory = Boolean(
@@ -1048,7 +1154,7 @@ export function PersonalIntegrationsCard() {
   return (
     <DaltonSettingsCard
       id="dalton-personal-integrations"
-      title="个人日历与邮箱连接"
+      title={t('settings:dalton.personalIntegrationsLabel')}
       description={cardDescription}
       layout="padded"
       bodyClassName="space-y-4"
@@ -1056,7 +1162,7 @@ export function PersonalIntegrationsCard() {
         <DaltonRefreshButton
           onClick={() => void refetch()}
           busy={isFetching}
-          label="刷新连接状态"
+          label={t('daltonIntegrations:card.refreshLabel')}
         />
       }
     >
@@ -1066,18 +1172,18 @@ export function PersonalIntegrationsCard() {
         </DaltonInlineNotice>
       )}
 
-      {isLoading && <DaltonLoadingRow label="正在加载个人连接状态…" />}
+      {isLoading && <DaltonLoadingRow label={t('daltonIntegrations:card.loading')} />}
 
       {error && !isLoading && (
         <DaltonInlineNotice tone="warning" testId="personal-integrations-error">
-          读取个人连接状态时遇到问题，可点击右上角刷新重试。
+          {t('daltonIntegrations:card.loadError')}
         </DaltonInlineNotice>
       )}
 
       {!isLoading && visibleRows.length > 0 && (
         <DaltonKeyValueList>
           {visibleRows.map((row) => {
-            const badge = statusBadgeMeta(row.connection, row.connector);
+            const badge = statusBadgeMeta(row.connection, row.connector, t);
             const conn = row.connection;
             const isBusy =
               authorizeMutation.isPending ||
@@ -1177,7 +1283,10 @@ export function PersonalIntegrationsCard() {
                     <span>{row.title}</span>
                     <DaltonStatusBadge tone={badge.tone} label={badge.label} />
                     {!row.capOn && conn && (
-                      <DaltonStatusBadge tone="neutral" label="历史连接" />
+                      <DaltonStatusBadge
+                        tone="neutral"
+                        label={t('daltonIntegrations:badges.historical')}
+                      />
                     )}
                     {showCalendarWriteState && (
                       <DaltonStatusBadge
@@ -1190,10 +1299,16 @@ export function PersonalIntegrationsCard() {
                       />
                     )}
                     {trackerWriteGranted && (
-                      <DaltonStatusBadge tone="success" label="已授财报写入权限" />
+                      <DaltonStatusBadge
+                        tone="success"
+                        label={t('daltonIntegrations:badges.trackerWriteGranted')}
+                      />
                     )}
                     {conn && isGmailPartialGrant(conn) && (
-                      <DaltonStatusBadge tone="accent" label="只读授权" />
+                      <DaltonStatusBadge
+                        tone="accent"
+                        label={t('daltonIntegrations:badges.readOnlyGrant')}
+                      />
                     )}
                   </>
                 }
@@ -1202,35 +1317,41 @@ export function PersonalIntegrationsCard() {
                   hasMeta ? (
                     <span className="block space-y-0.5">
                       {conn?.provider_email && (
-                        <span className="block">已连接账号：{conn.provider_email}</span>
+                        <span className="block">
+                          {t('daltonIntegrations:meta.connectedAccount', {
+                            email: conn.provider_email,
+                          })}
+                        </span>
                       )}
                       {conn?.last_refresh_at && (
                         <span className="block">
-                          最近同步：{formatTimestamp(conn.last_refresh_at, locale)}
+                          {t('daltonIntegrations:meta.lastSynced', {
+                            time: formatTimestamp(conn.last_refresh_at, locale),
+                          })}
                         </span>
                       )}
                       {conn?.client_rotated && (
                         <span className="block text-(--color-warning)">
-                          管理员已更新 OAuth 客户端，点击「重新授权」即可原地续接并保留历史对话。
+                          {t('daltonIntegrations:meta.clientRotated')}
                         </span>
                       )}
                       {conn && conn.status === 'needs_reauth' && !conn.client_rotated && (
                         <span className="block text-(--color-warning)">
                           {conn.last_error_code === 'missing_required_scopes'
                             ? row.service === 'mail'
-                              ? '请重新授权并勾选邮箱读取权限。'
-                              : '请重新授权并勾选「日历事件」权限。'
-                            : '当前授权已失效，点击「重新授权」即可恢复使用。'}
+                              ? t('daltonIntegrations:meta.reauthMissingMailScope')
+                              : t('daltonIntegrations:meta.reauthMissingCalendarScope')
+                            : t('daltonIntegrations:meta.reauthExpired')}
                         </span>
                       )}
                       {conn?.status === 'refresh_ambiguous' && (
                         <span className="block text-(--color-warning)">
-                          上次刷新结果待确认，点击「重新授权」可立即恢复稳定连接。
+                          {t('daltonIntegrations:meta.refreshAmbiguous')}
                         </span>
                       )}
                       {conn && isGmailPartialGrant(conn) && (
                         <span className="block">
-                          当前为只读授权，如需创建邮件草稿可重新授权并勾选草稿权限。
+                          {t('daltonIntegrations:meta.gmailPartialGrant')}
                         </span>
                       )}
                       {showCalendarWriteState && (
@@ -1244,33 +1365,32 @@ export function PersonalIntegrationsCard() {
                         </span>
                       )}
                       {showTrackerWriteCheckbox && (
-                        <label
-                          className="mt-1.5 flex items-start gap-2 text-xs text-(--color-text-secondary) cursor-pointer"
-                          data-testid="tracker-calendar-write-option"
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-0.5 h-3.5 w-3.5 rounded border-(--color-border-muted)"
+                        <div className="mt-1.5" data-testid="tracker-calendar-write-option">
+                          <CheckboxChoice
                             checked={grantTrackerWrite}
                             disabled={!canConnect || isBusy}
-                            onChange={(e) => setGrantTrackerWrite(e.target.checked)}
-                          />
-                          <span>
-                            <span className="font-medium text-(--color-text-primary)">
-                              额外授予财报日历写入权限
+                            onCheckedChange={setGrantTrackerWrite}
+                            size="sm"
+                            className="items-start gap-2 text-xs text-(--color-text-secondary)"
+                            markClassName="mt-0.5"
+                          >
+                            <span>
+                              <span className="font-medium text-(--color-text-primary)">
+                                {t('daltonIntegrations:trackerWrite.optionTitle')}
+                              </span>
+                              <span className="block text-(--color-text-tertiary)">
+                                {t('daltonIntegrations:trackerWrite.optionDesc')}
+                              </span>
                             </span>
-                            <span className="block text-(--color-text-tertiary)">
-                              供财报同步任务维护跟踪日程，连接时一并申请 Google 日历事件写入权限。
-                            </span>
-                          </span>
-                        </label>
+                          </CheckboxChoice>
+                        </div>
                       )}
                       {showTrackerWriteGrantBtn && (
                         <span
                           className="block text-(--color-text-secondary)"
                           data-testid="tracker-calendar-write-hint"
                         >
-                          当前为只读连接，点击「额外授予财报日历写入权限」可为财报同步任务补充写入权限。
+                          {t('daltonIntegrations:trackerWrite.readOnlyHint')}
                         </span>
                       )}
                       {trackerWriteGranted && conn?.status === 'connected' && (
@@ -1278,7 +1398,7 @@ export function PersonalIntegrationsCard() {
                           className="block text-(--color-text-secondary)"
                           data-testid="tracker-calendar-write-granted"
                         >
-                          已包含财报日历写入权限，供财报同步任务维护跟踪日程；断开连接即可同步撤销该权限。
+                          {t('daltonIntegrations:trackerWrite.grantedHint')}
                         </span>
                       )}
                       {showTrackerCalendarBinding && (
@@ -1356,14 +1476,14 @@ export function PersonalIntegrationsCard() {
                       )}
                       {showLangsmithNote && (
                         <span className="block text-(--color-warning)">
-                          当前部署开启了调用追踪，个人日历不可用
+                          {t('daltonIntegrations:meta.langsmithDisabled')}
                         </span>
                       )}
                       {showNotReadyNote && (
                         <span className="block">
                           {!credsReady
-                            ? '管理员在「部署设置 → 集成凭据」完成配置后即可连接。'
-                            : '管理员完成公开回调地址与服务端加密配置后即可连接。'}
+                            ? formatCredentialsNotReady(t)
+                            : t('daltonIntegrations:meta.envNotReady')}
                         </span>
                       )}
                     </span>
@@ -1387,7 +1507,7 @@ export function PersonalIntegrationsCard() {
                             })
                           }
                         >
-                          连接
+                          {t('daltonIntegrations:actions.connect')}
                         </Button>
                       )}
 
@@ -1406,7 +1526,7 @@ export function PersonalIntegrationsCard() {
                             })
                           }
                         >
-                          重新授权
+                          {t('daltonIntegrations:actions.reauthorize')}
                         </Button>
                       )}
 
@@ -1445,7 +1565,7 @@ export function PersonalIntegrationsCard() {
                             })
                           }
                         >
-                          额外授予财报日历写入权限
+                          {t('daltonIntegrations:actions.grantTrackerWrite')}
                         </Button>
                       )}
 
@@ -1463,7 +1583,7 @@ export function PersonalIntegrationsCard() {
                             })
                           }
                         >
-                          换账号
+                          {t('daltonIntegrations:actions.switchAccount')}
                         </Button>
                       )}
 
@@ -1481,7 +1601,7 @@ export function PersonalIntegrationsCard() {
                             })
                           }
                         >
-                          断开连接
+                          {t('daltonIntegrations:actions.disconnect')}
                         </Button>
                       )}
                     </div>
@@ -1496,18 +1616,29 @@ export function PersonalIntegrationsCard() {
       {retryablePurges.length > 0 && (
         <div className="rounded-lg border border-(--color-border-muted) p-3 space-y-2">
           <div className="text-xs font-medium text-(--color-text-primary)">
-            断开与远端撤销进度
+            {t('daltonIntegrations:purge.sectionTitle')}
           </div>
           {retryablePurges.map((purge) => {
-            const purgeProviderLabel = purge.provider === 'google' ? 'Google' : '飞书';
+            const purgeProviderLabel =
+              purge.provider === 'google'
+                ? t('daltonIntegrations:providers.google')
+                : t('daltonIntegrations:providers.feishu');
             const statusText =
               purge.local_purge_status === 'running'
-                ? ` — 正在清理本地${purgeProviderLabel}对话个人数据`
+                ? t('daltonIntegrations:purge.statusRunningLocal', {
+                    provider: purgeProviderLabel,
+                  })
                 : purge.remote_revoke_status === 'failed_retryable'
-                  ? ` — 本地已清理，${purgeProviderLabel} 远端撤销待重试`
+                  ? t('daltonIntegrations:purge.statusRetryableRemote', {
+                      provider: purgeProviderLabel,
+                    })
                   : purge.remote_revoke_status === 'pending'
-                    ? ` — 本地已清理，正在后台撤销 ${purgeProviderLabel} 授权`
-                    : ` — ${purgeProviderLabel} 本地个人数据已清理`;
+                    ? t('daltonIntegrations:purge.statusPendingRemote', {
+                        provider: purgeProviderLabel,
+                      })
+                    : t('daltonIntegrations:purge.statusLocalCompleted', {
+                        provider: purgeProviderLabel,
+                      });
             return (
               <div
                 key={purge.purge_id}
@@ -1516,7 +1647,13 @@ export function PersonalIntegrationsCard() {
               >
                 <span>
                   {purgeProviderLabel}
-                  {purge.service ? ` · ${purge.service === 'calendar' ? '日历' : '邮箱'}` : ''}
+                  {purge.service
+                    ? ` · ${
+                        purge.service === 'calendar'
+                          ? t('daltonIntegrations:services.calendarShort')
+                          : t('daltonIntegrations:services.mailShort')
+                      }`
+                    : ''}
                   {statusText}
                 </span>
                 {purge.remote_revoke_status === 'failed_retryable' && (
@@ -1529,7 +1666,7 @@ export function PersonalIntegrationsCard() {
                     onClick={() => retryRevokeMutation.mutate(purge.purge_id)}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    <span>重试远端撤销</span>
+                    <span>{t('daltonIntegrations:purge.retryButton')}</span>
                   </Button>
                 )}
               </div>
@@ -1541,7 +1678,7 @@ export function PersonalIntegrationsCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-(--color-text-tertiary)">
         <span className="inline-flex items-center gap-1.5">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-          个人连接数据仅在本人私密会话中使用，断开后会自动清除关联对话内容。
+          {t('daltonIntegrations:footer.privacyNote')}
         </span>
         {privacyUrl && (
           <a
@@ -1550,7 +1687,7 @@ export function PersonalIntegrationsCard() {
             rel="noreferrer"
             className="inline-flex items-center gap-1 underline hover:text-(--color-text-primary)"
           >
-            隐私权政策
+            {t('daltonIntegrations:footer.privacyPolicy')}
             <ExternalLink className="h-3 w-3" />
           </a>
         )}

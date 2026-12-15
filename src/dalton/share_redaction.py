@@ -2267,10 +2267,11 @@ def resolve_safe_share_title(
     """Derive public share metadata title strictly from current sanitized first ordinary query.
 
     Completely ignores ``conversation_threads.title`` so edited-turn legacy comment
-    titles can never leak. Falls back to ``"Shared Conversation"``.
+    titles can never leak. Returns ``""`` when no safe title can be derived so the
+    frontend renders a localized fallback title.
     """
     if not queries:
-        return DEFAULT_SHARED_TITLE
+        return ""
     ordered = sorted(
         (q for q in queries if isinstance(q, Mapping)),
         key=lambda q: (
@@ -2279,17 +2280,17 @@ def resolve_safe_share_title(
         ),
     )
     if not ordered:
-        return DEFAULT_SHARED_TITLE
+        return ""
     first = ordered[0]
     qtype = first.get("type")
     if qtype and is_notification_type(qtype):
-        return DEFAULT_SHARED_TITLE
+        return ""
     content = str(first.get("content") or "")
     plain = _to_plain_title_text(
         content, protected_urls=protected_urls, roots=roots
     )
     if not plain:
-        return DEFAULT_SHARED_TITLE
+        return ""
     return plain[:60]
 
 
@@ -2301,7 +2302,7 @@ async def resolve_public_metadata_fields(
     When ``allow_files=True``, preserves original fields.
     When ``allow_files=False``, blanks ``root_dir``/``dir_name``/``previous_root_dirs``,
     ignores ``conversation_threads.title`` (deriving title strictly from current
-    sanitized first ordinary query or ``"Shared Conversation"``), and scrubs
+    sanitized first ordinary query, or ``""`` for frontend localization), and scrubs
     ``workspace_name``.
     """
     if allow_files:
