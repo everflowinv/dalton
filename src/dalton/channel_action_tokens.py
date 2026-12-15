@@ -95,6 +95,7 @@ NOTIFY_CONFIRM_TOKEN_ACTIONS: frozenset[str] = frozenset(
         "dalton_workspace_setting",
         "dalton_account_defaults",
         "dalton_company_task_write",
+        "dalton_create_bot",
     }
 )
 
@@ -127,6 +128,10 @@ CHANNEL_ACTION_DISPLAY_LABELS: dict[str, dict[str, str]] = {
     "dalton_account_defaults": {
         "zh": "修改账户默认模型、后台模型、思考强度或搜索引擎",
         "en": "Update Account Defaults",
+    },
+    "dalton_create_bot": {
+        "zh": "新建 Bot",
+        "en": "Create Bot",
     },
 }
 
@@ -761,6 +766,7 @@ async def classify_interrupt_for_channel(
         "dalton_notify_update",
         "dalton_workspace_setting",
         "dalton_account_defaults",
+        "dalton_create_bot",
     ):
         return "L2", first_type, None
 
@@ -5658,7 +5664,7 @@ async def verify_channel_button_confirm_resume(
         raise _claim_mismatch_error()
     action_req = reqs[0]
     action_type = str(action_req.get("type") or "")
-    if action_type not in ("create_workspace", "dalton_company_task_write"):
+    if action_type not in ("create_workspace", "dalton_company_task_write", "dalton_create_bot"):
         raise _claim_mismatch_error("Action is not eligible for channel button confirmation.")
 
     ans = answers[iid]
@@ -5689,6 +5695,9 @@ async def verify_channel_button_confirm_resume(
                     status_code=409,
                     detail={"code": "scope_changed", "message": "情况已变化，请重新发起"},
                 )
+        return True, None
+
+    if action_type == "dalton_create_bot":
         return True, None
 
     # action_type == "dalton_company_task_write"

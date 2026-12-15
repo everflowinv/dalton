@@ -11,7 +11,7 @@ before any work is handed to it. ``agent_output`` is how it reads a thread, so
 """
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any  # DALTON-HOOK(cos-bot-create)
 
 from langchain.tools import InjectedState
 from langchain_core.runnables import RunnableConfig
@@ -328,26 +328,31 @@ async def chief_of_staff_threads(
     run_id: str | None = None,
     # DALTON-HOOK(cos-thread-settings): new title for action="rename"
     title: str | None = None,
+    # DALTON-HOOK(cos-bot-create): bot creation fields for action="create_bot"
+    bot: dict[str, Any] | None = None,
     tool_call_id: Annotated[str, InjectedToolCallId] = "",
     # DALTON-HOOK(cos-thread-settings): this turn's messages, for the user-turn check on writes
     state: Annotated[dict | None, InjectedState] = None,
 ) -> Command:
-    """List the user's threads, stop the turn one is running, rename, pin or archive one, or delete one once the user confirms.
+    """List the user's threads, stop the turn one is running, rename, pin or archive one, delete one once the user confirms, or create a bot after confirmation.
 
     Args:
-        action: "list", "stop", "rename", "pin", "unpin", "archive", "unarchive" or
-            "delete". "stop" ends the turn within a few seconds; the thread and what it
+        action: "list", "stop", "rename", "pin", "unpin", "archive", "unarchive",
+            "delete", or "create_bot". "stop" ends the turn within a few seconds; the thread and what it
             produced so far stay. "archive" moves the thread out of the thread list and
             ends its scratchpad, wakeups and running commands; "unarchive" brings it back.
             A running thread, this one included, is archived from the web. Rename, pin,
             unpin, archive and unarchive run on a turn the user started, on threads
             the user started.
-        workspace_id: For "list", only this workspace's threads; all of them without it.
-        thread_id: The thread to act on, by handle or thread id; required for every action except "list".
+        workspace_id: For "list", only this workspace's threads; all of them without it. For "create_bot", optional target/default workspace ID.
+        thread_id: The thread to act on, by handle or thread id; required for every action except "list" and "create_bot".
         run_id: For "stop", the run_id from the hand-off's delegate_to_analyst result, so
             the stop never ends a turn started there since; omit it to stop whatever the
             thread is running.
         title: For "rename", the new title, up to 255 characters.
+        bot: For "create_bot", a dict with optional `preset` (plugin preset id or handle)
+            or `name` and `handle`, plus optional `description`, `reach` ("all"/"workspace"),
+            `workspace_id`, `reply_style`, and `work_style`; pauses on a confirmation card.
     """
     configurable = config.get("configurable", {})
     user_id = configurable.get("user_id")
@@ -357,6 +362,10 @@ async def chief_of_staff_threads(
         return await threads_list(
             user_id, workspace_id, tool_call_id, configurable.get("thread_id")
         )
+    # DALTON-HOOK(cos-bot-create): delegate action="create_bot" to Dalton bot_tools
+    if action == "create_bot":
+        from src.dalton.tools.bot_tools import threads_create_bot
+        return await threads_create_bot(user_id, bot, workspace_id, tool_call_id, config=config)
     # DALTON-HOOK(computer-cli-tokens-off): accept thread handles alongside UUIDs in manage_threads.
     if thread_id and isinstance(thread_id := await resolve_thread_ref(user_id, thread_id, tool_call_id), Command):
         return thread_id
@@ -383,9 +392,10 @@ async def chief_of_staff_threads(
             config=config,
             messages=list((state or {}).get("messages") or []),
         )
+    # DALTON-HOOK(cos-bot-create): list create_bot in unknown-action error
     return error_command(
         f"Unknown action: {action}. Use list, stop, rename, pin, unpin, archive, "
-        "unarchive or delete.",
+        "unarchive, delete or create_bot.",
         tool_call_id,
     )
 

@@ -29,6 +29,8 @@ export const DALTON_NOTIFY_APPROVAL_TYPES = new Set([
   'dalton_workspace_setting',
   // DALTON-HOOK(account-defaults): account default model / effort / search engine card (before → after) reuses the approval card & confirm_token flow.
   'dalton_account_defaults',
+  // DALTON-HOOK(cos-bot-create): creating a bot via Chief of Staff reuses the approval card & confirm_token flow.
+  'dalton_create_bot',
 ]);
 
 // DALTON-HOOK(personal-integrations): personal calendar/mail writes & Google MCP form elicitation cards.

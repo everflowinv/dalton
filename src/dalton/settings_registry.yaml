@@ -676,6 +676,26 @@ settings:
     cos: excluded:分享链接受众范围涉及公开访问安全边界，由本人在分享面板操作
     profiles: [everflow, core]
 
+  # Bot 新建与已有 Bot 管理（bots，POST / PATCH / DELETE /api/v1/bots）
+  - key: bot.create
+    stored_in: bots
+    web_entry: 侧栏 Bots → 新建 Bot（+）
+    cos: tool:manage_threads
+    profiles: [everflow, core]
+    note: 仅在 bots 开启、本人发起的自有空间对话回合经确认卡批准后调用 bots.service.create_bot
+
+  - key: bot.update
+    stored_in: bots
+    web_entry: 侧栏 Bots → 对应 Bot → Bot 设置（PATCH /api/v1/bots/{bot_id}）
+    cos: excluded:已有 Bot 的属性编辑由用户在 Bot 设置页操作
+    profiles: [everflow, core]
+
+  - key: bot.delete
+    stored_in: bots
+    web_entry: 侧栏 Bots → 对应 Bot → Bot 设置 → 删除 Bot（DELETE /api/v1/bots/{bot_id}）
+    cos: excluded:已有 Bot 的删除涉及归档其主对话，由用户在 Bot 设置页确认操作
+    profiles: [everflow, core]
+
   # ===========================================================================
   # 6. 自动化任务设置（automations，AutomationCreate / Update / CompanyScriptUpdate / 虚拟文件）
   # ===========================================================================
