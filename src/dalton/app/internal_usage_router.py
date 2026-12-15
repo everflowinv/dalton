@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from src.dalton.app.channels_router import require_channel_service_token
 from src.dalton.llm.antigravity_series import build_antigravity_usage_series_catalog
+from src.dalton.timeparse import parse_iso_utc
 from src.llms.llm import LLM
 from src.server.database import pool
 
@@ -159,20 +160,12 @@ class UsageByModelResponse(BaseModel):
 
 
 def _parse_iso_utc(raw: str, *, field_name: str) -> datetime:
-    text = raw.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError as exc:
+    dt = parse_iso_utc(raw)
+    if dt is None:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid ISO datetime for '{field_name}'",
-        ) from exc
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    else:
-        dt = dt.astimezone(timezone.utc)
+        )
     return dt
 
 

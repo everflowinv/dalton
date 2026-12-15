@@ -1200,18 +1200,6 @@ def build_ops_status_payload(
     return payload
 
 
-def _parse_iso_utc(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.strip())
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        return dt.astimezone(UTC)
-    except ValueError:
-        return None
-
-
 def aggregate_redis_diagnostics(
     diag_dir: Path,
     *,

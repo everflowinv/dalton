@@ -39,6 +39,7 @@ from src.dalton.data_map.builder import (
     today_cache_date,
 )
 from src.dalton.database import data_map as db_data_map
+from src.dalton.timeparse import parse_iso_utc
 from src.server.database import pool as db_pool
 
 logger = logging.getLogger(__name__)
@@ -1503,18 +1504,6 @@ async def run_all_health_checks(
                 pass
 
 
-def _parse_iso_utc(raw: Any) -> datetime | None:
-    if isinstance(raw, datetime):
-        return raw.astimezone(UTC) if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
-        return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-    except Exception:
-        return None
-
-
 async def _has_today_scoped_cache(*, conn: Any = None) -> bool:
     """Return True if today's scoped data map cache exists for the active capability fingerprint."""
     now_utc = datetime.now(UTC)
@@ -1523,7 +1512,7 @@ async def _has_today_scoped_cache(*, conn: Any = None) -> bool:
 
     existing = await db_data_map.get_cached_data_map(target_date, conn=conn)
     if existing and existing.get("rendered_markdown"):
-        updated_dt = _parse_iso_utc(existing.get("updated_at"))
+        updated_dt = parse_iso_utc(existing.get("updated_at"))
         if updated_dt is None or updated_dt >= cutoff:
             return True
     return False
@@ -1537,7 +1526,7 @@ async def _has_recent_source_health_within_24h(*, conn: Any = None) -> bool:
     for row in (health_rows or {}).values():
         if not isinstance(row, Mapping):
             continue
-        checked_dt = _parse_iso_utc(row.get("checked_at"))
+        checked_dt = parse_iso_utc(row.get("checked_at"))
         if checked_dt is not None and checked_dt >= cutoff:
             return True
     return False
