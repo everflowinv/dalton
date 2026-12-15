@@ -36,7 +36,6 @@ from src.dalton.share_media import (
 )
 from src.dalton.share_redaction import (
     CANCELLED_TURN_NOTICE,
-    DEFAULT_SHARED_TITLE,
     FAILED_TURN_NOTICE,
     IN_PROGRESS_TURN_NOTICE,
     MARKET_ALERT_FIXED_NOTICE,
@@ -440,13 +439,13 @@ def test_safe_title_summary_and_nested_notifications_9_keys() -> None:
     # S01: Turn 0 edited from comment to ordinary query while thread.title kept SECRET_COMMENT_TITLE_01
     queries = [{"turn_index": 0, "type": "initial", "content": "请总结核心结论"}]
     assert resolve_safe_share_title(queries) == "请总结核心结论"
-    # Notification or pure comment -> Shared Conversation
-    assert resolve_safe_share_title([{"turn_index": 0, "type": "wakeup", "content": "SECRET"}]) == DEFAULT_SHARED_TITLE
+    # Notification or pure comment -> empty string (frontend localizes defaultTitle)
+    assert resolve_safe_share_title([{"turn_index": 0, "type": "wakeup", "content": "SECRET"}]) == ""
     assert (
         resolve_safe_share_title(
             [{"turn_index": 0, "type": "initial", "content": "<file-comments>SECRET_ONLY</file-comments>"}]
         )
-        == DEFAULT_SHARED_TITLE
+        == ""
     )
 
     # S06 nested notification 9-key whitelist

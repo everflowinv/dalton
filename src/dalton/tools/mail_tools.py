@@ -49,6 +49,7 @@ from src.dalton.database.user_integrations import IntegrationRow, IntegrationSta
 from src.dalton.integrations.constants import (
     FEISHU_MAIL_READONLY_SCOPES,
     GOOGLE_GMAIL_MIN_SCOPES,
+    format_provider_credentials_missing_guidance,
 )
 from src.dalton.integrations.feishu_mail import (
     FeishuMailAPIError,
@@ -211,10 +212,7 @@ def _provider_not_ready_command(
         not bool((summary.get(p) or {}).get("credentials_ready")) for p in not_ready
     )
     if missing_creds:
-        msg = (
-            f"当前部署已开启{names}功能，但管理员尚未在「部署设置 → 集成凭据」完成客户端凭据配置，"
-            f"暂无法自助连接，请联系管理员完成配置后再试。"
-        )
+        msg = format_provider_credentials_missing_guidance(names)
     else:
         msg = (
             f"当前部署已开启{names}功能，但管理员尚未完成公开回调地址或服务端加密配置，"

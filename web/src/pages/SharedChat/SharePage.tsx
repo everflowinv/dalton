@@ -1,4 +1,5 @@
 import React, { Suspense, useEffect, useState } from 'react'; // DALTON-HOOK(share-redaction)
+import { useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
 import { useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Loader } from '@/components/ui/loader';
@@ -11,12 +12,13 @@ import { getSharedMetadata, type ShareMetadata } from './api';
 import ShareUnavailable from './ShareUnavailable';
 import SharedAppView from './SharedAppView';
 import { withCopy } from '@/i18n';
-// DALTON-HOOK(share-redaction): revocation unmount and initial-revalidation gate helpers
+// DALTON-HOOK(share-redaction): revocation unmount, initial-revalidation gate, and localized title helpers
 import {
   advanceShareRevalidationGate,
   createShareRevalidationGate,
   getStaleThreadFilesGate,
   isShareRevalidated,
+  resolveShareDocumentTitle,
   shouldUnmountShareView,
 } from '@/lib/dalton/shareFileGuard';
 
@@ -94,6 +96,7 @@ function Loading() {
  * private link is only told apart from a visitor by the bearer.
  */
 export default function SharePage(): React.ReactElement {
+  const { t } = useTranslation(); // DALTON-HOOK(i18n)
   const { shareToken = '' } = useParams<{ shareToken: string }>();
   const [search] = useSearchParams();
   const asVisitor = search.get('as') === 'visitor';
@@ -129,7 +132,8 @@ export default function SharePage(): React.ReactElement {
     },
   });
 
-  const title = metadata.data ? titleOf(metadata.data) : '';
+  // DALTON-HOOK(i18n): localize empty shared thread title for document.title
+  const title = resolveShareDocumentTitle(metadata.data, metadata.data ? titleOf(metadata.data) : '', t('publish:sharedChat.defaultTitle'));
   useEffect(() => {
     if (!title) return;
     const previous = document.title;

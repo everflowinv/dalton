@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
+import i18n from '@/i18n';
 import type { CapabilityId } from '@/hooks/useCapabilities';
 import type {
   PersonalIntegrationConnection,
@@ -132,6 +133,11 @@ function makeConnection(
   };
 }
 
+function expectedCredentialsNotReady(): string {
+  const path = `${i18n.t('settings:group.team')} → ${i18n.t('settings:section.deploymentCredentials')}`;
+  return i18n.t('daltonIntegrations:meta.credentialsNotReady', { path });
+}
+
 function renderCard() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -152,8 +158,9 @@ describe('PersonalIntegrationsCard', () => {
     window.history.replaceState(null, '', '/settings?tab=integrations');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
+    await i18n.changeLanguage('en-US');
     window.history.replaceState(null, '', '/settings?tab=integrations');
   });
 
@@ -195,13 +202,27 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    expect(screen.getByText('需重新授权')).toBeInTheDocument();
-    expect(screen.getByText(/勾选「日历事件」权限/)).toBeInTheDocument();
-    expect(screen.getByText('待配置凭据')).toBeInTheDocument();
-    expect(screen.getByText('隐私权政策')).toHaveAttribute('href', '/help/everflow/privacy/');
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('daltonIntegrations:status.needsReauth'))).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:meta.reauthMissingCalendarScope')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:status.credentialsRequired')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(expectedCredentialsNotReady()),
+    ).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('daltonIntegrations:footer.privacyPolicy'))).toHaveAttribute(
+      'href',
+      '/help/everflow/privacy/',
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: /重试远端撤销/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:purge.retryButton') }),
+    );
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenCalledWith(
         '/api/v1/dalton/integrations/purges/purge-1/retry-revoke',
@@ -249,12 +270,17 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByTestId('confirm-account-switch-dialog')).toBeInTheDocument();
+    const dialog = await screen.findByTestId('confirm-account-switch-dialog');
+    expect(dialog).toBeInTheDocument();
     expect(screen.getByText(/old@gmail.com/)).toBeInTheDocument();
     expect(screen.getByText(/new@gmail.com/)).toBeInTheDocument();
     expect(window.location.hash).not.toContain('ctok-99');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.confirmSwitch.confirm'),
+      }),
+    );
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenLastCalledWith('/api/v1/dalton/integrations/confirm', {
         confirmation_token: 'ctok-99',
@@ -287,19 +313,29 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('历史连接')).toBeInTheDocument();
-    expect(screen.queryByText('隐私权政策')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:badges.historical')),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(i18n.t('daltonIntegrations:footer.privacyPolicy')),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.disconnect') }),
+    );
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.remoteRevoke'),
+      }),
+    );
     await waitFor(() =>
       expect(h.apiDelete).toHaveBeenCalledWith(
         '/api/v1/dalton/integrations/google/calendar?mode=remote_if_sole',
       ),
     );
     expect(await screen.findByTestId('personal-integrations-banner')).toHaveTextContent(
-      '关联个人数据已清理完成',
+      i18n.t('daltonIntegrations:disconnectBanner.googleServiceCompleted'),
     );
   });
 
@@ -330,12 +366,22 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('只读授权')).toBeInTheDocument();
-    const switchBtns = screen.getAllByRole('button', { name: '换账号' });
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:badges.readOnlyGrant')),
+    ).toBeInTheDocument();
+    const switchBtns = screen.getAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.switchAccount'),
+    });
     fireEvent.click(switchBtns[0]);
     expect(await screen.findByTestId('pre-account-switch-dialog')).toBeInTheDocument();
-    expect(screen.getByText(/Switching clears the personal data the old account left/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Choose new account' }));
+    expect(
+      screen.getByText(i18n.t('settings:dalton.personalIntegrations.preSwitch.body')),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.preSwitch.continue'),
+      }),
+    );
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
         switch_account: true,
@@ -360,8 +406,8 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     const googleRow = await screen.findByTestId('personal-integration-row-google-calendar');
-    expect(googleRow).toHaveTextContent('待完成环境配置');
-    expect(googleRow).toHaveTextContent('公开回调地址与服务端加密配置');
+    expect(googleRow).toHaveTextContent(i18n.t('daltonIntegrations:status.setupRequired'));
+    expect(googleRow).toHaveTextContent(i18n.t('daltonIntegrations:meta.envNotReady'));
     const googleConnectBtn = googleRow.querySelector('button');
     expect(googleConnectBtn).toBeDisabled();
 
@@ -391,14 +437,24 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('飞书日历')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
-    expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.feishuCalendar')),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.disconnect') }),
+    );
+    const dialog = await screen.findByTestId('disconnect-integration-dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.confirm'),
+      }),
+    );
 
     const banner = await screen.findByTestId('personal-integrations-banner');
-    expect(banner).toHaveTextContent('正在后台清理相关对话个人数据');
-    expect(banner).not.toHaveTextContent('已清理完成');
+    expect(banner).toHaveTextContent(i18n.t('daltonIntegrations:disconnectBanner.feishuRunning'));
+    expect(banner).not.toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.feishuCompleted'),
+    );
   });
 
   it('uses purge.provider label (飞书 vs Google) for purge progress and polls while purge is active', async () => {
@@ -429,8 +485,13 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     const progress = await screen.findByTestId('personal-integration-purge-purge-feishu-1');
-    expect(progress).toHaveTextContent('飞书 · 日历 — 正在清理本地飞书对话个人数据');
-    expect(progress).not.toHaveTextContent('Google');
+    const feishuProvider = i18n.t('daltonIntegrations:providers.feishu');
+    const calendarShort = i18n.t('daltonIntegrations:services.calendarShort');
+    const runningSuffix = i18n.t('daltonIntegrations:purge.statusRunningLocal', {
+      provider: feishuProvider,
+    });
+    expect(progress).toHaveTextContent(`${feishuProvider} · ${calendarShort}${runningSuffix}`);
+    expect(progress).not.toHaveTextContent(i18n.t('daltonIntegrations:providers.google'));
   });
 
   it('disconnectAllGoogleMutation reflects backend purges running/retryable status instead of hardcoding completed', async () => {
@@ -468,11 +529,19 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    const disconnectBtns = screen.getAllByRole('button', { name: '断开连接' });
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    const disconnectBtns = screen.getAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.disconnect'),
+    });
     fireEvent.click(disconnectBtns[0]);
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect all Google services and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.allGoogle'),
+      }),
+    );
 
     await waitFor(() =>
       expect(h.apiDelete).toHaveBeenCalledWith(
@@ -480,8 +549,12 @@ describe('PersonalIntegrationsCard', () => {
       ),
     );
     const banner = await screen.findByTestId('personal-integrations-banner');
-    expect(banner).toHaveTextContent('正在后台清理关联本地个人数据');
-    expect(banner).not.toHaveTextContent('已清理完成');
+    expect(banner).toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.googleAllRunningLocal'),
+    );
+    expect(banner).not.toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.googleAllCompleted'),
+    );
   });
 
   it('auto-refreshes open Settings page while active purge is running and stops once completed', async () => {
@@ -618,35 +691,49 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    const disconnectBtns = screen.getAllByRole('button', { name: '断开连接' });
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    const disconnectBtns = screen.getAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.disconnect'),
+    });
     fireEvent.click(disconnectBtns[0]);
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect all Google services and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.allGoogle'),
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '正在后台清理关联本地个人数据',
+        i18n.t('daltonIntegrations:disconnectBanner.googleAllRunningLocal'),
       ),
     );
     expect(await screen.findByTestId('personal-integration-purge-p-all-1')).toBeInTheDocument();
 
     // Trigger next poll/refresh: local purge done, remote revoke pending
-    fireEvent.click(screen.getByRole('button', { name: '刷新连接状态' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:card.refreshLabel') }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '关联本地个人数据已清理完成，正在后台撤销 Google 授权',
+        i18n.t('daltonIntegrations:disconnectBanner.googleAllPendingRemote'),
       ),
     );
 
     // Trigger next poll/refresh: all background purge & revoke done -> banner flips to completed!
-    fireEvent.click(screen.getByRole('button', { name: '刷新连接状态' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:card.refreshLabel') }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '已断开全部 Google 服务，关联本地个人数据已清理完成，Google 授权已撤销',
+        i18n.t('daltonIntegrations:disconnectBanner.googleAllCompletedAndRevoked'),
       ),
     );
-    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent('正在后台');
+    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.googleAllPendingRemote'),
+    );
   });
 
   it('does not claim Google authorization is revoked when tracked purge disappears or is superseded', async () => {
@@ -719,26 +806,40 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.disconnect') }),
+    );
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.remoteRevoke'),
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '暂未收到 Google 远端撤销的明确确认结果',
+        i18n.t('daltonIntegrations:disconnectBanner.googleServiceUnconfirmedRemote'),
       ),
     );
-    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent('已撤销');
+    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.googleServiceCompletedAndRevoked'),
+    );
 
-    // Refresh -> backend reports explicit `superseded` -> must NOT say "已撤销"
-    fireEvent.click(screen.getByRole('button', { name: '刷新连接状态' }));
+    // Refresh -> backend reports explicit `superseded` -> must NOT claim revoked
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:card.refreshLabel') }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '旧的 Google 远端撤销任务已终止',
+        i18n.t('daltonIntegrations:disconnectBanner.googleServiceSuperseded'),
       ),
     );
-    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent('已撤销');
+    expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent(
+      i18n.t('daltonIntegrations:disconnectBanner.googleServiceCompletedAndRevoked'),
+    );
   });
 
   it('shows read-only calendar copy and marks personal calendar unavailable when LangSmith tracing is enabled', async () => {
@@ -768,25 +869,21 @@ describe('PersonalIntegrationsCard', () => {
     const googleRow = await screen.findByTestId('personal-integration-row-google-calendar');
     const feishuRow = screen.getByTestId('personal-integration-row-feishu-calendar');
 
-    // Card description and both calendar subtitles render via i18n keys (en-US in Vitest)
-    expect(
-      screen.getByText(
-        'Connect your personal Google Calendar or Feishu Calendar to view events in private chats, and create, edit, or delete events after you confirm.',
-      ),
-    ).toBeInTheDocument();
+    // Card description and both calendar subtitles render via i18n keys
+    expect(screen.getByText(i18n.t('settings:dalton.personalIntegrationsDesc'))).toBeInTheDocument();
     expect(googleRow).toHaveTextContent(
-      'View events in private chats, and create, edit, or delete events after you confirm.',
+      i18n.t('settings:dalton.personalCalendarWrite.serviceSubtitle'),
     );
     expect(feishuRow).toHaveTextContent(
-      'View events in private chats, and create, edit, or delete events after you confirm.',
+      i18n.t('settings:dalton.personalCalendarWrite.serviceSubtitle'),
     );
 
     // LangSmith tracing mutual exclusion badge, message, and disabled connect buttons
-    expect(googleRow).toHaveTextContent('不可用');
-    expect(googleRow).toHaveTextContent('当前部署开启了调用追踪，个人日历不可用');
+    expect(googleRow).toHaveTextContent(i18n.t('daltonIntegrations:status.unavailable'));
+    expect(googleRow).toHaveTextContent(i18n.t('daltonIntegrations:meta.langsmithDisabled'));
     expect(googleRow.querySelector('button')).toBeDisabled();
-    expect(feishuRow).toHaveTextContent('不可用');
-    expect(feishuRow).toHaveTextContent('当前部署开启了调用追踪，个人日历不可用');
+    expect(feishuRow).toHaveTextContent(i18n.t('daltonIntegrations:status.unavailable'));
+    expect(feishuRow).toHaveTextContent(i18n.t('daltonIntegrations:meta.langsmithDisabled'));
     expect(feishuRow.querySelector('button')).toBeDisabled();
   });
 
@@ -815,14 +912,22 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.disconnect') }),
+    );
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.remoteRevoke'),
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '已断开连接，关联个人数据已清理完成，Google 授权已撤销。',
+        i18n.t('daltonIntegrations:disconnectBanner.googleServiceCompletedAndRevoked'),
       ),
     );
   });
@@ -899,19 +1004,27 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
-    const disconnectBtns = screen.getAllByRole('button', { name: '断开连接' });
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
+    const disconnectBtns = screen.getAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.disconnect'),
+    });
     fireEvent.click(disconnectBtns[0]);
     expect(await screen.findByTestId('disconnect-integration-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect all Google services and revoke access at Google/ }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.allGoogle'),
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '已断开全部 Google 服务，关联本地个人数据已清理完成，Google 授权已撤销。',
+        i18n.t('daltonIntegrations:disconnectBanner.googleAllCompletedAndRevoked'),
       ),
     );
     expect(screen.getByTestId('personal-integrations-banner')).not.toHaveTextContent(
-      '暂未收到 Google 远端撤销的明确确认结果',
+      i18n.t('daltonIntegrations:disconnectBanner.googleAllUnconfirmed'),
     );
   });
 
@@ -946,7 +1059,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     expect(connectButtons).toHaveLength(4);
     for (const btn of connectButtons) {
       expect(btn).not.toBeDisabled();
@@ -1019,7 +1134,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     fireEvent.click(connectButtons[0]);
     await waitFor(() => {
       for (const btn of connectButtons) {
@@ -1078,7 +1195,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     fireEvent.click(connectButtons[0]);
     await waitFor(() => {
       for (const btn of connectButtons) {
@@ -1129,7 +1248,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     vi.useFakeTimers();
 
     await act(async () => {
@@ -1182,7 +1303,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     vi.useFakeTimers();
 
     await act(async () => {
@@ -1229,7 +1352,9 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectButtons = await screen.findAllByRole('button', { name: '连接' });
+    const connectButtons = await screen.findAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
     fireEvent.click(connectButtons[0]);
     await waitFor(() => {
       for (const btn of connectButtons) {
@@ -1299,11 +1424,21 @@ describe('PersonalIntegrationsCard', () => {
 
     renderCard();
 
-    const connectBtn = await screen.findByRole('button', { name: '连接' });
-    const reauthBtn = screen.getByRole('button', { name: '重新授权' });
-    const switchBtn = screen.getByRole('button', { name: '换账号' });
-    const disconnectBtns = screen.getAllByRole('button', { name: '断开连接' });
-    const retryRevokeBtn = screen.getByRole('button', { name: /重试远端撤销/ });
+    const connectBtn = await screen.findByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
+    const reauthBtn = screen.getByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.reauthorize'),
+    });
+    const switchBtn = screen.getByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.switchAccount'),
+    });
+    const disconnectBtns = screen.getAllByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.disconnect'),
+    });
+    const retryRevokeBtn = screen.getByRole('button', {
+      name: i18n.t('daltonIntegrations:purge.retryButton'),
+    });
 
     for (const btn of [connectBtn, reauthBtn, switchBtn, ...disconnectBtns]) {
       expect(btn).toHaveClass('h-8', 'px-2', 'text-xs');
@@ -1316,9 +1451,11 @@ describe('PersonalIntegrationsCard', () => {
     expect(retryRevokeBtn).not.toHaveClass('text-sm');
 
     const googleRow = screen.getByTestId('personal-integration-row-google-calendar');
-    expect(googleRow.querySelector('.settings-row-label')).toHaveTextContent('Google 日历');
+    expect(googleRow.querySelector('.settings-row-label')).toHaveTextContent(
+      i18n.t('settings:dalton.personalIntegrations.services.googleCalendar'),
+    );
     expect(googleRow.querySelector('.settings-row-desc')).toHaveTextContent(
-      'View events in private chats, and create, edit, or delete events after you confirm.',
+      i18n.t('settings:dalton.personalCalendarWrite.serviceSubtitle'),
     );
   });
 
@@ -1353,16 +1490,14 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     const mailRow = await screen.findByTestId('personal-integration-row-feishu-mail');
-    expect(mailRow).toHaveTextContent('飞书邮箱');
-    expect(mailRow).toHaveTextContent('当前为只读授权');
-    expect(mailRow).toHaveTextContent('可连接');
-    expect(mailRow).not.toHaveTextContent('允许在对话中发送');
+    expect(mailRow).toHaveTextContent(
+      i18n.t('settings:dalton.personalIntegrations.services.feishuMail'),
+    );
+    expect(mailRow).toHaveTextContent(i18n.t('daltonIntegrations:services.feishuMailSubtitle'));
+    expect(mailRow).toHaveTextContent(i18n.t('daltonIntegrations:status.available'));
     expect(
-      screen.getByText(
-        'Connect your personal calendars or Feishu Mail to manage connection and authorization status.',
-      ),
+      screen.getByText(i18n.t('settings:dalton.personalIntegrationsDescWithFeishuMail')),
     ).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('在私密对话中查看日程与只读邮件');
 
     const connectBtn = mailRow.querySelector('button');
     expect(connectBtn).not.toBeDisabled();
@@ -1420,17 +1555,26 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     expect(await screen.findByTestId('personal-integrations-banner')).toHaveTextContent(
-      'Google 返回了未请求的写入权限，为安全起见本次连接未保存',
+      i18n.t('daltonIntegrations:callback.unexpectedWriteScopes'),
     );
     const mailRow = await screen.findByTestId('personal-integration-row-feishu-mail');
-    expect(mailRow).toHaveTextContent('已连接');
+    expect(mailRow).toHaveTextContent(i18n.t('daltonIntegrations:status.connected'));
     expect(mailRow).toHaveTextContent('alice@everflow.cn');
 
-    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
-    expect(await screen.findByTestId('disconnect-integration-dialog')).toHaveTextContent(
-      'Disconnect Feishu Mail',
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.disconnect') }),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    const dialog = await screen.findByTestId('disconnect-integration-dialog');
+    expect(dialog).toHaveTextContent(
+      i18n.t('settings:dalton.personalIntegrations.disconnect.title', {
+        service: i18n.t('settings:dalton.personalIntegrations.services.feishuMail'),
+      }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: i18n.t('settings:dalton.personalIntegrations.disconnect.confirm'),
+      }),
+    );
 
     await waitFor(() =>
       expect(h.apiDelete).toHaveBeenCalledWith(
@@ -1439,7 +1583,7 @@ describe('PersonalIntegrationsCard', () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId('personal-integrations-banner')).toHaveTextContent(
-        '已在本地断开飞书连接，相关对话个人数据已清理完成。',
+        i18n.t('daltonIntegrations:disconnectBanner.feishuCompleted'),
       ),
     );
   });
@@ -1469,12 +1613,15 @@ describe('PersonalIntegrationsCard', () => {
 
     const first = renderCard();
     const option = await screen.findByTestId('tracker-calendar-write-option');
-    expect(option).toHaveTextContent('额外授予财报日历写入权限');
-    const checkbox = option.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(option).toHaveTextContent(i18n.t('daltonIntegrations:trackerWrite.optionTitle'));
+    expect(option.querySelector('[data-slot="checkbox"]')).toBeInTheDocument();
+    const checkbox = within(option).getByRole('checkbox') as HTMLInputElement;
     expect(checkbox.checked).toBe(false);
     fireEvent.click(checkbox);
     expect(checkbox.checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '连接' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.connect') }),
+    );
 
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
@@ -1516,7 +1663,9 @@ describe('PersonalIntegrationsCard', () => {
     });
 
     const second = renderCard();
-    const grantBtn = await screen.findByRole('button', { name: '额外授予财报日历写入权限' });
+    const grantBtn = await screen.findByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
+    });
     fireEvent.click(grantBtn);
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
@@ -1549,9 +1698,13 @@ describe('PersonalIntegrationsCard', () => {
     });
 
     const third = renderCard();
-    expect(await screen.findByText('已授财报写入权限')).toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: '额外授予财报日历写入权限' }),
+      await screen.findByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
+      }),
     ).not.toBeInTheDocument();
     third.unmount();
 
@@ -1577,12 +1730,18 @@ describe('PersonalIntegrationsCard', () => {
     });
 
     const fourth = renderCard();
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-write-option')).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: '额外授予财报日历写入权限' }),
+      screen.queryByRole('button', {
+        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
+      }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText('已授财报写入权限')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
+    ).not.toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-id-binding')).not.toBeInTheDocument();
     fourth.unmount();
 
@@ -1609,10 +1768,14 @@ describe('PersonalIntegrationsCard', () => {
       },
     });
     const fifth = renderCard();
-    expect(await screen.findByText('Google 日历')).toBeInTheDocument();
+    expect(
+      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-write-option')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-id-binding')).not.toBeInTheDocument();
-    expect(screen.queryByText('已授财报写入权限')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
+    ).not.toBeInTheDocument();
     fifth.unmount();
   });
 
@@ -1664,8 +1827,14 @@ describe('PersonalIntegrationsCard', () => {
 
     const rendered = renderCard();
     // Server says has_tracker_write_scope=false despite historical calendar.events scope -> still shows incremental grant button
-    expect(await screen.findByRole('button', { name: '额外授予财报日历写入权限' })).toBeInTheDocument();
-    expect(screen.queryByText('已授财报写入权限')).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
+    ).not.toBeInTheDocument();
 
     expect(await screen.findByRole('option', { name: 'Earnings' })).toBeInTheDocument();
     const select = screen.getByTestId('tracker-calendar-id-select') as HTMLSelectElement;
@@ -1817,7 +1986,11 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     const googleRow = await screen.findByTestId('personal-integration-row-google-calendar');
-    fireEvent.click(within(googleRow).getByRole('button', { name: '重新授权' }));
+    fireEvent.click(
+      within(googleRow).getByRole('button', {
+        name: i18n.t('daltonIntegrations:actions.reauthorize'),
+      }),
+    );
     await waitFor(() =>
       expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
         switch_account: false,
@@ -1895,7 +2068,188 @@ describe('PersonalIntegrationsCard', () => {
     renderCard();
 
     expect(
-      await screen.findByText(/Feishu app does not have calendar write permissions.*Do not retry/i),
+      await screen.findByText(
+        i18n.t('daltonIntegrations:personalCalendarWrite.appPermissionMissingBanner'),
+      ),
     ).toBeInTheDocument();
+  });
+
+  it('renders without hardcoded Chinese in en-US and uses Team Management → Integration Credentials path in both locales', async () => {
+    await i18n.changeLanguage('en-US');
+    h.capabilities = new Set<CapabilityId>(['google_calendar', 'feishu_calendar', 'feishu_mail']);
+    h.apiGet.mockResolvedValue({
+      data: {
+        connectors: [
+          makeConnector('google', 'calendar', { credentials_ready: false, ready: false }),
+          makeConnector('feishu', 'calendar'),
+          makeConnector('feishu', 'mail'),
+        ],
+        connections: [],
+        active_purges: [],
+        has_personal_integrations: false,
+      },
+    });
+
+    const view = renderCard();
+    expect(
+      await screen.findByText(expectedCredentialsNotReady()),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).toContain('Team Management → Integration Credentials');
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN');
+    });
+    expect(
+      screen.getByText(expectedCredentialsNotReady()),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).toContain('团队管理 → 集成凭据');
+    expect(view.container.textContent).not.toContain('部署设置');
+    view.unmount();
+  });
+
+  it('localizes authorize error codes instead of rendering raw backend Chinese detail.message', async () => {
+    await i18n.changeLanguage('en-US');
+    h.capabilities = new Set<CapabilityId>(['google_calendar']);
+    h.apiGet.mockResolvedValue({
+      data: {
+        connectors: [makeConnector('google', 'calendar')],
+        connections: [],
+        active_purges: [],
+        has_personal_integrations: false,
+      },
+    });
+    h.apiPost
+      .mockRejectedValueOnce(
+        new ApiError('service unavailable', 'ERR_BAD_RESPONSE', {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {},
+          data: {
+            detail: {
+              code: 'personal_integrations_not_ready',
+              message:
+                '管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，请先在「团队管理 → 集成凭据」配置后再连接。',
+              provider: 'google',
+              service: 'calendar',
+              missing: ['oauth_credentials'],
+            },
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('service unavailable', 'ERR_BAD_RESPONSE', {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {},
+          data: {
+            detail: {
+              code: 'personal_integrations_not_ready',
+              message: '管理员尚未完成配置',
+              provider: 'google',
+              service: 'calendar',
+              missing: ['encryption_key'],
+            },
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('service unavailable', 'ERR_BAD_RESPONSE', {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {},
+          data: {
+            detail: {
+              code: 'personal_integrations_not_ready',
+              reason: 'langsmith_tracing_enabled',
+              message: '当前部署开启了调用追踪，个人日历不可用。',
+              provider: 'google',
+              service: 'calendar',
+              missing: ['langsmith_tracing_disabled'],
+            },
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('bad request', 'ERR_BAD_REQUEST', {
+          status: 400,
+          statusText: 'Bad Request',
+          headers: {},
+          data: {
+            code: 'unknown_future_code',
+            message: '服务端未翻译的中文错误',
+          },
+        }),
+      );
+
+    const view = renderCard();
+    const connectBtn = await screen.findByRole('button', {
+      name: i18n.t('daltonIntegrations:actions.connect'),
+    });
+
+    // 1. Missing oauth_credentials -> localized credentialsNotReady
+    fireEvent.click(connectBtn);
+    expect(
+      await screen.findByText(expectedCredentialsNotReady()),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // 2. Missing encryption_key -> localized envNotReady
+    fireEvent.click(connectBtn);
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:meta.envNotReady')),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // 3. LangSmith tracing enabled -> localized langsmithDisabled
+    fireEvent.click(connectBtn);
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:meta.langsmithDisabled')),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // 4. Unknown error code -> localized fallback, never raw Chinese payload.message
+    fireEvent.click(connectBtn);
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:errors.authorizeFailed')),
+    ).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    view.unmount();
+  });
+
+  it('maps google_account_already_connected callback error_code via shared error code table', async () => {
+    await i18n.changeLanguage('zh-CN');
+    h.capabilities = new Set<CapabilityId>(['google_calendar']);
+    h.apiGet.mockResolvedValue({
+      data: {
+        connectors: [makeConnector('google', 'calendar')],
+        connections: [],
+        active_purges: [],
+        has_personal_integrations: false,
+      },
+    });
+    window.history.replaceState(
+      null,
+      '',
+      '/settings/integrations?integration_status=error&provider=google&service=calendar&error_code=google_account_already_connected',
+    );
+
+    const view = renderCard();
+    expect(
+      await screen.findByText('该 Google 账号已绑定到其他成员。'),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    await i18n.changeLanguage('en-US');
+    window.history.replaceState(
+      null,
+      '',
+      '/settings/integrations?integration_status=error&provider=google&service=calendar&error_code=google_account_already_connected',
+    );
+    const enView = renderCard();
+    expect(
+      await screen.findByText('This Google account is already connected to another member.'),
+    ).toBeInTheDocument();
+    enView.unmount();
   });
 });

@@ -57,5 +57,12 @@
   "publish": "发布",
   "update": "更新",
   "failed": "发布失败，请重试。",
-  "changeFailed": "无法更改分享设置，请重试。"
+  "changeFailed": "无法更改分享设置，请重试。",
+  "sharedChat": {
+    "backToBrand": "返回 {{brand}}",
+    "defaultTitle": "分享的对话",
+    "loadingConversation": "正在加载对话…",
+    "readOnlyNotice": "这是一个只读分享对话",
+    "poweredBy": "由 <brandLink>{{brand}}</brandLink> 提供支持"
+  }
 }

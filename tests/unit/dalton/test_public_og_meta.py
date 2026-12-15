@@ -355,9 +355,9 @@ class TestPublicOgMetaEndpoint:
         assert "PrivateResearchWS" not in resp_safe.text
         mock_meta_fields.assert_awaited_with(thread_denied, allow_files=False)
 
-        # When AU1 cannot derive a query-based title (returns DEFAULT_SHARED_TITLE), fall back to brand name.
+        # When AU1 cannot derive a query-based title (returns empty string), fall back to brand name.
         mock_meta_fields.return_value = {
-            "title": share_redaction.DEFAULT_SHARED_TITLE,
+            "title": "",
             "workspace_name": "PrivateResearchWS",
             "root_dir": None,
             "previous_root_dirs": [],

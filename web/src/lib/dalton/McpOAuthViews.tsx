@@ -16,8 +16,8 @@ import {
 } from '@/components/dalton/primitives';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { Button } from '@/components/ui/button';
+import { CheckboxChoice } from '@/components/ui/choice';
 import { Select } from '@/components/ui/select';
-import { BRAND_NAME } from '@/config/brand';
 import { useAuth } from '@/contexts/AuthContext';
 import { copyText } from '@/lib/clipboard';
 import { formatTimestamp } from '@/lib/format';
@@ -93,10 +93,18 @@ interface McpGrantsListResponse {
   grants: McpGrantRecord[];
 }
 
-const TIER_LABELS: Record<string, string> = {
-  admin: '管理员',
-  internal: '内部成员',
-  external: '外部账号',
+const TIER_LABEL_KEYS: Record<string, string> = {
+  admin: 'daltonIntegrations:mcpConsent.tierAdmin',
+  internal: 'daltonIntegrations:mcpConsent.tierInternal',
+  external: 'daltonIntegrations:mcpConsent.tierExternal',
+};
+
+const CONSENT_SCOPE_DESC_KEYS: Record<string, { descKey: string }> = {
+  'agent:read': { descKey: 'daltonIntegrations:mcpConsent.scopeDescAgentRead' },
+  'data:read': { descKey: 'daltonIntegrations:mcpConsent.scopeDescDataRead' },
+  'agent:run': { descKey: 'daltonIntegrations:mcpConsent.scopeDescAgentRun' },
+  'workspace:write': { descKey: 'daltonIntegrations:mcpConsent.scopeDescWorkspaceWrite' },
+  offline_access: { descKey: 'daltonIntegrations:mcpConsent.scopeDescOfflineAccess' },
 };
 
 // The app shell locks body scrolling, so the consent page scrolls itself; the
@@ -253,9 +261,9 @@ export function OAuthMcpConsentPage() {
         <div className="login-page__card" style={{ maxWidth: '420px', width: '100%', margin: 'auto' }}>
           <div className="login-page__card-header">
             <BrandMark className="login-page__logo-icon" />
-            <h1 className="login-page__title">未找到</h1>
+            <h1 className="login-page__title">{t('daltonIntegrations:mcpConsent.notFoundTitle')}</h1>
           </div>
-          <p className="login-page__subtitle">未找到该页面。</p>
+          <p className="login-page__subtitle">{t('daltonIntegrations:mcpConsent.notFoundDescription')}</p>
         </div>
       </div>
     );
@@ -289,7 +297,7 @@ export function OAuthMcpConsentPage() {
   const handleDecision = async (decision: 'approve' | 'deny') => {
     if (!reqId || submitting) return;
     if (decision === 'approve' && !hasAnyResourceScope) {
-      setSubmitError('请至少保留一项访问权限。');
+      setSubmitError(t('daltonIntegrations:mcpConsent.scopeRequired'));
       return;
     }
     setSubmitError(null);
@@ -304,7 +312,7 @@ export function OAuthMcpConsentPage() {
         payload,
       );
       if (!data?.redirect_url || !isSafeRedirectUrl(data.redirect_url)) {
-        setSubmitError('回调地址格式需核对，请返回客户端重新发起连接。');
+        setSubmitError(t('daltonIntegrations:mcpConsent.invalidRedirectUri'));
         setSubmitting(null);
         return;
       }
@@ -336,19 +344,19 @@ export function OAuthMcpConsentPage() {
       <div className="login-page__card" style={{ maxWidth: '500px', width: '100%', margin: 'auto' }}>
         <div className="login-page__card-header">
           <BrandMark className="login-page__logo-icon" />
-          <h1 className="login-page__title">{BRAND_NAME} 远程 MCP 授权</h1>
+          <h1 className="login-page__title">{t('daltonIntegrations:mcpConsent.pageTitle')}</h1>
         </div>
 
         {!reqId && (
           <div className="login-page__form">
             <div className="login-page__error" role="alert">
-              缺少授权请求标识（req_id），请从外部客户端重新发起连接。
+              {t('daltonIntegrations:mcpConsent.missingReqId')}
             </div>
           </div>
         )}
 
         {reqId && consentQuery.isPending && (
-          <p className="login-page__subtitle">正在读取授权请求详情…</p>
+          <p className="login-page__subtitle">{t('daltonIntegrations:mcpConsent.loadingDetails')}</p>
         )}
 
         {reqId && consentQuery.isError && (
@@ -385,11 +393,15 @@ export function OAuthMcpConsentPage() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                  请求授权的客户端
+                  {t('daltonIntegrations:mcpConsent.clientHeading')}
                 </span>
                 <DaltonStatusBadge
                   tone={isCimd ? 'accent' : 'warning'}
-                  label={isCimd ? 'CIMD 验证客户端' : 'DCR 自报名称'}
+                  label={
+                    isCimd
+                      ? t('daltonIntegrations:mcpConsent.badgeCimd')
+                      : t('daltonIntegrations:mcpConsent.badgeDcr')
+                  }
                 />
               </div>
               <div className="text-base font-semibold" style={{ color: 'var(--color-text-primary)' }}>
@@ -397,13 +409,13 @@ export function OAuthMcpConsentPage() {
               </div>
               {isSelfAssertedName && (
                 <p className="text-xs" style={{ color: 'var(--color-warning)' }}>
-                  提示：该客户端名称由对方动态注册时自报，请核对下方回调地址后再决定是否授权。
+                  {t('daltonIntegrations:mcpConsent.selfAssertedWarning')}
                 </p>
               )}
               {isCimd && (
                 <div className="space-y-0.5">
                   <div className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
-                    客户端元数据地址（client_id）
+                    {t('daltonIntegrations:mcpConsent.clientMetadataUrl')}
                   </div>
                   <div
                     className="text-xs break-all font-mono"
@@ -416,7 +428,7 @@ export function OAuthMcpConsentPage() {
               {details.redirect_uri_origin && (
                 <div className="space-y-0.5 pt-1 border-t" style={{ borderColor: 'var(--color-border-muted)' }}>
                   <div className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
-                    授权回调目标（协议 / 主机 / 端口）
+                    {t('daltonIntegrations:mcpConsent.redirectOriginLabel')}
                   </div>
                   <div
                     className="text-xs break-all font-mono font-medium"
@@ -434,11 +446,15 @@ export function OAuthMcpConsentPage() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                  当前授权账号
+                  {t('daltonIntegrations:mcpConsent.accountHeading')}
                 </span>
                 <DaltonStatusBadge
                   tone="neutral"
-                  label={TIER_LABELS[details.user.tier] ?? details.user.tier}
+                  label={
+                    TIER_LABEL_KEYS[details.user.tier]
+                      ? t(TIER_LABEL_KEYS[details.user.tier])
+                      : details.user.tier
+                  }
                 />
               </div>
               <div className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
@@ -446,7 +462,7 @@ export function OAuthMcpConsentPage() {
               </div>
               {details.user.tier === 'external' && (
                 <p className="text-xs pt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                  外部账号仅能访问您本人的工作区与授权研究数据，无法访问团队内部共享资料。
+                  {t('daltonIntegrations:mcpConsent.externalAccountNote')}
                 </p>
               )}
             </div>
@@ -457,7 +473,12 @@ export function OAuthMcpConsentPage() {
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 <ShieldCheck className="h-4 w-4" />
-                <span>选择授予该客户端的权限（已选 {effectiveSelected.length} / {details.scopes.length} 项）：</span>
+                <span>
+                  {t('daltonIntegrations:mcpConsent.scopesHeading', {
+                    selected: effectiveSelected.length,
+                    total: details.scopes.length,
+                  })}
+                </span>
               </div>
               <ul
                 className="rounded-lg border divide-y"
@@ -465,22 +486,26 @@ export function OAuthMcpConsentPage() {
               >
                 {details.scopes.map((item) => {
                   const checked = effectiveSelected.includes(item.scope);
+                  const scopeLabelKey = GRANT_SCOPE_I18N_KEYS[item.scope];
+                  const scopeDescEntry = CONSENT_SCOPE_DESC_KEYS[item.scope];
+                  const scopeLabel = scopeLabelKey ? t(scopeLabelKey) : item.label;
+                  const scopeDescription = scopeDescEntry ? t(scopeDescEntry.descKey) : item.description;
                   return (
                     <li key={item.scope} className="px-3.5 py-2.5">
-                      <label className="flex items-start gap-2.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 shrink-0"
-                          checked={checked}
-                          onChange={() => toggleScope(item.scope)}
-                        />
+                      <CheckboxChoice
+                        checked={checked}
+                        onCheckedChange={() => toggleScope(item.scope)}
+                        size="md"
+                        className="items-start gap-2.5"
+                        markClassName="mt-0.5"
+                      >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex items-center justify-between gap-2">
                             <span
                               className="text-sm font-medium"
                               style={{ color: 'var(--color-text-primary)' }}
                             >
-                              {item.label}
+                              {scopeLabel}
                             </span>
                             <code
                               className="text-[11px] px-1.5 py-0.5 rounded"
@@ -492,24 +517,23 @@ export function OAuthMcpConsentPage() {
                               {item.scope}
                             </code>
                           </div>
-                          {item.description && (
+                          {scopeDescription && (
                             <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                              {item.description}
+                              {scopeDescription}
                             </p>
                           )}
                         </div>
-                      </label>
+                      </CheckboxChoice>
                     </li>
                   );
                 })}
               </ul>
-              <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                连续使用会自动续期，可随时在设置里断开。
-              </p>
             </div>
 
             {!hasAnyResourceScope && (
-              <DaltonInlineNotice tone="warning">请至少勾选一项访问权限后再允许连接。</DaltonInlineNotice>
+              <DaltonInlineNotice tone="warning">
+                {t('daltonIntegrations:mcpConsent.scopeRequiredNotice')}
+              </DaltonInlineNotice>
             )}
 
             {submitError && (
@@ -523,14 +547,18 @@ export function OAuthMcpConsentPage() {
                 disabled={submitting !== null}
                 onClick={() => void handleDecision('deny')}
               >
-                {submitting === 'deny' ? '正在拒绝…' : '拒绝'}
+                {submitting === 'deny'
+                  ? t('daltonIntegrations:mcpConsent.denying')
+                  : t('daltonIntegrations:mcpConsent.deny')}
               </Button>
               <Button
                 type="button"
                 disabled={submitting !== null || !hasAnyResourceScope}
                 onClick={() => void handleDecision('approve')}
               >
-                {submitting === 'approve' ? '正在授权…' : '允许连接'}
+                {submitting === 'approve'
+                  ? t('daltonIntegrations:mcpConsent.approving')
+                  : t('daltonIntegrations:mcpConsent.approve')}
               </Button>
             </div>
           </div>
@@ -989,21 +1017,18 @@ export function DaltonMcpPatsCard() {
               {PAT_RESOURCE_SCOPES.map((scope) => {
                 const checked = selectedScopes.includes(scope);
                 return (
-                  <label
+                  <CheckboxChoice
                     key={scope}
-                    className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs cursor-pointer"
+                    checked={checked}
+                    onCheckedChange={() => toggleScope(scope)}
+                    size="sm"
+                    className="items-center gap-2 rounded-md border px-2.5 py-2 text-xs"
                     style={{
                       borderColor: 'var(--color-border-default)',
                       backgroundColor: 'var(--color-bg-card)',
                       color: 'var(--color-text-primary)',
                     }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleScope(scope)}
-                      aria-label={scope}
-                    />
                     <span className="min-w-0 flex-1 truncate">
                       {t(PAT_SCOPE_I18N_KEYS[scope] ?? scope)}
                     </span>
@@ -1016,7 +1041,7 @@ export function DaltonMcpPatsCard() {
                     >
                       {scope}
                     </code>
-                  </label>
+                  </CheckboxChoice>
                 );
               })}
             </div>

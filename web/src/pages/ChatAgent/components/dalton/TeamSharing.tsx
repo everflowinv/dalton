@@ -125,6 +125,7 @@ export function useTeamReadOnly(
     colleague_dispatch_enabled?: boolean | null;
   } | null,
 ): TeamReadOnlyState {
+  const { t } = useTranslation();
   const locationCtx = useContext(UNSAFE_LocationContext);
   const location = locationCtx?.location ?? null;
   const contextClient = useContext(QueryClientContext);
@@ -217,7 +218,7 @@ export function useTeamReadOnly(
         matched.owner_name ||
         member.email ||
         matched.owner_email ||
-        '同事';
+        t('dalton.sharing.colleagueFallback');
       const rawAccess =
         (effectiveAccess === 'rw' || effectiveAccess === 'ro' ? effectiveAccess : null) ||
         matched.web_access ||
@@ -276,7 +277,7 @@ export function useTeamReadOnly(
       colleagueDispatchEnabled,
       callerTier,
       isThreadOnly,
-      ownerName: navState.teamOwnerName || '同事',
+      ownerName: navState.teamOwnerName || t('dalton.sharing.colleagueFallback'),
       ownerEmail: navState.teamOwnerEmail || null,
     };
   }
@@ -292,7 +293,7 @@ export function useTeamReadOnly(
       colleagueDispatchEnabled,
       callerTier,
       isThreadOnly,
-      ownerName: navState?.teamOwnerName || '同事',
+      ownerName: navState?.teamOwnerName || t('dalton.sharing.colleagueFallback'),
       ownerEmail: navState?.teamOwnerEmail || null,
     };
   }

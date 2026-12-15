@@ -1,5 +1,161 @@
 {
   "personalCalendarWrite": {
     "appPermissionMissingBanner": "飞书应用尚未开通或发布日历写入权限（calendar:calendar.event:create / update / delete）。请勿重试，请联系管理员在飞书开放平台开通并发布这 3 项权限后再试。"
+  },
+  "card": {
+    "refreshLabel": "刷新连接状态",
+    "loading": "正在加载个人连接状态…",
+    "loadError": "读取个人连接状态时遇到问题，可点击右上角刷新重试。"
+  },
+  "services": {
+    "feishuMailSubtitle": "连接本人飞书邮箱并查看授权状态（当前为只读授权）。",
+    "googleMailSubtitle": "在私密对话中检索和阅读本人邮件，并可按需保存邮件草稿。",
+    "calendarShort": "日历",
+    "mailShort": "邮箱"
+  },
+  "providers": {
+    "google": "Google",
+    "feishu": "飞书"
+  },
+  "status": {
+    "connected": "已连接",
+    "needsReauth": "需重新授权",
+    "refreshAmbiguous": "状态待确认",
+    "purging": "正在清理数据",
+    "unavailable": "不可用",
+    "credentialsRequired": "待配置凭据",
+    "setupRequired": "待完成环境配置",
+    "available": "可连接"
+  },
+  "badges": {
+    "historical": "历史连接",
+    "trackerWriteGranted": "已授财报写入权限",
+    "readOnlyGrant": "只读授权"
+  },
+  "meta": {
+    "connectedAccount": "已连接账号：{{email}}",
+    "lastSynced": "最近同步：{{time}}",
+    "clientRotated": "管理员已更新 OAuth 客户端，点击「重新授权」即可原地续接并保留历史对话。",
+    "reauthMissingMailScope": "请重新授权并勾选邮箱读取权限。",
+    "reauthMissingCalendarScope": "请重新授权并勾选「日历事件」权限。",
+    "reauthExpired": "当前授权已失效，点击「重新授权」即可恢复使用。",
+    "refreshAmbiguous": "上次刷新结果待确认，点击「重新授权」可立即恢复稳定连接。",
+    "gmailPartialGrant": "当前为只读授权，如需创建邮件草稿可重新授权并勾选草稿权限。",
+    "langsmithDisabled": "当前部署开启了调用追踪，个人日历不可用",
+    "credentialsNotReady": "管理员在「{{path}}」完成配置后即可连接。",
+    "envNotReady": "管理员完成公开回调地址与服务端加密配置后即可连接。"
+  },
+  "trackerWrite": {
+    "optionTitle": "额外授予财报日历写入权限",
+    "optionDesc": "供财报同步任务维护跟踪日程，连接时一并申请 Google 日历事件写入权限。",
+    "readOnlyHint": "当前为只读连接，点击「额外授予财报日历写入权限」可为财报同步任务补充写入权限。",
+    "grantedHint": "已包含财报日历写入权限，供财报同步任务维护跟踪日程；断开连接即可同步撤销该权限。"
+  },
+  "trackerCalendar": {
+    "saved": "已更新专用财报子日历绑定配置。",
+    "saveError": "保存财报子日历 ID 失败，请稍后重试。"
+  },
+  "actions": {
+    "connect": "连接",
+    "reauthorize": "重新授权",
+    "grantTrackerWrite": "额外授予财报日历写入权限",
+    "switchAccount": "换账号",
+    "disconnect": "断开连接"
+  },
+  "callback": {
+    "connectedPartial": "已连接账号（当前为只读授权，如需额外写入权限可重新授权并勾选）。",
+    "connected": "已成功连接个人账号。",
+    "missingScopesMail": "授权时请勾选「邮箱读取」等基础权限，重新点击连接即可完成配置。",
+    "missingScopesCalendar": "授权时请勾选「日历事件」等基础权限，重新点击连接即可完成配置。",
+    "unexpectedWriteScopes": "Google 返回了未请求的写入权限，为安全起见本次连接未保存；请先在 Google 账号权限页撤销旧授权后再重新连接。",
+    "missingRefreshTokenOnSwitch": "换账号时需重新授予离线访问权限，已保持原账号连接，请重试换账号。",
+    "genericError": "本次授权尚未完成，请重新点击连接后再试。",
+    "confirmed": "已确认登录身份并启用个人连接。",
+    "confirmError": "确认授权时出现问题，请重新发起连接。"
+  },
+  "switchBanner": {
+    "running": "已切换为新账号，原账号留下的对话个人数据正在后台清理。",
+    "completed": "已切换为新账号，原账号留下的对话个人数据已清理完成。",
+    "unconfirmed": "已切换为新账号，请稍后刷新确认原账号数据清理状态。",
+    "cancelled": "已取消换账号，继续保留原账号连接。",
+    "confirmError": "换账号确认失败，请重新发起换账号。"
+  },
+  "disconnectBanner": {
+    "googleAllRunningLocal": "已断开全部 Google 服务，正在后台清理关联本地个人数据，清理完成后将自动撤销 Google 授权。",
+    "googleAllRetryableRemote": "已断开全部 Google 服务，关联本地个人数据已清理完成，Google 远端撤销待重试。",
+    "googleAllPendingRemote": "已断开全部 Google 服务，关联本地个人数据已清理完成，正在后台撤销 Google 授权。",
+    "googleAllSuperseded": "已断开原 Google 服务，因检测到新的授权，旧的 Google 远端撤销任务已终止。",
+    "googleAllCompletedAndRevoked": "已断开全部 Google 服务，关联本地个人数据已清理完成，Google 授权已撤销。",
+    "googleAllCompleted": "已断开全部 Google 服务，关联本地个人数据已清理完成。",
+    "googleAllUnconfirmed": "已断开全部 Google 服务，暂未收到 Google 远端撤销的明确确认结果，请稍后刷新查看。",
+    "googleServiceRunningLocal": "已断开连接，正在后台清理关联对话个人数据。",
+    "googleServiceRetryableRemote": "已断开连接，关联个人数据已清理完成，Google 远端撤销待重试。",
+    "googleServicePendingRemote": "已断开连接，关联个人数据已清理完成，正在后台撤销 Google 授权。",
+    "googleServiceSuperseded": "已断开原连接，因检测到新的授权，旧的 Google 远端撤销任务已终止。",
+    "googleServiceCompletedAndRevoked": "已断开连接，关联个人数据已清理完成，Google 授权已撤销。",
+    "googleServiceCompleted": "已断开连接，关联个人数据已清理完成。",
+    "googleServiceUnconfirmedRemote": "已断开连接，暂未收到 Google 远端撤销的明确确认结果，请稍后刷新查看。",
+    "googleServiceUnconfirmedLocal": "已断开连接，请稍后刷新确认关联个人数据清理状态。",
+    "feishuAmbiguousNote": " 此前连接处于待确认刷新状态，飞书侧可能留存最长 30 天刷新令牌，建议前往飞书客户端移除应用授权。",
+    "feishuTokenSuffix": "短期访问令牌最长在 7,200 秒内自然失效，可随时在飞书客户端移除应用授权。",
+    "feishuRunning": "已在本地断开飞书连接，正在后台清理相关对话个人数据。",
+    "feishuCompleted": "已在本地断开飞书连接，相关对话个人数据已清理完成。",
+    "feishuStarted": "已在本地断开飞书连接并启动关联对话个人数据清理。",
+    "feishuUnconfirmed": "已在本地断开飞书连接，请稍后刷新确认相关对话个人数据清理状态。"
+  },
+  "errors": {
+    "authorizeFailed": "发起授权失败，请确认管理员已完成凭据配置后重试。",
+    "disconnectFailed": "断开连接失败，请稍后重试。",
+    "disconnectAllGoogleFailed": "断开全部 Google 服务失败，请稍后重试。",
+    "disconnectCleanupInProgress": "上一次断开清理仍在进行中，请稍候再试。",
+    "googleAccountAlreadyConnected": "该 Google 账号已绑定到其他成员。",
+    "feishuMailSendNotEnabled": "当前阶段飞书邮箱仅支持只读授权，暂不开放发信权限。",
+    "trackerCalendarOwnerOnly": "仅账号本人可配置专用财报子日历。",
+    "missingRequiredScopes": "缺少必要权限，请重新授权并勾选所需权限。"
+  },
+  "purge": {
+    "sectionTitle": "断开与远端撤销进度",
+    "statusRunningLocal": " — 正在清理本地 {{provider}} 对话个人数据",
+    "statusRetryableRemote": " — 本地已清理，{{provider}} 远端撤销待重试",
+    "statusPendingRemote": " — 本地已清理，正在后台撤销 {{provider}} 授权",
+    "statusLocalCompleted": " — {{provider}} 本地个人数据已清理",
+    "retryButton": "重试远端撤销",
+    "retryTriggered": "已触发 Google 远端撤销重试。",
+    "retryFailed": "远端撤销重试暂未完成，系统会继续自动重试。"
+  },
+  "footer": {
+    "privacyNote": "个人连接数据仅在本人私密会话中使用，断开后会自动清除关联对话内容。",
+    "privacyPolicy": "隐私权政策"
+  },
+  "mcpConsent": {
+    "pageTitle": "{{brand}} 远程 MCP 授权",
+    "notFoundTitle": "未找到",
+    "notFoundDescription": "未找到该页面。",
+    "missingReqId": "缺少授权请求标识（req_id），请从外部客户端重新发起连接。",
+    "loadingDetails": "正在读取授权请求详情…",
+    "clientHeading": "请求授权的客户端",
+    "badgeCimd": "CIMD 验证客户端",
+    "badgeDcr": "DCR 自报名称",
+    "selfAssertedWarning": "提示：该客户端名称由对方动态注册时自报，请核对下方回调地址后再决定是否授权。",
+    "clientMetadataUrl": "客户端元数据地址（client_id）",
+    "redirectOriginLabel": "授权回调目标（协议 / 主机 / 端口）",
+    "accountHeading": "当前授权账号",
+    "tierAdmin": "管理员",
+    "tierInternal": "内部成员",
+    "tierExternal": "外部账号",
+    "externalAccountNote": "外部账号仅能访问您本人的工作区与授权研究数据，无法访问团队内部共享资料。",
+    "scopesHeading": "选择授予该客户端的权限（已选 {{selected}} / {{total}} 项）：",
+    "scopeDescAgentRead": "查看您的工作区列表、文件、研究任务进度与结果、已发布报告、自选股与持仓。",
+    "scopeDescDataRead": "检索授权研究库文档、实时行情、财务报表、公告与宏观数据。",
+    "scopeDescAgentRun": "在您的工作区中派发异步研究分析、公司建模或运行个人自动化任务。",
+    "scopeDescWorkspaceWrite": "新建个人工作区及在您的工作区内创建或更新文档文件。",
+    "scopeDescOfflineAccess": "连续使用会自动续期，可随时在设置里断开。",
+    "scopeRequired": "请至少保留一项访问权限。",
+    "scopeRequiredNotice": "请至少勾选一项访问权限后再允许连接。",
+    "invalidRedirectUri": "回调地址格式需核对，请返回客户端重新发起连接。",
+    "deny": "拒绝",
+    "denying": "正在拒绝…",
+    "approve": "允许连接",
+    "approving": "正在授权…"
   }
 }

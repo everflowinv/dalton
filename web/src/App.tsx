@@ -70,7 +70,8 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // The public share route reuses the chat transcript renderer, so a static import
 // pulled the whole ChatAgent tree — plus the markdown and chart vendors it reaches
 // — into the entry chunk that every visitor loads before login.
-const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), [...__PACK_COPY_SHARE_PAGE__]));
+// DALTON-HOOK(i18n): SharePage reads publish:sharedChat.defaultTitle for document.title fallback
+const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), ['publish', ...__PACK_COPY_SHARE_PAGE__]));
 const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
 // A pack's welcome flow renders in place of the whole app layout, so it is
 // the shell's to load rather than one of Main's routes. Without one,
@@ -85,7 +86,7 @@ const ResetPassword = React.lazy(() => import('./pages/Login/ResetPassword'));
 // DALTON-HOOK(invite-signup): public invite redemption page (/invite#<token>)
 const InviteRedeemPage = React.lazy(() => import('./lib/dalton/InviteRedeemPage'));
 // DALTON-HOOK(mcp-gateway): OAuth 2.1 consent page (/oauth/mcp/consent?req_id=...)
-const OAuthMcpConsentPage = React.lazy(withCopy(() => import('./lib/dalton/McpOAuthViews'), ['mcp', 'settings']));
+const OAuthMcpConsentPage = React.lazy(withCopy(() => import('./lib/dalton/McpOAuthViews'), ['daltonIntegrations', 'mcp', 'settings']));
 // DALTON-HOOK(monitors): anonymous read-only viewer route for public monitors (/m/:slug)
 const PublicMonitorPage = React.lazy(withCopy(() => import('./pages/Monitors/PublicMonitorPage'), ['marketView', 'mcp', 'monitors']));
 // DALTON-HOOK(standalone-core): first-admin bootstrap route (/setup/admin) in local auth mode

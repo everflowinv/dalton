@@ -912,11 +912,16 @@ def require_personal_integration_capability(
             missing.append("public_app_url")
         if not summary or not summary.get("encryption_configured"):
             missing.append("encryption_key")
+        from src.dalton.integrations.constants import INTEGRATION_CREDENTIALS_NAV_LABEL
+
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "personal_integrations_not_ready",
-                "message": "管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，请先在「部署设置 → 集成凭据」配置后再连接。",
+                "message": (
+                    f"管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，"
+                    f"请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。"
+                ),
                 "provider": norm_provider,
                 "service": norm_service,
                 "missing": missing,
