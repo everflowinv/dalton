@@ -10,12 +10,16 @@ a filing on the end date stays, and the next day is dropped.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE.parent
@@ -33,21 +37,6 @@ DROP_RE = re.compile(r"(说明会|摘要|问询|监事|独立董事|审计委员
 
 class CliExit(SystemExit):
     """Exit the CLI after a JSON error has already been printed."""
-
-
-def _card_io():
-    path = HERE / "card_io.py"
-    name = "card_io_dalton_tob_industry_weekly_cninfo"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def emit(payload) -> None:
@@ -375,7 +364,7 @@ def _bind(raw: str | None) -> Path:
 
 def _rel(workspace: Path, relative: str) -> Path:
     try:
-        return _card_io().workspace_file(workspace, relative)
+        return card_io.workspace_file(workspace, relative)
     except ValueError as exc:
         fail(str(exc), "路径必须留在工作区内")
 
@@ -411,7 +400,7 @@ def cmd_screen(args) -> None:
     if args.output:
         dest = _rel(workspace, args.output)
         text = json.dumps(result, ensure_ascii=False, indent=1)
-        _card_io().write_bytes_exclusive(dest, text.encode("utf-8"))
+        card_io.write_bytes_exclusive(dest, text.encode("utf-8"))
         result["written"] = args.output
     emit(result)
 

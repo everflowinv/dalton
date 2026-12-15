@@ -25,6 +25,11 @@ import re
 import sys
 from typing import Any
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 CUR_CN = {"HKD": "港元", "RMB": "元人民币", "USD": "美元"}
 _DEFAULT_CLASSES = {"", "不適用", "不适用", "普通股"}
 _AMENDMENT_RE = re.compile(r"(?:更正|修訂|修订|補充|补充)")
@@ -985,7 +990,6 @@ def _merge_scan_output(
     scan_output: str,
     records: list[dict[str, Any]],
 ) -> None:
-    card_io = _load_sibling("dalton_daily_filing_card_io", "card_io.py")
     ws_path = Path(workspace_dir)
     if not workspace_dir or ws_path.is_symlink() or not ws_path.is_dir():
         raise ValueError("invalid --workspace-dir")

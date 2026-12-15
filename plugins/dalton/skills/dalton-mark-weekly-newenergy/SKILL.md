@@ -4,6 +4,7 @@ description: "无人值守的新能源与中概股周报：按35家公司取数�
 report_profiles: [mark-weekly-newenergy]
 report_profile_labels: {mark-weekly-newenergy: {zh-CN: "新能源与中概周报", en-US: "New Energy & China ADR Weekly"}}
 report_radar: industry_weekly
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---

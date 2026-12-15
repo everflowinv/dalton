@@ -21,6 +21,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REF_DIR = SKILL_DIR / "references"
 DB_REL = "state/global-consumer"
@@ -115,21 +120,6 @@ class CliExit(SystemExit):
     """Exit the CLI after a JSON error has already been printed."""
 
 
-def _card_io():
-    path = Path(__file__).resolve().parent / "card_io.py"
-    name = "card_io_dalton_global_consumer_weekly"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def fail(msg, hint, extra=None):
     out = {"ok": False, "error": msg, "hint": hint}
     if extra:
@@ -175,12 +165,12 @@ def bind_workspace(raw: str | None) -> Path:
 def rel_file(relative: str) -> Path:
     if WORKSPACE is None:
         fail("missing --workspace-dir", "每个命令都要带 --workspace-dir")
-    return _card_io().workspace_file(WORKSPACE, relative)
+    return card_io.workspace_file(WORKSPACE, relative)
 
 
 def write_text_rel(relative: str, text: str) -> None:
     path = rel_file(relative)
-    _card_io().write_bytes_exclusive(path, text.encode("utf-8"))
+    card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def write_json_rel(relative: str, payload, indent=None) -> None:
@@ -1287,12 +1277,14 @@ def cmd_render_card(args):
         if not checked.get("ok"):
             emit(checked)
             raise CliExit(2)
-    result = _card_io().render_markdown(
+    result = card_io.render_markdown(
         workspace=WORKSPACE,
         markdown_rel=args.file,
         output_rel=args.output,
         title=_title_from(source, args.title),
         header_template=args.header_template or CARD_HEADER_TEMPLATE,
+        always_list=True,
+        overwrite_temp_dirs=frozenset({"global-consumer-weekly", "dalton-global-consumer-weekly"}),
     )
     emit(result)
     if not result.get("ok"):
@@ -1379,7 +1371,7 @@ def cmd_self_test(args):
     except (OSError, ValueError) as exc:
         add("db_writable", False, str(exc))
     try:
-        _card_io().find_renderer()
+        card_io.find_renderer()
         add("card_renderer", True, "共享卡片构造器可用")
     except (OSError, FileNotFoundError) as exc:
         add("card_renderer", False, str(exc))

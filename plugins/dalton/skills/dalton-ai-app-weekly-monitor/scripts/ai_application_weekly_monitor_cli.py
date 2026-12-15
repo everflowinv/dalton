@@ -23,6 +23,9 @@ VERSION = "1.6.0"
 TZ = ZoneInfo("Asia/Hong_Kong")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
 import ai_app_db as db  # noqa: E402
 import card_io  # noqa: E402
 
@@ -3884,7 +3887,7 @@ def _failed_attempt_state(path):
 
 def _doc_period_status(day):
     relative = _doc_relative(day)
-    path = card_io.workspace_file(db.workspace_root(), relative)
+    path = card_io.workspace_file(db.workspace_root(), relative, reject_parent_symlinks=True)
     if path.exists():
         record = _load_json_object(path)
         url = _feishu_doc_url(record)
@@ -3895,7 +3898,7 @@ def _doc_period_status(day):
         return {"ok": True, "create": False, "exists": True, "stored": True,
                 "path": relative, "url": url,
                 "body_incomplete": record.get("ok") is not True}
-    failed_path = card_io.workspace_file(db.workspace_root(), _doc_failed_relative(day))
+    failed_path = card_io.workspace_file(db.workspace_root(), _doc_failed_relative(day), reject_parent_symlinks=True)
     state = _failed_attempt_state(failed_path)
     if state is None:
         return {"ok": True, "create": False, "exists": False, "stored": False,
@@ -3966,7 +3969,7 @@ def _doc_write_block(day):
 
 def _record_doc_failure(day, raw):
     relative = _doc_failed_relative(day)
-    path = card_io.workspace_file(db.workspace_root(), relative)
+    path = card_io.workspace_file(db.workspace_root(), relative, reject_parent_symlinks=True)
     state = _failed_attempt_state(path)
     if state is None:
         return {"ok": False, "stored": False, "create": False,
@@ -4026,7 +4029,7 @@ def save_doc_cmd(args):
         return {"ok": False, "error": "file not found",
                 "hint": "--file 传工作区内的飞书工具返回 JSON。"}
     relative = _doc_relative(day)
-    dest = card_io.workspace_file(db.workspace_root(), relative)
+    dest = card_io.workspace_file(db.workspace_root(), relative, reject_parent_symlinks=True)
     if dest.exists():
         return {"ok": True, "stored": False, "skipped": True, "create": False,
                 "path": relative}
@@ -4064,7 +4067,7 @@ def archive_report_cmd(args):
     if blocked is not None:
         return blocked
     relative = f"research-outputs/ai-application-weekly/{day}.md"
-    dest = card_io.workspace_file(db.workspace_root(), relative)
+    dest = card_io.workspace_file(db.workspace_root(), relative, reject_parent_symlinks=True)
     card_io.write_bytes_exclusive(dest, src.read_bytes())
     return {"ok": True, "archived": True, "path": relative}
 

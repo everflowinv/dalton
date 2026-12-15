@@ -4,6 +4,7 @@ description: "AI 应用周度监控：补库与变化周报，四表筛选、原
 report_profiles: [ai-app-weekly]
 report_profile_labels: {ai-app-weekly: {zh-CN: "AI 应用周报", en-US: "AI Apps Weekly"}}
 report_radar: industry_weekly
+depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
 ---

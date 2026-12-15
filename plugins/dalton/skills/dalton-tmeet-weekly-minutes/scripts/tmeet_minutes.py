@@ -7,7 +7,6 @@ create meetings, or grant document access.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
@@ -15,6 +14,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SKILL_ROOT = HERE.parent
@@ -33,30 +37,12 @@ _FEISHU_URL_RE = re.compile(r"^https://(?:[A-Za-z0-9.-]+\.)?feishu\.cn/\S+$")
 _PATH_LEAKS = ("/Users/", "/private/", "/home/")
 
 
-def _load_script(filename: str, module_name: str) -> Any:
-    cached = sys.modules.get(module_name)
-    if cached is not None:
-        return cached
-    path = HERE / filename
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"{filename} is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _card_io() -> Any:
-    return _load_script("card_io.py", "card_io_dalton_tmeet_weekly_minutes")
-
-
 def workspace_file(workspace: Path, relative: str) -> Path:
-    return _card_io().workspace_file(workspace, relative)
+    return card_io.workspace_file(workspace, relative, reject_parent_symlinks=True)
 
 
 def write_bytes_exclusive(path: Path, payload: bytes) -> None:
-    _card_io().write_bytes_exclusive(path, payload)
+    card_io.write_bytes_exclusive(path, payload)
 
 
 def require_workspace(value: str | None) -> Path:

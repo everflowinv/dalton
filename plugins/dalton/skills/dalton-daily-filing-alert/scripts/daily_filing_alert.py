@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
+
 HK = ZoneInfo("Asia/Hong_Kong")
 STATE_PREFIX = "state/daily-filing-alert"
 WEEKDAY = "一二三四五六日"
@@ -87,7 +92,7 @@ def _locals() -> dict[str, Any]:
         return _MODS
     here = Path(__file__).resolve().parent
     modules: dict[str, Any] = {}
-    for name in ("netio", "card_io", "filing_card", "edgar_client", "cn_ndr", "buyback_parse"):
+    for name in ("netio", "filing_card", "edgar_client", "cn_ndr", "buyback_parse"):
         qualified = f"dalton_daily_filing_{name}"
         existing = sys.modules.get(qualified)
         expected = str(here / f"{name}.py")
@@ -167,7 +172,7 @@ def parse_tickers(workspace: Path, raw: str) -> list[str]:
     if not raw:
         return _symbol_lines(_bundled_text(_skill_dir() / "watchlist.txt"))
     if "/" in raw or "\\" in raw or raw.endswith(".txt"):
-        path = _locals()["card_io"].workspace_file(workspace, raw)
+        path = card_io.workspace_file(workspace, raw)
         if not path.is_file():
             raise RuntimeError("watchlist file not found")
         return _symbol_lines(path.read_text(encoding="utf-8"))
@@ -208,7 +213,7 @@ def parse_cn_hk_text(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, 
 
 def load_cn_hk_watchlist(workspace: Path, raw: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     if raw:
-        path = _locals()["card_io"].workspace_file(workspace, raw)
+        path = card_io.workspace_file(workspace, raw)
         if not path.is_file():
             raise RuntimeError("watchlist file not found")
         text = path.read_text(encoding="utf-8")
@@ -218,7 +223,6 @@ def load_cn_hk_watchlist(workspace: Path, raw: str) -> tuple[list[tuple[str, str
 
 
 def state_io(workspace: Path):
-    card_io = _locals()["card_io"]
     card_io.workspace_file(workspace, f"{STATE_PREFIX}/last_check.json")
 
     def read_name(name: str) -> str | None:
@@ -242,14 +246,12 @@ def state_io(workspace: Path):
 
 
 def write_json(workspace: Path, relative: str, payload: dict[str, Any]) -> None:
-    card_io = _locals()["card_io"]
     path = card_io.workspace_file(workspace, relative)
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def read_json(workspace: Path, relative: str) -> Any:
-    card_io = _locals()["card_io"]
     path = card_io.workspace_file(workspace, relative)
     if not path.is_file():
         raise RuntimeError("json file not found")
@@ -442,7 +444,7 @@ def cmd_scan(args: argparse.Namespace) -> dict[str, Any]:
     tickers = parse_tickers(workspace, args.tickers or "")
     if not tickers:
         return {"ok": False, "error": "No tickers provided"}
-    _locals()["card_io"].workspace_file(workspace, args.output)
+    card_io.workspace_file(workspace, args.output)
     read_name, write_name = state_io(workspace)
     edgar = _locals()["edgar_client"]
     edgar.bind_state(read_name, write_name)
@@ -921,7 +923,7 @@ def cmd_scan_cn_hk(args: argparse.Namespace) -> dict[str, Any]:
     if not cn_stocks and not hk_stocks:
         return {"ok": False, "error": "No CN/HK stocks in watchlist"}
     raw = read_json(workspace, args.input)
-    out_path = _locals()["card_io"].workspace_file(workspace, args.output)
+    out_path = card_io.workspace_file(workspace, args.output)
     existing_buyback_results: dict[str, dict[str, Any]] = {}
     if out_path.exists():
         if out_path.is_symlink():
@@ -1012,7 +1014,6 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _load_render_scan_data(workspace: Path, payload: dict[str, Any], cn_hk_arg: str) -> dict[str, Any] | None:
-    card_io = _locals()["card_io"]
     if cn_hk_arg:
         loaded = read_json(workspace, cn_hk_arg)
         if not isinstance(loaded, dict):
@@ -1037,7 +1038,6 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"ok": False, "error": "payload must be an object"}
     scan_data = _load_render_scan_data(workspace, payload, getattr(args, "cn_hk", "") or "")
-    card_io = _locals()["card_io"]
     card, day_errors = _locals()["filing_card"].build_card_with_notes(payload, scan_data=scan_data)
     card_io._scan(card)
     renderer = card_io.load_renderer_module()

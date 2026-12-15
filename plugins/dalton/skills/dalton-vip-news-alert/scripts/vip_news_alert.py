@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import re
 import sys
@@ -19,6 +18,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 TZ = ZoneInfo("Asia/Hong_Kong")
 SEEN_REL = "state/vip-news-alert/seen.json"
@@ -155,21 +159,6 @@ _MONTHS = {
     "nov": 11,
     "dec": 12,
 }
-
-
-def _card_io() -> Any:
-    path = Path(__file__).resolve().parent / "card_io.py"
-    name = "card_io_dalton_vip_news_alert"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def require_workspace(raw: str | None) -> Path:
@@ -1077,7 +1066,7 @@ def doc_record_rel(summary_date: str) -> str:
 
 def _transcript_doc_url(workspace: Path, summary_date: str) -> str | None:
     """Link to the Feishu doc feishu_create_doc made today, read from doc.json."""
-    path = _card_io().workspace_file(workspace, doc_record_rel(summary_date))
+    path = card_io.workspace_file(workspace, doc_record_rel(summary_date))
     if not path.is_file():
         return None
     try:
@@ -1186,7 +1175,7 @@ def _rows(person: dict[str, Any], key: str, kind: str) -> list[dict[str, Any]]:
 
 def _ensure_transcript(workspace: Path, summary_date: str) -> None:
     relative = transcript_rel(summary_date)
-    path = _card_io().workspace_file(workspace, relative)
+    path = card_io.workspace_file(workspace, relative)
     if path.is_symlink() or not path.is_file():
         raise RuntimeError("transcript file missing")
     text = path.read_text(encoding="utf-8")
@@ -1360,7 +1349,7 @@ def _run_date(report_run_id: Any) -> str | None:
 
 
 def _load_manifest(workspace: Path, summary_date: str) -> dict[str, Any]:
-    path = _card_io().workspace_file(workspace, manifest_rel(summary_date))
+    path = card_io.workspace_file(workspace, manifest_rel(summary_date))
     if path.is_symlink():
         raise RuntimeError("refusing to read a missing file or a symlink")
     if not path.is_file():
@@ -1424,7 +1413,7 @@ def _confirmed(confirm: Any, report_run_id: str) -> bool:
 
 
 def load_seen(workspace: Path) -> dict[str, Any]:
-    path = _card_io().workspace_file(workspace, SEEN_REL)
+    path = card_io.workspace_file(workspace, SEEN_REL)
     if path.is_symlink() or not path.is_file():
         return {}
     try:
@@ -1437,9 +1426,9 @@ def load_seen(workspace: Path) -> dict[str, Any]:
 
 
 def save_seen(workspace: Path, seen: dict[str, Any]) -> None:
-    path = _card_io().workspace_file(workspace, SEEN_REL)
+    path = card_io.workspace_file(workspace, SEEN_REL)
     encoded = json.dumps(seen, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
-    _card_io().write_bytes_exclusive(path, encoded)
+    card_io.write_bytes_exclusive(path, encoded)
 
 
 def commit_seen(
@@ -1480,20 +1469,20 @@ def commit_seen(
 
 
 def _read_json(workspace: Path, relative: str) -> Any:
-    path = _card_io().workspace_file(workspace, relative)
+    path = card_io.workspace_file(workspace, relative)
     if path.is_symlink() or not path.is_file():
         raise RuntimeError("refusing to read a missing file or a symlink")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _write_text(workspace: Path, relative: str, text: str) -> None:
-    path = _card_io().workspace_file(workspace, relative)
-    _card_io().write_bytes_exclusive(path, text.encode("utf-8"))
+    path = card_io.workspace_file(workspace, relative)
+    card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def _write_bytes(workspace: Path, relative: str, payload: bytes) -> None:
-    path = _card_io().workspace_file(workspace, relative)
-    _card_io().write_bytes_exclusive(path, payload)
+    path = card_io.workspace_file(workspace, relative)
+    card_io.write_bytes_exclusive(path, payload)
 
 
 def cmd_window(args: argparse.Namespace) -> dict[str, Any]:
@@ -1534,7 +1523,7 @@ def cmd_self_test(args: argparse.Namespace) -> dict[str, Any]:
     add("wires", len(WIRE_ACCOUNTS) == 8 and "DeItaone" in WIRE_ACCOUNTS)
     add("seen_path", SEEN_REL == "state/vip-news-alert/seen.json")
     try:
-        _card_io().find_renderer()
+        card_io.find_renderer()
         add("renderer", True)
     except (FileNotFoundError, OSError) as exc:
         add("renderer", False, str(exc))
@@ -1575,11 +1564,11 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
             "empty": True,
             "report_run_id": built["report_run_id"],
         }
-    md_path = _card_io().workspace_file(workspace, args.markdown)
+    md_path = card_io.workspace_file(workspace, args.markdown)
     prior = md_path.read_bytes() if md_path.is_file() and not md_path.is_symlink() else None
     _write_text(workspace, args.markdown, built["markdown"])
     try:
-        result = _card_io().render_markdown(
+        result = card_io.render_markdown(
             workspace=workspace,
             markdown_rel=args.markdown,
             output_rel=args.output,

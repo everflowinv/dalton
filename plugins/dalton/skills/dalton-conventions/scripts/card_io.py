@@ -1,14 +1,15 @@
-"""Load the shared Card Schema 2.0 builder and write one card file.
+"""Shared workspace path checks, atomic file writes, and Card Schema 2.0 writer.
 
-The builder is ``markdown_to_card_chunks`` from ``dalton-conventions``.
-This module does not reimplement rendering. It only checks the workspace path,
-rejects recipient markers and local paths, and writes Card Schema 2.0 JSON.
+The card builder is ``markdown_to_card_chunks`` from sibling ``render_card.py`` in
+``dalton-conventions``. This module does not reimplement rendering; it validates
+workspace paths, rejects symlinks and recipient/local-path leaks, and writes
+Card Schema 2.0 JSON files.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import importlib.util
-import inspect
 import json
 import os
 import sys
@@ -32,13 +33,17 @@ _NEEDLES = (
     "/Users" + "/",
     "file:" + "//",
 )
+_DEFAULT_CONFLICT_HINT = "existing card differs; left the file unchanged"
+_TEMP_CONFLICT_HINT = "existing file differs outside temp card json; left unchanged"
 
 
 def find_renderer() -> Path:
     """Return the shared ``render_card.py``. Raises ``FileNotFoundError`` if it is absent."""
     here = Path(__file__).resolve()
     skill_rel = Path("dalton-conventions") / "scripts" / "render_card.py"
-    candidates = [here.parents[2] / skill_rel]
+    candidates = [here.parent / "render_card.py"]
+    if len(here.parents) > 2:
+        candidates.append(here.parents[2] / skill_rel)
     for parent in here.parents:
         candidates.append(parent / "plugins" / "dalton" / "skills" / skill_rel)
         candidates.append(parent / "skills" / skill_rel)
@@ -67,16 +72,32 @@ def load_renderer_module() -> Any:
     return module
 
 
-def workspace_file(workspace: Path, relative: str) -> Path:
+def workspace_file(
+    workspace: Path,
+    relative: str,
+    *,
+    reject_parent_symlinks: bool = False,
+) -> Path:
     """Resolve a workspace-relative file and reject links and path escape."""
     raw = Path(relative)
     if raw.is_absolute() or not raw.parts or any(part in ("", ".", "..") for part in raw.parts):
         raise ValueError("path must stay inside the workspace")
-    path = workspace.joinpath(*raw.parts)
-    if path.is_symlink():
-        raise ValueError("refusing symlink")
-    parent = path.parent.resolve()
     root = workspace.resolve()
+    if reject_parent_symlinks:
+        current = workspace
+        for part in raw.parts:
+            current = current / part
+            if current.is_symlink():
+                resolved = current.resolve()
+                if resolved != root and root not in resolved.parents:
+                    raise ValueError("path must stay inside the workspace")
+                raise ValueError("refusing symlink")
+        path = workspace.joinpath(*raw.parts)
+    else:
+        path = workspace.joinpath(*raw.parts)
+        if path.is_symlink():
+            raise ValueError("refusing symlink")
+    parent = path.parent.resolve()
     if parent != root and root not in parent.parents:
         raise ValueError("path must stay inside the workspace")
     return path
@@ -111,6 +132,54 @@ def write_bytes_exclusive(path: Path, payload: bytes) -> None:
         raise
 
 
+def write_bytes_new(path: Path, payload: bytes) -> bool:
+    """Create ``path`` atomically, never replacing an existing file.
+
+    Returns False when the file already exists (another run created it first).
+    """
+    if path.is_symlink():
+        raise ValueError("refusing symlink")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        try:
+            _write_all(fd, payload)
+        finally:
+            os.close(fd)
+        try:
+            os.link(name, path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
+def append_bytes_nofollow(path: Path, payload: bytes) -> None:
+    """Append without following a symlink at the final path component."""
+    if path.is_symlink():
+        raise ValueError("refusing symlink")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o644)
+    try:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            _write_all(fd, payload)
+            os.fsync(fd)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _scan(value: Any) -> None:
     if isinstance(value, str):
         for needle in _NEEDLES:
@@ -134,15 +203,12 @@ def _scan(value: Any) -> None:
     raise TypeError("card failed content check")
 
 
-_TEMP_CARD_DIRS = frozenset({"china-consumer-weekly", "dalton-china-consumer-weekly"})
-
-
-def _is_temp_card_json(relative: str) -> bool:
+def _is_temp_card_json(relative: str, temp_card_dirs: Collection[str]) -> bool:
     parts = Path(relative).parts
     return (
         len(parts) == 3
         and parts[0] == "temp"
-        and parts[1] in _TEMP_CARD_DIRS
+        and parts[1] in temp_card_dirs
         and parts[2].endswith("-card.json")
     )
 
@@ -155,8 +221,12 @@ def render_markdown(
     title: str,
     subtitle: str = "",
     header_template: str = "indigo",
+    always_list: bool = False,
+    overwrite_temp_dirs: Collection[str] | None = None,
+    atomic_create: bool = False,
+    conflict_hint: str | None = None,
 ) -> dict[str, Any]:
-    """Write a Card Schema 2.0 list file. Identical bytes are reused; only temp card JSON regenerates."""
+    """Write a Card Schema 2.0 file. Identical bytes are reused; different bytes are kept unless allowed."""
     if not title.strip():
         raise ValueError("title is empty")
     source = workspace_file(workspace, markdown_rel)
@@ -172,13 +242,12 @@ def render_markdown(
     builder = getattr(module, "markdown_to_card_chunks", None)
     if builder is None:
         builder = module.markdown_to_card_elements
-    kwargs: dict[str, Any] = {"markdown": markdown, "title": title}
-    parameters = inspect.signature(builder).parameters
-    if "subtitle" in parameters:
-        kwargs["subtitle"] = subtitle
-    if "header_template" in parameters:
-        kwargs["header_template"] = header_template
-    built = builder(**kwargs)
+    built = builder(
+        markdown=markdown,
+        title=title,
+        subtitle=subtitle,
+        header_template=header_template,
+    )
     cards = built if isinstance(built, list) else [built]
     if not cards:
         raise ValueError("card body is empty")
@@ -193,28 +262,50 @@ def render_markdown(
         if not elements:
             raise ValueError("card body is empty")
         _scan(card)
+    payload_obj: Any = cards if always_list else (cards[0] if len(cards) == 1 else cards)
     if hasattr(module, "dump_card"):
-        text = module.dump_card(cards)
+        text = module.dump_card(payload_obj)
     else:
-        text = json.dumps(cards, ensure_ascii=False, indent=2) + "\n"
+        text = json.dumps(payload_obj, ensure_ascii=False, indent=2) + "\n"
     encoded = text.encode("utf-8")
-    reused = False
-    if output.exists():
-        if output.is_symlink():
-            raise ValueError("refusing symlink")
-        if output.read_bytes() == encoded:
-            reused = True
-        elif _is_temp_card_json(output_rel) and output.resolve().parent == workspace.resolve() / "temp" / Path(output_rel).parts[1]:
-            write_bytes_exclusive(output, encoded)
+    temp_dirs = frozenset(overwrite_temp_dirs) if overwrite_temp_dirs else frozenset()
+    if atomic_create:
+        if not output.exists() and write_bytes_new(output, encoded):
+            reused = False
         else:
-            return {
-                "ok": False,
-                "error": "card_conflict",
-                "hint": "existing file differs outside temp card json; left unchanged",
-                "path": output_rel,
-            }
+            if output.is_symlink():
+                raise ValueError("refusing symlink")
+            if output.read_bytes() != encoded:
+                return {
+                    "ok": False,
+                    "error": "card_conflict",
+                    "hint": conflict_hint or _DEFAULT_CONFLICT_HINT,
+                    "path": output_rel,
+                }
+            reused = True
     else:
-        write_bytes_exclusive(output, encoded)
+        reused = False
+        if output.exists():
+            if output.is_symlink():
+                raise ValueError("refusing symlink")
+            if output.read_bytes() == encoded:
+                reused = True
+            elif (
+                temp_dirs
+                and _is_temp_card_json(output_rel, temp_dirs)
+                and output.resolve().parent == workspace.resolve() / "temp" / Path(output_rel).parts[1]
+            ):
+                write_bytes_exclusive(output, encoded)
+            else:
+                hint = conflict_hint or (_TEMP_CONFLICT_HINT if temp_dirs else _DEFAULT_CONFLICT_HINT)
+                return {
+                    "ok": False,
+                    "error": "card_conflict",
+                    "hint": hint,
+                    "path": output_rel,
+                }
+        else:
+            write_bytes_exclusive(output, encoded)
     res: dict[str, Any] = {
         "ok": True,
         "reused": reused,

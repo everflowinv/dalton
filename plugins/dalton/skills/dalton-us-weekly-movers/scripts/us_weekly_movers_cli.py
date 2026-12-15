@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import importlib
-import importlib.util
 import json
 import os
 import re
@@ -23,6 +22,11 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+
+_CONVENTIONS_SCRIPTS = str(Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts")
+if _CONVENTIONS_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CONVENTIONS_SCRIPTS)
+import card_io  # noqa: E402
 
 TEMPLATE_VERSION = "us-weekly-movers-v1.0"
 SCREENER_URL = "https://api.nasdaq.com/api/screener/stocks"
@@ -47,21 +51,6 @@ THEME_FIELDS = (
 )
 STATE_REL = "state/us-weekly-movers"
 TEMP_REL = "temp/us-weekly-movers"
-
-
-def _card_io() -> Any:
-    path = Path(__file__).resolve().parent / "card_io.py"
-    name = "card_io_dalton_us_weekly_movers"
-    cached = sys.modules.get(name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("card helper is missing")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def require_workspace(raw: str | None) -> Path:
@@ -109,8 +98,8 @@ def _num(value: Any) -> float | None:
 
 def _write_text(workspace: Path, relative: str, text: str) -> None:
     """Write text only after the resolved parent is inside the workspace."""
-    path = _card_io().workspace_file(workspace, relative)
-    _card_io().write_bytes_exclusive(path, text.encode("utf-8"))
+    path = card_io.workspace_file(workspace, relative)
+    card_io.write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def fetch_screener(timeout: int = 60) -> list[dict[str, Any]]:
@@ -163,7 +152,7 @@ def _count_by(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
 
 def load_universe(workspace: Path, path: str | None = None) -> dict[str, Any]:
     if path:
-        source = _card_io().workspace_file(workspace, path)
+        source = card_io.workspace_file(workspace, path)
     else:
         source = workspace / STATE_REL / "universe.json"
         if source.is_symlink():
@@ -571,8 +560,8 @@ def self_test(args: argparse.Namespace) -> dict[str, Any]:
         run_check(f"import.{module_name}", lambda name=module_name: importlib.import_module(name))
 
     def writable() -> None:
-        probe = _card_io().workspace_file(workspace, f"{STATE_REL}/.write-probe")
-        _card_io().write_bytes_exclusive(probe, b"1")
+        probe = card_io.workspace_file(workspace, f"{STATE_REL}/.write-probe")
+        card_io.write_bytes_exclusive(probe, b"1")
         probe.unlink()
 
     run_check("workspace.state_dir_writable", writable)
@@ -644,7 +633,7 @@ def _read_theme_lines(path: Path) -> tuple[list[str], set[tuple[str, str, str]]]
 
 def cmd_append_themes(args: argparse.Namespace) -> dict[str, Any]:
     workspace = require_workspace(args.workspace_dir)
-    source = _card_io().workspace_file(workspace, args.file)
+    source = card_io.workspace_file(workspace, args.file)
     if source.is_symlink() or not source.is_file():
         raise RuntimeError("themes input not found")
     payload = json.loads(source.read_text(encoding="utf-8"))
@@ -699,7 +688,7 @@ def cmd_recent_themes(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
     workspace = require_workspace(args.workspace_dir)
-    return _card_io().render_markdown(
+    return card_io.render_markdown(
         workspace=workspace,
         markdown_rel=args.file,
         output_rel=args.output,
