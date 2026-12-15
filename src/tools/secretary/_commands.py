@@ -77,7 +77,8 @@ _CARDS: dict[str, frozenset[str] | None] = {
     # DALTON-HOOK(cos-settings-tools): register archive confirmation card
     # DALTON-HOOK(workspace-settings-actions): register set_auto_ingest and set_team_memory confirmation cards
     "manage_workspaces": frozenset({"create", "delete", "archive", "set_auto_ingest", "set_team_memory"}),
-    "manage_threads": frozenset({"delete"}),
+    # DALTON-HOOK(cos-bot-create): register create_bot confirmation card
+    "manage_threads": frozenset({"delete", "create_bot"}),
     # DALTON-HOOK(watchlist): dalton_coverage mutating actions may pause on hitl_confirm
     "dalton_coverage": frozenset(
         {

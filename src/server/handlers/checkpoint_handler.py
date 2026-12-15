@@ -328,6 +328,8 @@ WEB_CONFIRM_ACTION_TYPES: frozenset[str] = frozenset(
         "dalton_mandate_set",
         # DALTON-HOOK(card-push): pushing cards from a chat requires web-session confirmation
         "dalton_card_push",
+        # DALTON-HOOK(cos-bot-create): creating a bot via Chief of Staff requires confirmation
+        "dalton_create_bot",
     }
 )
 
@@ -639,6 +641,9 @@ async def _verify_web_confirm_resume(
             continue
         if action_req.get("type") == "dalton_card_push":
             # DALTON-HOOK(card-push): session & initiator checked above; the tool re-checks confirm_token
+            continue
+        if action_req.get("type") == "dalton_create_bot":
+            # DALTON-HOOK(cos-bot-create): session & initiator checked above; the tool re-checks confirm_token
             continue
         if action_req.get("type") == "dalton_report_delivery_set":
             # DALTON-HOOK(report-delivery): delegate AD5 session & confirm_token verification to src.dalton
