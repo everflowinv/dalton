@@ -4,7 +4,7 @@
 
 > **基线分支**：`lanes/159`（第 1 批 `d053`、第 2 批 `d054` 与第 3 批后端令牌及恢复账本 `d058` 已合入主干，当前迁移链头版本 `head` 为 `d067`；第 4 批迁移顺接当前 `head` 定为 `d069`（`d068` 已由部署凭据第 3 批占用），合入时按最新 `head` 顺接）  
 > **前置分支**：`fix/channel-sandbox-links`（`lanes/41`，已合入 `src/shared/sandbox-links.ts` 工作区沙箱路径改写登录深链）、`feat/external-member-perms-final`（外部成员服务端权限守卫）、`cos-settings-tools`（#513，`create_workspace` / `archive_workspace` 服务端确认快照校验）  
-> **关联文档**：`docs/dalton/features/standalone-core.md`、`docs/dalton/features/external-member-permissions.md`、`docs/dalton/features/weixin-multi-account.md`、`docs/dalton/features/cos-settings-tools.md`、`docs/dalton/features/cos-delivery-confirmation.md`  
+> **关联文档**：`docs/dalton/features/standalone-core.md`、`docs/dalton/features/external-member-permissions.md`、`docs/dalton/features/weixin-multi-account.md`、`docs/dalton/features/cos-settings-tools.md`、`docs/dalton/features/cos-delivery-confirmation.md`、`docs/dalton/features/bots.md`
 > **文档状态**：r14 版（第 1 批、第 2 批已开发合入；第 3 批后端令牌与中断恢复账本 `d058` 已合入，网关卡片交互回调待独立合入；**第 4 批：4 条开发前复核清单已对照当前代码逐条收口并简化，可直接分 2 步进入开发**；第七章方案待用户最终确认；第八章附 r10 一致性自查表；第九章汇总留待排期事项）
 
 ---
@@ -307,7 +307,7 @@
 
 ### 2.6 功能 ④：机器人快捷菜单与 Discord 右键「转入 `<品牌名>` 研判」
 
-> **推进说明**：本节对应第 4 批，§6.2 的 4 条开发前复核清单已对照当前代码逐条收口并简化，可直接进入编码开发。
+> **推进说明**：本节对应第 4 批，§6.2 的 4 条开发前复核清单已对照当前代码逐条收口并简化，可直接进入编码开发。后续合入的飞书 / Discord 私聊 `/bot` 切换个人 Bot、Discord 右键私聊投递沿用当前 Bot 会话、对话短名授权短链与跨私聊线程监听交接详见 `docs/dalton/features/bots.md`。
 
 #### （1）机器人快捷菜单与 `/help` 指令
 

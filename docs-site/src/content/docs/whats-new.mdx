@@ -1,10 +1,16 @@
 ---
 title: 新功能
 description: 这页按日期倒序整理 Everflow 与 Dalton 最近上线的重要能力和体验改进。
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-15
 ---
 
 这页按日期倒序整理最近上线的核心能力和体验改进，你也可以通过 [RSS](/help/whats-new/rss.xml) 订阅更新。
+
+## 2026-12-15：智能体机器人（Bot）、对话短名与私聊切换
+
+- **自定义 Bot 与预设一键创建**：在侧边栏「**Bot → +**」可按职责新建保留同一条对话的 **Bot（智能体机器人）**，支持选择「全部工作区」或「单个工作区」，并可一键使用 **「研究总监」（`@director`）** 等快速预设，或在本人直接发起的自有空间对话里让研究总监经确认卡片帮忙新建。{/* DALTON_DOC:core */}（独立核心安装默认关闭 Bot 功能，部署方在配置文件的 `features.bots` 下同时设置 `enabled: true` 与 `gate: none` 后全员可直接使用。）{/* /DALTON_DOC */}
+- **对话短名与授权短链**：系统可为对话签发易读短名（如 `nvda-margins-4821`），支持通过 `/chat/t/<对话短名>` 直达对话（打开后跳转为对应对话 ID），{/* DALTON_DOC:everflow */}飞书 / Discord{/* DALTON_DOC_ELSE */}渠道{/* /DALTON_DOC */}私聊卡片经权限校验后优先展示短名链接（尚无短名时使用对话 ID）。
+- **{/* DALTON_DOC:everflow */}飞书 / Discord{/* DALTON_DOC_ELSE */}Discord{/* /DALTON_DOC */} 私聊切换 Bot 与右键研判**：在{/* DALTON_DOC:everflow */}飞书和 Discord{/* DALTON_DOC_ELSE */}开启渠道网关后的 Discord{/* /DALTON_DOC */} 一对一私聊里发送 `/bot` 可查看列表、`/bot @短名` 切到指定个人 Bot、`/main` 切回个人主空间；绑定账号后使用 Discord 右键「转入 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */} 研判」投递到私聊时会自动沿用当前对接的 Bot。详见 [Bot（智能体机器人）](/help/concepts/bots/)。
 
 ## 2026-12-07：{/* DALTON_DOC:everflow */}Everflow 1.2——远程 MCP 网关、个人关注列表、财务建模 v2、团队治理与多渠道升级{/* DALTON_DOC_ELSE */}Dalton 1.2——独立核心安装、远程 MCP 网关、个人关注列表、财务建模 v2 与团队治理{/* /DALTON_DOC */}
 
