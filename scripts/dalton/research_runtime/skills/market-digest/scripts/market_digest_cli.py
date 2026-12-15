@@ -47,16 +47,9 @@ _API_MODEL_ALIASES = {"gemini-embedding-2-preview": "gemini-embedding-2"}
 def api_model(name):
     return _API_MODEL_ALIASES.get(name, name)
 
-def _resolve_research_roots(default_code_root: Path) -> tuple[Path, Path]:
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code_root.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    return code_root, home_root
+if str(SKILL_DIR.parent.parent) not in sys.path:
+    sys.path.insert(0, str(SKILL_DIR.parent.parent))
+from research_roots import resolve_research_roots  # noqa: E402
 
 
 def _resolve_config_path() -> Path:
@@ -69,7 +62,7 @@ def _resolve_config_path() -> Path:
     return runtime_cfg
 
 
-CODE_ROOT, DATA_ROOT = _resolve_research_roots(SKILL_DIR.parent.parent)
+CODE_ROOT, DATA_ROOT = resolve_research_roots(SKILL_DIR.parent.parent)
 WORKSPACE = DATA_ROOT
 CONFIG_PATH = _resolve_config_path()
 CONFIG_EXAMPLE_PATH = SKILL_DIR / "config.example.json"

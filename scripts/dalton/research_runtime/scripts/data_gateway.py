@@ -46,19 +46,11 @@ def _get_legacy_shared():
     return mod
 
 
-def _resolve_research_roots(default_code_root: Path = _DEFAULT_CODE_ROOT) -> tuple[Path, Path]:
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code_root.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    return code_root, home_root
+if str(_DEFAULT_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DEFAULT_CODE_ROOT))
+from research_roots import resolve_research_roots  # noqa: E402
 
-
-ROOT, HOME_ROOT = _resolve_research_roots()
+ROOT, HOME_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)
 REGISTRY = ROOT / "config/data_sources.json"
 NATIVE_SOURCES = {
     "alphaengine": "http://127.0.0.1:8950/mcp",
