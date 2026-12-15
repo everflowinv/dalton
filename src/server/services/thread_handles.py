@@ -275,9 +275,12 @@ async def resolve(caller: str, ref: str, *, shared: bool = True) -> Optional[Han
 
         reach = await reach_of(caller)
         reached = sorted(reach.workspace_ids) if reach else ()
-    rows = await db.visible(
-        caller, shared_workspace_ids=list(reached), handle=handle, thread_id=thread_id
-    )
+    from src.dalton.database.thread_handles import colleague_handle_scope  # DALTON-HOOK(colleague-dispatch)
+
+    with colleague_handle_scope(shared=shared):  # DALTON-HOOK(colleague-dispatch)
+        rows = await db.visible(
+            caller, shared_workspace_ids=list(reached), handle=handle, thread_id=thread_id
+        )
     if not rows or (len(rows) > 1 and not rows[0]["own"]):
         return None
     row = rows[0]
