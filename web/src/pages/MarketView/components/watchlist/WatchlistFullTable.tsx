@@ -920,11 +920,12 @@ export function WatchlistFullTable({
                               {company.ticker}
                             </span>
                             {isHeld && (
+                              // DALTON-HOOK(ui-contrast): use high-contrast secondary text token instead of --color-accent-light on light elevated bg
                               <span
                                 className="text-[10px] px-1.5 py-0.2 rounded font-medium whitespace-normal break-words md:whitespace-nowrap"
                                 style={{
                                   backgroundColor: 'var(--color-bg-elevated)',
-                                  color: 'var(--color-accent-light)',
+                                  color: 'var(--color-text-secondary)',
                                 }}
                               >
                                 {t('marketView:watchlist.holdingBadge')}

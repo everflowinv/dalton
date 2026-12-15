@@ -92,6 +92,10 @@ describe('DaltonMandateCard', () => {
 
     const input = await screen.findByTestId('dalton-mandate-input-long_hurdle_annual');
     expect(input).toHaveValue('15');
+    const unit = input.nextElementSibling as HTMLElement;
+    expect(unit.className).toContain('min-w-4');
+    expect(unit.className).toContain('shrink-0');
+    expect(unit.className).not.toMatch(/(?:^|\s)w-4(?:\s|$)/);
     expect(screen.getByTestId('dalton-mandate-scope')).toHaveTextContent('settings:dalton.mandate.scopeTeam');
     fireEvent.change(input, { target: { value: '18' } });
     fireEvent.click(screen.getByTestId('dalton-mandate-save'));

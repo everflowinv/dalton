@@ -3522,13 +3522,15 @@ export default function DaltonDeploymentCredentialsPanel() {
               data-testid={`switch-row-${field.name}`}
             >
               <div className="settings-row-text">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="settings-row-label">{label}</span>
-                  <DaltonStatusBadge
-                    tone={SOURCE_TONE[field.source]}
-                    label={sourceBadgeLabel(field.source, t)}
-                  />
-                </div>
+                <span className="settings-row-label">
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{label}</span>
+                    <DaltonStatusBadge
+                      tone={SOURCE_TONE[field.source]}
+                      label={sourceBadgeLabel(field.source, t)}
+                    />
+                  </span>
+                </span>
                 {googleBlocked ? (
                   <p className="settings-row-desc">
                     {t('settings:dalton.deploymentCredentials.googleSwitchDisabledHint')}
@@ -3697,7 +3699,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                     value={effectiveSandboxProvider}
                     disabled={sandboxProviderField.readonly || saveMutation.isPending}
                     onChange={(e) => setDraft(SANDBOX_PROVIDER_KEY, e.target.value)}
-                    className="w-56"
+                    className="w-full sm:w-56"
                     data-testid="select-SANDBOX_PROVIDER"
                   >
                     <option value="docker">Docker</option>
@@ -3797,14 +3799,16 @@ export default function DaltonDeploymentCredentialsPanel() {
                   >
                     <div className="settings-row is-inline">
                       <div className="settings-row-text">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="settings-row-label">{label}</span>
-                          <DaltonStatusBadge
-                            tone={SOURCE_TONE[field.source]}
-                            label={sourceBadgeLabel(field.source, t)}
-                            testId={`source-badge-${key}`}
-                          />
-                        </div>
+                        <span className="settings-row-label">
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span>{label}</span>
+                            <DaltonStatusBadge
+                              tone={SOURCE_TONE[field.source]}
+                              label={sourceBadgeLabel(field.source, t)}
+                              testId={`source-badge-${key}`}
+                            />
+                          </span>
+                        </span>
                         {field.source === 'env' && (
                           <p className="settings-row-desc">
                             {t('settings:dalton.deploymentCredentials.envLockedHint')}
@@ -4446,14 +4450,16 @@ export default function DaltonDeploymentCredentialsPanel() {
                       data-testid={`switch-row-${key}`}
                     >
                       <div className="settings-row-text">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="settings-row-label">{label}</span>
-                          <DaltonStatusBadge
-                            tone={SOURCE_TONE[field.source]}
-                            label={sourceBadgeLabel(field.source, t)}
-                            testId={`source-badge-${key}`}
-                          />
-                        </div>
+                        <span className="settings-row-label">
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span>{label}</span>
+                            <DaltonStatusBadge
+                              tone={SOURCE_TONE[field.source]}
+                              label={sourceBadgeLabel(field.source, t)}
+                              testId={`source-badge-${key}`}
+                            />
+                          </span>
+                        </span>
                         {field.source === 'env' && (
                           <p className="settings-row-desc">
                             {t('settings:dalton.deploymentCredentials.envLockedHint')}
@@ -4782,14 +4788,16 @@ export default function DaltonDeploymentCredentialsPanel() {
                               data-testid={`switch-row-${key}`}
                             >
                               <div className="settings-row-text">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="settings-row-label">{label}</span>
-                                  <DaltonStatusBadge
-                                    tone={SOURCE_TONE[field.source]}
-                                    label={sourceBadgeLabel(field.source, t)}
-                                    testId={`source-badge-${key}`}
-                                  />
-                                </div>
+                                <span className="settings-row-label">
+                                  <span className="inline-flex flex-wrap items-center gap-2">
+                                    <span>{label}</span>
+                                    <DaltonStatusBadge
+                                      tone={SOURCE_TONE[field.source]}
+                                      label={sourceBadgeLabel(field.source, t)}
+                                      testId={`source-badge-${key}`}
+                                    />
+                                  </span>
+                                </span>
                                 {field.source === 'env' && (
                                   <p className="settings-row-desc">
                                     {t('settings:dalton.deploymentCredentials.envLockedHint')}
@@ -4965,16 +4973,18 @@ export default function DaltonDeploymentCredentialsPanel() {
                       data-testid={`switch-row-${DALTON_CAP_CONVERSATION_ARCHIVE_KEY}`}
                     >
                       <div className="settings-row-text">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="settings-row-label">
-                            {isZh ? archiveCapField.label_zh : archiveCapField.label_en}
+                        <span className="settings-row-label">
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span>
+                              {isZh ? archiveCapField.label_zh : archiveCapField.label_en}
+                            </span>
+                            <DaltonStatusBadge
+                              tone={SOURCE_TONE[archiveCapField.source]}
+                              label={sourceBadgeLabel(archiveCapField.source, t)}
+                              testId={`source-badge-${DALTON_CAP_CONVERSATION_ARCHIVE_KEY}`}
+                            />
                           </span>
-                          <DaltonStatusBadge
-                            tone={SOURCE_TONE[archiveCapField.source]}
-                            label={sourceBadgeLabel(archiveCapField.source, t)}
-                            testId={`source-badge-${DALTON_CAP_CONVERSATION_ARCHIVE_KEY}`}
-                          />
-                        </div>
+                        </span>
                         {archiveCapField.source === 'env' && (
                           <p className="settings-row-desc">
                             {t('settings:dalton.deploymentCredentials.envLockedHint')}
@@ -5519,21 +5529,23 @@ export default function DaltonDeploymentCredentialsPanel() {
                       data-testid={`switch-row-${DALTON_CAP_TRANSCRIPTION_KEY}`}
                     >
                       <div className="settings-row-text">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="settings-row-label">
-                            {isZh ? transcriptionCapField.label_zh : transcriptionCapField.label_en}
+                        <span className="settings-row-label">
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span>
+                              {isZh ? transcriptionCapField.label_zh : transcriptionCapField.label_en}
+                            </span>
+                            <DaltonStatusBadge
+                              tone={SOURCE_TONE[transcriptionCapField.source]}
+                              label={sourceBadgeLabel(
+                                transcriptionCapField.source,
+                                t,
+                                transcriptionCapField.locked_by_env_key,
+                                DALTON_CAP_TRANSCRIPTION_KEY,
+                              )}
+                              testId={`source-badge-${DALTON_CAP_TRANSCRIPTION_KEY}`}
+                            />
                           </span>
-                          <DaltonStatusBadge
-                            tone={SOURCE_TONE[transcriptionCapField.source]}
-                            label={sourceBadgeLabel(
-                              transcriptionCapField.source,
-                              t,
-                              transcriptionCapField.locked_by_env_key,
-                              DALTON_CAP_TRANSCRIPTION_KEY,
-                            )}
-                            testId={`source-badge-${DALTON_CAP_TRANSCRIPTION_KEY}`}
-                          />
-                        </div>
+                        </span>
                         {transcriptionCapField.source === 'env' && (
                           <p className="settings-row-desc">
                             {transcriptionCapField.locked_by_env_key

@@ -262,7 +262,7 @@ function MandateBody({
           <label key={f} className="flex items-center justify-between gap-3 text-sm">
             <span style={{ color: 'var(--color-text-secondary)' }}>{t(`settings:dalton.mandate.fields.${f}`)}</span>
             {canEdit ? (
-              <span className="flex items-center gap-1">
+              <span className="flex items-center gap-1 shrink-0">
                 <Input
                   className="h-8 w-24 text-right"
                   inputMode="decimal"
@@ -271,10 +271,10 @@ function MandateBody({
                   data-testid={`dalton-mandate-input-${f}`}
                   onChange={(e) => edit(f, e.target.value)}
                 />
-                <span className="text-xs w-4">{f === 'anchor_stale_days' ? t('settings:dalton.mandate.days') : '%'}</span>
+                <span className="text-xs min-w-4 shrink-0">{f === 'anchor_stale_days' ? t('settings:dalton.mandate.days') : '%'}</span>
               </span>
             ) : (
-              <span data-testid={`dalton-mandate-value-${f}`}>
+              <span className="shrink-0" data-testid={`dalton-mandate-value-${f}`}>
                 {mandateToInput(f, shown[f])}
                 {f === 'anchor_stale_days' ? ` ${t('settings:dalton.mandate.days')}` : '%'}
               </span>

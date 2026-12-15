@@ -3,7 +3,6 @@ import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
-import { buttonSlot } from '@/components/ui/button-class';
 import { Loader } from '@/components/ui/loader';
 import { SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 
@@ -98,7 +97,7 @@ export function DaltonRefreshButton({
       data-testid={testId}
       className="h-8 gap-1.5 text-xs"
     >
-      {busy ? <Loader size={12} label={busyLabel ?? resolvedLabel} /> : <RefreshCw className="h-3.5 w-3.5" />}
+      {busy ? <Loader size={12} label={busyLabel ?? resolvedLabel} /> : <RefreshCw className="h-3.5 w-3.5 shrink-0" />}
       <span>{busy && busyLabel ? busyLabel : resolvedLabel}</span>
     </Button>
   );
@@ -120,15 +119,16 @@ export function DaltonNavButton({
 }: DaltonNavButtonProps) {
   const navigate = useNavigate();
   return (
-    <button
+    <Button
       type="button"
+      variant={variant}
+      size="sm"
       onClick={() => navigate(to)}
       data-testid={testId}
-      {...buttonSlot(variant)}
-      className="h-8 px-2.5 text-xs gap-1"
+      className="tap-target h-9 md:h-8 px-2.5 text-xs gap-1"
     >
       <span>{label}</span>
-      <ArrowUpRight className="h-3.5 w-3.5" />
-    </button>
+      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+    </Button>
   );
 }

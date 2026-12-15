@@ -194,8 +194,10 @@ describe('Dashboard PortfolioWatchlistWidget coverage tab & 50-quote cap', () =>
     expect(rowExport.data.tab).toBe('coverage');
     expect(rowExport.text).toContain('NVDA');
 
-    // View all link navigates to /market
-    fireEvent.click(screen.getByRole('button', { name: /查看全部|View all/i }));
+    // DALTON-HOOK(ui-contrast): View all link navigates to /market and uses readable secondary text token
+    const viewAllBtn = screen.getByRole('button', { name: /查看全部|View all/i });
+    expect(viewAllBtn.style.color).toBe('var(--color-text-secondary)');
+    fireEvent.click(viewAllBtn);
     expect(screen.getByTestId('dash-loc').textContent).toBe('/market');
   });
 

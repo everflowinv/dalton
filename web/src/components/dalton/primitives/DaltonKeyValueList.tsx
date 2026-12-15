@@ -1,6 +1,56 @@
-import type { ReactNode } from 'react';
+import { Children, cloneElement, isValidElement, type ReactNode } from 'react';
+import { Disclosure } from '@/components/ui/Disclosure';
 import { cn } from '@/lib/utils';
 import { SettingRow } from '@/pages/Settings/components/SettingsLayout';
+
+const ITEM_DETAIL_DIVIDER_CLASS = 'px-[18px] pb-3.5 pt-2.5 border-t border-[var(--color-border-muted)]';
+const ITEM_DETAIL_CONTINUATION_CLASS = 'px-[18px] pb-3.5';
+
+function renderItemDetails(children: ReactNode): ReactNode {
+  const nodes = Children.toArray(children).filter((node) => node !== '');
+  if (nodes.length === 0) return null;
+
+  const blocks: ReactNode[] = [];
+  let plainGroup: ReactNode[] = [];
+  let plainGroupIndex = 0;
+  let disclosureIndex = 0;
+  let hasVisibleDivider = false;
+
+  const flushPlain = () => {
+    if (plainGroup.length === 0) return;
+    const className = hasVisibleDivider ? ITEM_DETAIL_CONTINUATION_CLASS : ITEM_DETAIL_DIVIDER_CLASS;
+    hasVisibleDivider = true;
+    blocks.push(
+      <div key={`detail-${plainGroupIndex}`} className={className}>
+        {plainGroup}
+      </div>,
+    );
+    plainGroupIndex += 1;
+    plainGroup = [];
+  };
+
+  for (const node of nodes) {
+    if (isValidElement<{ className?: string; open?: boolean }>(node) && node.type === Disclosure) {
+      flushPlain();
+      const className = hasVisibleDivider ? ITEM_DETAIL_CONTINUATION_CLASS : ITEM_DETAIL_DIVIDER_CLASS;
+      if (node.props.open) {
+        hasVisibleDivider = true;
+      }
+      blocks.push(
+        cloneElement(node, {
+          key: node.key ?? `disclosure-${disclosureIndex}`,
+          className: cn(className, node.props.className),
+        }),
+      );
+      disclosureIndex += 1;
+    } else {
+      plainGroup.push(node);
+    }
+  }
+  flushPlain();
+
+  return blocks;
+}
 
 export interface DaltonKeyValueListProps {
   children: ReactNode;
@@ -88,14 +138,7 @@ export function DaltonItemRow({
           </div>
         ) : undefined}
       </SettingRow>
-      {children && (
-        <div
-          className="px-[18px] pb-3.5 pt-2.5 border-t"
-          style={{ borderColor: 'var(--color-border-muted)' }}
-        >
-          {children}
-        </div>
-      )}
+      {renderItemDetails(children)}
     </div>
   );
 }
@@ -123,7 +166,7 @@ export function DaltonKeyValueGrid({
     columns === 2
       ? 'grid-cols-1 sm:grid-cols-2'
       : columns === 4
-        ? 'grid-cols-2 sm:grid-cols-4'
+        ? 'grid-cols-1 sm:grid-cols-4'
         : 'grid-cols-1 sm:grid-cols-3';
 
   return (

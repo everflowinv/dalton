@@ -74,8 +74,10 @@ describe('WatchlistViewPresetsMenu popover', () => {
     expect(within(dialog).getByTestId('watchlist-preset-item-view-val')).toBeTruthy();
     expect(within(dialog).getByTestId('watchlist-preset-item-view-mom')).toBeTruthy();
 
-    // Update current active preset
-    await user.click(within(dialog).getByRole('button', { name: /更新当前|Update/i }));
+    // DALTON-HOOK(ui-contrast): Update current active preset using readable secondary text token
+    const updateBtn = within(dialog).getByRole('button', { name: /更新当前|Update/i });
+    expect(updateBtn.style.color).toBe('var(--color-text-secondary)');
+    await user.click(updateBtn);
     expect(onUpdateActiveView).toHaveBeenCalledTimes(1);
 
     // Save new preset via textbox and submit button roles

@@ -477,6 +477,10 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     const gcalRow = await screen.findByTestId('switch-row-DALTON_CAP_GOOGLE_CALENDAR');
     const gmailRow = screen.getByTestId('switch-row-DALTON_CAP_GOOGLE_GMAIL');
 
+    // .settings-row-label stays a direct child of .settings-row-text for @container mobile folding
+    const gcalText = gcalRow.querySelector('.settings-row-text');
+    expect(gcalText?.firstElementChild).toHaveClass('settings-row-label');
+
     // Hint text stays visible on both Google rows
     expect(gcalRow.textContent).toContain('请先配置满足 Google OAuth 要求的 HTTPS 域名后再开启');
     expect(gmailRow.textContent).toContain('请先配置满足 Google OAuth 要求的 HTTPS 域名后再开启');
@@ -1606,6 +1610,10 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
     renderPanel();
     await screen.findByTestId('sandbox-card');
+
+    const sandboxSelectWrapper = screen.getByTestId('select-SANDBOX_PROVIDER').parentElement as HTMLElement;
+    expect(sandboxSelectWrapper.className).toContain('w-full');
+    expect(sandboxSelectWrapper.className).toContain('sm:w-56');
 
     // E2B is required via YAML offered_providers -> clear button disabled with explanation even with 0 computers
     expect(screen.getByTestId('clear-E2B_API_KEY-btn')).toBeDisabled();
