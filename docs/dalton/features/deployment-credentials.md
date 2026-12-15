@@ -625,7 +625,7 @@
 6. **改名前的旧配置名（运行期软回退）**：`DALTON_EVE_TRACKING_CHAT_ID`（现名 `DALTON_TRACKING_CARD_CHAT_ID`，见 §1.4 C2 表）。两个名字都写在任务清单的 `automation_skip_chat_env` 里：新名未设置时读旧名，两者都设置时以新名为准。
 7. **第三方模型 SDK 默认回退键**：`ZAI_API_BASE`（`src/llms/vendor/langchain_zai/chat_models.py:185`，智谱适配层 SDK 字段缺省回退键，运行期基础地址由模型目录显式传入）。
 8. **上游 sync17（#934）新增产品链接与首页路径构建期变量（Dalton 构建不读取或由自有逻辑接管）**：`VITE_DOCS_URL`、`VITE_DOWNLOAD_URL`（`web/src/config/supportLinks.ts`，`isDaltonBuild` 下固定走自托管 `/help` 且无桌面下载页）、`VITE_OPENING`（`web/src/lib/appRoutes.ts`，多 pack 产品首页路由覆写，Dalton 保持默认路由）。
-9. **补充休市表路径覆写**：`DALTON_MONITOR_HOLIDAYS_PATH`（`src/dalton/market_calendar.py`，默认读仓库内 `scripts/dalton/monitor_feeds/market_holidays.json`，生产与核心安装都不设，供本机调试指向别的表）。
+9. **补充休市表路径覆写**：`DALTON_MONITOR_HOLIDAYS_PATH`（`src/dalton/market_calendar.py`，默认读仓库内 `plugins/dalton/skills/dalton-conventions/scripts/market_holidays.json`，旧路径 `scripts/dalton/monitor_feeds/market_holidays.json` 为指向该文件的相对符号链接；生产与核心安装都不设，供本机调试指向别的表）。
 
 ---
 

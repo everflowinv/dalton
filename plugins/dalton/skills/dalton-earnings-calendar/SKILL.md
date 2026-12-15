@@ -137,7 +137,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 2. **计算触发时间（官方 `confirmed` 且 `workspace.status=active`）**：
    - **前瞻（`tm3`）**：用 `trading_days.py` 计算发布日前 3 个交易日，设为当天市场时区 `08:00`（带 UTC 偏移）：
      ```bash
-     python3 .agents/skills/dalton-earnings-calendar/scripts/trading_days.py --date 2026-10-28 --minus 3 --exchange XNYS --at 08:00 --timezone America/New_York --json
+     python3 .agents/skills/dalton-conventions/scripts/trading_days.py --date 2026-10-28 --minus 3 --exchange XNYS --at 08:00 --timezone America/New_York --json
      ```
    - **快讯（`t0`）**：
      - `AMC`：`release_time_et + N`（N 默认 `2.5` 小时，例如 `16:05` → `18:35` ET）；
@@ -146,7 +146,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
      - N 可按 `coverage.yaml` 公司级配置覆盖。
    - **深度链（`tp1`）**：用 `trading_days.py` 计算发布日后 1 个交易日，设为当天市场时区 `20:00`（带 UTC 偏移）：
      ```bash
-     python3 .agents/skills/dalton-earnings-calendar/scripts/trading_days.py --date 2026-10-28 --plus 1 --exchange XNYS --at 20:00 --timezone America/New_York --json
+     python3 .agents/skills/dalton-conventions/scripts/trading_days.py --date 2026-10-28 --plus 1 --exchange XNYS --at 20:00 --timezone America/New_York --json
      ```
    - **按实时分档与策略建链（以 `check` 返回的 `allowed_stages` 为准）**：
      - `Core`（核心，有活跃工作区）：默认建 `["tm3", "t0", "tp1"]` 三条；无工作区时仅记录日历。

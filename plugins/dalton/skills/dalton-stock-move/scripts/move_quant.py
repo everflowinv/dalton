@@ -1014,45 +1014,29 @@ INTRADAY_RETENTION_DAYS: dict[str, int] = {
 }
 
 
+_TRADING_DAYS_MOD: Any | None = None
+
+
+def _load_trading_days_module() -> Any:
+    global _TRADING_DAYS_MOD
+    if _TRADING_DAYS_MOD is not None:
+        return _TRADING_DAYS_MOD
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[2] / "dalton-conventions" / "scripts" / "trading_days.py"
+    spec = importlib.util.spec_from_file_location("dalton_conventions_trading_days", path)
+    if not path.is_file() or spec is None or spec.loader is None:
+        raise FileNotFoundError(f"Shared trading-day calendar not found: {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _TRADING_DAYS_MOD = mod
+    return mod
+
+
 def _is_us_trading_day(dt: date) -> bool:
-    """判断 dt 是否为美股（XNYS/NYSE）交易日；无日历库时按工作日判断。"""
-    ds = dt.isoformat()
-    try:
-        import exchange_calendars as xcals  # type: ignore
-
-        cal = xcals.get_calendar("XNYS")
-        if hasattr(cal, "is_session"):
-            return bool(cal.is_session(ds))
-    except Exception:
-        pass
-    try:
-        import pandas_market_calendars as mcal  # type: ignore
-
-        nyse = mcal.get_calendar("NYSE")
-        sched = nyse.schedule(start_date=ds, end_date=ds)
-        return not sched.empty
-    except Exception:
-        pass
-    if dt.weekday() >= 5:
-        return False
-    holidays = _stdlib_nyse_holidays(dt.year)
-    return holidays is None or dt not in holidays
-
-
-def _stdlib_nyse_holidays(year: int) -> set[date] | None:
-    """NYSE full-day holidays from the sibling earnings-calendar skill's stdlib calendar, or None if it is absent."""
-    path = Path(__file__).resolve().parents[2] / "dalton-earnings-calendar" / "scripts" / "trading_days.py"
-    if not path.is_file():
-        return None
-    try:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("_dalton_trading_days", path)
-        mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-        spec.loader.exec_module(mod)  # type: ignore[union-attr]
-        return set(mod.us_nyse_holidays(year))
-    except Exception:
-        return None
+    """判断 dt 是否为美股（XNYS/NYSE）交易日，复用 dalton-conventions 共享日历。"""
+    mod = _load_trading_days_module()
+    return bool(mod.is_trading_day("us", dt, allow_stdlib_fallback=True, stdlib_on_oob=True))
 
 
 def _latest_us_trading_day_on_or_before(dt: date) -> date:

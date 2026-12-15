@@ -656,7 +656,7 @@ class TestWorkflowsAndHelperScripts:
                 str(
                     DALTON_PLUGIN_DIR
                     / "skills"
-                    / "dalton-earnings-calendar"
+                    / "dalton-conventions"
                     / "scripts"
                     / "trading_days.py"
                 ),
