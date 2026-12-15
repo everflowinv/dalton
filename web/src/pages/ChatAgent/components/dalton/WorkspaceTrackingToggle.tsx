@@ -170,7 +170,8 @@ export function WorkspaceTrackingToggle({
         <PopoverContent
           align="end"
           sideOffset={6}
-          className="w-80 max-w-[calc(100vw-24px)] p-3 text-xs space-y-2.5"
+          collisionPadding={8}
+          className="w-80 max-w-[calc(100vw-24px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-3 text-xs space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">

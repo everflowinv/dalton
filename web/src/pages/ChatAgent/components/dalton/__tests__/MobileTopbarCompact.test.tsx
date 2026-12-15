@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import { WorkspaceTrackingToggle } from '../WorkspaceTrackingToggle';
 import { WorkspaceSharingModal } from '../WorkspaceSharingModal';
@@ -150,5 +150,32 @@ describe('Mobile topbar compact mode (Dalton collaboration controls)', () => {
     rerender(<TeamReadOnlyBanner ownerName="Alice" access="ro" />);
     const fullBanner = screen.getByTestId('team-readonly-banner');
     expect(fullBanner).not.toHaveAttribute('data-compact');
+  });
+
+  it('WorkspaceTrackingToggle opens its popover dialog outside an overflow-hidden parent and closes on Escape', async () => {
+    const qc = createTestQueryClient();
+    renderWithProviders(
+      <div data-testid="clipped-toolbar" style={{ overflow: 'hidden' }}>
+        <WorkspaceTrackingToggle workspaceId={WS_ID} compact />
+      </div>,
+      { queryClient: qc },
+    );
+
+    const clipped = screen.getByTestId('clipped-toolbar');
+    const trigger = await screen.findByTestId('workspace-tracking-expand');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(dialog).toHaveAttribute('data-slot', 'popover');
+    expect(clipped.contains(dialog)).toBe(false);
+    expect(within(dialog).getByRole('switch')).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });

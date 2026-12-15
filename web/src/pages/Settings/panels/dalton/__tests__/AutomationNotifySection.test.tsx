@@ -561,7 +561,7 @@ describe('AutomationNotifySection', () => {
     fireEvent.click(await screen.findByRole('button', { name: /选择目标/ }));
     await screen.findByRole('checkbox', { name: /B 群/ });
     // Still in the group: one row under its fallback name, not a second "left the group" row.
-    const aRows = screen.getAllByRole('checkbox', { name: /feishu:chat:oc_a/ });
+    const aRows = screen.getAllByRole('checkbox', { name: '未命名群' });
     expect(aRows).toHaveLength(1);
     expect(aRows[0]).toBeChecked();
     expect(screen.queryByText(/已退群/)).not.toBeInTheDocument();
@@ -575,10 +575,10 @@ describe('AutomationNotifySection', () => {
       });
     });
     await waitFor(() =>
-      expect(screen.getByRole('checkbox', { name: /feishu:chat:oc_a/ })).not.toBeDisabled(),
+      expect(screen.getByRole('checkbox', { name: '未命名群' })).not.toBeDisabled(),
     );
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /feishu:chat:oc_a/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '未命名群' }));
     await waitFor(() => {
       expect(h.mutateAsync).toHaveBeenLastCalledWith({
         model_preference: {
@@ -610,5 +610,81 @@ describe('AutomationNotifySection', () => {
     expect(screen.getByTestId('automation-notify-content-desc')).toHaveTextContent(
       'Content: fixed format for "AI + Finance Daily"',
     );
+  });
+
+  it('displays resolved default personal targets visibly without relying on hover title', () => {
+    renderWithProviders(
+      <AutomationNotifySection
+        automation={baseTask({
+          dalton_notify_category: 'price_move',
+          dalton_notify_effective: true,
+          dalton_notify_route_targets: null,
+        })}
+      />,
+    );
+
+    expect(screen.getByText('已绑定的个人账号')).toBeInTheDocument();
+    expect(screen.getByTestId('automation-notify-default-targets-detail')).toHaveTextContent('个人飞书');
+  });
+
+  it('shows distinguishing target IDs directly on chips when two selected groups share the same name', async () => {
+    h.groups = [
+      { chat_id: 'oc_dup_a', name: '投研晨会群' },
+      { chat_id: 'oc_dup_b', name: '投研晨会群' },
+    ];
+    h.preferences = {
+      ...h.preferences,
+      model_preference: {
+        ...h.preferences.model_preference,
+        dalton_notify_overrides: { 'automation:auto-custom-1': true },
+        dalton_notify_routes: {
+          'automation:auto-custom-1': ['feishu:chat:oc_dup_a', 'feishu:chat:oc_dup_b'],
+        },
+      },
+    };
+    renderWithProviders(
+      <AutomationNotifySection
+        automation={baseTask({
+          dalton_notify_route_targets: ['feishu:chat:oc_dup_a', 'feishu:chat:oc_dup_b'],
+        })}
+      />,
+    );
+
+    expect(await screen.findAllByText('投研晨会群')).toHaveLength(2);
+    expect(screen.getByText('feishu:chat:oc_dup_a')).toBeInTheDocument();
+    expect(screen.getByText('feishu:chat:oc_dup_b')).toBeInTheDocument();
+  });
+
+  it('distinguishes duplicate-name targets in report-card summary line while keeping unique names clean', async () => {
+    h.preferences = {
+      ...h.preferences,
+      model_preference: {
+        ...h.preferences.model_preference,
+        dalton_notify_target_labels: {
+          'feishu:chat:oc_dup_a': '投研晨会群',
+          'feishu:chat:oc_dup_b': '投研晨会群',
+          'feishu:chat:oc_unique': '宏观早报群',
+        },
+      },
+    };
+    renderWithProviders(
+      <AutomationNotifySection
+        automation={baseTask({
+          metadata: {
+            report_profile: {
+              profile: 'ai-finance-daily',
+              report_targets: ['feishu:chat:oc_dup_a', 'feishu:chat:oc_dup_b', 'feishu:chat:oc_unique'],
+              failure_targets: [],
+            },
+          },
+        })}
+      />,
+    );
+
+    const summary = await screen.findByTestId('automation-notify-report-targets');
+    expect(summary).toHaveTextContent('投研晨会群 (feishu:chat:oc_dup_a)');
+    expect(summary).toHaveTextContent('投研晨会群 (feishu:chat:oc_dup_b)');
+    expect(summary).toHaveTextContent('宏观早报群');
+    expect(summary).not.toHaveTextContent('feishu:chat:oc_unique');
   });
 });

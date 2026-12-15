@@ -207,7 +207,8 @@ export default function ScriptInspector({ script, runId, configVersion, onEdit, 
         ) : executions.length === 0 && !script.last_execution ? (
           <p className="automations-quiet-note">{t('automation:noRunsForThis')}</p>
         ) : (
-          <ul className="automation-details">
+          // DALTON-HOOK(mobile-web): keep desktop .automation-details layout; switch runs list to single wrapping column on mobile
+          <ul className="automation-details automation-script-runs">
             {(executions.length > 0 ? executions : script.last_execution ? [script.last_execution] : []).map((run) => {
               const delivery = run.delivery_summary;
               const deliveryLabel =
@@ -225,7 +226,8 @@ export default function ScriptInspector({ script, runId, configVersion, onEdit, 
                   ? formatDeliveryFailureReason(delivery.failure_code, delivery.failure_reason, t)
                   : null;
               return (
-                <li key={run.automation_execution_id} className="automation-mono">
+                // DALTON-HOOK(mobile-web): allow long script run lines to wrap on mobile while preserving desktop layout
+                <li key={run.automation_execution_id} className="automation-mono max-md:min-w-0 max-md:break-words">
                   {runStatusKey(run.status) ? t(runStatusKey(run.status)!) : run.status}
                   {deliveryLabel ? ` · ${deliveryLabel}` : ''}
                   {deliveryReason ? ` (${deliveryReason})` : ''}

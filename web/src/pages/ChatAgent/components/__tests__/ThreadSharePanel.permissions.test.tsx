@@ -667,4 +667,25 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
     fireEvent.click(stopBtn);
     expect(openUnshareOnly).toHaveBeenCalledWith('notes/memo.md');
   });
+
+  it('opens ShareButton popover outside an overflow-hidden container and closes on Escape', async () => {
+    renderWithProviders(
+      <div data-testid="clipped-header" style={{ overflow: 'hidden' }}>
+        <ShareButton threadId="th-1" initialIsShared workspaceId="ws-1" />
+      </div>,
+    );
+
+    const clipped = screen.getByTestId('clipped-header');
+    const trigger = screen.getByRole('button');
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('data-slot', 'popover');
+    expect(clipped.contains(dialog)).toBe(false);
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
 });

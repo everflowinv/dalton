@@ -38,6 +38,13 @@
   color: var(--color-text-primary);
 }
 
+/* DALTON-HOOK(mobile-web): standalone public monitor pages use dynamic viewport height and safe-area bottom inset */
+.monitors-page--public,
+.monitors-viewer--public {
+  height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 /* One control height for every button, link and select in the top bar. */
 .monitors-topbar {
   --monitors-control-h: 30px;

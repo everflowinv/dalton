@@ -508,9 +508,9 @@ describe('ScriptInspector data_gaps display', () => {
     expect(gapLists[1]).toHaveTextContent('sec-edgar');
     expect(gapLists[1]).toHaveTextContent('10-Q 附注');
 
-    // Clean run keeps exact original <li class="automation-mono"> structure with no wrapper elements
+    // Clean run keeps exact expected <li> class and structure with no wrapper elements
     const cleanItem = screen.getByText(/18/).closest('li')!;
-    expect(cleanItem.className).toBe('automation-mono');
+    expect(cleanItem.className).toBe('automation-mono max-md:min-w-0 max-md:break-words');
     expect(cleanItem.children).toHaveLength(0);
     expect(within(cleanItem).queryByTestId('execution-data-gaps-badge')).toBeNull();
     expect(within(cleanItem).queryByTestId('execution-data-gaps-list')).toBeNull();

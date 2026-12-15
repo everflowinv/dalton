@@ -80,7 +80,8 @@ function titleOf(data: ShareMetadata): string {
 
 function Loading() {
   return (
-    <div className="flex items-center justify-center min-h-screen" style={{ backgroundColor: 'var(--color-bg-page)' }}>
+    // DALTON-HOOK(mobile-web): use dynamic viewport height on standalone share loading view
+    <div className="flex items-center justify-center min-h-dvh" style={{ backgroundColor: 'var(--color-bg-page)' }}>
       <Loader size={24} className="text-(--color-text-tertiary)" />
     </div>
   );

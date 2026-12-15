@@ -24,3 +24,43 @@ export function isDaltonNotifyManagedTask(
   const category = automation?.dalton_notify_category;
   return (!!category && category !== 'custom') || hasDaltonNotifyRouteTargets(automation);
 }
+
+export interface TargetDisplayItem {
+  target: string;
+  label: string;
+  /** Distinguishing raw target ID, set only when distinct targets share the same display label. */
+  secondaryText?: string;
+}
+
+/**
+ * Resolve display labels for a list of push targets and attach the raw target ID
+ * as `secondaryText` only when two or more distinct targets share the same display
+ * label (and the label does not already contain the target ID).
+ */
+export function resolveTargetDisplayItems(
+  targets: readonly string[],
+  getLabel: (target: string) => string,
+  contextTargets: readonly string[] = targets,
+): TargetDisplayItem[] {
+  const targetsByLabel = new Map<string, Set<string>>();
+  for (const tgt of contextTargets) {
+    const label = getLabel(tgt);
+    let group = targetsByLabel.get(label);
+    if (!group) {
+      group = new Set<string>();
+      targetsByLabel.set(label, group);
+    }
+    group.add(tgt);
+  }
+
+  return targets.map((target) => {
+    const label = getLabel(target);
+    const isDuplicateLabel = (targetsByLabel.get(label)?.size ?? 0) > 1;
+    const needsSecondary = isDuplicateLabel && label !== target && !label.includes(target);
+    return {
+      target,
+      label,
+      secondaryText: needsSecondary ? target : undefined,
+    };
+  });
+}

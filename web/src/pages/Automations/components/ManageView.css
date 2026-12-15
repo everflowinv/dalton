@@ -72,8 +72,9 @@
   padding-bottom: 40px;
 }
 
+/* DALTON-HOOK(mobile-web): use dynamic viewport height for pinned attention panel. */
 .automations-manage-mobile .automations-attention-pinned {
-  max-height: 32vh;
+  max-height: 32dvh;
 }
 
 .automations-search-hint {
@@ -199,7 +200,8 @@
   margin-bottom: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--color-border-muted);
-  max-height: 38vh;
+  /* DALTON-HOOK(mobile-web): use dynamic viewport height for pinned attention panel. */
+  max-height: 38dvh;
   overflow-y: auto;
 }
 
@@ -248,5 +250,19 @@
   }
   .automations-manage-pane {
     padding-left: 24px;
+  }
+}
+
+/* DALTON-HOOK(mobile-web): 36px (h-9) search input and 16px font on mobile to prevent iOS zoom. */
+@media (max-width: 767px) {
+  .automations-search-input {
+    height: 36px;
+    font-size: 16px;
+  }
+  .automations-search-clear {
+    height: 34px;
+  }
+  .automations-filter-pill {
+    height: 36px;
   }
 }
