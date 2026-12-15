@@ -23,8 +23,13 @@ from urllib.parse import unquote
 
 from psycopg.rows import dict_row
 
+from src.dalton.share_redaction import extract_main_turn_confirmed_posts
 from src.server.app.workspace_files._shared import previous_roots_of
 from src.server.app.workspace_files.file_refs import clean_path
+from src.server.contracts.conversation_messages import (
+    CONVERSATION_MESSAGE,
+    MESSAGE_TOOL,
+)
 from src.server.services.share_audience import ORGANIZATION, thread_audience
 from src.server.services.thread_output import (
     _BARE_DOMAIN_RE,
@@ -303,24 +308,65 @@ def extract_referenced_files_from_text(
     return allowed
 
 
+def _parse_relevant_replay_line(ln: Any) -> tuple[str, Mapping[str, Any]] | None:
+    ev = ln.event
+    if ev == "tool_calls":
+        if f'"{MESSAGE_TOOL}"' not in ln.data_json:
+            return None
+    elif ev == "tool_call_result":
+        if f'"{CONVERSATION_MESSAGE}"' not in ln.data_json:
+            return None
+    elif ev not in ("user_message", "steering_delivered", "message_chunk"):
+        return None
+    try:
+        data = json.loads(ln.data_json)
+    except Exception:
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    return (ev, data)
+
+
 def extract_message_texts_from_events(events: Iterable[tuple[str, Mapping[str, Any]]]) -> list[str]:
     """Assemble message texts from replay ``(event, data)`` pairs.
 
-    Concatenates ``message_chunk`` text fragments per ``(agent, message_id)`` so links
-    split across chunks stay intact. Skips reasoning and tool-call payloads.
+    User messages and steering deliveries are preserved unchanged. For the
+    assistant portion of each turn, when confirmed untargeted ``send_message``
+    conversation bubbles exist, only those bubble texts (in call order) are
+    returned so hidden closing ``message_chunk`` prose cannot authorize
+    unshown file links; otherwise ``message_chunk`` fragments are concatenated
+    per ``(agent, message_id)`` so links split across chunks stay intact.
+    Skips reasoning and non-post tool payloads.
     """
-    texts: list[str] = []
-    chunk_buffers: dict[tuple[str, str], list[str]] = {}
-    chunk_order: list[tuple[str, str]] = []
-
+    turns: dict[Any, list[tuple[str, Mapping[str, Any]]]] = {}
+    last_turn: Any = None
     for event, data in events:
         if not isinstance(data, Mapping):
             continue
-        if event in ("user_message", "steering_delivered"):
-            content = data.get("content")
-            if isinstance(content, str) and content:
-                texts.append(content)
-        elif event == "message_chunk":
+        raw_ti = data.get("turn_index")
+        if raw_ti is not None:
+            last_turn = raw_ti
+        turn_key = raw_ti if raw_ti is not None else last_turn
+        turns.setdefault(turn_key, []).append((event, data))
+
+    texts: list[str] = []
+    for turn_events in turns.values():
+        for event, data in turn_events:
+            if event in ("user_message", "steering_delivered"):
+                content = data.get("content")
+                if isinstance(content, str) and content:
+                    texts.append(content)
+
+        posted = extract_main_turn_confirmed_posts(turn_events)
+        if posted:
+            texts.extend(post_text for _cid, post_text in posted)
+            continue
+
+        chunk_buffers: dict[tuple[str, str], list[str]] = {}
+        chunk_order: list[tuple[str, str]] = []
+        for event, data in turn_events:
+            if event != "message_chunk":
+                continue
             ctype = str(data.get("content_type") or "text").lower()
             if ctype not in ("", "text"):
                 continue
@@ -335,10 +381,10 @@ def extract_message_texts_from_events(events: Iterable[tuple[str, Mapping[str, A
                 chunk_order.append(key)
             chunk_buffers[key].append(content)
 
-    for key in chunk_order:
-        joined = "".join(chunk_buffers[key])
-        if joined:
-            texts.append(joined)
+        for key in chunk_order:
+            joined = "".join(chunk_buffers[key])
+            if joined:
+                texts.append(joined)
     return texts
 
 
@@ -352,14 +398,9 @@ def _events_from_lines_blob(lines_blob: str) -> list[tuple[str, Mapping[str, Any
         logger.debug("Failed decoding turn_slices.lines for referenced-file scan", exc_info=True)
         return out
     for ln in decoded:
-        if ln.event not in ("user_message", "steering_delivered", "message_chunk"):
-            continue
-        try:
-            data = json.loads(ln.data_json)
-        except Exception:
-            continue
-        if isinstance(data, Mapping):
-            out.append((ln.event, data))
+        parsed = _parse_relevant_replay_line(ln)
+        if parsed is not None:
+            out.append(parsed)
     return out
 
 
@@ -577,14 +618,9 @@ async def _load_projected_fallback_texts(
                 persist=False,
             )
             for ln in page.lines:
-                if ln.event not in ("user_message", "steering_delivered", "message_chunk"):
-                    continue
-                try:
-                    data = json.loads(ln.data_json)
-                except Exception:
-                    continue
-                if isinstance(data, Mapping) and effective.includes_turn(data.get("turn_index")):
-                    events.append((ln.event, data))
+                parsed = _parse_relevant_replay_line(ln)
+                if parsed is not None and effective.includes_turn(parsed[1].get("turn_index")):
+                    events.append(parsed)
             if not page.has_more or page.first_turn_index is None:
                 break
             if effective.min_turn is not None and page.first_turn_index <= effective.min_turn:
