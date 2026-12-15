@@ -304,6 +304,7 @@ export function WatchlistConfirmCard({
 
       {isPartial && (
         <div className="pt-1 space-y-1">
+          {/* DALTON-HOOK(ui-contrast): use high-contrast text token instead of --color-accent-light on light surfaces */}
           <button
             type="button"
             disabled={retrying}
@@ -311,7 +312,7 @@ export function WatchlistConfirmCard({
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-medium hover:bg-(--color-bg-hover)"
             style={{
               borderColor: 'var(--color-border-muted)',
-              color: 'var(--color-accent-light)',
+              color: 'var(--color-text-primary)',
             }}
           >
             <RefreshCw className="h-3 w-3" />

@@ -209,8 +209,11 @@ function WeixinQrCodeGraphic({
             src={encodedSrc}
             alt={alt}
             data-testid="dalton-weixin-qr-encoded"
-            className="h-40 w-40 rounded border p-1 bg-white"
-            style={{ borderColor: 'var(--color-border-muted)' }}
+            className="h-40 w-40 rounded border p-1"
+            style={{
+              borderColor: 'var(--color-border-muted)',
+              backgroundColor: 'var(--color-sheet-paper)',
+            }}
           />
           {mobileHint}
         </div>
@@ -249,7 +252,7 @@ function WeixinQrCodeGraphic({
           className="h-40 w-40 rounded border p-1"
           style={{
             borderColor: 'var(--color-border-muted)',
-            backgroundColor: 'var(--color-bg-card)',
+            backgroundColor: 'var(--color-sheet-paper)',
           }}
         />
         {mobileHint}

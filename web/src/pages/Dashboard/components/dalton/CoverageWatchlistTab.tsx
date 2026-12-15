@@ -453,7 +453,7 @@ export function CoverageWatchlistTabPanel({
           type="button"
           onClick={() => navigate('/market')}
           className="inline-flex items-center gap-1 font-medium hover:underline widget-drag-cancel"
-          style={{ color: 'var(--color-accent-light)' }}
+          style={{ color: 'var(--color-text-secondary)' }}
         >
           <span>{t('dashboard:widgets.portfolioWatchlist.viewAllCoverage')}</span>
           <ArrowRight className="h-3 w-3" />

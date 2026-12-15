@@ -509,6 +509,8 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
 
     const img = await screen.findByTestId('dalton-weixin-qr-image');
     expect(img).toHaveAttribute('src', 'https://ilinkai.weixin.qq.com/qr/2');
+    expect(img.style.backgroundColor).toBe('var(--color-sheet-paper)');
+    expect(img.className).not.toContain('bg-white');
 
     // If an HTTPS QR URL returns non-image content, onError falls back to the locally encoded QR image
     fireEvent.error(img);
@@ -516,6 +518,8 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     // An <img>, so a phone can long-press and save it
     expect(encoded.tagName).toBe('IMG');
     expect(encoded.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(encoded.style.backgroundColor).toBe('var(--color-sheet-paper)');
+    expect(encoded.className).not.toContain('bg-white');
 
     // Known WeChat liteapp URL renders the locally encoded QR image immediately
     fireEvent.click(screen.getByTestId('dalton-weixin-start-qr'));

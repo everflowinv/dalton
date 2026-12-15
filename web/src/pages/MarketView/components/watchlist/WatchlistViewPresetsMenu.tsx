@@ -98,12 +98,13 @@ export function WatchlistViewPresetsMenu({
               {t('marketView:watchlist.presets.title')}
             </span>
             {activeView && (
+              // DALTON-HOOK(ui-contrast): use high-contrast secondary text token instead of --color-accent-light on light surfaces
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void onUpdateActiveView()}
                 className="inline-flex items-center gap-1 text-[11px] hover:underline disabled:opacity-50"
-                style={{ color: 'var(--color-accent-light)' }}
+                style={{ color: 'var(--color-text-secondary)' }}
               >
                 <RefreshCw className="h-3 w-3" />
                 {t('marketView:watchlist.presets.updateCurrent')}
@@ -135,8 +136,9 @@ export function WatchlistViewPresetsMenu({
                       className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
+                      {/* DALTON-HOOK(ui-contrast): use --color-accent-primary instead of --color-accent-light for higher contrast on the light theme */}
                       <span className="w-3.5 shrink-0 flex items-center justify-center">
-                        {isActive && <Check className="h-3 w-3" style={{ color: 'var(--color-accent-light)' }} />}
+                        {isActive && <Check className="h-3 w-3" style={{ color: 'var(--color-accent-primary)' }} />}
                       </span>
                       <span className="truncate">{view.name}</span>
                     </button>

@@ -1124,11 +1124,12 @@ export function WatchlistWorkspace({
                 count: watchlistData?.pending_reconcile_count ?? 0,
               })}
             </span>
+            {/* DALTON-HOOK(ui-contrast): use high-contrast text token instead of --color-accent-light on light surfaces */}
             <button
               type="button"
               onClick={handleReconcilePending}
               className="inline-flex items-center gap-1 font-medium hover:underline"
-              style={{ color: 'var(--color-accent-light)' }}
+              style={{ color: 'var(--color-text-primary)' }}
             >
               <RefreshCw className="h-3 w-3" />
               {t('marketView:watchlist.retryReconcile')}
