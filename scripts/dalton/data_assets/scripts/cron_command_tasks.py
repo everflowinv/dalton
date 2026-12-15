@@ -34,52 +34,15 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 
-def _resolve_workspace() -> Path:
-    for var in ('DALTON_DATA_TASK_WORKSPACE', 'DALTON_WORKSPACE', 'OPENCLAW_WORKSPACE', 'WORKDIR'):
-        val = (os.environ.get(var) or '').strip()
-        if val:
-            return Path(val)
-    return Path.cwd()
-
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from data_tasks_env import (  # noqa: E402
+    get_data_task_config_value as _get_config_value,
+    resolve_workspace as _resolve_workspace,
+)
 
 WS = _resolve_workspace()
-
-
-def _read_data_task_config_file(config_path: Path) -> dict[str, str]:
-    if not config_path.is_file():
-        return {}
-    values: dict[str, str] = {}
-    for raw_line in config_path.read_text(encoding='utf-8').splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith('#'):
-            continue
-        if line.startswith('export '):
-            line = line[len('export '):].strip()
-        if '=' not in line:
-            continue
-        key, val = line.split('=', 1)
-        key = key.strip()
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        if key:
-            values[key] = val
-    return values
-
-
-def _get_config_value(*keys: str) -> str:
-    for key in keys:
-        env_val = (os.environ.get(key) or '').strip()
-        if env_val:
-            return env_val
-    cfg_override = (os.environ.get('DALTON_DATA_TASKS_CONFIG') or '').strip()
-    cfg_path = Path(cfg_override) if cfg_override else (_resolve_workspace() / 'config' / 'data_tasks.env')
-    cfg = _read_data_task_config_file(cfg_path)
-    for key in keys:
-        val = cfg.get(key, '').strip()
-        if val:
-            return val
-    return ''
 
 
 def _require_config(primary_key: str, current: str, *fallback_keys: str) -> str:

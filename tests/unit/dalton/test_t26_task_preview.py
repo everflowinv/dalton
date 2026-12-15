@@ -149,6 +149,7 @@ def _setup_workspace(ws: Path) -> Path:
     scripts_dir.mkdir(parents=True, exist_ok=True)
     installed = scripts_dir / "cron_command_tasks.py"
     shutil.copy2(OVERLAY_SCRIPT, installed)
+    shutil.copy2(OVERLAY_SCRIPT.with_name("data_tasks_env.py"), scripts_dir / "data_tasks_env.py")
     installed.chmod(0o755)
     return installed
 
