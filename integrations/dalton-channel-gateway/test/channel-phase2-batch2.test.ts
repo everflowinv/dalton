@@ -4499,17 +4499,13 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     expect(noUrlAttempt).toBe(2);
   });
 
-  it("does not count sentLinks when app.localhost deep link is stripped during Feishu 200621 fallback and settles as partial", async () => {
+  it("builds no chart deep link for an app.localhost base, counts no sentLinks after the Feishu 200621 fallback and settles as partial", async () => {
     const selfHostedBase = "http://app.localhost:3000";
-    // Chart deep-link builder generates a URL for app.localhost,
-    // which card-normalize strips as a local hostname during 200621 fallback.
-    const generatedUrl = buildChartLayerDeepLink(
-      selfHostedBase,
-      THREAD_ID,
-      "NVDA:1day",
-      "layer-1",
-    );
-    expect(generatedUrl).toContain("http://app.localhost:3000/");
+    // The deep-link builder treats app.localhost as non-public, so no link is built
+    // and the 200621 fallback has no link to count.
+    expect(
+      buildChartLayerDeepLink(selfHostedBase, THREAD_ID, "NVDA:1day", "layer-1"),
+    ).toBeNull();
 
     const sentPayloads: Array<Record<string, unknown>> = [];
     let attempt = 0;
@@ -4607,14 +4603,14 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
 
     expect(attempt).toBe(2);
     expect(sentPayloads).toHaveLength(2);
-    expect(JSON.stringify(sentPayloads[0])).toContain("app.localhost:3000");
+    expect(JSON.stringify(sentPayloads[0])).not.toContain("app.localhost:3000");
     const fallbackMd = (
       sentPayloads[1]!.body as { elements: Array<{ tag: string; content: string }> }
     ).elements[0]!.content;
     expect(fallbackMd).not.toContain("app.localhost");
     expect(fallbackMd).not.toContain("打开网页交互版");
 
-    // Link was stripped during fallback -> sentLinks MUST be 0, settled as partial with messageId preserved
+    // No link was built -> sentLinks MUST be 0, settled as partial with messageId preserved
     expect(res.settled).toBe(true);
     expect(res.delivered).toBe(false);
     expect(res.sentImages).toBe(0);

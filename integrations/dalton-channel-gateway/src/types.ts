@@ -1,5 +1,6 @@
 import type { SessionCommandTargetKind } from "./commands.js";
 import type { WeixinPersistedAttachmentMeta } from "./channels/weixin/types.js";
+import { normalizePublicWebBaseUrl, THREAD_ROUTE_PATH } from "./shared/sandbox-links.js";
 
 export type ChannelPlatform = "feishu" | "discord" | "weixin";
 
@@ -164,12 +165,21 @@ export const INLINE_IMAGE_MIME_TYPES = new Set([
 // Surface Rules (§1.3.1)
 // ---------------------------------------------------------------------------
 
-export function buildSurfaceRules(platform: ChannelPlatform): string {
+export function buildSurfaceRules(
+  platform: ChannelPlatform,
+  webBaseUrl?: string | null,
+  chatType: "dm" | "group" = "group",
+): string {
+  const publicWebBase = normalizePublicWebBaseUrl(webBaseUrl);
+  const threadLinkPrefix = publicWebBase ?? "";
+  const threadLinkPlaceholder =
+    chatType === "dm" ? "<handle or thread_id>" : "<thread_id>";
   return [
     `<surface_rules platform="${platform}">`,
     `The user is chatting with you from ${platform}.`,
     `- Keep replies concise and easy to read on mobile.`,
     `- Write deliverables into the workspace using Write or Edit and reference them with workspace-relative Markdown links such as [Report](results/report.md).`,
+    `- Link any conversation thread you reference as [its title](${threadLinkPrefix}${THREAD_ROUTE_PATH}${threadLinkPlaceholder}).`,
     `- In direct messages, new or updated deliverables from this turn (reports, PDFs, spreadsheets, charts) are attached automatically after your reply; HTML pages and larger files are linked to the web workspace (sign-in required). In group chats, files are always linked to the web workspace instead of uploaded as attachments.`,
     `- Call \`send_message(text=..., files=[...])\` only when you need to send an extra message or push a file during the turn (for example, an existing file you did not write in this turn, or a message to another chat).`,
     `- Avoid wide Markdown tables (> 4 columns); use bullet lists or write a file instead.`,

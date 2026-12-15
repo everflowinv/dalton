@@ -30,6 +30,7 @@ import {
   canBuildWorkspaceFileDeepLink,
   rewriteSandboxLinks,
 } from "./shared/sandbox-links.js";
+import { isDmTargetAddress } from "./chart-snapshots.js";
 import { SafeFetchError } from "./shared/safe-fetch.js";
 import {
   type AgentSendFileOutcome,
@@ -138,6 +139,7 @@ export interface ExecuteDeliveryOptions {
   kind: "agent_send" | "fallback" | "interrupt" | "automation" | "notice";
   userId?: string | null;
   threadId?: string | null;
+  threadHandle?: string | null;
   workspaceId?: string | null;
   runId?: string | null;
   executionId?: string | null;
@@ -678,12 +680,16 @@ export class DeliveryService {
       };
     }
 
+    const preliminaryDmThreadHandle = isDmTargetAddress(options.target)
+      ? (options.threadHandle?.trim() || null)
+      : null;
     let outboundText = hasNonEmptyText
       ? rewriteSandboxLinks(
           rawText,
           this.webBaseUrl,
           options.threadId,
           options.workspaceId ?? null,
+          preliminaryDmThreadHandle,
         )
       : rawText;
     let hasOutboundText = outboundText.trim().length > 0;
@@ -979,6 +985,9 @@ export class DeliveryService {
     }
 
     const isDmTarget = targetAddress.endsWith(":@me");
+    const effectiveDmThreadHandle = isDmTarget
+      ? (options.threadHandle?.trim() || null)
+      : null;
     const isPersonalRedirectNotice = Boolean(
       claim.personal_private_redirect_notice ||
         (typeof claim.forced_text === "string" && claim.forced_text.trim().length > 0),
@@ -1075,6 +1084,7 @@ export class DeliveryService {
           options.threadId,
           wsId || null,
           currentSessionWsId,
+          effectiveDmThreadHandle,
         ),
         outcome: {
           path: linkRef.path,
@@ -1128,6 +1138,7 @@ export class DeliveryService {
               options.threadId,
               wsId,
               currentSessionWsId,
+              effectiveDmThreadHandle,
             ),
             outcome: {
               path: fileRef.path,
@@ -1171,6 +1182,7 @@ export class DeliveryService {
               options.threadId,
               wsId || null,
               currentSessionWsId,
+              effectiveDmThreadHandle,
             ),
             outcome: {
               path: fileRef.path,
@@ -1190,6 +1202,7 @@ export class DeliveryService {
               options.threadId,
               wsId || null,
               currentSessionWsId,
+              effectiveDmThreadHandle,
             ),
             outcome: {
               path: fileRef.path,
@@ -1209,6 +1222,7 @@ export class DeliveryService {
               options.threadId,
               wsId || null,
               currentSessionWsId,
+              effectiveDmThreadHandle,
             ),
             outcome: {
               path: fileRef.path,
@@ -1976,6 +1990,7 @@ export class DeliveryService {
         options.threadId,
         wsId || null,
         currentSessionWsId,
+        effectiveDmThreadHandle,
       );
       let linkRes: { messageId: string };
       try {

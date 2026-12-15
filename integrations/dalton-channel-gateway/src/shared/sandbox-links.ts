@@ -191,7 +191,7 @@ function isLocalHostname(rawHostname: string): boolean {
   return false;
 }
 
-function normalizePublicWebBaseUrl(
+export function normalizePublicWebBaseUrl(
   webBaseUrl: string | null | undefined,
 ): string | null {
   const trimmed = (webBaseUrl ?? "").trim();
@@ -209,6 +209,29 @@ function normalizePublicWebBaseUrl(
     return null;
   }
   return trimmed.replace(/\/+$/, "");
+}
+
+/** Web route for a conversation thread; the segment is a handle or thread ID. */
+export const THREAD_ROUTE_PATH = "/chat/t/";
+
+/**
+ * Single gateway entry point for public conversation thread deep links
+ * (`<publicWebBase>/chat/t/<threadHandle || threadId>`).
+ *
+ * Returns `null` when `webBaseUrl` is missing/non-public (including localhost /
+ * `*.localhost` / loopback) or neither handle nor thread ID is provided.
+ * Callers append their own query parameters (`file`, `chart`, `layer`, `widget`).
+ */
+export function buildPublicThreadDeepLink(
+  webBaseUrl: string | null | undefined,
+  threadId: string | null | undefined,
+  threadHandle?: string | null,
+): string | null {
+  const publicWebBase = normalizePublicWebBaseUrl(webBaseUrl);
+  if (!publicWebBase) return null;
+  const threadSegment = (threadHandle ?? "").trim() || (threadId ?? "").trim();
+  if (!threadSegment) return null;
+  return `${publicWebBase}${THREAD_ROUTE_PATH}${encodeURIComponent(threadSegment)}`;
 }
 
 function isLocalPreviewUrl(dest: string): boolean {
@@ -445,15 +468,21 @@ function buildDeepLinkUrl(
   publicWebBaseUrl: string,
   normalizedThreadId: string | null,
   normalizedWorkspaceId: string | null = null,
+  normalizedThreadHandle: string | null = null,
 ): string | null {
+  const threadUrl = buildPublicThreadDeepLink(
+    publicWebBaseUrl,
+    normalizedThreadId,
+    normalizedThreadHandle,
+  );
   if (classification.workspaceId) {
-    if (!normalizedThreadId) {
+    if (!threadUrl) {
       return null;
     }
     return `${publicWebBaseUrl}/chat/${encodeURIComponent(classification.workspaceId)}?file=${encodeFileParam(classification.deepLinkPath)}`;
   }
-  if (normalizedThreadId) {
-    return `${publicWebBaseUrl}/chat/t/${encodeURIComponent(normalizedThreadId)}?file=${encodeFileParam(classification.deepLinkPath)}`;
+  if (threadUrl) {
+    return `${threadUrl}?file=${encodeFileParam(classification.deepLinkPath)}`;
   }
   if (normalizedWorkspaceId) {
     return `${publicWebBaseUrl}/chat/${encodeURIComponent(normalizedWorkspaceId)}?file=${encodeFileParam(classification.deepLinkPath)}`;
@@ -467,6 +496,7 @@ function formatWorkspaceFileLink(
   publicWebBaseUrl: string | null,
   normalizedThreadId: string | null,
   normalizedWorkspaceId: string | null = null,
+  normalizedThreadHandle: string | null = null,
 ): string {
   if (publicWebBaseUrl) {
     const url = buildDeepLinkUrl(
@@ -474,6 +504,7 @@ function formatWorkspaceFileLink(
       publicWebBaseUrl,
       normalizedThreadId,
       normalizedWorkspaceId,
+      normalizedThreadHandle,
     );
     if (url) {
       return `[${label || classification.displayPath}](${url})`;
@@ -536,11 +567,13 @@ export function buildWorkspaceFileDeepLinkLine(
   threadId?: string | null,
   workspaceId?: string | null,
   currentWorkspaceId?: string | null,
+  threadHandle?: string | null,
 ): string {
   const cleanName = (filename || workspacePath.split("/").pop() || workspacePath).trim();
   const cleanPath = workspacePath.trim().replace(/^\/+/, "");
   const publicWebBaseUrl = normalizePublicWebBaseUrl(webBaseUrl);
   const normalizedThreadId = (threadId ?? "").trim() || null;
+  const normalizedThreadHandle = (threadHandle ?? "").trim() || null;
   const normalizedWorkspaceId = (workspaceId ?? "").trim() || null;
   const normalizedCurrentWorkspaceId = (currentWorkspaceId ?? "").trim() || null;
   const isCrossWorkspace = Boolean(
@@ -555,7 +588,7 @@ export function buildWorkspaceFileDeepLinkLine(
     kind: "workspace_file",
     deepLinkPath: cleanPath,
     displayPath: cleanPath,
-    ...(isCrossWorkspace && normalizedThreadId && normalizedWorkspaceId
+    ...(isCrossWorkspace && (normalizedThreadHandle || normalizedThreadId) && normalizedWorkspaceId
       ? { workspaceId: normalizedWorkspaceId }
       : {}),
   };
@@ -565,6 +598,7 @@ export function buildWorkspaceFileDeepLinkLine(
       publicWebBaseUrl,
       normalizedThreadId,
       normalizedWorkspaceId,
+      normalizedThreadHandle,
     );
     if (url) {
       return `📎 ${cleanName} — 请前往网页查看：[${cleanName}](${url})`;
@@ -1000,6 +1034,7 @@ function rewriteUnprotectedGap(
   publicWebBaseUrl: string | null,
   normalizedThreadId: string | null,
   normalizedWorkspaceId: string | null = null,
+  normalizedThreadHandle: string | null = null,
 ): string {
   if (gapEnd <= gapStart) return "";
   const out: string[] = [];
@@ -1063,6 +1098,7 @@ function rewriteUnprotectedGap(
                 publicWebBaseUrl,
                 normalizedThreadId,
                 normalizedWorkspaceId,
+                normalizedThreadHandle,
               ),
             );
           } else {
@@ -1167,6 +1203,7 @@ export function rewriteSandboxLinks(
   webBaseUrl: string | null | undefined,
   threadId?: string | null,
   workspaceId?: string | null,
+  threadHandle?: string | null,
 ): string {
   if (!text || typeof text !== "string") {
     return text;
@@ -1178,6 +1215,7 @@ export function rewriteSandboxLinks(
 
   const publicWebBaseUrl = normalizePublicWebBaseUrl(webBaseUrl);
   const normalizedThreadId = (threadId ?? "").trim() || null;
+  const normalizedThreadHandle = (threadHandle ?? "").trim() || null;
   const normalizedWorkspaceId = (workspaceId ?? "").trim() || null;
 
   const tree = parseChannelMarkdown(text);
@@ -1325,6 +1363,7 @@ export function rewriteSandboxLinks(
                 publicWebBaseUrl,
                 normalizedThreadId,
                 normalizedWorkspaceId,
+                normalizedThreadHandle,
               )
             : null;
           if (deepUrl) {
@@ -1430,6 +1469,7 @@ export function rewriteSandboxLinks(
             publicWebBaseUrl,
             normalizedThreadId,
             normalizedWorkspaceId,
+            normalizedThreadHandle,
           ),
         });
         return;
@@ -1494,6 +1534,7 @@ export function rewriteSandboxLinks(
             publicWebBaseUrl,
             normalizedThreadId,
             normalizedWorkspaceId,
+            normalizedThreadHandle,
           ),
         });
         return;
@@ -1573,6 +1614,7 @@ export function rewriteSandboxLinks(
           publicWebBaseUrl,
           normalizedThreadId,
           normalizedWorkspaceId,
+          normalizedThreadHandle,
         ),
       });
       return;
@@ -1615,6 +1657,7 @@ export function rewriteSandboxLinks(
           publicWebBaseUrl,
           normalizedThreadId,
           normalizedWorkspaceId,
+          normalizedThreadHandle,
         ),
       );
     }
@@ -1636,6 +1679,7 @@ export function rewriteSandboxLinks(
         publicWebBaseUrl,
         normalizedThreadId,
         normalizedWorkspaceId,
+        normalizedThreadHandle,
       ),
     );
   }
