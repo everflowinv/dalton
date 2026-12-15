@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 import logging
 import json
+from src.dalton.llm.client_identity import extract_client_billing_identity  # DALTON-HOOK(budget): shared client billing identity reader
 from .token_counter import extract_token_usage
 from .content_utils import (
     format_llm_content,
@@ -592,23 +593,8 @@ async def make_api_call(
     # deployment that never configured LangSmith.
     # DALTON-HOOK(complete-parse-failure-billing): mark collector active upon entering make_api_call.
     mark_api_call_tracking_active()
-    # DALTON-HOOK(budget): read client billing metadata stamped by LLM.get_llm() into local
-    # per-call kwargs for _track_upstream_call so concurrent calls or fallbacks never share
-    # mutable identity state on the bucket singleton.
-    _client_meta = getattr(llm, "metadata", None)
-    if not isinstance(_client_meta, dict):
-        _client_meta = getattr(getattr(llm, "bound", None), "metadata", None)
-    _call_identity_kwargs: Dict[str, Optional[str]] = {}
-    if isinstance(_client_meta, dict):
-        _pmid = _client_meta.get("pricing_model_id")
-        _pprov = _client_meta.get("pricing_provider")
-        _btype = _client_meta.get("billing_type")
-        if isinstance(_pmid, str) and _pmid:
-            _call_identity_kwargs["pricing_model_id"] = _pmid
-        if isinstance(_pprov, str) and _pprov:
-            _call_identity_kwargs["pricing_provider"] = _pprov
-        if isinstance(_btype, str) and _btype:
-            _call_identity_kwargs["billing_type"] = _btype
+    # DALTON-HOOK(budget): read client billing metadata stamped by LLM.get_llm() into per-call kwargs.
+    _call_identity_kwargs = extract_client_billing_identity(llm)
     with tracing_context(enabled=False) if disable_tracing else contextlib.nullcontext():
         # Case 1: No schema requested, return raw content
         if response_schema is None:

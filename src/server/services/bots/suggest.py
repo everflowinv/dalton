@@ -20,6 +20,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from src.dalton.llm.complete import complete_user_background  # DALTON-HOOK(bot-background-billing)
+
 from src.server.database import bots as bots_db
 from src.server.database.workspace import get_workspaces_for_user
 from src.server.models.bot import (
@@ -291,15 +293,13 @@ async def suggest_bot_names(
     # asked for one the check below would drop.
     shown = [*avoid, *sorted(taken)[:SHOWN_HANDLES_MAX]]
     try:
-        result = await asyncio.wait_for(
-            llm_service.complete(
-                user_id=user_id,
-                system_prompt=system_prompt(style),
-                user_prompt=build_user_prompt(description, names, note, shown),
-                response_schema=BotNamesSchema,
-                slot="background",
-            ),
-            timeout=_LLM_TIMEOUT_S,
+        result = await complete_user_background(  # DALTON-HOOK(bot-background-billing)
+            llm_service, purpose="bot_suggest", timeout_s=_LLM_TIMEOUT_S,
+            user_id=user_id,
+            system_prompt=system_prompt(style),
+            user_prompt=build_user_prompt(description, names, note, shown),
+            response_schema=BotNamesSchema,
+            slot="background",
         )
     except asyncio.CancelledError:
         raise
