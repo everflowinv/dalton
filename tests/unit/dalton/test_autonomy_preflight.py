@@ -6518,6 +6518,14 @@ def _load_cnhk_runtime_modules(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, An
     assert fa_spec is not None and fa_spec.loader is not None
     fa_mod = importlib.util.module_from_spec(fa_spec)
     fa_spec.loader.exec_module(fa_mod)
+    monkeypatch.setattr(
+        fa_mod.requests,
+        "get",
+        create_autospec(
+            fa_mod.requests.get,
+            side_effect=fa_mod.requests.ConnectionError("stock list offline in unit test"),
+        ),
+    )
 
     dg_path = runtime_root / "scripts" / "data_gateway.py"
     dg_spec = importlib.util.spec_from_file_location("test_cnhk_data_gateway_pag", dg_path)

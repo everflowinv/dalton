@@ -26,17 +26,21 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 
-def _resolve_state_file() -> Path:
+def resolve_state_dir() -> Path:
     raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
     home_root = (
         Path(raw_home).expanduser().resolve()
         if raw_home
         else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
     )
-    return home_root / "state" / "cn-hk-findata" / "source_health.json"
+    return home_root / "state" / "cn-hk-findata"
+
+
+def _resolve_state_file() -> Path:
+    return resolve_state_dir() / "source_health.json"
 
 
 STATE_FILE = _resolve_state_file()
@@ -407,7 +411,6 @@ def sina_stock_quote(ticker: str, market: str = "a") -> dict:
 def sina_stock_hist(ticker: str, market: str = "a", days: int = 120) -> list:
     """Fetch historical daily OHLCV from Sina Finance."""
     import requests
-    from datetime import datetime
 
     if market == "hk":
         # Sina HK historical is limited; use simplified API

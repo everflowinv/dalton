@@ -1201,6 +1201,24 @@ def _sanitize_degraded_summary(text: str, *, route: str) -> str:
     return cleaned
 
 
+CNINFO_RATE_LIMITED_HINT = "请求过多被巨潮暂时拦截，降低频率稍后重试"
+
+_CNHK_PAGINATION_KEYS: tuple[str, ...] = (
+    "pagination_complete",
+    "has_more",
+    "truncated",
+    "next_page",
+    "start_page",
+    "last_page",
+    "pages_fetched",
+    "max_pages",
+    "page_size",
+    "total_count",
+    "page_error",
+    "deadline_reached",
+)
+
+
 def classify_financial_error(raw_text: Any, *, default_code: str = "upstream_error") -> tuple[str, str]:
     """Map raw exception / upstream diagnostic text to `(fixed_error_code, safe_status)` without leaking text."""
     text = str(raw_text or "").lower()
@@ -1322,8 +1340,19 @@ def normalize_financial_script_output(
         }
 
     sanitized_payload = sanitize_financial_payload(raw_payload, route=route, operation=operation)
-    if rc != 0 or raw_payload.get("ok") is False:
-        raw_err = raw_payload.get("error") or raw_payload.get("message") or raw_payload.get("detail") or ""
+    zero_page_error = (
+        route == "cn-hk"
+        and raw_payload.get("pages_fetched") == 0
+        and bool(raw_payload.get("page_error"))
+    )
+    if rc != 0 or raw_payload.get("ok") is False or zero_page_error:
+        raw_err = (
+            raw_payload.get("error")
+            or raw_payload.get("page_error")
+            or raw_payload.get("message")
+            or raw_payload.get("detail")
+            or ""
+        )
         err_code, safe_status = classify_financial_error(
             raw_err,
             default_code=f"{route.replace('-', '_')}_upstream_error",
@@ -1339,6 +1368,20 @@ def normalize_financial_script_output(
             "data": sanitized_payload,
             "exit_code": rc,
         }
+        op_norm = str(operation or "").strip().lower()
+        from_filings_pagination = (
+            route == "cn-hk"
+            and bool(raw_payload.get("page_error"))
+            and op_norm in ("", "filings")
+        )
+        if from_filings_pagination and err_code == "upstream_rate_limited":
+            fail_out["hint"] = CNINFO_RATE_LIMITED_HINT
+            if "hint" in sanitized_payload:
+                sanitized_payload["hint"] = CNINFO_RATE_LIMITED_HINT
+        if zero_page_error:
+            for key in _CNHK_PAGINATION_KEYS:
+                if key in sanitized_payload:
+                    fail_out[key] = sanitized_payload[key]
         if ticker:
             fail_out["ticker"] = ticker
         return fail_out
@@ -1361,20 +1404,7 @@ def normalize_financial_script_output(
                 or sanitized_payload.get("truncated") is True
             ):
                 out["status"] = "partial"
-            for key in (
-                "pagination_complete",
-                "has_more",
-                "truncated",
-                "next_page",
-                "start_page",
-                "last_page",
-                "pages_fetched",
-                "max_pages",
-                "page_size",
-                "total_count",
-                "page_error",
-                "deadline_reached",
-            ):
+            for key in _CNHK_PAGINATION_KEYS:
                 if key in sanitized_payload:
                     out[key] = sanitized_payload[key]
     return out
@@ -2664,6 +2694,7 @@ def normalize_research_host_url(raw_url: str) -> str:
 
 __all__ = [
     "BUSINESS_NO_MATCH_REASONS",
+    "CNINFO_RATE_LIMITED_HINT",
     "FAILURE_STATUSES",
     "GENERIC_FAILURE_STATUSES",
     "LAST30DAYS_FORBIDDEN_QUERY_COMMANDS",

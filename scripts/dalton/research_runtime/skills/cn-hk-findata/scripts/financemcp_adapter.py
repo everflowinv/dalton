@@ -36,6 +36,11 @@ os.environ["TQDM_DISABLE"] = "1"
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
+_RUNTIME_DIR = str(SKILL_DIR.parent.parent)
+if _RUNTIME_DIR not in sys.path:
+    sys.path.insert(0, _RUNTIME_DIR)
+from legacy_shared import classify_financial_error  # noqa: E402
+
 REGISTRY_PATH = SCRIPT_DIR / "intent_registry.yaml"
 NAME_CACHE_PATH = SCRIPT_DIR / "stock_name_cache.json"
 NAME_CACHE_MAX_AGE_S = 86400  # 24h
@@ -1149,22 +1154,6 @@ def _route_via_score(question: str, max_rows: int = 50):
     }
 
 
-def _classify_intent_error_code(raw_err: str) -> str:
-    """Map raw exception text to a fixed diagnostic code without exposing credentials/URLs."""
-    text = str(raw_err or "").lower()
-    if any(tok in text for tok in ("timeout", "timed out", "deadline")):
-        return "upstream_timeout"
-    if any(tok in text for tok in ("429", "rate limit", "too many requests", "quota")):
-        return "upstream_rate_limited"
-    if any(tok in text for tok in ("401", "403", "unauthorized", "forbidden", "proxyauthentication", "auth")):
-        return "upstream_auth_error"
-    if any(tok in text for tok in ("404", "not found", "no data")):
-        return "upstream_not_found"
-    if any(tok in text for tok in ("proxy", "connection", "ssl", "dns", "refused", "reset", "network", "http")):
-        return "upstream_network_error"
-    return "upstream_error"
-
-
 # ---------------------------------------------------------------------------
 # Main ask entry point
 # ---------------------------------------------------------------------------
@@ -1255,7 +1244,7 @@ def run_ask_akshare(question: str, max_rows: int = 50):
                 "data": {"columns": cols, "rows": rows, "csv": _rows_to_csv(cols, rows)},
             }
         except Exception as e:
-            diag_code = _classify_intent_error_code(str(e))
+            diag_code, _ = classify_financial_error(str(e))
             failed_intents.append({
                 "module": entry["id"],
                 "function": entry["function"],
@@ -1281,7 +1270,7 @@ def run_ask_akshare(question: str, max_rows: int = 50):
             first_failed = failed_intents[0]
             diag_code = (
                 first_failed.get("error_code")
-                or _classify_intent_error_code(first_failed.get("error", ""))
+                or classify_financial_error(first_failed.get("error", ""))[0]
             )
             result["degraded"] = True
             result["degraded_code"] = diag_code

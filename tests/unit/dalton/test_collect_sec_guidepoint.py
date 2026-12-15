@@ -545,3 +545,74 @@ def test_guidepoint_qa_reaches_packet_md(
     assert "Reels 广告加载率本季度环比变化如何？" in md
     assert "环比继续提升，主因库存扩容和 Pacing 改进（受访者原话转述）。" in md
     assert "Respondent: 前媒体代理商投放负责人" in md
+
+
+# ---------------------------------------------------------------------------
+# 项 4（lane 651）：港 A 股复盘不调 SEC、不计失败、报告写「不适用（非美国上市）」
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ticker",
+    ["00700", "600519", "0700.HK", "000001.SZ", "600519.SH"],
+)
+def test_non_us_tickers_skip_sec_without_calling_connector_or_failing(
+    ticker: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """港股 5 位、A 股 6 位及带 .HK/.SZ/.SH 后缀不调 dalton_sec，不进 failed_sources，报告 SEC 一节写一行「不适用（非美国上市）」。"""
+    collect_mod = _load_collect_module()
+    recorded = _install_dedicated_connectors(
+        tmp_path,
+        monkeypatch,
+        {
+            "dalton_sec": {
+                "ok": False,
+                "status": "not_found",
+                "error": "not_found",
+            }
+        },
+    )
+    meta = {
+        "ticker": ticker,
+        "name": ticker,
+        "aliases": [ticker],
+        "sec_forms": ["8-K", "10-Q", "10-K"],
+    }
+
+    sec_out = collect_mod.collect_sec_filings(meta, since="2026-12-10", seen=set())
+    assert [c for c in recorded if c[0] == "dalton_sec"] == []
+    assert sec_out["not_applicable"] is True
+    assert sec_out["status"] == []
+    assert sec_out["new"] == {}
+    assert collect_mod.summarize_source_failures({}, {}, sec_out) == []
+    assert (
+        collect_mod.can_short_circuit(
+            auto_flags=[],
+            internal_data={"status": {}, "new": {}},
+            ae_data={"status": [], "new": {}},
+            sec_data=sec_out,
+        )
+        is True
+    )
+
+    packet = {
+        "ticker": ticker,
+        "run_id": "20261215-0310",
+        "since": "2026-12-10",
+        "until": "2026-12-15",
+        "snapshot_file": "data/consensus/2026-12-15_0310.json",
+        "failed_sources": [],
+        "short_circuit_eligible": True,
+        "auto_flags": [],
+        "deltas": {},
+        "consensus": {},
+        "internal": {"status": {}, "new": {}},
+        "alphaengine": {"status": [], "new": {}},
+        "sec": sec_out,
+    }
+    md = collect_mod.render_packet_md(packet)
+    sec_section = md.split("## 五、SEC 新公告", 1)[1].strip()
+    assert sec_section == "- 不适用（非美国上市）"
+    assert "本轮取数失败" not in sec_section
