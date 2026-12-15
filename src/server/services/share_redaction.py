@@ -369,6 +369,11 @@ class ShareRedaction:
                     call = {**call, "args": {}}
                 elif kind == WAKEUP_TOOL_NAME:
                     call = {**call, "args": _wakeup_args(call.get("args"))}
+                else:
+                    # DALTON-HOOK(share-redaction): strip outbound send_message target identifier on rich shares
+                    from src.dalton.share_redaction import redact_outbound_send_message_call
+
+                    call = redact_outbound_send_message_call(call)
             shown.append(call)
         data["tool_calls"] = shown
 
@@ -423,3 +428,7 @@ class ShareRedaction:
             data["content"] = ""
         elif rule == "scrub_user_id" and isinstance(content, str):
             data["content"] = _without_user_id_pairs(content)
+        # DALTON-HOOK(share-redaction): strip outbound send_message destination from result content and artifact
+        from src.dalton.share_redaction import redact_outbound_send_message_result
+
+        redact_outbound_send_message_result(data, call_name)

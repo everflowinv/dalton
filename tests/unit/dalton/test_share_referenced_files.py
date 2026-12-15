@@ -1626,3 +1626,344 @@ async def test_load_thread_message_texts_reuses_single_pool_connection_for_borro
     assert allowed == frozenset({"results/source_t2.md", "results/fork_t3.md"})
     assert "results/source_t3_after_fork.md" not in allowed
     assert "results/source_t3_query.md" not in allowed
+
+
+def test_bot_bubbles_extract_user_and_visible_bubble_links_but_exclude_hidden_closing_prose() -> None:
+    """User query & steering links stay allowed; when confirmed untargeted send_message
+    bubbles exist in a turn, only visible bubble links (not hidden closing message_chunk,
+    refused posts, or outbound targeted sends) are extracted for the assistant portion."""
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+
+    blob = replay_lines.encode(
+        [
+            replay_lines.line_of(
+                {
+                    "event": "user_message",
+                    "data": {
+                        "turn_index": 1,
+                        "content": f"请核对 [用户附件](__wsref__/{WS_ID}/in/user_question.md)",
+                    },
+                }
+            ),
+            replay_lines.line_of(
+                {
+                    "event": "steering_delivered",
+                    "data": {
+                        "turn_index": 1,
+                        "content": f"补充看 [插话文件](__wsref__/{WS_ID}/in/user_steer.md)",
+                    },
+                }
+            ),
+            replay_lines.line_of(
+                {
+                    "event": "tool_calls",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "tool_calls": [
+                            {
+                                "id": "b1",
+                                "name": MESSAGE_TOOL,
+                                "args": {
+                                    "text": f"气泡一见 [报告](__wsref__/{WS_ID}/results/bubble1.md)"
+                                },
+                            },
+                            {
+                                "id": "b2",
+                                "name": MESSAGE_TOOL,
+                                "args": {"text": "气泡二见 [表格](docs/bubble2.csv)"},
+                            },
+                            {
+                                "id": "b-refused",
+                                "name": MESSAGE_TOOL,
+                                "args": {
+                                    "text": f"被拒气泡 [草稿](__wsref__/{WS_ID}/secret/refused.md)"
+                                },
+                            },
+                            {
+                                "id": "b-outbound",
+                                "name": MESSAGE_TOOL,
+                                "args": {
+                                    "text": f"外发群消息 [内参](__wsref__/{WS_ID}/secret/outbound.md)",
+                                    "target": "feishu:oc_group_1",
+                                },
+                            },
+                        ],
+                    },
+                }
+            ),
+            # Out-of-order confirmations: b2 before b1
+            replay_lines.line_of(
+                {
+                    "event": "tool_call_result",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "tool_call_id": "b2",
+                        "content": "status: sent\nto: this conversation",
+                        "artifact": {"type": CONVERSATION_MESSAGE},
+                    },
+                }
+            ),
+            replay_lines.line_of(
+                {
+                    "event": "tool_call_result",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "tool_call_id": "b1",
+                        "content": "status: sent\nto: this conversation",
+                        "artifact": {"type": CONVERSATION_MESSAGE},
+                    },
+                }
+            ),
+            replay_lines.line_of(
+                {
+                    "event": "tool_call_result",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "tool_call_id": "b-refused",
+                        "content": "status: failed",
+                    },
+                }
+            ),
+            replay_lines.line_of(
+                {
+                    "event": "tool_call_result",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "tool_call_id": "b-outbound",
+                        "content": "status: sent",
+                    },
+                }
+            ),
+            # Hidden assistant closing prose on a messages-style bot turn
+            replay_lines.line_of(
+                {
+                    "event": "message_chunk",
+                    "data": {
+                        "turn_index": 1,
+                        "agent": "main",
+                        "id": "m-closing-1",
+                        "content_type": "text",
+                        "content": f"收尾备注 [隐藏](__wsref__/{WS_ID}/secret/hidden_closing.md)",
+                    },
+                }
+            ),
+        ]
+    )
+
+    events = share_referenced_files._events_from_lines_blob(blob)
+    texts = share_referenced_files.extract_message_texts_from_events(events)
+    found: set[str] = set()
+    for t in texts:
+        found.update(
+            share_referenced_files.extract_referenced_files_from_text(
+                t, workspace_id=WS_ID, work_dir=WORK_DIR
+            )
+        )
+
+    assert found == {
+        "in/user_question.md",
+        "in/user_steer.md",
+        "results/bubble1.md",
+        "docs/bubble2.csv",
+    }
+    assert "secret/hidden_closing.md" not in found
+    assert "secret/refused.md" not in found
+    assert "secret/outbound.md" not in found
+
+
+@pytest.mark.asyncio
+async def test_bot_bubbles_allowlist_works_across_sliced_and_unsliced_multi_turn_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify both persisted turn_slices and unsliced read_replay_page fallback authorize
+    user + visible bubble links, block hidden closing prose links on bot turns, and keep
+    normal non-bubble turns in the same thread working."""
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+    from src.server.database.conversation import replay_rows as replay_rows_db
+    from src.server.services.history.replay import pages as replay_svc
+
+    turn1_lines = [
+        replay_lines.line_of(
+            {
+                "event": "tool_calls",
+                "data": {
+                    "turn_index": 1,
+                    "agent": "main",
+                    "tool_calls": [
+                        {
+                            "id": "c-bot-1",
+                            "name": MESSAGE_TOOL,
+                            "args": {
+                                "text": f"正式气泡见 [研究报告](__wsref__/{WS_ID}/results/bot_bubble.md)"
+                            },
+                        }
+                    ],
+                },
+            }
+        ),
+        replay_lines.line_of(
+            {
+                "event": "tool_call_result",
+                "data": {
+                    "turn_index": 1,
+                    "agent": "main",
+                    "tool_call_id": "c-bot-1",
+                    "content": "status: sent\nto: this conversation",
+                    "artifact": {"type": CONVERSATION_MESSAGE},
+                },
+            }
+        ),
+        replay_lines.line_of(
+            {
+                "event": "message_chunk",
+                "data": {
+                    "turn_index": 1,
+                    "agent": "main",
+                    "id": "m-t1-hidden",
+                    "content_type": "text",
+                    "content": f"已完成 [隐藏草稿](__wsref__/{WS_ID}/secret/t1_closing.md)",
+                },
+            }
+        ),
+    ]
+    turn2_lines = [
+        replay_lines.line_of(
+            {
+                "event": "message_chunk",
+                "data": {
+                    "turn_index": 2,
+                    "agent": "main",
+                    "id": "m-t2-normal",
+                    "content_type": "text",
+                    "content": f"普通回合见 [附录](__wsref__/{WS_ID}/results/normal_turn.md)",
+                },
+            }
+        )
+    ]
+
+    queries = [
+        {
+            "conversation_thread_id": THREAD_ID,
+            "turn_index": 1,
+            "type": "user",
+            "content": f"帮我分析 [输入表](__wsref__/{WS_ID}/in/query_input.xlsx)",
+        },
+        {
+            "conversation_thread_id": THREAD_ID,
+            "turn_index": 2,
+            "type": "user",
+            "content": "顺便补一份附录",
+        },
+    ]
+    responses = [
+        {
+            "conversation_response_id": "resp-t1",
+            "conversation_thread_id": THREAD_ID,
+            "turn_index": 1,
+            "attempt_no": 1,
+            "run_seq": 1,
+            "status": "completed",
+        },
+        {
+            "conversation_response_id": "resp-t2",
+            "conversation_thread_id": THREAD_ID,
+            "turn_index": 2,
+            "attempt_no": 1,
+            "run_seq": 2,
+            "status": "completed",
+        },
+    ]
+
+    # 1. Sliced path (turn_slices present)
+    _install_migrated_sql_cursor(
+        monkeypatch,
+        threads_fork={THREAD_ID: None},
+        queries=queries,
+        responses=responses,
+        turn_slices={
+            "resp-t1": replay_lines.encode(turn1_lines),
+            "resp-t2": replay_lines.encode(turn2_lines),
+        },
+    )
+    allowed_sliced = await share_referenced_files.resolve_thread_allowed_paths(
+        _org_thread(allow_files=True, allow_download=True),
+        _workspace(),
+        WORK_DIR,
+    )
+    assert allowed_sliced == frozenset(
+        {
+            "in/query_input.xlsx",
+            "results/bot_bubble.md",
+            "results/normal_turn.md",
+        }
+    )
+    assert "secret/t1_closing.md" not in allowed_sliced
+
+    # 2. Unsliced fallback projection path (turn_slices missing -> read_replay_page spans turns 1 & 2)
+    _install_migrated_sql_cursor(
+        monkeypatch,
+        threads_fork={THREAD_ID: None},
+        queries=queries,
+        responses=responses,
+        turn_slices={},
+    )
+    fake_rows = replay_rows_db.ThreadRows(
+        thread_id=THREAD_ID,
+        owner_id="int-owner",
+        thread={"conversation_thread_id": THREAD_ID},
+        queries=[],
+        responses_by_turn={},
+        usages=[],
+        provenance=[],
+        run_facts=[],
+    )
+    monkeypatch.setattr(
+        replay_rows_db,
+        "get_replay_thread_data",
+        create_autospec(replay_rows_db.get_replay_thread_data, return_value=fake_rows),
+    )
+
+    async def _fake_read_replay_page(
+        rows: Any,
+        *,
+        source: str = "auto",
+        before_turn: Any = None,
+        limit: int | None = None,
+        budget: Any = None,
+        persist: bool = True,
+        from_turn: Any = None,
+    ):
+        return (
+            replay_svc.ReplayPage(
+                lines=[*turn1_lines, *turn2_lines],
+                first_turn_index=1,
+                has_more=False,
+                turns=2,
+            ),
+            "checkpoint",
+        )
+
+    monkeypatch.setattr(
+        replay_svc,
+        "read_replay_page",
+        create_autospec(replay_svc.read_replay_page, side_effect=_fake_read_replay_page),
+    )
+
+    allowed_unsliced = await share_referenced_files.resolve_thread_allowed_paths(
+        _org_thread(allow_files=True, allow_download=True),
+        _workspace(),
+        WORK_DIR,
+    )
+    assert allowed_unsliced == frozenset(
+        {
+            "in/query_input.xlsx",
+            "results/bot_bubble.md",
+            "results/normal_turn.md",
+        }
+    )
+    assert "secret/t1_closing.md" not in allowed_unsliced

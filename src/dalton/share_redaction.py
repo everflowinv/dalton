@@ -26,7 +26,13 @@ from markdown_it.token import Token
 from psycopg.rows import dict_row
 
 from src.dalton.storage_key_prefixes import ALL_STORAGE_KEY_ROOTS
+from src.server.contracts.conversation_messages import (
+    CONVERSATION_MESSAGE,
+    MESSAGE_TOOL,
+    marks_post,
+)
 from src.server.contracts.turn_kinds import is_notification_type
+from src.server.services.history.committed import _posts as extract_confirmed_posts
 from src.server.services.history.replay.lines import Line
 
 logger = logging.getLogger(__name__)
@@ -586,6 +592,130 @@ def redact_rich_steering_wakeup_messages(
         else:
             rebuilt_msgs.append(m)
     return rebuilt_msgs
+
+
+_MESSAGE_DELIVERY_TYPE = "message_delivery"
+_MESSAGE_DELIVERY_PRIVATE_KEYS: frozenset[str] = frozenset({"address", "platform"})
+
+
+def _scrub_delivery_address(text: str, address: str | None) -> str:
+    if not address:
+        return text
+    return text.replace(address, "[redacted-target]")
+
+
+def redact_outbound_send_message_call(call: dict[str, Any]) -> dict[str, Any]:
+    """Strip non-empty outbound ``args.target`` from a ``send_message`` call on rich shares.
+
+    Untargeted conversation posts (``target`` absent or blank) stay intact so
+    shared replays keep rendering bot reply bubbles; outbound sends to chat apps
+    drop the external group/channel identifier in ``args.target``.
+    """
+    if call.get("name") != MESSAGE_TOOL:
+        return call
+    args = call.get("args")
+    if not isinstance(args, Mapping):
+        return call
+    target = args.get("target")
+    if isinstance(target, str) and target.strip():
+        return {**call, "args": {k: v for k, v in args.items() if k != "target"}}
+    return call
+
+
+def redact_outbound_send_message_result(
+    data: dict[str, Any], call_name: str | None
+) -> None:
+    """Strip outbound delivery destination fields from a ``send_message`` tool result on rich shares.
+
+    Leaves confirmed in-conversation bot bubbles (``marks_post(artifact)``) untouched.
+    For ``message_delivery`` receipts, strips ``address`` and ``platform`` from
+    ``artifact``, replaces the raw ``address`` substring across whole free-text
+    fields, and re-renders non-empty ``content`` via upstream ``format_send_result``
+    (or falls back to whole-string address replacement if structured fields are
+    incomplete).
+    """
+    artifact = data.get("artifact")
+    if marks_post(artifact):
+        return
+    is_delivery_artifact = (
+        isinstance(artifact, Mapping) and artifact.get("type") == _MESSAGE_DELIVERY_TYPE
+    )
+    if call_name != MESSAGE_TOOL and not (call_name is None and is_delivery_artifact):
+        return
+
+    raw_address = artifact.get("address") if isinstance(artifact, Mapping) else None
+    address = raw_address if isinstance(raw_address, str) and raw_address.strip() else None
+
+    cleaned_artifact: dict[str, Any] | None = None
+    if is_delivery_artifact and isinstance(artifact, Mapping):
+        cleaned_artifact = {
+            k: v for k, v in artifact.items() if k not in _MESSAGE_DELIVERY_PRIVATE_KEYS
+        }
+        msg = cleaned_artifact.get("message")
+        if isinstance(msg, str) and msg:
+            cleaned_artifact["message"] = _scrub_delivery_address(msg, address)
+        raw_files = cleaned_artifact.get("files")
+        if isinstance(raw_files, list):
+            cleaned_files: list[Any] = []
+            for entry in raw_files:
+                if isinstance(entry, Mapping):
+                    entry_copy = dict(entry)
+                    reason = entry_copy.get("reason")
+                    if isinstance(reason, str) and reason:
+                        entry_copy["reason"] = _scrub_delivery_address(reason, address)
+                    cleaned_files.append(entry_copy)
+                else:
+                    cleaned_files.append(entry)
+            cleaned_artifact["files"] = cleaned_files
+        data["artifact"] = cleaned_artifact
+
+    content = data.get("content")
+    if isinstance(content, str) and content:
+        if cleaned_artifact is not None and cleaned_artifact.get("status"):
+            from src.tools.messaging.tools import format_send_result
+
+            data["content"] = format_send_result(cleaned_artifact)
+        elif address:
+            data["content"] = _scrub_delivery_address(content, address)
+        elif cleaned_artifact is None:
+            # No structured receipt (e.g. a result rebuilt from a transcript): the destination
+            # cannot be told apart from the text, so the shared replay shows no body.
+            data["content"] = ""
+
+
+def extract_main_turn_confirmed_posts(
+    events: Iterable[tuple[str, Any]],
+) -> list[tuple[str, str]]:
+    """Extract confirmed untargeted main-channel ``send_message`` posts for a turn.
+
+    Single turn-level visibility rule shared by strict share redaction, redaction
+    summaries, and referenced-file allowlist extraction: whenever a turn has at
+    least one confirmed post returned here, all ordinary assistant ``message_chunk``
+    prose across the entire turn (including after ``steering_delivered``) is treated
+    as hidden work prose rather than visible reply text.
+    """
+    calls: list[dict[str, Any]] = []
+    marked: set[str] = set()
+    for event, data in events:
+        if event == "tool_calls":
+            if isinstance(data, Mapping):
+                if not _is_main_channel(data.get("agent")):
+                    continue
+                raw_calls = data.get("tool_calls")
+                if isinstance(raw_calls, list):
+                    calls.extend(dict(c) for c in raw_calls if isinstance(c, Mapping))
+            elif isinstance(data, list):
+                calls.extend(c for c in data if isinstance(c, dict))
+        elif event == "tool_call_result":
+            if isinstance(data, Mapping) and _is_main_channel(data.get("agent")):
+                call_id = data.get("tool_call_id")
+                if marks_post(data.get("artifact")) and isinstance(call_id, str) and call_id:
+                    marked.add(call_id)
+        elif event == "post_confirmed" and isinstance(data, str) and data:
+            marked.add(data)
+    if not marked or not calls:
+        return []
+    return extract_confirmed_posts(calls, marked)
 
 
 @dataclass(frozen=True)
@@ -3237,10 +3367,50 @@ class StrictNoFilesShareRedactor:
             ev = raw.event
             if ev not in _ALLOWED_STRICT_EVENTS:
                 return None
-            if ev in ("tool_calls", "tool_call_result"):
-                agent, ti, _ = extract_tool_line_meta(raw.data_json)
-                if not _is_main_channel(agent):
+            if ev == "tool_calls":
+                if f'"{MESSAGE_TOOL}"' not in raw.data_json:
+                    agent, ti, _ = extract_tool_line_meta(raw.data_json)
+                    if not _is_main_channel(agent):
+                        return None
+                    return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+                try:
+                    data = json.loads(raw.data_json)
+                except Exception:
+                    agent, ti, _ = extract_tool_line_meta(raw.data_json)
+                    if not _is_main_channel(agent):
+                        return None
+                    return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+                if not isinstance(data, Mapping) or not _is_main_channel(data.get("agent")):
                     return None
+                ti = data.get("turn_index")
+                raw_calls = data.get("tool_calls")
+                calls = (
+                    [dict(c) for c in raw_calls if isinstance(c, Mapping)]
+                    if isinstance(raw_calls, list)
+                    else []
+                )
+                if any(c.get("name") == MESSAGE_TOOL for c in calls):
+                    return ("tool_calls", ti if ti is not None else fallback_turn, calls)
+                return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+            if ev == "tool_call_result":
+                if f'"{CONVERSATION_MESSAGE}"' not in raw.data_json:
+                    agent, ti, _ = extract_tool_line_meta(raw.data_json)
+                    if not _is_main_channel(agent):
+                        return None
+                    return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+                try:
+                    data = json.loads(raw.data_json)
+                except Exception:
+                    agent, ti, _ = extract_tool_line_meta(raw.data_json)
+                    if not _is_main_channel(agent):
+                        return None
+                    return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+                if not isinstance(data, Mapping) or not _is_main_channel(data.get("agent")):
+                    return None
+                ti = data.get("turn_index")
+                call_id = data.get("tool_call_id")
+                if marks_post(data.get("artifact")) and isinstance(call_id, str) and call_id:
+                    return ("post_confirmed", ti if ti is not None else fallback_turn, call_id)
                 return ("tool_boundary", ti if ti is not None else fallback_turn, None)
             if ev == "message_chunk":
                 if _REASONING_CONTENT_TYPE_RE.search(raw.data_json):
@@ -3259,10 +3429,26 @@ class StrictNoFilesShareRedactor:
             data = raw.get("data")
             if not isinstance(data, Mapping):
                 return None
-            if ev in ("tool_calls", "tool_call_result"):
+            if ev == "tool_calls":
                 if not _is_main_channel(data.get("agent")):
                     return None
                 ti = data.get("turn_index")
+                raw_calls = data.get("tool_calls")
+                calls = (
+                    [dict(c) for c in raw_calls if isinstance(c, Mapping)]
+                    if isinstance(raw_calls, list)
+                    else []
+                )
+                if any(c.get("name") == MESSAGE_TOOL for c in calls):
+                    return ("tool_calls", ti if ti is not None else fallback_turn, calls)
+                return ("tool_boundary", ti if ti is not None else fallback_turn, None)
+            if ev == "tool_call_result":
+                if not _is_main_channel(data.get("agent")):
+                    return None
+                ti = data.get("turn_index")
+                call_id = data.get("tool_call_id")
+                if marks_post(data.get("artifact")) and isinstance(call_id, str) and call_id:
+                    return ("post_confirmed", ti if ti is not None else fallback_turn, call_id)
                 return ("tool_boundary", ti if ti is not None else fallback_turn, None)
 
         if not isinstance(data, Mapping):
@@ -3318,6 +3504,13 @@ class StrictNoFilesShareRedactor:
             k == "message_chunk" and isinstance(p, Mapping) and p.get("finish_reason") == "stopped"
             for k, p in entries
         )
+
+        # Turn-level visibility rule shared with referenced-file extraction:
+        # any confirmed post in the turn treats all ordinary prose in the turn
+        # (including after steering_delivered) as hidden work prose.
+        turn_confirmed_posts = extract_main_turn_confirmed_posts(entries)
+        turn_has_posts = bool(turn_confirmed_posts)
+        turn_confirmed_post_ids = {cid for cid, _ in turn_confirmed_posts}
 
         # Collect any extra protected URLs from user_message attachments in this turn
         for k, p in entries:
@@ -3431,20 +3624,44 @@ class StrictNoFilesShareRedactor:
                 body_start = 1
 
             cycle_body = cycle[body_start:]
-            selected_chunks, widgets = self._select_cycle_final_output(cycle_body)
+            if turn_has_posts:
+                widgets = [
+                    p for k, p in cycle_body if k == "html_widget" and isinstance(p, dict)
+                ]
+                cycle_calls = (
+                    c
+                    for k, p in cycle_body
+                    if k == "tool_calls" and isinstance(p, list)
+                    for c in p
+                )
+                posted = extract_confirmed_posts(cycle_calls, turn_confirmed_post_ids)
+                sanitized_posts: list[str] = []
+                for _cid, post_text in posted:
+                    cleaned = strip_inline_thinking_markers(post_text)
+                    sanitized_part = sanitize_shared_markdown(
+                        cleaned,
+                        protected_urls=self._protected_urls,
+                        roots=self._roots,
+                    )
+                    if sanitized_part:
+                        sanitized_posts.append(sanitized_part)
+                sanitized_text = "\n\n".join(sanitized_posts)
+                chunk_id = f"redacted-{turn_index}-{cycle_idx}"
+            else:
+                selected_chunks, widgets = self._select_cycle_final_output(cycle_body)
 
-            merged_text = "".join(str(c.get("content") or "") for c in selected_chunks)
-            merged_text = strip_inline_thinking_markers(merged_text)
-            sanitized_text = sanitize_shared_markdown(
-                merged_text,
-                protected_urls=self._protected_urls,
-                roots=self._roots,
-            )
-            if sanitized_text:
+                merged_text = "".join(str(c.get("content") or "") for c in selected_chunks)
+                merged_text = strip_inline_thinking_markers(merged_text)
+                sanitized_text = sanitize_shared_markdown(
+                    merged_text,
+                    protected_urls=self._protected_urls,
+                    roots=self._roots,
+                )
                 chunk_id = str(
                     (selected_chunks[-1].get("id") if selected_chunks else None)
                     or f"redacted-{turn_index}-{cycle_idx}"
                 )
+            if sanitized_text:
                 yield {
                     "event": "message_chunk",
                     "data": self._build_assistant_chunk(
@@ -3583,7 +3800,7 @@ class StrictNoFilesShareRedactor:
 
         last_tool_pos = -1
         for idx, (k, _) in enumerate(cycle_body):
-            if k == "tool_boundary":
+            if k in ("tool_boundary", "tool_calls", "post_confirmed"):
                 last_tool_pos = idx
 
         text_positions: list[tuple[int, dict[str, Any]]] = [
@@ -3762,14 +3979,50 @@ def _summarize_turn_lines_text(
             continue
         event, _flags, data_json = parts
         if event == "tool_calls":
-            agent, _ti, count = extract_tool_line_meta(data_json, include_call_count=True)
-            if _is_main_channel(agent):
-                tool_calls += max(count, 1)
-                cycle_entries.append(("tool_boundary", None))
+            if f'"{MESSAGE_TOOL}"' not in data_json:
+                agent, _ti, count = extract_tool_line_meta(data_json, include_call_count=True)
+                if _is_main_channel(agent):
+                    tool_calls += max(count, 1)
+                    cycle_entries.append(("tool_boundary", None))
+            else:
+                try:
+                    data = json.loads(data_json)
+                except Exception:
+                    agent, _ti, count = extract_tool_line_meta(
+                        data_json, include_call_count=True
+                    )
+                    if _is_main_channel(agent):
+                        tool_calls += max(count, 1)
+                        cycle_entries.append(("tool_boundary", None))
+                    continue
+                if isinstance(data, Mapping) and _is_main_channel(data.get("agent")):
+                    raw_calls = data.get("tool_calls")
+                    call_list = (
+                        [dict(c) for c in raw_calls if isinstance(c, Mapping)]
+                        if isinstance(raw_calls, list)
+                        else []
+                    )
+                    tool_calls += len(call_list) if call_list else 1
+                    cycle_entries.append(("tool_calls", call_list))
         elif event == "tool_call_result":
-            agent, _ti, _ = extract_tool_line_meta(data_json)
-            if _is_main_channel(agent):
-                cycle_entries.append(("tool_boundary", None))
+            if f'"{CONVERSATION_MESSAGE}"' not in data_json:
+                agent, _ti, _ = extract_tool_line_meta(data_json)
+                if _is_main_channel(agent):
+                    cycle_entries.append(("tool_boundary", None))
+            else:
+                try:
+                    data = json.loads(data_json)
+                except Exception:
+                    agent, _ti, _ = extract_tool_line_meta(data_json)
+                    if _is_main_channel(agent):
+                        cycle_entries.append(("tool_boundary", None))
+                    continue
+                if isinstance(data, Mapping) and _is_main_channel(data.get("agent")):
+                    call_id = data.get("tool_call_id")
+                    if marks_post(data.get("artifact")) and isinstance(call_id, str) and call_id:
+                        cycle_entries.append(("post_confirmed", call_id))
+                    else:
+                        cycle_entries.append(("tool_boundary", None))
         elif event == "artifact":
             if '"html_widget"' not in data_json:
                 continue
@@ -3800,26 +4053,36 @@ def _summarize_turn_lines_text(
         elif event in ("user_message", "steering_delivered") and status == "completed":
             cycle_entries.append(("boundary", None))
 
+    confirmed_posts = extract_main_turn_confirmed_posts(cycle_entries)
+    tool_calls = max(0, tool_calls - len(confirmed_posts))
+
     if status == "completed" and cycle_entries:
-        # Count images only in the final text segments of each cycle
-        redactor = StrictNoFilesShareRedactor(thread_id="")
-        current: list[tuple[str, Any]] = []
-        cycles: list[list[tuple[str, Any]]] = []
-        for entry in cycle_entries:
-            if entry[0] == "boundary":
-                if current:
-                    cycles.append(current)
-                    current = []
-            else:
-                current.append(entry)
-        if current:
-            cycles.append(current)
-        for cyc in cycles:
-            selected, _ = redactor._select_cycle_final_output(cyc)
-            merged = strip_inline_thinking_markers(
-                "".join(str(c.get("content") or "") for c in selected)
-            )
-            images += _count_images_in_text(merged)
+        # Turn-level visibility rule: if the turn posted confirmed bubbles, count
+        # images only in those bubbles; otherwise count final text per cycle.
+        if confirmed_posts:
+            for _cid, post_text in confirmed_posts:
+                images += _count_images_in_text(
+                    strip_inline_thinking_markers(post_text)
+                )
+        else:
+            redactor = StrictNoFilesShareRedactor(thread_id="")
+            current: list[tuple[str, Any]] = []
+            cycles: list[list[tuple[str, Any]]] = []
+            for entry in cycle_entries:
+                if entry[0] == "boundary":
+                    if current:
+                        cycles.append(current)
+                        current = []
+                else:
+                    current.append(entry)
+            if current:
+                cycles.append(current)
+            for cyc in cycles:
+                selected, _ = redactor._select_cycle_final_output(cyc)
+                merged = strip_inline_thinking_markers(
+                    "".join(str(c.get("content") or "") for c in selected)
+                )
+                images += _count_images_in_text(merged)
 
     return widgets, tool_calls, images
 
@@ -3847,6 +4110,8 @@ def _summarize_replay_facts(
             widgets += len(leg_widgets)
         verbatim = legacy.get("verbatim")
         if isinstance(verbatim, list):
+            main_events: list[tuple[str, Mapping[str, Any]]] = []
+            chunk_texts: list[str] = []
             for entry in verbatim:
                 if not isinstance(entry, Mapping):
                     continue
@@ -3854,9 +4119,13 @@ def _summarize_replay_facts(
                 data = entry.get("data")
                 if not isinstance(data, Mapping) or not _is_main_channel(data.get("agent")):
                     continue
+                if isinstance(ev, str):
+                    main_events.append((ev, data))
                 if ev == "tool_calls":
-                    calls = data.get("tool_calls")
-                    tool_calls += len(calls) if isinstance(calls, list) and calls else 1
+                    raw_calls = data.get("tool_calls")
+                    tool_calls += (
+                        len(raw_calls) if isinstance(raw_calls, list) and raw_calls else 1
+                    )
                 elif ev == "artifact" and data.get("artifact_type") == "html_widget":
                     widgets += 1
                 elif (
@@ -3864,7 +4133,20 @@ def _summarize_replay_facts(
                     and status == "completed"
                     and data.get("content_type") in ("text", None)
                 ):
-                    images += _count_images_in_text(str(data.get("content") or ""))
+                    chunk_texts.append(str(data.get("content") or ""))
+
+            confirmed_posts = extract_main_turn_confirmed_posts(main_events)
+            tool_calls = max(0, tool_calls - len(confirmed_posts))
+
+            if status == "completed":
+                if confirmed_posts:
+                    for _cid, post_text in confirmed_posts:
+                        images += _count_images_in_text(
+                            strip_inline_thinking_markers(post_text)
+                        )
+                else:
+                    for text in chunk_texts:
+                        images += _count_images_in_text(text)
 
     return widgets, tool_calls, images
 

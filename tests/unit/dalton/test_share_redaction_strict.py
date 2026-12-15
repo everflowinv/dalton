@@ -1086,3 +1086,803 @@ def test_strict_redactor_distinguishes_replay_unavailable_from_failed_turn() -> 
     t2_events = [e for e in out if e["data"].get("turn_index") == 2]
     assert [e["event"] for e in t2_events] == ["user_message", "message_chunk"]
     assert t2_events[1]["data"]["content"] == FAILED_TURN_NOTICE
+
+
+def test_strict_redactor_renders_confirmed_bot_bubbles_in_call_order_and_hides_closing_prose() -> None:
+    """allow_files=False renders confirmed untargeted send_message bubbles in call order,
+    sanitizes them, ignores hidden closing prose, and excludes confirmed bubbles from tool counts."""
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+
+    tid = str(uuid.uuid4())
+    raw_items = [
+        # Turn 0: completed, with Read + 2 confirmed bubbles (results out of order) +
+        # refused untargeted send_message + outbound send_message(target=...) + hidden closing prose + subagent post
+        {
+            "event": "user_message",
+            "data": {"thread_id": tid, "turn_index": 0, "content": "发一下季度结论"},
+        },
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_calls": [
+                    {"id": "c-read", "name": "Read", "args": {"file_path": "reports/secret.pdf"}},
+                    {
+                        "id": "c-post-1",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": (
+                                "第一条结论，详见 reports/secret.pdf 和 "
+                                "![收入图](https://cdn.example/charts/rev.png)"
+                                "<thinking>SECRET_BUBBLE_COT</thinking>"
+                            )
+                        },
+                    },
+                    {
+                        "id": "c-post-2",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "第二条结论：利润率提升 200bps。"},
+                    },
+                ],
+            },
+        },
+        # Out-of-order results: c-post-2 lands before c-post-1
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-post-2",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-read",
+                "content": "SECRET_READ_BODY",
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-post-1",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_calls": [
+                    {
+                        "id": "c-refused",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "SECRET_REFUSED_BUBBLE"},
+                    },
+                    {
+                        "id": "c-outbound",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "SECRET_OUTBOUND_BUBBLE",
+                            "target": "feishu:oc_secret_group_99",
+                        },
+                    },
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-refused",
+                "content": "status: failed",
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-outbound",
+                "content": "status: sent",
+            },
+        },
+        # Subagent send_message must never leak into main bubbles
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "task:sub1",
+                "tool_calls": [
+                    {"id": "c-sub", "name": MESSAGE_TOOL, "args": {"text": "SECRET_SUBAGENT_POST"}}
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "task:sub1",
+                "tool_call_id": "c-sub",
+                "content": "status: sent",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        # Hidden closing prose after bubbles
+        {
+            "event": "message_chunk",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "id": "m-closing",
+                "role": "assistant",
+                "content": "SECRET_HIDDEN_CLOSING_PROSE",
+                "content_type": "text",
+                "phase": "final_answer",
+                "finish_reason": "stop",
+            },
+        },
+        # Turn 1: completed bubble-only turn (zero hidden tools)
+        {
+            "event": "user_message",
+            "data": {"thread_id": tid, "turn_index": 1, "content": "再确认一下"},
+        },
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 1,
+                "agent": "main",
+                "tool_calls": [
+                    {"id": "c-t1-post", "name": MESSAGE_TOOL, "args": {"text": "已确认无误。"}}
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 1,
+                "agent": "main",
+                "tool_call_id": "c-t1-post",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        # Turn 2: failed turn with a confirmed bubble must still fail closed
+        {
+            "event": "user_message",
+            "data": {"thread_id": tid, "turn_index": 2, "content": "失败回合"},
+        },
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 2,
+                "agent": "main",
+                "tool_calls": [
+                    {
+                        "id": "c-t2-post",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "SECRET_FAILED_BUBBLE"},
+                    }
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 2,
+                "agent": "main",
+                "tool_call_id": "c-t2-post",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+    ]
+
+    responses_by_turn = {
+        0: {"status": "completed"},
+        1: {"status": "completed"},
+        2: {"status": "error"},
+    }
+
+    for stream_input in ([line_of(item) for item in raw_items], raw_items):
+        redactor = StrictNoFilesShareRedactor(
+            thread_id=tid,
+            responses_by_turn=responses_by_turn,
+        )
+        out = list(redactor.iter_redacted_events(stream_input))
+        dumped = json.dumps(out, ensure_ascii=False)
+
+        for forbidden in (
+            "SECRET_BUBBLE_COT",
+            "SECRET_READ_BODY",
+            "SECRET_REFUSED_BUBBLE",
+            "SECRET_OUTBOUND_BUBBLE",
+            "oc_secret_group_99",
+            "SECRET_SUBAGENT_POST",
+            "SECRET_HIDDEN_CLOSING_PROSE",
+            "SECRET_FAILED_BUBBLE",
+            "reports/secret.pdf",
+            "https://cdn.example/charts/rev.png",
+            TOOLS_ONLY_TURN_NOTICE,
+        ):
+            assert forbidden not in dumped
+
+        t0_chunks = [
+            e["data"]["content"]
+            for e in out
+            if e["event"] == "message_chunk" and e["data"]["turn_index"] == 0
+        ]
+        assert len(t0_chunks) == 1
+        t0_text = t0_chunks[0]
+        assert "第一条结论" in t0_text
+        assert "第二条结论：利润率提升 200bps。" in t0_text
+        assert t0_text.index("第一条结论") < t0_text.index("第二条结论")
+        assert "[redacted-path]" in t0_text
+        assert '<redacted-image alt="收入图"></redacted-image>' in t0_text
+
+        t1_chunks = [
+            e["data"]["content"]
+            for e in out
+            if e["event"] == "message_chunk" and e["data"]["turn_index"] == 1
+        ]
+        assert t1_chunks == ["已确认无误。"]
+
+        t2_chunks = [
+            e["data"]["content"]
+            for e in out
+            if e["event"] == "message_chunk" and e["data"]["turn_index"] == 2
+        ]
+        assert t2_chunks == [FAILED_TURN_NOTICE]
+
+
+def test_strict_redactor_hides_post_steer_closing_prose_in_turn_with_confirmed_bubble() -> None:
+    """Turn-level bubble visibility: once a turn has a confirmed bubble, ordinary assistant
+    closing prose after a steering_delivered event in the same turn is hidden too."""
+    from src.dalton.share_redaction import (
+        _summarize_replay_facts,
+        _summarize_turn_lines_text,
+    )
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+    from src.server.services.history.replay import lines as replay_lines
+
+    tid = str(uuid.uuid4())
+    raw_items = [
+        {
+            "event": "user_message",
+            "data": {"thread_id": tid, "turn_index": 0, "content": "发第一版结论"},
+        },
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_calls": [
+                    {
+                        "id": "c-b1",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "第一条正式气泡：营收增长 15%。"},
+                    }
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-b1",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        {
+            "event": "steering_delivered",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "timestamp": "2026-12-15T01:00:00Z",
+                "messages": [
+                    {
+                        "content": "收到，不用再补发了",
+                        "timestamp": "2026-12-15T01:00:00Z",
+                    }
+                ],
+            },
+        },
+        {
+            "event": "message_chunk",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "id": "m-after-steer",
+                "role": "assistant",
+                "content": "SECRET_POST_STEER_CLOSING ![隐藏图](charts/hidden_steer.png)",
+                "content_type": "text",
+                "phase": "final_answer",
+                "finish_reason": "stop",
+            },
+        },
+    ]
+
+    for stream_input in ([line_of(item) for item in raw_items], raw_items):
+        redactor = StrictNoFilesShareRedactor(
+            thread_id=tid,
+            responses_by_turn={0: {"status": "completed"}},
+        )
+        out = list(redactor.iter_redacted_events(stream_input))
+        dumped = json.dumps(out, ensure_ascii=False)
+
+        assert "SECRET_POST_STEER_CLOSING" not in dumped
+        assert "hidden_steer.png" not in dumped
+        assert TOOLS_ONLY_TURN_NOTICE not in dumped
+        assert [e["event"] for e in out] == [
+            "user_message",
+            "message_chunk",
+            "steering_delivered",
+        ]
+        assert out[1]["data"]["content"] == "第一条正式气泡：营收增长 15%。"
+        assert out[2]["data"]["messages"][0]["content"] == "收到，不用再补发了"
+
+    # Both DB summary paths also apply the turn-level rule and ignore post-steer closing images
+    blob = replay_lines.encode([line_of(item) for item in raw_items])
+    assert _summarize_turn_lines_text(blob, status="completed") == (0, 0, 0)
+    assert _summarize_replay_facts({"legacy": {"verbatim": raw_items}}, status="completed") == (0, 0, 0)
+
+
+def test_share_redaction_summary_paths_exclude_confirmed_bot_bubbles_from_tool_counts() -> None:
+    """Both persisted summary paths (turn_slices.lines and replay_facts) exclude confirmed
+    untargeted send_message bubbles from hidden tool counts and count images from visible bubbles."""
+    from src.dalton.share_redaction import (
+        _summarize_replay_facts,
+        _summarize_turn_lines_text,
+    )
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+    from src.server.services.history.replay import lines as replay_lines
+
+    tid = str(uuid.uuid4())
+    mixed_events = [
+        {"event": "user_message", "data": {"thread_id": tid, "turn_index": 0, "content": "总结"}},
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_calls": [
+                    {"id": "c-read", "name": "Read", "args": {"file_path": "a.md"}},
+                    {
+                        "id": "c-p1",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "气泡一 ![图1](charts/c1.png)"},
+                    },
+                    {
+                        "id": "c-p2",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "气泡二纯文字"},
+                    },
+                    {
+                        "id": "c-refused",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "被拒 ![图X](charts/refused.png)"},
+                    },
+                    {
+                        "id": "c-out",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "外发", "target": "feishu:oc_grp1"},
+                    },
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-p2",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-p1",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-refused",
+                "content": "status: failed",
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-out",
+                "content": "status: sent",
+            },
+        },
+        {
+            "event": "message_chunk",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "id": "m-closing",
+                "role": "assistant",
+                "content": "隐藏收尾 ![隐藏1](charts/h1.png) ![隐藏2](charts/h2.png)",
+                "content_type": "text",
+                "phase": "final_answer",
+            },
+        },
+    ]
+
+    bubble_only_events = [
+        {"event": "user_message", "data": {"thread_id": tid, "turn_index": 0, "content": "你好"}},
+        {
+            "event": "tool_calls",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_calls": [
+                    {"id": "c-only", "name": MESSAGE_TOOL, "args": {"text": "收到！"}}
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "thread_id": tid,
+                "turn_index": 0,
+                "agent": "main",
+                "tool_call_id": "c-only",
+                "content": "status: sent\nto: this conversation",
+                "artifact": {"type": CONVERSATION_MESSAGE},
+            },
+        },
+    ]
+
+    # Path 1: turn_slices.lines summary
+    mixed_blob = replay_lines.encode([line_of(e) for e in mixed_events])
+    assert _summarize_turn_lines_text(mixed_blob, status="completed") == (0, 3, 1)
+
+    only_blob = replay_lines.encode([line_of(e) for e in bubble_only_events])
+    assert _summarize_turn_lines_text(only_blob, status="completed") == (0, 0, 0)
+
+    # Path 2: legacy replay_facts fallback summary
+    assert _summarize_replay_facts({"legacy": {"verbatim": mixed_events}}, status="completed") == (0, 3, 1)
+    assert _summarize_replay_facts({"legacy": {"verbatim": bubble_only_events}}, status="completed") == (0, 0, 0)
+
+
+def test_rich_share_replay_shows_bot_bubbles_and_strips_outbound_send_message_target() -> None:
+    """allow_files=True full replay preserves untargeted conversation bubbles (args.text +
+    CONVERSATION_MESSAGE artifact) and strips outbound destinations from both args.target
+    and real format_send_result / send_artifact success & failure receipts."""
+    import copy
+
+    from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+    from src.server.services.share_redaction import ShareRedaction
+    from src.tools.messaging.conversation import post_here
+    from src.tools.messaging.tools import format_send_result, send_artifact
+
+    bubble_content, bubble_artifact = post_here("完整分享可见的 Bot 气泡回复")
+
+    success_receipt = {
+        "status": "sent",
+        "code": None,
+        "address": "feishu:oc_internal_group_888",
+        "current": False,
+        "duplicate": False,
+        "message": "Delivered to feishu:oc_internal_group_888.",
+        "files": [{"path": "results/q3.pdf", "status": "sent", "reason": None}],
+    }
+    failure_receipt = {
+        "status": "failed",
+        "code": "unavailable",
+        "address": "discord:9988776655",
+        "current": False,
+        "duplicate": False,
+        "message": "Gateway startup recovery is still in progress.",
+        "files": [],
+    }
+    multiline_failure_receipt = {
+        "status": "failed",
+        "code": "unavailable",
+        "address": "feishu:\noc_demo_group",
+        "current": False,
+        "duplicate": False,
+        "message": "Gateway startup recovery is still in progress.",
+        "files": [],
+    }
+    resolved_receipt = {
+        "status": "sent",
+        "code": None,
+        "address": "feishu:oc_resolved_chat_777",
+        "current": True,
+        "duplicate": False,
+        "message": "Delivered to feishu:oc_resolved_chat_777.",
+        "files": [],
+    }
+    orphan_receipt = {
+        "status": "sent",
+        "code": None,
+        "address": "slack:C01ORPHAN99",
+        "current": False,
+        "duplicate": False,
+        "message": "Delivered to slack:C01ORPHAN99.",
+        "files": [],
+    }
+
+    events = [
+        {
+            "event": "tool_calls",
+            "data": {
+                "id": "msg-bot-1",
+                "agent": "main",
+                "tool_calls": [
+                    {
+                        "id": "call-bubble-1",
+                        "name": MESSAGE_TOOL,
+                        "args": {"text": "完整分享可见的 Bot 气泡回复"},
+                        "type": "tool_call",
+                    },
+                    {
+                        "id": "call-outbound-ok",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "推送到外部群的摘要",
+                            "target": "feishu:oc_internal_group_888",
+                            "files": ["results/q3.pdf"],
+                        },
+                        "type": "tool_call",
+                    },
+                    {
+                        "id": "call-outbound-fail",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "启动恢复期发送失败",
+                            "target": "discord:9988776655",
+                        },
+                        "type": "tool_call",
+                    },
+                    {
+                        "id": "call-outbound-multiline-fail",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "换行目标失败回执",
+                            "target": "feishu:\noc_demo_group",
+                        },
+                        "type": "tool_call",
+                    },
+                    {
+                        "id": "call-outbound-bare",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "仅写平台名由网关解析",
+                            "target": "feishu",
+                        },
+                        "type": "tool_call",
+                    },
+                    {
+                        "id": "call-outbound-fallback",
+                        "name": MESSAGE_TOOL,
+                        "args": {
+                            "text": "残缺 artifact 回退整段替换",
+                            "target": "feishu:\noc_fallback_group",
+                        },
+                        "type": "tool_call",
+                    },
+                ],
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-bubble-1",
+                "content": bubble_content,
+                "artifact": bubble_artifact,
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-outbound-ok",
+                "content": format_send_result(success_receipt),
+                "artifact": send_artifact(success_receipt),
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-outbound-fail",
+                "content": format_send_result(failure_receipt),
+                "artifact": send_artifact(failure_receipt),
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-outbound-multiline-fail",
+                "content": format_send_result(multiline_failure_receipt),
+                "artifact": send_artifact(multiline_failure_receipt),
+            },
+        },
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-outbound-bare",
+                "content": format_send_result(resolved_receipt),
+                "artifact": send_artifact(resolved_receipt),
+            },
+        },
+        # Incomplete artifact (missing status) falls back to whole-string address replacement
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-outbound-fallback",
+                "content": "status: failed\nto: feishu:\noc_fallback_group\nerror",
+                "artifact": {
+                    "type": "message_delivery",
+                    "address": "feishu:\noc_fallback_group",
+                    "platform": "feishu",
+                },
+            },
+        },
+        # Orphan message_delivery result (no matching tool_calls frame)
+        {
+            "event": "tool_call_result",
+            "data": {
+                "agent": "main",
+                "tool_call_id": "call-orphan",
+                "content": format_send_result(orphan_receipt),
+                "artifact": send_artifact(orphan_receipt),
+            },
+        },
+    ]
+    snapshot = copy.deepcopy(events)
+
+    redaction = ShareRedaction(events)
+    shown = []
+    for item in events:
+        redacted = redaction.event(item["event"], item["data"])
+        if redacted is not None:
+            shown.append({"event": item["event"], "data": redacted})
+
+    # Original stored events must remain unmutated
+    assert events == snapshot
+
+    dumped = json.dumps(shown, ensure_ascii=False)
+    for secret_dest in (
+        "oc_internal_group_888",
+        "9988776655",
+        "oc_demo_group",
+        "oc_resolved_chat_777",
+        "oc_fallback_group",
+        "C01ORPHAN99",
+    ):
+        assert secret_dest not in dumped, f"Leaked destination {secret_dest!r} in {dumped}"
+
+    calls_by_id = {
+        c["id"]: c
+        for ev in shown
+        if ev["event"] == "tool_calls"
+        for c in ev["data"]["tool_calls"]
+    }
+    assert calls_by_id["call-bubble-1"]["args"] == {"text": "完整分享可见的 Bot 气泡回复"}
+    assert calls_by_id["call-outbound-ok"]["args"] == {
+        "text": "推送到外部群的摘要",
+        "files": ["results/q3.pdf"],
+    }
+    for cid in (
+        "call-outbound-ok",
+        "call-outbound-fail",
+        "call-outbound-multiline-fail",
+        "call-outbound-bare",
+        "call-outbound-fallback",
+    ):
+        assert "target" not in calls_by_id[cid]["args"]
+
+    results_by_id = {
+        ev["data"]["tool_call_id"]: ev["data"]
+        for ev in shown
+        if ev["event"] == "tool_call_result"
+    }
+    # In-conversation bot bubble remains intact
+    assert results_by_id["call-bubble-1"]["artifact"] == {"type": CONVERSATION_MESSAGE}
+    assert results_by_id["call-bubble-1"]["content"] == "status: sent\nto: this conversation"
+
+    # Real outbound success receipt re-rendered via format_send_result without to:/address/platform
+    ok_res = results_by_id["call-outbound-ok"]
+    assert "to:" not in ok_res["content"]
+    assert "status: sent" in ok_res["content"]
+    assert "Delivered to [redacted-target]." in ok_res["content"]
+    assert "- results/q3.pdf: sent" in ok_res["content"]
+    assert ok_res["artifact"]["type"] == "message_delivery"
+    assert ok_res["artifact"]["status"] == "sent"
+    assert ok_res["artifact"]["message"] == "Delivered to [redacted-target]."
+    assert "address" not in ok_res["artifact"]
+    assert "platform" not in ok_res["artifact"]
+
+    # Real outbound failure receipts (including multi-line target) drop to:/address/platform
+    for cid in ("call-outbound-fail", "call-outbound-multiline-fail"):
+        fail_res = results_by_id[cid]
+        assert "to:" not in fail_res["content"]
+        assert "status: failed" in fail_res["content"]
+        assert "code: unavailable" in fail_res["content"]
+        assert "Gateway startup recovery is still in progress." in fail_res["content"]
+        assert fail_res["artifact"]["status"] == "failed"
+        assert fail_res["artifact"]["code"] == "unavailable"
+        assert fail_res["artifact"]["message"] == "Gateway startup recovery is still in progress."
+        assert "address" not in fail_res["artifact"]
+        assert "platform" not in fail_res["artifact"]
+
+    # Bare-target resolved receipt & orphan receipt also drop address/platform/destination
+    for cid in ("call-outbound-bare", "call-orphan"):
+        res = results_by_id[cid]
+        assert "to:" not in res["content"]
+        assert "address" not in res["artifact"]
+        assert "platform" not in res["artifact"]
+        assert res["artifact"]["message"] == "Delivered to [redacted-target]."
+
+    # Incomplete-artifact fallback scrubs multi-line address across whole content string
+    fb_res = results_by_id["call-outbound-fallback"]
+    assert "oc_fallback_group" not in fb_res["content"]
+    assert "[redacted-target]" in fb_res["content"]
+    assert "address" not in fb_res["artifact"]
+    assert "platform" not in fb_res["artifact"]
+
+
+def test_rich_share_send_message_result_without_receipt_shows_no_body() -> None:
+    from src.dalton.share_redaction import redact_outbound_send_message_result
+
+    data = {"tool_call_id": "c1", "content": "status: sent\nto: feishu:oc_secret_group"}
+    redact_outbound_send_message_result(data, "send_message")
+    assert data["content"] == ""
