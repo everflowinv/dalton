@@ -39,6 +39,7 @@ from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-k
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer
+from src.server.database.shared_workspaces import is_holder
 from src.server.models.drive import UploadIn, UploadSignIn
 from src.server.services.drive import service as drive
 from src.server.database.drive import aside
@@ -286,7 +287,7 @@ async def list_spaces(request: Request, identity: LivefsIdentity = Depends(_call
     """Every space the user reaches, each by its id, which a team's rename
     leaves as it is, and shown as its folder; a knowledge base marked
     ``read_only``, since every change to it is refused but a publish. A
-    shared workspace's holder reaches knowledge bases only."""
+    shared computer also marks files granted read-only."""
     try:
         # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
         await _refuse_if_cross_user(request, identity)
@@ -451,10 +452,11 @@ async def notices(request: Request, identity: LivefsIdentity = Depends(_caller))
     try:
         # DALTON-HOOK(colleague-access): refuse Drive mount notices on cross-user calls
         await _refuse_if_cross_user(request, identity)
-    except DriveError as exc:
-        return _error(exc)
-    try:
-        await drive.require(identity.user_id)
+        if is_holder(identity.user_id):
+            if not await drive.open_spaces(identity.user_id):
+                raise DriveError("not_found", "No such space")
+        else:
+            await drive.require(identity.user_id)
         body = json.loads(await _json_body(request))
     except DriveError as exc:
         return _error(exc)
@@ -847,7 +849,7 @@ async def cancel_upload(
         # DALTON-HOOK(colleague-access): refuse Drive mount upload cancel on cross-user calls
         await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
-        out = await uploads.cancel(sp, upload_id)
+        out = await uploads.cancel(sp, upload_id, caller=identity.user_id)
     except DriveError as exc:
         return _upload_error(exc)
     return await _answer(sp, out)

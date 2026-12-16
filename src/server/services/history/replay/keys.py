@@ -59,6 +59,7 @@ def projection_sources() -> list[Path]:
             # DALTON-HOOK(standalone-core): extra credential query param names merged into error_text
             _SRC / "dalton/log_redaction.py",
             _SRC / "llms/content_normalizer.py",
+            _SRC / "server/utils/assistant_content.py",
             _SRC / "server/utils/text_phase.py",
             # DALTON-HOOK(thinking-leak): the display filter shapes replayed assistant text
             _SRC / "dalton/thinking_leak.py",
@@ -66,6 +67,8 @@ def projection_sources() -> list[Path]:
             _SRC / "dalton/history_phase.py",
             _SRC / "dalton/thinking_spans.py",
             _SRC / "server/database/provenance.py",
+            _SRC / "server/services/answer_model.py",
+            _SRC / "server/contracts/conversation_messages.py",
             _SRC / "server/services/runs/credit_usage.py",
             _SRC / "server/contracts/status.py",
             # The spellings status.py classifies with.

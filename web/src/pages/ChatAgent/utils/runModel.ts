@@ -1,4 +1,16 @@
-import type { RunModel } from '@/types/chat';
+import type { RunModel, TurnModel } from '@/types/chat';
+
+/** Narrow a loose transcript field without cloning the model on every render. */
+export function isTurnModel(value: unknown): value is TurnModel {
+  return !!value && typeof value === 'object'
+    && 'id' in value && typeof value.id === 'string' && !!value.id
+    && (!('effort' in value) || value.effort === undefined || typeof value.effort === 'string');
+}
+
+export function readTurnModel(id: unknown, effort: unknown): TurnModel | undefined {
+  if (typeof id !== 'string' || !id) return undefined;
+  return typeof effort === 'string' && effort ? { id, effort } : { id };
+}
 
 /** A model as the wire carries it (`{id, provider, effort?}`) on a subagent
  *  run or a hand-off, or undefined for anything else. A run from before the
@@ -14,13 +26,13 @@ export function parseRunModel(value: unknown): RunModel | undefined {
     display_name?: unknown;
     displayName?: unknown;
   };
-  if (typeof id !== 'string' || !id || typeof provider !== 'string' || !provider) return undefined;
+  const model = readTurnModel(id, effort);
+  if (!model || typeof provider !== 'string' || !provider) return undefined;
   const rawDisplay = display_name ?? camelDisplay;
   const displayName = typeof rawDisplay === 'string' && rawDisplay.trim() ? rawDisplay.trim() : undefined;
   return {
-    id,
+    ...model,
     provider,
-    ...(typeof effort === 'string' && effort ? { effort } : {}),
     ...(displayName ? { displayName } : {}),
   };
 }

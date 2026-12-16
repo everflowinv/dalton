@@ -166,13 +166,17 @@ async def prepare_automation_turn_messages(
     run_id: str,
     messages: Sequence[Any],
 ) -> tuple[list[Any], dict[str, str], bool]:
-    """Cache raw turn messages, load ``settled_run`` image map and ``drew_nothing``
+    """Cache raw turn messages, load ``settled_run`` image map and ``posted_nothing``
     verdict, and drop superseded ``dalton_retried_attempt`` messages."""
     from src.server.services.runs.finalization import settled_run
 
     cache_run_turn_messages(thread_id, run_id, messages)
-    image_url_map, drew_nothing = await settled_run(run_id)
-    return _non_retried_messages(messages), image_url_map, bool(drew_nothing)
+    settled = await settled_run(run_id)
+    return (
+        _non_retried_messages(messages),
+        settled.images or {},
+        bool(settled.posted_nothing),
+    )
 
 
 def extract_deliverable_text_from_messages(

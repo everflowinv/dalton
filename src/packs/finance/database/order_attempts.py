@@ -417,6 +417,9 @@ async def complete_attempt(
                        filled_qty = COALESCE(%s, filled_qty),
                        avg_fill_price = COALESCE(%s, avg_fill_price),
                        fees = COALESCE(%s::jsonb, fees),
+                       order_json = CASE WHEN %s::text IS NULL THEN order_json
+                           ELSE COALESCE(order_json, '{{}}'::jsonb)
+                               || jsonb_build_object('currency', %s::text) END,
                        result_sha256 = COALESCE(%s, result_sha256),
                        failure = %s,
                        completed_at = CASE WHEN %s THEN NOW() ELSE completed_at END,
@@ -444,6 +447,7 @@ async def complete_attempt(
                     outcome.filled_qty,
                     outcome.avg_fill_price,
                     SafeJson(outcome.fees.to_json()) if outcome.fees else None,
+                    outcome.price_currency, outcome.price_currency,
                     strip_pg_nul_str(result_sha256),
                     SafeJson(failure) if failure is not None else None,
                     completed,
@@ -604,7 +608,8 @@ async def refuse_unasked_attempts(
         refused = await _refuse_unsent(
             cur,
             _APPROVAL_CHANGED,
-            "user_id = %s AND NOT approval_required AND mode = ANY(%s)"
+            "user_id = %s AND NOT approval_required"
+            " AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s)"
             " AND (%s::text IS NULL OR server = %s)",
             (user_id, list(modes), server, server),
             ("approved",),

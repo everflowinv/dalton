@@ -1124,6 +1124,8 @@ class SSHConfig(ResourceTieredConfig):
     host_key: str = ""
     # The user whose client key authenticates, which only the server sets.
     key_owner: str = ""
+    runtime_profile: Literal["full", "minimal"] = "full"
+    reuse_dependencies: bool = False
     # The tunnel of a machine that connects out to the deployment's gateway,
     # which only the server sets. With one, ``host`` is the machine's name and
     # ``port`` its sshd's port on the machine itself; nothing dials either.
@@ -1184,6 +1186,8 @@ class SSHConfig(ResourceTieredConfig):
         "username",
         "host_key",
         "key_owner",
+        "runtime_profile",
+        "reuse_dependencies",
         "tunnel",
         "helper",
         "os",

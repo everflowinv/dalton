@@ -156,7 +156,7 @@ async def list_threads(
                 shared_list = access.is_shared
                 if shared_list:
                     threads, total = await workspace_threads_for_member(
-                        workspace_id, x_user_id, archived=archived, **page
+                        workspace_id, x_user_id, team_ids=access.team_ids, archived=archived, **page
                     )
                 else:
                     threads, total = await get_workspace_threads(
@@ -225,7 +225,7 @@ async def list_threads(
                 reach = await reach_of(x_user_id)
                 shared_ids = sorted(reach.workspace_ids) if reach else []
             if shared_ids:
-                threads, total = await threads_with_shared(x_user_id, shared_ids, **page)
+                threads, total = await threads_with_shared(x_user_id, shared_ids, team_ids=reach.team_ids, **page)
             else:
                 threads, total = await get_threads_for_user(user_id=x_user_id, **page)
 
@@ -308,7 +308,7 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
         access = await thread_access(thread_id, x_user_id)
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     if access is not None and access.is_shared:
-        thread = await get_thread_for_viewer(thread_id, x_user_id)
+        thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
     else:
         thread = await get_thread_by_id(thread_id)
     if not thread:
@@ -449,7 +449,7 @@ async def mark_thread_seen(
     else:
         access = await thread_access(thread_id, x_user_id)
     if access is not None and access.is_shared:
-        result = await stamp_member_seen(thread_id, x_user_id, request.run_id)
+        result = await stamp_member_seen(thread_id, x_user_id, request.run_id, team_ids=access.team_ids)
     else:
         result = await stamp_thread_seen(thread_id, request.run_id)
     if result is None:
@@ -715,10 +715,10 @@ async def update_thread_endpoint(
         if "title" in updates or "archived" in updates:
             _refuse_bot_conversation(meta)
         if member_pin is not None:
-            await set_member_pin(thread_id, x_user_id, member_pin)
+            await set_member_pin(thread_id, x_user_id, member_pin, team_ids=access.team_ids)
         updated_thread = await update_thread_fields(thread_id, **updates, **cas_guards) if updates else None
         if access.is_shared and (updated_thread or not updates):
-            updated_thread = await get_thread_for_viewer(thread_id, x_user_id)
+            updated_thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
         if not updated_thread:
             # DALTON-HOOK(model-picker-races): distinguish CAS mismatch (409) from missing thread (404)
             if cas_guards and await get_thread_auth_meta(thread_id) is not None:

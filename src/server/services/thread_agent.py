@@ -27,11 +27,13 @@ if TYPE_CHECKING:
     from harness.agent.transcript import BorrowedFiles
     from harness.config.agent import Admitted, AgentConfig
     from harness.core.claude_code_clis import CliQueue
+    from src.packs import TurnIds
     from harness.core.sandbox import Sandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage
     from src.server.services.bots.profile import BotTurn
+    from src.server.services.org_catalog.agent import CatalogReach
     from src.server.services.livefs.history_files import ThreadHistory
     from src.server.services.turn_runtime import TurnRoute
 
@@ -162,6 +164,17 @@ async def resolve_project_context(session: Any, workspace_id: str) -> ProjectCon
     )
 
 
+async def _catalog_reach(identity: TurnIdentity) -> CatalogReach | None:
+    """The sender's catalog rights. A turn that may not act as its sender
+    (a shared workspace) reads none: other members write what steers that
+    agent."""
+    if identity.shared:
+        return None
+    from src.server.services.org_catalog.agent import reach
+
+    return await reach(identity.sender)
+
+
 @dataclass(frozen=True)
 class AgentInputs:
     """What the agent is built from that its prompt and tools depend on, read
@@ -201,6 +214,8 @@ class AgentInputs:
     #: The bot whose own conversation the thread is, read once here: its
     #: profile key, its messaging and where its hand-offs go follow from it.
     bot: BotTurn | None = None
+    #: Which catalog tool groups the sender's rights reach; None for none.
+    catalog: CatalogReach | None = None
 
     @classmethod
     async def read(
@@ -242,9 +257,43 @@ class AgentInputs:
         if not identity.shared and identity.sender and eff_owner_id != identity.sender:
             direct_kwargs["owner_user_id"] = eff_owner_id
             direct_kwargs["caller_user_id"] = identity.sender
-        # Three independent reads; a failed one raises out of the gather.
-        project, bot, direct_mcp = await asyncio.gather(
-            resolve_project_context(session, workspace_id),
+        borrowed = ThreadStart.of(fork).borrowed
+
+        async def project_reads() -> tuple[Any, ...]:
+            project = await resolve_project_context(session, workspace_id)
+            if project is not None and acting_for and acting_for != workspace_id:
+                project = replace(project, acting_for=acting_for)
+            # DALTON-HOOK(personal-integrations): personal-integration threads are excluded from the shared computer mount, so request creator-verified ThreadHistory only for shared workspaces or personal-integration threads
+            from src.dalton.services.personal_integration_guard import (
+                is_thread_personal_private,
+            )
+
+            needs_private_history = bool(
+                thread_id
+                and (
+                    identity.shared
+                    or (
+                        bool(identity.sender)
+                        and await is_thread_personal_private(thread_id)
+                    )
+                )
+            )
+            history = (
+                await private_thread_history(
+                    workspace_id,
+                    project.dir_name if project is not None else None,
+                    thread_id,
+                    identity.sender,
+                    tuple(files.thread_id for files in borrowed),
+                )
+                if needs_private_history
+                else None
+            )
+            return project, history
+
+        # Independent reads; a failed one raises out of the gather.
+        (project, thread_history), bot, direct_mcp, catalog = await asyncio.gather(
+            project_reads(),
             read_bot_turn(bot_id, user_id=identity.owner),
             # The connectors are the workspace owner's, as on the computer.
             direct_tools_for_turn(
@@ -254,24 +303,7 @@ class AgentInputs:
                 view=tool_view,
                 **direct_kwargs,
             ),
-        )
-        if project is not None and acting_for and acting_for != workspace_id:
-            project = replace(project, acting_for=acting_for)
-        borrowed = ThreadStart.of(fork).borrowed
-        # DALTON-HOOK(personal-integrations): personal-integration threads are excluded from the shared computer mount, so request creator-verified ThreadHistory only for shared workspaces or personal-integration threads
-        from src.dalton.services.personal_integration_guard import (
-            is_thread_personal_private,
-        )
-
-        needs_private_history = bool(
-            thread_id
-            and (
-                identity.shared
-                or (
-                    bool(identity.sender)
-                    and await is_thread_personal_private(thread_id)
-                )
-            )
+            _catalog_reach(identity),
         )
         # Off the resolve, not the bind, so it moves only when a setting does.
         user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
@@ -290,24 +322,18 @@ class AgentInputs:
             user_profile=user_profile,
             direct_mcp=direct_mcp,
             computer_id=session.computer_id,
-            thread_history=(
-                await private_thread_history(
-                    workspace_id,
-                    project.dir_name if project is not None else None,
-                    thread_id,
-                    identity.sender,
-                    tuple(files.thread_id for files in borrowed),
-                )
-                if needs_private_history
-                else None
-            ),
+            thread_history=thread_history,
             transcript_borrowed=borrowed,
             member_context=member_context,
             bot=bot,
+            catalog=catalog,
         )
 
-    def build_kwargs(self) -> dict[str, Any]:
-        """The arguments ``build_agent_graph_with_session`` takes from these."""
+    def build_kwargs(self, turn: TurnIds | None = None) -> dict[str, Any]:
+        """The arguments ``build_agent_graph_with_session`` takes from these.
+        ``turn`` names a turn's run, for what the packs make per turn
+        (``turn_inputs``); a call between turns has none."""
+        from src.packs import turn_inputs
         from src.server import runtime
         from src.server.services.preview_links import cache_tool_preview
 
@@ -331,6 +357,8 @@ class AgentInputs:
             # A bot that answers in messages talks in its conversation by
             # what it posts there.
             "speaks_in_messages": self.bot is not None and self.bot.reply_style == "messages",
+            "catalog": self.catalog,
+            "part_inputs": turn_inputs(turn) if turn is not None else {},
         }
         # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to graph build
         if (

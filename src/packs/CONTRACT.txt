@@ -299,7 +299,9 @@ src.server.pack_api.connectors.ConnectorFamily.policy_rule: implement attribute 
 src.server.pack_api.connectors.ConnectorFamily.presets: implement method def (self) -> Mapping[str, Preset]
 src.server.pack_api.connectors.Curation: dataclass frozen
 src.server.pack_api.connectors.Curation.actions: field #4 Mapping[str, GovernedAction] = ...
+src.server.pack_api.connectors.Curation.allow_unclassified: field #6 bool = True
 src.server.pack_api.connectors.Curation.always_denied: field #2 frozenset[str] = frozenset()
+src.server.pack_api.connectors.Curation.oauth_scopes: field #5 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.Curation.overlays: field #3 Mapping[str, Mapping[str, str]] = ...
 src.server.pack_api.connectors.Curation.tools: field #1 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.GovernedFrame: protocol
@@ -704,7 +706,9 @@ harness.agent.tools.turn_tool: module
 harness.agent.tools.turn_tool.input_schema
 harness.agent.tools.turn_tool.turn_tool
 harness.agent.wire: module
+harness.agent.wire.Decision
 harness.agent.wire.TurnOrigin
+harness.agent.wire.read_decision
 harness.agent.wire.rejection_feedback
 harness.agent.wire.store_label
 harness.config: module

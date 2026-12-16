@@ -378,8 +378,12 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
     if path_str.endswith("langalpha-doc/references/drive.md"):
         if not drive_enabled:
             # Keep only the Dalton admin-enablement intro; omit operational Drive & `la drive` CLI sections.
-            if "\n## What it is\n" in out:
-                out = out.split("\n## What it is\n", 1)[0].rstrip() + "\n"
+            for marker in (
+                "\nIn a shared workspace, a manager can connect",
+                "\n## What it is\n",
+            ):
+                if marker in out:
+                    out = out.split(marker, 1)[0].rstrip() + "\n"
             return out
         if not cli_tokens_enabled:
             out = out.replace(

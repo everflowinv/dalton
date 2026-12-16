@@ -260,7 +260,8 @@ describe('createProvenanceFrameBuffer', () => {
     // run_end flushes buffered provenance immediately without waiting for the animation frame.
     process({ event: 'run_end', thread_id: 'thread-1', run_id: 'run-1', outcome: 'completed' } as SSEEvent);
 
-    expect(setMessages).toHaveBeenCalledTimes(1);
+    // 1st call flushes buffered provenance; 2nd call is upstream's unconditional stampReplyTurn on run_end (#1038).
+    expect(setMessages).toHaveBeenCalledTimes(2);
     const recordsAfterRunEnd = (messages[0] as unknown as MessageRecord).provenanceRecords as Record<string, ProvenanceRecord>;
     expect(Object.keys(recordsAfterRunEnd)).toHaveLength(2);
 

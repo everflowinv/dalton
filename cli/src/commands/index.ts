@@ -1,6 +1,7 @@
 import { apps } from "./apps.js";
 import { auth } from "./auth.js";
 import { automations } from "./automations.js";
+import { catalog } from "./catalog.js";
 import type { Command } from "./command.js";
 import { computers } from "./computers.js";
 import { drive } from "./drive.js";
@@ -13,7 +14,7 @@ import { threads } from "./threads.js";
 import { vault } from "./vault.js";
 import { workspaces } from "./workspaces.js";
 
-export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...skills, ...vault, ...layouts, ...models, ...apps];
+export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...layouts, ...models, ...apps];
 
 const DRIVE_COMMANDS = new Set<Command>([...drive, ...knowledge]);
 const DRIVE_MEMO_COMMANDS = new Set<Command>(driveMemo);

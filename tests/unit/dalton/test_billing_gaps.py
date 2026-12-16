@@ -2436,8 +2436,8 @@ async def test_r2_fallback_settle_crash_recovery_platform_and_byok_and_child_unb
     )
     monkeypatch.setattr(
         scanner,
-        "_salvage_images",
-        create_autospec(scanner._salvage_images, return_value={}),
+        "_salvage_reply",
+        create_autospec(scanner._salvage_reply, return_value=({}, None)),
     )
 
     assert await scanner._recover_run(db.responses[run_plat], run_plat, "th-crash-p") is True

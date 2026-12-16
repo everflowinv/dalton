@@ -113,8 +113,11 @@ async def api_keys_client():
 async def skills_client():
     """Client with only the skills router."""
     from src.server.app.skills import router
+    from src.server.utils.api import get_optional_user_id
 
     app = create_test_app(router)
+    # DALTON-HOOK(share-redaction): authenticate OptionalUserId on skills_client to match CurrentUserId pin
+    app.dependency_overrides[get_optional_user_id] = lambda: "test-user-123"
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:

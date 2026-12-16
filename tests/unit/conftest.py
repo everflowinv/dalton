@@ -218,6 +218,7 @@ def deployment_feature_gate(monkeypatch: pytest.MonkeyPatch):
     from src.config.features import is_feature_enabled_system
     import src.dalton.skill_feature_gate as gate
     import src.server.app.skills as skills_app
+    import src.server.services.user_skills.listing as skills_listing
 
     async def _resolver(user_id: str, *, flags=None):
         return is_feature_enabled_system
@@ -225,6 +226,7 @@ def deployment_feature_gate(monkeypatch: pytest.MonkeyPatch):
     stand_in = create_autospec(gate.reader_feature_gate, side_effect=_resolver)
     monkeypatch.setattr(gate, "reader_feature_gate", stand_in)
     monkeypatch.setattr(skills_app, "reader_feature_gate", stand_in)
+    monkeypatch.setattr(skills_listing, "reader_feature_gate", stand_in)
     return stand_in
 
 

@@ -1805,7 +1805,9 @@ async def _acall_single_candidate_inner(
             with answering_ctx(index):
                 response = await handler(req)
             refuse_unfinished(response)
-            return mw._answered(response, name, index, request, stripped), None
+            return mw._answered(
+                response, name, client if index > 0 else None, request, stripped
+            ), None
         except Exception as exc:
             if in_capacity_backoff and _is_cancellation_or_turn_timeout(exc):
                 raise

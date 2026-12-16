@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   list: vi.fn(),
   // DALTON-HOOK(antigravity-series): toggle isDaltonBuild to test unknown-on-first-read-failure vs upstream parity
   isDaltonBuild: false,
+  save: vi.fn(),
+  get: vi.fn(),
 }));
 
 vi.mock('@/config/brand', async (importOriginal) => ({
@@ -28,16 +30,16 @@ vi.mock('../useAccount', () => ({ useAccount: () => state.account }));
 vi.mock('@/api/sharedWorkspaces', () => ({
   listSharedWorkspaces: state.list,
   createSharedWorkspace: vi.fn(),
-  getMembers: vi.fn(),
+  saveWorkspaceEdits: state.save,
+  getMembers: state.get,
   addMember: vi.fn(),
   setEveryone: vi.fn(),
   setMemberRole: vi.fn(),
   removeMember: vi.fn(),
 }));
 
-import { useSharedEntry, useSharedWorkspacesEnabled } from '../useSharedWorkspaces';
-// DALTON-HOOK(antigravity-series): use canonical queryKeys for shared-workspaces error/retry assertions
 import { queryKeys } from '@/lib/queryKeys';
+import { useChangeMembers, useSharedEntry, useSharedWorkspacesEnabled, useWorkspaceMembers } from '../useSharedWorkspaces';
 
 const entry = {
   workspace: { workspace_id: 'ws-shared', name: 'Q4 earnings review' },
@@ -53,6 +55,7 @@ beforeEach(() => {
   state.flag = true;
   state.account = { organization: { id: 'org-1', name: 'Northfield' }, suspended: false };
   state.list.mockReset();
+  state.save.mockReset();
   state.list.mockResolvedValue({ workspaces: [entry], can_create: true });
   // DALTON-HOOK(antigravity-series): reset brand build flag between tests
   state.isDaltonBuild = false;
@@ -116,4 +119,57 @@ describe('useSharedEntry', () => {
     const upstream = renderHook(() => useSharedEntry('ws-shared'), { wrapper });
     await waitFor(() => expect(upstream.result.current).toBeNull());
   });
+});
+
+it.each([undefined, { access_revision: 2 }])('invalidates the picker on rename with response %j', async (response) => {
+  state.save.mockResolvedValueOnce(response);
+  const client = new QueryClient();
+  const key = queryKeys.workspaces.list({ limit: 20, offset: 0, sortBy: 'custom', includeHome: false });
+  client.setQueryData(key, [entry.workspace]);
+  const { result } = renderHook(() => useChangeMembers('ws-shared'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await result.current.mutateAsync({ edits: {
+    name: 'New name', access_revision: 1, everyone: false, team_ids: [], add: [], roles: {}, drive: {},
+  } });
+  expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+it.each([4, 6])('keeps the newest members view when a rename response follows revision %i', async (revision) => {
+  const client = new QueryClient();
+  const key = queryKeys.sharedWorkspaces.members('ws-shared');
+  client.setQueryData(key, { access_revision: revision });
+  state.save.mockResolvedValueOnce({ access_revision: 5 });
+  const { result } = renderHook(() => useChangeMembers('ws-shared'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await result.current.mutateAsync({ edits: {
+    name: 'Renamed', access_revision: 4, everyone: false, team_ids: [], add: [], roles: {}, drive: {},
+  } });
+  expect(client.getQueryData(key)).toEqual({ access_revision: Math.max(5, revision) });
+});
+
+
+it('keeps the saved revision when an earlier members request finishes last', async () => {
+  const client = new QueryClient();
+  const key = queryKeys.sharedWorkspaces.members('ws-shared');
+  client.setQueryData(key, { access_revision: 4 });
+  let finish!: () => void;
+  state.get.mockReturnValueOnce(new Promise((resolve) => {
+    finish = () => resolve({ access_revision: 4 });
+  }));
+  state.save.mockResolvedValueOnce({ access_revision: 5 });
+  const { result } = renderHook(() => ({
+    members: useWorkspaceMembers('ws-shared'),
+    save: useChangeMembers('ws-shared'),
+  }), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  const pending = result.current.members.refetch();
+  await result.current.save.mutateAsync({ edits: {
+    name: 'Renamed', access_revision: 4, everyone: false, team_ids: [], add: [], roles: {}, drive: {},
+  } });
+  finish();
+  await pending;
+  expect(client.getQueryData(key)).toEqual({ access_revision: 5 });
 });

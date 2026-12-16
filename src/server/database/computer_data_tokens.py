@@ -4,6 +4,7 @@ and of a revocation of its tokens the platform has yet to confirm."""
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -196,6 +197,7 @@ async def revoke(
     computer_id: str,
     *,
     member: str | None = None,
+    workspace_revision: tuple[str, int] | None = None,
     conn: Any = None,
     defer_settle: bool = False,
 ) -> Revocation | None:
@@ -213,10 +215,24 @@ async def revoke(
     ``member``, someone who lost a shared workspace, is forgotten as the
     account the row mints as when it is that one: the row then names the
     computer's holder, for whom nothing mints, so the next token waits for a
-    member's turn.
+    member's turn. A cleanup locks the revision until it expires the
+    selected member's token, so a later admission cannot race the write.
     """
-    async with get_db_connection(conn) as db_conn:
+    async with (
+        get_db_connection(conn) as db_conn,
+        db_conn.transaction()
+        if conn is None and workspace_revision is not None
+        else contextlib.nullcontext(),
+    ):
         async with db_conn.cursor(row_factory=dict_row) as cur:
+            if workspace_revision is not None:
+                await cur.execute(
+                    "SELECT 1 FROM shared_workspaces WHERE workspace_id = %s"
+                    " AND access_revision = %s FOR SHARE",
+                    workspace_revision,
+                )
+                if not await cur.fetchone():
+                    return None
             await cur.execute(
                 """
                 INSERT INTO computer_data_tokens AS t
@@ -338,6 +354,7 @@ async def revoke(
                         -- This revoke sends it next unless deferred to a background worker.
                         revoke_attempted_at = CASE WHEN %(defer_settle)s THEN NULL ELSE NOW() END,
                         updated_at = NOW()
+                WHERE %(member)s::text IS NULL OR t.user_id = %(member)s
                 RETURNING generation, revoke_users
                 """,
                 {

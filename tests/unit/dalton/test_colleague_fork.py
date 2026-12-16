@@ -1243,8 +1243,10 @@ async def test_org_shared_workspace_fork_task_resume_succeeds_with_single_connec
                     False,
                     OWNER_ID,
                     "members",
-                    None,
+                    (),
                     True,
+                    False,
+                    0,
                 )
             elif "from shared_workspace_members" in norm:
                 self._one = ("member",)

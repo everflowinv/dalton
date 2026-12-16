@@ -117,7 +117,7 @@ async def test_workspace_update_shared_workspace_as_manager_publishes_change():
         everyone=False,
         created_by="owner-1",
         share_out="off",
-        team_id=None,
+        team_ids=(),
     )
     shared_access = Access(
         "holder-org-1",

@@ -612,6 +612,7 @@ def test_resolve_active_storage_targets_dedup_topologies(monkeypatch: pytest.Mon
     assert "memo/" in by_bucket["primary-legacy-bucket"].sensitive_prefixes
     assert "user-skills/" in by_bucket["primary-legacy-bucket"].sensitive_prefixes
     assert "org-library/" in by_bucket["primary-legacy-bucket"].sensitive_prefixes
+    assert "org-catalog/" in by_bucket["primary-legacy-bucket"].sensitive_prefixes
     assert "https://cdn-primary.example.com" in by_bucket["primary-legacy-bucket"].public_url_bases
     assert "channel-snapshots/" in by_bucket["chat-bucket"].sensitive_prefixes
     assert "transcriptions/" in by_bucket["asr-bucket"].sensitive_prefixes

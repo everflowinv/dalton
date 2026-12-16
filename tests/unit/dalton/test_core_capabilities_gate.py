@@ -3531,6 +3531,8 @@ class TestUpstreamResearchSkillsGate:
 
         _clean_cap_env(monkeypatch, app_env=app_env)
 
+        from src.server.services.org_catalog.delivery import NO_CATALOG
+
         monkeypatch.setattr(
             skills_app,
             "set_user_skill_enabled",
@@ -3538,8 +3540,8 @@ class TestUpstreamResearchSkillsGate:
         )
         monkeypatch.setattr(
             skills_app,
-            "set_user_skill_command",
-            create_autospec(skills_app.set_user_skill_command, return_value=None),
+            "catalog_delivery",
+            create_autospec(skills_app.catalog_delivery, return_value=NO_CATALOG),
         )
         monkeypatch.setattr(
             skills_app,

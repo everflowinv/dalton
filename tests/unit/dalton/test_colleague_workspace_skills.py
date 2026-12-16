@@ -10,7 +10,9 @@ import pytest
 from harness.config.plugins import SkillNeeds
 from src.server.app import skills as skills_app
 from src.server.database.account_disables import AccountDisables
+from src.server.services.org_catalog.delivery import NO_CATALOG
 from src.server.services.user_skills import Audience
+from src.server.services.user_skills import listing as skills_listing
 
 # DALTON-HOOK(wakeups): listings read the reader's feature flags; no prefs database here
 pytestmark = pytest.mark.usefixtures("deployment_feature_gate")
@@ -78,9 +80,9 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         recorded_calls["account_disables"].append(uid)
         return visitor_disables
 
-    async def _fake_bundle_state(uid: str) -> skills_app._BundleState:
+    async def _fake_bundle_state(uid: str) -> skills_listing.BundleState:
         recorded_calls["bundle_state"].append(uid)
-        return skills_app._BundleState(
+        return skills_listing.BundleState(
             owners={}, disables=AccountDisables(bundles=frozenset(), servers=frozenset())
         )
 
@@ -123,22 +125,62 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         create_autospec(sharing.require_workspace_access, side_effect=_fake_require_workspace_access),
     )
     monkeypatch.setattr(
-        skills_app,
+        skills_listing,
         "skill_audience",
-        create_autospec(skills_app.skill_audience, side_effect=_fake_skill_audience),
+        create_autospec(skills_listing.skill_audience, side_effect=_fake_skill_audience),
     )
     monkeypatch.setattr(
-        skills_app,
+        skills_listing,
         "list_skills",
-        create_autospec(skills_app.list_skills, side_effect=lambda *a, **k: list(platform_entries)),
+        create_autospec(skills_listing.list_skills, side_effect=lambda *a, **k: list(platform_entries)),
     )
-    monkeypatch.setattr(skills_app, "get_disabled_builtin_skills", create_autospec(skills_app.get_disabled_builtin_skills, side_effect=_fake_disabled_builtins))
-    monkeypatch.setattr(skills_app, "get_skill_command_overrides", create_autospec(skills_app.get_skill_command_overrides, side_effect=_fake_overrides))
-    monkeypatch.setattr(skills_app, "_bundle_state", create_autospec(skills_app._bundle_state, side_effect=_fake_bundle_state))
-    monkeypatch.setattr(skills_app, "list_account_disables", create_autospec(skills_app.list_account_disables, side_effect=_fake_account_disables))
-    monkeypatch.setattr(skills_app, "workspace_skill_exclusions", create_autospec(skills_app.workspace_skill_exclusions, side_effect=_fake_ws_exclusions))
-    monkeypatch.setattr(skills_app, "list_user_skills", create_autospec(skills_app.list_user_skills, side_effect=_fake_list_user_skills))
-    monkeypatch.setattr(skills_app, "list_enabled_user_skills", create_autospec(skills_app.list_enabled_user_skills, side_effect=_fake_list_enabled_user_skills))
+    monkeypatch.setattr(
+        skills_listing,
+        "get_disabled_builtin_skills",
+        create_autospec(skills_listing.get_disabled_builtin_skills, side_effect=_fake_disabled_builtins),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "get_skill_command_overrides",
+        create_autospec(skills_listing.get_skill_command_overrides, side_effect=_fake_overrides),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "bundle_state",
+        create_autospec(skills_listing.bundle_state, side_effect=_fake_bundle_state),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "list_account_disables",
+        create_autospec(skills_listing.list_account_disables, side_effect=_fake_account_disables),
+    )
+    import src.server.database.account_disables as account_disables_db
+
+    monkeypatch.setattr(
+        account_disables_db,
+        "list_account_disables",
+        create_autospec(account_disables_db.list_account_disables, side_effect=_fake_account_disables),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "workspace_skill_exclusions",
+        create_autospec(skills_listing.workspace_skill_exclusions, side_effect=_fake_ws_exclusions),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "list_user_skills",
+        create_autospec(skills_listing.list_user_skills, side_effect=_fake_list_user_skills),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "list_enabled_user_skills",
+        create_autospec(skills_listing.list_enabled_user_skills, side_effect=_fake_list_enabled_user_skills),
+    )
+    monkeypatch.setattr(
+        skills_listing,
+        "catalog_delivery",
+        create_autospec(skills_listing.catalog_delivery, return_value=NO_CATALOG),
+    )
 
     # 1. Enabled-only listing: visitor audience hides internal-only-skill; owner disables hide owner-disabled-skill
     enabled_res = await skills_app.get_skills(

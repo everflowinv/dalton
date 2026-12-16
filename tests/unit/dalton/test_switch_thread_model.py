@@ -2046,12 +2046,13 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
 
     session_mock = SimpleNamespace(sandbox=None)
     wm.get_session_for_workspace.return_value = session_mock
-    inputs_mock = SimpleNamespace(
-        project=None,
-        direct_mcp=None,
-        bot=None,
-        build_kwargs=lambda: {},
-    )
+    from src.server.services.thread_agent import AgentInputs
+
+    inputs_mock = create_autospec(AgentInputs, instance=True)
+    inputs_mock.project = None
+    inputs_mock.direct_mcp = None
+    inputs_mock.bot = None
+    inputs_mock.build_kwargs.return_value = {}
     async def _fake_get_registry(_tid: str):
         return SimpleNamespace(current_run_id=None)
 

@@ -68,6 +68,28 @@ class Action(StrEnum):
     LIBRARY_UPDATED = "library.item_updated"
     #: A library item was removed, by its publisher or from the console.
     LIBRARY_REMOVED = "library.item_removed"
+    #: A skill was published to the organization catalog as a new item.
+    CATALOG_PUBLISHED = "catalog.published"
+    #: A new version of a catalog item was published live.
+    CATALOG_VERSION_PUBLISHED = "catalog.version_published"
+    #: A new version of a catalog item was published as its draft.
+    CATALOG_DRAFT_PUBLISHED = "catalog.draft_published"
+    #: A version of a catalog item was made live: a draft promoted or a rollback.
+    CATALOG_MADE_LIVE = "catalog.made_live"
+    #: A catalog item's live version was taken down, by a maintainer or from the console.
+    CATALOG_UNPUBLISHED = "catalog.unpublished"
+    #: A catalog item's draft was discarded, by a maintainer or from the console.
+    CATALOG_DRAFT_DISCARDED = "catalog.draft_discarded"
+    #: Who a catalog item reaches changed.
+    CATALOG_AUDIENCE_CHANGED = "catalog.audience_changed"
+    #: A maintainer was added to a catalog item.
+    CATALOG_MAINTAINER_ADDED = "catalog.maintainer_added"
+    #: A maintainer was removed from a catalog item.
+    CATALOG_MAINTAINER_REMOVED = "catalog.maintainer_removed"
+    #: A maintainer asked the deployers for a wider audience.
+    CATALOG_AUDIENCE_REQUESTED = "catalog.audience_requested"
+    #: A deployer dismissed a request for an audience.
+    CATALOG_REQUEST_DISMISSED = "catalog.request_dismissed"
     #: A file, folder, memo or thread was published to a knowledge base as a new entry.
     KNOWLEDGE_PUBLISHED = "knowledge.entry_published"
     #: A knowledge base entry was published again from its source.
@@ -164,7 +186,7 @@ _pending: set[asyncio.Task] = set()
 
 _MAX_KEYS = 16
 _MAX_TEXT = 256
-_MAX_LIST = 32
+MAX_DETAIL_LIST = 32
 #: A key whose name says it holds a credential; such an entry is never kept.
 _SECRET_KEY = re.compile(
     r"secret|token|passw|credential|api_?key|authoriz|bearer|cookie|private|"
@@ -185,7 +207,7 @@ def _allowed(key: Any, value: Any) -> bool:
     if not isinstance(key, str) or not key or _SECRET_KEY.search(key):
         return False
     if isinstance(value, (list, tuple)):
-        return len(value) <= _MAX_LIST and all(_scalar(v) for v in value)
+        return len(value) <= MAX_DETAIL_LIST and all(_scalar(v) for v in value)
     return _scalar(value)
 
 

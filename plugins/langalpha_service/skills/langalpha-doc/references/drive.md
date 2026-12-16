@@ -8,6 +8,8 @@ To turn the Drive on, an administrator edits the overlay file for the deployment
 
 The Drive is active for you when your prompt includes a `<drive_system>` section. Outside that case, or in a shared workspace, a call targeting `.agents/drive` reports unavailable; share the administrator steps above and keep the file in the workspace until the Drive is active.
 
+In a shared workspace, a manager can connect organization and team spaces in Edit workspace. Every member can use those spaces from any chat there, including private chats. There is no personal space. Run `la drive spaces` to check which files you can change and pass `--space <folder>` to each command. A manager can disconnect a space, but copies already saved on the computer remain there.
+
 ## What it is
 
 `.agents/drive/personal/` holds the user's own files, kept by the server: the same tree from every workspace and every computer, through every restart and rebuild. A workspace's backup leaves it out, since the server already has it.

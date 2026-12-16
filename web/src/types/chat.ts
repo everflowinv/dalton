@@ -540,6 +540,9 @@ export interface RunModel {
   displayName?: string;
 }
 
+/** The main turn reports its model without a provider. */
+export type TurnModel = Pick<RunModel, 'id' | 'effort'>;
+
 /** A `delegate_to_analyst` hand-off, as the approval request carried it or,
  *  made without asking, as its result did (`utils/preapprovedCards.ts`). */
 export interface AnalystProposalState {
@@ -879,6 +882,8 @@ export type AssistantMessage = {
    *  turn, said either way, from its replay or its run's `run_end`
    *  (`conversationVoice`). */
   postedNothing?: boolean;
+  /** The run's resolved model, independent of later composer changes. */
+  turnModel?: TurnModel;
   /** Server settlement instant supplied by historical replay. */
   completedAt?: number;
   /** Local observation of completion, stop, or failure. Not set on transport

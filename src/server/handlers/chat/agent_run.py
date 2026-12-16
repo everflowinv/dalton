@@ -631,6 +631,11 @@ async def astream_agent_workflow(
                 feedback_action = None
                 query_content = user_input
                 effective_model = config.llm.name if config and config.llm else None
+                effective_effort = (
+                    run_effort(getattr(config, "llm_client", None), effective_model)
+                    if effective_model
+                    else None
+                )
                 # Off the resolved credential, not off ``is_byok``: that flag answers
                 # which ladder to try, and an automation with only an OAuth token
                 # passes it false while still paying its own vendor bill.
@@ -923,6 +928,7 @@ async def astream_agent_workflow(
                         # Per attempt, since a retry or an automation's turn may
                         # run another model than the turn's query row recorded.
                         **({"llm_model": effective_model} if effective_model else {}),
+                        **({"reasoning_effort": effective_effort} if effective_effort else {}),
                         # DALTON-HOOK(team-model-catalog): mark personal custom-model runs so START
                         # snapshots never confuse a personal model with a same-name team catalog model.
                         **(
@@ -1200,7 +1206,7 @@ async def astream_agent_workflow(
         # Build graph with the workspace's session
         # Note: agent.md is injected by the runtime-context baseline middleware
         # on every model call, ensuring it's always the latest content.
-        from src.packs import TurnIds, turn_inputs
+        from src.packs import TurnIds
         from src.server.services.thread_agent import AgentInputs
         from src.server.services.wakeups.cancel_notice import ThreadCancelNotices
 
@@ -1322,15 +1328,8 @@ async def astream_agent_workflow(
                 # each background subagent takes exclusive N(thread, task:id) on
                 # the run's pinned session before it may write.
                 namespace_owner=run_handle.guard,
-                **inputs.build_kwargs(),
-                **(
-                    {"tail_turn_no_new_work": True}
-                    if tail_turn_no_new_work
-                    else {}
-                ),
-                is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
-                part_inputs=turn_inputs(
-                    TurnIds(
+                **inputs.build_kwargs(
+                    turn=TurnIds(
                         user_id=user_id,
                         workspace_id=workspace_id,
                         thread_id=thread_id,
@@ -1338,6 +1337,12 @@ async def astream_agent_workflow(
                         turn_index=run_handle.turn_index,
                     )
                 ),
+                **(
+                    {"tail_turn_no_new_work": True}
+                    if tail_turn_no_new_work
+                    else {}
+                ),
+                is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
                 turn_context=turn_context,
                 # A port, not a value: the switch can flip mid-turn from any
                 # worker, so the agent re-reads the row on every call.
@@ -1684,12 +1689,7 @@ async def astream_agent_workflow(
             announced={
                 **announced(query_metadata),
                 **identity.announced(user_profile),
-                **_announced_model(
-                    effective_model,
-                    run_effort(getattr(config, "llm_client", None), effective_model)
-                    if effective_model
-                    else None,
-                ),
+                **_announced_model(effective_model, effective_effort),
                 # What `la` shows the thread by in the hints it prints.
                 **({"handle": prior_thread.handle} if prior_thread.handle else {}),
             },
