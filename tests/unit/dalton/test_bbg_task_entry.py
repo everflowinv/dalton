@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -100,14 +101,19 @@ def test_bbg_uses_task_workspace_and_python(tmp_path, conversion_succeeds):
     foreign_temp.mkdir(parents=True)
     for name in ("bbg_remote_refresh.log", "bbg_data_remote.incoming.csv", "bbg_data_remote.incoming.xlsx"):
         (foreign_temp / name).write_text("preserved\n")
+    shutil.copy2(ENTRY.with_name("data_tasks_env.sh"), tmp_path / "data_tasks_env.sh")
     altered_entry = tmp_path / "fixed-workspace.sh"
-    altered_entry.write_text(ENTRY.read_text().replace(
-        'WORKSPACE="${WORKSPACE:-$RUNTIME_PWD}"',
-        f"WORKSPACE={shlex.quote(str(foreign_workspace))}",
+    entry_src = ENTRY.read_text()
+    assert "resolve_data_task_env" in entry_src
+    altered_entry.write_text(entry_src.replace(
+        "resolve_data_task_env",
+        f"resolve_data_task_env\nWORKSPACE={shlex.quote(str(foreign_workspace))}",
+        1,
     ))
     rejected = subprocess.run(
         ["bash", str(altered_entry), "--pull-only"],
         env=env, capture_output=True, text=True, timeout=10,
     )
     assert rejected.returncode != 0
+    assert "No such file or directory" not in rejected.stderr
     assert all(path.read_text() == "preserved\n" for path in foreign_temp.iterdir())

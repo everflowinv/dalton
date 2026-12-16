@@ -3487,6 +3487,7 @@ def test_r5_item3_host_direct_resolves_deployment_allowlist_and_fails_closed(
     venv_bin = rt_home / "venvs" / "market-digest" / "bin"
     venv_bin.mkdir(parents=True)
     (venv_bin / "python").symlink_to(Path(sys.executable).resolve())
+    shutil.copy2(RESEARCH_RUNTIME_DIR / "research_roots.py", rt_code / "research_roots.py")
     for fname in ("research_library.py", "research_library.sh", "research_images.py"):
         dst = rt_code / "scripts" / fname
         shutil.copy2(RESEARCH_RUNTIME_DIR / "scripts" / fname, dst)
@@ -4164,6 +4165,10 @@ def test_r6_item3_host_direct_yaml_capabilities_with_and_without_pyyaml_and_requ
     )
     rl_dst = fake_repo / "scripts" / "dalton" / "research_runtime" / "scripts" / "research_library.py"
     rl_dst.parent.mkdir(parents=True)
+    shutil.copy2(
+        RESEARCH_RUNTIME_DIR / "research_roots.py",
+        rl_dst.parent.parent / "research_roots.py",
+    )
     shutil.copy2(RESEARCH_RUNTIME_DIR / "scripts" / "research_library.py", rl_dst)
     shutil.copy2(
         RESEARCH_RUNTIME_DIR / "scripts" / "research_images.py",

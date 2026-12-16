@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -8516,3 +8517,39 @@ def test_dedicated_connector_absent_returns_explicit_error_without_legacy_bridge
     assert "dalton_community" in str(x_res.get("error") or "")
 
     assert call_double.call_count == 0
+
+
+def test_collect_uses_state_atomic_write_and_translates_escape_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """collect.py 复用同目录 state.py 的 atomic_write_text/_inside，并在调用点保持 CollectError 状态码不变。"""
+    assert not hasattr(collect_mod, "atomic_write_text")
+    assert not hasattr(collect_mod, "_inside")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    with pytest.raises(collect_mod.CollectError) as path_exc:
+        collect_mod.atomic_write_json(ws, outside / "escape.json", {"ok": True})
+    assert path_exc.value.status == "path_escape"
+
+    link = ws / "link.json"
+    link.symlink_to(outside / "target.json")
+    with pytest.raises(collect_mod.CollectError) as sym_exc:
+        collect_mod.atomic_write_json(ws, link, {"ok": True})
+    assert sym_exc.value.status == "symlink_escape"
+
+    state_mod = collect_mod._load_state()
+    monkeypatch.setattr(
+        state_mod.os,
+        "replace",
+        create_autospec(os.replace, side_effect=OSError("simulated replace failure")),
+    )
+    target = ws / "out.json"
+    with pytest.raises(OSError, match="simulated replace failure"):
+        collect_mod.atomic_write_json(ws, target, {"ok": True})
+    assert not target.exists()
+    assert not list(ws.glob(".*.tmp"))

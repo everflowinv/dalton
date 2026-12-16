@@ -10,7 +10,6 @@ import base64
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from email.message import EmailMessage
 from typing import Any
 from unittest.mock import create_autospec, patch
 from uuid import uuid4
@@ -173,37 +172,34 @@ def _make_autospec_db_conn(sql_router: Any) -> Any:
     return conn
 
 
-def _make_raw_eml(
+def _make_feishu_msg(
     *,
-    sender: str,
+    message_id: str,
+    internal_date_ms: int,
+    sender_email: str,
+    sender_name: str = "",
     subject: str,
     plain_body: str = "",
     html_body: str = "",
-    to: str = "alice@example.com",
-    cc: str = "",
-    x_original_from: str = "",
-    charset: str = "utf-8",
-    attachment: tuple[str, bytes, str, str] | None = None,
-) -> str:
-    msg = EmailMessage()
-    msg["From"] = sender
-    msg["To"] = to
-    if cc:
-        msg["Cc"] = cc
-    if x_original_from:
-        msg["X-Original-From"] = x_original_from
-    msg["Subject"] = subject
-    if plain_body and html_body:
-        msg.set_content(plain_body, subtype="plain", charset=charset)
-        msg.add_alternative(html_body, subtype="html", charset=charset)
-    elif html_body:
-        msg.set_content(html_body, subtype="html", charset=charset)
-    else:
-        msg.set_content(plain_body, subtype="plain", charset=charset)
-    if attachment is not None:
-        fname, content, maintype, subtype = attachment
-        msg.add_attachment(content, maintype=maintype, subtype=subtype, filename=fname)
-    return _b64url(msg.as_bytes())
+    to: list[dict[str, str]] | None = None,
+    cc: list[dict[str, str]] | None = None,
+    reply_to: list[dict[str, str]] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    msg: dict[str, Any] = {
+        "message_id": message_id,
+        "internal_date_ms": internal_date_ms,
+        "subject": subject,
+        "head_from": {"mail_address": sender_email, "name": sender_name},
+        "to": to if to is not None else [{"mail_address": "alice@example.com"}],
+        "cc": cc or [],
+        "attachments": attachments or [],
+        "body_plain_text": _b64url(plain_body.encode("utf-8")) if plain_body else None,
+        "body_html": _b64url(html_body.encode("utf-8")) if html_body else None,
+    }
+    if reply_to is not None:
+        msg["reply_to"] = reply_to
+    return msg
 
 
 def _enable_mail_caps(
@@ -505,33 +501,51 @@ async def test_dalton_mail_feishu_vendor_folder_automation_stops_on_3_older_and_
         }
     ]
 
-    hit_eml = _make_raw_eml(
-        sender="Meritco Forum <forum@research.meritco-group.com>",
-        subject="【明日路演汇总】半导体与算力电话会",
-        plain_body="1. 半导体设备交流会 时间：12月5日 10:00",
-        html_body=(
-            '<p>1. 半导体设备交流会 <a href="https://meeting.tencent.com/dm/xxxx?code=1&amp;ref=2">参会链接</a></p>'
-            '<p><a href="https://research.meritco-group.com/unsubscribe?id=99">退订邮件</a></p>'
-        ),
-        charset="gb18030",
-    )
-    other_eml = _make_raw_eml(
-        sender="Newsletter <news@other.com>",
-        subject="无关周报",
-        plain_body="无关内容",
-    )
-    old_eml = _make_raw_eml(
-        sender="Meritco Forum <forum@research.meritco-group.com>",
-        subject="旧会议",
-        plain_body="旧内容",
-    )
-
     msg_map = {
-        "m-hit": {"message_id": "m-hit", "internal_date_ms": in_window_ts, "raw": hit_eml},
-        "m-other": {"message_id": "m-other", "internal_date_ms": in_window_ts - 1000, "raw": other_eml},
-        "m-old-1": {"message_id": "m-old-1", "internal_date_ms": older_ts, "raw": old_eml},
-        "m-old-2": {"message_id": "m-old-2", "internal_date_ms": older_ts - 1000, "raw": old_eml},
-        "m-old-3": {"message_id": "m-old-3", "internal_date_ms": older_ts - 2000, "raw": old_eml},
+        "m-hit": _make_feishu_msg(
+            message_id="m-hit",
+            internal_date_ms=in_window_ts,
+            sender_name="Meritco Forum",
+            sender_email="forum@research.meritco-group.com",
+            subject="【明日路演汇总】半导体与算力电话会",
+            plain_body="1. 半导体设备交流会 时间：12月5日 10:00",
+            html_body=(
+                '<p>1. 半导体设备交流会 <a href="https://meeting.tencent.com/dm/xxxx?code=1&amp;ref=2">参会链接</a></p>'
+                '<p><a href="https://research.meritco-group.com/unsubscribe?id=99">退订邮件</a></p>'
+            ),
+        ),
+        "m-other": _make_feishu_msg(
+            message_id="m-other",
+            internal_date_ms=in_window_ts - 1000,
+            sender_name="Newsletter",
+            sender_email="news@other.com",
+            subject="无关周报",
+            plain_body="无关内容",
+        ),
+        "m-old-1": _make_feishu_msg(
+            message_id="m-old-1",
+            internal_date_ms=older_ts,
+            sender_name="Meritco Forum",
+            sender_email="forum@research.meritco-group.com",
+            subject="旧会议",
+            plain_body="旧内容",
+        ),
+        "m-old-2": _make_feishu_msg(
+            message_id="m-old-2",
+            internal_date_ms=older_ts - 1000,
+            sender_name="Meritco Forum",
+            sender_email="forum@research.meritco-group.com",
+            subject="旧会议",
+            plain_body="旧内容",
+        ),
+        "m-old-3": _make_feishu_msg(
+            message_id="m-old-3",
+            internal_date_ms=older_ts - 2000,
+            sender_name="Meritco Forum",
+            sender_email="forum@research.meritco-group.com",
+            subject="旧会议",
+            plain_body="旧内容",
+        ),
     }
     f_cli.get_message.side_effect = lambda *, access_token, message_id: msg_map[message_id]
 
@@ -608,13 +622,18 @@ async def test_dalton_mail_feishu_scan_cap_100_and_skips_404(
     f_cli.list_messages.side_effect = pages
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
-    base_eml = _make_raw_eml(sender="other@example.com", subject="Noise", plain_body="body")
 
     async def _fake_get(*, access_token: str, message_id: str) -> dict[str, Any]:
         _ = access_token
         if message_id == "m-0-3":
             raise FeishuMailAPIError("Not found", status_code=404)
-        return {"message_id": message_id, "internal_date_ms": now_ms, "raw": base_eml}
+        return _make_feishu_msg(
+            message_id=message_id,
+            internal_date_ms=now_ms,
+            sender_email="other@example.com",
+            subject="Noise",
+            plain_body="body text sample",
+        )
 
     f_cli.get_message.side_effect = _fake_get
 
@@ -661,7 +680,6 @@ async def test_dalton_mail_feishu_retries_rate_limited_reads(
     f_cli = create_autospec(FeishuPersonalMailClientProtocol, instance=True)
     f_cli.list_messages.side_effect = [{"items": ["m-1", "m-2"], "has_more": False, "page_token": None}]
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
-    eml = _make_raw_eml(sender="forum@research.meritco-group.com", subject="Meeting", plain_body="body")
     calls: dict[str, int] = {}
 
     async def _fake_get(*, access_token: str, message_id: str) -> dict[str, Any]:
@@ -669,7 +687,13 @@ async def test_dalton_mail_feishu_retries_rate_limited_reads(
         calls[message_id] = calls.get(message_id, 0) + 1
         if calls[message_id] == 1:
             raise FeishuMailAPIError("rate limited", status_code=400, code=99991400)
-        return {"message_id": message_id, "internal_date_ms": now_ms, "raw": eml}
+        return _make_feishu_msg(
+            message_id=message_id,
+            internal_date_ms=now_ms,
+            sender_email="forum@research.meritco-group.com",
+            subject="Meeting",
+            plain_body="body text sample",
+        )
 
     f_cli.get_message.side_effect = _fake_get
     monkeypatch.setattr("src.dalton.tools.mail_tools.asyncio.sleep", create_autospec(asyncio.sleep))
@@ -1552,11 +1576,6 @@ async def test_dalton_mail_feishu_timeout_keeps_fast_message_on_same_page_and_bo
     monkeypatch.setattr(mail_tools_mod, "_FEISHU_SCAN_TIMEOUT_SECONDS", 0.05)
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
-    fast_eml = _make_raw_eml(
-        sender="Meritco <forum@research.meritco-group.com>",
-        subject="Fast Roadshow",
-        plain_body="Fast message body",
-    )
 
     f_cli = create_autospec(FeishuPersonalMailClientProtocol, instance=True)
     f_cli.list_messages.return_value = {
@@ -1569,7 +1588,14 @@ async def test_dalton_mail_feishu_timeout_keeps_fast_message_on_same_page_and_bo
         _ = access_token
         if message_id == "m-slow":
             await asyncio.sleep(5.0)
-        return {"message_id": message_id, "internal_date_ms": now_ms, "raw": fast_eml}
+        return _make_feishu_msg(
+            message_id=message_id,
+            internal_date_ms=now_ms,
+            sender_name="Meritco",
+            sender_email="forum@research.meritco-group.com",
+            subject="Fast Roadshow",
+            plain_body="Fast message body",
+        )
 
     f_cli.get_message.side_effect = _fake_get
 
@@ -1634,43 +1660,39 @@ async def test_dalton_mail_sender_exact_match_for_full_email_and_substring_for_n
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     msgs = {
-        "m-exact": {
-            "message_id": "m-exact",
-            "internal_date_ms": now_ms,
-            "raw": _make_raw_eml(
-                sender="Meritco Forum <FORUM@research.meritco-group.com>",
-                subject="Exact Match",
-                plain_body="exact",
-            ),
-        },
-        "m-xorig": {
-            "message_id": "m-xorig",
-            "internal_date_ms": now_ms - 1000,
-            "raw": _make_raw_eml(
-                sender="Forwarder <relay@forwarder.example>",
-                x_original_from="Meritco <forum@research.meritco-group.com>",
-                subject="Forwarded Match",
-                plain_body="forwarded",
-            ),
-        },
-        "m-prefix-collision": {
-            "message_id": "m-prefix-collision",
-            "internal_date_ms": now_ms - 2000,
-            "raw": _make_raw_eml(
-                sender="Meritco Other <myforum@research.meritco-group.com>",
-                subject="Prefix Collision",
-                plain_body="collision",
-            ),
-        },
-        "m-spoof-display": {
-            "message_id": "m-spoof-display",
-            "internal_date_ms": now_ms - 3000,
-            "raw": _make_raw_eml(
-                sender='"forum@research.meritco-group.com" <attacker@evil.example>',
-                subject="Display Spoof",
-                plain_body="spoof",
-            ),
-        },
+        "m-exact": _make_feishu_msg(
+            message_id="m-exact",
+            internal_date_ms=now_ms,
+            sender_name="Meritco Forum",
+            sender_email="FORUM@research.meritco-group.com",
+            subject="Exact Match",
+            plain_body="exact body text",
+        ),
+        "m-reply-to-ignored": _make_feishu_msg(
+            message_id="m-reply-to-ignored",
+            internal_date_ms=now_ms - 1000,
+            sender_name="Forwarder",
+            sender_email="relay@forwarder.example",
+            reply_to=[{"name": "Meritco", "mail_address": "forum@research.meritco-group.com"}],
+            subject="Reply-To Not In Personal Search Candidates",
+            plain_body="forwarded body text",
+        ),
+        "m-prefix-collision": _make_feishu_msg(
+            message_id="m-prefix-collision",
+            internal_date_ms=now_ms - 2000,
+            sender_name="Meritco Other",
+            sender_email="myforum@research.meritco-group.com",
+            subject="Prefix Collision",
+            plain_body="collision body text",
+        ),
+        "m-spoof-display": _make_feishu_msg(
+            message_id="m-spoof-display",
+            internal_date_ms=now_ms - 3000,
+            sender_name="forum@research.meritco-group.com",
+            sender_email="attacker@evil.example",
+            subject="Display Spoof",
+            plain_body="spoof body text",
+        ),
     }
 
     f_cli = create_autospec(FeishuPersonalMailClientProtocol, instance=True)
@@ -1691,7 +1713,7 @@ async def test_dalton_mail_sender_exact_match_for_full_email_and_substring_for_n
         }
     }
 
-    # 1. Full email address -> exact case-insensitive comparison against parsed addresses (incl. X-Original-From)
+    # 1. Full email address -> exact case-insensitive comparison against head_from only (no reply_to)
     exact_cmd = await tool_obj.coroutine(
         action="search_messages",
         provider="feishu",
@@ -1701,9 +1723,9 @@ async def test_dalton_mail_sender_exact_match_for_full_email_and_substring_for_n
     )
     exact_payload = _tool_payload(exact_cmd)
     assert exact_payload["ok"] is True
-    assert [m["message_id"] for m in exact_payload["messages"]] == ["m-exact", "m-xorig"]
+    assert [m["message_id"] for m in exact_payload["messages"]] == ["m-exact"]
 
-    # 2. Non-'@' substring -> keeps substring matching against name/domain
+    # 2. Non-'@' substring -> keeps substring matching against head_from name/domain only
     sub_cmd = await tool_obj.coroutine(
         action="search_messages",
         provider="feishu",
@@ -1715,10 +1737,52 @@ async def test_dalton_mail_sender_exact_match_for_full_email_and_substring_for_n
     assert sub_payload["ok"] is True
     assert [m["message_id"] for m in sub_payload["messages"]] == [
         "m-exact",
-        "m-xorig",
         "m-prefix-collision",
         "m-spoof-display",
     ]
+
+
+def test_parse_feishu_mail_message_ignores_raw_and_uses_structured_codec_fields() -> None:
+    """After dropping the ``raw`` EML branch, parse_feishu_mail_message reads structured fields only."""
+    raw_decoy = _b64url(
+        b"From: Raw Decoy <decoy@evil.example>\r\n"
+        b"Subject: Decoy Raw Subject\r\n"
+        b"X-Original-From: orig@evil.example\r\n"
+        b"\r\n"
+        b"Decoy raw body"
+    )
+    parsed = gm_mod.parse_feishu_mail_message(
+        {
+            "message_id": "fm-struct-1",
+            "subject": "算力周报（结构化）",
+            "internal_date_ms": "1733299200000",
+            "head_from": {"name": "卖方研究", "mail_address": "Research@Broker.Example"},
+            "reply_to": [{"name": "Reply Desk", "mail_address": "reply@broker.example"}],
+            "to": [{"name": "分析员A", "mail_address": "analyst_a@example.com"}],
+            "cc": [{"mail_address": "team@example.com"}],
+            "body_plain_text": _b64url("正文内容：GPU 出货追踪".encode("utf-8")),
+            "body_html": _b64url('<p>详见 <a href="https://example.com/note">研报链接</a></p>'.encode("utf-8")),
+            "attachments": [{"id": "att-1", "filename": "deck.pdf", "mime_type": "application/pdf"}],
+            "raw": raw_decoy,
+        }
+    )
+
+    assert parsed["message_id"] == "fm-struct-1"
+    assert parsed["provider"] == "feishu"
+    assert parsed["subject"] == "算力周报（结构化）"
+    assert parsed["internal_date_ms"] == 1733299200000
+    assert parsed["sender"] == "卖方研究 <Research@Broker.Example>"
+    assert parsed["sender_email"] == "research@broker.example"
+    assert parsed["sender_emails"] == ["research@broker.example"]
+    assert parsed["sender_candidates"] == [
+        "卖方研究 <Research@Broker.Example>",
+        "research@broker.example",
+    ]
+    assert parsed["to"] == ["分析员A <analyst_a@example.com>"]
+    assert parsed["cc"] == ["team@example.com"]
+    assert parsed["body_plain_text"] == "正文内容：GPU 出货追踪"
+    assert parsed["body_html"] == '<p>详见 <a href="https://example.com/note">研报链接</a></p>'
+    assert parsed["attachments"] == [{"filename": "deck.pdf", "mime_type": "application/pdf"}]
 
 
 @pytest.mark.asyncio

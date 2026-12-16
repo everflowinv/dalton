@@ -279,14 +279,11 @@ def main() -> int:
     import os
     from pathlib import Path
     default_code = Path(__file__).resolve().parent.parent
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
+    if str(default_code) not in sys.path:
+        sys.path.insert(0, str(default_code))
+    from research_roots import resolve_research_roots
+
+    code_root, home_root = resolve_research_roots(default_code)
     runtime = home_root / "venvs/consensus-estimates"
     if Path(sys.prefix).resolve() != runtime.resolve():
         os.execv("/bin/bash", ["bash", str(code_root / "scripts/consensus_estimates.sh"), *sys.argv[1:]])

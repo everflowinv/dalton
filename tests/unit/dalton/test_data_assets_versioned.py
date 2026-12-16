@@ -1442,7 +1442,7 @@ def test_duplicate_keys_last_wins_consistent_between_seed_and_tasks(tmp_path: Pa
             "bash",
             "-c",
             (
-                f"eval \"$(sed -n '/^_read_cfg_key()/,/^}}/p' {str(DATA_ASSETS_SCRIPTS_DIR / 'bbg_remote_refresh.sh')!r})\"\n"
+                f"source {str(DATA_ASSETS_SCRIPTS_DIR / 'data_tasks_env.sh')!r}\n"
                 f'_read_cfg_key DALTON_DATA_TASK_BBG_HOST {str(cfg)!r}'
             ),
         ],

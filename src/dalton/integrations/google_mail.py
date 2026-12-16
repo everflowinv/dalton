@@ -22,9 +22,7 @@ import html as html_lib
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from email import policy as email_policy
 from email.header import decode_header
-from email.parser import BytesParser
 from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 from typing import Any, Protocol, runtime_checkable
@@ -33,7 +31,11 @@ from urllib.parse import quote
 import httpx
 
 from src.dalton.integrations.constants import GOOGLE_GMAIL_MIN_SCOPES
-from src.dalton.integrations.feishu_mail import decode_feishu_raw_eml
+from src.dalton.integrations.feishu_mail_codec import (
+    decode_feishu_b64_text,
+    format_feishu_address,
+    pad_b64url,
+)
 from src.dalton.integrations.lock_guard import assert_no_advisory_lock_held
 from src.dalton.integrations.oauth_clients import GoogleOAuthClientProtocol
 from src.dalton.services.user_integrations_oauth import (
@@ -52,7 +54,6 @@ _MAX_MAX_RESULTS = 100
 
 _BARE_URL_RE = re.compile(r"https?://[^\s<>\"'\u3000]+", re.IGNORECASE)
 _TRAILING_URL_PUNCT = ".,;:!?)>）】。，；"
-_B64URL_ONLY_RE = re.compile(r"^[A-Za-z0-9_-]+=*$")
 _BLOCK_TAGS: frozenset[str] = frozenset(
     {
         "address",
@@ -145,10 +146,9 @@ def _clamp_max_results(max_results: int) -> int:
 
 def decode_b64url_bytes(raw_b64url: str) -> bytes:
     """Decode a Base64URL string (with or without ``=`` padding) into raw bytes."""
-    cleaned = "".join(str(raw_b64url or "").split())
-    if not cleaned:
+    padded = pad_b64url(raw_b64url)
+    if not padded:
         return b""
-    padded = cleaned + ("=" * ((-len(cleaned)) % 4))
     try:
         return base64.urlsafe_b64decode(padded.encode("ascii"))
     except (ValueError, UnicodeEncodeError) as exc:
@@ -386,39 +386,11 @@ def _format_address_list(values: Sequence[str]) -> list[str]:
     return out
 
 
-def _format_feishu_address(entry: Mapping[str, Any] | None) -> tuple[str, str]:
-    if not isinstance(entry, Mapping):
-        return "", ""
-    addr = str(entry.get("mail_address") or entry.get("email") or "").strip()
-    name = str(entry.get("name") or "").strip()
-    if name and addr:
-        return f"{name} <{addr}>", addr.lower()
-    return addr or name, addr.lower()
-
-
-def _maybe_decode_feishu_b64_text(raw_text: str | None, *, is_html: bool = False) -> str:
-    text = str(raw_text or "").strip()
-    if not text:
-        return ""
-    if is_html and "<" in text:
-        return text
-    if not _B64URL_ONLY_RE.match(text) or len(text) < 8:
-        return text
-    try:
-        decoded_bytes = decode_b64url_bytes(text)
-        decoded = decoded_bytes.decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return text
-    if any(ord(ch) < 32 and ch not in ("\t", "\n", "\r") for ch in decoded):
-        return text
-    return decoded
-
-
 def parse_feishu_mail_message(raw_msg: Mapping[str, Any]) -> dict[str, Any]:
-    """Parse a normalized Feishu Mail message dict (preferring ``raw`` EML via stdlib BytesParser)."""
+    """Parse a normalized Feishu Mail message dict from structured fields."""
     message_id = str(raw_msg.get("message_id") or "").strip()
     subject = str(raw_msg.get("subject") or "").strip()
-    head_from_str, head_from_email = _format_feishu_address(raw_msg.get("head_from"))
+    head_from_str, head_from_email = format_feishu_address(raw_msg.get("head_from"))
     internal_date_ms = raw_msg.get("internal_date_ms")
     if isinstance(internal_date_ms, str) and internal_date_ms.strip().isdigit():
         internal_date_ms = int(internal_date_ms.strip())
@@ -427,84 +399,22 @@ def parse_feishu_mail_message(raw_msg: Mapping[str, Any]) -> dict[str, Any]:
 
     sender = head_from_str
     sender_email = head_from_email
-    x_original_from = ""
     to_list: list[str] = []
     cc_list: list[str] = []
-    plain_parts: list[str] = []
-    html_parts: list[str] = []
     attachments: list[dict[str, str]] = []
     seen_att_names: set[str] = set()
 
-    raw_b64 = raw_msg.get("raw")
-    parsed_eml = False
-    if isinstance(raw_b64, str) and raw_b64.strip():
-        try:
-            eml_bytes = decode_feishu_raw_eml(raw_b64)
-            if eml_bytes:
-                eml = BytesParser(policy=email_policy.default).parsebytes(eml_bytes)
-                parsed_eml = True
-                eml_from = decode_mime_header(str(eml.get("From") or ""))
-                if eml_from:
-                    sender = eml_from
-                    extracted_addr = _extract_email_addr(eml_from)
-                    if extracted_addr:
-                        sender_email = extracted_addr
-                eml_orig_from = decode_mime_header(str(eml.get("X-Original-From") or ""))
-                if eml_orig_from:
-                    x_original_from = eml_orig_from
-                eml_subject = decode_mime_header(str(eml.get("Subject") or ""))
-                if eml_subject:
-                    subject = eml_subject
-                to_list = _format_address_list(
-                    [str(v) for v in (eml.get_all("To") or [])]
-                )
-                cc_list = _format_address_list(
-                    [str(v) for v in (eml.get_all("Cc") or [])]
-                )
-                for part in eml.walk():
-                    if part.is_multipart():
-                        continue
-                    content_type = str(part.get_content_type() or "").lower()
-                    disposition = str(part.get_content_disposition() or "").lower()
-                    filename = part.get_filename()
-                    if disposition == "attachment" or filename:
-                        fname = decode_mime_header(filename) if filename else ""
-                        if fname and fname not in seen_att_names:
-                            seen_att_names.add(fname)
-                            attachments.append(
-                                {
-                                    "filename": fname,
-                                    "mime_type": content_type or "application/octet-stream",
-                                }
-                            )
-                        continue
-                    payload = part.get_payload(decode=True)
-                    if not isinstance(payload, (bytes, bytearray)):
-                        continue
-                    text = _decode_bytes_with_charset(bytes(payload), part.get_content_charset())
-                    if content_type == "text/plain" and text.strip():
-                        plain_parts.append(text)
-                    elif content_type == "text/html" and text.strip():
-                        html_parts.append(text)
-        except (ValueError, LookupError, TypeError):
-            parsed_eml = False
+    body_plain = decode_feishu_b64_text(raw_msg.get("body_plain_text"), is_html=False)
+    body_html = decode_feishu_b64_text(raw_msg.get("body_html"), is_html=True)
 
-    if not parsed_eml or (not plain_parts and not html_parts):
-        fallback_plain = _maybe_decode_feishu_b64_text(raw_msg.get("body_plain_text"), is_html=False)
-        fallback_html = _maybe_decode_feishu_b64_text(raw_msg.get("body_html"), is_html=True)
-        if fallback_plain and not plain_parts:
-            plain_parts.append(fallback_plain)
-        if fallback_html and not html_parts:
-            html_parts.append(fallback_html)
-
-    if not to_list and isinstance(raw_msg.get("to"), list):
+    if isinstance(raw_msg.get("to"), list):
         for entry in raw_msg["to"]:
-            formatted, _ = _format_feishu_address(entry)
+            formatted, _ = format_feishu_address(entry)
             if formatted:
                 to_list.append(formatted)
-    if not cc_list and isinstance(raw_msg.get("cc"), list):
+    if isinstance(raw_msg.get("cc"), list):
         for entry in raw_msg["cc"]:
-            formatted, _ = _format_feishu_address(entry)
+            formatted, _ = format_feishu_address(entry)
             if formatted:
                 cc_list.append(formatted)
 
@@ -522,19 +432,8 @@ def parse_feishu_mail_message(raw_msg: Mapping[str, Any]) -> dict[str, Any]:
                     }
                 )
 
-    x_original_from_email = _extract_email_addr(x_original_from)
-    sender_emails = list(
-        dict.fromkeys(
-            addr
-            for addr in (sender_email, head_from_email, x_original_from_email)
-            if addr
-        )
-    )
-    sender_candidates = [
-        candidate
-        for candidate in (sender, sender_email, head_from_str, head_from_email, x_original_from)
-        if candidate
-    ]
+    sender_emails = [sender_email] if sender_email else []
+    sender_candidates = list(dict.fromkeys(c for c in (sender, sender_email) if c))
 
     return {
         "message_id": message_id,
@@ -548,8 +447,8 @@ def parse_feishu_mail_message(raw_msg: Mapping[str, Any]) -> dict[str, Any]:
         "to": to_list,
         "cc": cc_list,
         "attachments": attachments,
-        "body_plain_text": "\n".join(plain_parts).strip(),
-        "body_html": "\n".join(html_parts).strip(),
+        "body_plain_text": body_plain.strip(),
+        "body_html": body_html.strip(),
     }
 
 

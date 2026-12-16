@@ -121,6 +121,10 @@ def test_r4_indicators_exchange_tz_weekend_no_duplicate_and_cross_year_ytd() -> 
     assert out_ytd["chg_ytd"] == 5.0
 
 
+# Earnings dates must stay in the future: past dates are dropped from "next earnings".
+_NVDA_EARNINGS = (date.today() + timedelta(days=30)).isoformat()
+_AMD_TENTATIVE = (date.today() + timedelta(days=35)).isoformat()
+
 @pytest.mark.asyncio
 async def test_metrics_service_skips_private_and_enriches_earnings(
     monkeypatch: pytest.MonkeyPatch,
@@ -157,16 +161,16 @@ async def test_metrics_service_skips_private_and_enriches_earnings(
             return_value={
                 "ledger": {
                     "entries": {
-                        "NVDA": {"status": "confirmed", "date": "2026-12-15"},
-                        "AMD": {"status": "pending", "date": None, "tentative_date": "2026-12-20"},
+                        "NVDA": {"status": "confirmed", "date": _NVDA_EARNINGS},
+                        "AMD": {"status": "pending", "date": None, "tentative_date": _AMD_TENTATIVE},
                     }
                 }
             },
         ),
     )
     assert metrics_mod._extract_next_earnings_map(
-        {"ledger": {"entries": {"AMD": {"date": None, "tentative_date": "2026-12-20"}}}}
-    ) == {"AMD": "2026-12-20"}
+        {"ledger": {"entries": {"AMD": {"date": None, "tentative_date": _AMD_TENTATIVE}}}}
+    ) == {"AMD": _AMD_TENTATIVE}
 
     snap_calls: list[list[str]] = []
 
@@ -208,10 +212,10 @@ async def test_metrics_service_skips_private_and_enriches_earnings(
     assert res["items"]["OPENAI"]["status"] == "unlisted"
     assert res["items"]["NVDA"]["price"] == 140.0
     assert res["items"]["NVDA"]["market_cap"] == 3.4e12
-    assert res["items"]["NVDA"]["next_earnings"] == "2026-12-15"
+    assert res["items"]["NVDA"]["next_earnings"] == _NVDA_EARNINGS
     assert res["items"]["NVDA"]["rsi_14d"] is not None
     assert res["summary"]["total_count"] == 2
-    assert res["summary"]["upcoming_earnings"][0] == {"ticker": "NVDA", "date": "2026-12-15"}
+    assert res["summary"]["upcoming_earnings"][0] == {"ticker": "NVDA", "date": _NVDA_EARNINGS}
 
 
 @pytest.mark.asyncio

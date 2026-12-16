@@ -60,6 +60,7 @@ from src.dalton.colleague_outbound_guard import (
 )
 from src.dalton.database import channel_gateway as cg_db
 from src.dalton.database import weixin_multi_account as wx_db
+from src.dalton.timeparse import parse_iso_utc
 from src.server.database.pool import get_db_connection
 from src.server.models.chart_layer import LayerRef
 from src.server.services import headless_browser as _headless_browser
@@ -95,21 +96,6 @@ def _utc_now() -> datetime:
 def _iso_utc(dt: datetime | None = None) -> str:
     value = dt or _utc_now()
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def _parse_iso_utc(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    cleaned = raw.strip()
-    if cleaned.endswith("Z"):
-        cleaned = cleaned[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(cleaned)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
 
 
 def _infer_platform_from_target(target_address: str | None) -> str | None:
@@ -579,7 +565,7 @@ async def expire_stale_pending_chart_snapshots(
                             continue
                         item = dict(raw)
                         if str(item.get("status") or "").strip().lower() == "pending":
-                            pending_dt = _parse_iso_utc(
+                            pending_dt = parse_iso_utc(
                                 item.get("pending_since") or item.get("updated_at")
                             )
                             if pending_dt is None or pending_dt <= cutoff:

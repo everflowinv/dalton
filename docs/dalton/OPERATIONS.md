@@ -799,15 +799,15 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
 ## 9. 飞书邮件切流
 
-本节用于 Everflow 生产环境把晨晚报（`market-digest`）的卖方邮件来源从 Gmail 切到属主本人的飞书邮箱。切换开关是后端 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND`：
+本节用于 Everflow 生产环境把晨晚报（`market-digest`）的卖方与 FUNDA 邮件来源从 Gmail 切到飞书个人与公共两个邮箱（2027 年 1 月前完成切换）。切换开关是后端 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND`：
 
 | 取值 | 正式晨晚报的邮件来源 | 用途 |
 |---|---|---|
-| `shadow_compare_user_only` | Gmail | 切流前的影子对账（shadow compare）：正式稿照常读 Gmail，另外读一遍飞书邮箱并逐封比对，比对结果不进正式稿 |
-| `feishu_user_only` | 属主本人飞书邮箱 | 切流后的生产模式 |
-| `legacy_gws` | Gmail | 不做影子对账的原始模式 |
+| `shadow_compare` | Gmail | 当前影子运行模式：正式稿读 Gmail，同时扫描属主个人（`user`）与公共（`public`）两个飞书邮箱并写影子报告供参考 |
+| `feishu_mail` | 属主个人与公共两个飞书邮箱 | 切流后的双邮箱生产模式 |
+| `legacy_gws` | Gmail | 纯 Gmail 回退模式 |
 
-公共邮箱获批后的路线是 `feishu_user_prod_plus_public_shadow`（正式稿继续读个人飞书邮箱，公共邮箱做影子对账）→ 双邮箱生产模式 `feishu_mail`。这条路线需要配置 `DALTON_FEISHU_PUBLIC_MAILBOX_ID`，探针的 `--backend` 取值也不同，具体步骤在公共邮箱获批时补写。各取值的完整含义见 [google-workspace-official.md](./features/google-workspace-official.md) §7.4。
+其他过渡或局部回退取值（如 `legacy_gws_plus_feishu_public`）的完整含义见 [google-workspace-official.md](./features/google-workspace-official.md) §7.4，结构化读取与切流设计见 [feishu-mail-no-raw.md](./design/feishu-mail-no-raw.md)。
 
 以下命令都在生产 checkout 根目录执行。每个新终端先加载环境变量，并从研究宿主的 LaunchAgent 配置读出研究目录、研究代码目录和 Python：
 
@@ -821,44 +821,46 @@ RESEARCH_PY="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$RH_PLIST
 
 下面两条探针命令都带 `--research-home "$RESEARCH_HOME"`，保证它们和研究宿主读写同一个目录。
 
-### 9.1 什么算一个绿班次
+### 9.1 飞书双邮箱影子班次验收标准
 
-每个班次跑完影子对账后，宿主机写两份文件：
+每个班次跑完影子扫描后，宿主机写入两份文件：
 
-- **对账报告**：`$RESEARCH_HOME/state/mail-ingest/shadow_reports/shadow_<日期>_<AM|PM>_<执行编号>.json`。
-- **裁决文件**（verdict，探针以它为准）：`$RESEARCH_HOME/state/mail-ingest/shadow_verdicts/verdict_<执行编号>.json`。
+- **影子报告**：`$RESEARCH_HOME/state/mail-ingest/shadow_reports/shadow_<日期>_<AM|PM>_<执行编号>.json`。
+- **裁决文件**（探针读取）：`$RESEARCH_HOME/state/mail-ingest/shadow_verdicts/verdict_<执行编号>.json`。
 
-一个班次算绿，要同时满足：
+切流以飞书自身能完整读出邮件内容为准，现有影子对账报告保留作参考。单个班次通过验收需同时满足：
 
-1. 该班次的定时任务执行状态是 `completed`。
-2. 裁决文件里 `verdict` 是 `"green"`，`ok`、`all_green`、`report_written` 都是 `true`，`report_sha256` 与对账报告一致。
-3. 对账报告里 `all_green`、`shift_succeeded`、`shadow_scan_complete`、`prod_scan_complete` 都是 `true`，两边都没有未配对的邮件、读取失败或重复冲突，`rules_version` 是当前版本。
+1. 定时任务执行状态为 `completed`，影子报告里 `ingest_backend` 为 `"shadow_compare"`、`shift_succeeded` 为 `true`、`shadow_scan_complete` 为 `true`。
+2. `shadow_coverage.mailboxes` 同时包含 `user`（个人）与 `public`（公共）两个邮箱，两者 `more_unfetched` 均为 `false`。
+3. 飞书失败读取数为 `0`（报告中 `failed_reads` 与 `shadow_coverage.failed_reads` 均为 `0`，零 `empty_body`、`missing_internal_date`、`get_message_failed` 及代理接口报错），邮件正文非空且附件可正常读取。
 
-探针把每个班次是否算绿写在 `shifts[].eligible_green`，不绿的原因写在 `shifts[].reasons`（来自裁决文件的 `reason` 和 `all_green_reasons`）。常见原因：
+排查异常时核对影子报告里的 `shadow_coverage.read_error_codes`、`all_green_reasons` 与探针输出的 `shifts[].reasons`：
 
-- `shadow_epoch_check_failed:<异常类型>:<原因码>(status=…;detail=…)`：对账结束前核对飞书授权失败，例如 `token_refresh_failed`。
-- `integration_epoch_revoked`：属主的飞书授权已失效或换了账号。
-- `shadow_scan_failed:<异常类型>:<原因码>(…)`：扫描飞书邮箱时代理返回失败，例如 `mailbox_not_allowed`、`http_503`、`feishu_<错误号>`。
-- `shadow_duplicate_message_conflict`：同一封飞书邮件读到两份内容不一致的副本。
-- `execution_failed`、`missing_shadow_report`、`shadow_verdict_missing`：班次本身没跑完，或报告、裁决文件没写下来。
+- `empty_body`、`missing_internal_date`：飞书结构化字段缺少正文或收件时间。
+- `shadow_read_failed`、`get_message_failed`：拉取单封飞书邮件失败或触发连续失败熔断。
+- `shadow_scan_failed:<异常类型>:<原因码>(…)`：扫描飞书邮箱时代理报错，例如 `mailbox_not_allowed`、`http_503`、`feishu_<错误号>`。
+- `shadow_epoch_check_failed:<异常类型>:<原因码>(status=…;detail=…)`、`integration_epoch_revoked`：飞书授权核验失败、已失效或更换了账号。
+- `shadow_duplicate_message_conflict`：同一封飞书邮件读到两份内容冲突的副本。
+- `execution_failed`、`missing_shadow_report`、`shadow_verdict_missing`、`formal_snapshot_undecodable`：班次异常结束、报告或裁决文件缺失，或正式稿损坏。
 
-正式稿无法解码、又没有可用备份时，这个班次以 `formal_snapshot_undecodable` 失败，原文件原样保留，这个班次不算绿。
+报告里若只出现 Gmail 与飞书双侧差异项（如 `prod_only_messages`、`feishu_only_messages`、`body_hash_diff`、`image_count_diff`、`source_type_mismatch`），留作参考即可，按上述三条飞书读取健康条件判定通过。
 
 ### 9.2 切流前置条件
 
-1. `DALTON_MAIL_INGEST_BACKEND=shadow_compare_user_only` 已经在生产运行，属主飞书邮箱在网页上显示已连接，晨报、晚报两条定时任务都处于启用状态。
-2. **连续 6 个绿班次**：
+1. `DALTON_MAIL_INGEST_BACKEND=shadow_compare` 已在生产运行，`DALTON_FEISHU_PUBLIC_MAILBOX_ID` 已配置，属主飞书邮箱在网页显示已连接，晨报（`AM`）与晚报（`PM`）两条定时任务均处于启用状态。
+2. **连续 2 个班次验收**（覆盖早、晚两条定时日程各至少 1 次）：
 
    ```bash
    .venv/bin/python scripts/dalton/ops/gws_migration_probe.py mail-shadow-streak \
-     --backend shadow_compare_user_only --research-home "$RESEARCH_HOME"
+     --backend shadow_compare --required 2 --research-home "$RESEARCH_HOME"
    ```
 
    - 交易所休市、当天不开班的日期用 `--holiday YYYY-MM-DD` 逐个传入。
-   - 通过：退出码 `0`，`ready_for_cutover: true`，输出的 `schedules` 同时列出 `AM` 和 `PM` 两条定时任务，`shifts` 末尾 6 项的 `eligible_green` 都是 `true`。
-   - 退出码 `2` 表示还没攒够，按 `shifts[].reasons` 排查后继续观察。
+   - 核对输出的 `schedules` 同时列出 `AM` 与 `PM` 两条定时任务，`shifts` 末尾连续 2 项覆盖 `AM` 与 `PM` 各至少 1 次且对应班次状态为 `completed`。
+   - 探针按双侧全绿口径返回退出码（双侧完全一致时退出码 `0`、`ready_for_cutover: true`；存在双侧差异项时退出码 `2`）。核对末尾 2 个班次对应的 `$RESEARCH_HOME/state/mail-ingest/shadow_reports/shadow_<日期>_<AM|PM>_<执行编号>.json`，确认两班均满足 §9.1 的三条飞书读取健康条件。
+3. 以上两项满足后进入 §9.3 切流。影子模式下飞书邮件只做扫描、不归档，邮件内容的人工抽查放在切流后首个班次（§9.4 第 3 项）。
 
-### 9.3 切换步骤（Gmail → 飞书）
+### 9.3 切换步骤（`shadow_compare` → `feishu_mail`）
 
 1. **暂停晨报、晚报两条定时任务**：管理员在网页「自动化」面板逐条点击「暂停」，以接口返回的 `status: "paused"` 为准。
 2. **排空在途班次**：
@@ -868,43 +870,43 @@ RESEARCH_PY="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$RH_PLIST
      --target mail --wait-seconds 600 --research-home "$RESEARCH_HOME"
    ```
 
-   - 命令从 `.env` 的 `DALTON_MARKET_DIGEST_AM_AUTOMATION_ID`、`DALTON_MARKET_DIGEST_PM_AUTOMATION_ID` 读取两条任务的编号，`echo "${DALTON_MARKET_DIGEST_AM_AUTOMATION_ID:+am_set} ${DALTON_MARKET_DIGEST_PM_AUTOMATION_ID:+pm_set}"` 输出 `am_set pm_set` 即两条都在；缺哪条就用 `--automation-id <编号>` 把两条都传上（晨报、晚报各一次）。
-   - 通过：退出码 `0`、`drained: true`。退出码 `2` 表示还有班次在跑，保持暂停，等它结束后重跑本步。
-3. **补齐去重键**：把已从 Gmail 入库的邮件登记到去重表，飞书第一个班次回看 48 小时时会跳过这些邮件：
+   - 命令从 `.env` 的 `DALTON_MARKET_DIGEST_AM_AUTOMATION_ID`、`DALTON_MARKET_DIGEST_PM_AUTOMATION_ID` 读取两条任务的编号，`echo "${DALTON_MARKET_DIGEST_AM_AUTOMATION_ID:+am_set} ${DALTON_MARKET_DIGEST_PM_AUTOMATION_ID:+pm_set}"` 输出 `am_set pm_set` 即两条齐全；缺哪条就用 `--automation-id <编号>` 把晨报、晚报各传一次。
+   - 通过：退出码 `0`、`drained: true`。退出码 `2` 表示仍有在途班次，保持暂停待结束后重跑本步。
+3. **补齐去重键**：把已从 Gmail 入库的邮件登记到去重表，飞书首个班次回看 48 小时时自动跳过这些邮件：
 
    ```bash
    DALTON_RESEARCH_HOME="$RESEARCH_HOME" DALTON_RESEARCH_CODE="$RESEARCH_CODE" "$RESEARCH_PY" \
      "$RESEARCH_CODE/skills/market-digest/scripts/market_digest_cli.py" --json backfill-dedupe-keys
    ```
 
-   - 通过：`ok: true`，`errors` 和 `retryable_errors` 都是 `0`。`retryable_errors` 大于 `0` 时稍后重跑本步，命令可以重复执行。
-4. **改开关并重建后端容器**：把 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND` 改为 `feishu_user_only`，按 §2 重建 `backend`：
+   - 通过：`ok: true`，`errors` 和 `retryable_errors` 均为 `0`。`retryable_errors` 大于 `0` 时稍后重跑本步，命令可幂等重复执行。
+4. **改开关并重建后端容器**：把 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND` 改为 `feishu_mail`，按 §2 重建 `backend`：
 
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --force-recreate backend
    ```
 
-   宿主机服务同时接受两种模式，切换时只改后端。
-5. **恢复两条定时任务**：在「自动化」面板逐条点击「恢复」，以返回的 `status: "active"` 为准。等下一个班次自动运行，不手动触发。
+   宿主机服务按后端下发的模式运行，切换时只需重建 `backend`。
+5. **恢复两条定时任务**：在「自动化」面板逐条点击「恢复」，以返回的 `status: "active"` 为准，等待下一个定时班次自动运行。
 
 ### 9.4 切换后核对
 
-1. 后端已生效的模式：
+1. 核对后端已生效的模式：
 
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec backend printenv DALTON_MAIL_INGEST_BACKEND
    ```
 
-   输出 `feishu_user_only`。
-2. 第一个班次跑完后，「自动化」面板里这个班次的状态是 `completed`。这个班次没有新邮件时，正式稿可以保持不变。
-3. 班次写了新的正式稿 `$RESEARCH_HOME/skills/market-digest/output/digest_<日期>_<AM|PM>.json` 时，里面的 `mail_commit.ingest_backend` 是 `feishu_user_only`。
+   输出 `feishu_mail`。
+2. 首个班次跑完后，核对「自动化」面板里该班次状态为 `completed`（当班无新邮件时正式稿保持原状）。
+3. 首个班次跑完后，由 lead 人工抽查：先在飞书两个邮箱里看本班时间窗内应入库的邮件，再对照正式稿 `$RESEARCH_HOME/skills/market-digest/output/digest_<日期>_<AM|PM>.json`（`mail_commit.ingest_backend` 为 `feishu_mail`）、归档结构化 `.json`（`$RESEARCH_HOME/state/funda-ai/originals/*.json`），确认这些邮件都已收进、正文与发件人完整、图片在图片库里能打开。FUNDA 事务邮件（如登录验证码、账单通知）在正式稿里显示为 `research_eligible: false`、主题「FUNDA AI 非研究邮件（已排除）」；本班没有新邮件或没有事务邮件时，对应抽查顺延到有样本的班次。发现漏收或内容缺失时按 §9.5 回退到 `shadow_compare`。
 
-切换生效后进入 **14 天观察期**，期间至少要有 18 个正常班次。观察期内每天看一次班次状态与推送；出现失败班次时按 §9.5 判断是否切回。
+切换生效后进入 **14 天观察期**（期间至少覆盖 18 个正常班次）。观察期内每天查看班次状态与推送；遇异常班次按 §9.5 判断是否回退。
 
-### 9.5 切回 Gmail
+### 9.5 回退步骤（`feishu_mail` → `shadow_compare` / `legacy_gws`）
 
-1. 按 §9.3 第 1、2 步暂停并排空。
-2. 把 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND` 改为 `shadow_compare_user_only`（切回 Gmail 并继续影子对账）或 `legacy_gws`，按 §9.3 第 4 步重建 `backend`。
-3. 按 §9.3 第 5 步恢复定时任务，再按 §9.4 第 1、2 步核对：模式是切回后的取值，班次状态是 `completed`。
+1. 按 §9.3 第 1、2 步暂停两条定时任务并排空在途班次。
+2. 把 `.env` 里的 `DALTON_MAIL_INGEST_BACKEND` 改为 `shadow_compare`（切回 Gmail 正式稿并继续双邮箱飞书影子扫描）或 `legacy_gws`（纯 Gmail），按 §9.3 第 4 步重建 `backend`。
+3. 按 §9.3 第 5 步恢复定时任务，再按 §9.4 第 1、2 步核对：环境变量为切回后的取值，首个班次状态为 `completed`。
 
-切回后，Gmail 拉到的邮件如果已经由飞书入库，只补打 Gmail 标签，不再重复入库，也不进正式稿。再次切流前按 §9.2 重新攒满 6 个绿班次，只数切回时间之后运行的班次（`shifts[]` 里每项带有班次日期和计划时间）：切换期间一个班次都没跑时，探针会把切换前的绿班次接着算进来。
+切回后，Gmail 拉到已由飞书入库的邮件时只补打 Gmail 标签并自动去重。再次切流前按 §9.2 重新验证切回时间之后运行的连续 2 个班次（覆盖早、晚各至少 1 次，按 `shifts[]` 里的班次日期与计划时间核对）。

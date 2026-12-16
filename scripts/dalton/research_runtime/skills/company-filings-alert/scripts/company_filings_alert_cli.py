@@ -25,19 +25,11 @@ except ImportError:  # enrichment is optional; the scan still reports form/date
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
 
-def _resolve_research_roots(default_code_root: Path) -> tuple[Path, Path]:
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code_root.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    return code_root, home_root
+if str(SKILL_DIR.parent.parent) not in sys.path:
+    sys.path.insert(0, str(SKILL_DIR.parent.parent))
+from research_roots import resolve_research_roots  # noqa: E402
 
-
-CODE_ROOT, DATA_ROOT = _resolve_research_roots(SKILL_DIR.parent.parent)
+CODE_ROOT, DATA_ROOT = resolve_research_roots(SKILL_DIR.parent.parent)
 FINDATA_SKILL = CODE_ROOT / "skills" / "findata-analyst"
 CN_HK_SKILL = CODE_ROOT / "skills" / "cn-hk-findata"
 STATE_DIR = DATA_ROOT / "state" / "company-filings-alert"

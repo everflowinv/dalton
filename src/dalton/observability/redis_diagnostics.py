@@ -36,6 +36,7 @@ import redis.exceptions as redis_exceptions
 from redis.asyncio.connection import BlockingConnectionPool, Connection
 
 from src.dalton.settings import get_redis_diag_ops_dir, is_redis_diagnostics_enabled
+from src.dalton.timeparse import parse_iso_utc
 from src.utils.concurrency import cancel_and_join
 
 logger = logging.getLogger(__name__)
@@ -1403,18 +1404,6 @@ class RedisDiagnosticsService:
                 pass
 
 
-def _parse_iso_utc(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.strip())
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        return dt.astimezone(UTC)
-    except ValueError:
-        return None
-
-
 def evaluate_cluster_alerts(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Evaluate cluster-wide P1 / P2 / P3 alerts from an aggregated summary."""
     alerts: list[dict[str, Any]] = []
@@ -1508,7 +1497,7 @@ def aggregate_redis_diagnostics(
         try:
             loaded = json.loads(server_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                written_dt = _parse_iso_utc(loaded.get("written_at") or loaded.get("updated_at"))
+                written_dt = parse_iso_utc(loaded.get("written_at") or loaded.get("updated_at"))
                 if written_dt is not None and (now_dt - written_dt).total_seconds() <= stale_server_seconds:
                     server_data = loaded
         except Exception:
@@ -1522,7 +1511,7 @@ def aggregate_redis_diagnostics(
                 loaded = json.loads(wf.read_text(encoding="utf-8"))
                 if not isinstance(loaded, dict):
                     raise ValueError("not a dict")
-                updated_dt = _parse_iso_utc(loaded.get("updated_at"))
+                updated_dt = parse_iso_utc(loaded.get("updated_at"))
                 if updated_dt is None:
                     raise ValueError("missing updated_at")
                 if (now_dt - updated_dt).total_seconds() > stale_worker_seconds:

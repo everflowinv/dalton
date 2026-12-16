@@ -18,7 +18,6 @@ Run through scripts/tmtb_alphaengine_sync.sh (uses explicit GEMINI_API_KEY from 
 import argparse
 import importlib.util
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -29,19 +28,11 @@ from pathlib import Path
 _DEFAULT_CODE_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _resolve_research_roots(default_code_root: Path = _DEFAULT_CODE_ROOT) -> tuple[Path, Path]:
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code_root.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    return code_root, home_root
+if str(_DEFAULT_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DEFAULT_CODE_ROOT))
+from research_roots import resolve_research_roots  # noqa: E402
 
-
-CODE_ROOT, DATA_ROOT = _resolve_research_roots()
+CODE_ROOT, DATA_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)
 WORKSPACE = DATA_ROOT
 SKILL_SCRIPT = CODE_ROOT / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
 STATE_DIR = DATA_ROOT / "state" / "tmtb-alphaengine"
