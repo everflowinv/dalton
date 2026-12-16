@@ -24,11 +24,7 @@ class Tuning:
 
 
 async def remember_picks(
-    thread_id: str,
-    *,
-    model: Pick | None,
-    effort: Pick | None,
-    conn=None,
+    thread_id: str, *, model: Pick | None, effort: Pick | None, conn=None
 ) -> Tuning | None:
     """A newer edit wins independently for each field. Return the saved
     settings for the feed when either field changed. Leave updated_at

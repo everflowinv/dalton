@@ -25,6 +25,7 @@ import pytest
 
 from src.server.database.conversation.thread_settings import Pick, Tuning, remember_picks
 from src.server.handlers.chat.thread_picks import ThreadPicks
+# DALTON-HOOK(test-autospec): remember_picks / begin_run doubles use create_autospec.
 
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.report_back.handoff.carry import PriorAttempt
@@ -153,7 +154,7 @@ async def _run_to_sentinel(
         ),
         patch(
             f"{AGENT_RUN}.begin_run",
-            new=create_autospec(agent_run_mod.begin_run),
+            new=create_autospec(agent_run_mod.begin_run),  # DALTON-HOOK(test-autospec)
         ) as mock_begin_run,
         # Admission is ledger-driven (v4 2.4c) and not under test here.
         patch(
@@ -174,7 +175,7 @@ async def _run_to_sentinel(
         patch(f"{AGENT_RUN}.BackgroundRegistryStore") as mock_reg_store_cls,
         patch(
             "src.server.handlers.chat.thread_picks.remember_picks",
-            new=keep if keep is not None else create_autospec(remember_picks, return_value=None),
+            new=keep if keep is not None else create_autospec(remember_picks, return_value=None),  # DALTON-HOOK(test-autospec)
         ),
     ):
         mock_setup.agent_config = MagicMock()
@@ -374,7 +375,7 @@ async def test_refinement_fires_before_session_completes():
 async def test_a_named_model_is_kept_only_once_the_turn_is_admitted(admitted):
     """A send refused at START leaves the thread on the model it had."""
 
-    keep = create_autospec(remember_picks, return_value=None)
+    keep = create_autospec(remember_picks, return_value=None)  # DALTON-HOOK(test-autospec)
     named = Pick("m-a", seen="m-pin")
     wm = _make_workspace_manager(has_ready=True, observed_state=None)
     await _run_to_sentinel(
@@ -420,7 +421,7 @@ async def test_only_a_hand_off_keeps_explicit_effort_in_start(
     )
     conn = object()
     picks = ThreadPicks.for_send(request, {"reasoning_effort": "low"}, dispatched=dispatched)
-    keep = create_autospec(remember_picks, return_value=Tuning(model, effort or "low", False))
+    keep = create_autospec(remember_picks, return_value=Tuning(model, effort or "low", False))  # DALTON-HOOK(test-autospec)
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         events = await _run_to_sentinel(
             request,
@@ -457,7 +458,7 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
     send of the user's own is not held to the running turn's model."""
     from src.server.handlers.chat.request_prep import HandOffSteered
 
-    keep = create_autospec(remember_picks, return_value=Tuning("m-a", None, False))
+    keep = create_autospec(remember_picks, return_value=Tuning("m-a", None, False))  # DALTON-HOOK(test-autospec)
     named = Pick("m-a", seen="m-pin")
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         await _run_to_sentinel(
@@ -495,7 +496,7 @@ async def test_a_turn_nobody_started_starts_on_the_setup_token_the_user_stored(t
         setattr(request, field, value)
     config = _make_config()
     config.claude_code_admitted = Admitted("stored_token", "stored_token")
-    keep = create_autospec(remember_picks, return_value=None)
+    keep = create_autospec(remember_picks, return_value=None)  # DALTON-HOOK(test-autospec)
     named = Pick("m-a", seen="m-pin")
     await _run_to_sentinel(
         request, _make_workspace_manager(has_ready=True, observed_state=None),

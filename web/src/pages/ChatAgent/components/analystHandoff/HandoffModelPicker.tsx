@@ -82,6 +82,7 @@ export function HandoffModelPicker({
         className="tap-target inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg [--tap-target-h:2rem] border border-(--color-border-default) bg-(--color-bg-subtle) px-2 py-1 text-xs font-medium text-(--color-text-primary) hover:bg-(--color-bg-tag) aria-expanded:bg-(--color-bg-tag) disabled:cursor-default disabled:opacity-60"
       >
         <span className="sr-only">{t('chat.analystCard.selectModel')}</span>
+        {/* DALTON-HOOK(antigravity-series): series-aware name, level label and picker props below */}
         <MarkedModelName
           provider={current ? metadata[current]?.provider : undefined}
           name={ag.displayName}
@@ -106,6 +107,7 @@ export function HandoffModelPicker({
           payer: inherited ? payers[inherited] : undefined,
         }}
         {...list}
+        // DALTON-HOOK(antigravity-series): series-aware recents, pick handler and tuning
         recent={ag.recent}
         recentLabel={t('chat.modelSelector.current')}
         onManage={() => navigate('/settings?tab=model')}
