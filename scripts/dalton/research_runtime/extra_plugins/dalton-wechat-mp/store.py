@@ -70,15 +70,11 @@ def compute_consecutive_failure_days(failure_dates: list[str], reference_date: s
 
 
 def resolve_research_roots(default_code_root: Path = _DEFAULT_CODE_ROOT) -> tuple[Path, Path]:
-    raw_code = os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-    raw_home = os.environ.get("DALTON_RESEARCH_HOME", "").strip()
-    code_root = Path(raw_code).expanduser().resolve() if raw_code else default_code_root.resolve()
-    home_root = (
-        Path(raw_home).expanduser().resolve()
-        if raw_home
-        else (Path.home() / "Library" / "Application Support" / "Everflow" / "research")
-    )
-    return code_root, home_root
+    if str(_DEFAULT_CODE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_DEFAULT_CODE_ROOT))
+    from research_roots import resolve_research_roots as _shared_resolve
+
+    return _shared_resolve(default_code_root)
 
 
 def now_iso() -> str:

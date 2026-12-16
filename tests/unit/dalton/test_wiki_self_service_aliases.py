@@ -40,6 +40,7 @@ def _install_test_skill(code_root: Path, aliases: dict[str, Any]) -> Path:
     skill_dir = code_root / "skills" / "company-wiki"
     scripts_dir = skill_dir / "scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_REAL_CLI_PATH.parents[3] / "research_roots.py", code_root / "research_roots.py")
     shutil.copyfile(_REAL_CLI_PATH, scripts_dir / "company_wiki_cli.py")
     cfg_path = skill_dir / "config.json"
     cfg_path.write_text(
