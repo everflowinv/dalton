@@ -18,7 +18,11 @@ interface DaltonMarketLocationState {
 }
 
 export function shouldShowDaltonWatchlist(searchParams: URLSearchParams): boolean {
-  return isDaltonBuild && !readMarketViewRoute(searchParams).symbol;
+  return (
+    isDaltonBuild
+    && !readMarketViewRoute(searchParams).symbol
+    && !searchParams.get('layout')?.trim()
+  );
 }
 
 export function shouldConsumeMarketRouteParam(key: string): boolean {
@@ -79,7 +83,7 @@ export function syncDaltonMarketTimeframeParam(
   if (!isDaltonBuild || !timeframe) return;
   setSearchParams(
     (prev) => {
-      if (!prev.has('symbol')) return prev;
+      if (!prev.has('symbol') || prev.has('layout')) return prev;
       const next = new URLSearchParams(prev);
       if (next.get('tf') === timeframe) return prev;
       next.set('tf', timeframe);

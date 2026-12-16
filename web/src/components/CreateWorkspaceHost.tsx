@@ -1,4 +1,4 @@
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useIsMutating } from '@tanstack/react-query';
 // DALTON-HOOK(settings-reorg): mount ComputersDialogHost lazily in place when a Dalton page without its own host opens the Computers dialog.
@@ -17,6 +17,15 @@ const CreateWorkspaceModal = lazy(withCopy(() => import('@/pages/ChatAgent/compo
 const ComputersDialogHost = lazy(withCopy(() => import('@/pages/ChatAgent/components/ComputersDialogHost'), [
   'filePanel', 'settings', 'setup',
 ]));
+
+/** Keep the opening form visible while the workspace dialog and its copy load. */
+export function CreateWorkspaceDialog(props: ComponentProps<typeof CreateWorkspaceModal>) {
+  return (
+    <Suspense fallback={null}>
+      <CreateWorkspaceModal {...props} />
+    </Suspense>
+  );
+}
 
 type OpenCreateWorkspace = (opener?: HTMLElement | null) => void; // DALTON-HOOK(dialog-focus-return): the click handler names its control
 
@@ -91,9 +100,7 @@ export function CreateWorkspaceHost({ children }: { children: ReactNode }) {
     <OpenCreateWorkspace.Provider value={openDialog}>
       {children}
       {open && (
-        <Suspense fallback={null}>
-          <CreateWorkspaceModal isOpen returnFocusTo={opener} onClose={() => setOpen(false)} onCreate={createWorkspace} onComplete={openCreated} />
-        </Suspense>
+        <CreateWorkspaceDialog isOpen returnFocusTo={opener} onClose={() => setOpen(false)} onCreate={createWorkspace} onComplete={openCreated} />
       )}
       {/* DALTON-HOOK(settings-reorg): render ComputersDialogHost in place on pages without their own host */}
       <FallbackComputersHost />

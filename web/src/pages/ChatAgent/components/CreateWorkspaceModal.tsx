@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useEffect, useId } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { X, Upload, FileText, CheckCircle2, Circle, AlertCircle } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Loader } from '@/components/ui/loader';
 import { buttonSlot } from '@/components/ui/button-class';
 // DALTON-HOOK(workspace-dedup): non-fatal toast when coverage unit auto-registration fails
@@ -40,6 +41,8 @@ import './CreateWorkspaceModal.css';
 
 interface CreateWorkspaceModalProps {
   isOpen: boolean;
+  /** From a picker, create and select without leaving the enclosing form. */
+  pickerTrigger?: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onCreate: (data: NewWorkspace) => Promise<Workspace>;
   /** Called with the created workspace once the modal is done with it. */
@@ -47,6 +50,8 @@ interface CreateWorkspaceModalProps {
   // DALTON-HOOK(mobile-web): where focus returns on close when the opener never took focus (Safari clicks)
   // DALTON-HOOK(dialog-focus-return): the control the click handler names; it outranks what holds focus when the dialog opens
   returnFocusTo?: HTMLElement | null;
+  // DALTON-HOOK(workspace-dedup): close enclosing dialog when navigating to an existing duplicate workspace
+  onLeave?: () => void;
 }
 
 type Phase = 'form' | 'progress';
@@ -64,26 +69,26 @@ type FormRefusal =
 /**
  * CreateWorkspaceModal.
  *
- * Without queued files, creation opens the workspace immediately. Queued
+ * A picker selects the workspace immediately. Standalone, queued
  * uploads wait for the computer to start and the workspace folder to attach.
  * With more than one computer the user picks which one the folder goes on;
  * with one there is nothing to pick and the server uses the primary. A
  * computer still being prepared takes no workspace, so it cannot be picked,
  * and the form waits while it is the target.
  */
-function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, returnFocusTo = null }: CreateWorkspaceModalProps) {
+function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTrigger, returnFocusTo = null, onLeave }: CreateWorkspaceModalProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   // DALTON-HOOK(mobile-web): avoid forcing software keyboard open on mount on mobile
   const isMobile = useIsMobile();
 
-  // Lock body scroll while modal is open
+  // The picker uses Dialog, which locks scrolling itself.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || pickerTrigger) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
-  }, [isOpen]);
+  }, [isOpen, pickerTrigger]);
 
   // Form state
   const [name, setName] = useState('');
@@ -110,6 +115,8 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, returnFoc
   const [refusal, setRefusal] = useState<FormRefusal | null>(null);
   const openComputers = useOpenComputers();
   const [pickedComputerId, setPickedComputerId] = useState<string | null>(null);
+  const nameFieldId = useId();
+  const descriptionFieldId = useId();
   const computerFieldId = useId();
   // DALTON-HOOK(mobile-web): dialog container ref, name input ref (imperative desktop focus so opener is captured before focus moves), and title id for aria-labelledby
   const modalRef = useRef<HTMLDivElement>(null);
@@ -383,8 +390,10 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, returnFoc
   };
 
   // DALTON-HOOK(workspace-dedup): default form submit runs company dedup check
-  const handleSubmit = async (e: React.FormEvent | Event) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // A portal still bubbles the submit to the form that opened the picker.
+    if (pickerTrigger) e.stopPropagation();
     await submitCreate(false);
   };
 
@@ -659,6 +668,274 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, returnFoc
   }
 
   // =========== FORM PHASE ===========
+  const form = (
+    <form onSubmit={handleSubmit}>
+      {/* Name */}
+      <div className="cwm-field">
+        <label className="cwm-label" htmlFor={nameFieldId}>
+          {t('workspace.workspaceName')} <span className="cwm-label-required">*</span>
+        </label>
+        <Input
+          // DALTON-HOOK(mobile-web): focus imperatively in the standalone dialog effect on desktop so document.activeElement still points to the opener when the modal opens
+          ref={nameInputRef}
+          id={nameFieldId}
+          aria-required="true"
+          readOnly={submitting}
+          type="text"
+          value={name}
+          onChange={(e) => {
+            const nextName = clampWorkspaceName(e.target.value);
+            setName(nextName);
+            // DALTON-HOOK(workspace-dedup): keep tracked name current, clear dedup/suggestion refusal, skip choice & unedited prefill on edit
+            latestNameRef.current = nextName;
+            if (nextName !== name) {
+              skipCoverageRegistrationRef.current = false;
+            }
+            if (refusal?.kind === 'companyExists' || refusal?.kind === 'coverageSuggestion') setRefusal(null);
+            if (coveragePrefilled && !coverageUserEditedRef.current) {
+              setCoverageKind('none');
+              setCoverageTicker('');
+              setCoverageDisplayName('');
+              setCoveragePrefilled(false);
+            }
+          }}
+          placeholder={t('workspace.enterWorkspaceName')}
+          className="w-full"
+          style={{
+            backgroundColor: 'var(--color-shell-fill, var(--color-bg-card))',
+            border: '1px solid var(--color-shell-edge, var(--color-border-muted))',
+            color: 'var(--color-text-primary)',
+          }}
+          autoFocus={!isMobile && Boolean(pickerTrigger)}
+        />
+      </div>
+
+      {/* DALTON-HOOK(workspace-dedup): workspace coverage type, ticker, and display name fields (hidden when disabled or external member) */}
+      {coverageUnitsEnabled && (
+        <CoverageUnitFields
+          coverageKind={coverageKind}
+          ticker={coverageTicker}
+          displayName={coverageDisplayName}
+          prefilled={coveragePrefilled}
+          disabled={submitting}
+          onChangeKind={(next) => {
+            coverageUserEditedRef.current = true;
+            if (next !== 'none') skipCoverageRegistrationRef.current = false;
+            setCoveragePrefilled(false);
+            setCoverageKind(next);
+          }}
+          onChangeTicker={(next) => {
+            coverageUserEditedRef.current = true;
+            setCoveragePrefilled(false);
+            setCoverageTicker(next);
+          }}
+          onChangeDisplayName={(next) => {
+            coverageUserEditedRef.current = true;
+            setCoveragePrefilled(false);
+            setCoverageDisplayName(next);
+          }}
+        />
+      )}
+
+      <div className="cwm-field">
+        <label className="cwm-label" htmlFor={descriptionFieldId}>
+          {t('common.description')} <span className="cwm-label-optional">{t('common.optional')}</span>
+        </label>
+        <textarea
+          id={descriptionFieldId}
+          readOnly={submitting}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder={t('workspace.enterWorkspaceDesc')}
+          rows={3}
+          data-slot="input"
+          className="cwm-textarea"
+        />
+      </div>
+
+      {choosesComputer && (
+        <div className="cwm-field">
+          <label className="cwm-label" htmlFor={computerFieldId}>
+            {t('computer.computerLabel', 'Computer')}
+          </label>
+          <Select
+            id={computerFieldId}
+            value={target?.computer_id ?? ''}
+            onChange={(e) => setPickedComputerId(e.target.value)}
+            disabled={submitting}
+          >
+            {computers.map((c) => (
+              <option key={c.computer_id} value={c.computer_id} disabled={!takesWorkspaces(c)}>
+                {computerOptionLabel(t, c, sourceOf(c))}
+              </option>
+            ))}
+          </Select>
+          <div className="cwm-field-hint">
+            {t(
+              'computer.computerHint',
+              'Workspaces on one computer share its disk and start and stop together.',
+            )}
+          </div>
+        </div>
+      )}
+
+      {preparingTarget && (
+        <div className="cwm-notice" role="status">
+          <span aria-hidden="true" className="cwm-notice-glyph">
+            <Loader size={12} className="text-(--color-accent-primary)" />
+          </span>
+          <span>
+            {t(
+              'computer.prepare.blocksWorkspace',
+              "{{name}} is being prepared. You can create a workspace on it once it's ready.",
+              { name: preparingTarget.name },
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* File dropzone */}
+      {!pickerTrigger && (
+        <div className="cwm-dropzone-wrapper">
+          <div className="cwm-dropzone-label">{t('workspace.files')} <span className="cwm-label-optional">{t('common.optional')}</span></div>
+          <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
+          <div
+            className={`cwm-dropzone ${isDragging ? 'cwm-dropzone-active' : ''}`}
+            onClick={() => fileInputRef.current?.click()}
+            onDragEnter={handleDragEnter}
+            onDragLeave={handleDragLeave}
+            onDragOver={handleDragOver}
+            onDrop={handleDrop}
+          >
+            <Upload className="h-6 w-6 cwm-dropzone-icon" />
+            <div className="cwm-dropzone-text">
+              {t('workspace.dragFilesHere')}<span>{t('workspace.clickToBrowse')}</span>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files?.length) addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          {/* Queued files */}
+          {queuedFiles.length > 0 && (
+            <div className="cwm-file-list">
+              {queuedFiles.map((file) => (
+                <div key={file.name} className="cwm-file-item">
+                  <FileText className="h-4 w-4 cwm-file-icon" />
+                  <span className="cwm-file-name">{file.name}</span>
+                  <span className="cwm-file-size">{formatBytes(file.size, locale)}</span>
+                  <button
+                    type="button"
+                    className="cwm-file-remove"
+                    onClick={() => removeFile(file.name)}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Error */}
+      {refusal?.kind === 'message' && <div role="alert" className="cwm-error">{refusal.message}</div>}
+      {/* DALTON-HOOK(workspace-dedup): duplicate company workspace & coverage suggestion notice cards */}
+      {refusal?.kind === 'companyExists' && (
+        <DuplicateCompanyNotice
+          requestedName={refusal.requestedName}
+          matches={refusal.matches}
+          disabled={submitting || !!preparingTarget}
+          onCloseModal={() => {
+            resetAndClose();
+            onLeave?.();
+          }}
+          onCreateAnyway={(requested) =>
+            void submitCreate(true, requested, skipCoverageRegistrationRef.current)
+          }
+        />
+      )}
+      {refusal?.kind === 'coverageSuggestion' && (
+        <CoverageSuggestionNotice
+          requestedName={refusal.requestedName}
+          suggestion={refusal.suggestion}
+          currentCoverageKind={coverageKind}
+          registrable={coverageUnitsEnabled}
+          disabled={submitting || !!preparingTarget}
+          onRegisterAndCreate={(requested) => void submitCreate(false, requested, false)}
+          onCreateWithoutRegistering={(requested) => void submitCreate(false, requested, true)}
+        />
+      )}
+      {refusal && refusal.kind !== 'message' && refusal.kind !== 'companyExists' && refusal.kind !== 'coverageSuggestion' && (
+        <ComputerRefusal
+          refusal={refusal}
+          message={refusal.kind === 'needsComputer'
+            ? t(
+              'computer.needsComputer.body',
+              "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
+            )
+            : t('homePlacement.needsBackup', { name: refusal.name })}
+          onOpen={(panel) => {
+            resetAndClose();
+            openComputers(panel);
+          }}
+          alert
+          className="mb-2"
+        />
+      )}
+
+      {/* Actions */}
+      <div className="cwm-actions">
+        <button type="button" {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>
+          {t('common.cancel')}
+        </button>
+        <button
+          type="submit"
+          {...buttonSlot()}
+          className="cwm-btn-create"
+          disabled={!name.trim() || submitting || !!preparingTarget}
+          aria-busy={submitting}
+        >
+          {submitting ? (
+            <>
+              <Loader size={12} className="text-current" />
+              {t('workspace.creating', 'Creating...')}
+            </>
+          ) : (
+            t(pickerTrigger ? 'workspace.createAndSelect' : 'common.create')
+          )}
+        </button>
+      </div>
+    </form>
+  );
+
+  if (pickerTrigger) {
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open && canClose) resetAndClose(); }}>
+        <DialogContent
+          className="sm:max-w-md"
+          closeDisabled={!canClose}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            pickerTrigger.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle className="title-font">{t('workspace.newWorkspace')}</DialogTitle>
+          </DialogHeader>
+          {form}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   return (
     <div className="cwm-overlay" onClick={() => { if (canClose) resetAndClose(); }}>
       {/* DALTON-HOOK(mobile-web): mark modal as dialog/sheet with aria-labelledby and focus ref */}
@@ -680,241 +957,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, returnFoc
           </button>
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit}>
-          {/* Name */}
-          <div className="cwm-field">
-            <label className="cwm-label">
-              {t('workspace.workspaceName')} <span className="cwm-label-required">*</span>
-            </label>
-            <Input
-              // DALTON-HOOK(mobile-web): focus imperatively in the dialog effect on desktop so document.activeElement still points to the opener when the modal opens
-              ref={nameInputRef}
-              type="text"
-              value={name}
-              onChange={(e) => {
-                const nextName = clampWorkspaceName(e.target.value);
-                setName(nextName);
-                // DALTON-HOOK(workspace-dedup): keep tracked name current, clear dedup/suggestion refusal, skip choice & unedited prefill on edit
-                latestNameRef.current = nextName;
-                if (nextName !== name) {
-                  skipCoverageRegistrationRef.current = false;
-                }
-                if (refusal?.kind === 'companyExists' || refusal?.kind === 'coverageSuggestion') setRefusal(null);
-                if (coveragePrefilled && !coverageUserEditedRef.current) {
-                  setCoverageKind('none');
-                  setCoverageTicker('');
-                  setCoverageDisplayName('');
-                  setCoveragePrefilled(false);
-                }
-              }}
-              placeholder={t('workspace.enterWorkspaceName')}
-              className="w-full"
-              style={{
-                backgroundColor: 'var(--color-shell-fill, var(--color-bg-card))',
-                border: '1px solid var(--color-shell-edge, var(--color-border-muted))',
-                color: 'var(--color-text-primary)',
-              }}
-            />
-          </div>
-
-          {/* DALTON-HOOK(workspace-dedup): workspace coverage type, ticker, and display name fields (hidden when disabled or external member) */}
-          {coverageUnitsEnabled && (
-            <CoverageUnitFields
-              coverageKind={coverageKind}
-              ticker={coverageTicker}
-              displayName={coverageDisplayName}
-              prefilled={coveragePrefilled}
-              disabled={submitting}
-              onChangeKind={(next) => {
-                coverageUserEditedRef.current = true;
-                if (next !== 'none') skipCoverageRegistrationRef.current = false;
-                setCoveragePrefilled(false);
-                setCoverageKind(next);
-              }}
-              onChangeTicker={(next) => {
-                coverageUserEditedRef.current = true;
-                setCoveragePrefilled(false);
-                setCoverageTicker(next);
-              }}
-              onChangeDisplayName={(next) => {
-                coverageUserEditedRef.current = true;
-                setCoveragePrefilled(false);
-                setCoverageDisplayName(next);
-              }}
-            />
-          )}
-
-          <div className="cwm-field">
-            <label className="cwm-label">
-              {t('common.description')} <span className="cwm-label-optional">{t('common.optional')}</span>
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t('workspace.enterWorkspaceDesc')}
-              rows={3}
-              data-slot="input"
-              className="cwm-textarea"
-            />
-          </div>
-
-          {choosesComputer && (
-            <div className="cwm-field">
-              <label className="cwm-label" htmlFor={computerFieldId}>
-                {t('computer.computerLabel', 'Computer')}
-              </label>
-              <Select
-                id={computerFieldId}
-                value={target?.computer_id ?? ''}
-                onChange={(e) => setPickedComputerId(e.target.value)}
-                disabled={submitting}
-              >
-                {computers.map((c) => (
-                  <option key={c.computer_id} value={c.computer_id} disabled={!takesWorkspaces(c)}>
-                    {computerOptionLabel(t, c, sourceOf(c))}
-                  </option>
-                ))}
-              </Select>
-              <div className="cwm-field-hint">
-                {t(
-                  'computer.computerHint',
-                  'Workspaces on one computer share its disk and start and stop together.',
-                )}
-              </div>
-            </div>
-          )}
-
-          {preparingTarget && (
-            <div className="cwm-notice" role="status">
-              <span aria-hidden="true" className="cwm-notice-glyph">
-                <Loader size={12} className="text-(--color-accent-primary)" />
-              </span>
-              <span>
-                {t(
-                  'computer.prepare.blocksWorkspace',
-                  "{{name}} is being prepared. You can create a workspace on it once it's ready.",
-                  { name: preparingTarget.name },
-                )}
-              </span>
-            </div>
-          )}
-
-          {/* File dropzone */}
-          <div className="cwm-dropzone-wrapper">
-            <div className="cwm-dropzone-label">{t('workspace.files')} <span className="cwm-label-optional">{t('common.optional')}</span></div>
-            <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
-            <div
-              className={`cwm-dropzone ${isDragging ? 'cwm-dropzone-active' : ''}`}
-              onClick={() => fileInputRef.current?.click()}
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-            >
-              <Upload className="h-6 w-6 cwm-dropzone-icon" />
-              <div className="cwm-dropzone-text">
-                {t('workspace.dragFilesHere')}<span>{t('workspace.clickToBrowse')}</span>
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  if (e.target.files?.length) addFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-            </div>
-
-            {/* Queued files */}
-            {queuedFiles.length > 0 && (
-              <div className="cwm-file-list">
-                {queuedFiles.map((file) => (
-                  <div key={file.name} className="cwm-file-item">
-                    <FileText className="h-4 w-4 cwm-file-icon" />
-                    <span className="cwm-file-name">{file.name}</span>
-                    <span className="cwm-file-size">{formatBytes(file.size, locale)}</span>
-                    <button
-                      type="button"
-                      className="cwm-file-remove"
-                      onClick={() => removeFile(file.name)}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Error */}
-          {refusal?.kind === 'message' && <div className="cwm-error">{refusal.message}</div>}
-          {/* DALTON-HOOK(workspace-dedup): duplicate company workspace & coverage suggestion notice cards */}
-          {refusal?.kind === 'companyExists' && (
-            <DuplicateCompanyNotice
-              requestedName={refusal.requestedName}
-              matches={refusal.matches}
-              disabled={submitting || !!preparingTarget}
-              onCloseModal={resetAndClose}
-              onCreateAnyway={(requested) =>
-                void submitCreate(true, requested, skipCoverageRegistrationRef.current)
-              }
-            />
-          )}
-          {refusal?.kind === 'coverageSuggestion' && (
-            <CoverageSuggestionNotice
-              requestedName={refusal.requestedName}
-              suggestion={refusal.suggestion}
-              currentCoverageKind={coverageKind}
-              registrable={coverageUnitsEnabled}
-              disabled={submitting || !!preparingTarget}
-              onRegisterAndCreate={(requested) => void submitCreate(false, requested, false)}
-              onCreateWithoutRegistering={(requested) => void submitCreate(false, requested, true)}
-            />
-          )}
-          {refusal && refusal.kind !== 'message' && refusal.kind !== 'companyExists' && refusal.kind !== 'coverageSuggestion' && (
-            <ComputerRefusal
-              refusal={refusal}
-              message={refusal.kind === 'needsComputer'
-                ? t(
-                  'computer.needsComputer.body',
-                  "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
-                )
-                : t('homePlacement.needsBackup', { name: refusal.name })}
-              onOpen={(panel) => {
-                resetAndClose();
-                openComputers(panel);
-              }}
-              alert
-              className="mb-2"
-            />
-          )}
-
-          {/* Actions */}
-          <div className="cwm-actions">
-            <button type="button" {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              {...buttonSlot()}
-              className="cwm-btn-create"
-              disabled={!name.trim() || submitting || !!preparingTarget}
-              aria-busy={submitting}
-            >
-              {submitting ? (
-                <>
-                  <Loader size={12} className="text-current" />
-                  {t('workspace.creating', 'Creating...')}
-                </>
-              ) : (
-                t('common.create')
-              )}
-            </button>
-          </div>
-        </form>
+        {form}
       </div>
     </div>
   );
@@ -932,7 +975,7 @@ interface StepRowProps {
 
 function StepRow({ label, status }: StepRowProps) {
   let icon: React.ReactNode;
-  let iconClass = '';
+  let iconClass: string;
   let labelClass = '';
 
   switch (status) {

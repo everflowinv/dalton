@@ -709,7 +709,7 @@ def _setup_web_messaging_harness(
         dispatched: bool = False,
         from_server: bool = False,
         service_token_verified: bool = False,
-        named_model: Any = None,
+        thread_picks: Any = None,
         run_metadata: Any = None,
         extra_configurable: Any = None,
         setup_over: Any = None,

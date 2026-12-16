@@ -278,6 +278,7 @@ def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
                 system_gate=is_upstream_research_skills_enabled,
                 requires=remap_superseded_requires(skills[gated].requires),
             )
+    apply_declared_skill_overrides(skills)  # DALTON-HOOK(skills-registry)
     return _Builtins(
         skills=MappingProxyType({name: skills[name] for name in order}),
         subagent_withheld=frozenset(withheld),
@@ -548,6 +549,7 @@ from .dalton_registry import (  # noqa: E402
     DALTON_SKILL_DEFINITIONS,
     SUPERSEDED_UPSTREAM_SKILLS,
     UPSTREAM_RESEARCH_CAPABILITY_GATED_SKILLS,
+    apply_declared_skill_overrides,
     remap_superseded_requires,
 )
 

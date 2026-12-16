@@ -432,10 +432,6 @@ async def _run_ptc_with_real_origin_classification(
                 create_autospec(ptc_run.begin_run, side_effect=_fake_begin_run),
             ),
             (
-                "keep_named_model",
-                create_autospec(ptc_run.keep_named_model, return_value=None),
-            ),
-            (
                 "init_tracking",
                 create_autospec(
                     ptc_run.init_tracking, return_value=(object(), object())

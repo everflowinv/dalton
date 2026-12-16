@@ -49,6 +49,7 @@ vi.mock('@/components/ui/langalpha-fab', () => ({
   ),
 }));
 
+vi.mock('@/packs/finance/marketLayouts/LayoutSurface', () => ({ LayoutSurface: () => null }));
 vi.mock('../components/StockHeader', () => ({ default: () => <div data-testid="stock-header" /> }));
 // The chart stands in as its symbol, interval, the comment it is asked to
 // bring forward, and an "ask about this layer" button.
@@ -231,6 +232,8 @@ interface ChatState {
   subagentsAllowed?: boolean;
   reasoningEffort?: string | null;
   reasoningEffortOverride?: string | null;
+  additionalContext?: { type: string; name?: string }[];
+  skills?: string[];
 }
 
 function ChatPage() {
@@ -239,6 +242,10 @@ function ChatPage() {
     <div
       data-testid="chat-page"
       data-workspace={state?.workspaceId}
+      data-skills={[
+        ...(state?.additionalContext ?? []).filter(c => c.type === 'skills').map(c => c.name),
+        ...(state?.skills ?? []),
+      ].join(',')}
       data-subagents={String(state?.subagentsAllowed)}
       data-effort={String(state?.reasoningEffort)}
       data-effort-override={String(state?.reasoningEffortOverride)}
@@ -314,9 +321,17 @@ describe('the mobile market composer', () => {
     send('What is AAPL doing?');
     const chat = await screen.findByTestId('chat-page');
     expect(chat).toHaveTextContent('model-x');
+    expect(chat).toHaveAttribute('data-skills', 'chart-annotation');
     expect(chat).toHaveAttribute('data-workspace', 'home-ws');
     // A pick rides the send; there is no thread yet to store it on.
     expect(mocks.updateThread).not.toHaveBeenCalled();
+  });
+
+  it('opens chat with the layout skill when a layout is selected', async () => {
+    renderPage('/market?symbol=NVDA&layout=pattern-explorer');
+    expand();
+    send('How could I customize this layout?');
+    expect(await screen.findByTestId('chat-page')).toHaveAttribute('data-skills', 'chart-layout');
   });
 
   it('sends into the selected workspace once the scope moves to it', async () => {

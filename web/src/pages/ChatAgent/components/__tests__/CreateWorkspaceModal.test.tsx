@@ -4,10 +4,10 @@
  * The 201 body below is the live one from `POST /api/v1/workspaces` on :8060,
  * which came back in 4.5ms already `running` because its computer was up.
  */
-import { useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
 
@@ -795,9 +795,9 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
     await user.type(input, 'Anthropic');
     await user.click(screen.getByRole('button', { name: /^create$/i }));
 
-    // Edit the name while the "Anthropic" request is still in flight.
-    await user.clear(input);
-    await user.type(input, 'NVDA');
+    // Edit the name while the "Anthropic" request is still in flight
+    // (upstream #1032 marks the input readOnly while submitting, so simulate a programmatic change to exercise the stale-409 race guard).
+    fireEvent.change(input, { target: { value: 'NVDA' } });
 
     await act(async () => {
       rejectFirst(
@@ -1460,5 +1460,82 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
       }),
     );
     viewClose.unmount();
+  });
+
+  it('nested pickerTrigger mode preserves 409 duplicate notice, coverage fields, onLeave, and Escape focus return', async () => {
+    const user = userEvent.setup();
+    const duplicateErr = {
+      response: {
+        status: 409,
+        data: {
+          detail: {
+            code: 'company_workspace_exists',
+            matches: [
+              {
+                workspace_id: 'ws-existing',
+                workspace_name: 'Nvidia Research',
+                owner_name: 'Alice',
+                ticker: 'NVDA',
+                can_read: true,
+              },
+            ],
+            suggestion: {
+              coverage_kind: 'company',
+              ticker: 'NVDA',
+              display_name: 'NVIDIA',
+            },
+          },
+        },
+      },
+    };
+    const onCreate = vi
+      .fn()
+      .mockRejectedValueOnce(duplicateErr)
+      .mockResolvedValueOnce(LIVE_CREATED);
+    const onComplete = vi.fn();
+    const onLeave = vi.fn();
+    const outerSubmit = vi.fn((e: FormEvent) => e.preventDefault());
+
+    function Host() {
+      const triggerRef = useRef<HTMLButtonElement | null>(null);
+      const [open, setOpen] = useState(true);
+      return (
+        <form onSubmit={outerSubmit}>
+          <button ref={triggerRef} type="button">
+            Workspace picker trigger
+          </button>
+          {open && (
+            <CreateWorkspaceModal
+              isOpen
+              pickerTrigger={triggerRef}
+              onClose={() => setOpen(false)}
+              onLeave={onLeave}
+              onCreate={onCreate}
+              onComplete={onComplete}
+            />
+          )}
+        </form>
+      );
+    }
+
+    const view = renderWithProviders(<Host />);
+    const nameInput = await screen.findByPlaceholderText(/enter workspace name/i);
+    await user.type(nameInput, 'Nvidia');
+    await user.click(screen.getByRole('button', { name: /create and select/i }));
+
+    // Outer bot form must not submit when nested workspace modal submits.
+    expect(outerSubmit).not.toHaveBeenCalled();
+
+    // 409 duplicate company notice + coverage prefill render inside nested Dialog.
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/Nvidia already has a workspace/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('NVDA')).toBeInTheDocument();
+
+    // Escape closes nested Dialog and returns focus to pickerTrigger.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Workspace picker trigger' })).toHaveFocus();
+    });
+    view.unmount();
   });
 });

@@ -3289,10 +3289,12 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         "replaced_turn_typed",
         create_autospec(ptc_run.replaced_turn_typed, return_value=None),
     )
+    from src.server.handlers.chat import thread_picks as _tp_mod
+
     monkeypatch.setattr(
-        ptc_run,
-        "keep_named_model",
-        create_autospec(ptc_run.keep_named_model, return_value=None),
+        _tp_mod,
+        "remember_picks",
+        create_autospec(_tp_mod.remember_picks, return_value=None),
     )
     monkeypatch.setattr(
         atm_mod,

@@ -5,6 +5,7 @@ vi.mock('@/config/brand', () => ({ isDaltonBuild: true }));
 import {
   navigateDaltonChartJump,
   shouldConsumeMarketRouteParam,
+  shouldShowDaltonWatchlist,
 } from '../marketViewWatchlistHook';
 
 describe('marketViewWatchlistHook route param preservation', () => {
@@ -54,5 +55,13 @@ describe('marketViewWatchlistHook route param preservation', () => {
     const aliasParams = new URLSearchParams(String(aliasNav.mock.calls[0][0]).split('?')[1]);
     expect(aliasParams.get('thread')).toBe('th-cn');
     expect(aliasParams.get('tf')).toBe('1hour');
+  });
+
+  it('hides the Dalton watchlist landing when a layout query param is present', () => {
+    expect(shouldShowDaltonWatchlist(new URLSearchParams(''))).toBe(true);
+    expect(shouldShowDaltonWatchlist(new URLSearchParams('layout='))).toBe(true);
+    expect(shouldShowDaltonWatchlist(new URLSearchParams('layout=preview-123'))).toBe(false);
+    expect(shouldShowDaltonWatchlist(new URLSearchParams('symbol=NVDA'))).toBe(false);
+    expect(shouldShowDaltonWatchlist(new URLSearchParams('symbol=NVDA&layout=preview-123'))).toBe(false);
   });
 });

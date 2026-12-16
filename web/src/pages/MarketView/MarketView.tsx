@@ -3,23 +3,28 @@ import { NavigationType, useLocation, useNavigate, useNavigationType, useSearchP
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
+import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
 // DALTON-HOOK(watchlist): Dalton personal watchlist route & toolbar helpers
 import * as daltonWatchlist from './components/watchlist/marketViewWatchlistHook';
 import './MarketView.css';
 import StockHeader from './components/StockHeader';
+import { primaryInterval } from '@/packs/finance/marketLayouts/resolveLayout';
+import { useMarketLayouts } from '@/packs/finance/marketLayouts/useMarketLayouts';
+import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
+import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import MarketChart from './components/MarketChart';
 import { ChartToolButton } from './components/ChartToolButton';
 import type { MarketChartHandle } from './components/MarketChart';
 import ChatInput, { type ChatInputHandle } from '../../components/ui/chat-input';
 import { MAX_FILES } from '../../components/ui/chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
-import type { ComposerScope, ComposerSend, ReadyAttachment } from '../../components/ui/chat-input.types';
+import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
 import { QuoteList } from './components/quoteList/QuoteList';
 import { ADD_PANEL_ATTR } from './components/quoteList/QuoteListAdd'; // DALTON-HOOK(mobile-web)
 import { MobileWatchlistDrawer } from '@/lib/dalton/MobileWatchlistDrawer'; // DALTON-HOOK(mobile-web)
 import { QuoteListDrawer } from './components/quoteList/QuoteListDrawer';
-import { INTERVALS } from './utils/chartConstants';
+import { INTERVALS, INTERVAL_LABEL } from '@/lib/bars';
 import { MARKET_VIEW_ROUTE_PARAMS } from './utils/marketRoute';
 import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
@@ -74,7 +79,7 @@ interface ChartMetadata {
   dateRange: { from: string; to: string };
   dataPoints: number;
   maDescription?: string;
-  rsiPeriod: number;
+  rsiPeriod: number | null;
   rsiValue?: string | null;
   lastCandle: {
     open: number;
@@ -162,6 +167,13 @@ function MarketViewInner() {
     const stored = loadPref('interval', '1day');
     return INTERVALS.some(({ key }) => key === stored) ? stored : '1day';
   });
+  const layouts = useMarketLayouts(selectedStock);
+  const { layout, select: selectLayout } = layouts;
+  const layoutInterval = layout ? primaryInterval(layout) : '1day';
+  const visibleInterval = layouts.keyId ? layoutInterval : selectedInterval;
+  const contextRef = useRef<(() => string) | null>(null);
+  const readLayout = useCallback(() => layouts.keyId ? contextRef.current?.() ?? null : undefined, [layouts.keyId]);
+  const layoutRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<MarketChartHandle>(null);
   const { collectViews } = useChartComposer();
   // The chart's comments. On a desktop they go to the chat panel beside it,
@@ -315,6 +327,8 @@ function MarketViewInner() {
   const handleJumpToChart = useCallback((symbol: string, timeframe?: string | null) => {
     const sym = displaySpelling(symbol || '');
     if (!sym) return;
+    if (layout) toast({ title: t('marketView:layouts.singleNotice') });
+    selectLayout();
     if (sym !== selectedStock) {
       setSelectedStock(sym);
       setSelectedStockDisplay(null);
@@ -334,7 +348,7 @@ function MarketViewInner() {
       location.state,
       searchParams,
     );
-  }, [selectedStock, navigate, showWatchlistView, location.state, searchParams]);
+  }, [selectedStock, selectLayout, layout, toast, t, navigate, showWatchlistView, location.state, searchParams]);
 
   // A request to show layers made while the page is open (the agent publishing
   // from the chat panel, a card's chip) brings the chart to their instance when
@@ -417,9 +431,8 @@ function MarketViewInner() {
     // (keyed by symbol:timeframe) show immediately. Validate against the chart's
     // own interval allowlist so a stale/hand-crafted ?tf= can't strand the chart
     // on an unknown interval (empty data + layers keyed to a dead chart_id).
-    if (route.timeframe && INTERVALS.some((i) => i.key === route.timeframe)) {
-      setSelectedInterval(route.timeframe);
-    }
+    const timeframe = INTERVALS.find(i => i.key === route.timeframe)?.key;
+    if (timeframe) setSelectedInterval(timeframe);
     // Workspace and scope as one move, as the picker makes it. Kept in the tab
     // URL so switching between two MarketView tabs restores each tab's workspace
     // (absent `ws` / `scope` means Home).
@@ -445,11 +458,13 @@ function MarketViewInner() {
     const consumed = MARKET_VIEW_ROUTE_PARAMS.filter(
       (key) => daltonWatchlist.shouldConsumeMarketRouteParam(key) && searchParams.has(key),
     );
-    if (consumed.length > 0) {
+    const dropLayout = Boolean((timeframe || route.commentId) && searchParams.has('layout'));
+    if (consumed.length > 0 || dropLayout) {
       const nextState = daltonWatchlist.buildConsumedRouteReplaceState(location.state, route);
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         for (const key of consumed) next.delete(key);
+        if (dropLayout) next.delete('layout');
         return next;
       }, { replace: true, ...(nextState ? { state: nextState } : {}) });
     }
@@ -486,7 +501,7 @@ function MarketViewInner() {
     marketStatus,
     wsStatus,
     wsHasData,
-    marketPhase,
+    marketPhase: layouts.keyId ? null : marketPhase,
     displayOverride: selectedStockDisplay,
   });
 
@@ -496,19 +511,30 @@ function MarketViewInner() {
     symbol: selectedStock,
     quote,
     onSwitchSymbol: handleStockSearch,
-    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness },
+    source: { wsStatus, wsHasData, wsDataLevel, barFeeds: layouts.barFeeds, chartFreshness: layouts.keyId ? null : chartFreshness },
     detail: 'full',
   });
+  // DALTON-HOOK(watchlist): button returning from K-line view to `/market` personal watchlist (uses history.back when arrived from list)
+  const backToWatchlistButton = useMemo(
+    () => (
+      <daltonWatchlist.BackToWatchlistButton
+        onBack={() => daltonWatchlist.navigateBackToDaltonWatchlist(navigate, location.state)}
+        label={t('marketView:watchlist.backToWatchlist')}
+      />
+    ),
+    [navigate, location.state, t],
+  );
   // The reveal leads the chart's toolbar, the page's top row; memoized as
   // `legend.toolbarLead` is, so the chart's memo holds.
   const toolbarLead = useMemo(
     () => (
       <div className="flex items-center gap-2 min-w-0">
         <SidebarReveal titlebar />
+        {backToWatchlistButton}
         {legend.toolbarLead}
       </div>
     ),
-    [legend.toolbarLead],
+    [legend.toolbarLead, backToWatchlistButton],
   );
   const toggleOverview = useCallback(() => setShowOverview((v) => !v), []);
 
@@ -534,20 +560,45 @@ function MarketViewInner() {
     }
   }, [selectedStock]);
 
-  const handleCaptureChartForContext = useCallback(async () => {
-    // DALTON-HOOK(chat-attachment-count): reject capturing a new screenshot when already at MAX_FILES
-    if (!chartImage && (mobileChatInputRef.current?.getAttachmentCount() ?? 0) >= MAX_FILES) {
-      toast({
-        variant: 'destructive',
-        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
-      });
+  const captureRequest = useRef(0);
+  const [capturing, setCapturing] = useState(false);
+  const cancelCapture = useCallback(() => {
+    captureRequest.current++;
+    setCapturing(false);
+  }, []);
+  const clearChartImage = useCallback(() => {
+    cancelCapture();
+    setChartImage(null);
+    setChartImageDesc(null);
+  }, [cancelCapture]);
+  const captureStatus = capturing && (
+    <div role="status" className="flex items-center gap-2 rounded-md bg-(--color-bg-card) px-3 py-2 text-xs text-(--color-text-secondary)">
+      <Loader size={14} aria-hidden="true" />
+      {t('marketView:chatPanel.capturing')}
+      <button type="button" className="tap-target underline" onClick={cancelCapture}>{t('common.cancel')}</button>
+    </div>
+  );
+  const captureChart = useCallback(async (request: number) => {
+    const target = layoutRef.current;
+    if (target && layout) {
+      try {
+        const { captureLayoutContext } = await import('@/packs/finance/marketLayouts/captureLayout');
+        const image = await captureLayoutContext(target, readLayout);
+        if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
+        setChartImage(image.png);
+        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + image.context + '\n' + image.report);
+      } catch {
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      }
       return;
     }
-    if (!chartRef.current) return;
-    const dataUrl = await chartRef.current.captureChartAsDataUrl();
-    if (!dataUrl) return;
-
-    setChartImage(dataUrl);
+    const dataUrl = await chartRef.current?.captureChartAsDataUrl();
+    if (request !== captureRequest.current) return;
+    if (!dataUrl || !chartRef.current) {
+      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      return;
+    }
 
     // Build rich description from available metadata
     const meta = chartRef.current.getChartMetadata?.() as ChartMetadata | null;
@@ -565,7 +616,7 @@ function MarketViewInner() {
       if (meta.maDescription) {
         parts.push(`Moving Averages shown: ${meta.maDescription}`);
       }
-      parts.push(`RSI(${meta.rsiPeriod}): ${meta.rsiValue ?? 'N/A'}`);
+      if (meta.rsiPeriod != null) parts.push(`RSI(${meta.rsiPeriod}): ${meta.rsiValue ?? 'N/A'}`);
 
       const c = meta.lastCandle;
       // Prompt text for the model, not display: pinned so it reads the same
@@ -589,16 +640,36 @@ function MarketViewInner() {
       parts.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
     }
 
+    setChartImage(dataUrl);
     setChartImageDesc(parts.join('\n'));
-  }, [chartImage, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places, t, toast]);
+  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
 
-  const handleSendMessage = useCallback(async (message: string, attachments: ReadyAttachment[] = [], _slashCommands: string[] = [], { model, reasoningEffort, fastMode, ...crossPageSend }: CrossPageSendOptions & { model?: string | null; reasoningEffort?: string | null; fastMode?: boolean | null } = {}) => { // DALTON-HOOK(composer-drafts)
-    const send = buildMarketSendContexts(selectedStock || '', selectedInterval, collectViews());
-    const contexts: unknown[] = [send.skill];
+  const handleCaptureChartForContext = useCallback(async () => {
+    // DALTON-HOOK(chat-attachment-count): reject capturing a new screenshot when already at MAX_FILES
+    if (!chartImage && (mobileChatInputRef.current?.getAttachmentCount() ?? 0) >= MAX_FILES) {
+      toast({
+        variant: 'destructive',
+        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+      });
+      return;
+    }
+    const request = ++captureRequest.current;
+    setCapturing(true);
+    try {
+      await captureChart(request);
+    } finally {
+      if (request === captureRequest.current) setCapturing(false);
+    }
+  }, [captureChart, chartImage, t, toast]);
+
+  const handleSendMessage = useCallback(async ({ message, files, commands, modelOptions }: ComposerSend) => { // DALTON-HOOK(composer-drafts)
+    const { model, reasoningEffort, fastMode, ...crossPageSend } = modelOptions as typeof modelOptions & CrossPageSendOptions;
+    const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout(), commands);
+    const { contexts } = send;
     if (chartImage) {
       contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
     }
-    const attached = attachmentSendParts(attachments);
+    const attached = attachmentSendParts(files);
     contexts.push(...attached.contexts);
     // DALTON-HOOK(chat-attachment-count): refuse before navigating if files + screenshots exceed MAX_FILES
     if (countContextAttachments(contexts as Record<string, unknown>[]) > MAX_FILES) {
@@ -608,12 +679,11 @@ function MarketViewInner() {
       });
       return false;
     }
-    const imageContext = contexts.length > 0 ? contexts : null;
 
     // Build attachment metadata for display in user message bubble
     const metaItems: AttachmentMeta[] = [];
     if (chartImage) {
-      metaItems.push({ name: chartImageDesc || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
+      metaItems.push({ name: chartImageDesc?.split('\n')[0] || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
     }
     metaItems.push(...attached.meta);
     const attachmentMeta = metaItems.length > 0 ? metaItems : null;
@@ -637,10 +707,7 @@ function MarketViewInner() {
           workspaceId,
           initialMessage: message,
           ...(subagents.toSend !== undefined ? { subagentsAllowed: subagents.toSend } : {}),
-          additionalContext: imageContext,
-          // Carry the chart-annotation skill over so the agent starts with
-          // the drawing guide (the tools themselves are always bound).
-          skills: ['chart-annotation'],
+          additionalContext: contexts,
           ...(send.chartViews.length > 0 ? { packContext: { chart_views: send.chartViews } } : {}),
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
@@ -658,11 +725,10 @@ function MarketViewInner() {
       // DALTON-HOOK(composer-drafts): signal failed send so ChatInput restores the draft
       return false;
     }
-    setChartImage(null);
-    setChartImageDesc(null);
+    clearChartImage();
     // DALTON-HOOK(composer-drafts): signal successful navigation handoff (copy stays parked until ChatView settles)
     return true;
-  }, [navigate, toast, t, queryClient, chartImage, chartImageDesc, scope, selectedWorkspaceId, selectedStock, selectedInterval, subagents.toSend, tuning.toSend, collectViews]);
+  }, [clearChartImage, navigate, toast, t, queryClient, chartImage, chartImageDesc, scope, selectedWorkspaceId, selectedStock, visibleInterval, subagents.toSend, tuning.toSend, collectViews, readLayout]);
 
   const handleListPick = useCallback((symbol: string) => {
     const nextSym = displaySpelling(symbol);
@@ -674,17 +740,16 @@ function MarketViewInner() {
     daltonWatchlist.syncDaltonMarketSymbolParam(setSearchParams, nextSym, location.state);
   }, [setSearchParams, location.state]);
 
-  // DALTON-HOOK(watchlist): button returning from K-line view to `/market` personal watchlist (uses history.back when arrived from list)
-  const backToWatchlistButton = (
-    <daltonWatchlist.BackToWatchlistButton
-      onBack={() => daltonWatchlist.navigateBackToDaltonWatchlist(navigate, location.state)}
-      label={t('marketView:watchlist.backToWatchlist')}
-    />
-  );
-
   // The chart toolbar's own end: the watchlist and holdings, then the company overview.
+  const askLayout = useCallback((explore = false) => {
+    const prompt = explore ? 'marketView:layouts.explorePrompt'
+      : layout ? 'marketView:layouts.refinePrompt' : 'marketView:layouts.askPrompt';
+    setPrefillMessage(t(prompt));
+    setChatExpanded(true);
+  }, [layout, t]);
   const toolbarTrail = useMemo(() => (
     <>
+      <LayoutPicker library={layouts} ask={askLayout} />
       <QuoteListDrawer symbol={selectedStock} onPick={handleListPick} />
       <ChartToolButton
         onClick={toggleOverview}
@@ -695,12 +760,15 @@ function MarketViewInner() {
         <Info size={14} />
       </ChartToolButton>
     </>
-  ), [selectedStock, handleListPick, toggleOverview, showOverview, t]);
+  ), [layouts, askLayout, selectedStock, handleListPick, toggleOverview, showOverview, t]);
 
-  const handleQuickQuery = useCallback(async (queryText: string) => {
-    await handleCaptureChartForContext();
+  const handleQuickQuery = useCallback((queryText: string) => {
+    // A quick query starts a new draft. Only a manual recapture can keep
+    // the previous attachment if the new screenshot fails.
+    clearChartImage();
     setPrefillMessage(queryText);
-  }, [handleCaptureChartForContext]);
+    void handleCaptureChartForContext();
+  }, [clearChartImage, handleCaptureChartForContext]);
 
   const handleIntervalChange = useCallback((interval: string) => {
     setSelectedInterval(interval);
@@ -743,6 +811,41 @@ function MarketViewInner() {
     };
   }, [chatPanelWidth]);
 
+  const lead = isMobile ? undefined : toolbarLead;
+  const trail = isMobile ? <LayoutPicker library={layouts} ask={askLayout} /> : toolbarTrail;
+  const stats = isMobile ? undefined : legend.toolbarSubrow;
+  const chartContent = layouts.keyId ? (
+    <LayoutSurface library={layouts} symbol={selectedStock} contextRef={contextRef}
+      lead={lead} trail={trail} stats={stats} captureRef={layoutRef} />
+  ) : (
+    <MarketChart
+      ref={chartRef}
+      symbol={selectedStock}
+      interval={selectedInterval}
+      workspaceId={activeWorkspaceId}
+      workspace={activeWorkspace}
+      onIntervalChange={handleIntervalChange}
+      onCapture={handleCaptureChart}
+      onStockMeta={handleStockMeta as any}
+      onMarketPhase={setMarketPhase}
+      onChartFreshness={setChartFreshness}
+      quoteData={overviewData?.quote || null}
+      earningsData={overviewData?.earningsSurprises || null}
+      overlayData={overlayData as Record<string, unknown> | null}
+      stockMeta={chartMeta}
+      snapshot={snapshotData}
+      liveTick={wsPrices.get(selectedStock)?.barData || null}
+      wsStatus={wsStatus}
+      marketStatus={marketStatus}
+      comments={chartComments}
+      toolbarLead={lead}
+      toolbarLeadKey={isMobile ? undefined : legend.toolbarLeadKey}
+      measureToolbarLead={isMobile ? undefined : legend.measureToolbarLead}
+      toolbarTrail={trail}
+      toolbarSubrow={stats}
+    />
+  );
+
   return (
     <div className="market-center-container">
       {/* Doubles as the window titlebar in the desktop shell; inert elsewhere.
@@ -775,32 +878,13 @@ function MarketViewInner() {
             wsStatus={wsStatus}
             wsHasData={wsHasData}
             wsDataLevel={wsDataLevel}
-            chartFreshness={chartFreshness}
+            barFeeds={layouts.barFeeds}
+            chartFreshness={layouts.keyId ? null : chartFreshness}
           />
 
           {/* Chart fills remaining space */}
           <div className="market-chart-area" style={{ flex: 1, minHeight: 0 }}>
-            <MarketChart
-              ref={chartRef}
-              symbol={selectedStock}
-              interval={selectedInterval}
-              workspaceId={activeWorkspaceId}
-              workspace={activeWorkspace}
-              onIntervalChange={handleIntervalChange}
-              onCapture={handleCaptureChart}
-              onStockMeta={handleStockMeta as any}
-              onMarketPhase={setMarketPhase}
-              onChartFreshness={setChartFreshness}
-              quoteData={overviewData?.quote || null}
-              earningsData={overviewData?.earningsSurprises || null}
-              overlayData={overlayData as Record<string, unknown> | null}
-              stockMeta={chartMeta}
-              snapshot={snapshotData}
-              liveTick={wsPrices.get(selectedStock)?.barData || null}
-              wsStatus={wsStatus}
-              marketStatus={marketStatus}
-              comments={chartComments}
-            />
+            {chartContent}
           </div>
 
           {/* Floating chat input — FAB on mobile, expands on tap */}
@@ -821,6 +905,7 @@ function MarketViewInner() {
                 <RetiredModelNotice {...threadModel.retired} className="px-3" />
               </div>
             )}
+            {captureStatus}
             <ChatInput
               ref={mobileChatInputRef}
               draftKey={draftKeys.market}
@@ -828,12 +913,7 @@ function MarketViewInner() {
               // send's outcome is unknown — upstream closes unconditionally, a
               // refused send restores the text.
               onSend={async (send: ComposerSend) => {
-                const sent = await handleSendMessage(
-                  send.message,
-                  send.files,
-                  [],
-                  send.modelOptions,
-                );
+                const sent = await handleSendMessage(send);
                 if (sent !== false) setChatExpanded(false);
                 return sent;
               }}
@@ -853,7 +933,8 @@ function MarketViewInner() {
               onWorkspaceChange={pickWorkspace}
               onCaptureChart={handleCaptureChartForContext}
               chartImage={chartImage}
-              onRemoveChartImage={() => { setChartImage(null); setChartImageDesc(null); }}
+              sendHeld={capturing}
+              onRemoveChartImage={clearChartImage}
               prefillMessage={prefillMessage}
               onClearPrefill={() => setPrefillMessage('')}
               placeholder={t('marketView:chatPanel.askStockPlaceholder')}
@@ -901,40 +982,7 @@ function MarketViewInner() {
                   />
                 )}
                 <ArtifactCommentSendContext value={chatSends?.sender ?? null}>
-                <MarketChart
-                  ref={chartRef}
-                  symbol={selectedStock}
-                  interval={selectedInterval}
-                  workspaceId={activeWorkspaceId}
-                  workspace={activeWorkspace}
-                  onIntervalChange={handleIntervalChange}
-                  onCapture={handleCaptureChart}
-                  onStockMeta={handleStockMeta as any}
-                  onMarketPhase={setMarketPhase}
-                  onChartFreshness={setChartFreshness}
-                  quoteData={overviewData?.quote || null}
-                  earningsData={overviewData?.earningsSurprises || null}
-                  overlayData={overlayData as Record<string, unknown> | null}
-                  stockMeta={chartMeta}
-                  snapshot={snapshotData}
-                  liveTick={wsPrices.get(selectedStock)?.barData || null}
-                  wsStatus={wsStatus}
-                  marketStatus={marketStatus}
-                  comments={chartComments}
-                  toolbarLead={
-                    backToWatchlistButton ? (
-                      <div className="inline-flex items-center gap-1 min-w-0">
-                        <SidebarReveal titlebar />
-                        {backToWatchlistButton}
-                        {legend.toolbarLead}
-                      </div>
-                    ) : toolbarLead
-                  }
-                  toolbarLeadKey={legend.toolbarLeadKey}
-                  measureToolbarLead={legend.measureToolbarLead}
-                  toolbarTrail={toolbarTrail}
-                  toolbarSubrow={legend.toolbarSubrow}
-                />
+                  {chartContent}
                 </ArtifactCommentSendContext>
               </div>
             </div>
@@ -942,8 +990,9 @@ function MarketViewInner() {
             <div className="market-right-panel" style={{ width: chatPanelWidth }}>
               <div className="market-right-panel-inner">
                 <MarketChatPanel
+                  readLayout={readLayout}
                   symbol={selectedStock}
-                  interval={selectedInterval}
+                  interval={visibleInterval}
                   scope={scope}
                   onScopeChange={pickScope}
                   activeWorkspaceId={activeWorkspaceId}
@@ -952,9 +1001,11 @@ function MarketViewInner() {
                   workspacePending={workspacePending}
                   onWorkspaceChange={pickWorkspace}
                   chartImage={chartImage}
+                  captureStatus={captureStatus}
+                  layoutActive={!!layouts.keyId}
                   chartImageDesc={chartImageDesc}
                   onCaptureChart={handleCaptureChartForContext}
-                  onClearChartImage={() => { setChartImage(null); setChartImageDesc(null); }}
+                  onClearChartImage={clearChartImage}
                   prefillMessage={prefillMessage}
                   onClearPrefill={() => setPrefillMessage('')}
                   quickQueries={quickQueries}

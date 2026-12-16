@@ -153,9 +153,11 @@ def _send_route_stubs(
         auto_db.get_automation_including_deleted,
         return_value=auto_row,
     )
+    from src.server.database.conversation import thread_settings as thread_settings_db
+
     remember_mock = create_autospec(
-        threads_write.remember_thread_llm_model,
-        return_value=True,
+        thread_settings_db.remember_picks,
+        return_value=None,
     )
     update_fields_mock = create_autospec(
         threads_write.update_thread_fields,
@@ -218,7 +220,7 @@ def _send_route_stubs(
                 return_value={"workspace_id": _WS},
             ),
         ),
-        patch.object(threads_write, "remember_thread_llm_model", remember_mock),
+        patch("src.server.handlers.chat.thread_picks.remember_picks", remember_mock),
         patch.object(threads_write, "update_thread_fields", update_fields_mock),
         patch("src.server.dependencies.usage_limits.enforce_credit_limit", AsyncMock()),
         patch(
@@ -332,7 +334,7 @@ async def test_unservable_inherited_model_falls_back_to_default_and_succeeds(cap
             assert resp.status_code == 200
 
     assert calls == ["gpt-6.1-sol-oauth", "held-fallback-model"]
-    assert st.astream_calls[0]["named_model"] is None
+    assert st.astream_calls[0]["thread_picks"].model is None
     st.remember.assert_not_awaited()
     assert any(
         "oauth_reauth_required" in rec.message and rec.levelno == logging.WARNING
@@ -369,7 +371,7 @@ async def test_running_execution_without_pending_background_work_still_inherits(
             assert resp.status_code == 200
 
     assert st.resolve.await_args.args[2] == "gpt-6.1-sol-oauth"
-    assert st.astream_calls[0]["named_model"] is None
+    assert st.astream_calls[0]["thread_picks"].model is None
 
     # Once execution settled, a later wakeup does not inherit.
     with _send_route_stubs(
@@ -507,7 +509,7 @@ async def test_explicit_source_execution_beats_latest_running_execution():
         "model-from-source-exec",
         "model-from-newer-exec",
     ]
-    assert all(call["named_model"] is None for call in st.astream_calls)
+    assert all(call["thread_picks"] is None or call["thread_picks"].model is None for call in st.astream_calls)
 
 
 @pytest.mark.asyncio
@@ -708,7 +710,7 @@ async def test_notification_turn_falls_back_to_automation_config_when_first_turn
             assert resp.status_code == 200
 
     assert st.resolve.await_args.args[2] == "gpt-6.1-sol-oauth"
-    assert st.astream_calls[0]["named_model"] is None
+    assert st.astream_calls[0]["thread_picks"].model is None
     st.remember.assert_not_awaited()
     assert any(
         "model=gpt-6.1-sol-oauth" in rec.message and "source=automation_config" in rec.message
@@ -801,7 +803,7 @@ async def test_query_exception_logs_warning_and_falls_back_cleanly(caplog):
             assert resp.status_code == 200
 
     assert st.resolve.await_args.args[2] == "held-thread-model"
-    assert st.astream_calls[0]["named_model"] is None
+    assert st.astream_calls[0]["thread_picks"].model is None
     st.remember.assert_not_awaited()
     warnings = [
         rec

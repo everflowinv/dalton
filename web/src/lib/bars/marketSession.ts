@@ -104,8 +104,37 @@ export function tradeDayChartSec(timeSec: number, tz: string): number {
   return Date.parse(`${venueTradeDateOfChartSec(timeSec, tz)}T00:00:00Z`) / 1000;
 }
 
-/** The providers' FX, futures and crypto forms (`EURUSD=X`, `ES=F`, `X:BTCUSD`, `BTC-USD`). */
-const NON_EQUITY_FORM = /[=:]|^[A-Z0-9]+-(?:USDT?|USDC|EUR|GBP|JPY|BTC|ETH)$/;
+// Match market_protocol.symbology._bare_pair_segment before the first
+// response supplies a venue. A USD suffix alone also matches RTYUSD and MGCUSD.
+const fiat = new Set(`
+  AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB
+  BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNH CNY COP CRC CUP CVE CZK DJF DKK
+  DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG
+  HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT
+  LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR
+  MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB
+  RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT
+  TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XAG XAU XCD
+  XCG XDR XOF XPD XPF XPT YER ZAR ZMW ZWG
+`.trim().split(/\s+/));
+const cryptoBases = new Set([
+  'BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'LTC', 'BNB', 'AVAX', 'DOT',
+  'LINK', 'SHIB', 'TRX', 'TON', 'BCH', 'XLM', 'UNI', 'ATOM', 'ETC', 'XMR',
+  'NEAR', 'SUI', 'PEPE', 'USDT', 'USDC',
+]);
+const pairQuotes = new Set([...fiat, 'USDT', 'USDC', 'BTC', 'ETH']);
+
+/** FX and crypto bars use UTC dates even when the display clock falls back to New York. */
+export function onUTCTradeCalendar(symbol: string): boolean {
+  const name = symbol.trim().toUpperCase();
+  if (/^(?:X:|C:)|(?:=X|\.CRYPTO|\.FX)$/.test(name)) return true;
+  const pair = /^([A-Z0-9]{2,})-([A-Z]+)$/.exec(name);
+  if (pair) return pairQuotes.has(pair[2]);
+  const quote = name.match(/USD[TC]?$/)?.[0] ?? (name.length === 6 ? name.slice(3) : '');
+  if (!pairQuotes.has(quote)) return false;
+  const base = name.slice(0, -quote.length);
+  return fiat.has(base) || cryptoBases.has(base);
+}
 
 /**
  * Whether a symbol's daily bars are dated by the US trade date (a US-listed
@@ -113,7 +142,7 @@ const NON_EQUITY_FORM = /[=:]|^[A-Z0-9]+-(?:USDT?|USDC|EUR|GBP|JPY|BTC|ETH)$/;
  * or crypto pair, whose clock only falls back to New York, keep their stamps.
  */
 export function onUSTradeCalendar(symbol: string | null | undefined): boolean {
-  return !!symbol && isUSEquity(symbol) && !NON_EQUITY_FORM.test(symbol.trim().toUpperCase());
+  return !!symbol && isUSEquity(symbol) && !/[=:]/.test(symbol) && !onUTCTradeCalendar(symbol);
 }
 
 /** {@link venueTradeDate} on `symbol`'s own clock and calendar. */
@@ -199,6 +228,8 @@ export interface MarketSessionInputs {
   phase: string | null;
   /** Chart fake-UTC seconds of the series head bar; null = empty series. */
   headBarTime: number | null;
+  /** UTC trading day for a daily series plotted on a different clock. */
+  headTradeDay?: number;
   /** WS currently delivering ticks for this symbol. */
   wsLive?: boolean;
   /** Injection point for tests. */
@@ -249,7 +280,7 @@ export function deriveMarketSession({
   symbol,
   interval,
   phase: venuePhase,
-  headBarTime,
+  headBarTime, headTradeDay,
   wsLive = false,
   now = new Date(),
 }: MarketSessionInputs): MarketSession {
@@ -257,7 +288,9 @@ export function deriveMarketSession({
   const daily = interval === '1day';
   const extInterval = !daily && isUSEquity(symbol) && EXTENDED_HOURS_INTERVALS.has(interval);
   const extType = extInterval && headBarTime != null ? getExtendedHoursType(headBarTime) : null;
-  const settledDailyHead = daily && headBarTime != null && isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol));
+  const settledDailyHead = daily && headBarTime != null && (headTradeDay != null
+    ? isSettledDailyHeadTime(headTradeDay, 'UTC', now, false)
+    : isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol)));
   const head: HeadSession = daily ? 'day' : extType ?? 'regular';
 
   let priceMark: PriceMark = null;

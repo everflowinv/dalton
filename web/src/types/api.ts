@@ -864,17 +864,25 @@ export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestC
   hitl_response?: HitlResponseBody;
 }
 
-/** One answer on a resume: the verdict, plus the user's own message if they
- *  typed one. */
+export interface HandoffOverrides {
+  report_back?: boolean;
+  /** Omit to keep the proposal. An empty string restores the thread or account default. */
+  model?: string;
+  /** Saved on the analyst's thread. Empty inherits the usual setting, "none" turns reasoning off. */
+  effort?: string;
+}
+
 // DALTON-HOOK(personal-integrations): Google MCP elicitation response shape
 export interface ElicitationResponseEntry {
   action: 'accept' | 'decline' | 'cancel';
   content?: Record<string, unknown>;
 }
 
+/** One answer on a resume, including any changes made before approving. */
 export interface HitlDecisionBody {
   type: string;
   message?: string;
+  overrides?: HandoffOverrides;
   // DALTON-HOOK(notify-routes): echoed confirmation token for Dalton notify approvals.
   confirm_token?: string;
   // DALTON-HOOK(personal-integrations): L2 confirmation receipt & Google MCP elicitation responses.

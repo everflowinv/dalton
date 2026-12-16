@@ -1,24 +1,19 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, useMemo } from 'react'; // DALTON-HOOK(composer-drafts): useLayoutEffect keeps the failure-restore trampoline current
 import { Plus, ChartCandlestick } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TokenUsageRing } from './token-usage-ring';
 import type { TokenUsage } from '@/pages/ChatAgent/session/tokenUsage';
+import { useModelPickerOptions } from '@/hooks/useModelPickerOptions';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useTurnModels } from '@/hooks/useTurnModels';
 import { useEffectiveTuning, useModelProfileWriter } from '@/hooks/useModelProfile';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
-import { useAllModels } from '@/hooks/useAllModels';
-import { useProviderCatalog } from '@/hooks/useProviderCatalog';
-import { useLapsedSignIn } from '@/hooks/useLapsedSignIn';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { onKeyboardFit, onScreenKeyboardUp, roomAboveKeyboard } from '@/lib/visualViewport';
 import { isCoarsePointer } from '@/lib/dalton/pointer'; // DALTON-HOOK(mobile-web)
-import { useFavoriteModels } from '@/hooks/useFavoriteModels';
 import { useSeededModel } from '@/hooks/useSeededModel';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { AnimatePresence } from '@/lib/framer';
@@ -31,10 +26,11 @@ import './chat-input.css';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, QuoteMention, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, MAX_FILES, sameMention } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
-import { effortOptions, isCodexModel, resolveEffort } from '@/lib/modelTuning';
+import { isCodexModel, resolveEffort } from '@/lib/modelTuning';
 // DALTON-HOOK(antigravity-series): series display name, effort switching, collapsed picker wiring, and modelPickSeq forwarding
 // DALTON-HOOK(model-picker-races): attach displayed model & Antigravity series metadata on composer options
-import { inspectSavedAntigravityModel, resolveSelectorModelDisplay, sameAntigravitySeries } from '@/lib/antigravitySeries';
+import { inspectSavedAntigravityModel, resolveSelectorModelDisplay } from '@/lib/antigravitySeries';
+import { dedupeRecentByAntigravitySeries, resolveAntigravitySeriesSelection } from '@/lib/dalton/antigravityPicker';
 import { attachComposerModelPickSeq, withDaltonComposerMeta } from '@/lib/dalton/threadModelDalton';
 import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
 import {
@@ -43,16 +39,7 @@ import {
 import { ChatInputModelMenu, ModelTriggerMeasure } from './chat-input.modelMenu';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { NoticePopover, type ComposerNotices } from './chat-input.notices';
-import type { ModelRowStatus } from './chat-input.modelPicker';
-import { claudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
-import { useStepsHold } from '@/hooks/useClaudeCodeSteps';
-import { followErrorLink } from '@/lib/desktop';
-import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
-import { useMediumHold } from '@/pages/ChatAgent/hooks/useMediumAction';
-import { usePlanReader } from '@/hooks/useClaudeCodePlan';
-import { creditsRefused, pickerPlanHold, planOutOf } from '@/lib/claudeCodePlan';
 import { deriveRecentModels } from './chat-input.models';
-import { catalogBrandOf, modelGroups } from '@/lib/modelGroups';
 import { useToolbarItems } from './chat-input.toolbar';
 import {
   useToolbarFold, CONTAINER_BORDER, CONTAINER_PX, GROUP_GAP, ICON_BUTTON_W, TOOLBAR_GAP,
@@ -71,10 +58,8 @@ import { formatContextBlock } from './chat-input.wire';
 import { useComposerDraft as useSendsInFlight, type DraftParts } from '@/lib/dalton/chatDrafts';
 // DALTON-HOOK(automation-effort): draft-content & retry-intent helpers for effort picks and standalone actions
 import { hasComposerDraftContent, invalidateRetryIntent, recordEffortPickRetryIntent } from '@/lib/dalton/composerRetryGuard';
-import { useAccount } from '@/hooks/useAccount';
 // DALTON-HOOK(mobile-web)
 import { phonePanelContainer } from '@/lib/dalton/phonePanelContainer';
-import { modelRefusedBy, modelRuleRowKey } from '@/lib/accountRules';
 
 /** Autosize cap for the composer textarea; past this the box scrolls. */
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -342,26 +327,9 @@ function ChatInput({
 }: ChatInputProps & { ref?: React.Ref<ChatInputHandle> }) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const navigate = useNavigate();
-  const openConsole = useOpenConsolePage();
   const isMobile = useIsMobile();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const marketWatchEnabled = useFeatureEnabled('market_watch');
-  const {
-    models: visibleModels,
-    validModelNames,
-    metadata: modelMetadata,
-    payers,
-    isLoading: modelsLoading,
-    taskCostBaseline,
-    // DALTON-HOOK(antigravity-series): read seriesCatalog, selectableSeries, customModels & rawMetadata
-    seriesCatalog,
-    selectableSeries,
-    customModels,
-    rawApiResponse,
-  } = useAllModels();
-  const rawMetadata = rawApiResponse?.model_metadata ?? modelMetadata;
-  const lapsedSignIn = useLapsedSignIn();
   const otherPref = (preferences as Record<string, Record<string, unknown>> | null)?.other_preference;
   // DALTON-HOOK(composer-drafts): the box's text, and each send's copy kept
   // until the server takes it (`lib/dalton/chatDrafts`); the draft itself is
@@ -451,8 +419,13 @@ function ChatInput({
   // starts on the deployment's over a Claude Code one the server does not
   // run there (see useTurnDefaultModel).
   const chiefOfStaff = inHome || scope === 'all';
-  const turn = useTurnModels(chiefOfStaff, selectedWorkspaceId);
-  const [ownModel, setOwnModel] = useSeededModel(turn.defaultModel);
+  const { list, defaultModel, isLoading: modelsLoading, validModelNames } = useModelPickerOptions({
+    surface: chiefOfStaff ? 'home' : 'workspace',
+    workspaceId: selectedWorkspaceId,
+    claudeCodeAllowed: capabilities.claudeCode,
+  });
+  const { metadata: modelMetadata, seriesCatalog, selectableSeries, customModels, rawMetadata } = list;
+  const [ownModel, setOwnModel] = useSeededModel(defaultModel);
   const pillModel = hostModel === undefined ? ownModel : hostModel;
   const sentModel = hostSendModel === undefined ? pillModel : hostSendModel;
 
@@ -466,26 +439,12 @@ function ChatInput({
   // else what the model declares. The level is clamped onto the model's
   // ladder, as the server runs it, so the menu's Default names one it lists.
   const { efforts: reasoningEfforts, effective: settingsTuning } = useEffectiveTuning(pillModel);
-  // DALTON-HOOK(antigravity-series): resolve Antigravity series membership & available series efforts
-  const pillSeriesMatch = useMemo(
-    () => inspectSavedAntigravityModel(pillModel, { seriesCatalog, rawMetadata, customModels }),
-    [pillModel, seriesCatalog, rawMetadata, customModels],
+  // DALTON-HOOK(antigravity-series): resolve shared Antigravity series selection & available series efforts
+  const pillSeriesSelection = useMemo(
+    () => resolveAntigravitySeriesSelection(pillModel, { seriesCatalog, selectableSeries, rawMetadata, customModels }),
+    [pillModel, seriesCatalog, selectableSeries, rawMetadata, customModels],
   );
-  const pillSelectableSeries = useMemo(
-    () => (pillSeriesMatch
-      ? selectableSeries?.find((s) => s.seriesId === pillSeriesMatch.series.series_id) ?? null
-      : null),
-    [pillSeriesMatch, selectableSeries],
-  );
-  const seriesEfforts = useMemo(
-    () => (pillSeriesMatch
-      ? effortOptions(pillSelectableSeries?.efforts ?? [], pillSeriesMatch.effort)
-      : []),
-    [pillSeriesMatch, pillSelectableSeries],
-  );
-  const seriesDefaultEffort = pillSeriesMatch
-    ? (pillSelectableSeries?.defaultEffort ?? pillSeriesMatch.series.default_effort)
-    : null;
+  const pillSeriesMatch = pillSeriesSelection?.match ?? null;
   // DALTON-HOOK(subagent-actual-model): share selector display-name resolution with subagent rows.
   const pillDisplayName = resolveSelectorModelDisplay(pillModel, {
     seriesCatalog,
@@ -944,9 +903,8 @@ function ChatInput({
   // DALTON-HOOK(antigravity-series): for Antigravity series, switching effort picks the series variant key
   const handleReasoningEffortChange = useCallback((effort: string | null) => {
     const retryRefs = { explicitRetryEffortRef, seriesEffortModelRef };
-    if (pillSeriesMatch) {
-      if (!effort) return;
-      const targetKey = pillSelectableSeries?.variants[effort] ?? pillSeriesMatch.series.variants[effort];
+    if (pillSeriesSelection) {
+      const targetKey = pillSeriesSelection.resolveVariantKey(effort);
       if (!targetKey) return;
       // DALTON-HOOK(automation-effort): record series-effort retry intent via Dalton helper
       recordEffortPickRetryIntent(retryRefs, { isLoading, retryTargetId, hasDraftContent, seriesTargetModel: targetKey, effort, settingsEffort: settingsTuning.reasoning_effort });
@@ -964,7 +922,7 @@ function ChatInput({
     if (hostTuning === undefined) setOwnTuning((prev) => ({ ...prev, reasoningEffort: effort }));
     else onPickReasoningEffort?.(effort);
   }, [
-    pillSeriesMatch, pillSelectableSeries, pillModel, hostModel, setOwnModel, onPickModel,
+    pillSeriesSelection, pillModel, hostModel, setOwnModel, onPickModel,
     tuning.reasoningEffort, hostTuning, onPickReasoningEffort, settingsTuning.reasoning_effort,
     isLoading, retryTargetId, hasDraftContent,
   ]);
@@ -1303,14 +1261,9 @@ function ChatInput({
   // The model pill names the level and the picker sets it; the level is the
   // first of the pill to go when the toolbar is short of room.
   // DALTON-HOOK(antigravity-series): multi-effort Antigravity series offers effort switching when > 1 effort exists, or displays the stored effort read-only when none are selectable
-  const isMultiEffortSeries = Boolean(
-    pillSeriesMatch && Object.keys(pillSeriesMatch.series.variants).length > 1,
-  );
-  const menuReasoningEfforts = pillSeriesMatch
-    ? (seriesEfforts.length > 1 ? seriesEfforts : [])
-    : reasoningEfforts;
-  const readOnlySeriesEffort = isMultiEffortSeries && seriesEfforts.length <= 1 && Boolean(resolvedEffort);
-  const menuDefaultEffort = pillSeriesMatch ? seriesDefaultEffort : settingsEffort;
+  const menuReasoningEfforts = pillSeriesSelection ? pillSeriesSelection.menuReasoningEfforts : reasoningEfforts;
+  const readOnlySeriesEffort = pillSeriesSelection?.readOnlyEffort ?? false;
+  const menuDefaultEffort = pillSeriesSelection ? pillSeriesSelection.defaultEffort : settingsEffort;
   const modelTuning = useMemo<ModelTuning>(() => ({
     reasoningEffort: resolvedEffort,
     defaultEffort: menuDefaultEffort,
@@ -1368,72 +1321,12 @@ function ChatInput({
   const [overflowOpen, setOverflowOpen] = useState(false);
   if (overflowOpen && foldedItems.length === 0) setOverflowOpen(false);
 
-  const favorites = useFavoriteModels();
-  const account = useAccount();
-  const { entryFor } = useProviderCatalog();
-  // A Claude Code model runs a turn while the token where the turn's
-  // workspace (Home's for the Chief of Staff) runs it works or could not be
-  // checked, as admission lets it;
-  // otherwise its row says why, and where the user can fix it: that
-  // computer's token, or the saved one. One whose Claude plan is used up for
-  // it waits for the reset, unless usage credits carry it, told by the
-  // picker's own minute clock (`now`), so the composer does not turn with the
-  // minute.
-  const { claudeCode } = turn;
-  // A computer too small for Claude Code holds its models back with what gets
-  // it to Medium, which picking one of them does.
-  const mediumHold = useMediumHold(claudeCode.state === 'needs_bigger_computer' ? claudeCode.smallComputerId : null);
-  // For a user with no computer of their own, a hold the cloud steps clear
-  // says the step to take and opens the steps instead.
-  const stepsHold = useStepsHold(claudeCode, chiefOfStaff, selectedWorkspaceId, capabilities.claudeCode);
-  const planReader = usePlanReader();
-  const modelGroupList = useMemo(() => modelGroups({
-    models: turn.models,
-    payers,
-    brandOf: catalogBrandOf(entryFor, visibleModels),
-  }), [turn.models, visibleModels, payers, entryFor]);
   // DALTON-HOOK(antigravity-series): deduplicate recent items by Antigravity series against favorites
-  const recentModels = deriveRecentModels({ selectedModel: pillModel, threadModels: threadModelsProp, validModelNames })
-    .filter((m) => !favorites.models.some((fav) => (
-      fav === m || sameAntigravitySeries(m, fav, { seriesCatalog, rawMetadata, customModels })
-    )));
-  const modelRowStatus = (m: string, now: number): ModelRowStatus => {
-    // A favorite or a thread's model a rule keeps a turn off stays listed and
-    // says which rule; nothing the user does here frees it.
-    const refusedBy = modelRefusedBy(account.policy, modelMetadata, m);
-    if (refusedBy) {
-      const who = account.setterName(refusedBy);
-      return { unavailable: t(modelRuleRowKey(refusedBy, modelMetadata[m]), { who: who.start, whoMid: who.mid }) };
-    }
-    if (isClaudeCodeModel(modelMetadata[m])) {
-      if (!capabilities.claudeCode) return { unavailable: t('sharedWorkspace.unavailable') };
-      if (stepsHold) return stepsHold;
-      if (mediumHold) return mediumHold;
-      const hold = claudeCodeHold(claudeCode.state, turn.workspaceId, {
-        home: chiefOfStaff, cliComputerName: claudeCode.cliComputerName,
-      });
-      if (hold) {
-        const { link } = hold;
-        return {
-          unavailable: t(hold.messageKey, hold.messageValues),
-          fix: link ? () => followErrorLink(link, navigate, openConsole) : undefined,
-        };
-      }
-      const planOut = planOutOf(preferences?.other_preference);
-      const planHold = pickerPlanHold(t, claudeCode.plan, planOut, m, { ...planReader, now });
-      const credential = claudeCode.meter?.credential;
-      if (planHold && credential && creditsRefused(claudeCode.plan, planOut, m, now)) {
-        return { unavailable: planHold, check: { credential, checkAfter: claudeCode.meter?.checkAfter ?? null } };
-      }
-      if (planHold) return { unavailable: planHold };
-    }
-    const signIn = lapsedSignIn(m)?.reason;
-    return {
-      tag: signIn === 'expired' ? t('modelAccess.status.needsReauth')
-        : signIn === 'missing' ? t('modelAccess.status.notConnected')
-        : undefined,
-    };
-  };
+  const recentModels = dedupeRecentByAntigravitySeries(
+    deriveRecentModels({ selectedModel: pillModel, threadModels: threadModelsProp, validModelNames }),
+    list.favorites,
+    { seriesCatalog, rawMetadata, customModels },
+  );
 
   return (
     <div
@@ -1746,20 +1639,9 @@ function ChatInput({
               <ChatInputModelMenu
                 selectedModel={pillModel}
                 displayName={pillDisplayName}
-                metadata={modelMetadata}
-                payers={payers}
-                groups={modelGroupList}
-                favorites={favorites.models}
+                {...list}
                 recent={recentModels}
-                onToggleFavorite={(m, on) => (on ? favorites.add(m) : favorites.remove(m))}
-                onToggleFavoriteMany={(ms, on) => (!on ? favorites.removeMany(ms) : ms.forEach((m) => favorites.add(m)))}
                 onSelectModel={handlePickModel}
-                seriesCatalog={seriesCatalog}
-                selectableSeries={selectableSeries}
-                rawMetadata={rawMetadata}
-                customModels={customModels}
-                rowStatus={modelRowStatus}
-                planMeter={claudeCode.meter}
                 dropdownDirection={dropdownDirection}
                 container={chatContainer}
                 draftRef={textareaRef}
@@ -1768,7 +1650,6 @@ function ChatInput({
                 levelHidden={fold.levelHidden}
                 notice={notices?.model ?? null}
                 tuning={modelTuning}
-                taskCostBaseline={taskCostBaseline}
               />
               {/* Voice input, when enabled in settings. */}
               {micReserved && (

@@ -28,6 +28,7 @@ plugin strips its overrides.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 import re
 from pathlib import Path
@@ -41,6 +42,7 @@ from src.dalton.capabilities import (
     CapabilityId,
     effective_capabilities,
     has_capability,
+    runtime_switch_enabled,
 )
 from src.dalton.profile import resolve_profile
 
@@ -143,12 +145,20 @@ def _capabilities(raw: object) -> tuple[CapabilityId, ...]:
     return tuple(CapabilityId(value) for value in _str_tuple(raw))
 
 
+_ALL_PROFILES = "*"
+
+
 def _load_skill_overrides() -> dict[str, dict[str, dict]]:
-    """``{profile: {skill: fields}}`` from every plugin ``skill_overrides.yaml``."""
+    """``{profile: {skill: fields}}`` from every plugin ``skill_overrides.yaml``.
+
+    An override file omitting ``profile`` applies to every profile (``"*"``).
+    """
     out: dict[str, dict[str, dict]] = {}
     for path in _SKILL_OVERRIDE_FILES:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        skills = out.setdefault(str(data["profile"]), {})
+        raw_profile = data.get("profile")
+        profile_key = str(raw_profile).strip() if raw_profile else _ALL_PROFILES
+        skills = out.setdefault(profile_key, {})
         for name, fields in (data.get("skills") or {}).items():
             skills.setdefault(name, {}).update(fields or {})
     return out
@@ -161,11 +171,14 @@ _OVERRIDDEN_SKILLS: frozenset[str] = frozenset(
 
 
 def _for_profile(name: str, meta: Mapping) -> Mapping:
-    """*meta* with the active profile's plugin override for *name* applied."""
+    """*meta* with any global (``"*"``) and active-profile plugin overrides applied."""
     if name not in _OVERRIDDEN_SKILLS:
         return meta
-    override = _PROFILE_OVERRIDES.get(resolve_profile().value, {}).get(name)
-    return {**meta, **override} if override else meta
+    global_override = _PROFILE_OVERRIDES.get(_ALL_PROFILES, {}).get(name)
+    profile_override = _PROFILE_OVERRIDES.get(resolve_profile().value, {}).get(name)
+    if not global_override and not profile_override:
+        return meta
+    return {**meta, **(global_override or {}), **(profile_override or {})}
 
 
 def loaded_dalton_skill_frontmatter(
@@ -360,6 +373,51 @@ def build_dalton_skill_definitions(
 ) -> dict[str, SkillDefinition]:
     """Build ``SkillDefinition`` entries for every Dalton skill in *skills_dir* from its frontmatter."""
     return _definitions(loaded_dalton_skill_frontmatter(skills_dir))
+
+
+def is_declared_override_enabled(
+    name: str,
+    *,
+    capabilities: frozenset[CapabilityId] | None = None,
+) -> bool:
+    """Evaluate runtime switches and capabilities declared in ``skill_overrides.yaml``."""
+    declared = _for_profile(name, {})
+    switches = _str_tuple(declared.get("requires_switches"))
+    if switches and not all(runtime_switch_enabled(sw) for sw in switches):
+        return False
+    caps = _capabilities(declared.get("requires_capabilities"))
+    if caps:
+        active = effective_capabilities() if capabilities is None else capabilities
+        if not all(cap in active for cap in caps):
+            return False
+    return True
+
+
+def _skill_has_override_gate(name: str) -> bool:
+    return any(
+        bool(
+            _str_tuple(fields.get("requires_switches"))
+            or _str_tuple(fields.get("requires_capabilities"))
+        )
+        for profile_skills in _PROFILE_OVERRIDES.values()
+        if (fields := profile_skills.get(name))
+    )
+
+
+def apply_declared_skill_overrides(skills: dict[str, SkillDefinition]) -> None:
+    """Attach declarative gates from ``plugins/*/skill_overrides.yaml`` to matching skills."""
+    for name in _OVERRIDDEN_SKILLS:
+        defn = skills.get(name)
+        if defn is None or not _skill_has_override_gate(name):
+            continue
+        existing = defn.system_gate
+        override_gate = partial(is_declared_override_enabled, name)
+        if existing is None:
+            gate = override_gate
+        else:
+            def gate(prev=existing, check=override_gate) -> bool:
+                return prev() and check()
+        skills[name] = replace(defn, system_gate=gate)
 
 
 DALTON_SKILL_DEFINITIONS: dict[str, SkillDefinition] = _definitions(_DECLARED)

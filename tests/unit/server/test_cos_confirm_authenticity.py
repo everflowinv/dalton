@@ -802,8 +802,11 @@ async def test_first_cos_message_without_primary_binds_home_and_reaches_session_
             new=create_autospec(ptc_run.update_workspace_activity, return_value=None),
         ),
         patch(
-            f"{ptc}.keep_named_model",
-            new=create_autospec(ptc_run.keep_named_model, return_value=None),
+            "src.server.handlers.chat.thread_picks.remember_picks",
+            new=create_autospec(
+                __import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks,
+                return_value=None,
+            ),
         ),
         patch(
             f"{ptc}.BackgroundRegistryStore.get_instance",

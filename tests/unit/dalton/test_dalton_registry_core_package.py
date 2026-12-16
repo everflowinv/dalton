@@ -302,6 +302,46 @@ def test_profile_override_replaces_required_capabilities(
     )
 
 
+def test_global_skill_override_gates_upstream_skill_by_runtime_switch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from harness.agent.middleware.skills import dalton_registry
+    from harness.agent.middleware.skills.registry import SkillDefinition
+
+    override_file = tmp_path / "skill_overrides.yaml"
+    override_file.write_text(
+        "skills:\n"
+        "  sample-upstream-skill:\n"
+        "    requires_switches: [computer_cli_tokens]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dalton_registry, "_SKILL_OVERRIDE_FILES", (override_file,))
+    loaded = dalton_registry._load_skill_overrides()
+    monkeypatch.setattr(dalton_registry, "_PROFILE_OVERRIDES", loaded)
+    monkeypatch.setattr(
+        dalton_registry,
+        "_OVERRIDDEN_SKILLS",
+        frozenset(name for skills in loaded.values() for name in skills),
+    )
+
+    skills = {
+        "sample-upstream-skill": SkillDefinition(
+            name="sample-upstream-skill",
+            description="Sample",
+            skill_md_path="skills/sample-upstream-skill/SKILL.md",
+        )
+    }
+    dalton_registry.apply_declared_skill_overrides(skills)
+    gate = skills["sample-upstream-skill"].system_gate
+    assert gate is not None
+
+    monkeypatch.delenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", raising=False)
+    assert gate() is False
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    assert gate() is True
+
+
 @pytest.mark.parametrize("profile", ["core", "everflow"])
 def test_transcript_polish_follows_skill_md_capabilities_without_overrides(
     monkeypatch: pytest.MonkeyPatch, profile: str

@@ -419,3 +419,34 @@ def test_lfs1_mount_tokens_are_redacted_too() -> None:
     redacted = redact_text(f"mirror held lfs1.{COMPUTER}.{secret} past expiry")
     assert secret not in redacted, redacted
     assert f"lfs1.{COMPUTER}" not in redacted, redacted
+
+
+def test_chart_layout_skill_follows_computer_cli_tokens_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`chart-layout` declares `requires_switches: [computer_cli_tokens]` in
+    `plugins/dalton/skill_overrides.yaml` (no hardcoded skill constant in
+    harness); hidden when computer CLI tokens are off, open when enabled, and
+    the capabilities payload exposes the same switch for the layout UI."""
+    from harness.agent.middleware.skills import dalton_registry
+    from harness.agent.middleware.skills.registry import (
+        get_command_to_skill_map,
+        get_skill_registry,
+        list_skills,
+    )
+    from src.dalton.capabilities import get_capabilities_payload
+
+    assert not hasattr(dalton_registry, "CLI_TOKEN_GATED_UPSTREAM_SKILLS")
+    assert "chart-layout" in dalton_registry._OVERRIDDEN_SKILLS
+
+    _off(monkeypatch)
+    assert "chart-layout" not in get_skill_registry()
+    assert "chart-layout" not in get_command_to_skill_map()
+    assert all(s["name"] != "chart-layout" for s in list_skills())
+    assert get_capabilities_payload()["computer_cli_tokens"] is False
+
+    _on(monkeypatch)
+    assert "chart-layout" in get_skill_registry()
+    assert get_command_to_skill_map().get("chart-layout") == "chart-layout"
+    assert any(s["name"] == "chart-layout" for s in list_skills())
+    assert get_capabilities_payload()["computer_cli_tokens"] is True

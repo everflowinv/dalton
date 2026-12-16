@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useEffectEvent, useRef } from 'react';
 import type { RefObject } from 'react';
 import {
-  advanceWatermark,
+  nextBarsCursor,
   dedupeMergeByTime,
   fetchBarsDelta,
   shouldSkipPollWhileWsHealthy,
 } from './chartDataLoaders';
-import { DELTA_POLL_CADENCE_MS, INTERVAL_SECONDS } from './chartConstants';
+import { DELTA_POLL_CADENCE_MS } from './chartConstants';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
+import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from './seriesBasis';
 import type { Freshness } from '@/types/market';
 
 /** Currency/watermark surfaced by a delta poll, forwarded to `onMeta`. */
@@ -18,34 +19,6 @@ export interface LiveBarsMeta {
   marketPhase?: string | null;
   nextChangeAt?: number | null;
   freshness?: Freshness | null;
-}
-
-/** What a served series is on: a new revision or adjustment basis means the
- *  server rebuilt its history rather than extending it. */
-interface SeriesBasis {
-  revision?: number;
-  priceTreatment?: string;
-}
-
-function basisOf(meta: Partial<LoaderMeta>): SeriesBasis {
-  return { revision: meta.revision, priceTreatment: meta.priceTreatment };
-}
-
-function differs<T>(a: T | undefined, b: T | undefined): boolean {
-  return a != null && b != null && a !== b;
-}
-
-/** A side that does not say proves nothing: an older backend's load carries no revision. */
-function isRebuilt(known: SeriesBasis, served: SeriesBasis): boolean {
-  return differs(known.revision, served.revision) || differs(known.priceTreatment, served.priceTreatment);
-}
-
-/** *primary* where it says, *fallback* where it does not. */
-function fillBasis(primary: SeriesBasis, fallback: SeriesBasis): SeriesBasis {
-  return {
-    revision: primary.revision ?? fallback.revision,
-    priceTreatment: primary.priceTreatment ?? fallback.priceTreatment,
-  };
 }
 
 export interface UseLiveBarsOptions {
@@ -63,6 +36,7 @@ export interface UseLiveBarsOptions {
    * forming bar.
    */
   lastWsTickRef: RefObject<number>;
+  reconcileDaily?: (head: ChartBar, phase: string | null, started: number) => ChartBar;
   /**
    * Called only when the timeline actually moved — a new bar was appended or the
    * forming head's OHLCV was revised. `dataRef.current` is already updated to
@@ -137,7 +111,7 @@ export interface LiveBarsController {
 export function useLiveBars(
   symbol: string,
   interval: string,
-  { enabled, dataRef, lastWsTickRef, onBars, onMeta, onPhase, onFreshness, onRebuilt }: UseLiveBarsOptions,
+  { enabled, dataRef, lastWsTickRef, onBars, reconcileDaily, onMeta, onPhase, onFreshness, onRebuilt }: UseLiveBarsOptions,
 ): LiveBarsController {
   // Backend epoch-ms high-water mark for delta polls (`after=`).
   const watermarkRef = useRef<number | null>(null);
@@ -159,6 +133,8 @@ export function useLiveBars(
   // Callbacks read through effect events and refs so a new closure each render
   // doesn't tear down and re-arm the poll interval. onMeta and onPhase stay on
   // refs: seedMeta calls them from the loader, outside any effect.
+  const reconcile = useEffectEvent((head: ChartBar, phase: string | null, started: number) =>
+    reconcileDaily?.(head, phase, started) ?? head);
   const emitBars = useEffectEvent(onBars);
   const onMetaRef = useRef(onMeta);
   onMetaRef.current = onMeta;
@@ -252,6 +228,7 @@ export function useLiveBars(
         // Delta-poll: records newer than the stored watermark (server-side
         // `after=`) PLUS the re-served forming head bar, falling back to a full
         // re-fetch when the protocol endpoint is absent. Merged by bar time.
+        const started = Date.now();
         const delta = await fetchBarsDelta(sym, iv, watermarkRef.current);
         if (aborted) return;
         // Post-await staleness (belt and braces): the effect re-runs on
@@ -264,8 +241,10 @@ export function useLiveBars(
         // A rebuilt series answers `after=` with its new tail only; merged, it
         // would sit next to history on the old basis and corrupt returns and
         // indicators. Hand it to a full reload instead.
-        const served = basisOf(delta.meta);
-        if (isRebuilt(basisRef.current, served)) {
+        const { basis: served, watermark, rebuilt } = nextBarsCursor(iv, {
+          basis: basisRef.current, watermark: watermarkRef.current,
+        }, delta.meta);
+        if (rebuilt) {
           // A reload for this very basis came back on another: the loader and
           // the poll read different series. Reloading again would loop and
           // merging would mix the two, so the polls hold until either moves.
@@ -277,14 +256,8 @@ export function useLiveBars(
           return;
         }
         reloadedForRef.current = null;
-        basisRef.current = fillBasis(basisRef.current, served);
-
-        // Forward-only against jitter, but a watermark a full bucket older means
-        // the server envelope was rebuilt — adopt it or the cursor strands past
-        // every server bar (see advanceWatermark).
-        watermarkRef.current = advanceWatermark(
-          watermarkRef.current, delta.meta.watermark, INTERVAL_SECONDS[iv] ?? 60,
-        );
+        basisRef.current = served;
+        watermarkRef.current = watermark;
         if (delta.meta.currency) {
           onMetaRef.current?.({
             currency: delta.meta.currency,
@@ -312,6 +285,9 @@ export function useLiveBars(
         // dropping the head bar when the delta doesn't re-include it.
         const newer = bars.filter((b) => b.time >= lastKnown);
         if (newer.length === 0) return;
+        if (iv === '1day') {
+          newer[newer.length - 1] = reconcile(newer.at(-1)!, delta.meta.marketPhase ?? null, started);
+        }
         const { merged } = dedupeMergeByTime(current, newer);
 
         // Redraw only when something actually moved — a forming bar re-served

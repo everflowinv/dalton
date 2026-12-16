@@ -38,9 +38,12 @@ export interface ModelTuning {
    *  value. */
   defaultEffort: string | null;
   onReasoningEffortChange: (effort: string | null) => void;
+  /** A handoff can inherit an unknown thread setting, or explicitly pin
+   *  even the level that happens to be the account default today. */
+  inheritLabel?: string;
   /** Null while the thread's own value is not known, which checks neither. */
   fastMode: boolean | null;
-  /** Absent where no speed is kept (a bot's model), which lists none. */
+  /** Absent where no speed is kept, such as a bot or a hand-off. */
   onFastModeChange?: (fast: boolean) => void;
   // DALTON-HOOK(antigravity-series): series-level effort ladder, verbatim default pick, and read-only stored effort display
   reasoningEfforts?: readonly string[];
@@ -48,15 +51,20 @@ export interface ModelTuning {
   readOnlyEffort?: boolean;
 }
 
+const INHERIT = 'inherit';
+
 /** What the pane and the strip both list: each level the model offers with
  *  its "Default" tag and costs, and, on a Codex model, the two speeds. */
 function tuningRows(
-  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEfforts, exactEffort = false }: ModelTuning, // DALTON-HOOK(antigravity-series)
+  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEffort, inheritLabel, reasoningEfforts, exactEffort = false }: ModelTuning, // DALTON-HOOK(antigravity-series)
   meta: ModelMetadataEntry | undefined,
   t: TFunction,
 ) {
   // DALTON-HOOK(antigravity-series): prefer series effort ladder when provided and keep default level selectable via exactEffort
   const levels = tuningMenuLevels(reasoningEfforts ?? meta?.reasoning_efforts ?? []);
+  // An explicit pick can still be cleared on a model with no known levels.
+  if (inheritLabel && (levels.length || reasoningEffort)) levels.unshift(INHERIT);
+  const resetLevel = inheritLabel ? INHERIT : defaultEffort;
   const taskCost = meta?.task_cost;
   // The figure printed is a multiple of the level marked "Default", so it
   // compares this model's levels and nothing else; the bar is drawn from
@@ -69,10 +77,11 @@ function tuningRows(
     ]
     : [];
   return {
+    selectedLevel: reasoningEffort ?? (inheritLabel ? INHERIT : null),
     levels: levels.map((level) => ({
       level,
-      label: t(EFFORT_LABELS[level]),
-      isDefault: level === defaultEffort,
+      label: level === INHERIT && inheritLabel ? inheritLabel : t(EFFORT_LABELS[level]),
+      isDefault: !inheritLabel && level === defaultEffort,
       relative: relative[level],
       absolute: taskCost?.[level],
     })),
@@ -84,7 +93,7 @@ function tuningRows(
     // pinning today's default as a permanent choice (unless exactEffort is set
     // for Antigravity series variant switching).
     // DALTON-HOOK(antigravity-series): pass exact effort level when switching Antigravity series variants
-    pick: (level: string) => onReasoningEffortChange(exactEffort || level !== defaultEffort ? level : null),
+    pick: (level: string) => onReasoningEffortChange(exactEffort && level !== INHERIT ? level : level === resetLevel ? null : level),
   };
 }
 
@@ -137,7 +146,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
   const locale = useLocale();
   const menuRef = useRef<HTMLDivElement>(null);
   const noteId = useId();
-  const { levels, showCosts, speeds, speed, pick } = tuningRows(tuning, meta, t);
+  const { selectedLevel, levels, showCosts, speeds, speed, pick } = tuningRows(tuning, meta, t);
   const hasMenu = levels.length + speeds.length > 0;
   // Keyed on the menu being there: a pick can turn "Nothing to tune" into a
   // menu while the picker stays open, and the ref alone never changes.
@@ -170,7 +179,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
             <MenuSection
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={reasoningEffort ? [`${EFFORT}${reasoningEffort}`] : []}
+              selectedKeys={selectedLevel ? [`${EFFORT}${selectedLevel}`] : []}
               className={MENU_SECTION}
             >
               <Header className={cn(SECTION_HEADER, 'flex items-center justify-between gap-2')}>
@@ -307,7 +316,7 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const ids = useId();
-  const { levels, speeds, speed, pick } = tuningRows(tuning, meta, t);
+  const { selectedLevel, levels, speeds, speed, pick } = tuningRows(tuning, meta, t);
   const { reasoningEffort, onFastModeChange } = tuning;
   if (levels.length + speeds.length === 0) {
     // DALTON-HOOK(antigravity-series): show stored effort read-only in narrow strip when no selectable tiers remain
@@ -344,10 +353,10 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
             aria-label={t('chat.modelSelector.reasoning')}
             selectionMode="single"
             disallowEmptySelection
-            selectedKeys={reasoningEffort ? [reasoningEffort] : []}
+            selectedKeys={selectedLevel ? [selectedLevel] : []}
             isDisabled={disabled}
             data-slot="segmented"
-            className={SEGMENTS}
+            className={cn(SEGMENTS, tuning.inheritLabel && levels.length > 5 && 'grid auto-rows-[2rem] grid-cols-4')}
           >
             {levels.map((row) => {
               const line = costLine(row.relative);
