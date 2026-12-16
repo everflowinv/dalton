@@ -50,6 +50,7 @@ from psycopg.types.json import Json
 
 from src.dalton.capabilities import CapabilityId, has_capability
 from src.dalton.settings import is_automation_capacity_retry_enabled
+from src.dalton.timeparse import parse_iso_utc
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.pool import get_db_connection
@@ -157,33 +158,16 @@ def _fallback_thread_status(outcome: Optional[Outcome]) -> str:
     return "completed"
 
 
-def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _parse_iso_utc(raw: Any) -> Optional[datetime]:
-    if isinstance(raw, datetime):
-        return _ensure_utc(raw)
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return _ensure_utc(datetime.fromisoformat(raw.strip()))
-    except ValueError:
-        return None
-
-
 def _resolve_existing_capacity_deadline(
     prev_retry: Any, *, max_wait_seconds: int
 ) -> Optional[datetime]:
     """Read the immutable capacity deadline solely from ``delivery.capacity_retry``."""
     if not isinstance(prev_retry, Mapping):
         return None
-    explicit = _parse_iso_utc(prev_retry.get("deadline_at"))
+    explicit = parse_iso_utc(prev_retry.get("deadline_at"))
     if explicit is not None:
         return explicit
-    first_parked = _parse_iso_utc(prev_retry.get("first_parked_at"))
+    first_parked = parse_iso_utc(prev_retry.get("first_parked_at"))
     if first_parked is not None:
         return first_parked + timedelta(seconds=max_wait_seconds)
     return None
@@ -620,7 +604,7 @@ async def park_execution_for_capacity(
                     if row.get("conversation_thread_id")
                     else None
                 )
-                db_now = _ensure_utc(row.get("db_now") or datetime.now(timezone.utc))
+                db_now = parse_iso_utc(row.get("db_now")) or datetime.now(timezone.utc)
                 delivery_obj = row.get("delivery")
                 prev_retry = (
                     delivery_obj.get(CAPACITY_RETRY_KEY)
