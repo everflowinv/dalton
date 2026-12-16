@@ -1182,49 +1182,8 @@ class AgentBuilder:
                 drive=drive_view,
             )
             subagents = create_subagents(turn_roster(self.config.subagents), compiler, role)
-            # DALTON-HOOK(dalton-tools): Dalton workflows drive the two
-            # language-review rounds and model historical number audit through
-            # general-purpose dispatches, and check_language / check_model_numbers
-            # are server-side tools no sandbox tool set can host — so backend-bound
-            # instances ride that one spec, picked by name. Every other Dalton
-            # governance tool stays main-agent-only.
-            if role == "analyst":
-                _extra_gp_tools: list[Any] = []
-                try:
-                    from src.dalton.tools.publish_tools import create_publish_tools
-
-                    check_language = next(
-                        tool
-                        for tool in create_publish_tools(filesystem_backend)
-                        if getattr(tool, "name", "") == "check_language"
-                    )
-                    _extra_gp_tools.append(check_language)
-                    from src.dalton.tools.model_audit_tools import (
-                        create_model_audit_tools,
-                    )
-
-                    check_model_numbers = next(
-                        tool
-                        for tool in create_model_audit_tools(filesystem_backend)
-                        if getattr(tool, "name", "") == "check_model_numbers"
-                    )
-                    _extra_gp_tools.append(check_model_numbers)
-                except Exception as e:
-                    logger.debug("[DALTON_TOOLS] workflow subagent tools not bound: %s", e)
-
-                if _extra_gp_tools:
-                    def _attach_check_language(spec: dict[str, Any]) -> None:
-                        if spec.get("name") == "general-purpose":
-                            existing_names = {
-                                getattr(t, "name", None)
-                                for t in spec.get("tools") or ()
-                            }
-                            for extra_tool in _extra_gp_tools:
-                                if getattr(extra_tool, "name", None) not in existing_names:
-                                    spec.setdefault("tools", []).append(extra_tool)
-
-                    for spec in subagents:
-                        _attach_check_language(spec)
+            from src.dalton.tools.workflow_subagent_tools import general_purpose_tool_attacher  # DALTON-HOOK(dalton-tools)
+            _attach_check_language = general_purpose_tool_attacher(role, filesystem_backend, subagents)  # DALTON-HOOK(dalton-tools)
             subagents.extend(additional_subagents or [])
 
         # DALTON-HOOK(subagent-quota-fallback): wire the configured fallback chain
