@@ -4,67 +4,18 @@
 # --pull-only downloads existing exports without starting a refresh.
 # Try the CSV first, then the workbook. Replace the local CSV only after validation.
 #
-# 配置项（优先读环境变量，其次读 $DALTON_DATA_TASKS_CONFIG 或 <workspace>/config/data_tasks.env）：
+# 配置项（优先读环境变量，其次读配置文件；工作区与配置文件查找顺序见同目录 data_tasks_env.sh）：
 #   DALTON_DATA_TASK_BBG_HOST         Windows BBG 机器 SSH 目标（兼容 DALTON_BBG_HOST，必填）
 #   DALTON_DATA_TASK_BBG_CSV_REMOTE   Windows 端 BBG 导出 CSV 路径（兼容 DALTON_BBG_CSV_REMOTE，必填）
 #   DALTON_DATA_TASK_BBG_XLSX_REMOTE  Windows 端 BBG 工作簿路径（兼容 DALTON_BBG_XLSX_REMOTE，必填）
 #   DALTON_DATA_TASK_BBG_REFRESH_CMD  Windows 端刷新命令（兼容 DALTON_BBG_REFRESH_CMD，非 --pull-only 必填）
-#   DALTON_DATA_TASK_WORKSPACE        运行时工作区（兼容 DALTON_WORKSPACE / OPENCLAW_WORKSPACE / WORKDIR，默认当前目录）
+#   DALTON_DATA_TASK_WORKSPACE        运行时工作区
 
 set -euo pipefail
 
-_read_cfg_key() {
-    local key="$1" file="$2" line lhs val last_val="" found=0
-    [[ -f "$file" ]] || return 0
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        line="${line#"${line%%[![:space:]]*}"}"
-        [[ -z "$line" || "$line" == \#* ]] && continue
-        if [[ "$line" == export\ * ]]; then
-            line="${line#export }"
-            line="${line#"${line%%[![:space:]]*}"}"
-        fi
-        [[ "$line" == *=* ]] || continue
-        lhs="${line%%=*}"
-        lhs="${lhs%"${lhs##*[![:space:]]}"}"
-        if [[ "$lhs" == "$key" ]]; then
-            val="${line#*=}"
-            val="${val#"${val%%[![:space:]]*}"}"
-            val="${val%"${val##*[![:space:]]}"}"
-            if [[ ${#val} -ge 2 ]]; then
-                if [[ "${val:0:1}" == '"' && "${val: -1}" == '"' ]]; then
-                    val="${val:1:${#val}-2}"
-                elif [[ "${val:0:1}" == "'" && "${val: -1}" == "'" ]]; then
-                    val="${val:1:${#val}-2}"
-                fi
-            fi
-            last_val="$val"
-            found=1
-        fi
-    done < "$file"
-    if [[ "$found" -eq 1 ]]; then
-        printf '%s' "$last_val"
-    fi
-}
-
-_read_first_cfg_key() {
-    local file="$1"
-    shift
-    local k val
-    for k in "$@"; do
-        val="$(_read_cfg_key "$k" "$file")"
-        if [[ -n "$val" ]]; then
-            printf '%s' "$val"
-            return 0
-        fi
-    done
-}
-
-RUNTIME_PWD="${PWD}"
-BOOT_CFG="${DALTON_DATA_TASKS_CONFIG:-$RUNTIME_PWD/config/data_tasks.env}"
-WORKSPACE="${DALTON_DATA_TASK_WORKSPACE:-${DALTON_WORKSPACE:-${OPENCLAW_WORKSPACE:-${WORKDIR:-$(_read_first_cfg_key "$BOOT_CFG" "DALTON_DATA_TASK_WORKSPACE" "DALTON_WORKSPACE")}}}}"
-WORKSPACE="${WORKSPACE:-$RUNTIME_PWD}"
-CFG_FILE="${DALTON_DATA_TASKS_CONFIG:-$WORKSPACE/config/data_tasks.env}"
+# shellcheck source=data_tasks_env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/data_tasks_env.sh"
+resolve_data_task_env
 
 BBG_HOST="${DALTON_DATA_TASK_BBG_HOST:-${DALTON_BBG_HOST:-$(_read_first_cfg_key "$CFG_FILE" "DALTON_DATA_TASK_BBG_HOST" "DALTON_BBG_HOST")}}"
 BBG_CSV_REMOTE="${DALTON_DATA_TASK_BBG_CSV_REMOTE:-${DALTON_BBG_CSV_REMOTE:-$(_read_first_cfg_key "$CFG_FILE" "DALTON_DATA_TASK_BBG_CSV_REMOTE" "DALTON_BBG_CSV_REMOTE")}}"
