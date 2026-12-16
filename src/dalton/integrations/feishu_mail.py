@@ -22,7 +22,6 @@ embeds tokens, app secrets, or raw mail bodies in logs or exception messages.
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -151,19 +150,6 @@ def _validate_public_mailbox_id(mailbox_id: str) -> str:
     return cleaned
 
 
-def decode_feishu_raw_eml(raw_b64url: str) -> bytes:
-    """Decode Feishu Mail v1 Base64URL ``raw`` field into raw ``.eml`` bytes (§3.2(3))."""
-    cleaned = "".join(str(raw_b64url or "").split())
-    if not cleaned:
-        return b""
-    pad_len = (-len(cleaned)) % 4
-    padded = cleaned + ("=" * pad_len)
-    try:
-        return base64.urlsafe_b64decode(padded.encode("ascii"))
-    except (ValueError, UnicodeEncodeError) as exc:
-        raise ValueError("Invalid Base64URL raw mail payload") from exc
-
-
 def _parse_internal_date_ms(raw_value: Any) -> int | None:
     if raw_value is None or raw_value == "":
         return None
@@ -192,8 +178,6 @@ def normalize_feishu_folder(raw: Mapping[str, Any]) -> dict[str, Any]:
 def normalize_feishu_message(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize one Feishu Mail v1 message detail object."""
     msg = raw.get("message") if isinstance(raw.get("message"), Mapping) else raw
-    raw_b64 = msg.get("raw")
-    raw_str = str(raw_b64) if isinstance(raw_b64, str) and raw_b64.strip() else None
     internal_date_ms = _parse_internal_date_ms(msg.get("internal_date"))
     attachments_raw = msg.get("attachments")
     attachments: list[dict[str, Any]] = []
@@ -224,7 +208,6 @@ def normalize_feishu_message(raw: Mapping[str, Any]) -> dict[str, Any]:
         "internal_date_ms": internal_date_ms,
         "body_html": str(msg.get("body_html") or "") or None,
         "body_plain_text": str(msg.get("body_plain_text") or "") or None,
-        "raw": raw_str,
         "attachments": attachments,
     }
 
@@ -395,7 +378,7 @@ async def _batch_get_single_message(
     message_id: str,
     operation: str,
 ) -> dict[str, Any]:
-    """Fetch a single message via Feishu ``messages/batch_get`` with body ``format=full`` (includes ``raw`` .eml)."""
+    """Fetch a single message via Feishu ``messages/batch_get`` with body ``format=full`` (structured fields)."""
     safe_id = _validate_path_segment(message_id, field_name="message_id")
     data = await fetch_fn(
         "/messages/batch_get",
@@ -1008,7 +991,6 @@ __all__ = [
     "FeishuPublicMailboxClientProtocol",
     "FeishuPublicMailboxNotConfiguredError",
     "TenantAccessToken",
-    "decode_feishu_raw_eml",
     "get_feishu_personal_mail_client",
     "get_feishu_public_mailbox_client",
     "get_personal_feishu_mail_token",

@@ -1715,7 +1715,7 @@ def _commit_feishu_production_batch(
         if stype == "funda-ai":
             cap = funda_store.capture(
                 m,
-                raw=m.get("_raw_eml_bytes"),
+                raw=None,
                 received_at=str(m.get("internal_date_ms") or ""),
                 enqueue_images=False,
             )
@@ -1733,7 +1733,7 @@ def _commit_feishu_production_batch(
                     {"title": m.get("subject", ""), "date": date_str},
                     m,
                     orig_path,
-                    raw=m.get("_raw_eml_bytes"),
+                    raw=None,
                 )
                 if img_job is not None:
                     m["image_job"] = img_job
@@ -1876,7 +1876,7 @@ def _run_feishu_production_mailboxes(
     """
     if str(CODE_ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(CODE_ROOT / "scripts"))
-    from funda_ai import is_funda, mime_payload as funda_mime_payload
+    from funda_ai import is_funda
     from research_image_ingest import feishu_items
 
     fmi = feishu_ingest_helpers()
@@ -2134,11 +2134,10 @@ def _run_feishu_production_mailboxes(
                 if staged_mail is None:
                     try:
                         detail = proxy.get_message(mailbox_key, fmsg_id)
-                        staged_mail = fmi.parse_feishu_raw_message(
+                        staged_mail = fmi.parse_feishu_message(
                             detail,
                             mailbox_key=mailbox_key,
                             feishu_message_id=fmsg_id,
-                            mime_payload_fn=funda_mime_payload,
                         )
                         staged_path = fmi.write_staged_payload(
                             DATA_ROOT,
@@ -2216,11 +2215,10 @@ def _run_feishu_production_mailboxes(
             elif status == "retryable_error":
                 try:
                     detail = proxy.get_message(mailbox_key, fmsg_id)
-                    mail = fmi.parse_feishu_raw_message(
+                    mail = fmi.parse_feishu_message(
                         detail,
                         mailbox_key=mailbox_key,
                         feishu_message_id=fmsg_id,
-                        mime_payload_fn=funda_mime_payload,
                     )
                 except fmi.RetryableMessageError:
                     coverage["failed_reads"] += 1
@@ -2274,11 +2272,10 @@ def _run_feishu_production_mailboxes(
                 return int(existing_rec.get("internal_date_ms") or 0) or None
             try:
                 detail = proxy.get_message(_mb, fmsg_id)
-                mail = fmi.parse_feishu_raw_message(
+                mail = fmi.parse_feishu_message(
                     detail,
                     mailbox_key=_mb,
                     feishu_message_id=fmsg_id,
-                    mime_payload_fn=funda_mime_payload,
                 )
             except fmi.RetryableMessageError:
                 coverage["failed_reads"] += 1
@@ -2648,7 +2645,7 @@ def _run_feishu_shadow_mailboxes(
     """
     if str(CODE_ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(CODE_ROOT / "scripts"))
-    from funda_ai import is_funda, mime_payload as funda_mime_payload
+    from funda_ai import is_funda
     from research_image_ingest import feishu_items
 
     fmi = feishu_ingest_helpers()
@@ -2764,11 +2761,10 @@ def _run_feishu_shadow_mailboxes(
                     detail = proxy.get_message(_mb, fmsg_id)
                     if time.monotonic() >= deadline_mono:
                         raise fmi.ShadowScanTimeoutError("shadow_scan_timeout")
-                    mail = fmi.parse_feishu_raw_message(
+                    mail = fmi.parse_feishu_message(
                         detail,
                         mailbox_key=_mb,
                         feishu_message_id=fmsg_id,
-                        mime_payload_fn=funda_mime_payload,
                     )
                 except fmi.RetryableMessageError as exc:
                     failed_reads += 1

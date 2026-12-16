@@ -604,7 +604,7 @@ class FeishuMailReadOnlyUdsProxy:
             if err is not None:
                 return err
 
-        # Build locked read-only Feishu Mail v1 request (batch_get uses POST to fetch raw .eml)
+        # Build locked read-only Feishu Mail v1 request (batch_get uses POST with format=full for structured fields)
         method = "GET"
         req_body: dict[str, Any] | None = None
         requested_message_id: str | None = None

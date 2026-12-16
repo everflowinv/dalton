@@ -11,6 +11,7 @@ All test doubles strictly use ``create_autospec``.
 from __future__ import annotations
 
 import base64
+import email.utils
 from contextlib import asynccontextmanager
 from dataclasses import replace as dc_replace
 from datetime import UTC, datetime, timedelta
@@ -95,8 +96,7 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
     http_client = create_autospec(httpx.AsyncClient, instance=True)
     seen_calls: list[tuple[str, str, Any, Any]] = []
 
-    raw_eml = b"From: analyst@broker.com\r\nMessage-ID: <m1@broker.com>\r\n\r\nHello"
-    raw_b64url = base64.urlsafe_b64encode(raw_eml).decode("ascii").rstrip("=")
+    plain_b64url = base64.urlsafe_b64encode(b"Hello structured body").decode("ascii").rstrip("=")
 
     async def _fake_request(method: str, url: str, **kwargs: Any) -> httpx.Response:
         seen_calls.append((method, url, kwargs.get("params"), kwargs.get("json")))
@@ -134,7 +134,8 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
                                     "message_id": "msg-1",
                                     "subject": "NVDA Note",
                                     "internal_date": "1732752000000",
-                                    "raw": raw_b64url,
+                                    "head_from": {"mail_address": "analyst@broker.com", "name": "Analyst A"},
+                                    "body_plain_text": plain_b64url,
                                     "attachments": [{"id": "att-1", "filename": "chart.png", "is_large": True}],
                                 },
                             ]
@@ -204,7 +205,8 @@ async def test_feishu_personal_mail_client_locks_me_and_exposes_send_status_with
     )
     assert msg["message_id"] == "msg-1"
     assert msg["internal_date_ms"] == 1732752000000
-    assert fm.decode_feishu_raw_eml(msg["raw"]) == raw_eml
+    assert msg["head_from"] == {"mail_address": "analyst@broker.com", "name": "Analyst A"}
+    assert msg["body_plain_text"] == plain_b64url
 
     # Missing requested message_id in batch_get response raises FeishuMailAPIError(status=404)
     with pytest.raises(fm.FeishuMailAPIError) as missing_exc:
@@ -304,8 +306,7 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
         )
 
     attempt = 0
-    pub_raw_eml = b"From: fundaai@substack.com\r\nMessage-ID: <pub-1@substack.com>\r\n\r\nFunda Body"
-    pub_raw_b64url = base64.urlsafe_b64encode(pub_raw_eml).decode("ascii").rstrip("=")
+    pub_plain_b64url = base64.urlsafe_b64encode(b"Funda Structured Body").decode("ascii").rstrip("=")
     seen_batch_calls: list[tuple[str, str, Any, Any]] = []
 
     async def _fake_request(method: str, url: str, **kwargs: Any) -> httpx.Response:
@@ -337,7 +338,8 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
                                     "message_id": "pub-1",
                                     "subject": "Funda Issue",
                                     "internal_date": "1732752000000",
-                                    "raw": pub_raw_b64url,
+                                    "head_from": {"mail_address": "fundaai@substack.com", "name": "FUNDA AI"},
+                                    "body_plain_text": pub_plain_b64url,
                                 },
                             ]
                         },
@@ -364,7 +366,8 @@ async def test_feishu_public_mailbox_client_locks_env_id_refreshes_tenant_token_
             {"format": "full", "message_ids": ["pub-1"]},
         )
         assert pub_msg["message_id"] == "pub-1"
-        assert fm.decode_feishu_raw_eml(pub_msg["raw"]) == pub_raw_eml
+        assert pub_msg["head_from"] == {"mail_address": "fundaai@substack.com", "name": "FUNDA AI"}
+        assert pub_msg["body_plain_text"] == pub_plain_b64url
 
         with pytest.raises(fm.FeishuMailAPIError) as pub_missing_exc:
             await pub.get_message(message_id="pub-missing")
@@ -1193,4 +1196,82 @@ def test_probe_parser_rejects_abbreviated_env_file_option() -> None:
     for abbreviated in ("--env", "--env-f"):
         with pytest.raises(SystemExit):
             parser.parse_args([abbreviated, "/nonexistent.env", "drain"])
+
+
+def test_feishu_mail_codec_helpers_non_ascii_and_unpadded_b64url() -> None:
+    """Shared pure-stdlib codec covers pad_b64url, decode_feishu_b64_text, format_feishu_address(_list)."""
+    from src.dalton.integrations.feishu_mail_codec import (
+        decode_feishu_b64_text,
+        format_feishu_address,
+        format_feishu_address_list,
+        pad_b64url,
+    )
+
+    # 1. pad_b64url: strips whitespace and appends missing '=' padding for mod-4 lengths 0, 2, 3
+    for sample in (b"a", b"ab", b"abc", b"hello-world-1234"):
+        unpadded = base64.urlsafe_b64encode(sample).decode("ascii").rstrip("=")
+        padded = pad_b64url(f"  {unpadded[:2]}\n{unpadded[2:]}  ")
+        assert len(padded) % 4 == 0
+        assert base64.urlsafe_b64decode(padded.encode("ascii")) == sample
+    assert pad_b64url("") == ""
+    assert pad_b64url("   \n\t ") == ""
+    assert pad_b64url(None) == ""
+
+    # 2. decode_feishu_b64_text: decodes unpadded Base64URL UTF-8 text & HTML, keeps plain text as-is
+    zh_plain = "半导体行业晨报：GPU 需求强劲"
+    zh_plain_b64 = base64.urlsafe_b64encode(zh_plain.encode("utf-8")).decode("ascii").rstrip("=")
+    assert decode_feishu_b64_text(zh_plain_b64, is_html=False) == zh_plain
+
+    zh_html = "<p>点击 <a href='https://example.com/report'>查看详情</a></p>"
+    zh_html_b64 = base64.urlsafe_b64encode(zh_html.encode("utf-8")).decode("ascii").rstrip("=")
+    assert decode_feishu_b64_text(zh_html_b64, is_html=True) == zh_html
+    assert decode_feishu_b64_text("<p>already html</p>", is_html=True) == "<p>already html</p>"
+    assert decode_feishu_b64_text("Plain text with spaces", is_html=False) == "Plain text with spaces"
+    assert decode_feishu_b64_text("Short12", is_html=False) == "Short12"
+    assert decode_feishu_b64_text("T0s", is_html=False) == "OK"
+    assert decode_feishu_b64_text("SGVs\nbG8gd29y\nbGQ", is_html=False) == "Hello world"
+    ctrl_b64 = base64.urlsafe_b64encode(b"\x00\x01binary\x02data").decode("ascii").rstrip("=")
+    assert decode_feishu_b64_text(ctrl_b64, is_html=False) == ctrl_b64
+    assert decode_feishu_b64_text(None) == ""
+    assert decode_feishu_b64_text("   ") == ""
+
+    # 3. format_feishu_address: direct "name <addr>" concatenation keeps non-ASCII display names intact
+    display, lower_addr = format_feishu_address(
+        {"name": "卖方研究团队", "mail_address": "Research@Broker.Example"}
+    )
+    assert display == "卖方研究团队 <Research@Broker.Example>"
+    assert "=?" not in display
+    assert lower_addr == "research@broker.example"
+
+    assert format_feishu_address({"email": "Desk@Broker.Example"}) == (
+        "Desk@Broker.Example",
+        "desk@broker.example",
+    )
+    assert format_feishu_address({"name": "仅显示名"}) == ("仅显示名", "")
+    assert format_feishu_address({}) == ("", "")
+    comma_display, _ = format_feishu_address({"name": "Analyst, A", "mail_address": "a@broker.example"})
+    assert comma_display == '"Analyst, A" <a@broker.example>'
+    assert email.utils.parseaddr(comma_display) == ("Analyst, A", "a@broker.example")
+    assert format_feishu_address(None) == ("", "")
+
+    # 4. format_feishu_address_list: accepts single Mapping or list, skips empty/invalid entries
+    assert (
+        format_feishu_address_list({"name": "卖方研究", "mail_address": "a@broker.example"})
+        == "卖方研究 <a@broker.example>"
+    )
+    assert (
+        format_feishu_address_list(
+            [
+                {"name": "卖方研究", "mail_address": "a@broker.example"},
+                None,
+                {},
+                {"mail_address": "b@broker.example"},
+            ]
+        )
+        == "卖方研究 <a@broker.example>, b@broker.example"
+    )
+    assert format_feishu_address_list([]) == ""
+    assert format_feishu_address_list(None) == ""
+    assert format_feishu_address_list("raw@example.com") == ""
+
 

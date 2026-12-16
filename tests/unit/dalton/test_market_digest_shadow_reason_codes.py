@@ -147,11 +147,11 @@ def test_client_raises_proxy_call_error_with_safe_reason_code() -> None:
     assert "SECRET" not in str(ei2.value)
 
 
+def _b64url_text(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
 def _scan_proxy(fmi: Any, msg_ts: int) -> Any:
-    eml = (
-        b"From: analyst@gs.com\r\nSubject: OK\r\nMessage-ID: <rc-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nRC_BODY"
-    )
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-l479"
     proxy._deadline_monotonic = None
@@ -159,7 +159,11 @@ def _scan_proxy(fmi: Any, msg_ts: int) -> Any:
     proxy.get_message.return_value = {
         "message_id": "fm-rc-1",
         "internal_date": str(msg_ts),
-        "raw": base64.urlsafe_b64encode(eml).decode("ascii"),
+        "head_from": {"mail_address": "analyst@gs.com", "name": "Analyst A"},
+        "subject": "OK",
+        "smtp_message_id": "<rc-1@gs.com>",
+        "body_plain_text": _b64url_text("RC_BODY"),
+        "attachments": [],
     }
     return proxy
 
@@ -583,21 +587,22 @@ def test_older_than_floor_paired_message_with_differing_copy_records_conflict(
     floor = create_autospec(cli._compute_shadow_initial_window_ms, return_value=now_ms - 3600 * 1000)
     monkeypatch.setattr(cli, "_compute_shadow_initial_window_ms", floor)
 
-    eml_1 = (
-        b"From: analyst@gs.com\r\nSubject: Note\r\nMessage-ID: <old1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nOLD_V1"
-    )
-    eml_2 = (
-        f"From: {second_from}\r\nSubject: Note\r\nMessage-ID: <old1@gs.com>\r\n".encode()
-        + b"Content-Type: text/plain; charset=utf-8\r\n\r\nOLD_V2_DIFFERENT"
-    )
     calls = {"n": 0}
 
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         calls["n"] += 1
-        raw = eml_1 if calls["n"] == 1 else eml_2
-        return {"message_id": mid, "internal_date": str(old_ms), "raw": base64.urlsafe_b64encode(raw).decode("ascii")}
+        sender = "analyst@gs.com" if calls["n"] == 1 else second_from
+        body = "OLD_V1" if calls["n"] == 1 else "OLD_V2_DIFFERENT"
+        return {
+            "message_id": mid,
+            "internal_date": str(old_ms),
+            "head_from": {"mail_address": sender, "name": "Analyst A"},
+            "subject": "Note",
+            "smtp_message_id": "<old1@gs.com>",
+            "body_plain_text": _b64url_text(body),
+            "attachments": [],
+        }
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-l479-floor"
@@ -1463,11 +1468,7 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
     async def _verify_epoch(**_kwargs: Any) -> dict[str, Any]:
         return {"auth_epoch": 1, "provider_account_id": "ou_owner_513"}
 
-    eml_bytes = (
-        b"From: analyst@gs.com\r\nSubject: AM Note\r\nMessage-ID: <l513-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nLANE513_BODY"
-    )
-    raw_eml_b64 = base64.urlsafe_b64encode(eml_bytes).decode("ascii")
+    body_b64 = _b64url_text("LANE513_BODY")
 
     def _proxy_http_json(
         method: str,
@@ -1514,7 +1515,11 @@ async def test_shadow_compare_completes_before_execution_finishes_in_new_order(
                         {
                             "message_id": "fm-l513-1",
                             "internal_date": str(msg_ts_ms),
-                            "raw": raw_eml_b64,
+                            "head_from": {"mail_address": "analyst@gs.com", "name": "Analyst A"},
+                            "subject": "AM Note",
+                            "smtp_message_id": "<l513-1@gs.com>",
+                            "body_plain_text": body_b64,
+                            "attachments": [],
                         }
                     ]
                 },
@@ -2278,8 +2283,7 @@ def test_uds_proxy_get_message_uses_batch_get_full_and_errors_when_missing() -> 
     proxy_mod = _load_module("test_uds_proxy_batch_get", SCRIPTS_DIR / "feishu_mail_uds_proxy.py")
     fmi = _load_module("test_fmi_batch_get", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
 
-    raw_eml = b"From: analyst@gs.com\r\nSubject: Batch\r\nMessage-ID: <bg-1@gs.com>\r\n\r\nBody"
-    raw_b64 = base64.urlsafe_b64encode(raw_eml).decode("ascii").rstrip("=")
+    body_b64 = _b64url_text("Body")
     seen: list[tuple[str, str, Any]] = []
 
     def _fake_http_json(
@@ -2298,7 +2302,15 @@ def test_uds_proxy_get_message_uses_batch_get_full_and_errors_when_missing() -> 
                 "data": {
                     "messages": [
                         {"message_id": "fm-other", "internal_date": "1732751000000"},
-                        {"message_id": "fm-1", "internal_date": "1732752000000", "raw": raw_b64},
+                        {
+                            "message_id": "fm-1",
+                            "internal_date": "1732752000000",
+                            "head_from": {"mail_address": "analyst@gs.com", "name": "Analyst A"},
+                            "subject": "Batch",
+                            "smtp_message_id": "<bg-1@gs.com>",
+                            "body_plain_text": body_b64,
+                            "attachments": [],
+                        },
                     ]
                 },
             }
@@ -2327,7 +2339,7 @@ def test_uds_proxy_get_message_uses_batch_get_full_and_errors_when_missing() -> 
     )
     assert ok_resp["ok"] is True
     assert ok_resp["data"]["message"]["message_id"] == "fm-1"
-    assert ok_resp["data"]["message"]["raw"] == raw_b64
+    assert ok_resp["data"]["message"]["body_plain_text"] == body_b64
     assert seen[-1] == (
         "POST",
         f"{proxy_mod.FEISHU_MAIL_V1_BASE}/user_mailboxes/me/messages/batch_get",
@@ -2344,7 +2356,7 @@ def test_uds_proxy_get_message_uses_batch_get_full_and_errors_when_missing() -> 
         }
     )
     assert pub_resp["ok"] is True
-    assert pub_resp["data"]["message"]["raw"] == raw_b64
+    assert pub_resp["data"]["message"]["body_plain_text"] == body_b64
     assert seen[-1] == (
         "POST",
         f"{proxy_mod.FEISHU_MAIL_V1_BASE}/user_mailboxes/pub%40example.com/messages/batch_get",

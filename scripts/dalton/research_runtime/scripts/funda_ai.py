@@ -184,7 +184,12 @@ class Store:
             with file.open('xb') as f:
                 os.chmod(file, 0o600); f.write(value)
                 f.flush(); os.fsync(f.fileno())
-        receipt = ('gmail:' + mail['id']) if raw is None else ('eml:' + sha(raw))
+        if raw is not None:
+            receipt = 'eml:' + sha(raw)
+        elif str(mail['id']).startswith('feishu:'):
+            receipt = str(mail['id'])
+        else:
+            receipt = 'gmail:' + str(mail['id'])
         with self.connect(True) as c, c:
             matches = {r[0] for key in aliases for r in c.execute('SELECT doc_id FROM aliases WHERE key=?', (key,))}
             if len(matches) > 1:
@@ -233,18 +238,21 @@ class Store:
                 'feishu_message_id': feishu_msg_id,
                 'attachments': ext_atts,
             }
-            if not feishu_items(feishu_payload):
+            items = feishu_items(feishu_payload)
+            if not items:
                 return None
             meta['mailbox_key'] = mailbox_key
             meta['feishu_message_id'] = feishu_msg_id
             meta['source_channel'] = 'feishu_user' if mailbox_key == 'user' else 'feishu_public'
-            # If external Feishu attachments exist, enqueue kind='feishu' so the worker fetches
-            # them via the parent UDS read-only proxy; otherwise kind='file' reads the .eml directly.
+            # If external Feishu attachments exist or the original is a structured .json
+            # archive (not .eml), enqueue kind='feishu' so the worker resolves inline
+            # MIME data, HTTPS URLs, and UDS-proxied Feishu attachments; .eml stays kind='file'.
             has_ext_feishu = any(
                 i.get('kind') == 'feishu' and i.get('attachment_id') and not i.get('inline_data')
-                for i in feishu_items(feishu_payload)
+                for i in items
             )
-            if has_ext_feishu or original_file is None:
+            is_json_original = original_file is not None and Path(original_file).suffix.lower() == '.json'
+            if has_ext_feishu or original_file is None or is_json_original:
                 return enqueue('funda-ai', str(did), 'feishu', feishu_payload, meta, root=self.root)
             return enqueue('funda-ai', str(did), 'file', {'path': str(original_file)}, meta, root=self.root)
 
