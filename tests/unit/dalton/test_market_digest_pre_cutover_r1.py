@@ -4,6 +4,7 @@ and B1-B6 (Feishu formal production mode data safety).
 
 from __future__ import annotations
 
+import base64
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 import importlib.util
@@ -42,6 +43,27 @@ def _good_cov(pages: int = 1, listed: int = 1) -> dict[str, Any]:
         "listed": listed,
         "more_unfetched": False,
         "failed_reads": 0,
+    }
+
+
+def _make_feishu_detail(
+    message_id: str,
+    internal_date_ms: int,
+    *,
+    sender: str,
+    subject: str,
+    rfc_id: str,
+    body: str,
+    sender_name: str = "Analyst A",
+) -> dict[str, Any]:
+    return {
+        "message_id": message_id,
+        "internal_date": str(internal_date_ms),
+        "head_from": {"mail_address": sender, "name": sender_name},
+        "subject": subject,
+        "smtp_message_id": f"<{rfc_id}>",
+        "body_plain_text": base64.urlsafe_b64encode(body.encode("utf-8")).decode("ascii").rstrip("="),
+        "attachments": [],
     }
 
 
@@ -171,16 +193,6 @@ def test_a1_shadow_duplicate_conflict_and_gmail_duplicate_id_fail_and_pair_once(
 
     # 3. CLI multi-folder scan where same feishu_message_id returns different body on 2nd folder
     #    MUST NOT silently drop the 2nd copy -> must record shadow_duplicate_message_conflict!
-    import base64
-
-    eml_1 = (
-        b"From: analyst@gs.com\r\nSubject: Note\r\nMessage-ID: <m1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nBODY_V1"
-    )
-    eml_2 = (
-        b"From: analyst@gs.com\r\nSubject: Note\r\nMessage-ID: <m1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nBODY_V2_DIFFERENT"
-    )
     get_calls = {"n": 0}
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
 
@@ -189,14 +201,17 @@ def test_a1_shadow_duplicate_conflict_and_gmail_duplicate_id_fail_and_pair_once(
         return {"items": ["fm-cross"], "has_more": False, "page_token": ""}
 
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
-        _ = (mb, mid)
+        _ = mb
         get_calls["n"] += 1
-        raw = eml_1 if get_calls["n"] == 1 else eml_2
-        return {
-            "message_id": mid,
-            "internal_date": str(now_ms),
-            "raw": base64.urlsafe_b64encode(raw).decode("ascii"),
-        }
+        body = "BODY_V1" if get_calls["n"] == 1 else "BODY_V2_DIFFERENT"
+        return _make_feishu_detail(
+            mid,
+            now_ms,
+            sender="analyst@gs.com",
+            subject="Note",
+            rfc_id="m1@gs.com",
+            body=body,
+        )
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-a1-cli"
@@ -1803,7 +1818,6 @@ def test_shadow_initial_window_uses_shift_window_and_covers_formal_prod_emails(
        NOT counted as `feishu_only`, and once all formal items are matched scanning stops
        without fetching page 2.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_win", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -1923,14 +1937,6 @@ def test_shadow_initial_window_uses_shift_window_and_covers_formal_prod_emails(
     # - All formal items matched + floor reached -> MUST stop after page 1 and NOT fetch page 2.
     in_win_ms = int(datetime(2026, 12, 4, 22, 0, tzinfo=hkt).timestamp() * 1000)
     prev_shift_sales_ms = int(datetime(2026, 12, 4, 19, 30, tzinfo=hkt).timestamp() * 1000)
-    eml_sales_cur = (
-        b"From: analyst@gs.com\r\nSubject: Cur Note\r\nMessage-ID: <cur-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nCUR_BODY"
-    )
-    eml_sales_prev = (
-        b"From: analyst@gs.com\r\nSubject: Prior Shift Note\r\nMessage-ID: <prev-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nPREV_SHIFT_BODY"
-    )
     listed_tokens: list[str | None] = []
 
     def _list_pages(mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
@@ -1943,16 +1949,22 @@ def test_shadow_initial_window_uses_shift_window_and_covers_formal_prod_emails(
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         if mid == "fm-in":
-            return {
-                "message_id": mid,
-                "internal_date": str(in_win_ms),
-                "raw": base64.urlsafe_b64encode(eml_sales_cur).decode("ascii"),
-            }
-        return {
-            "message_id": mid,
-            "internal_date": str(prev_shift_sales_ms),
-            "raw": base64.urlsafe_b64encode(eml_sales_prev).decode("ascii"),
-        }
+            return _make_feishu_detail(
+                mid,
+                in_win_ms,
+                sender="analyst@gs.com",
+                subject="Cur Note",
+                rfc_id="cur-1@gs.com",
+                body="CUR_BODY",
+            )
+        return _make_feishu_detail(
+            mid,
+            prev_shift_sales_ms,
+            sender="analyst@gs.com",
+            subject="Prior Shift Note",
+            rfc_id="prev-1@gs.com",
+            body="PREV_SHIFT_BODY",
+        )
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-l262-win"
@@ -2003,7 +2015,6 @@ def test_shadow_timeout_report_preserves_real_progress_and_keeps_all_green_false
     - `all_green` remains `False`, `shadow_failed` is `True`, `shadow_scan_complete` is `False`,
       and `shadow_error` is `"shadow_scan_timeout"`.
     """
-    import base64
     from datetime import timezone as _tz
     import time as _time
 
@@ -2012,10 +2023,6 @@ def test_shadow_timeout_report_preserves_real_progress_and_keeps_all_green_false
     monkeypatch.setattr(cli, "DATA_ROOT", tmp_path)
     hkt = _tz(timedelta(hours=8))
     msg_ts = int(datetime(2026, 12, 4, 15, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_ok = (
-        b"From: analyst@gs.com\r\nSubject: OK\r\nMessage-ID: <ok-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nOK_BODY"
-    )
 
     # Case 1: 0 failed_reads, user mailbox finishes 1 page (2 msgs), public mailbox times out
     # on page 1 after listing its 1st message -> total pages=2, listed=3, failed_reads=0.
@@ -2032,11 +2039,14 @@ def test_shadow_timeout_report_preserves_real_progress_and_keeps_all_green_false
     def _get_zero(mb: str, mid: str) -> dict[str, Any]:
         if mb == "public" and mid == "p1":
             _time.sleep(0.06)
-        return {
-            "message_id": mid,
-            "internal_date": str(msg_ts),
-            "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            mid,
+            msg_ts,
+            sender="analyst@gs.com",
+            subject="OK",
+            rfc_id="ok-1@gs.com",
+            body="OK_BODY",
+        )
 
     proxy_zero.list_messages.side_effect = _list_zero
     proxy_zero.get_message.side_effect = _get_zero
@@ -2101,13 +2111,16 @@ def test_shadow_timeout_report_preserves_real_progress_and_keeps_all_green_false
     def _get_errs(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         if mid in ("e1", "e2"):
-            return {"message_id": mid, "internal_date": "", "raw": ""}  # -> RetryableMessageError
+            return {"message_id": mid, "internal_date": ""}  # -> RetryableMessageError
         _time.sleep(0.06)
-        return {
-            "message_id": mid,
-            "internal_date": str(msg_ts),
-            "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            mid,
+            msg_ts,
+            sender="analyst@gs.com",
+            subject="OK",
+            rfc_id="ok-1@gs.com",
+            body="OK_BODY",
+        )
 
     proxy_errs.list_messages.side_effect = _list_errs
     proxy_errs.get_message.side_effect = _get_errs
@@ -2144,7 +2157,6 @@ def test_shadow_r2_monday_empty_shift_catches_saturday_feishu_only_sales_mail(
     as `count_floor_ms`, so a Saturday Feishu-only sell-side email (`analyst@gs.com`) is
     captured in `feishu_only_messages` and fails `all_green` instead of false-green.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r2_mon", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2172,14 +2184,6 @@ def test_shadow_r2_monday_empty_shift_catches_saturday_feishu_only_sales_mail(
 
     sat_ms = int(datetime(2026, 12, 5, 14, 0, tzinfo=hkt).timestamp() * 1000)
     fri_before_ms = int(datetime(2026, 12, 4, 19, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_sat = (
-        b"From: analyst@gs.com\r\nSubject: Sat Note\r\nMessage-ID: <sat-only@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nSAT_BODY"
-    )
-    eml_fri = (
-        b"From: analyst@gs.com\r\nSubject: Fri Consumed\r\nMessage-ID: <fri-old@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nFRI_BODY"
-    )
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-r2-mon-empty"
     proxy._deadline_monotonic = None
@@ -2187,16 +2191,22 @@ def test_shadow_r2_monday_empty_shift_catches_saturday_feishu_only_sales_mail(
 
     def _get_msg(_mb: str, mid: str) -> dict[str, Any]:
         if mid == "fm-sat":
-            return {
-                "message_id": mid,
-                "internal_date": str(sat_ms),
-                "raw": base64.urlsafe_b64encode(eml_sat).decode("ascii"),
-            }
-        return {
-            "message_id": mid,
-            "internal_date": str(fri_before_ms),
-            "raw": base64.urlsafe_b64encode(eml_fri).decode("ascii"),
-        }
+            return _make_feishu_detail(
+                mid,
+                sat_ms,
+                sender="analyst@gs.com",
+                subject="Sat Note",
+                rfc_id="sat-only@gs.com",
+                body="SAT_BODY",
+            )
+        return _make_feishu_detail(
+            mid,
+            fri_before_ms,
+            sender="analyst@gs.com",
+            subject="Fri Consumed",
+            rfc_id="fri-old@gs.com",
+            body="FRI_BODY",
+        )
 
     proxy.get_message.side_effect = _get_msg
 
@@ -2235,7 +2245,6 @@ def test_shadow_r2_feishu_5h_earlier_matches_past_floor_and_excludes_prior_shift
       processed by the previous shift are NOT counted as `feishu_only`.
     - Once the 5h-earlier email matches, scanning stops immediately without fetching page 3.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r2_5h", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2264,14 +2273,6 @@ def test_shadow_r2_feishu_5h_earlier_matches_past_floor_and_excludes_prior_shift
     gmail_ts_ms = int(datetime(2026, 12, 4, 22, 0, tzinfo=hkt).timestamp() * 1000)
     feishu_early_ms = gmail_ts_ms - 5 * 3600 * 1000  # 17:00 HKT (< 21:00 HKT count_floor_ms)
     prior_consumed_ms = int(datetime(2026, 12, 4, 19, 30, tzinfo=hkt).timestamp() * 1000)
-    eml_prior = (
-        b"From: analyst@gs.com\r\nSubject: Prior Consumed\r\nMessage-ID: <prior-shift@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nPRIOR_CONSUMED"
-    )
-    eml_early = (
-        b"From: analyst@gs.com\r\nSubject: Early Feishu\r\nMessage-ID: <early-5h@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nEARLY_5H_BODY"
-    )
     seen_tokens: list[str | None] = []
 
     def _list_pages(_mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
@@ -2285,16 +2286,22 @@ def test_shadow_r2_feishu_5h_earlier_matches_past_floor_and_excludes_prior_shift
 
     def _get_msg(_mb: str, mid: str) -> dict[str, Any]:
         if mid == "fm-prior-p1":
-            return {
-                "message_id": mid,
-                "internal_date": str(prior_consumed_ms),
-                "raw": base64.urlsafe_b64encode(eml_prior).decode("ascii"),
-            }
-        return {
-            "message_id": mid,
-            "internal_date": str(feishu_early_ms),
-            "raw": base64.urlsafe_b64encode(eml_early).decode("ascii"),
-        }
+            return _make_feishu_detail(
+                mid,
+                prior_consumed_ms,
+                sender="analyst@gs.com",
+                subject="Prior Consumed",
+                rfc_id="prior-shift@gs.com",
+                body="PRIOR_CONSUMED",
+            )
+        return _make_feishu_detail(
+            mid,
+            feishu_early_ms,
+            sender="analyst@gs.com",
+            subject="Early Feishu",
+            rfc_id="early-5h@gs.com",
+            body="EARLY_5H_BODY",
+        )
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-r2-5h"
@@ -2343,7 +2350,6 @@ def test_shadow_r2_budget_exhausted_with_unmatched_prod_marks_coverage_incomplet
     coverage MUST be marked incomplete (`more_unfetched=True`, `shadow_scan_complete=False`,
     `all_green=False` with `shadow_coverage_incomplete`).
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r2_bud", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2353,10 +2359,6 @@ def test_shadow_r2_budget_exhausted_with_unmatched_prod_marks_coverage_incomplet
     hkt = _tz(timedelta(hours=8))
 
     old_ms = int(datetime(2026, 12, 4, 5, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_prior = (
-        b"From: analyst@gs.com\r\nSubject: Old Sales\r\nMessage-ID: <old-sales@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nOLD_SALES"
-    )
 
     def _list_pages(_mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
         _ = (folder_id, page_size)
@@ -2370,11 +2372,14 @@ def test_shadow_r2_budget_exhausted_with_unmatched_prod_marks_coverage_incomplet
     proxy.execution_id = "exec-r2-budget"
     proxy._deadline_monotonic = None
     proxy.list_messages.side_effect = _list_pages
-    proxy.get_message.side_effect = lambda _mb, mid: {
-        "message_id": mid,
-        "internal_date": str(old_ms),
-        "raw": base64.urlsafe_b64encode(eml_prior).decode("ascii"),
-    }
+    proxy.get_message.side_effect = lambda _mb, mid: _make_feishu_detail(
+        mid,
+        old_ms,
+        sender="analyst@gs.com",
+        subject="Old Sales",
+        rfc_id="old-sales@gs.com",
+        body="OLD_SALES",
+    )
 
     summary = cli._run_feishu_shadow_mailboxes(
         proxy=proxy,
@@ -2462,7 +2467,6 @@ def test_shadow_r2_epoch_check_timeout_and_host_timeout_alignment_and_fallback_p
     3. Host `_ensure_failed_shadow_report_on_disk` preserves partial progress from a report
        written by THIS child run before the host subprocess timeout fired.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r2_ep", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2475,19 +2479,18 @@ def test_shadow_r2_epoch_check_timeout_and_host_timeout_alignment_and_fallback_p
 
     # 1. Final check_epoch() timeout preserves scanned pages=1, listed=1, failed_reads=0
     msg_ts = int(datetime(2026, 12, 4, 15, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_ok = (
-        b"From: analyst@gs.com\r\nSubject: OK\r\nMessage-ID: <ep-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nEP_BODY"
-    )
     proxy_ep = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy_ep.execution_id = "exec-r2-epoch-to"
     proxy_ep._deadline_monotonic = None
     proxy_ep.list_messages.return_value = {"items": ["fm-ep-1"], "has_more": False, "page_token": ""}
-    proxy_ep.get_message.return_value = {
-        "message_id": "fm-ep-1",
-        "internal_date": str(msg_ts),
-        "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-    }
+    proxy_ep.get_message.return_value = _make_feishu_detail(
+        "fm-ep-1",
+        msg_ts,
+        sender="analyst@gs.com",
+        subject="OK",
+        rfc_id="ep-1@gs.com",
+        body="EP_BODY",
+    )
     proxy_ep.check_epoch.side_effect = fmi.ShadowScanTimeoutError("shadow_scan_timeout")
 
     summary_ep = cli._finalize_shadow_compare_after_gmail(
@@ -2571,7 +2574,6 @@ def test_shadow_r3_same_call_backfill_clears_more_unfetched_and_stops_mid_page_o
     - Backfill matches the formal email, stops mid-page without fetching the remaining older
       message on page 2 (or page 3), clears `more_unfetched` back to `False`, and passes `all_green`.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r3_bf", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2599,14 +2601,6 @@ def test_shadow_r3_same_call_backfill_clears_more_unfetched_and_stops_mid_page_o
 
     prior_ms = int(datetime(2026, 12, 4, 19, 30, tzinfo=hkt).timestamp() * 1000)
     early_match_ms = int(datetime(2026, 12, 4, 17, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_prior = (
-        b"From: analyst@gs.com\r\nSubject: Prior\r\nMessage-ID: <prior-r3@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nPRIOR_R3"
-    )
-    eml_match = (
-        b"From: analyst@gs.com\r\nSubject: Match\r\nMessage-ID: <match-p2@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nMATCH_P2_BODY"
-    )
     fetched_ids: list[str] = []
 
     def _list_pages(_mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
@@ -2620,17 +2614,23 @@ def test_shadow_r3_same_call_backfill_clears_more_unfetched_and_stops_mid_page_o
     def _get_msg(_mb: str, mid: str) -> dict[str, Any]:
         fetched_ids.append(mid)
         if mid == "fm-p1-prior":
-            return {
-                "message_id": mid,
-                "internal_date": str(prior_ms),
-                "raw": base64.urlsafe_b64encode(eml_prior).decode("ascii"),
-            }
+            return _make_feishu_detail(
+                mid,
+                prior_ms,
+                sender="analyst@gs.com",
+                subject="Prior",
+                rfc_id="prior-r3@gs.com",
+                body="PRIOR_R3",
+            )
         if mid == "fm-p2-match":
-            return {
-                "message_id": mid,
-                "internal_date": str(early_match_ms),
-                "raw": base64.urlsafe_b64encode(eml_match).decode("ascii"),
-            }
+            return _make_feishu_detail(
+                mid,
+                early_match_ms,
+                sender="analyst@gs.com",
+                subject="Match",
+                rfc_id="match-p2@gs.com",
+                body="MATCH_P2_BODY",
+            )
         raise AssertionError(f"Must stop mid-page in backfill once matched; unexpectedly fetched {mid}")
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -2682,7 +2682,6 @@ def test_shadow_r4_stateless_shadow_ignores_stale_cursors_and_backfill_tokens(
       ignores it, scans page 1 -> page 2 down to `count_floor_ms`, catches Saturday 02:00 HKT
       Feishu-only mail, fails `all_green`, and does NOT mutate or write any cursor.
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r4_cur", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2741,14 +2740,6 @@ def test_shadow_r4_stateless_shadow_ignores_stale_cursors_and_backfill_tokens(
 
     sat_07_ms = int(datetime(2026, 12, 5, 7, 0, tzinfo=hkt).timestamp() * 1000)
     sat_02_ms = int(datetime(2026, 12, 5, 2, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_noise = (
-        b"From: notices@company.com\r\nSubject: Noise\r\nMessage-ID: <noise@company.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nNOISE"
-    )
-    eml_sat_sales = (
-        b"From: analyst@gs.com\r\nSubject: Sat Early\r\nMessage-ID: <sat-02@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nSAT_02_BODY"
-    )
 
     def _list_pages(_mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
         _ = (folder_id, page_size)
@@ -2759,16 +2750,22 @@ def test_shadow_r4_stateless_shadow_ignores_stale_cursors_and_backfill_tokens(
 
     def _get_msg(_mb: str, mid: str) -> dict[str, Any]:
         if mid == "fm-sat-07":
-            return {
-                "message_id": mid,
-                "internal_date": str(sat_07_ms),
-                "raw": base64.urlsafe_b64encode(eml_noise).decode("ascii"),
-            }
-        return {
-            "message_id": mid,
-            "internal_date": str(sat_02_ms),
-            "raw": base64.urlsafe_b64encode(eml_sat_sales).decode("ascii"),
-        }
+            return _make_feishu_detail(
+                mid,
+                sat_07_ms,
+                sender="notices@company.com",
+                subject="Noise",
+                rfc_id="noise@company.com",
+                body="NOISE",
+            )
+        return _make_feishu_detail(
+            mid,
+            sat_02_ms,
+            sender="analyst@gs.com",
+            subject="Sat Early",
+            rfc_id="sat-02@gs.com",
+            body="SAT_02_BODY",
+        )
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-r4-rerun"
@@ -2807,26 +2804,29 @@ def test_shadow_r4_stateless_shadow_ignores_stale_cursors_and_backfill_tokens(
         backfill_page_token="stale-skip-tok",
         backfill_target_floor_ms=mon_wm_ms,
     )
-    eml_sat_funda = (
-        b"From: fundaai@substack.com\r\nSubject: Sat Funda\r\nMessage-ID: <sat-funda@substack.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nSAT_FUNDA_BODY"
-    )
     proxy_pub = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy_pub.execution_id = "exec-r4-rerun-sql"
     proxy_pub._deadline_monotonic = None
     proxy_pub.list_messages.side_effect = _list_pages
     proxy_pub.get_message.side_effect = lambda _mb, mid: (
-        {
-            "message_id": mid,
-            "internal_date": str(sat_07_ms),
-            "raw": base64.urlsafe_b64encode(eml_noise).decode("ascii"),
-        }
+        _make_feishu_detail(
+            mid,
+            sat_07_ms,
+            sender="notices@company.com",
+            subject="Noise",
+            rfc_id="noise@company.com",
+            body="NOISE",
+        )
         if mid == "fm-sat-07"
-        else {
-            "message_id": mid,
-            "internal_date": str(sat_02_ms),
-            "raw": base64.urlsafe_b64encode(eml_sat_funda).decode("ascii"),
-        }
+        else _make_feishu_detail(
+            mid,
+            sat_02_ms,
+            sender="fundaai@substack.com",
+            subject="Sat Funda",
+            rfc_id="sat-funda@substack.com",
+            body="SAT_FUNDA_BODY",
+            sender_name="FUNDA AI",
+        )
     )
     summary_sql = cli._run_feishu_shadow_mailboxes(
         proxy=proxy_pub,
@@ -2951,7 +2951,6 @@ def test_shadow_r4_backfill_page_incomplete_checked_before_early_stop(
     (`page_incomplete=True`), `page_incomplete` MUST mark coverage incomplete even if all
     formal emails matched on that page (no false green).
     """
-    import base64
     from datetime import timezone as _tz
 
     fmi = _load_module("test_fmi_l262_r4_inc", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
@@ -2962,15 +2961,6 @@ def test_shadow_r4_backfill_page_incomplete_checked_before_early_stop(
 
     prior_ms = int(datetime(2026, 12, 4, 6, 0, tzinfo=hkt).timestamp() * 1000)
     early_match_ms = int(datetime(2026, 12, 4, 4, 0, tzinfo=hkt).timestamp() * 1000)
-    eml_prior = (
-        b"From: analyst@gs.com\r\nSubject: Prior\r\nMessage-ID: <prior-inc@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nPRIOR_INC"
-    )
-    eml_match = (
-        b"From: analyst@gs.com\r\nSubject: Match\r\nMessage-ID: <match-inc@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nMATCH_INC_BODY"
-    )
-
     def _list_pages(_mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
         _ = (folder_id, page_size)
         if page_token is None:
@@ -2983,17 +2973,23 @@ def test_shadow_r4_backfill_page_incomplete_checked_before_early_stop(
     proxy._deadline_monotonic = None
     proxy.list_messages.side_effect = _list_pages
     proxy.get_message.side_effect = lambda _mb, mid: (
-        {
-            "message_id": mid,
-            "internal_date": str(prior_ms),
-            "raw": base64.urlsafe_b64encode(eml_prior).decode("ascii"),
-        }
+        _make_feishu_detail(
+            mid,
+            prior_ms,
+            sender="analyst@gs.com",
+            subject="Prior",
+            rfc_id="prior-inc@gs.com",
+            body="PRIOR_INC",
+        )
         if mid == "fm-p1"
-        else {
-            "message_id": mid,
-            "internal_date": str(early_match_ms),
-            "raw": base64.urlsafe_b64encode(eml_match).decode("ascii"),
-        }
+        else _make_feishu_detail(
+            mid,
+            early_match_ms,
+            sender="analyst@gs.com",
+            subject="Match",
+            rfc_id="match-inc@gs.com",
+            body="MATCH_INC_BODY",
+        )
     )
 
     summary = cli._run_feishu_shadow_mailboxes(

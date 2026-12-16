@@ -18,11 +18,10 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from email import policy, utils as email_utils
-from email.header import decode_header
-from email.parser import BytesParser
+from email import utils as email_utils
 import hashlib
 import html as html_mod
+import importlib.util
 import json
 import logging
 import os
@@ -36,6 +35,34 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from feishu_mail_proxy_codes import is_proxy_reason_code as _is_proxy_reason_code
+
+
+def _load_feishu_mail_codec() -> Any:
+    """Load shared pure-stdlib Feishu Mail codec from ``src/dalton/integrations/feishu_mail_codec.py``."""
+    try:
+        from src.dalton.integrations import feishu_mail_codec as mod
+
+        return mod
+    except ImportError:
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "src"
+            / "dalton"
+            / "integrations"
+            / "feishu_mail_codec.py"
+        )
+        spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_codec", path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_FEISHU_MAIL_CODEC = _load_feishu_mail_codec()
+_pad_b64url = _FEISHU_MAIL_CODEC.pad_b64url
+_decode_feishu_b64_text = _FEISHU_MAIL_CODEC.decode_feishu_b64_text
+_format_feishu_address = _FEISHU_MAIL_CODEC.format_feishu_address
+_format_feishu_address_list = _FEISHU_MAIL_CODEC.format_feishu_address_list
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +144,6 @@ class ProxyCallError(RuntimeError):
 _SHADOW_READ_PARSER_CODES: frozenset[str] = frozenset(
     {
         "missing_internal_date",
-        "missing_raw_eml",
-        "invalid_raw_base64url",
-        "empty_raw_eml",
-        "eml_parse_failed",
         "empty_body",
     }
 )
@@ -136,7 +159,7 @@ def _is_allowed_read_error_code(code: Any) -> bool:
 
 
 class RetryableMessageError(RuntimeError):
-    """Raised when a single Feishu message fetch fails or lacks parseable raw .eml, internal_date, or body."""
+    """Raised when a single Feishu message fetch fails or lacks internal_date or body."""
 
     def __init__(self, message: str = "", *, reason_code: str | None = None) -> None:
         super().__init__(message)
@@ -1689,16 +1712,27 @@ class FeishuMailProxyClient:
 
 
 # ---------------------------------------------------------------------------
-# Lossless raw (.eml) parsing & mail classification (§3.2(3) item 3)
+# Structured Feishu message parsing & mail classification
 # ---------------------------------------------------------------------------
 
+_IMAGE_EXT_TO_MIME: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 
-def _decode_b64url(raw_b64url: str) -> bytes:
-    cleaned = "".join(str(raw_b64url or "").split())
-    if not cleaned:
-        return b""
-    pad = "=" * ((-len(cleaned)) % 4)
-    return base64.urlsafe_b64decode((cleaned + pad).encode("ascii"))
+
+def _encode_b64url_text(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _infer_image_mime_type(filename: str, raw_mime: str) -> str:
+    mime = raw_mime.strip().lower()
+    if mime.startswith("image/"):
+        return mime
+    return _IMAGE_EXT_TO_MIME.get(Path(filename).suffix.lower(), "image/png")
 
 
 def _parse_internal_date_ms(raw: Any) -> int | None:
@@ -1713,125 +1747,133 @@ def _parse_internal_date_ms(raw: Any) -> int | None:
     return val * 1000 if val < 10_000_000_000 else val
 
 
-def _decode_mime_header(value: str) -> str:
-    if not value:
-        return ""
-    try:
-        parts = decode_header(value)
-        out: list[str] = []
-        for part, enc in parts:
-            if isinstance(part, bytes):
-                out.append(part.decode(enc or "utf-8", errors="replace"))
-            else:
-                out.append(str(part))
-        return "".join(out)
-    except Exception:
-        return str(value)
-
-
-def _extract_body_from_mime_payload(payload: Mapping[str, Any]) -> str:
-    def _find(node: Mapping[str, Any], target_mime: str) -> str:
-        if node.get("mimeType") == target_mime:
-            data = (node.get("body") or {}).get("data")
-            if data:
-                return _decode_b64url(str(data)).decode("utf-8", errors="replace")
-        for child in node.get("parts") or []:
-            if isinstance(child, Mapping):
-                found = _find(child, target_mime)
-                if found:
-                    return found
-        return ""
-
-    plain = _find(payload, "text/plain")
-    if plain.strip():
-        return plain
-    html_part = _find(payload, "text/html")
-    if html_part.strip():
-        return html_to_text_canonical(html_part)
-    return ""
-
-
-def parse_feishu_raw_message(
+def parse_feishu_message(
     detail: Mapping[str, Any],
     *,
     mailbox_key: str,
     feishu_message_id: str,
-    mime_payload_fn: Callable[[Any], dict[str, Any]],
 ) -> dict[str, Any]:
-    """Reconstruct lossless ``mail`` dict + ``_mime_payload`` from Feishu message detail ``raw``."""
+    """Build ``mail`` dict + isomorphic ``_mime_payload`` from Feishu structured message fields."""
     internal_date_ms = _parse_internal_date_ms(detail.get("internal_date"))
     if internal_date_ms is None:
         raise RetryableMessageError("missing_internal_date", reason_code="missing_internal_date")
 
-    raw_b64 = detail.get("raw")
-    if not isinstance(raw_b64, str) or not raw_b64.strip():
-        raise RetryableMessageError("missing_raw_eml", reason_code="missing_raw_eml")
-    try:
-        eml_bytes = _decode_b64url(raw_b64)
-    except Exception as exc:
-        raise RetryableMessageError("invalid_raw_base64url", reason_code="invalid_raw_base64url") from exc
-    if not eml_bytes:
-        raise RetryableMessageError("empty_raw_eml", reason_code="empty_raw_eml")
+    plain_text = _decode_feishu_b64_text(detail.get("body_plain_text"), is_html=False)
+    html_text = _decode_feishu_b64_text(detail.get("body_html"), is_html=True)
 
-    try:
-        msg = BytesParser(policy=policy.default).parsebytes(eml_bytes)
-        mime_tree = mime_payload_fn(msg)
-    except Exception as exc:
-        raise RetryableMessageError("eml_parse_failed", reason_code="eml_parse_failed") from exc
+    if plain_text.strip():
+        body = plain_text
+    elif html_text.strip():
+        body = html_to_text_canonical(html_text)
+    else:
+        body = ""
 
-    mime_wrapper = {
-        "id": f"feishu:{mailbox_key}:{feishu_message_id}",
-        "internalDate": str(internal_date_ms),
-        "payload": mime_tree,
-    }
-    headers = {
-        str(h.get("name") or "").lower(): str(h.get("value") or "")
-        for h in mime_tree.get("headers") or []
-        if isinstance(h, Mapping)
-    }
-
-    from_addr = _decode_mime_header(headers.get("from", ""))
-    subject = _decode_mime_header(headers.get("subject", ""))
-    date_header = headers.get("date", "").strip()
-    # Ensure RFC Date header has a timezone (funda_ai requires timezone-aware Date);
-    # preserve genuine RFC Date whenever valid, fall back to UTC internal_date_ms otherwise.
-    valid_date = False
-    if date_header:
-        try:
-            dt = email_utils.parsedate_to_datetime(date_header)
-            if dt is not None and dt.tzinfo is not None:
-                valid_date = True
-        except Exception:
-            valid_date = False
-    if not valid_date:
-        date_header = email_utils.format_datetime(
-            datetime.fromtimestamp(internal_date_ms / 1000.0, tz=timezone.utc)
-        )
-
-    body = _extract_body_from_mime_payload(mime_tree)
     if not body.strip():
         raise RetryableMessageError("empty_body", reason_code="empty_body")
 
-    rfc_mid_raw = headers.get("message-id", "").strip()
-    dedupe_key, norm_rfc, body_sha = compute_mail_dedupe_key(rfc_mid_raw, body)
+    from_addr, _ = _format_feishu_address(detail.get("head_from"))
+    to_header = _format_feishu_address_list(detail.get("to"))
+    reply_to_header = _format_feishu_address_list(detail.get("reply_to"))
+    subject = str(detail.get("subject") or "").strip()
+    date_header = email_utils.format_datetime(
+        datetime.fromtimestamp(internal_date_ms / 1000.0, tz=timezone.utc)
+    )
+
+    raw_smtp_mid = str(detail.get("smtp_message_id") or "").strip()
+    stripped_mid = raw_smtp_mid.strip("<>").strip() if raw_smtp_mid else ""
+    bracketed_mid = f"<{stripped_mid}>" if stripped_mid else ""
+
+    dedupe_key, norm_rfc, body_sha = compute_mail_dedupe_key(bracketed_mid, body)
+
+    headers: list[dict[str, str]] = []
+    for name, value in (
+        ("From", from_addr),
+        ("To", to_header),
+        ("Reply-To", reply_to_header),
+        ("Subject", subject),
+        ("Date", date_header),
+        ("Message-ID", bracketed_mid),
+    ):
+        if value:
+            headers.append({"name": name, "value": value})
+
+    parts: list[dict[str, Any]] = []
+    if plain_text.strip():
+        parts.append(
+            {
+                "mimeType": "text/plain",
+                "filename": "",
+                "headers": [],
+                "body": {"data": _encode_b64url_text(plain_text)},
+            }
+        )
+    if html_text.strip():
+        parts.append(
+            {
+                "mimeType": "text/html",
+                "filename": "",
+                "headers": [],
+                "body": {"data": _encode_b64url_text(html_text)},
+            }
+        )
 
     raw_atts = detail.get("attachments")
-    attachments: list[dict[str, Any]] = []
+    remaining_attachments: list[dict[str, Any]] = []
     if isinstance(raw_atts, list):
         for att in raw_atts:
-            if isinstance(att, Mapping):
-                attachments.append(
+            if not isinstance(att, Mapping):
+                continue
+            att_id = str(att.get("id") or att.get("attachment_id") or "").strip()
+            filename = str(att.get("filename") or "")
+            cid = str(att.get("cid") or "").strip().strip("<>")
+            mime_type = str(att.get("mime_type") or "").strip().lower()
+            raw_att_body = att.get("body")
+            padded_att_body = _pad_b64url(raw_att_body) if isinstance(raw_att_body, str) else ""
+
+            is_img = (
+                (bool(cid) and not Path(filename).suffix)
+                or Path(filename).suffix.lower() in _IMAGE_EXT_TO_MIME
+                or mime_type.startswith("image/")
+            )
+            if is_img and (padded_att_body or att_id):
+                att_headers = [{"name": "Content-ID", "value": f"<{cid}>"}] if cid else []
+                att_body: dict[str, str] = (
+                    {"data": padded_att_body} if padded_att_body else {"attachmentId": att_id}
+                )
+                parts.append(
                     {
-                        "id": str(att.get("id") or att.get("attachment_id") or ""),
-                        "filename": str(att.get("filename") or ""),
-                        "cid": str(att.get("cid") or ""),
-                        "mime_type": str(att.get("mime_type") or ""),
+                        "mimeType": _infer_image_mime_type(filename, mime_type),
+                        "filename": filename,
+                        "headers": att_headers,
+                        "body": att_body,
+                    }
+                )
+            else:
+                remaining_attachments.append(
+                    {
+                        "id": att_id,
+                        "filename": filename,
+                        "cid": cid,
+                        "mime_type": mime_type,
                         "is_inline": bool(att.get("is_inline", False)),
                     }
                 )
 
+    mail_id = f"feishu:{mailbox_key}:{feishu_message_id}"
+    mime_wrapper = {
+        "id": mail_id,
+        "internalDate": str(internal_date_ms),
+        "payload": {
+            "mimeType": "multipart/mixed",
+            "filename": "",
+            "headers": headers,
+            "body": {},
+            "parts": parts,
+        },
+    }
+
     return {
-        "id": f"feishu:{mailbox_key}:{feishu_message_id}",
+        "id": mail_id,
         "from": from_addr,
         "subject": subject,
         "date": date_header,
@@ -1841,12 +1883,11 @@ def parse_feishu_raw_message(
         "body_sha256": body_sha,
         "internal_date_ms": internal_date_ms,
         "_mime_payload": mime_wrapper,
-        "_raw_eml_bytes": eml_bytes,
         "_feishu_mailbox_key": mailbox_key,
         "_feishu_message_id": feishu_message_id,
-        "_feishu_attachments": attachments,
-        "_x_original_from": headers.get("x-original-from", ""),
-        "_reply_to": headers.get("reply-to", ""),
+        "_feishu_attachments": remaining_attachments,
+        "_x_original_from": "",
+        "_reply_to": reply_to_header,
     }
 
 
@@ -2607,14 +2648,7 @@ def write_staged_payload(
     """Persist staged message payload (0600, fsynced) tagged with mailbox."""
     key_hash = hashlib.sha256(f"{mailbox_key}\0{feishu_message_id}".encode("utf-8")).hexdigest()[:24]
     path = _staged_dir(data_root) / f"{key_hash}.json"
-    serializable = {
-        k: v
-        for k, v in mail.items()
-        if k != "_raw_eml_bytes"
-    }
-    raw_bytes = mail.get("_raw_eml_bytes")
-    if isinstance(raw_bytes, (bytes, bytearray)):
-        serializable["_raw_eml_b64"] = base64.b64encode(bytes(raw_bytes)).decode("ascii")
+    serializable = dict(mail)
     serializable["_mailbox_key"] = str(mailbox_key or "").strip()
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -2633,9 +2667,8 @@ def load_staged_payload(path_str: str) -> dict[str, Any] | None:
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         return None
-    b64 = data.pop("_raw_eml_b64", None)
-    if isinstance(b64, str) and b64:
-        data["_raw_eml_bytes"] = base64.b64decode(b64.encode("ascii"))
+    for legacy_key in [k for k in data if k.startswith("_raw_eml_")]:
+        data.pop(legacy_key, None)
     return data
 
 

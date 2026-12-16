@@ -792,3 +792,186 @@ def test_non_wechat_source_keeps_original_mtime_order(
     assert [j["doc_key"] for j in res["jobs"]] == ["alphaengine:tmtb_older_with_items"]
     assert discover_stub.call_count == 0
     assert download_stub.call_count == 1
+
+
+def test_funda_capture_feishu_json_receipt_and_kind_feishu_enqueue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FUNDA Store.capture with raw=None saves .json, uses feishu: receipt key, and enqueues kind='feishu'."""
+    import funda_ai
+
+    good_png = _make_image_bytes("PNG")
+    https_img_url = "https://substackcdn.com/image/funda-chart-1.png"
+    html_body = (
+        f'<html><body><p>See <a href="https://fundaai.substack.com/p/gpu-supply">article</a></p>'
+        f'<img src="{https_img_url}" alt="GPU Supply Chart"></body></html>'
+    )
+    html_b64 = base64.urlsafe_b64encode(html_body.encode("utf-8")).decode("ascii")
+    plain_b64 = base64.urlsafe_b64encode(b"FUNDA AI GPU supply breakdown").decode("ascii")
+
+    feishu_mail = {
+        "id": "feishu:public:msg-funda-1",
+        "from": "FUNDA AI <fundaai@substack.com>",
+        "subject": "GPU Supply Tracker",
+        "date": "Mon, 15 Dec 2026 08:00:00 +0000",
+        "body": "FUNDA AI GPU supply breakdown",
+        "_feishu_mailbox_key": "public",
+        "_feishu_message_id": "msg-funda-1",
+        "_feishu_attachments": [],
+        "_mime_payload": {
+            "id": "feishu:public:msg-funda-1",
+            "payload": {
+                "mimeType": "multipart/mixed",
+                "headers": [
+                    {"name": "From", "value": "FUNDA AI <fundaai@substack.com>"},
+                    {"name": "Subject", "value": "GPU Supply Tracker"},
+                    {"name": "Message-ID", "value": "<funda-feishu-1@substack.com>"},
+                ],
+                "body": {},
+                "parts": [
+                    {"mimeType": "text/plain", "headers": [], "body": {"data": plain_b64}},
+                    {"mimeType": "text/html", "headers": [], "body": {"data": html_b64}},
+                ],
+            },
+        },
+    }
+
+    funda_store = funda_ai.Store(tmp_path)
+    cap = funda_store.capture(feishu_mail, raw=None, received_at="1765785600000", enqueue_images=True)
+    assert cap["ok"] is True
+    assert cap["original_path"].endswith(".json")
+    assert cap["image_job"] is not None
+
+    with funda_store.connect() as conn:
+        receipts = [r["receipt_key"] for r in conn.execute("SELECT receipt_key FROM receipts").fetchall()]
+    assert receipts == ["feishu:public:msg-funda-1"]
+
+    job_file = tmp_path / "state" / "research-images" / "queue" / f"{cap['image_job']['job']}.json"
+    queued = json.loads(job_file.read_text(encoding="utf-8"))
+    assert queued["kind"] == "feishu"
+    assert queued["metadata"]["mailbox_key"] == "public"
+    assert queued["metadata"]["feishu_message_id"] == "msg-funda-1"
+
+    # Worker processes the enqueued kind='feishu' job and indexes the HTTPS chart image
+    download_stub = create_autospec(research_image_ingest.download_image, return_value=good_png)
+    monkeypatch.setattr(research_image_ingest, "download_image", download_stub)
+    img_store = _make_store(tmp_path)
+    res = research_image_ingest.process(img_store, source="funda-ai")
+    assert res["ok"] is True
+    assert res["status"] == "ok"
+    assert res["indexed"] == 1
+    assert res["errors"] == 0
+    download_stub.assert_called_once_with(https_img_url)
+
+    # Gmail raw=None capture still uses 'gmail:' receipt prefix and kind='gmail'
+    gmail_img_url = "https://substackcdn.com/image/funda-gmail-2.png"
+    gmail_html_b64 = base64.urlsafe_b64encode(
+        f'<html><body><img src="{gmail_img_url}" alt="Gmail Chart"></body></html>'.encode("utf-8")
+    ).decode("ascii")
+    gmail_mail = {
+        "id": "gm-funda-2",
+        "from": "FUNDA AI <fundaai@substack.com>",
+        "subject": "Memory Cycle Update",
+        "date": "Tue, 16 Dec 2026 08:00:00 +0000",
+        "body": "FUNDA AI memory cycle breakdown",
+        "_mime_payload": {
+            "id": "gm-funda-2",
+            "payload": {
+                "mimeType": "text/html",
+                "headers": [
+                    {"name": "From", "value": "FUNDA AI <fundaai@substack.com>"},
+                    {"name": "Message-ID", "value": "<funda-gmail-2@substack.com>"},
+                ],
+                "body": {"data": gmail_html_b64},
+            },
+        },
+    }
+    cap_gmail = funda_store.capture(gmail_mail, raw=None, enqueue_images=True)
+    assert cap_gmail["original_path"].endswith(".json")
+    assert cap_gmail["image_job"] is not None
+    with funda_store.connect() as conn:
+        receipts_all = {r["receipt_key"] for r in conn.execute("SELECT receipt_key FROM receipts").fetchall()}
+    assert "gmail:gm-funda-2" in receipts_all
+    gmail_job = json.loads(
+        (tmp_path / "state" / "research-images" / "queue" / f"{cap_gmail['image_job']['job']}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert gmail_job["kind"] == "gmail"
+
+
+def test_legacy_gmail_and_file_eml_queue_reading_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing kind='gmail' and mbox/EML kind='file' queue paths continue to discover and index images."""
+    from email.message import EmailMessage
+
+    import funda_ai
+
+    good_png = _make_image_bytes("PNG")
+    eml_https_url = "https://substackcdn.com/image/legacy-eml-chart.png"
+    gmail_https_url = "https://substackcdn.com/image/legacy-gmail-chart.png"
+
+    # Build a real .eml containing both an inline CID PNG and an HTTPS <img>
+    eml_msg = EmailMessage()
+    eml_msg["From"] = "FUNDA AI <fundaai@substack.com>"
+    eml_msg["To"] = "reader@example.com"
+    eml_msg["Subject"] = "Legacy EML Issue"
+    eml_msg["Date"] = "Mon, 15 Dec 2026 09:00:00 +0000"
+    eml_msg["Message-ID"] = "<legacy-eml-1@substack.com>"
+    eml_msg.set_content("Legacy EML plain body")
+    eml_msg.add_alternative(
+        f'<html><body><img src="cid:inline1" alt="Inline Chart">'
+        f'<img src="{eml_https_url}" alt="Remote Chart"></body></html>',
+        subtype="html",
+    )
+    eml_msg.get_payload()[1].add_related(good_png, maintype="image", subtype="png", cid="<inline1>", filename="in.png")
+    raw_eml = eml_msg.as_bytes()
+
+    funda_store = funda_ai.Store(tmp_path)
+    eml_mail = {
+        "id": "mbox-1",
+        "from": "FUNDA AI <fundaai@substack.com>",
+        "subject": "Legacy EML Issue",
+        "date": "Mon, 15 Dec 2026 09:00:00 +0000",
+        "body": "Legacy EML plain body",
+        "_mime_payload": {"payload": funda_ai.mime_payload(eml_msg)},
+    }
+    cap_eml = funda_store.capture(eml_mail, raw=raw_eml, enqueue_images=True)
+    assert cap_eml["ok"] is True
+    assert cap_eml["original_path"].endswith(".eml")
+    assert cap_eml["image_job"] is not None
+
+    with funda_store.connect() as conn:
+        receipt_keys = [r["receipt_key"] for r in conn.execute("SELECT receipt_key FROM receipts").fetchall()]
+    assert receipt_keys == [f"eml:{funda_ai.sha(raw_eml)}"]
+
+    file_job_path = tmp_path / "state" / "research-images" / "queue" / f"{cap_eml['image_job']['job']}.json"
+    assert json.loads(file_job_path.read_text(encoding="utf-8"))["kind"] == "file"
+
+    # Also enqueue a legacy kind='gmail' job
+    enq_gmail = research_images.enqueue(
+        "funda-ai",
+        "legacy-gmail-doc",
+        "gmail",
+        _make_html_gmail_payload([gmail_https_url]),
+        {"title": "Legacy Gmail Issue", "date": "2026-12-15"},
+        root=tmp_path,
+    )
+    gmail_job_path = tmp_path / "state" / "research-images" / "queue" / f"{enq_gmail['job']}.json"
+
+    download_stub = create_autospec(research_image_ingest.download_image, return_value=good_png)
+    monkeypatch.setattr(research_image_ingest, "download_image", download_stub)
+    img_store = _make_store(tmp_path)
+
+    res = research_image_ingest.process(img_store, source="funda-ai")
+    assert res["ok"] is True
+    assert res["status"] == "ok"
+    # 1 inline PNG + 1 HTTPS image from .eml kind='file', plus 1 HTTPS image from kind='gmail'
+    assert res["indexed"] == 3
+    assert res["errors"] == 0
+    assert json.loads(file_job_path.read_text(encoding="utf-8"))["status"] == "complete"
+    assert json.loads(gmail_job_path.read_text(encoding="utf-8"))["status"] == "complete"
+

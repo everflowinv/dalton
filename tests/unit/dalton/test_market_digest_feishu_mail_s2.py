@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from email.message import EmailMessage
+from email.utils import parseaddr
 import hashlib
 import importlib.util
 import io
@@ -94,42 +94,56 @@ def _load_module(name: str, path: Path) -> Any:
     return mod
 
 
-def _make_eml_bytes(
+def _make_feishu_detail(
     *,
+    message_id: str = "fm-1",
+    internal_date_ms: int = 1764144000000,
     sender: str,
     subject: str,
     body_text: str,
-    message_id: str | None = "<msg-1@gs.com>",
-    date_hdr: str = "Thu, 26 Nov 2026 08:00:00 +0000",
-    x_original_from: str | None = None,
-    x_mailgun_vars: str | None = None,
+    smtp_message_id: str | None = "<msg-1@gs.com>",
+    reply_to: list[dict[str, str]] | None = None,
     html_body: str | None = None,
     inline_png_cid: str | None = None,
     inline_png_bytes: bytes | None = None,
-) -> bytes:
-    msg = EmailMessage()
-    msg["From"] = sender
-    msg["To"] = "research@everflowinv.com"
-    msg["Subject"] = subject
-    msg["Date"] = date_hdr
-    if message_id is not None:
-        msg["Message-ID"] = message_id
-    if x_original_from:
-        msg["X-Original-From"] = x_original_from
-    if x_mailgun_vars:
-        msg["X-Mailgun-Variables"] = x_mailgun_vars
-    msg.set_content(body_text)
-    if html_body:
-        msg.add_alternative(html_body, subtype="html")
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    disp_name, addr = parseaddr(sender)
+    head_from: dict[str, str] = {"mail_address": addr or sender}
+    if disp_name:
+        head_from["name"] = disp_name
+    elif addr:
+        head_from["name"] = "FUNDA AI" if addr.lower() == "fundaai@substack.com" else "Analyst A"
+
+    atts: list[dict[str, Any]] = list(attachments or [])
     if inline_png_cid and inline_png_bytes is not None:
-        msg.add_attachment(
-            inline_png_bytes,
-            maintype="image",
-            subtype="png",
-            cid=f"<{inline_png_cid}>",
-            filename="chart.png",
+        atts.append(
+            {
+                "id": f"att-{inline_png_cid}",
+                "filename": "chart.png",
+                "cid": inline_png_cid,
+                "is_inline": True,
+                "body": _make_b64url(inline_png_bytes).rstrip("="),
+            }
         )
-    return msg.as_bytes()
+
+    detail: dict[str, Any] = {
+        "message_id": message_id,
+        "internal_date": str(internal_date_ms),
+        "head_from": head_from,
+        "to": [{"mail_address": "research@example.com", "name": "Research Desk"}],
+        "subject": subject,
+        "attachments": atts,
+    }
+    if smtp_message_id is not None:
+        detail["smtp_message_id"] = smtp_message_id
+    if reply_to:
+        detail["reply_to"] = reply_to
+    if body_text:
+        detail["body_plain_text"] = _make_b64url(body_text.encode("utf-8")).rstrip("=")
+    if html_body:
+        detail["body_html"] = _make_b64url(html_body.encode("utf-8")).rstrip("=")
+    return detail
 
 
 def _make_png_bytes(width: int = 200, height: int = 160) -> bytes:
@@ -1024,40 +1038,30 @@ def test_3stage_commit_crash_replay_before_and_after_image_queue_and_index_pendi
     import funda_ai
 
     png = _make_png_bytes()
-    sales_eml = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="GS Semi Update",
-        body_text="AI server demand remains strong.",
-        message_id="<gs-semi-1@gs.com>",
-        html_body='<html><body><p>Chart:</p><img src="cid:chart1" width="400" height="300"/></body></html>',
-        inline_png_cid="chart1",
-        inline_png_bytes=png,
-    )
-    funda_eml = _make_eml_bytes(
-        sender="fundaai@substack.com",
-        subject="FUNDA AI Weekly Deep Dive",
-        body_text="Detailed analysis https://fundaai.substack.com/p/weekly-deep-dive",
-        message_id="<funda-1@substack.com>",
-        x_mailgun_vars='{"category":"post"}',
-        html_body='<html><body><a href="https://fundaai.substack.com/p/weekly-deep-dive">Read</a><img src="cid:fchart1" width="400" height="300"/></body></html>',
-        inline_png_cid="fchart1",
-        inline_png_bytes=png,
-    )
-
     now_ms = int(datetime(2026, 11, 28, 10, 0, tzinfo=UTC).timestamp() * 1000)
     details = {
-        ("user", "u-msg-1"): {
-            "message_id": "u-msg-1",
-            "internal_date": str(now_ms),
-            "raw": _make_b64url(sales_eml),
-            "attachments": [],
-        },
-        ("public", "p-msg-1"): {
-            "message_id": "p-msg-1",
-            "internal_date": str(now_ms + 1000),
-            "raw": _make_b64url(funda_eml),
-            "attachments": [],
-        },
+        ("user", "u-msg-1"): _make_feishu_detail(
+            message_id="u-msg-1",
+            internal_date_ms=now_ms,
+            sender="analyst@gs.com",
+            subject="GS Semi Update",
+            body_text="AI server demand remains strong.",
+            smtp_message_id="<gs-semi-1@gs.com>",
+            html_body='<html><body><p>Chart:</p><img src="cid:chart1" width="400" height="300"/></body></html>',
+            inline_png_cid="chart1",
+            inline_png_bytes=png,
+        ),
+        ("public", "p-msg-1"): _make_feishu_detail(
+            message_id="p-msg-1",
+            internal_date_ms=now_ms + 1000,
+            sender="fundaai@substack.com",
+            subject="FUNDA AI Weekly Deep Dive",
+            body_text="Detailed analysis https://fundaai.substack.com/p/weekly-deep-dive",
+            smtp_message_id="<funda-1@substack.com>",
+            html_body='<html><body><a href="https://fundaai.substack.com/p/weekly-deep-dive">Read</a><img src="cid:fchart1" width="400" height="300"/></body></html>',
+            inline_png_cid="fchart1",
+            inline_png_bytes=png,
+        ),
     }
 
     fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -1198,21 +1202,17 @@ def test_shadow_ledger_isolation_user_prod_plus_public_shadow_and_rollback_relab
     cli.DIGEST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     fmi = cli.feishu_ingest_helpers()
-    funda_eml = _make_eml_bytes(
-        sender="fundaai@substack.com",
-        subject="FUNDA Note",
-        body_text="Research insight.",
-        message_id="<funda-shadow-1@substack.com>",
-    )
     now_ms = int(datetime(2026, 11, 28, 10, 0, tzinfo=UTC).timestamp() * 1000)
     fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     fake_proxy.list_messages.return_value = {"items": ["pub-1"], "has_more": False, "page_token": ""}
-    fake_proxy.get_message.return_value = {
-        "message_id": "pub-1",
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(funda_eml),
-        "attachments": [],
-    }
+    fake_proxy.get_message.return_value = _make_feishu_detail(
+        message_id="pub-1",
+        internal_date_ms=now_ms,
+        sender="fundaai@substack.com",
+        subject="FUNDA Note",
+        body_text="Research insight.",
+        smtp_message_id="<funda-shadow-1@substack.com>",
+    )
     cfg = {"email_sources": {"domains": ["gs.com"], "priority_senders": ["gs"]}}
 
     # Shadow run writes ONLY to feishu_shadow_ledger.sqlite, NOT feishu_ledger.sqlite!
@@ -1675,15 +1675,6 @@ def test_s2_r2_item4_staged_invisible_on_epoch_fail_and_parent_rejects_uncommitt
     fmi = cli.feishu_ingest_helpers()
     import funda_ai
 
-    sales_eml = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="GS Semi Note",
-        body_text="HBM demand remains strong across hyperscalers.",
-        message_id="<gs-item4@gs.com>",
-        html_body='<html><body><img src="cid:img4" width="300" height="200"/></body></html>',
-        inline_png_cid="img4",
-        inline_png_bytes=_make_png_bytes(),
-    )
     now_ms = int(datetime(2026, 11, 28, 10, 0, tzinfo=UTC).timestamp() * 1000)
 
     fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -1693,12 +1684,17 @@ def test_s2_r2_item4_staged_invisible_on_epoch_fail_and_parent_rejects_uncommitt
     fake_proxy.mode = "user_only"
     fake_proxy.run_mode = "production"
     fake_proxy.list_messages.return_value = {"items": ["u-item4-1"], "has_more": False, "page_token": ""}
-    fake_proxy.get_message.return_value = {
-        "message_id": "u-item4-1",
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(sales_eml),
-        "attachments": [],
-    }
+    fake_proxy.get_message.return_value = _make_feishu_detail(
+        message_id="u-item4-1",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="GS Semi Note",
+        body_text="HBM demand remains strong across hyperscalers.",
+        smtp_message_id="<gs-item4@gs.com>",
+        html_body='<html><body><img src="cid:img4" width="300" height="200"/></body></html>',
+        inline_png_cid="img4",
+        inline_png_bytes=_make_png_bytes(),
+    )
     # Simulate epoch revoked right at final pre-commit epoch check!
     fake_proxy.check_epoch.side_effect = fmi.EpochRevokedError("integration_epoch_revoked")
 
@@ -2496,12 +2492,6 @@ def test_s2_r3_item4_snapshot_merge_requires_batch_commit_and_pending_replay_rec
         bound_auth_epoch=1,
     )
 
-    new_eml = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="Fresh Note",
-        body_text="FRESH_RESEARCH_BODY",
-        message_id="<fresh-2@gs.com>",
-    )
     proxy_next = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy_next.execution_id = "exec-run-2"
     proxy_next.bound_provider_account_id = "ou_acct_1"
@@ -2511,12 +2501,14 @@ def test_s2_r3_item4_snapshot_merge_requires_batch_commit_and_pending_replay_rec
     proxy_next.run_mode = "production"
     proxy_next.check_epoch.return_value = None
     proxy_next.list_messages.return_value = {"items": ["fresh-msg-2"], "has_more": False, "page_token": ""}
-    proxy_next.get_message.return_value = {
-        "message_id": "fresh-msg-2",
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(new_eml),
-        "attachments": [],
-    }
+    proxy_next.get_message.return_value = _make_feishu_detail(
+        message_id="fresh-msg-2",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Fresh Note",
+        body_text="FRESH_RESEARCH_BODY",
+        smtp_message_id="<fresh-2@gs.com>",
+    )
     out_file = cli.DIGEST_OUTPUT_DIR / "digest_2026-11-28_PM.json"
     cfg = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": ["gs"]},
@@ -2579,24 +2571,26 @@ def test_s2_r3_item5_per_message_invisible_until_batch_commit_and_recovery_rebui
 
     now_ms = int(datetime(2026, 11, 28, 10, 0, tzinfo=UTC).timestamp() * 1000)
     png = _make_png_bytes()
-    eml1 = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="Batch Msg One",
-        body_text="UNIQUE_MSG_ONE_ALPHA semiconductor supply chain check",
-        message_id="<batch-1@gs.com>",
-        html_body='<html><body><img src="cid:c1" width="300" height="200"/></body></html>',
-        inline_png_cid="c1",
-        inline_png_bytes=png,
-    )
-    eml2 = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="Batch Msg Two",
-        body_text="UNIQUE_MSG_TWO_BETA cloud capex acceleration",
-        message_id="<batch-2@gs.com>",
-    )
     details = {
-        ("user", "u-b1"): {"message_id": "u-b1", "internal_date": str(now_ms), "raw": _make_b64url(eml1), "attachments": []},
-        ("user", "u-b2"): {"message_id": "u-b2", "internal_date": str(now_ms + 1000), "raw": _make_b64url(eml2), "attachments": []},
+        ("user", "u-b1"): _make_feishu_detail(
+            message_id="u-b1",
+            internal_date_ms=now_ms,
+            sender="analyst@gs.com",
+            subject="Batch Msg One",
+            body_text="UNIQUE_MSG_ONE_ALPHA semiconductor supply chain check",
+            smtp_message_id="<batch-1@gs.com>",
+            html_body='<html><body><img src="cid:c1" width="300" height="200"/></body></html>',
+            inline_png_cid="c1",
+            inline_png_bytes=png,
+        ),
+        ("user", "u-b2"): _make_feishu_detail(
+            message_id="u-b2",
+            internal_date_ms=now_ms + 1000,
+            sender="analyst@gs.com",
+            subject="Batch Msg Two",
+            body_text="UNIQUE_MSG_TWO_BETA cloud capex acceleration",
+            smtp_message_id="<batch-2@gs.com>",
+        ),
     }
 
     fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -3255,19 +3249,15 @@ async def test_s2_r5_item1_four_paths_reuse_personal_mail_identically_to_gmail(
     catchup_proxy.run_mode = "production"
     catchup_proxy.check_epoch.return_value = None
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
-    catchup_eml = _make_eml_bytes(
+    catchup_proxy.list_messages.return_value = {"items": ["cu-1"], "has_more": False, "page_token": ""}
+    catchup_proxy.get_message.return_value = _make_feishu_detail(
+        message_id="cu-1",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Caught Up Fresh",
         body_text="FRESH_CATCHUP_BODY",
-        message_id="<fresh-catchup@gs.com>",
+        smtp_message_id="<fresh-catchup@gs.com>",
     )
-    catchup_proxy.list_messages.return_value = {"items": ["cu-1"], "has_more": False, "page_token": ""}
-    catchup_proxy.get_message.return_value = {
-        "message_id": "cu-1",
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(catchup_eml),
-        "attachments": [],
-    }
     import funda_ai
 
     cli.JSON_MODE = True
@@ -3394,12 +3384,6 @@ def test_s2_r4_item4_crash_windows_json_before_db_commit_and_public_commit_befor
     # ---- Scenario A: Crash AFTER formal JSON rename, BEFORE SQLite commit ----
     exec_a = str(uuid.uuid4())
     now_ms = int(datetime(2026, 11, 28, 9, 0, tzinfo=UTC).timestamp() * 1000)
-    eml_a = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="Crash Window A Note",
-        body_text="WINDOW_A_UNIQUE_TOKEN_777 semiconductor demand update",
-        message_id="<win-a@gs.com>",
-    )
     proxy_a = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy_a.execution_id = exec_a
     proxy_a.bound_provider_account_id = "ou_win_a"
@@ -3409,12 +3393,14 @@ def test_s2_r4_item4_crash_windows_json_before_db_commit_and_public_commit_befor
     proxy_a.run_mode = "production"
     proxy_a.check_epoch.return_value = None
     proxy_a.list_messages.return_value = {"items": ["wa-1"], "has_more": False, "page_token": ""}
-    proxy_a.get_message.return_value = {
-        "message_id": "wa-1",
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(eml_a),
-        "attachments": [],
-    }
+    proxy_a.get_message.return_value = _make_feishu_detail(
+        message_id="wa-1",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Crash Window A Note",
+        body_text="WINDOW_A_UNIQUE_TOKEN_777 semiconductor demand update",
+        smtp_message_id="<win-a@gs.com>",
+    )
     vec_conn = cli.init_db()
     out_a = cli.DIGEST_OUTPUT_DIR / "digest_2026-11-28_AM.json"
     cfg = {
@@ -3515,12 +3501,6 @@ def test_s2_r4_item4_crash_windows_json_before_db_commit_and_public_commit_befor
 
     today_hkt = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
     out_b = cli.DIGEST_OUTPUT_DIR / f"digest_{today_hkt}_PM.json"
-    funda_eml = _make_eml_bytes(
-        sender="fundaai@substack.com",
-        subject="Funda Public Deep Dive",
-        body_text="FUNDA_PUBLIC_BODY_WIN_B macro liquidity analysis",
-        message_id="<funda-win-b@substack.com>",
-    )
     pub_desc = {
         "schema_version": 2,
         "execution_id": str(uuid.uuid4()),
@@ -3549,12 +3529,14 @@ def test_s2_r4_item4_crash_windows_json_before_db_commit_and_public_commit_befor
     proxy_b.bound_auth_epoch = 0
     proxy_b.check_epoch.return_value = None
     proxy_b.list_messages.return_value = {"items": ["pub-b1"], "has_more": False, "page_token": ""}
-    proxy_b.get_message.return_value = {
-        "message_id": "pub-b1",
-        "internal_date": str(int(datetime.now(UTC).timestamp() * 1000)),
-        "raw": _make_b64url(funda_eml),
-        "attachments": [],
-    }
+    proxy_b.get_message.return_value = _make_feishu_detail(
+        message_id="pub-b1",
+        internal_date_ms=int(datetime.now(UTC).timestamp() * 1000),
+        sender="fundaai@substack.com",
+        subject="Funda Public Deep Dive",
+        body_text="FUNDA_PUBLIC_BODY_WIN_B macro liquidity analysis",
+        smtp_message_id="<funda-win-b@substack.com>",
+    )
     gmail_email = {
         "id": "gm-b1",
         "from": "analyst@gs.com",
@@ -4326,17 +4308,21 @@ def test_s2_r5_item3d_commit_after_funda_and_image_queue_and_uncommitted_json_no
             commit=commit,
         )
 
-    funda_eml = _make_eml_bytes(
+    funda_detail = _make_feishu_detail(
+        message_id="m-funda",
+        internal_date_ms=now_ms,
         sender="fundaai@substack.com",
         subject="Funda Order Test",
         body_text="FUNDA_ORDER_BODY_3D macro view",
-        message_id="<funda-order-3d@substack.com>",
+        smtp_message_id="<funda-order-3d@substack.com>",
     )
-    sales_eml = _make_eml_bytes(
+    sales_detail = _make_feishu_detail(
+        message_id="m-sales",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Sales Order Test",
         body_text="SALES_ORDER_BODY_3D semi check",
-        message_id="<sales-order-3d@gs.com>",
+        smtp_message_id="<sales-order-3d@gs.com>",
         html_body='<html><body><img src="cid:ord1" width="300" height="200"/></body></html>',
         inline_png_cid="ord1",
         inline_png_bytes=_make_png_bytes(),
@@ -4350,12 +4336,7 @@ def test_s2_r5_item3d_commit_after_funda_and_image_queue_and_uncommitted_json_no
     proxy.bound_auth_epoch = 1
     proxy.check_epoch.return_value = None
     proxy.list_messages.return_value = {"items": ["m-funda", "m-sales"], "has_more": False, "page_token": ""}
-    proxy.get_message.side_effect = lambda _mb, mid: {
-        "message_id": mid,
-        "internal_date": str(now_ms),
-        "raw": _make_b64url(funda_eml if mid == "m-funda" else sales_eml),
-        "attachments": [],
-    }
+    proxy.get_message.side_effect = lambda _mb, mid: funda_detail if mid == "m-funda" else sales_detail
 
     vec_conn = cli.init_db()
     out_file = cli.DIGEST_OUTPUT_DIR / f"digest_{today_hkt}_AM.json"
@@ -4443,19 +4424,15 @@ def test_s2_r5_item3d_commit_after_funda_and_image_queue_and_uncommitted_json_no
     assert cu_res["caught_up_count"] == 0
 
     # Also verify `cmd_digest` with a fresh email does NOT merge the uncommitted ghost entry!
-    fresh_pm_eml = _make_eml_bytes(
+    fresh_proxy.list_messages.return_value = {"items": ["pm-fresh-1"], "has_more": False, "page_token": ""}
+    fresh_proxy.get_message.return_value = _make_feishu_detail(
+        message_id="pm-fresh-1",
+        internal_date_ms=now_ms + 5000,
         sender="analyst@gs.com",
         subject="Fresh PM Note",
         body_text="FRESH_PM_ONLY_3D",
-        message_id="<fresh-pm-3d@gs.com>",
+        smtp_message_id="<fresh-pm-3d@gs.com>",
     )
-    fresh_proxy.list_messages.return_value = {"items": ["pm-fresh-1"], "has_more": False, "page_token": ""}
-    fresh_proxy.get_message.return_value = {
-        "message_id": "pm-fresh-1",
-        "internal_date": str(now_ms + 5000),
-        "raw": _make_b64url(fresh_pm_eml),
-        "attachments": [],
-    }
     with (
         patch.object(sys, "stdin", io.StringIO(json.dumps(desc) + "\n")),
         patch.object(fmi, "FeishuMailProxyClient", create_autospec(fmi.FeishuMailProxyClient, return_value=fresh_proxy)),
@@ -5053,26 +5030,32 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
         "embedding": {"model": "gemini-embedding-2-preview"},
     }
 
-    eml_1 = _make_eml_bytes(
+    detail_1 = _make_feishu_detail(
+        message_id="m1",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Batch 1 Committed Note",
         body_text="BATCH_1_COMMITTED_BODY_ALPHA",
-        message_id="<r6-i3-1@gs.com>",
+        smtp_message_id="<r6-i3-1@gs.com>",
     )
-    eml_2 = _make_eml_bytes(
+    detail_2 = _make_feishu_detail(
+        message_id="m2",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Batch 2 Incremental Note",
         body_text="BATCH_2_INCREMENTAL_BODY_BETA",
-        message_id="<r6-i3-2@gs.com>",
+        smtp_message_id="<r6-i3-2@gs.com>",
     )
-    eml_3 = _make_eml_bytes(
+    detail_3 = _make_feishu_detail(
+        message_id="m3",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Batch 3 Incremental Note",
         body_text="BATCH_3_INCREMENTAL_BODY_GAMMA",
-        message_id="<r6-i3-3@gs.com>",
+        smtp_message_id="<r6-i3-3@gs.com>",
     )
 
-    def _make_proxy(items: list[str], raw_map: dict[str, bytes]) -> Any:
+    def _make_proxy(items: list[str], detail_map: dict[str, dict[str, Any]]) -> Any:
         p = create_autospec(fmi.FeishuMailProxyClient, instance=True)
         p.execution_id = str(uuid.uuid4())
         p.ingest_backend = "feishu_user_only"
@@ -5082,12 +5065,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
         p.has_public_mailbox = False
         p.check_epoch.return_value = None
         p.list_messages.return_value = {"items": items, "has_more": False, "page_token": ""}
-        p.get_message.side_effect = lambda _mb, mid: {
-            "message_id": mid,
-            "internal_date": str(now_ms),
-            "raw": _make_b64url(raw_map[mid]),
-            "attachments": [],
-        }
+        p.get_message.side_effect = lambda _mb, mid: detail_map[mid]
         return p
 
     vec_conn = cli.init_db()
@@ -5096,7 +5074,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
         cli, "embed_texts", create_autospec(cli.embed_texts, side_effect=lambda texts, _c: [[0.1] * funda_ai.DIMS for _ in texts])
     ):
         cli._run_feishu_production_mailboxes(
-            proxy=_make_proxy(["m1"], {"m1": eml_1}),
+            proxy=_make_proxy(["m1"], {"m1": detail_1}),
             mailboxes=["user"],
             config=cfg,
             date_str=today_hkt,
@@ -5123,7 +5101,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
     ):
         with pytest.raises(RuntimeError, match="crash after candidate snapshot before commit record"):
             cli._run_feishu_production_mailboxes(
-                proxy=_make_proxy(["m2"], {"m2": eml_2}),
+                proxy=_make_proxy(["m2"], {"m2": detail_2}),
                 mailboxes=["user"],
                 config=cfg,
                 date_str=today_hkt,
@@ -5142,7 +5120,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
 
     # Restart via cmd_catchup_feishu -> replays staged m2 AND retains committed m1!
     vec_conn.close()
-    proxy_restart_2 = _make_proxy([], {"m2": eml_2})
+    proxy_restart_2 = _make_proxy([], {"m2": detail_2})
     proxy_desc_json = json.dumps({
         "uds_socket_path": "/tmp/fake-r6-i3.sock",
         "ingest_backend": "feishu_user_only",
@@ -5175,7 +5153,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
     ):
         with pytest.raises(RuntimeError, match="crash after candidate snapshot before commit record"):
             cli._run_feishu_production_mailboxes(
-                proxy=_make_proxy(["m3"], {"m3": eml_3}),
+                proxy=_make_proxy(["m3"], {"m3": detail_3}),
                 mailboxes=["user"],
                 config=cfg,
                 date_str=today_hkt,
@@ -5208,7 +5186,7 @@ def test_s2_r6_item3_committed_prior_snapshot_preserved_across_interrupted_incre
     vec_conn.close()
 
     # Restart via cmd_catchup_feishu -> rebuilt snapshot contains ALL THREE (m1, m2, m3) and NO ghost!
-    proxy_restart_3 = _make_proxy([], {"m3": eml_3})
+    proxy_restart_3 = _make_proxy([], {"m3": detail_3})
     with (
         patch.object(sys, "stdin", io.StringIO(proxy_desc_json + "\n")),
         patch.object(fmi, "FeishuMailProxyClient", create_autospec(fmi.FeishuMailProxyClient, return_value=proxy_restart_3)),
@@ -6071,13 +6049,6 @@ def test_cutover_item2_legacy_gws_plus_feishu_public_atomic_tx_and_recover_befor
         "dedupe_key": "rfc:gmail-g1@gs.com",
         "source": "sales-notes",
     }
-    pub_eml = _make_eml_bytes(
-        sender="analyst@gs.com",
-        subject="Feishu Public Note P1",
-        body_text="FEISHU_PUBLIC_P1_BODY",
-        message_id="<pub-p1@gs.com>",
-    )
-
     def _make_proxy(pub_items: list[str]) -> Any:
         p = create_autospec(fmi.FeishuMailProxyClient, instance=True)
         p.execution_id = str(uuid.uuid4())
@@ -6090,12 +6061,14 @@ def test_cutover_item2_legacy_gws_plus_feishu_public_atomic_tx_and_recover_befor
         p.has_public_mailbox = True
         p.check_epoch.return_value = None
         p.list_messages.return_value = {"items": pub_items, "has_more": False, "page_token": ""}
-        p.get_message.side_effect = lambda _mb, mid: {
-            "message_id": mid,
-            "internal_date": str(now_ms),
-            "raw": _make_b64url(pub_eml),
-            "attachments": [],
-        }
+        p.get_message.side_effect = lambda _mb, mid: _make_feishu_detail(
+            message_id=mid,
+            internal_date_ms=now_ms,
+            sender="analyst@gs.com",
+            subject="Feishu Public Note P1",
+            body_text="FEISHU_PUBLIC_P1_BODY",
+            smtp_message_id="<pub-p1@gs.com>",
+        )
         return p
 
     labelled_ids: list[str] = []
@@ -6204,38 +6177,43 @@ def test_cutover_item3_in_progress_replay_reclassifies_sales_notes_with_current_
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     out_file = cli.DIGEST_OUTPUT_DIR / f"digest_{today_hkt}_AM.json"
 
-    # Build 3 raw messages previously staged under an older/looser whitelist with source_type='sales-notes'
-    raw_removed = _make_eml_bytes(
+    # Build 3 structured messages previously staged under an older/looser whitelist with source_type='sales-notes'
+    detail_removed = _make_feishu_detail(
+        message_id="m-removed",
+        internal_date_ms=now_ms,
         sender="analyst@old-broker.com",
         subject="Old Broker Note",
         body_text="OLD_BROKER_BODY_MUST_BE_REJECTED",
-        message_id="<c3-removed@old-broker.com>",
+        smtp_message_id="<c3-removed@old-broker.com>",
     )
-    raw_spoofed = _make_eml_bytes(
+    detail_spoofed = _make_feishu_detail(
+        message_id="m-spoofed",
+        internal_date_ms=now_ms,
         sender='"GS Research gs.com" <spam@evil.net>',
         subject="Spoofed Display Name Note",
         body_text="SPOOFED_BODY_MUST_BE_REJECTED",
-        message_id="<c3-spoofed@evil.net>",
+        smtp_message_id="<c3-spoofed@evil.net>",
     )
-    raw_allowed = _make_eml_bytes(
+    detail_allowed = _make_feishu_detail(
+        message_id="m-allowed",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="Allowed GS Note",
         body_text="ALLOWED_GS_BODY_MUST_PASS",
-        message_id="<c3-allowed@gs.com>",
+        smtp_message_id="<c3-allowed@gs.com>",
     )
 
     ledger = fmi.FeishuLedger(fmi.prod_ledger_path(tmp_path))
     staged_paths: dict[str, str] = {}
-    for mid, raw_eml in (
-        ("m-removed", raw_removed),
-        ("m-spoofed", raw_spoofed),
-        ("m-allowed", raw_allowed),
+    for mid, detail in (
+        ("m-removed", detail_removed),
+        ("m-spoofed", detail_spoofed),
+        ("m-allowed", detail_allowed),
     ):
-        parsed = fmi.parse_feishu_raw_message(
-            {"message_id": mid, "internal_date": str(now_ms), "raw": _make_b64url(raw_eml), "attachments": []},
+        parsed = fmi.parse_feishu_message(
+            detail,
             mailbox_key="user",
             feishu_message_id=mid,
-            mime_payload_fn=funda_ai.mime_payload,
         )
         sp = fmi.write_staged_payload(tmp_path, "user", mid, parsed)
         staged_paths[mid] = sp
@@ -6305,17 +6283,18 @@ def test_cutover_item3_in_progress_replay_reclassifies_sales_notes_with_current_
         assert fmi.load_staged_artifact(tmp_path, "user", rejected_id, "snapshot_entry") is None
 
     # Part B: Empty current whitelist MUST reject an `in_progress` sales-notes row while keeping funda-ai!
-    raw_empty_wl_sales = _make_eml_bytes(
+    detail_empty_wl_sales = _make_feishu_detail(
+        message_id="m-empty-wl",
+        internal_date_ms=now_ms,
         sender="analyst@gs.com",
         subject="GS Note Under Empty Whitelist",
         body_text="EMPTY_WL_SALES_MUST_BE_REJECTED",
-        message_id="<c3-empty-wl@gs.com>",
+        smtp_message_id="<c3-empty-wl@gs.com>",
     )
-    parsed_ew = fmi.parse_feishu_raw_message(
-        {"message_id": "m-empty-wl", "internal_date": str(now_ms), "raw": _make_b64url(raw_empty_wl_sales), "attachments": []},
+    parsed_ew = fmi.parse_feishu_message(
+        detail_empty_wl_sales,
         mailbox_key="user",
         feishu_message_id="m-empty-wl",
-        mime_payload_fn=funda_ai.mime_payload,
     )
     sp_ew = fmi.write_staged_payload(tmp_path, "user", "m-empty-wl", parsed_ew)
     ledger.upsert_message(
@@ -7775,7 +7754,7 @@ async def test_r3_shadow_modes_gmail_first_deadline_and_persisted_failure_state(
 
     def _slow_get(*a: Any, **kw: Any) -> dict[str, Any]:
         _time.sleep(0.06)
-        return {"message_id": "m1", "internal_date": str(int(_time.time() * 1000)), "raw": ""}
+        return {"message_id": "m1", "internal_date": str(int(_time.time() * 1000))}
 
     slow_msg_proxy.get_message.side_effect = _slow_get
     slow_summary, _slow_rep = cli._run_shadow_branch_safely(
@@ -8999,8 +8978,22 @@ def test_r4_shadow_in_memory_pagination_resumes_only_from_written_report_and_fai
 
     t1_ms = int(datetime(2026, 11, 29, 8, 0, tzinfo=UTC).timestamp() * 1000)
     t2_ms = int(datetime(2026, 11, 29, 9, 0, tzinfo=UTC).timestamp() * 1000)
-    eml_1 = _make_eml_bytes(sender="a@gs.com", subject="Note 1", body_text="BODY_1", message_id="<m1@gs.com>")
-    eml_2 = _make_eml_bytes(sender="a@gs.com", subject="Note 2", body_text="BODY_2", message_id="<m2@gs.com>")
+    detail_1 = _make_feishu_detail(
+        message_id="fm-1",
+        internal_date_ms=t1_ms,
+        sender="a@gs.com",
+        subject="Note 1",
+        body_text="BODY_1",
+        smtp_message_id="<m1@gs.com>",
+    )
+    detail_2 = _make_feishu_detail(
+        message_id="fm-2",
+        internal_date_ms=t2_ms,
+        sender="a@gs.com",
+        subject="Note 2",
+        body_text="BODY_2",
+        smtp_message_id="<m2@gs.com>",
+    )
 
     cfg_2folders = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": []},
@@ -9019,7 +9012,7 @@ def test_r4_shadow_in_memory_pagination_resumes_only_from_written_report_and_fai
         return {"items": ["fm-1"], "has_more": True, "page_token": "tok_after_p1"}
 
     proxy_fail_f2.list_messages.side_effect = _list_f2_fail
-    proxy_fail_f2.get_message.return_value = {"message_id": "fm-1", "internal_date": str(t1_ms), "raw": _make_b64url(eml_1), "attachments": []}
+    proxy_fail_f2.get_message.return_value = detail_1
 
     sum_f2 = cli._finalize_shadow_compare_after_gmail(
         fmi=fmi,
@@ -9046,7 +9039,7 @@ def test_r4_shadow_in_memory_pagination_resumes_only_from_written_report_and_fai
     proxy_ok_1.execution_id = "exec-write-fail"
     proxy_ok_1._deadline_monotonic = None
     proxy_ok_1.list_messages.return_value = {"items": ["fm-1"], "has_more": False, "page_token": ""}
-    proxy_ok_1.get_message.return_value = {"message_id": "fm-1", "internal_date": str(t1_ms), "raw": _make_b64url(eml_1), "attachments": []}
+    proxy_ok_1.get_message.return_value = detail_1
     cfg_1folder = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": []},
         "feishu_mail": {"user_folders": ["INBOX"]},
@@ -9116,7 +9109,7 @@ def test_r4_shadow_in_memory_pagination_resumes_only_from_written_report_and_fai
         _ = mb
         if mid == "fm-bad":
             raise fmi.RetryableMessageError("transient_500")
-        return {"message_id": "fm-2", "internal_date": str(t2_ms), "raw": _make_b64url(eml_2), "attachments": []}
+        return detail_2
 
     proxy_partial.get_message.side_effect = _get_partial
     sum_partial = cli._finalize_shadow_compare_after_gmail(
@@ -10124,21 +10117,16 @@ def test_r6_prod_failed_reads_marks_reconciliation_failed_preserving_formal_gmai
     fake_proxy.list_folders.return_value = [{"folder_id": "INBOX", "name": "Inbox"}]
     fake_proxy.list_messages.return_value = {"items": ["fm-pfr-1"], "has_more": False, "page_token": ""}
     fake_proxy.check_epoch.return_value = {"ok": True}
-    raw_eml = (
-        b"From: analyst@gs.com\r\n"
-        b"Subject: Good Note\r\n"
-        b"Date: Sun, 29 Nov 2026 01:00:00 +0000\r\n"
-        b"Message-ID: <pfr-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        b"GOOD_BODY_PFR"
-    )
     import base64 as _b64
 
-    fake_proxy.get_message.return_value = {
-        "message_id": "fm-pfr-1",
-        "internal_date": str(int(now_hkt.timestamp() * 1000)),
-        "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-    }
+    fake_proxy.get_message.return_value = _make_feishu_detail(
+        message_id="fm-pfr-1",
+        internal_date_ms=int(now_hkt.timestamp() * 1000),
+        sender="analyst@gs.com",
+        subject="Good Note",
+        body_text="GOOD_BODY_PFR",
+        smtp_message_id="<pfr-1@gs.com>",
+    )
     desc = {
         "uds_socket_path": "/tmp/fake_pfr.sock",
         "session_secret": "sec",
@@ -10351,19 +10339,14 @@ def test_shadow_accuracy_item1_no_image_gmail_refetch_duplicate_body_long_body_a
         }
 
     def _feishu_raw_detail(fmsg_id: str, rfc_id: str, body: str, *, from_addr: str = "analyst@gs.com", subject: str = "Note") -> dict[str, Any]:
-        eml = (
-            f"From: {from_addr}\r\n"
-            f"Subject: {subject}\r\n"
-            f"Date: Sun, 29 Nov 2026 01:00:00 +0000\r\n"
-            f"Message-ID: {rfc_id}\r\n"
-            f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            f"{body}"
-        ).encode("utf-8")
-        return {
-            "message_id": fmsg_id,
-            "internal_date": str(now_ms),
-            "raw": _b64.urlsafe_b64encode(eml).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            message_id=fmsg_id,
+            internal_date_ms=now_ms,
+            sender=from_addr,
+            subject=subject,
+            body_text=body,
+            smtp_message_id=rfc_id,
+        )
 
     # --- 1. E2E: No-image emails + two identical-body emails with different IDs ---
     dup_body = "IDENTICAL_SELLSIDE_FLASH_NOTE_NO_IMAGES"
@@ -10700,13 +10683,13 @@ def test_shadow_accuracy_item2_reused_existing_uses_current_run_mail_fetch_prese
             "body": {"data": _b64.urlsafe_b64encode(body_text.encode("utf-8")).decode("ascii")},
         },
     }
-    raw_eml = (
-        b"From: analyst@gs.com\r\n"
-        b"Subject: Prior Note\r\n"
-        b"Date: Sun, 29 Nov 2026 01:00:00 +0000\r\n"
-        b"Message-ID: <reused-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        + body_text.encode("utf-8")
+    feishu_reused_detail = _make_feishu_detail(
+        message_id="fm-reused-1",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Prior Note",
+        body_text=body_text,
+        smtp_message_id="<reused-1@gs.com>",
     )
 
     def _run_reused_case(period_name: str, current_failed_reads: int) -> tuple[dict[str, Any], list[str], Path, bytes, dict[str, Any]]:
@@ -10777,11 +10760,7 @@ def test_shadow_accuracy_item2_reused_existing_uses_current_run_mail_fetch_prese
                 fake_proxy.execution_id = exec_id
                 fake_proxy.list_folders.return_value = [{"folder_id": "INBOX", "name": "Inbox"}]
                 fake_proxy.list_messages.return_value = {"items": ["fm-reused-1"], "has_more": False, "page_token": ""}
-                fake_proxy.get_message.return_value = {
-                    "message_id": "fm-reused-1",
-                    "internal_date": str(now_ms),
-                    "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-                }
+                fake_proxy.get_message.return_value = feishu_reused_detail
                 fake_proxy.check_epoch.return_value = {"ok": True}
                 buf_s = StringIO()
                 with (
@@ -11262,18 +11241,14 @@ def test_shadow_accuracy_r2_empty_or_malformed_headers_and_no_rfc_one_to_one(
     formal_file.write_text(json.dumps(formal_doc, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _feishu_raw_no_rfc(mid: str, body: str, subject: str = "Flash") -> dict[str, Any]:
-        raw_eml = (
-            f"From: analyst@gs.com\r\n"
-            f"Subject: {subject}\r\n"
-            f"Date: Mon, 30 Nov 2026 00:10:00 +0000\r\n"
-            f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            f"{body}"
-        ).encode("utf-8")
-        return {
-            "message_id": mid,
-            "internal_date": str(now_ms),
-            "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            message_id=mid,
+            internal_date_ms=now_ms,
+            sender="analyst@gs.com",
+            subject=subject,
+            body_text=body,
+            smtp_message_id=None,
+        )
 
     def _run_shadow(
         exec_id: str,
@@ -11537,19 +11512,14 @@ def test_shadow_accuracy_r2_body_length_validation_and_missing_image_queue_refet
         }
 
     def _feishu_raw(mid: str, rfc: str, body: str) -> dict[str, Any]:
-        raw_eml = (
-            f"From: analyst@gs.com\r\n"
-            f"Subject: Length Check\r\n"
-            f"Date: Mon, 30 Nov 2026 00:20:00 +0000\r\n"
-            f"Message-ID: {rfc}\r\n"
-            f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            f"{body}"
-        ).encode("utf-8")
-        return {
-            "message_id": mid,
-            "internal_date": str(now_ms),
-            "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            message_id=mid,
+            internal_date_ms=now_ms,
+            sender="analyst@gs.com",
+            subject="Length Check",
+            body_text=body,
+            smtp_message_id=rfc,
+        )
 
     def _run_case(
         period_name: str,
@@ -11936,13 +11906,13 @@ def test_shadow_accuracy_r2_empty_shift_ignores_unhashed_archive_and_reused_exis
             "body": {"data": _b64.urlsafe_b64encode(body_text.encode("utf-8")).decode("ascii")},
         },
     }
-    raw_eml_reused = (
-        b"From: analyst@gs.com\r\n"
-        b"Subject: Prior Note\r\n"
-        b"Date: Mon, 30 Nov 2026 01:00:00 +0000\r\n"
-        b"Message-ID: <reused-badcov@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        + body_text.encode("utf-8")
+    reused_detail = _make_feishu_detail(
+        message_id="fm-reused-badcov",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Prior Note",
+        body_text=body_text,
+        smtp_message_id="<reused-badcov@gs.com>",
     )
     reused_shadow_argv: list[str] = []
 
@@ -11959,11 +11929,7 @@ def test_shadow_accuracy_r2_empty_shift_ignores_unhashed_archive_and_reused_exis
             fake_proxy.execution_id = exec_reused
             fake_proxy.list_folders.return_value = [{"folder_id": "INBOX", "name": "Inbox"}]
             fake_proxy.list_messages.return_value = {"items": ["fm-reused-badcov"], "has_more": False, "page_token": ""}
-            fake_proxy.get_message.return_value = {
-                "message_id": "fm-reused-badcov",
-                "internal_date": str(now_ms),
-                "raw": _b64.urlsafe_b64encode(raw_eml_reused).decode("ascii"),
-            }
+            fake_proxy.get_message.return_value = reused_detail
             fake_proxy.check_epoch.return_value = {"ok": True}
             buf_s = StringIO()
             with (
@@ -12169,18 +12135,14 @@ def test_shadow_accuracy_r3_dedupe_cross_folder_feishu_and_order_independent_pai
         }
         for i, eid in enumerate(("gmail-r3-cf-1", "gmail-r3-cf-2"), start=1)
     }
-    raw_feishu_eml = (
-        "From: analyst@gs.com\r\n"
-        "Subject: Flash 1\r\n"
-        "Date: Mon, 30 Nov 2026 00:10:00 +0000\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        f"{dup_body}"
-    ).encode("utf-8")
-    feishu_single = {
-        "message_id": "fm-cf-only-1",
-        "internal_date": str(now_ms),
-        "raw": _b64.urlsafe_b64encode(raw_feishu_eml).decode("ascii"),
-    }
+    feishu_single = _make_feishu_detail(
+        message_id="fm-cf-only-1",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Flash 1",
+        body_text=dup_body,
+        smtp_message_id=None,
+    )
 
     fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     fake_proxy.production_source = "legacy_gws"
@@ -12444,19 +12406,14 @@ def test_shadow_accuracy_r3_mime_payload_id_validation_local_and_refetch(
         return doc
 
     def _feishu_funda(rfc: str, body: str) -> dict[str, Any]:
-        raw_eml = (
-            f"From: fundaai@substack.com\r\n"
-            f"Subject: Funda Reused\r\n"
-            f"Date: Mon, 30 Nov 2026 00:30:00 +0000\r\n"
-            f"Message-ID: {rfc}\r\n"
-            f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            f"{body}"
-        ).encode("utf-8")
-        return {
-            "message_id": "fm-funda-new-2",
-            "internal_date": str(now_ms),
-            "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            message_id="fm-funda-new-2",
+            internal_date_ms=now_ms,
+            sender="fundaai@substack.com",
+            subject="Funda Reused",
+            body_text=body,
+            smtp_message_id=rfc,
+        )
 
     def _run_shadow(exec_id: str, gws_return: dict[str, Any], feishu_rfc: str, feishu_body: str) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
         fake_proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -12686,13 +12643,13 @@ def test_shadow_accuracy_r3_failed_reads_missing_or_wrong_type_fails_shift(
             "body": {"data": _b64.urlsafe_b64encode(body_txt.encode("utf-8")).decode("ascii")},
         },
     }
-    raw_eml = (
-        b"From: analyst@gs.com\r\n"
-        b"Subject: Prior\r\n"
-        b"Date: Mon, 30 Nov 2026 01:00:00 +0000\r\n"
-        b"Message-ID: <r3-fr-1@gs.com>\r\n"
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        + body_txt.encode("utf-8")
+    feishu_fr_detail = _make_feishu_detail(
+        message_id="fm-r3-fr-1",
+        internal_date_ms=now_ms,
+        sender="analyst@gs.com",
+        subject="Prior",
+        body_text=body_txt,
+        smtp_message_id="<r3-fr-1@gs.com>",
     )
 
     for tag, bad_mail_fetch in (
@@ -12766,11 +12723,7 @@ def test_shadow_accuracy_r3_failed_reads_missing_or_wrong_type_fails_shift(
                 fake_proxy.ingest_backend = "shadow_compare_user_only"
                 fake_proxy.execution_id = _exec
                 fake_proxy.list_messages.return_value = {"items": ["fm-r3-fr-1"], "has_more": False, "page_token": ""}
-                fake_proxy.get_message.return_value = {
-                    "message_id": "fm-r3-fr-1",
-                    "internal_date": str(now_ms),
-                    "raw": _b64.urlsafe_b64encode(raw_eml).decode("ascii"),
-                }
+                fake_proxy.get_message.return_value = feishu_fr_detail
                 fake_proxy.check_epoch.return_value = {"ok": True}
                 buf_s = StringIO()
                 with (
@@ -13130,3 +13083,259 @@ def test_shadow_accuracy_r3_timeout_rerun_overwrites_stale_green_report_and_date
     assert sh_conflict["code"] == "formal_batch_incomplete"
     assert sh_conflict["reason"] == "authoritative_date_mismatch"
     assert never_spawn.call_count == 0
+
+
+def test_parse_feishu_message_structured_fields_and_single_place_attachments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Structured Feishu parser consumes Feishu fields via shared codec, normalizes Message-ID
+    to ``<id>``, formats non-ASCII display names directly, and places each attachment in ONE place.
+    """
+    if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
+        monkeypatch.syspath_prepend(str(RUNTIME_SCRIPTS_DIR))
+    fmi = _load_module("test_fmi_struct_parse", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
+    import research_image_ingest
+
+    png = _make_png_bytes(240, 180)
+    unpadded_png = _make_b64url(png).rstrip("=")
+    ts_ms = int(datetime(2026, 12, 16, 8, 30, 0, tzinfo=UTC).timestamp() * 1000)
+
+    detail = {
+        "message_id": "fm-struct-1",
+        "internal_date": str(ts_ms),
+        "head_from": {"mail_address": "analyst@gs.com", "name": "分析师A"},
+        "to": [{"mail_address": "desk@example.com", "name": "Research Desk"}],
+        "reply_to": [{"mail_address": "reply@gs.com", "name": "Analyst A"}],
+        "subject": "  Semi Update  ",
+        "smtp_message_id": "bare-id-123@gs.com",
+        "body_plain_text": _make_b64url(b"Plain line 1\nPlain line 2").rstrip("="),
+        "body_html": _make_b64url(
+            b'<html><body><img src="cid:inline1" alt="Margin Chart" width="400" height="300"/>'
+            b'<img src="cid:extcid2" alt="Capex Chart" width="400" height="300"/>'
+            b'<img src="cid:px1" width="16" height="16"/></body></html>'
+        ).rstrip("="),
+        "attachments": [
+            {
+                "id": "att-inline-1",
+                "filename": "inline1.png",
+                "cid": "inline1",
+                "is_inline": True,
+                "body": unpadded_png,
+            },
+            {
+                "id": "att-ext-2",
+                "filename": "capex.jpg",
+                "cid": "<extcid2>",
+                "is_inline": True,
+            },
+            {
+                "id": "att-px-1",
+                "filename": "pixel.gif",
+                "cid": "px1",
+                "is_inline": True,
+                "body": unpadded_png,
+            },
+            {
+                "id": "att-pdf-1",
+                "filename": "model.pdf",
+                "cid": "pdf-cid-1",
+                "mime_type": "application/pdf",
+                "is_inline": False,
+            },
+        ],
+    }
+
+    parsed = fmi.parse_feishu_message(
+        detail,
+        mailbox_key="user",
+        feishu_message_id="fm-struct-1",
+    )
+    assert parsed["id"] == "feishu:user:fm-struct-1"
+    assert parsed["from"] == "分析师A <analyst@gs.com>"
+    assert parsed["subject"] == "Semi Update"
+    assert parsed["date"] == "Wed, 16 Dec 2026 08:30:00 +0000"
+    assert parsed["body"] == "Plain line 1\nPlain line 2"
+    assert parsed["rfc_message_id"] == "bare-id-123@gs.com"
+    assert parsed["dedupe_key"] == "rfc:bare-id-123@gs.com"
+    assert parsed["_x_original_from"] == ""
+    assert parsed["_reply_to"] == "Analyst A <reply@gs.com>"
+
+    headers = {
+        h["name"]: h["value"]
+        for h in parsed["_mime_payload"]["payload"]["headers"]
+    }
+    assert headers["Message-ID"] == "<bare-id-123@gs.com>"
+    assert headers["From"] == "分析师A <analyst@gs.com>"
+    assert headers["To"] == "Research Desk <desk@example.com>"
+    assert headers["Reply-To"] == "Analyst A <reply@gs.com>"
+
+    # Attachments placed in ONE place only: 3 image parts in _mime_payload, only PDF in _feishu_attachments
+    parts = parsed["_mime_payload"]["payload"]["parts"]
+    img_parts = [p for p in parts if p["mimeType"].startswith("image/")]
+    assert len(img_parts) == 3
+    by_name = {p["filename"]: p for p in img_parts}
+    assert set(by_name["inline1.png"]["body"].keys()) == {"data"}
+    assert base64.urlsafe_b64decode(by_name["inline1.png"]["body"]["data"]) == png
+    assert set(by_name["capex.jpg"]["body"].keys()) == {"attachmentId"}
+    assert by_name["capex.jpg"]["body"]["attachmentId"] == "att-ext-2"
+    assert by_name["capex.jpg"]["mimeType"] == "image/jpeg"
+    assert by_name["capex.jpg"]["headers"] == [{"name": "Content-ID", "value": "<extcid2>"}]
+    assert [a["filename"] for a in parsed["_feishu_attachments"]] == ["model.pdf"]
+
+    # Downstream feishu_items() yields zero duplicates and binds HTML width/height/alt
+    items = research_image_ingest.feishu_items(
+        {
+            "mime_payload": parsed["_mime_payload"],
+            "mailbox_key": "user",
+            "feishu_message_id": "fm-struct-1",
+            "attachments": parsed["_feishu_attachments"],
+        }
+    )
+    assert len(items) == 3
+    kept = [i for i in items if not research_image_ingest.decoration(i)]
+    assert len(kept) == 2
+    by_cid = {i["cid"]: i for i in kept}
+    assert by_cid["inline1"]["inline_data"] == by_name["inline1.png"]["body"]["data"]
+    assert "Margin Chart" in by_cid["inline1"]["name"]
+    assert by_cid["extcid2"]["attachment_id"] == "att-ext-2"
+    assert by_cid["extcid2"]["width"] == "400"
+
+    # HTML-only fallback when body_plain_text is empty
+    html_only = fmi.parse_feishu_message(
+        {
+            "message_id": "fm-html-only",
+            "internal_date": str(ts_ms),
+            "head_from": {"mail_address": "analyst@gs.com", "name": "Analyst A"},
+            "subject": "HTML Only",
+            "body_html": _make_b64url(b"<div><p>Hello <b>World</b></p></div>").rstrip("="),
+        },
+        mailbox_key="user",
+        feishu_message_id="fm-html-only",
+    )
+    assert html_only["body"] == "Hello World"
+
+    # Validation errors: missing_internal_date and empty_body
+    with pytest.raises(fmi.RetryableMessageError) as ei_date:
+        fmi.parse_feishu_message(
+            {"message_id": "m-nodate", "body_plain_text": _make_b64url(b"hello")},
+            mailbox_key="user",
+            feishu_message_id="m-nodate",
+        )
+    assert ei_date.value.reason_code == "missing_internal_date"
+
+    with pytest.raises(fmi.RetryableMessageError) as ei_body:
+        fmi.parse_feishu_message(
+            {"message_id": "m-empty", "internal_date": str(ts_ms)},
+            mailbox_key="user",
+            feishu_message_id="m-empty",
+        )
+    assert ei_body.value.reason_code == "empty_body"
+
+
+def test_legacy_in_progress_staged_payload_recovers_and_archives_funda_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy ``in_progress`` staged payload containing leftover ``_raw_eml_b64`` recovers cleanly:
+    ``load_staged_payload`` ignores the legacy key, production recovery commits the message,
+    and FUNDA archive writes a structured ``.json`` original with ``feishu:`` receipt.
+    """
+    monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path))
+    monkeypatch.setenv("DALTON_RESEARCH_CODE", str(REPO_ROOT / "scripts" / "dalton" / "research_runtime"))
+    if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
+        monkeypatch.syspath_prepend(str(RUNTIME_SCRIPTS_DIR))
+
+    cli = _load_module("test_cli_legacy_staged_rec", MD_CLI_PATH)
+    cli.DATA_ROOT = tmp_path
+    cli.WORKSPACE = tmp_path
+    cli.DB_PATH = tmp_path / "skills" / "market-digest" / "vectors.db"
+    cli.DIGEST_OUTPUT_DIR = tmp_path / "skills" / "market-digest" / "output"
+    cli.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    cli.DIGEST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    fmi = cli.feishu_ingest_helpers()
+    import funda_ai
+
+    now_ms = int(datetime(2026, 12, 16, 9, 0, tzinfo=UTC).timestamp() * 1000)
+    funda_mail = fmi.parse_feishu_message(
+        _make_feishu_detail(
+            message_id="p-legacy-1",
+            internal_date_ms=now_ms,
+            sender="fundaai@substack.com",
+            subject="FUNDA Legacy Recovery Note",
+            body_text="Detailed macro analysis https://fundaai.substack.com/p/legacy-recovery",
+            smtp_message_id="legacy-funda-1@substack.com",
+        ),
+        mailbox_key="public",
+        feishu_message_id="p-legacy-1",
+    )
+    # Write a legacy staged JSON carrying the old base64 EML field on disk.
+    staged_path = fmi.write_staged_payload(tmp_path, "public", "p-legacy-1", funda_mail)
+    legacy_doc = json.loads(Path(staged_path).read_text(encoding="utf-8"))
+    legacy_doc["_raw_eml_b64"] = base64.b64encode(b"From: fundaai@substack.com\r\n\r\nold").decode("ascii")
+    Path(staged_path).write_text(json.dumps(legacy_doc, ensure_ascii=False), encoding="utf-8")
+
+    loaded = fmi.load_staged_payload(staged_path)
+    assert loaded is not None
+    assert not any(k.startswith("_raw_eml_") for k in loaded)
+
+    ledger = fmi.FeishuLedger(fmi.prod_ledger_path(tmp_path))
+    ledger.upsert_message(
+        mailbox_key="public",
+        feishu_message_id="p-legacy-1",
+        source_type="funda-ai",
+        dedupe_key=funda_mail["dedupe_key"],
+        rfc_message_id=funda_mail["rfc_message_id"],
+        internal_date_ms=funda_mail["internal_date_ms"],
+        body_sha256=funda_mail["body_sha256"],
+        stage_mask=0,
+        staged_payload_path=staged_path,
+        status="in_progress",
+        batch_id="legacy-batch-1",
+    )
+
+    proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
+    proxy.execution_id = str(uuid.uuid4())
+    proxy.ingest_backend = "feishu_mail"
+    proxy.mode = "dual_feishu"
+    proxy.run_mode = "production"
+    proxy.has_user_mailbox = False
+    proxy.has_public_mailbox = True
+    proxy.check_epoch.return_value = None
+    proxy.list_messages.return_value = {"items": [], "has_more": False, "page_token": ""}
+
+    vec_conn = cli.init_db()
+    out_file = cli.DIGEST_OUTPUT_DIR / "digest_2026-12-16_AM.json"
+    cfg = {
+        "email_sources": {"domains": ["gs.com"], "priority_senders": ["gs"]},
+        "embedding": {"model": "gemini-embedding-2-preview"},
+    }
+    with patch.object(
+        cli,
+        "embed_texts",
+        create_autospec(cli.embed_texts, side_effect=lambda texts, _c: [[0.1] * funda_ai.DIMS for _ in texts]),
+    ):
+        res = cli._run_feishu_production_mailboxes(
+            proxy=proxy,
+            mailboxes=["public"],
+            config=cfg,
+            date_str="2026-12-16",
+            period="AM",
+            out_file=out_file,
+            prior_emails=[],
+            prior_chunks=0,
+            vec_conn=vec_conn,
+        )
+
+    assert [e["id"] for e in res["emails"]] == ["feishu:public:p-legacy-1"]
+    assert res["emails"][0]["original_path"].endswith(".json")
+    assert ledger.get_message("public", "p-legacy-1")["status"] == "committed"
+    assert not Path(staged_path).exists()
+
+    store = funda_ai.Store(tmp_path)
+    with store.connect(False) as fconn:
+        receipt = fconn.execute("SELECT receipt_key, original_path FROM receipts").fetchone()
+        alias_keys = {r[0] for r in fconn.execute("SELECT key FROM aliases").fetchall()}
+    assert receipt["receipt_key"] == "feishu:public:p-legacy-1"
+    assert receipt["original_path"].endswith(".json")
+    assert "message:<legacy-funda-1@substack.com>" in alias_keys
+    vec_conn.close()

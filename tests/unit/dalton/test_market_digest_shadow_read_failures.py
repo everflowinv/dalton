@@ -46,11 +46,28 @@ def _setup_cli_and_fmi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: st
     return cli, fmi
 
 
-def _make_eml(sender: str, rfc_id: str, body: str) -> bytes:
-    return (
-        f"From: {sender}\r\nSubject: Note\r\nMessage-ID: <{rfc_id}>\r\n"
-        f"Content-Type: text/plain; charset=utf-8\r\n\r\n{body}"
-    ).encode("utf-8")
+def _b64url_text(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _make_feishu_detail(
+    message_id: str,
+    internal_date_ms: int,
+    *,
+    sender: str,
+    rfc_id: str,
+    body: str,
+    subject: str = "Note",
+) -> dict[str, Any]:
+    return {
+        "message_id": message_id,
+        "internal_date": str(internal_date_ms),
+        "head_from": {"mail_address": sender, "name": "Analyst A"},
+        "subject": subject,
+        "smtp_message_id": f"<{rfc_id}>",
+        "body_plain_text": _b64url_text(body),
+        "attachments": [],
+    }
 
 
 @pytest.mark.parametrize(
@@ -109,10 +126,6 @@ def test_retryable_message_error_does_not_turn_exception_text_into_reason_code()
     # Explicit parser codes are preserved.
     for parser_code in (
         "missing_internal_date",
-        "missing_raw_eml",
-        "invalid_raw_base64url",
-        "empty_raw_eml",
-        "eml_parse_failed",
         "empty_body",
     ):
         exc_ok = fmi.RetryableMessageError(parser_code, reason_code=parser_code)
@@ -172,30 +185,31 @@ def test_read_failure_codes_land_in_report_and_streak_probe(
 ) -> None:
     cli, fmi = _setup_cli_and_fmi(tmp_path, monkeypatch, "test_cli_l602_codes")
     msg_ts = int(datetime(2026, 12, 14, 7, 0, tzinfo=UTC).timestamp() * 1000)
-    eml_ok = _make_eml("analyst@gs.com", "ok-1@gs.com", "OK_BODY")
 
     proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy.execution_id = "exec-l602-codes"
     proxy._deadline_monotonic = None
     proxy.list_messages.return_value = {
-        "items": ["m-raw", "m-eml", "m-api", "m-ok"],
+        "items": ["m-empty", "m-nodate", "m-api", "m-ok"],
         "has_more": False,
         "page_token": "",
     }
 
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
-        if mid == "m-raw":
-            return {"message_id": mid, "internal_date": str(msg_ts)}  # missing_raw_eml
-        if mid == "m-eml":
-            return {"message_id": mid, "internal_date": str(msg_ts), "raw": "!!!not-base64!!!"}  # invalid_raw_base64url
+        if mid == "m-empty":
+            return {"message_id": mid, "internal_date": str(msg_ts)}  # empty_body
+        if mid == "m-nodate":
+            return {"message_id": mid, "body_plain_text": _b64url_text("NO_DATE")}  # missing_internal_date
         if mid == "m-api":
             raise fmi.RetryableMessageError("get_message failed (http_403)", reason_code="http_403")
-        return {
-            "message_id": mid,
-            "internal_date": str(msg_ts),
-            "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-        }
+        return _make_feishu_detail(
+            mid,
+            msg_ts,
+            sender="analyst@gs.com",
+            rfc_id="ok-1@gs.com",
+            body="OK_BODY",
+        )
 
     proxy.get_message.side_effect = _get_msg
 
@@ -230,17 +244,17 @@ def test_read_failure_codes_land_in_report_and_streak_probe(
     assert summary["failed_reads"] == 3
     assert summary["shadow_error"] == "shadow_read_failed"
     assert report["shadow_coverage"]["read_error_codes"] == {
+        "empty_body": 1,
         "http_403": 1,
-        "invalid_raw_base64url": 1,
-        "missing_raw_eml": 1,
+        "missing_internal_date": 1,
     }
     assert report["shadow_coverage"]["mailboxes"]["user"]["read_error_codes"] == {
+        "empty_body": 1,
         "http_403": 1,
-        "invalid_raw_base64url": 1,
-        "missing_raw_eml": 1,
+        "missing_internal_date": 1,
     }
     assert "shadow_read_failed" in report["all_green_reasons"]
-    assert "shadow_read_failed:http_403" in report["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in report["all_green_reasons"]
 
     # Streak probe surfaces shadow_read_failed:<code> in shifts[].reasons.
     fmi.write_shadow_compare_report(tmp_path, report, shift_succeeded=True)
@@ -251,7 +265,7 @@ def test_read_failure_codes_land_in_report_and_streak_probe(
         ingest_backend="shadow_compare_user_only",
     )
     assert streak["consecutive_green"] == 0
-    assert "shadow_read_failed:http_403" in streak["shifts"][-1]["reasons"]
+    assert "shadow_read_failed:empty_body" in streak["shifts"][-1]["reasons"]
 
 
 def test_fail_fast_after_5_consecutive_failures_stops_listing_and_keeps_primary_reason(
@@ -322,14 +336,14 @@ def test_fail_fast_after_5_consecutive_failures_stops_listing_and_keeps_primary_
     assert report["shadow_coverage"]["more_unfetched"] is True
     assert report["shadow_coverage"]["read_error_codes"] == {
         "feishu_99991672": 5,
-        "missing_raw_eml": 4,
+        "empty_body": 4,
         "http_403": 1,
     }
     assert report["shadow_coverage"]["mailboxes"]["user"] == {
         "pages": 1,
         "listed": 5,
         "more_unfetched": True,
-        "read_error_codes": {"missing_raw_eml": 4, "http_403": 1},
+        "read_error_codes": {"empty_body": 4, "http_403": 1},
     }
     assert report["shadow_coverage"]["mailboxes"]["public"] == {
         "pages": 1,
@@ -339,7 +353,7 @@ def test_fail_fast_after_5_consecutive_failures_stops_listing_and_keeps_primary_
     }
     assert "shadow_read_failed" in report["all_green_reasons"]
     assert "shadow_read_failed:feishu_99991672" in report["all_green_reasons"]
-    assert "shadow_read_failed:missing_raw_eml" not in report["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" not in report["all_green_reasons"]
     assert "Confidential Subject" not in json.dumps(report)
     assert "user-p1-m0" not in json.dumps(report)
 
@@ -359,7 +373,7 @@ def test_fail_fast_on_very_last_message_preserves_more_unfetched_false(
         "has_more": False,
         "page_token": "",
     }
-    proxy_exact.get_message.return_value = {"message_id": "m", "internal_date": str(msg_ts)}  # missing_raw_eml
+    proxy_exact.get_message.return_value = {"message_id": "m", "internal_date": str(msg_ts)}  # empty_body
 
     cfg_1folder = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": []},
@@ -387,11 +401,11 @@ def test_fail_fast_on_very_last_message_preserves_more_unfetched_false(
         "pages": 1,
         "listed": 5,
         "more_unfetched": False,
-        "read_error_codes": {"missing_raw_eml": 5},
+        "read_error_codes": {"empty_body": 5},
     }
     assert "shadow_coverage_incomplete" not in rep_exact["all_green_reasons"]
     assert "shadow_read_failed" in rep_exact["all_green_reasons"]
-    assert "shadow_read_failed:missing_raw_eml" in rep_exact["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in rep_exact["all_green_reasons"]
 
     # Case B: exactly 5 messages on last page of INBOX, but a second folder ARCHIVE was skipped -> more_unfetched=True
     cfg_2folders = {
@@ -436,7 +450,6 @@ def test_fail_fast_deep_backfill_last_message_matches_normal_finish_more_unfetch
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     floor_ms = now_ms - 3600 * 1000
     above_floor_ms = now_ms - 60 * 1000
-    eml_ok = _make_eml("news@other.example", "top-1@other.example", "TOP_NOTE")
 
     def _list_pages(mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None) -> dict[str, Any]:
         _ = (mb, folder_id, page_size)
@@ -447,12 +460,14 @@ def test_fail_fast_deep_backfill_last_message_matches_normal_finish_more_unfetch
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         if mid == "top-1":
-            return {
-                "message_id": mid,
-                "internal_date": str(above_floor_ms),
-                "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-            }
-        return {"message_id": mid, "internal_date": str(above_floor_ms)}  # missing_raw_eml
+            return _make_feishu_detail(
+                mid,
+                above_floor_ms,
+                sender="news@other.example",
+                rfc_id="top-1@other.example",
+                body="TOP_NOTE",
+            )
+        return {"message_id": mid, "internal_date": str(above_floor_ms)}  # empty_body
 
     # 1. Normal finish via scan_mailbox_folder (all 5 backfill messages return None, no fail-fast raised)
     proxy_norm = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -509,7 +524,7 @@ def test_fail_fast_deep_backfill_last_message_matches_normal_finish_more_unfetch
     assert rep["shadow_coverage"]["more_unfetched"] is normal_res["more_unfetched"]
     assert rep["shadow_coverage"]["mailboxes"]["user"]["more_unfetched"] is False
     assert "shadow_coverage_incomplete" not in rep["all_green_reasons"]
-    assert "shadow_read_failed:missing_raw_eml" in rep["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in rep["all_green_reasons"]
 
 
 def test_fail_fast_first_page_past_floor_matches_normal_finish_more_unfetched(
@@ -523,7 +538,6 @@ def test_fail_fast_first_page_past_floor_matches_normal_finish_more_unfetched(
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     floor_ms = now_ms - 3600 * 1000
     below_floor_ms = floor_ms - 600 * 1000
-    eml_old = _make_eml("news@other.example", "old-1@other.example", "OLD_NOTE")
 
     page1_items = ["old-ok"] + [f"bad-{i}" for i in range(5)]
 
@@ -536,12 +550,14 @@ def test_fail_fast_first_page_past_floor_matches_normal_finish_more_unfetched(
     def _get_msg(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         if mid == "old-ok":
-            return {
-                "message_id": mid,
-                "internal_date": str(below_floor_ms),
-                "raw": base64.urlsafe_b64encode(eml_old).decode("ascii"),
-            }
-        return {"message_id": mid, "internal_date": str(below_floor_ms)}  # missing_raw_eml
+            return _make_feishu_detail(
+                mid,
+                below_floor_ms,
+                sender="news@other.example",
+                rfc_id="old-1@other.example",
+                body="OLD_NOTE",
+            )
+        return {"message_id": mid, "internal_date": str(below_floor_ms)}  # empty_body
 
     # 1. Normal finish via scan_mailbox_folder
     proxy_norm = create_autospec(fmi.FeishuMailProxyClient, instance=True)
@@ -598,7 +614,7 @@ def test_fail_fast_first_page_past_floor_matches_normal_finish_more_unfetched(
     assert rep["shadow_coverage"]["more_unfetched"] is normal_res["more_unfetched"]
     assert rep["shadow_coverage"]["mailboxes"]["user"]["more_unfetched"] is False
     assert "shadow_coverage_incomplete" not in rep["all_green_reasons"]
-    assert "shadow_read_failed:missing_raw_eml" in rep["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in rep["all_green_reasons"]
 
 
 def test_later_list_failure_preserves_collected_coverage_and_read_error_codes(
@@ -617,7 +633,7 @@ def test_later_list_failure_preserves_collected_coverage_and_read_error_codes(
     proxy.execution_id = "exec-l602-list503"
     proxy._deadline_monotonic = None
     proxy.list_messages.side_effect = _list_msgs
-    proxy.get_message.return_value = {"message_id": "u", "internal_date": str(msg_ts)}  # missing_raw_eml
+    proxy.get_message.return_value = {"message_id": "u", "internal_date": str(msg_ts)}  # empty_body
 
     cfg = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": []},
@@ -646,12 +662,12 @@ def test_later_list_failure_preserves_collected_coverage_and_read_error_codes(
     assert report["shadow_coverage"]["pages"] == 1
     assert report["shadow_coverage"]["listed"] == 5
     assert report["shadow_coverage"]["more_unfetched"] is True
-    assert report["shadow_coverage"]["read_error_codes"] == {"missing_raw_eml": 5}
+    assert report["shadow_coverage"]["read_error_codes"] == {"empty_body": 5}
     assert report["shadow_coverage"]["mailboxes"]["user"] == {
         "pages": 1,
         "listed": 5,
         "more_unfetched": True,
-        "read_error_codes": {"missing_raw_eml": 5},
+        "read_error_codes": {"empty_body": 5},
     }
     assert report["shadow_coverage"]["mailboxes"]["public"] == {
         "pages": 0,
@@ -660,7 +676,7 @@ def test_later_list_failure_preserves_collected_coverage_and_read_error_codes(
     }
     assert "shadow_scan_failed:ProxyCallError:http_503(status=503)" in report["all_green_reasons"]
     assert "shadow_read_failed" in report["all_green_reasons"]
-    assert "shadow_read_failed:missing_raw_eml" in report["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in report["all_green_reasons"]
 
 
 def test_successful_scan_is_unchanged_and_intermittent_failures_reset_counter(
@@ -668,18 +684,19 @@ def test_successful_scan_is_unchanged_and_intermittent_failures_reset_counter(
 ) -> None:
     cli, fmi = _setup_cli_and_fmi(tmp_path, monkeypatch, "test_cli_l602_ok")
     msg_ts = int(datetime(2026, 12, 14, 7, 0, tzinfo=UTC).timestamp() * 1000)
-    eml_ok = _make_eml("analyst@gs.com", "ok-good@gs.com", "GOOD_BODY")
 
     # 1. Clean successful scan: all_green=True, no read_error_codes key anywhere.
     proxy_ok = create_autospec(fmi.FeishuMailProxyClient, instance=True)
     proxy_ok.execution_id = "exec-l602-ok"
     proxy_ok._deadline_monotonic = None
     proxy_ok.list_messages.return_value = {"items": ["fm-good"], "has_more": False, "page_token": ""}
-    proxy_ok.get_message.return_value = {
-        "message_id": "fm-good",
-        "internal_date": str(msg_ts),
-        "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-    }
+    proxy_ok.get_message.return_value = _make_feishu_detail(
+        "fm-good",
+        msg_ts,
+        sender="analyst@gs.com",
+        rfc_id="ok-good@gs.com",
+        body="GOOD_BODY",
+    )
     cfg = {
         "email_sources": {"domains": ["gs.com"], "priority_senders": []},
         "feishu_mail": {"user_folders": ["INBOX"]},
@@ -729,12 +746,14 @@ def test_successful_scan_is_unchanged_and_intermittent_failures_reset_counter(
     def _get_mix(mb: str, mid: str) -> dict[str, Any]:
         _ = mb
         if mid.startswith("bad-"):
-            return {"message_id": mid, "internal_date": str(msg_ts)}  # missing_raw_eml
-        return {
-            "message_id": mid,
-            "internal_date": str(msg_ts),
-            "raw": base64.urlsafe_b64encode(eml_ok).decode("ascii"),
-        }
+            return {"message_id": mid, "internal_date": str(msg_ts)}  # empty_body
+        return _make_feishu_detail(
+            mid,
+            msg_ts,
+            sender="analyst@gs.com",
+            rfc_id="ok-good@gs.com",
+            body="GOOD_BODY",
+        )
 
     proxy_mix.get_message.side_effect = _get_mix
     sum_mix = cli._run_feishu_shadow_mailboxes(
@@ -754,5 +773,5 @@ def test_successful_scan_is_unchanged_and_intermittent_failures_reset_counter(
     assert rep_mix["shadow_coverage"]["listed"] == 10
     assert rep_mix["shadow_coverage"]["more_unfetched"] is False
     assert rep_mix["failed_reads"] == 8
-    assert rep_mix["shadow_coverage"]["read_error_codes"] == {"missing_raw_eml": 8}
+    assert rep_mix["shadow_coverage"]["read_error_codes"] == {"empty_body": 8}
     assert rep_mix["shadow_error"] == "shadow_read_failed"
