@@ -735,6 +735,8 @@ async def start_code_job(
         # The import name that survives the local filter maps to its PyPI
         # spelling (`fitz` installs as `pymupdf`) — after the filter, so a
         # workspace's own module of that name is never pip-installed over.
+        # DALTON-HOOK(sandbox-pip-system): the Minimal check below compares import names.
+        module = package
         if package is not None:
             package = mcp_setup.pip_package_for_import(package)
         if package is None:
@@ -749,8 +751,8 @@ async def start_code_job(
             return _note_wrapper_import_gap(outcome, server_names)
         # Respect Minimal even when the public package index is reachable.
         # Names come from the exception record, never from printed output.
-        if outcome.raised == package and package in getattr(sandbox.runtime, "full_only_imports", ()):
-            return dataclasses.replace(outcome, full_import=package)
+        if outcome.raised == module and module in getattr(sandbox.runtime, "full_only_imports", ()):
+            return dataclasses.replace(outcome, full_import=module)
         if not reruns:
             return outcome
         logger.info(
