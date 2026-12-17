@@ -29,6 +29,7 @@ class FeishuCardSender:
     group_label_en = "Group"
     card_target_formats = ("feishu:chat:oc_*", "feishu:user:ou_*")
     unbound_status = "missing_bound_feishu_open_id"
+    preserves_card_markdown_images = True
 
     def supports_cards(self, target: ChannelTarget) -> bool:
         """Cards go to a Feishu group or a person (not the ``@me`` shorthand)."""

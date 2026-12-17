@@ -785,18 +785,32 @@ def _normalize_ws_path_segments(
     return f"{joined}/" if is_dir else joined
 
 
-def classify_external_workspace_destination(raw_dest: str) -> dict[str, Any]:
+def classify_external_workspace_destination(
+    raw_dest: str,
+    *,
+    preserve_image_syntax: bool = False,
+) -> dict[str, Any]:
     """Classify a link destination for external workspace deep-link rewriting.
 
     Preserves non-workspace HTTP(S) links (including loopback URLs) and leaves
     arbitrary host absolute paths outside known sandbox roots untouched so
     downstream report validation continues to reject local system paths.
+    When ``preserve_image_syntax=True``, ``private-media/response-images/...``
+    references are also kept untouched for downstream Feishu card image upload.
     """
     dest = raw_dest.strip()
     if not dest:
         return {"kind": "keep"}
     if re.match(r"^https?://", dest, re.IGNORECASE):
         return {"kind": "keep"}
+    if preserve_image_syntax:
+        from src.dalton.storage_refs import extract_response_image_object_key
+
+        stripped_dest = re.sub(r"[?#].*$", "", dest).strip()
+        if stripped_dest.startswith("private-media/response-images/") and (
+            extract_response_image_object_key(stripped_dest) is not None
+        ):
+            return {"kind": "keep"}
 
     ws_match = _WS_WSREF_RE.match(dest)
     if ws_match:
@@ -928,17 +942,21 @@ def _format_ws_file_replacement(
     thread_handle: str | None = None,
     fallback_mode: str = "hint",
     rewritten_links: set[str] | None = None,
+    is_image: bool = False,
+    preserve_image_syntax: bool = False,
 ) -> str:
+    use_canonical_thread_id = is_image and preserve_image_syntax
     url = build_workspace_file_deep_link(
         classification,
         public_base=public_base,
         thread_id=thread_id,
-        thread_handle=thread_handle,
+        thread_handle=None if use_canonical_thread_id else thread_handle,
         workspace_id=workspace_id,
     )
     display_path = str(classification.get("display_path") or "")
     if url:
-        md_link = f"[{label or display_path}]({url})"
+        prefix = "!" if (is_image and preserve_image_syntax) else ""
+        md_link = f"{prefix}[{label or display_path}]({url})"
         if rewritten_links is not None:
             rewritten_links.add(md_link)
         return md_link
@@ -1551,6 +1569,7 @@ def _rewrite_plain_prose_segment(
     thread_handle: str | None = None,
     fallback_mode: str = "hint",
     rewritten_links: set[str] | None = None,
+    preserve_image_syntax: bool = False,
 ) -> str:
     """Recognize inline code, full inline links, and reference links before scanning bare paths."""
     if not segment:
@@ -1594,11 +1613,15 @@ def _rewrite_plain_prose_segment(
             i = j
             continue
         if ch == "[" or (ch == "!" and i + 1 < n and segment[i + 1] == "["):
+            is_image = ch == "!"
             inline_parsed = _parse_md_inline_link_at(segment, i)
             if inline_parsed is not None:
                 link_end, label, dest = inline_parsed
                 _flush_prose(i)
-                cls = classify_external_workspace_destination(dest)
+                cls = classify_external_workspace_destination(
+                    dest,
+                    preserve_image_syntax=preserve_image_syntax,
+                )
                 if cls["kind"] == "keep":
                     out_parts.append(segment[i:link_end])
                 elif cls["kind"] == "local_preview":
@@ -1614,6 +1637,8 @@ def _rewrite_plain_prose_segment(
                             workspace_id=workspace_id,
                             fallback_mode=fallback_mode,
                             rewritten_links=rewritten_links,
+                            is_image=is_image,
+                            preserve_image_syntax=preserve_image_syntax,
                         )
                     )
                 i = link_end
@@ -1662,6 +1687,7 @@ def _rewrite_workspace_links_for_external_with_links(
     thread_handle: str | None = None,
     workspace_id: str | None = None,
     fallback_mode: str = "hint",
+    preserve_image_syntax: bool = False,
 ) -> tuple[str, set[str]]:
     """Rewrite sandbox/workspace links and return ``(rewritten_text, generated_deep_links)``."""
     rewritten_links: set[str] = set()
@@ -1728,6 +1754,7 @@ def _rewrite_workspace_links_for_external_with_links(
                         workspace_id=workspace_id,
                         fallback_mode=fallback_mode,
                         rewritten_links=rewritten_links,
+                        preserve_image_syntax=preserve_image_syntax,
                     ),
                 )
             )
@@ -1796,6 +1823,7 @@ def rewrite_workspace_links_for_external(
     thread_handle: str | None = None,
     workspace_id: str | None = None,
     fallback_mode: str = "hint",
+    preserve_image_syntax: bool = False,
 ) -> str:
     """Rewrite sandbox/workspace links into web deep links (or plain hints) for external channels."""
     rewritten, _ = _rewrite_workspace_links_for_external_with_links(
@@ -1805,6 +1833,7 @@ def rewrite_workspace_links_for_external(
         thread_handle=thread_handle,
         workspace_id=workspace_id,
         fallback_mode=fallback_mode,
+        preserve_image_syntax=preserve_image_syntax,
     )
     return rewritten
 
@@ -1832,9 +1861,14 @@ def _visible_markdown_len(
     )
 
 
-def _strip_non_http_markdown_links(text: str) -> str:
+def _strip_non_http_markdown_links(
+    text: str,
+    *,
+    preserve_images: bool = False,
+) -> str:
     """Keep http(s) links, expand ``/monitors/...`` links to the configured public URL (or title + path), and strip other relative/local links."""
     from src.dalton.settings import get_dalton_public_app_url
+    from src.dalton.storage_refs import extract_response_image_object_key
 
     public_base = get_dalton_public_app_url()
 
@@ -1844,6 +1878,14 @@ def _strip_non_http_markdown_links(text: str) -> str:
             match.group(2),
             match.group(3).strip(),
         )
+        if bang and preserve_images:
+            if re.match(r"^https?://", target, re.IGNORECASE):
+                return match.group(0)
+            stripped_target = re.sub(r"[?#].*$", "", target).strip()
+            if stripped_target.startswith("private-media/response-images/") and (
+                extract_response_image_object_key(stripped_target) is not None
+            ):
+                return match.group(0)
         if not bang and re.match(r"^https?://", target, re.IGNORECASE):
             return match.group(0)
         if not bang and target.startswith("/monitors/"):
@@ -2287,8 +2329,12 @@ def extract_card_sections(
         thread_handle=thread_handle,
         workspace_id=workspace_id,
         fallback_mode="label",
+        preserve_image_syntax=True,
     )
-    cleaned_text = _strip_non_http_markdown_links(rewritten_text)
+    cleaned_text = _strip_non_http_markdown_links(
+        rewritten_text,
+        preserve_images=True,
+    )
     raw_lines = cleaned_text.splitlines()
     while raw_lines and not raw_lines[-1].strip():
         raw_lines.pop()
@@ -7300,7 +7346,10 @@ async def on_automation_settled(
             frontend_base_url=resolved_frontend_url,
             title_override=payoff_title_override,
         )
+        from src.dalton.channels.feishu.cards import fit_feishu_card_to_gateway_budget
+
         card_dict, _ = normalize_feishu_card(card_dict, strip_inline_code=True)
+        card_dict = fit_feishu_card_to_gateway_budget(card_dict)
         if dm_thread_handle:
             dm_message_text = format_notify_message(
                 classification,
@@ -7325,6 +7374,7 @@ async def on_automation_settled(
             dm_card_dict, _ = normalize_feishu_card(
                 dm_card_dict, strip_inline_code=True
             )
+            dm_card_dict = fit_feishu_card_to_gateway_budget(dm_card_dict)
         else:
             dm_message_text = message_text
             dm_card_dict = card_dict

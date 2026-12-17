@@ -181,6 +181,8 @@
 
 ### 第 2 步：飞书卡片保留 `!`、体积探针、上传 `img_key`、全出口剥离票据与 `200570` 降级
 
+> 范围收窄（第 2 轮定稿）：**只有行内图片 `![说明](路径)`（及内联 `<img ...>`）换成飞书图片；引用式图片保持原文本**（后端保存体积探针与网关发卡替换均不处理引用式图片 `![说明][ref]`）。
+
 - **改动文件**：
   - `src/dalton/notify/dispatch.py`：`classify_external_workspace_destination` 与 `rewrite_workspace_links_for_external` 增加默认关闭的 `preserve_image_syntax: bool = False`（仅开启时将 `private-media/response-images/` 判为 `keep` 并保留 `!`）；`_strip_non_http_markdown_links` 增加 `preserve_images: bool = False`；仅 `extract_card_sections` 开启这两个参数；保存单张摘要卡（`:7294-7340`，`:7334` 落库前）改用统一 64 字节体积探针量体积。
   - `src/dalton/channels/feishu/cards.py`、`src/dalton/notify/card_validate.py`：在 `_replace_card_img_placeholders_for_size`（`src/dalton/channels/feishu/cards.py:451-476`）中将 `markdown` 节点内每个站内图片引用的目标按既有 64 字节探针 `_GATEWAY_IMG_KEY_PROBE`（`:17-18`）核算体积；`validate_feishu_card`（`src/dalton/notify/card_validate.py:936-965`）与 `prepare_card_batch`（`src/dalton/database/automation_reports.py:977-1019`）统一使用该探针量体积。

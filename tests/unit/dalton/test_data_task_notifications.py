@@ -5117,7 +5117,12 @@ def test_feishu_card_limit_constants_match_gateway_source() -> None:
     ts_format = (
         repo_root / "integrations/dalton-channel-gateway/src/channels/feishu/format.ts"
     ).read_text(encoding="utf-8")
-    m_bytes = re.search(r"export const FEISHU_CARD_MAX_BYTES\s*=\s*([0-9_]+)\s*;", ts_format)
+    ts_card_images = (
+        repo_root / "integrations/dalton-channel-gateway/src/channels/feishu/card-images.ts"
+    ).read_text(encoding="utf-8")
+    m_bytes = re.search(
+        r"export const FEISHU_CARD_MAX_BYTES\s*=\s*([0-9_]+)\s*;", ts_card_images
+    )
     m_elems = re.search(r"export const FEISHU_CARD_MAX_ELEMENTS\s*=\s*([0-9_]+)\s*;", ts_format)
     assert m_bytes is not None
     assert m_elems is not None

@@ -1944,6 +1944,18 @@ export interface BackendClient {
     sha256: string | null;
   }>;
 
+  downloadCardMedia?(params: {
+    deliveryKey: string;
+    deliveryAttempt: number;
+    path: string;
+    maxBytes?: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    content: Buffer;
+    mimeType: string;
+    filename: string;
+  }>;
+
   authorizeDataTaskNotificationPlan?(
     req: DataTaskNotificationRequest,
   ): Promise<DataTaskAuthorizePlanResponse>;
@@ -3679,6 +3691,80 @@ export class HttpBackendClient implements BackendClient {
       params.path.split("/").pop()?.trim() || "deliverable";
     const sha256 = resp.headers.get("x-deliverable-sha256") ?? null;
     return { content, mimeType, filename, sha256 };
+  }
+
+  /**
+   * Download a verified inline card image via the Step 1 internal endpoint.
+   * Uses only `(delivery_key, delivery_attempt, path)` and optional `X-Gateway-Epoch`.
+   */
+  async downloadCardMedia(params: {
+    deliveryKey: string;
+    deliveryAttempt: number;
+    path: string;
+    maxBytes?: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    content: Buffer;
+    mimeType: string;
+    filename: string;
+  }> {
+    const maxBytes = params.maxBytes ?? 10 * 1024 * 1024;
+    const url = new URL(
+      `${this.baseUrl}/api/v1/dalton/channels/internal/card-media`,
+    );
+    url.searchParams.set("delivery_key", params.deliveryKey);
+    url.searchParams.set("delivery_attempt", String(params.deliveryAttempt));
+    url.searchParams.set("path", params.path);
+
+    const resp = await this.backendFetch(url, {
+      method: "GET",
+      headers: this.headers(undefined, undefined, true),
+      signal: params.signal,
+    });
+    if (!resp.ok) {
+      let errData: unknown = null;
+      const errText = await resp.text();
+      try {
+        errData = JSON.parse(errText);
+      } catch {
+        errData = errText;
+      }
+      if (resp.status === 409) {
+        this.checkStaleGatewayEpoch(resp.status, errData, url.pathname);
+      }
+      throw new BackendHttpError(
+        `downloadCardMedia failed (${resp.status}): ${errText}`,
+        resp.status,
+        errData,
+      );
+    }
+    const contentLengthHeader = resp.headers.get("content-length");
+    if (contentLengthHeader) {
+      const parsedLen = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+        await resp.body?.cancel().catch(() => undefined);
+        throw new SafeFetchError(
+          "size_exceeded",
+          `Card media exceeds ${formatAttachmentSizeLimit(maxBytes)} limit (${parsedLen} bytes)`,
+        );
+      }
+    }
+    const content = resp.body
+      ? await readStreamWithLimit(resp.body, { maxBytes })
+      : Buffer.from(await resp.arrayBuffer());
+    if (content.byteLength > maxBytes) {
+      throw new SafeFetchError(
+        "size_exceeded",
+        `Card media exceeds ${formatAttachmentSizeLimit(maxBytes)} limit (${content.byteLength} bytes)`,
+      );
+    }
+    const mimeType =
+      resp.headers.get("content-type")?.split(";")[0]?.trim() ||
+      "application/octet-stream";
+    const filename =
+      params.path.split("?")[0]!.split("#")[0]!.split("/").pop()?.trim() ||
+      "image";
+    return { content, mimeType, filename };
   }
 
   /**

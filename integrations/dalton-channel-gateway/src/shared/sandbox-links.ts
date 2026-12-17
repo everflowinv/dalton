@@ -329,10 +329,22 @@ function isBareSingleSegmentHostname(pathStr: string): boolean {
   return COMMON_HOST_TLDS.has(ext);
 }
 
-function classifyLinkDestination(rawDest: string): DestinationClassification {
+const RESPONSE_IMAGE_LOGICAL_RE =
+  /^private-media\/response-images\/[^/?#]+\/[0-9a-f]{12,64}\/[^/?#]+$/i;
+
+function classifyLinkDestination(
+  rawDest: string,
+  preserveImageSyntax = false,
+): DestinationClassification {
   const dest = rawDest.trim();
   if (!dest) {
     return { kind: "keep" };
+  }
+  if (preserveImageSyntax) {
+    const stripped = dest.replace(/[?#].*$/, "").trim();
+    if (RESPONSE_IMAGE_LOGICAL_RE.test(stripped)) {
+      return { kind: "keep" };
+    }
   }
 
   if (isLocalPreviewUrl(dest)) {
@@ -497,6 +509,8 @@ function formatWorkspaceFileLink(
   normalizedThreadId: string | null,
   normalizedWorkspaceId: string | null = null,
   normalizedThreadHandle: string | null = null,
+  isImage = false,
+  preserveImageSyntax = false,
 ): string {
   if (publicWebBaseUrl) {
     const url = buildDeepLinkUrl(
@@ -507,7 +521,8 @@ function formatWorkspaceFileLink(
       normalizedThreadHandle,
     );
     if (url) {
-      return `[${label || classification.displayPath}](${url})`;
+      const prefix = isImage && preserveImageSyntax ? "!" : "";
+      return `${prefix}[${label || classification.displayPath}](${url})`;
     }
   }
   const hint = `（在网页工作区查看：${classification.displayPath}）`;
@@ -666,7 +681,7 @@ function mergeSortedCodeRanges(ranges: CodeRange[]): CodeRange[] {
  *   still rewrite the outer link, while the fallback still reuses `allCodeRanges` to
  *   keep the inline code verbatim if the outer `[...](` turns out not to be a link.
  */
-function collectAstCodeRanges(
+export function collectAstCodeRanges(
   text: string,
   tree: MdastNode,
 ): { protectedCodeRanges: CodeRange[]; allCodeRanges: CodeRange[] } {
@@ -1194,6 +1209,12 @@ function hasRewriteableSandboxImageDescendant(node: MdastNode): boolean {
   return false;
 }
 
+export {
+  extractRawBracketLabel,
+  getNodeOffsets,
+  startsInsideCodeRange,
+};
+
 /**
  * Rewrites sandbox paths and unroutable local preview links in outbound channel
  * text into clickable web deep links (or plain-text workspace hints).
@@ -1204,7 +1225,9 @@ export function rewriteSandboxLinks(
   threadId?: string | null,
   workspaceId?: string | null,
   threadHandle?: string | null,
+  options?: { preserveImageSyntax?: boolean },
 ): string {
+  const preserveImageSyntax = options?.preserveImageSyntax === true;
   if (!text || typeof text !== "string") {
     return text;
   }
@@ -1573,7 +1596,7 @@ export function rewriteSandboxLinks(
         return;
       }
       const url = typeof node.url === "string" ? node.url : "";
-      const classification = classifyLinkDestination(url);
+      const classification = classifyLinkDestination(url, preserveImageSyntax);
       if (classification.kind === "keep") {
         actions.push({ start: offsets.start, end: offsets.end, kind: "protect" });
         return;
@@ -1615,6 +1638,8 @@ export function rewriteSandboxLinks(
           normalizedThreadId,
           normalizedWorkspaceId,
           normalizedThreadHandle,
+          true,
+          preserveImageSyntax,
         ),
       });
       return;

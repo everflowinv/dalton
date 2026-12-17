@@ -204,6 +204,7 @@ async def check_card_push(
         text=None,
         thread_id=tid,
         workspace_id=str(workspace_id or "").strip() or None,
+        sender=sender,
     )
     prepared = sender.prepare_cards(rewritten)
     if prepared.errors:

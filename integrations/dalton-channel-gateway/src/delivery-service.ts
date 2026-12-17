@@ -680,6 +680,13 @@ export class DeliveryService {
       };
     }
 
+    const preliminaryPlat = this.inferPlatform(options.platform, options.target);
+    const preliminaryAdapter = preliminaryPlat
+      ? this.adapters.get(preliminaryPlat)
+      : undefined;
+    const preliminaryPreserveImageSyntax =
+      preliminaryAdapter?.preservesOutboundImageSyntax === true;
+
     const preliminaryDmThreadHandle = isDmTargetAddress(options.target)
       ? (options.threadHandle?.trim() || null)
       : null;
@@ -690,6 +697,7 @@ export class DeliveryService {
           options.threadId,
           options.workspaceId ?? null,
           preliminaryDmThreadHandle,
+          { preserveImageSyntax: preliminaryPreserveImageSyntax },
         )
       : rawText;
     let hasOutboundText = outboundText.trim().length > 0;
@@ -708,8 +716,6 @@ export class DeliveryService {
     }
 
     // Preliminary chunk count (refined once platform is known from I-6)
-    const preliminaryPlat = this.inferPlatform(options.platform, options.target);
-    const preliminaryAdapter = preliminaryPlat ? this.adapters.get(preliminaryPlat) : undefined;
     const preliminaryChunks = hasOutboundText
       ? preliminaryAdapter
         ? preliminaryAdapter.splitTextChunks(outboundText)
@@ -1005,6 +1011,22 @@ export class DeliveryService {
         "本次结果含个人日历内容，已发送到你的私聊";
       hasOutboundText = true;
       linkOnlyFiles = [];
+    } else if (
+      hasNonEmptyText &&
+      (this.adapters.get(platformStr as ChannelPlatform)?.preservesOutboundImageSyntax === true) !==
+        preliminaryPreserveImageSyntax
+    ) {
+      const resolvedPreserveImageSyntax =
+        this.adapters.get(platformStr as ChannelPlatform)?.preservesOutboundImageSyntax === true;
+      outboundText = rewriteSandboxLinks(
+        rawText,
+        this.webBaseUrl,
+        options.threadId,
+        currentSessionWsId,
+        effectiveDmThreadHandle,
+        { preserveImageSyntax: resolvedPreserveImageSyntax },
+      );
+      hasOutboundText = outboundText.trim().length > 0;
     }
     const pendingLinkEntries: Array<{
       line: string;
@@ -1648,6 +1670,8 @@ export class DeliveryService {
                   : null,
               webBaseUrl: this.webBaseUrl,
               threadId: options.threadId ?? null,
+              workspaceId:
+                (claim.workspace_id ?? "").trim() || currentSessionWsId,
               newThread:
                 i === 0
                   ? (Boolean(options.newThread) || shouldCreateGroupTopic) &&
