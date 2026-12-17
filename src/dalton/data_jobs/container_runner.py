@@ -99,6 +99,15 @@ class DataTaskPathMap:
         """
         return self.host_src_dir.parent / "plugins" / "dalton_data" / "data_jobs"
 
+    @property
+    def host_conventions_scripts_dir(self) -> Path:
+        """Host ``plugins/dalton/skills/dalton-conventions/scripts/`` mounted read-only at the same path under ``/app``.
+
+        ``src/dalton/market_calendar.py`` (imported by every task wrapper) loads the
+        shared trading-day script from here; the image copy only changes on a rebuild.
+        """
+        return self.host_src_dir.parent / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts"
+
     def host_run_secrets_dir(self, run_id: str | UUID) -> Path:
         return self.host_var_dir / "run-secrets" / str(run_id)
 
@@ -123,6 +132,7 @@ class DataTaskPathMap:
             f"{self.host_src_dir}:/app/src:ro",
             f"{self.host_scripts_dir}:/app/scripts/dalton:ro",
             f"{self.host_deployment_data_jobs_dir}:/app/plugins/dalton_data/data_jobs:ro",
+            f"{self.host_conventions_scripts_dir}:/app/plugins/dalton/skills/dalton-conventions/scripts:ro",
         ]
 
     def docker_tmpfs(self) -> dict[str, str]:

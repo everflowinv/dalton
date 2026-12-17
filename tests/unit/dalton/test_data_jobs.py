@@ -7159,6 +7159,19 @@ def test_task_container_mounts_deployment_data_jobs_dir_read_only(monkeypatch: p
     assert bind in paths.docker_binds("run-1")
 
 
+def test_task_container_mounts_shared_conventions_scripts_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """market_calendar loads trading_days.py from here at import; the image copy can be stale."""
+    from src.dalton.data_jobs.container_runner import build_path_map
+
+    monkeypatch.delenv("DALTON_HOST_SRC_DIR", raising=False)
+    paths = build_path_map(host_var_dir="/repo/var/dalton", backend_var_dir="/app/var/dalton")
+    bind = (
+        "/repo/plugins/dalton/skills/dalton-conventions/scripts:"
+        "/app/plugins/dalton/skills/dalton-conventions/scripts:ro"
+    )
+    assert bind in paths.docker_binds("run-1")
+
+
 def test_wrapper_prewarms_yfinance_caches_before_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
     import yfinance.cache as yf_cache
 
