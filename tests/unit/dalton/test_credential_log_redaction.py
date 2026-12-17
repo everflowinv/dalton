@@ -439,3 +439,136 @@ def test_share_and_mcp_consent_credentials_redacted_in_access_and_root_logs(
         out = rec.getMessage()
         assert share_secret not in out
         assert req_secret not in out
+
+
+@pytest.mark.asyncio
+async def test_subagent_failure_summarizes_full_page_html_and_redacts_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P22 regression: subagent_runs.finalize_task_run summarizes full-page HTML error bodies
+    without extracting <title>, redacts prefix tokens via redact_dalton_log_text, preserves
+    non-full-page HTML fragments verbatim, and leaves generic sanitize_error_text untouched."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import create_autospec
+
+    import psycopg
+
+    from src.dalton.log_redaction import sanitize_subagent_failure, summarize_html_error_text
+    from src.server.database.runs import subagent_runs as sr_db
+    from src.utils.error_text import sanitize_error_text
+
+    # 1. Generic sanitize_error_text is untouched (does not rewrite HTML pages).
+    raw_html = (
+        '<!DOCTYPE html><html lang="en" id="facebook">'
+        "<head><title>Facebook | Error</title></head><body><h1>Sorry</h1></body></html>"
+    )
+    assert sanitize_error_text(raw_html) == raw_html
+
+    # 2. Full-page 502 HTML with SDK prefix -> fixed English summary preserving prefix.
+    prefixed_err = (
+        "InternalServerError: Error code: 502 (request_id: req_abc123) - "
+        f"{raw_html}"
+    )
+    assert summarize_html_error_text(prefixed_err) == (
+        "InternalServerError: Error code: 502 (request_id: req_abc123) - "
+        "Upstream returned an HTML error page (HTTP 502)"
+    )
+
+    # 3. Raw full-page HTML without prefix -> summary without HTTP status parens.
+    assert summarize_html_error_text(raw_html) == "Upstream returned an HTML error page"
+
+    # 4. Inline / non-full-page HTML fragments are preserved verbatim.
+    inline_fragment = "Error code: 502 - Invalid template fragment: <html><body> is not allowed"
+    assert summarize_html_error_text(inline_fragment) == inline_fragment
+    truncated_doctype = "Error code: 400 - <!DOCTYPE html> expected, got <div>"
+    assert summarize_html_error_text(truncated_doctype) == truncated_doctype
+    assert sanitize_subagent_failure({"error": inline_fragment, "error_type": "ValueError"}) == {
+        "error": inline_fragment,
+        "error_type": "ValueError",
+    }
+
+    # 5. Prefix containing MCP consent path token is redacted via redact_dalton_log_text.
+    consent_tok = "consent_secret_tok_987654"
+    consent_err = (
+        f"Error code: 502 /api/v1/oauth/mcp/consent/{consent_tok} - {raw_html}"
+    )
+    summarized_consent = summarize_html_error_text(consent_err)
+    assert consent_tok not in summarized_consent
+    assert summarized_consent == (
+        "Error code: 502 /api/v1/oauth/mcp/consent/{req_id} - "
+        "Upstream returned an HTML error page (HTTP 502)"
+    )
+
+    # 6. End-to-end DB write via subagent_runs.finalize_task_run stores the summarized failure.
+    captured_failures: list[dict] = []
+
+    cur = create_autospec(psycopg.AsyncCursor, instance=True)
+
+    async def _exec(sql: str, params=None) -> None:
+        if params and len(params) >= 3 and params[2] is not None:
+            captured_failures.append(params[2].obj)
+
+    cur.execute.side_effect = _exec
+    cur.fetchone.return_value = {
+        "task_run_id": "run-html-1",
+        "thread_id": "t-1",
+        "task_id": "task-1",
+        "status": "error",
+        "failure": {"error": "captured", "error_type": "InternalServerError"},
+    }
+
+    @asynccontextmanager
+    async def _cursor(**_kw):
+        yield cur
+
+    @asynccontextmanager
+    async def _tx():
+        yield
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+    conn.cursor.side_effect = _cursor
+    conn.transaction.side_effect = _tx
+
+    monkeypatch.setattr(
+        sr_db, "_settle_steers", create_autospec(sr_db._settle_steers, side_effect=lambda _c, row: row)
+    )
+    monkeypatch.setattr(
+        sr_db, "_enqueue_report_back_job", create_autospec(sr_db._enqueue_report_back_job, return_value=None)
+    )
+
+    await sr_db.finalize_task_run(
+        task_run_id="run-html-1",
+        status="error",
+        failure={"error": prefixed_err, "error_type": "InternalServerError"},
+        conn=conn,
+    )
+    assert len(captured_failures) == 1
+    assert captured_failures[0] == {
+        "error": (
+            "InternalServerError: Error code: 502 (request_id: req_abc123) - "
+            "Upstream returned an HTML error page (HTTP 502)"
+        ),
+        "error_type": "InternalServerError",
+    }
+
+
+def test_html_summary_ignores_error_code_inside_page_and_leading_whitespace() -> None:
+    from src.dalton.log_redaction import summarize_html_error_text
+
+    page = "<html><head><title>x</title></head><body><!-- Error code: 502 - <html> --></body></html>"
+    assert summarize_html_error_text(page) == "Upstream returned an HTML error page"
+    padded = " " * 40 + "<!DOCTYPE html><html>body</html>"
+    assert summarize_html_error_text(padded) == "Upstream returned an HTML error page"
+    keyed = "Error code: 502 https://h/?api_key=sk-abcdefghijklmnopqrstuv - <!DOCTYPE html><html></html>"
+    out = summarize_html_error_text(keyed)
+    assert "sk-abcdefghijklmnopqrstuv" not in out
+    assert out.endswith("Upstream returned an HTML error page (HTTP 502)")
+
+
+def test_html_summary_prefix_spans_multiple_separators() -> None:
+    from src.dalton.log_redaction import summarize_html_error_text
+
+    text = "Error code: 502 Bad Gateway - upstream timeout - <!DOCTYPE html><html><body>x</body></html>"
+    assert summarize_html_error_text(text) == (
+        "Error code: 502 Bad Gateway - upstream timeout - Upstream returned an HTML error page (HTTP 502)"
+    )

@@ -3,7 +3,24 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, overload
+
+
+@overload
+def ensure_utc(dt: datetime) -> datetime: ...
+
+
+@overload
+def ensure_utc(dt: None) -> None: ...
+
+
+def ensure_utc(dt: datetime | None) -> datetime | None:
+    """Return a UTC-aware ``datetime`` (treating naive values as UTC), or ``None``."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def parse_iso_utc(raw: Any) -> datetime | None:
@@ -27,6 +44,4 @@ def parse_iso_utc(raw: Any) -> datetime | None:
             return None
     else:
         return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    return ensure_utc(dt)

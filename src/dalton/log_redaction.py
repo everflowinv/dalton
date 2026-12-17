@@ -14,6 +14,7 @@ importing FastAPI or server modules.
 from __future__ import annotations
 
 import re
+from typing import Any
 from urllib.parse import unquote
 
 from src.dalton.private_bucket_urls import redact_share_token_in_text
@@ -109,3 +110,43 @@ def redact_dalton_log_text(text: str) -> str:
     if "/oauth/mcp/consent/" in cleaned:
         cleaned = _MCP_CONSENT_REQ_ID_PATH_RE.sub(r"\1{req_id}", cleaned)
     return redact_share_token_in_text(cleaned)
+
+
+_HTML_PREFIX_RE = re.compile(r"(?i)^\s*(?P<prefix>[^<\n]{0,200}?error\s+code\s*:\s*(?P<status>[45]\d{2})\b[^<\n]{0,120}?)\s+-\s+(?=<)")
+_HTML_OPEN_RE = re.compile(r"(?i)^\s*(?:<!doctype\s+html\b|<html\b)")
+
+
+def summarize_html_error_text(text: str) -> str:
+    """Summarize a full-page upstream HTML error body into an English neutral sentence."""
+    if not isinstance(text, str) or "<" not in text:
+        return text
+    match = _HTML_PREFIX_RE.match(text)
+    body = text[match.end() :] if match else text
+    if _HTML_OPEN_RE.match(body) is None or not body.rstrip().lower().endswith("</html>"):
+        return text
+
+    status_code = match.group("status") if match else ""
+    summary = (
+        f"Upstream returned an HTML error page (HTTP {status_code})"
+        if status_code
+        else "Upstream returned an HTML error page"
+    )
+    if not match:
+        return summary
+    from src.utils.error_text import sanitize_error_text
+
+    prefix = redact_dalton_log_text(sanitize_error_text(match.group("prefix").strip()))
+    return f"{prefix} - {summary}"
+
+
+def sanitize_subagent_failure(failure: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Summarize raw upstream HTML error pages in a subagent failure payload before DB persistence."""
+    if not isinstance(failure, dict):
+        return failure
+    raw_error = failure.get("error")
+    if not isinstance(raw_error, str):
+        return failure
+    summarized = summarize_html_error_text(raw_error)
+    if summarized == raw_error:
+        return failure
+    return {**failure, "error": summarized}

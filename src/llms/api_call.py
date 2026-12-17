@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import logging
 import json
 from src.dalton.llm.client_identity import extract_client_billing_identity  # DALTON-HOOK(budget): shared client billing identity reader
+from src.dalton.llm.structured_output import structured_output_kwargs  # DALTON-HOOK(structured-output-method)
 from .token_counter import extract_token_usage
 from .content_utils import (
     format_llm_content,
@@ -626,7 +627,7 @@ async def make_api_call(
         native_failed = False
         try:
             # Use include_raw=True to get token usage with structured output
-            client = llm.with_structured_output(response_schema, include_raw=True)
+            client = llm.with_structured_output(response_schema, include_raw=True, **structured_output_kwargs(llm))  # DALTON-HOOK(structured-output-method)
             with _track_upstream_call(**_call_identity_kwargs) as native_capture:
                 native_captures.append(native_capture)
                 response_with_raw = await client.ainvoke(messages)
@@ -654,7 +655,7 @@ async def make_api_call(
             else:
                 # Fallback to direct response if include_raw didn't work
                 # DALTON-HOOK(complete-parse-failure-billing): track direct structured-output upstream call.
-                client = llm.with_structured_output(response_schema)
+                client = llm.with_structured_output(response_schema, **structured_output_kwargs(llm))  # DALTON-HOOK(structured-output-method)
                 with _track_upstream_call(**_call_identity_kwargs) as direct_capture:
                     native_captures.append(direct_capture)
                     response = await client.ainvoke(messages)
@@ -863,7 +864,7 @@ async def parse_structured_output(llm: object, text: str, schema_class: Optional
     messages = create_messages(system_prompt, user_prompt)
 
     try:
-        client = llm.with_structured_output(schema_class)
+        client = llm.with_structured_output(schema_class, **structured_output_kwargs(llm))  # DALTON-HOOK(structured-output-method)
         response = await client.ainvoke(messages)
         return response
     except Exception as e:

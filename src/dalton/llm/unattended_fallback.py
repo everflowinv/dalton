@@ -26,6 +26,7 @@ from src.dalton.services.team_model_catalog.snapshot import (
     RouteFingerprint,
     resolve_live_route_fingerprint,
 )
+from src.dalton.timeparse import ensure_utc
 from src.llms.error_classification import sdk_status_code
 from src.llms.provider_errors import TERMINAL_REASONS, read_refusal
 from src.server.contracts.turn_kinds import (
@@ -1098,12 +1099,6 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
 def _extract_record_reset_at(record: Mapping[str, Any]) -> datetime | None:
     if "provider_reset_at" in record:
         return _parse_iso_or_epoch(record.get("provider_reset_at"))
@@ -1184,8 +1179,8 @@ def format_unattended_quota_notice(
         if fallback_model:
             return f"{label} 订阅模型暂时没有容量，本次已改用 {fallback_model}。"
         return f"{label} 订阅模型暂时没有容量，请稍后重试或切换可用模型。"
-    now_utc = _ensure_utc(now) if now is not None else _utc_now()
-    reset_utc = _ensure_utc(reset_at) if reset_at is not None else None
+    now_utc = ensure_utc(now) if now is not None else _utc_now()
+    reset_utc = ensure_utc(reset_at) if reset_at is not None else None
     # A provider reset time that has already passed is not an "expected recovery" time.
     if reset_utc is not None and reset_utc > now_utc:
         when = reset_utc.astimezone(_HKT).strftime("%Y-%m-%d %H:%M") + " HKT"
@@ -1248,8 +1243,8 @@ def format_channel_quota_fallback_notice(
         return f"（注：{orig_label} 订阅授权暂不可用，本条由 {fb_label} 代答）"
     if kind in ("subscription_capacity_unavailable", "capacity_unavailable"):
         return f"（注：{orig_label} 订阅模型暂时没有容量，本条由 {fb_label} 代答）"
-    now_utc = _ensure_utc(now) if now is not None else _utc_now()
-    reset_utc = _ensure_utc(reset_at) if reset_at is not None else None
+    now_utc = ensure_utc(now) if now is not None else _utc_now()
+    reset_utc = ensure_utc(reset_at) if reset_at is not None else None
     # A provider reset time that has already passed is not an "expected recovery" time.
     if reset_utc is not None and reset_utc > now_utc:
         target_tz = tz or _resolve_notice_timezone()

@@ -665,6 +665,9 @@ async def finalize_task_run(
     if isinstance(final_model_key, str) and final_model_key.strip():
         model_facts_patch["final_model_key"] = final_model_key.strip()
 
+    from src.dalton.log_redaction import sanitize_subagent_failure  # DALTON-HOOK(html-error-summary)
+    failure = sanitize_subagent_failure(failure)  # DALTON-HOOK(html-error-summary)
+
     replay_facts_sql = ""
     params: list[Any] = [
         status,
