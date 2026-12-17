@@ -256,7 +256,7 @@ def test_settings_defaults_empty_when_dalton_yaml_missing_and_single_assist_sour
     # src/dalton/dalton.yaml defines the defaults
     real_settings = settings_mod.get_dalton_settings()
     assert real_settings.models.assist_model != ""
-    assert len(settings_mod.get_assist_fallback_models()) >= 1
+    assert real_settings.models.assist_fallback_model == []
     assert "ocb-deepseek-deepseek-flash" not in settings_mod.get_assist_fallback_models()
     assert real_settings.publish.audit_model == "gemini-4-hydrogen-medium-oauth"
     assert real_settings.publish.audit_fallback_models == [

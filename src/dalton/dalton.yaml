@@ -59,10 +59,8 @@ models:
   # Single source of truth for Dalton auxiliary task (assist) model defaults
   # (agent_config.dalton.yaml no longer defines llm.assist).
   assist_model: "gemini-4-hydrogen-low-oauth"
-  # Must sit outside every reviewer family (role_policy L20, hence not Gemini/GPT/Grok/Claude):
-  # 取订阅白名单里、与产品审查者模型家族不同的最轻档。
-  assist_fallback_model:
-    - "muse-spark-1.3-oauth"
+  # 默认不设兜底；管理员可在 设置 → 团队模型 → 高级 里选择（须在订阅白名单内，且与审稿模型不同家族，role_policy L20）。
+  assist_fallback_model: []
   probe_models:
     claude-oauth: "claude-sonnet-5-5-oauth"
     codex-oauth: "gpt-6.2-sol-oauth"
