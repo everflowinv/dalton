@@ -63,7 +63,15 @@ _COMMON_KEYS = frozenset({
 })
 _THREAD_GUARD = threading.Lock()
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
-_OVERLAY_CARD = Path(__file__).resolve().parent / "data_assets" / "scripts" / "feishu_send_card.py"
+_OVERLAY_CARD = (
+    Path(__file__).resolve().parents[2]
+    / "plugins"
+    / "dalton"
+    / "skills"
+    / "dalton-conventions"
+    / "scripts"
+    / "render_card.py"
+)
 _CARD_RENDERER: Any = None
 _MESSAGES = {
     "not_configured": "AI-finance reports are not configured.",
@@ -125,7 +133,7 @@ def first_report_date() -> str | None | dict[str, Any]:
 
 
 def _overlay_card_module() -> Any:
-    """Load only the overlay card module from the file next to this module."""
+    """Load the single-source stdlib card renderer from the checked-in repository tree."""
     global _CARD_RENDERER
     renderer = _CARD_RENDERER
     if isinstance(renderer, tuple):
@@ -143,11 +151,7 @@ def _overlay_card_module() -> Any:
 
 
 def _overlay_card_renderer() -> Any:
-    """Load only the overlay card renderer from the file next to this module.
-
-    The overlay module defines send helpers, but importing it does not read
-    config or send a card. Callers use ``markdown_to_card_elements`` only.
-    """
+    """Load the single-source stdlib card renderer without importing backend packages."""
     global _CARD_RENDERER
     renderer = _CARD_RENDERER
     if callable(renderer):

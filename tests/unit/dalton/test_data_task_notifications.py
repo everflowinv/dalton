@@ -5588,7 +5588,7 @@ async def test_scheduler_excludes_terminal_card_limit_failed_rows_and_preserves_
 
 def test_single_column_tables_and_feishu_send_card_long_table_rows() -> None:
     """Single-column GFM tables count toward FEISHU_CARD_TABLE_LIMIT, and feishu_send_card.py
-    repeats table headers and truncates oversized single rows just like backend."""
+    repeats table headers and splits oversized single rows across continuation cards just like backend."""
     import importlib.util
     from src.dalton.channels.feishu.cards import (
         FEISHU_CARD_MAX_BYTES,
@@ -5649,23 +5649,27 @@ def test_single_column_tables_and_feishu_send_card_long_table_rows() -> None:
             )
             assert hdr in card_md and sep in card_md
 
-        huge_row = "| HUGE | " + ("单行超限数据" * 2600) + " |"
+        huge_row = "| HUGE | SCRIPT_HEAD_" + ("单行超限数据" * 2600) + "_SCRIPT_TAIL |"
         assert len(huge_row.encode("utf-8")) > FEISHU_CARD_MAX_BYTES
-        trunc_cards = mod.markdown_to_card_chunks(
-            f"## 脚本单行截断\n\n{hdr}\n{sep}\n{huge_row}",
-            title="脚本单行截断",
+        cont_cards = mod.markdown_to_card_chunks(
+            f"## 脚本单行续表\n\n{hdr}\n{sep}\n{huge_row}",
+            title="脚本单行续表",
         )
-        assert len(trunc_cards) >= 1
-        assert all(mod.feishu_card_serialized_utf8_bytes(c) <= FEISHU_CARD_MAX_BYTES for c in trunc_cards)
-        assert all(mod.is_feishu_card_within_envelope(c) for c in trunc_cards)
-        trunc_md = "\n".join(
-            el["content"]
-            for card in trunc_cards
-            for el in card["body"]["elements"]
-            if el.get("tag") == "markdown" and isinstance(el.get("content"), str)
-        )
-        assert hdr in trunc_md and sep in trunc_md
-        assert "（本行过长已截断）" in trunc_md
+        assert len(cont_cards) >= 2
+        assert all(mod.feishu_card_serialized_utf8_bytes(c) <= FEISHU_CARD_MAX_BYTES for c in cont_cards)
+        assert all(mod.is_feishu_card_within_envelope(c) for c in cont_cards)
+        cont_md_parts: list[str] = []
+        for card in cont_cards:
+            card_md = "\n".join(
+                el["content"]
+                for el in card["body"]["elements"]
+                if el.get("tag") == "markdown" and isinstance(el.get("content"), str)
+            )
+            assert hdr in card_md and sep in card_md
+            cont_md_parts.append(card_md)
+        cont_md = "\n".join(cont_md_parts)
+        assert "（本行过长已截断）" not in cont_md
+        assert "HUGE" in cont_md and "SCRIPT_HEAD_" in cont_md and "_SCRIPT_TAIL" in cont_md
 
     assert all(is_feishu_card_within_envelope(c) for c in backend_chunks)
     assert feishu_card_serialized_utf8_bytes(backend_chunks[0]) <= FEISHU_CARD_MAX_BYTES

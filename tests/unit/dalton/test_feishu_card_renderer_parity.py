@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +40,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RENDER_CARD_SCRIPT = (
     _REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts" / "render_card.py"
 )
+_FEISHU_SEND_CARD_SCRIPT = (
+    _REPO_ROOT / "scripts" / "dalton" / "data_assets" / "scripts" / "feishu_send_card.py"
+)
+_AI_FINANCE_REPORTS_SCRIPT = _REPO_ROOT / "scripts" / "dalton" / "ai_finance_reports.py"
 _SEMI_SCRIPT = (
     _REPO_ROOT / "scripts" / "dalton" / "data_assets" / "scripts" / "semi_rescue_alert.py"
 )
@@ -359,3 +366,134 @@ def test_semi_rescue_generator_card_matches_skill_renderer(
         assert "__img__" in json.dumps(new)
     if layout == "compact":
         assert "collapsible_panel" in tags
+
+
+def _load_module_from_path(mod_name: str, script_path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(mod_name, script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_host_feishu_send_card_repo_and_workspace_entries_match_single_source(
+    tmp_path: Path,
+) -> None:
+    """Host feishu_send_card.py loads repo render_card.py in-repo and sibling render_card.py in workspace."""
+    repo_send_mod = _load_module_from_path("parity_repo_feishu_send_card", _FEISHU_SEND_CARD_SCRIPT)
+    assert Path(repo_send_mod._render_card.__file__).resolve() == _RENDER_CARD_SCRIPT.resolve()
+
+    ws_scripts = tmp_path / "openclaw-data" / "scripts"
+    ws_scripts.mkdir(parents=True)
+    ws_render = ws_scripts / "render_card.py"
+    ws_send = ws_scripts / "feishu_send_card.py"
+    shutil.copy2(_RENDER_CARD_SCRIPT, ws_render)
+    shutil.copy2(_FEISHU_SEND_CARD_SCRIPT, ws_send)
+
+    ws_send_mod = _load_module_from_path("parity_ws_feishu_send_card", ws_send)
+    assert Path(ws_send_mod._render_card.__file__).resolve() == ws_render.resolve()
+
+    hdr = "| 代码 | 详细分析 | 止损位 |"
+    sep = "| --- | --- | --- |"
+    huge_row = "| NVDA | HEAD_TOK_" + ("跨环境一致验证数据_" * 1500) + "_TAIL_TOK | 120.5 |"
+    sample_md = "\n\n".join(
+        [
+            "# 市场晨报验收",
+            "> 窗口与口径副标题",
+            "导语段：首节前无标题正文必须三端完整保留。",
+            f"## 候选明细\n\n{hdr}\n{sep}\n{huge_row}",
+            "## 长尾明细（折叠）\n\n" + "\n".join(f"- 折叠项 {i}：详情说明。" for i in range(1, 30)),
+            "## 📝 来源\n\n公开披露与行情快照。",
+        ]
+    )
+    kwargs = {"title": "市场晨报验收", "subtitle": "窗口与口径副标题", "header_template": "indigo"}
+
+    backend_cards = markdown_to_card_chunks(sample_md, **kwargs)
+    skill_cards = _SKILL_RENDERER.markdown_to_card_chunks(sample_md, **kwargs)
+    repo_host_cards = repo_send_mod.markdown_to_card_chunks(sample_md, **kwargs)
+    ws_host_cards = ws_send_mod.markdown_to_card_chunks(sample_md, **kwargs)
+
+    assert len(backend_cards) >= 2
+    assert backend_cards == skill_cards == repo_host_cards == ws_host_cards
+
+    md_file = tmp_path / "sample.md"
+    md_file.write_text(sample_md, encoding="utf-8")
+    dry_proc = subprocess.run(
+        [
+            sys.executable,
+            str(ws_send),
+            "--title",
+            "市场晨报验收",
+            "--subtitle",
+            "窗口与口径副标题",
+            "--header-template",
+            "indigo",
+            "--file",
+            str(md_file),
+            "--dry-run",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dry_proc.returncode == 0, dry_proc.stderr
+    assert json.loads(dry_proc.stdout) == backend_cards
+
+    # Schema 1.0 --card-json still upgrades smoothly via shared split_feishu_card_to_chunks
+    legacy_card = {
+        "header": {"title": {"tag": "plain_text", "content": "旧版卡片"}},
+        "elements": [{"tag": "markdown", "content": "正文内容"}],
+    }
+    legacy_proc = subprocess.run(
+        [sys.executable, str(ws_send), "--card-json", json.dumps(legacy_card, ensure_ascii=False), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert legacy_proc.returncode == 0, legacy_proc.stderr
+    upgraded = json.loads(legacy_proc.stdout)
+    assert upgraded["schema"] == "2.0"
+    assert upgraded["body"]["elements"] == legacy_card["elements"]
+
+
+def test_host_feishu_send_card_workspace_missing_renderer_fails_without_fallback(
+    tmp_path: Path,
+) -> None:
+    """Outside the fixed repo path, missing sibling render_card.py fails immediately with no fallback."""
+    ws_scripts = tmp_path / "missing-renderer" / "scripts"
+    ws_scripts.mkdir(parents=True)
+    ws_send = ws_scripts / "feishu_send_card.py"
+    shutil.copy2(_FEISHU_SEND_CARD_SCRIPT, ws_send)
+
+    with pytest.raises(FileNotFoundError, match=r"render_card\.py"):
+        _load_module_from_path("parity_ws_missing_renderer", ws_send)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ws_send),
+            "--title",
+            "缺渲染器",
+            "--content",
+            "正文",
+            "--dry-run",
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "render_card.py" in proc.stderr
+
+
+def test_ai_finance_reports_uses_single_source_render_card() -> None:
+    """scripts/dalton/ai_finance_reports.py loads plugins/dalton/skills/dalton-conventions/scripts/render_card.py."""
+    ai_mod = _load_module_from_path("parity_ai_finance_reports", _AI_FINANCE_REPORTS_SCRIPT)
+    assert Path(ai_mod._OVERLAY_CARD).resolve() == _RENDER_CARD_SCRIPT.resolve()
+
+    batch_date = "2026-12-17"
+    title = ai_mod.CARD_TITLE.format(date=batch_date)
+    md = "# AI 金融日报\n> 2026-12-17\n\n导语保留验证。\n\n## 核心动态\n- 条目一\n\n## 来源\n公开资料"
+    assert ai_mod.render_daily_card(md, batch_date) == markdown_to_card_elements(md, title)
+    assert ai_mod.render_daily_cards(md, batch_date) == markdown_to_card_chunks(md, title)
