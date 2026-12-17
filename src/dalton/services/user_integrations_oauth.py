@@ -2580,12 +2580,10 @@ async def handle_oauth_callback(
 
         requested_list = _parse_scopes(state_row.requested_scopes)
         if norm_provider == "google":
-            # Only allow tracker calendar write scopes when explicitly requested in this flow
-            # OR verifiable against persisted historical grants on the SAME (google_project, sub).
-            include_same_service_history = (
-                state_row.service == "calendar"
-                and is_tracker_calendar_owner(state_row.user_id)
-            )
+            # Allow calendar write scopes when explicitly requested in this flow
+            # OR verifiable against persisted historical grants on the SAME (google_project, sub)
+            # (converged back to read-only if not requested in this flow).
+            include_same_service_history = state_row.service == "calendar"
             unexpected_writes = await _check_unexpected_google_write_scopes(
                 user_id=state_row.user_id,
                 service=state_row.service,
@@ -3198,7 +3196,10 @@ async def confirm_pending_integration(
         explicit_req = raw_staged_prefs.get("_tracker_write_requested")
         if explicit_req is None:
             # Fail closed if ticket did not record an explicit write request
-            explicit_req = bool(clean_prefs.get("tracker_calendar_write_authorized") is True)
+            explicit_req = bool(
+                clean_prefs.get("calendar_write_authorized") is True
+                or clean_prefs.get("tracker_calendar_write_authorized") is True
+            )
         clean_prefs, _ = _converge_preferences_for_scopes(
             "google",
             "calendar",

@@ -844,3 +844,240 @@ async def test_feishu_oauth_get_user_info_99991672_is_not_blamed_on_calendar_wri
 
     assert res.status == "error"
     assert res.error_code == "feishu_99991672"
+
+
+@pytest.mark.asyncio
+async def test_non_owner_same_account_historical_write_reauth_converges_readonly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Any non-owner member reconnecting google/calendar read-only on the same account
+    is allowed to carry historical write scope back and cleanly converges to read-only."""
+    set_active_snapshot(
+        build_snapshot(
+            revision=1,
+            rows={
+                GOOGLE_OAUTH_CLIENT_ID_KEY: GOOGLE_CLIENT_ID,
+                GOOGLE_OAUTH_CLIENT_SECRET_KEY: "g-secret",
+            },
+        )
+    )
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789")
+    monkeypatch.delenv("DALTON_TRACKER_CALENDAR_OWNER_ID", raising=False)
+    assert oauth_mod.is_tracker_calendar_owner("member-ext-1") is False
+
+    now = datetime.now(UTC)
+    existing_rw = dc_replace(
+        _row("google", GOOGLE_RW, preferences={"calendar_write_authorized": True}, account="sub-ext"),
+        user_id="member-ext-1",
+    )
+    state = OAuthStateRow(
+        state_hash="c" * 64,
+        user_id="member-ext-1",
+        auth_mode="local",
+        session_id="sess-ext",
+        user_email="ext@example.com",
+        provider="google",
+        service="calendar",
+        oauth_client_id=GOOGLE_CLIENT_ID,
+        intent="connect",
+        requested_scopes=GOOGLE_RO,
+        redirect_uri="https://dalton.example.com/api/v1/dalton/integrations/google/callback",
+        return_to="/settings?tab=integrations",
+        expires_at=now + timedelta(minutes=5),
+        created_at=now,
+        code_verifier="verifier",
+        browser_binding_hash=oauth_mod._sha256_hex("cookie-ext"),
+        expected_provider_account_id="sub-ext",
+        baseline_existed=True,
+        baseline_oauth_client_id=GOOGLE_CLIENT_ID,
+        baseline_provider_account_id="sub-ext",
+        baseline_auth_epoch=1,
+        calendar_write_requested=False,
+    )
+    monkeypatch.setattr(
+        oauth_mod,
+        "_claim_google_oauth_state_coordinated",
+        create_autospec(
+            oauth_mod._claim_google_oauth_state_coordinated, return_value=(state, False, False)
+        ),
+    )
+    monkeypatch.setattr(
+        oauth_mod,
+        "_verify_original_session_for_callback",
+        create_autospec(oauth_mod._verify_original_session_for_callback, return_value=None),
+    )
+    for name, value in (
+        ("has_running_local_purge_for_service", False),
+        ("has_inflight_google_revoke_for_project_sub", False),
+        ("has_other_user_google_account_claim", False),
+        ("get_connection", existing_rw),
+        ("list_user_connections", [existing_rw]),
+        ("delete_oauth_state", None),
+    ):
+        monkeypatch.setattr(
+            oauth_mod.db, name, create_autospec(getattr(db_mod, name), return_value=value)
+        )
+    finalize_spy = create_autospec(
+        oauth_mod._finalize_connection,
+        return_value=(dc_replace(existing_rw, preferences={"calendar_write_authorized": False}), None),
+    )
+    monkeypatch.setattr(oauth_mod, "_finalize_connection", finalize_spy)
+
+    g_client = create_autospec(GoogleOAuthClient, instance=True)
+    g_client.exchange_code.return_value = OAuthTokenResponse(
+        access_token="at-ext",
+        refresh_token="rt-ext",
+        expires_at=now + timedelta(hours=1),
+        scope=GOOGLE_RW,
+        id_token="id.token.ext",
+    )
+    g_client.verify_id_token.return_value = GoogleIdTokenClaims(
+        sub="sub-ext",
+        email="ext@example.com",
+        email_verified=True,
+        aud=GOOGLE_CLIENT_ID,
+        iss="https://accounts.google.com",
+        exp=int((now + timedelta(hours=1)).timestamp()),
+    )
+
+    res = await oauth_mod.handle_oauth_callback(
+        provider="google",
+        code="code-ext",
+        state="raw-state",
+        browser_binding_token="cookie-ext",
+        google_client=g_client,
+        revoker=create_autospec(RemoteRevoker, instance=True),
+    )
+    assert res.status == "connected"
+    finalize_spy.assert_awaited_once()
+    assert finalize_spy.call_args.kwargs["preferences"]["calendar_write_authorized"] is False
+
+
+def test_google_calendars_endpoint_supports_owner_only_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/v1/dalton/integrations/google/calendar/calendars?owner_only=true keeps owner only."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.dalton.app import integrations_router as ir
+    from src.dalton.deployment_credentials.snapshot import reset_active_snapshot_for_test
+    from src.dalton.integrations.google_calendar import GoogleCalendarMCPClient
+    from src.dalton.services.user_integrations_oauth import FreshAccessToken
+
+    set_active_snapshot(
+        build_snapshot(
+            revision=1,
+            rows={
+                GOOGLE_OAUTH_CLIENT_ID_KEY: GOOGLE_CLIENT_ID,
+                GOOGLE_OAUTH_CLIENT_SECRET_KEY: "g-secret",
+            },
+        )
+    )
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789")
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "1")
+    app = FastAPI()
+    app.include_router(ir.router)
+
+    async def _fake_session() -> ir.IntegrationSessionContext:
+        return ir.IntegrationSessionContext(
+            user_id="member-any", auth_mode="oss", session_id=None, user_email=None
+        )
+
+    app.dependency_overrides[ir.require_integration_web_session] = _fake_session
+    ensure_spy = create_autospec(
+        ir.ensure_fresh_access_token,
+        return_value=FreshAccessToken(
+            access_token="tok",
+            provider="google",
+            service="calendar",
+            oauth_client_id=GOOGLE_CLIENT_ID,
+            provider_account_id="sub-any",
+            auth_epoch=1,
+            token_generation=1,
+            granted_scopes=GOOGLE_RO,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        ),
+    )
+    cli = create_autospec(GoogleCalendarMCPClient, instance=True)
+    cli.list_calendars.return_value = [
+        {"calendar_id": "own@example.test", "summary": "Mine", "primary": True, "access_role": "owner"},
+        {"calendar_id": "shared@group.calendar.google.com", "summary": "Shared", "primary": False, "access_role": "writer"},
+        {"calendar_id": "ro@group.calendar.google.com", "summary": "RO", "primary": False, "access_role": "reader"},
+    ]
+    monkeypatch.setattr(ir, "ensure_fresh_access_token", ensure_spy)
+    monkeypatch.setattr(ir, "get_google_calendar_client", create_autospec(ir.get_google_calendar_client, return_value=cli))
+
+    client = TestClient(app)
+    try:
+        resp_owner = client.get("/api/v1/dalton/integrations/google/calendar/calendars?owner_only=true")
+        assert resp_owner.status_code == 200
+        assert [c["calendar_id"] for c in resp_owner.json()["calendars"]] == ["own@example.test"]
+
+        resp_default = client.get("/api/v1/dalton/integrations/google/calendar/calendars")
+        assert resp_default.status_code == 200
+        assert [c["calendar_id"] for c in resp_default.json()["calendars"]] == [
+            "own@example.test",
+            "shared@group.calendar.google.com",
+        ]
+    finally:
+        reset_active_snapshot_for_test()
+
+
+@pytest.mark.asyncio
+async def test_core_profile_three_states_for_earnings_calendar_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Core profile 3-state matrix: both off -> refuse; Google-only / Feishu-only -> allow matching only."""
+    from src.dalton.autonomy import schedule as sched_mod
+    from src.dalton.integrations import tracker_calendar as tc
+
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.delenv("DALTON_CAP_FUND_AUTOMATIONS", raising=False)
+
+    # State 1: Both calendar capabilities OFF -> both schedule and sync refuse immediately
+    monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "0")
+    monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "0")
+    assert tc.enabled_earnings_calendar_providers() == []
+    res_sched_off = await sched_mod.schedule_dalton_automation_helper(
+        action="upsert",
+        user_id="u-core",
+        calendar_provider="google",
+        calendar_id="g-cal-1",
+        interactive_turn=True,
+        run_config={"configurable": {"user_id": "u-core"}, "metadata": {"origin": "user"}},
+    )
+    assert res_sched_off["ok"] is False
+    assert res_sched_off["error"] == "capability_disabled"
+
+    res_sync_off = await tc.execute_earnings_calendar_sync(
+        user_id="u-core",
+        workspace_id="11111111-1111-1111-1111-111111111111",
+        thread_id="22222222-2222-2222-2222-222222222222",
+        run_id="33333333-3333-3333-3333-333333333333",
+        automation_id="44444444-4444-4444-4444-444444444444",
+        execution_id="55555555-5555-5555-5555-555555555555",
+    )
+    assert res_sync_off["ok"] is False
+    assert res_sync_off["error"] == "capability_disabled"
+
+    # State 2: Google-only ON -> Google allowed, Feishu rejected by verify_user_calendar_binding_target
+    monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "1")
+    monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "0")
+    assert tc.enabled_earnings_calendar_providers() == ["google"]
+    _, err_feishu = await tc.verify_user_calendar_binding_target(
+        user_id="u-core", provider="feishu", calendar_id="f-cal-1"
+    )
+    assert err_feishu is not None
+    assert err_feishu["error"] == "capability_disabled"
+
+    # State 3: Feishu-only ON -> Feishu allowed, Google rejected
+    monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "0")
+    monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "1")
+    assert tc.enabled_earnings_calendar_providers() == ["feishu"]
+    _, err_google = await tc.verify_user_calendar_binding_target(
+        user_id="u-core", provider="google", calendar_id="g-cal-1"
+    )
+    assert err_google is not None
+    assert err_google["error"] == "capability_disabled"

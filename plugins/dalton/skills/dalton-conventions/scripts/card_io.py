@@ -33,6 +33,7 @@ _NEEDLES = (
     "/Users" + "/",
     "file:" + "//",
 )
+_PATH_LEAKS = ("/Users/", "/private/", "/home/")
 _DEFAULT_CONFLICT_HINT = "existing card differs; left the file unchanged"
 _TEMP_CONFLICT_HINT = "existing file differs outside temp card json; left unchanged"
 
@@ -70,6 +71,31 @@ def load_renderer_module() -> Any:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def require_workspace(value: str | None) -> Path:
+    """Validate ``--workspace-dir`` as an existing non-symlink directory."""
+    if not value:
+        raise ValueError("missing --workspace-dir")
+    path = Path(value)
+    if path.is_symlink():
+        raise ValueError("path must stay inside the workspace")
+    if not path.is_dir():
+        raise ValueError("workspace not found")
+    return path
+
+
+def looks_like_path_leak(text: str) -> bool:
+    """Return True when ``text`` contains a local host path prefix."""
+    return any(marker in text for marker in _PATH_LEAKS)
+
+
+def public_error(exc: BaseException) -> str:
+    """Return error text with local host path leaks replaced by the exception class name."""
+    text = str(exc)
+    if looks_like_path_leak(text):
+        return exc.__class__.__name__
+    return text
 
 
 def workspace_file(
@@ -159,11 +185,16 @@ def write_bytes_new(path: Path, payload: bytes) -> bool:
 
 
 def append_bytes_nofollow(path: Path, payload: bytes) -> None:
-    """Append without following a symlink at the final path component."""
+    """Append without following a symlink at the final path component.
+
+    When appending a newline-terminated record to an existing non-empty file
+    that does not end with ``b'\\n'``, prepends ``b'\\n'`` under the exclusive
+    lock so records never merge onto the previous line.
+    """
     if path.is_symlink():
         raise ValueError("refusing symlink")
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags, 0o644)
@@ -172,7 +203,12 @@ def append_bytes_nofollow(path: Path, payload: bytes) -> None:
 
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            _write_all(fd, payload)
+            to_write = payload
+            if payload.endswith(b"\n") and not payload.startswith(b"\n"):
+                size = os.fstat(fd).st_size
+                if size > 0 and os.pread(fd, 1, size - 1) != b"\n":
+                    to_write = b"\n" + payload
+            _write_all(fd, to_write)
             os.fsync(fd)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)

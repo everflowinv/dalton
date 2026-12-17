@@ -137,13 +137,96 @@ def _extract_disconnected_tracker_calendar_id(
 
 def _with_tracker_context(
     purged_ranges: Mapping[str, Any],
-    tracker_calendar_id: str | None,
+    tracker_calendar_id: str | None = None,
+    *,
+    tracker_context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = dict(purged_ranges)
+    if isinstance(tracker_context, Mapping):
+        cleaned_ctx_cal = str(tracker_context.get("tracker_calendar_id") or "").strip()
+        if cleaned_ctx_cal:
+            entry = dict(tracker_context)
+            entry["tracker_calendar_id"] = cleaned_ctx_cal
+            payload[TRACKER_CONTEXT_LEDGER_KEY] = entry
+            return payload
     cleaned = str(tracker_calendar_id or "").strip()
     if cleaned:
         payload[TRACKER_CONTEXT_LEDGER_KEY] = {"tracker_calendar_id": cleaned}
     return payload
+
+
+async def _resolve_disconnected_tracker_context_tx(
+    conn: Any,
+    *,
+    user_id: str,
+    provider: str,
+    service: str | None,
+    preferences: Any,
+) -> dict[str, str] | None:
+    """Resolve disconnected earnings-calendar context for ``(user_id, provider)``.
+
+    Queries live (``deleted_at IS NULL``) personal earnings-calendar automations for
+    ``(user_id, provider)`` and also reads legacy ``preferences['tracker_calendar_id']``.
+    When both exist on the same ``(user_id, provider)``, keeps the legacy value in
+    ``tracker_calendar_id`` (required by the existing runbook and ``PurgeLedgerRow``)
+    and stores the per-user automation calendar under ``earnings_calendar_id``.
+    """
+    norm_provider = str(provider or "").strip().lower()
+    if service not in ("calendar", None) or norm_provider not in ("google", "feishu"):
+        return None
+    from src.dalton.integrations.tracker_calendar import extract_earnings_calendar_binding
+
+    legacy_cal = _extract_disconnected_tracker_calendar_id(
+        provider=norm_provider,
+        service=service,
+        preferences=preferences,
+    )
+
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT automation_id::text AS automation_id, metadata
+            FROM automations
+            WHERE user_id = %s
+              AND deleted_at IS NULL
+              AND scope = 'personal'
+              AND metadata ? 'earnings_calendar'
+              AND LOWER(COALESCE(metadata->'earnings_calendar'->>'provider', '')) = %s
+            ORDER BY updated_at DESC NULLS LAST, automation_id ASC
+            LIMIT 1
+            """,
+            (user_id, norm_provider),
+        )
+        row = await cur.fetchone()
+
+    personal_cal: str | None = None
+    personal_aid: str | None = None
+    if isinstance(row, Mapping):
+        binding = extract_earnings_calendar_binding(row.get("metadata"))
+        if binding is not None and binding["provider"] == norm_provider:
+            personal_cal = binding["calendar_id"]
+            personal_aid = str(row.get("automation_id") or "").strip() or None
+
+    if legacy_cal and personal_cal:
+        ctx: dict[str, str] = {
+            "tracker_calendar_id": legacy_cal,
+            "earnings_calendar_id": personal_cal,
+            "provider": norm_provider,
+        }
+        if personal_aid:
+            ctx["automation_id"] = personal_aid
+        return ctx
+    if legacy_cal:
+        return {"tracker_calendar_id": legacy_cal, "provider": norm_provider}
+    if personal_cal:
+        ctx = {
+            "tracker_calendar_id": personal_cal,
+            "provider": norm_provider,
+        }
+        if personal_aid:
+            ctx["automation_id"] = personal_aid
+        return ctx
+    return None
 
 
 async def _lock_and_register_phase1_tx(
@@ -159,6 +242,7 @@ async def _lock_and_register_phase1_tx(
     remote_revoke_status: RemoteRevokeStatus,
     encrypted_revoke_token: bytes | None,
     tracker_calendar_id: str | None = None,
+    tracker_context: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, dict[str, int]]]:
     """Shared Phase 1 registration inside the caller's open transaction.
 
@@ -257,7 +341,11 @@ async def _lock_and_register_phase1_tx(
             }
 
     purge_id = str(uuid4())
-    ledger_ranges = _with_tracker_context(purged_ranges_by_thread, tracker_calendar_id)
+    ledger_ranges = _with_tracker_context(
+        purged_ranges_by_thread,
+        tracker_calendar_id,
+        tracker_context=tracker_context,
+    )
     await db.insert_purge_ledger(
         purge_id=purge_id,
         user_id=user_id,
@@ -327,16 +415,12 @@ async def sync_google_sibling_rows_tx(
                 if not has_draft:
                     sib_prefs["allow_create_draft"] = False
             elif sib.service == "calendar":
-                from src.dalton.services.user_integrations_oauth import is_tracker_calendar_owner
-
                 has_cal_write = has_google_calendar_event_write_scope(actual_granted_set)
-                if sib_prefs.get("tracker_calendar_write_authorized") is True:
-                    if not has_cal_write or not is_tracker_calendar_owner(user_id):
-                        sib_prefs["tracker_calendar_write_authorized"] = False
-                else:
-                    sib_prefs["tracker_calendar_write_authorized"] = False
                 if not has_cal_write:
                     sib_prefs["calendar_write_authorized"] = False
+                    sib_prefs["tracker_calendar_write_authorized"] = False
+                elif sib_prefs.get("tracker_calendar_write_authorized") is not True:
+                    sib_prefs["tracker_calendar_write_authorized"] = False
 
             spec = get_connector_spec("google", sib.service)
             sib_missing = (
@@ -675,6 +759,13 @@ async def begin_disconnect(
                     raw_access_token=target_row.get("access_token"),
                 )
 
+            tracker_ctx = await _resolve_disconnected_tracker_context_tx(
+                tx_conn,
+                user_id=user_id,
+                provider=provider,
+                service=service,
+                preferences=target_row.get("preferences"),
+            )
             purge_id, _ = await _lock_and_register_phase1_tx(
                 tx_conn,
                 user_id=user_id,
@@ -686,11 +777,7 @@ async def begin_disconnect(
                 trigger_reason=trigger_reason,
                 remote_revoke_status=remote_status,
                 encrypted_revoke_token=enc_revoke_token,
-                tracker_calendar_id=_extract_disconnected_tracker_calendar_id(
-                    provider=provider,
-                    service=service,
-                    preferences=target_row.get("preferences"),
-                ),
+                tracker_context=tracker_ctx,
             )
             for pcid, psub, ptok in extra_pending_revokes:
                 pproj = extract_google_project(pcid)
@@ -1008,7 +1095,9 @@ async def begin_disconnect_all_services(
                             "max_turn": thread_purge_max[tid],
                         }
 
-                row_tracker_cal_id = _extract_disconnected_tracker_calendar_id(
+                row_tracker_ctx = await _resolve_disconnected_tracker_context_tx(
+                    tx_conn,
+                    user_id=user_id,
                     provider=provider,
                     service=svc,
                     preferences=r.get("preferences"),
@@ -1025,7 +1114,7 @@ async def begin_disconnect_all_services(
                     trigger_reason=trigger_reason,
                     local_purge_status=LocalPurgeStatus.RUNNING,
                     purged_max_turn_by_thread=_with_tracker_context(
-                        svc_ranges, row_tracker_cal_id
+                        svc_ranges, tracker_context=row_tracker_ctx
                     ),
                     remote_revoke_status=row_remote_status,
                     encrypted_revoke_token=row_enc_token,
@@ -1511,6 +1600,13 @@ async def replace_connection_for_account_switch(
                     raw_access_token=existing.get("access_token"),
                 )
 
+            tracker_ctx = await _resolve_disconnected_tracker_context_tx(
+                tx_conn,
+                user_id=user_id,
+                provider=provider,
+                service=service,
+                preferences=existing.get("preferences"),
+            )
             purge_id, affected = await _lock_and_register_phase1_tx(
                 tx_conn,
                 user_id=user_id,
@@ -1522,11 +1618,7 @@ async def replace_connection_for_account_switch(
                 trigger_reason=TriggerReason.ACCOUNT_SWITCH,
                 remote_revoke_status=remote_status,
                 encrypted_revoke_token=enc_revoke_token,
-                tracker_calendar_id=_extract_disconnected_tracker_calendar_id(
-                    provider=provider,
-                    service=service,
-                    preferences=existing.get("preferences"),
-                ),
+                tracker_context=tracker_ctx,
             )
 
             # In-place replacement of the connection row in the SAME transaction

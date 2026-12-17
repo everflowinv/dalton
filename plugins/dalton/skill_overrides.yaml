@@ -4,3 +4,5 @@
 skills:
   chart-layout:
     requires_switches: [computer_cli_tokens]
+  dalton-earnings-calendar-sync:
+    visible_with_capabilities: [google_calendar, feishu_calendar]
