@@ -1,7 +1,7 @@
 """Unit tests for generic connector daily quota and AlphaEngine per-user daily search quota (Step 1b).
 
 Covers:
-① Declared defaults (internal 600 / external 300) and exact `quota_exceeded` JSON contract
+① Declared defaults (internal 1000 / external 300) and exact `quota_exceeded` JSON contract
    (no breaker trip, no `alphaengine_usage.jsonl` write, cache hit counts 1, multi-page transcript counts 1).
 ② Overrides: `null` -> unlimited, `0` -> paused, absent tier key -> declared default;
    `ConnectorQuotaPolicyCache` 10s TTL, reload-failure LKG retention, cold-start fallback + warning.
@@ -176,7 +176,7 @@ def _read_quota_count(cache_db: Path, *, beijing_date: str, user_id: str) -> int
 
 
 # ---------------------------------------------------------------------------
-# ① Declared defaults (600 internal / 300 external) & quota_exceeded JSON
+# ① Declared defaults (1000 internal / 300 external) & quota_exceeded JSON
 # ---------------------------------------------------------------------------
 
 
@@ -188,15 +188,15 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
     ae, upstream_spy = _make_connector(tmp_path, now_fn=lambda: fixed_ts)
     try:
         assert AlphaEngineConnector.daily_quota == ConnectorDailyQuotaSpec(
-            default_internal=600,
+            default_internal=1000,
             default_external=300,
         )
 
-        # Seed internal user at 599/600 and external user at 299/300
-        _seed_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-int", used_count=599)
+        # Seed internal user at 999/1000 and external user at 299/300
+        _seed_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-int", used_count=999)
         _seed_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-ext", used_count=299)
 
-        # Internal 600th succeeds; 601st fails with exact quota_exceeded contract
+        # Internal 1000th succeeds; 1001st fails with exact quota_exceeded contract
         tok_int = CURRENT_CALLER_IDENTITY.set(
             CallerIdentity(verified=True, user="u-int", tier="internal")
         )
@@ -208,7 +208,7 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
                 caller_key="user:u-int",
             )
             assert r_ok["ok"] is True
-            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-int") == 600
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-int") == 1000
             usage_lines_before = (
                 ae.alphaengine_usage_file.read_text(encoding="utf-8").splitlines()
                 if ae.alphaengine_usage_file.is_file()
@@ -216,7 +216,7 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
             )
             assert len(usage_lines_before) == 1
 
-            # 601st call (even for the same cached query) is rejected before cache lookup
+            # 1001st call (even for the same cached query) is rejected before cache lookup
             r_denied = await ae.call_tool(
                 "search_library",
                 {"query": "NVDA Q4"},
@@ -229,13 +229,13 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
                 "error_code": "quota_exceeded",
                 "retryable": False,
                 "quota": {
-                    "used": 600,
-                    "limit": 600,
+                    "used": 1000,
+                    "limit": 1000,
                     "tier": "internal",
                     "date": "2026-12-17",
                 },
                 "error": (
-                    "今天的 AlphaEngine 搜索额度（600 次）已用完（今日已用 600 / 600 次），"
+                    "今天的 AlphaEngine 搜索额度（1000 次）已用完（今日已用 1000 / 1000 次），"
                     "北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
                 ),
             }
