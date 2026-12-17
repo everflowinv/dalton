@@ -55,6 +55,15 @@ from src.dalton.discord_history_headers import (  # noqa: F401  (re-exported)
     sandbox_discord_history_headers,
 )
 from src.dalton.profile import DeploymentProfile, resolve_profile
+from src.dalton.research_host.connector_quota import (
+    CONNECTOR_DAILY_QUOTA_KEY,
+    ConnectorDailyQuotaSpec,
+    QuotaOverridesMap,
+    VALID_QUOTA_TIERS,
+    parse_connector_quota_overrides_json,
+    resolve_connector_daily_quota,
+    validate_quota_limit,
+)
 from src.dalton.research_host.connector_registry import (
     extract_connector_source_meta,
     get_module_declared_connector_classes,
@@ -124,6 +133,7 @@ class DeclaredSource:
     is_extra_plugin: bool = False
     mcp_servers: tuple[str, ...] = ()
     enabled: bool | None = None
+    daily_quota: ConnectorDailyQuotaSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +186,47 @@ class ResearchSourceWriteResult:
     revision: int
     changed_sources: tuple[str, ...]
     overrides: dict[str, bool]
+
+
+@dataclass(frozen=True)
+class ConnectorDailyQuotaInfo:
+    """Resolved view of one enabled connector declaring per-user daily quotas."""
+
+    connector_id: str
+    label_zh: str
+    label_en: str
+    required_capabilities: tuple[CapabilityId, ...]
+    require_all_capabilities: bool
+    default_internal: int | None
+    default_external: int | None
+    override_internal: int | None
+    override_external: int | None
+    effective_internal: int | None
+    effective_external: int | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "connector_id": self.connector_id,
+            "label_zh": self.label_zh,
+            "label_en": self.label_en,
+            "required_capabilities": [c.value for c in self.required_capabilities],
+            "require_all_capabilities": self.require_all_capabilities,
+            "default_internal": self.default_internal,
+            "default_external": self.default_external,
+            "override_internal": self.override_internal,
+            "override_external": self.override_external,
+            "effective_internal": self.effective_internal,
+            "effective_external": self.effective_external,
+        }
+
+
+@dataclass(frozen=True)
+class ConnectorDailyQuotaWriteResult:
+    """Outcome of an atomic admin write to connector daily quota overrides."""
+
+    revision: int
+    changed: tuple[str, ...]
+    overrides: QuotaOverridesMap
 
 
 async def read_encrypted_deployment_setting(
@@ -341,46 +392,21 @@ async def _bump_workspaces_mcp_config_version() -> None:
         )
 
 
-async def write_research_source_overrides(
-    updates: Mapping[str, Any],
+async def _write_encrypted_json_setting(
+    setting_key: str,
     *,
     expected_revision: int | None,
     actor_user_id: str,
-    client_ip: str | None = None,
-    conn: Any = None,
-    notify_host: bool = True,
-) -> ResearchSourceWriteResult:
-    """Atomically save per-source external-readability overrides and append audit entries.
-
-    Reuses ``deployment_settings``, ``dalton_deployment_settings_meta`` optimistic
-    concurrency, and ``dalton_deployment_settings_audit`` (one audit row per changed source).
-    """
-    if not isinstance(updates, Mapping):
-        raise DeploymentSettingValidationError(
-            [{"setting_name": "overrides", "reason": "non_printable"}]
-        )
-
-    errors: list[dict[str, str]] = []
-    normalized_updates: dict[str, bool | None] = {}
-    for raw_sid, raw_val in updates.items():
-        sid = validate_source_id(raw_sid)
-        if sid is None:
-            errors.append({"setting_name": "_unknown", "reason": "unknown_setting"})
-            continue
-        if raw_val is None:
-            normalized_updates[sid] = None
-        elif isinstance(raw_val, bool):
-            normalized_updates[sid] = raw_val
-        else:
-            errors.append({"setting_name": sid, "reason": "invalid_boolean"})
-    if errors:
-        raise DeploymentSettingValidationError(errors)
-
+    client_ip: str | None,
+    conn: Any,
+    merge_fn: Callable[[str | None], tuple[str | None, _T, list[tuple[str, str, str, str | None]]]],
+) -> tuple[int, _T, bool]:
+    """Atomically read-modify-write one encrypted ``deployment_settings`` JSON key with CAS & audit."""
     if not encryption_configured():
         raise DeploymentSettingEncryptionUnavailableError()
     enc_key = get_encryption_key()
 
-    async def _run(db_conn: Any) -> ResearchSourceWriteResult:
+    async def _run(db_conn: Any) -> tuple[int, _T, bool]:
         async with db_conn.transaction():
             async with db_conn.cursor() as cur:
                 await cur.execute(
@@ -407,73 +433,43 @@ async def write_research_source_overrides(
                 if expected_revision is not None and expected_revision != current_revision:
                     raise DeploymentSettingConflictError(
                         "revision_conflict",
-                        setting_name=RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        setting_name=setting_key,
                         current_revision=current_revision,
                     )
 
-                existing_overrides: dict[str, bool] = {}
+                existing_plaintext: str | None = None
                 had_row = False
                 try:
                     async with db_conn.transaction():
                         await cur.execute(
                             "SELECT pgp_sym_decrypt(value, %s) AS plaintext "
                             "FROM deployment_settings WHERE name = %s",
-                            (enc_key, RESEARCH_SOURCE_EXTERNAL_READABLE_KEY),
+                            (enc_key, setting_key),
                         )
                         existing_row = await cur.fetchone()
                 except ExternalRoutineInvocationException as exc:
                     logger.error(
                         "Failed to decrypt existing %s row during save (%s); aborting write to preserve existing overrides",
-                        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        setting_key,
                         type(exc).__name__,
                     )
                     raise DeploymentSettingConflictError(
                         "decrypt_failed",
-                        setting_name=RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        setting_name=setting_key,
                         current_revision=current_revision,
                     ) from exc
                 if existing_row is not None:
                     had_row = True
                     raw_plain = _col(existing_row, 0, "plaintext")
-                    existing_overrides = parse_overrides_json(
-                        raw_plain if isinstance(raw_plain, str) else None
-                    )
+                    existing_plaintext = raw_plain if isinstance(raw_plain, str) else None
 
-                merged = dict(existing_overrides)
-                audit_entries: list[tuple[str, str, str, str | None]] = []
-                changed_sources: list[str] = []
-
-                for sid, new_val in sorted(normalized_updates.items()):
-                    had_sid = sid in existing_overrides
-                    old_val = existing_overrides.get(sid)
-                    audit_key = f"{RESEARCH_SOURCE_EXTERNAL_READABLE_KEY}:{sid}"
-                    if new_val is None:
-                        if not had_sid:
-                            continue
-                        merged.pop(sid, None)
-                        changed_sources.append(sid)
-                        audit_entries.append((audit_key, "clear", "saved", None))
-                    else:
-                        if had_sid and old_val is new_val:
-                            continue
-                        merged[sid] = new_val
-                        changed_sources.append(sid)
-                        action = "rotate" if had_sid else "set"
-                        prev_source = "saved" if had_sid else "unset"
-                        fingerprint = f"{sid}={'true' if new_val else 'false'}"
-                        audit_entries.append((audit_key, action, prev_source, fingerprint))
-
+                payload_json, merged_result, audit_entries = merge_fn(existing_plaintext)
                 if not audit_entries:
-                    return ResearchSourceWriteResult(
-                        revision=current_revision,
-                        changed_sources=(),
-                        overrides=merged,
-                    )
+                    return current_revision, merged_result, False
 
-                if merged:
+                if payload_json is not None:
                     from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 
-                    payload_json = serialize_overrides_json(merged)
                     await cur.execute(
                         f"""
                         INSERT INTO deployment_settings (name, value, updated_at)
@@ -481,12 +477,12 @@ async def write_research_source_overrides(
                         ON CONFLICT (name) DO UPDATE
                         SET value = EXCLUDED.value, updated_at = NOW()
                         """,
-                        (RESEARCH_SOURCE_EXTERNAL_READABLE_KEY, payload_json, enc_key),
+                        (setting_key, payload_json, enc_key),
                     )
                 elif had_row:
                     await cur.execute(
                         "DELETE FROM deployment_settings WHERE name = %s",
-                        (RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,),
+                        (setting_key,),
                     )
 
                 new_revision = current_revision + 1
@@ -524,17 +520,93 @@ async def write_research_source_overrides(
                             client_ip,
                         ),
                     )
-                return ResearchSourceWriteResult(
-                    revision=new_revision,
-                    changed_sources=tuple(changed_sources),
-                    overrides=merged,
-                )
+                return new_revision, merged_result, True
 
     if conn is not None:
-        result = await _run(conn)
-    else:
-        async with get_db_connection() as owned:
-            result = await _run(owned)
+        return await _run(conn)
+    async with get_db_connection() as owned:
+        return await _run(owned)
+
+
+async def write_research_source_overrides(
+    updates: Mapping[str, Any],
+    *,
+    expected_revision: int | None,
+    actor_user_id: str,
+    client_ip: str | None = None,
+    conn: Any = None,
+    notify_host: bool = True,
+) -> ResearchSourceWriteResult:
+    """Atomically save per-source external-readability overrides and append audit entries.
+
+    Reuses ``deployment_settings``, ``dalton_deployment_settings_meta`` optimistic
+    concurrency, and ``dalton_deployment_settings_audit`` (one audit row per changed source).
+    """
+    if not isinstance(updates, Mapping):
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "overrides", "reason": "non_printable"}]
+        )
+
+    errors: list[dict[str, str]] = []
+    normalized_updates: dict[str, bool | None] = {}
+    for raw_sid, raw_val in updates.items():
+        sid = validate_source_id(raw_sid)
+        if sid is None:
+            errors.append({"setting_name": "_unknown", "reason": "unknown_setting"})
+            continue
+        if raw_val is None:
+            normalized_updates[sid] = None
+        elif isinstance(raw_val, bool):
+            normalized_updates[sid] = raw_val
+        else:
+            errors.append({"setting_name": sid, "reason": "invalid_boolean"})
+    if errors:
+        raise DeploymentSettingValidationError(errors)
+
+    def _merge(
+        existing_plaintext: str | None,
+    ) -> tuple[str | None, tuple[tuple[str, ...], dict[str, bool]], list[tuple[str, str, str, str | None]]]:
+        existing_overrides = parse_overrides_json(existing_plaintext)
+        merged = dict(existing_overrides)
+        audit_entries: list[tuple[str, str, str, str | None]] = []
+        changed_sources: list[str] = []
+
+        for sid, new_val in sorted(normalized_updates.items()):
+            had_sid = sid in existing_overrides
+            old_val = existing_overrides.get(sid)
+            audit_key = f"{RESEARCH_SOURCE_EXTERNAL_READABLE_KEY}:{sid}"
+            if new_val is None:
+                if not had_sid:
+                    continue
+                merged.pop(sid, None)
+                changed_sources.append(sid)
+                audit_entries.append((audit_key, "clear", "saved", None))
+            else:
+                if had_sid and old_val is new_val:
+                    continue
+                merged[sid] = new_val
+                changed_sources.append(sid)
+                action = "rotate" if had_sid else "set"
+                prev_source = "saved" if had_sid else "unset"
+                fingerprint = f"{sid}={'true' if new_val else 'false'}"
+                audit_entries.append((audit_key, action, prev_source, fingerprint))
+
+        payload_json = serialize_overrides_json(merged) if merged else None
+        return payload_json, (tuple(changed_sources), merged), audit_entries
+
+    revision, (changed_sources, merged), _did_write = await _write_encrypted_json_setting(
+        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+        expected_revision=expected_revision,
+        actor_user_id=actor_user_id,
+        client_ip=client_ip,
+        conn=conn,
+        merge_fn=_merge,
+    )
+    result = ResearchSourceWriteResult(
+        revision=revision,
+        changed_sources=changed_sources,
+        overrides=merged,
+    )
 
     if result.changed_sources:
         get_backend_external_access_cache().update_overrides(result.overrides)
@@ -754,6 +826,7 @@ def _declare_from_connector_cls(cls: type[Any]) -> DeclaredSource | None:
         include_in_federated=meta.include_in_federated,
         is_extra_plugin=False,
         mcp_servers=mcp_servers,
+        daily_quota=meta.daily_quota,
     )
 
 
@@ -967,12 +1040,40 @@ def _catalog_from_live_payload(
                 if m and m not in mcp_servers:
                     mcp_servers.append(m)
 
+        raw_req_caps = raw.get("required_capabilities")
+        req_caps: tuple[CapabilityId, ...] = ()
+        if isinstance(raw_req_caps, Sequence) and not isinstance(raw_req_caps, (str, bytes)):
+            parsed_caps: list[CapabilityId] = []
+            for raw_cap in raw_req_caps:
+                try:
+                    parsed_caps.append(CapabilityId(str(raw_cap)))
+                except ValueError:
+                    pass
+            req_caps = tuple(parsed_caps)
+        if not req_caps and loc is not None:
+            req_caps = loc.required_capabilities
+
+        raw_dq = raw.get("daily_quota")
+        daily_quota: ConnectorDailyQuotaSpec | None = None
+        if isinstance(raw_dq, Mapping):
+            try:
+                daily_quota = ConnectorDailyQuotaSpec(
+                    default_internal=raw_dq.get("default_internal"),
+                    default_external=raw_dq.get("default_external"),
+                )
+            except ValueError:
+                daily_quota = None
+        if daily_quota is None and loc is not None:
+            daily_quota = loc.daily_quota
+
         declared.append(
             DeclaredSource(
                 source_id=sid,
                 server_name=server_name,
-                required_capabilities=loc.required_capabilities if loc else (),
-                require_all_capabilities=loc.require_all_capabilities if loc else True,
+                required_capabilities=req_caps,
+                require_all_capabilities=bool(
+                    raw.get("require_all_capabilities", loc.require_all_capabilities if loc else True)
+                ),
                 default_external_readable=bool(raw.get("default_external_readable") is True),
                 label_zh=label_zh,
                 label_en=label_en,
@@ -988,6 +1089,7 @@ def _catalog_from_live_payload(
                 ),
                 mcp_servers=tuple(mcp_servers),
                 enabled=bool(raw.get("enabled", True)),
+                daily_quota=daily_quota,
             )
         )
 
@@ -1095,6 +1197,217 @@ async def list_research_sources_with_overrides(
             continue
         items.append(_build_source_info(decl, overrides=overrides, enabled=True))
     return revision, items
+
+
+async def read_connector_daily_quota_overrides(
+    *,
+    conn: Any = None,
+    raise_on_decrypt_error: bool = False,
+    statement_timeout_sql: str | None = None,
+) -> tuple[int, QuotaOverridesMap, datetime | None]:
+    """Read ``(revision, overrides, updated_at)`` for ``DALTON_CONNECTOR_DAILY_QUOTA``."""
+    revision, plaintext, updated_at = await read_encrypted_deployment_setting(
+        CONNECTOR_DAILY_QUOTA_KEY,
+        conn=conn,
+        raise_on_decrypt_error=raise_on_decrypt_error,
+        statement_timeout_sql=statement_timeout_sql,
+    )
+    return revision, parse_connector_quota_overrides_json(plaintext), updated_at
+
+
+async def _resolve_enabled_quota_declared_sources(
+    *,
+    profile: DeploymentProfile | None = None,
+    environ: Mapping[str, str] | None = None,
+    fetch_live: bool = True,
+) -> list[DeclaredSource]:
+    """Return enabled research sources that declare a ``ConnectorDailyQuotaSpec``."""
+    active_profile = resolve_profile() if profile is None else profile
+    catalog = await resolve_source_catalog_async(
+        profile=active_profile,
+        environ=environ,
+        fetch_live=fetch_live,
+        force_refresh_live=fetch_live,
+    )
+    active_caps = effective_capabilities(profile=active_profile, environ=environ)
+    result: list[DeclaredSource] = []
+    for decl in catalog.sources:
+        if decl.daily_quota is None:
+            continue
+        if catalog.from_live_host and decl.enabled is False:
+            continue
+        if not _is_declared_source_enabled_locally(decl, active_caps):
+            continue
+        result.append(decl)
+    return result
+
+
+async def list_connector_daily_quotas_with_overrides(
+    *,
+    conn: Any = None,
+    profile: DeploymentProfile | None = None,
+    environ: Mapping[str, str] | None = None,
+    fetch_live: bool = True,
+) -> tuple[int, list[ConnectorDailyQuotaInfo]]:
+    """Return ``(revision, connectors)`` for enabled connectors declaring per-user daily quotas."""
+    revision, overrides, _ts = await read_connector_daily_quota_overrides(conn=conn)
+    declared = await _resolve_enabled_quota_declared_sources(
+        profile=profile,
+        environ=environ,
+        fetch_live=fetch_live,
+    )
+    items: list[ConnectorDailyQuotaInfo] = []
+    for decl in declared:
+        spec = decl.daily_quota
+        if spec is None:
+            continue
+        cid = normalize_source_id(decl.source_id)
+        entry = overrides.get(cid) or {}
+        override_internal = entry.get("internal")
+        override_external = entry.get("external")
+        effective_internal = resolve_connector_daily_quota(
+            cid,
+            "internal",
+            spec=spec,
+            overrides=overrides,
+        )
+        effective_external = resolve_connector_daily_quota(
+            cid,
+            "external",
+            spec=spec,
+            overrides=overrides,
+        )
+        items.append(
+            ConnectorDailyQuotaInfo(
+                connector_id=cid,
+                label_zh=decl.label_zh or cid,
+                label_en=decl.label_en or cid,
+                required_capabilities=decl.required_capabilities,
+                require_all_capabilities=decl.require_all_capabilities,
+                default_internal=spec.default_internal,
+                default_external=spec.default_external,
+                override_internal=override_internal,
+                override_external=override_external,
+                effective_internal=effective_internal,
+                effective_external=effective_external,
+            )
+        )
+    return revision, items
+
+
+async def write_connector_daily_quota_overrides(
+    updates: Mapping[str, Any],
+    *,
+    expected_revision: int | None,
+    actor_user_id: str,
+    client_ip: str | None = None,
+    conn: Any = None,
+    profile: DeploymentProfile | None = None,
+    environ: Mapping[str, str] | None = None,
+    fetch_live: bool = True,
+    allowed_connector_ids: frozenset[str] | set[str] | None = None,
+) -> ConnectorDailyQuotaWriteResult:
+    """Atomically save per-connector daily quota overrides with CAS and audit trail.
+
+    A ``null`` tier override removes that tier key from ``DALTON_CONNECTOR_DAILY_QUOTA``
+    so the connector falls back to its declared default; ``0`` pauses that tier; any
+    positive integer sets a custom daily cap. Research-host picks up changes via its
+    10-second TTL cache (no push refresh).
+    """
+    if not isinstance(updates, Mapping):
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "overrides", "reason": "non_printable"}]
+        )
+
+    if allowed_connector_ids is None:
+        declared = await _resolve_enabled_quota_declared_sources(
+            profile=profile,
+            environ=environ,
+            fetch_live=fetch_live,
+        )
+        valid_ids = {normalize_source_id(d.source_id) for d in declared}
+    else:
+        valid_ids = {normalize_source_id(c) for c in allowed_connector_ids if normalize_source_id(c)}
+
+    errors: list[dict[str, str]] = []
+    normalized_updates: dict[str, dict[str, int | None]] = {}
+    for raw_cid, raw_entry in updates.items():
+        cid = validate_source_id(raw_cid)
+        if cid is None or cid not in valid_ids:
+            errors.append({"setting_name": "_unknown", "reason": "unknown_connector"})
+            continue
+        if not isinstance(raw_entry, Mapping):
+            errors.append({"setting_name": cid, "reason": "invalid_quota_entry"})
+            continue
+        tier_updates: dict[str, int | None] = {}
+        for raw_tier, raw_val in raw_entry.items():
+            tier = raw_tier.strip().lower() if isinstance(raw_tier, str) else ""
+            if tier not in VALID_QUOTA_TIERS:
+                errors.append({"setting_name": cid, "reason": "unknown_tier"})
+                continue
+            try:
+                tier_updates[tier] = validate_quota_limit(raw_val, field_name=f"{cid}.{tier}")
+            except ValueError:
+                errors.append({"setting_name": f"{cid}.{tier}", "reason": "invalid_quota_value"})
+        if tier_updates:
+            normalized_updates[cid] = tier_updates
+
+    if errors:
+        raise DeploymentSettingValidationError(errors)
+
+    def _merge(
+        existing_plaintext: str | None,
+    ) -> tuple[str | None, tuple[tuple[str, ...], QuotaOverridesMap], list[tuple[str, str, str, str | None]]]:
+        existing_overrides = parse_connector_quota_overrides_json(existing_plaintext)
+        merged: QuotaOverridesMap = {cid: dict(tiers) for cid, tiers in existing_overrides.items()}
+        audit_entries: list[tuple[str, str, str, str | None]] = []
+        changed_keys: list[str] = []
+
+        for cid, tier_updates in sorted(normalized_updates.items()):
+            existing_entry = existing_overrides.get(cid) or {}
+            merged_entry = dict(merged.get(cid) or {})
+            for tier, new_val in sorted(tier_updates.items()):
+                had_tier = tier in existing_entry
+                old_val = existing_entry.get(tier)
+                audit_key = f"{CONNECTOR_DAILY_QUOTA_KEY}:{cid}:{tier}"
+                if new_val is None:
+                    if not had_tier:
+                        continue
+                    merged_entry.pop(tier, None)
+                    changed_keys.append(f"{cid}:{tier}")
+                    audit_entries.append((audit_key, "clear", "saved", None))
+                else:
+                    if had_tier and old_val == new_val:
+                        continue
+                    merged_entry[tier] = new_val
+                    changed_keys.append(f"{cid}:{tier}")
+                    action = "rotate" if had_tier else "set"
+                    prev_source = "saved" if had_tier else "unset"
+                    fingerprint = f"{cid}:{tier}={new_val}"
+                    audit_entries.append((audit_key, action, prev_source, fingerprint))
+            if merged_entry:
+                merged[cid] = merged_entry
+            else:
+                merged.pop(cid, None)
+
+        payload_json = (
+            json.dumps(merged, sort_keys=True, separators=(",", ":")) if merged else None
+        )
+        return payload_json, (tuple(changed_keys), merged), audit_entries
+
+    revision, (changed, merged), _did_write = await _write_encrypted_json_setting(
+        CONNECTOR_DAILY_QUOTA_KEY,
+        expected_revision=expected_revision,
+        actor_user_id=actor_user_id,
+        client_ip=client_ip,
+        conn=conn,
+        merge_fn=_merge,
+    )
+    return ConnectorDailyQuotaWriteResult(
+        revision=revision,
+        changed=changed,
+        overrides=merged,
+    )
 
 
 def get_external_unreadable_mcp_server_names(

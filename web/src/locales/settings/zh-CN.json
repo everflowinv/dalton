@@ -1109,6 +1109,15 @@
       "internalNotionalDailyCapHint": "未设个人上限的内部成员按此额度（按市价估算），留空不限。",
       "externalNotionalDailyCapLabel": "外部成员默认订阅每日上限（USD）",
       "externalNotionalDailyCapHint": "未设个人上限的外部成员按此额度（按市价估算），留空不限。",
+      "connectorQuotasTitle": "连接器每日搜索上限",
+      "connectorQuotasHint": "按北京时间每日 0 点重置；保存后约 10 秒内生效。",
+      "connectorQuotaInternalLabel": "{{connector}} — 内部成员每日上限（次）",
+      "connectorQuotaExternalLabel": "{{connector}} — 外部成员每日上限（次）",
+      "connectorQuotaDefaultHint": "留空按默认 {{default}} 次；填 0 表示暂停该档搜索。",
+      "connectorQuotaUnlimitedHint": "留空表示不限；填 0 表示暂停该档搜索。",
+      "connectorQuotaDefaultPlaceholder": "默认 {{default}} 次",
+      "connectorQuotaZeroWarning": "填 0 将暂停该档成员的搜索；留空保存则恢复默认。",
+      "connectorQuotasSaved": "已保存，约 10 秒内生效",
       "workspaceCapsTitle": "按工作区覆盖单任务上限",
       "byokCashNote": "注意：你在个人设置里配置的现金类自带 API 密钥消费同样计入每日美元现金统计。",
       "description": "查看今日已产生的个人模型与数据费用，并配置你的每日上限和按工作区的单任务上限。",
@@ -1158,7 +1167,9 @@
         "emptyCap": "请输入工作区单任务上限金额",
         "encryptionMissing": "服务器未配置加密密钥，无法保存团队默认预算。",
         "adminRequired": "需要管理员权限才能修改团队预算。",
-        "adminSessionRequired": "请使用管理员网页登录会话修改团队预算。"
+        "adminSessionRequired": "请使用管理员网页登录会话修改团队预算。",
+        "invalidConnectorQuota": "请输入合法的非负整数次数",
+        "connectorQuotaConflict": "其他管理员刚更新了配置，你的草稿仍保留在输入框中；请先查看上方的过期提示，确认后再保存。"
       }
     },
     "notifyTargetsLabel": "消息推送与接收账号",

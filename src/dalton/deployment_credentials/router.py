@@ -236,6 +236,15 @@ class ResearchSourceAccessUpdateRequest(BaseModel):
     overrides: dict[str, bool | None] = Field(default_factory=dict)
 
 
+class ConnectorDailyQuotaUpdateRequest(BaseModel):
+    """Payload for ``PUT /api/v1/dalton/deployment-settings/connector-daily-quotas``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = None
+    overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
 router = APIRouter(
     prefix="/api/v1/dalton/deployment-settings",
     tags=["Dalton Deployment Credentials"],
@@ -606,6 +615,62 @@ async def put_research_source_access_endpoint(
             "revision": write_result.revision if write_result.revision >= revision else revision,
             "changed": list(write_result.changed_sources),
             "sources": [src.to_dict() for src in sources],
+        },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.get("/connector-daily-quotas")
+async def get_connector_daily_quotas_endpoint(
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Return enabled quota-declaring connectors with defaults and admin overrides."""
+    _ = user_id
+    from src.dalton.research_source_access import list_connector_daily_quotas_with_overrides
+
+    revision, connectors = await list_connector_daily_quotas_with_overrides(
+        profile=resolve_profile(),
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "revision": revision,
+            "encryption_configured": encryption_configured(),
+            "connectors": [item.to_dict() for item in connectors],
+        },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.put("/connector-daily-quotas")
+async def put_connector_daily_quotas_endpoint(
+    request: Request,
+    body: ConnectorDailyQuotaUpdateRequest,
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Atomically update admin per-connector daily quota overrides with audit trail."""
+    from src.dalton.research_source_access import (
+        list_connector_daily_quotas_with_overrides,
+        write_connector_daily_quota_overrides,
+    )
+
+    profile = resolve_profile()
+    write_result = await write_connector_daily_quota_overrides(
+        body.overrides,
+        expected_revision=body.expected_revision,
+        actor_user_id=user_id,
+        client_ip=extract_client_ip(request),
+        profile=profile,
+    )
+    revision, connectors = await list_connector_daily_quotas_with_overrides(
+        profile=profile,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "revision": write_result.revision if write_result.revision >= revision else revision,
+            "changed": list(write_result.changed),
+            "connectors": [item.to_dict() for item in connectors],
         },
         headers=_NO_STORE_HEADERS,
     )

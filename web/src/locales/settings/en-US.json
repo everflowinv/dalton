@@ -1010,6 +1010,15 @@
       "internalNotionalDailyCapHint": "Applies to internal members without a personal cap (at list price); leave blank for unlimited.",
       "externalNotionalDailyCapLabel": "External member default subscription daily cap (USD)",
       "externalNotionalDailyCapHint": "Applies to external members without a personal cap (at list price); leave blank for unlimited.",
+      "connectorQuotasTitle": "Connector daily search limits",
+      "connectorQuotasHint": "Resets daily at 00:00 Beijing time; takes effect within ~10 seconds after saving.",
+      "connectorQuotaInternalLabel": "{{connector}} — Internal member daily limit (calls)",
+      "connectorQuotaExternalLabel": "{{connector}} — External member daily limit (calls)",
+      "connectorQuotaDefaultHint": "Leave blank for the default ({{default}}); enter 0 to pause searches for this tier.",
+      "connectorQuotaUnlimitedHint": "Leave blank for unlimited; enter 0 to pause searches for this tier.",
+      "connectorQuotaDefaultPlaceholder": "Default {{default}}",
+      "connectorQuotaZeroWarning": "Setting 0 pauses searches for this tier; leave blank and save to restore the default.",
+      "connectorQuotasSaved": "Saved — takes effect within ~10 seconds",
       "workspaceCapsTitle": "Per-workspace task cap overrides",
       "byokCashNote": "Note: Personal pay-as-you-go BYOK keys configured in Settings also count toward your daily cash spend.",
       "description": "Track today's personal model and data spend, and configure daily and per-workspace task limits.",
@@ -1059,7 +1068,9 @@
         "emptyCap": "Enter a workspace cap in USD",
         "encryptionMissing": "The server encryption key is not configured, so the team default budget cannot be saved.",
         "adminRequired": "Administrator privileges are required to update team budget settings.",
-        "adminSessionRequired": "An interactive administrator web session is required to update team budget settings."
+        "adminSessionRequired": "An interactive administrator web session is required to update team budget settings.",
+        "invalidConnectorQuota": "Enter a valid non-negative whole number",
+        "connectorQuotaConflict": "Another administrator just updated these settings. Your draft edits are still kept—review the stale-draft notice above before saving again."
       }
     },
     "notifyTargetsLabel": "Push notifications & recipients",

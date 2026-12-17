@@ -1603,6 +1603,16 @@ settings:
     route_fields:
       - overrides
 
+  - key: deployment_settings.DALTON_CONNECTOR_DAILY_QUOTA
+    stored_in: deployment_settings（name = 'DALTON_CONNECTOR_DAILY_QUOTA'，pgcrypto 加密，复用 dalton_deployment_settings_audit 审计；未覆写时使用连接器声明默认值，研究宿主约 10 秒缓存生效）
+    web_entry: 设置 → 团队管理 → 成员与权限 → 团队预算 → 连接器每日搜索上限（仅管理员可见）
+    cos: excluded:admin_session_only
+    profiles: [everflow, core]
+    routes:
+      - PUT /api/v1/dalton/deployment-settings/connector-daily-quotas
+    route_fields:
+      - overrides
+
   - key: deployment_settings.DALTON_UNDERWRITING_MANDATE
     stored_in: deployment_settings（name = 'DALTON_UNDERWRITING_MANDATE' 为团队赔率门槛；外部成员自己的一套为 'DALTON_UNDERWRITING_MANDATE:user:<user_id>'；pgcrypto 加密，复用 dalton_deployment_settings_audit 审计；未设的项取 dalton.yaml mandate 默认值）
     web_entry: 设置 → 覆盖结构 → 赔率门槛（/settings?tab=coverage#dalton-mandate）

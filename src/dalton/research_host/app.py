@@ -562,6 +562,19 @@ class ResearchHostRuntime:
                 if overrides is None
                 else resolve_source_external_readable(rid, default=default_ext, overrides=overrides)
             )
+            daily_quota_payload = (
+                {
+                    "default_internal": meta.daily_quota.default_internal,
+                    "default_external": meta.daily_quota.default_external,
+                }
+                if meta is not None and meta.daily_quota is not None
+                else None
+            )
+            req_caps_payload = (
+                [c.value for c in meta.required_capabilities]
+                if meta is not None
+                else []
+            )
             items.append(
                 {
                     "source_id": rid,
@@ -577,6 +590,9 @@ class ResearchHostRuntime:
                     "is_extra_plugin": rid in extra_plugin_routes,
                     "prefixes": prefixes,
                     "include_in_federated": include_in_fed,
+                    "required_capabilities": req_caps_payload,
+                    "require_all_capabilities": meta.require_all_capabilities if meta is not None else True,
+                    "daily_quota": daily_quota_payload,
                 }
             )
 
