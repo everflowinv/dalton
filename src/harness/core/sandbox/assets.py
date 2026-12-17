@@ -37,10 +37,11 @@ from ..paths import SandboxLayout
 
 from ..mcp_sanitize import (
     discovery_affecting_payload,
+    is_untrusted_server,
 )
 from ..tool_generator import MCP_CLIENT_CODEGEN_VERSION
 from ..project_context import ProjectContext, current_project
-from .tool_overlay import read_union_ledger
+from .tool_overlay import OVERLAY_SELECTION_VERSION, read_union_ledger, selected_tools
 from .tree_upload import upload_tree
 from harness.core.sandbox._shared import (
     _LOCK_VOLATILE_KEYS,
@@ -228,8 +229,15 @@ def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
         return ""
     all_tools = registry.get_all_tools()
     parts: list[str] = []
+    untrusted = {s.name: is_untrusted_server(s) for s in sandbox.config.mcp.servers}
     for server_name in sorted(all_tools):
-        for tool in sorted(all_tools[server_name], key=lambda t: t.name):
+        tools = all_tools[server_name]
+        selected = selected_tools(tools, untrusted=untrusted.get(server_name, True))
+        if len(selected) != len(tools):
+            # Sorting raw names hides a change of winner on a collision.
+            winners = sorted(t.name for t in selected)
+            parts.append(f"{server_name}:selected:{json.dumps(winners)}")
+        for tool in sorted(tools, key=lambda t: t.name):
             parts.append(
                 f"{server_name}:{tool.name}:{json.dumps(tool.input_schema, sort_keys=True)}"
             )
@@ -593,6 +601,7 @@ async def _compute_sandbox_manifest(
         # for EVERY workspace and re-uploads the regenerated mcp_client.py on
         # the next sync — the manifest otherwise hashes only generation inputs.
         "client_codegen": MCP_CLIENT_CODEGEN_VERSION,
+        "overlay_selection": OVERLAY_SELECTION_VERSION,
     }
     # User-server config hash — GATED on the presence of user servers so a
     # builtin-only workspace's source_versions dict (and thus tool_modules
@@ -1035,6 +1044,9 @@ async def sync_sandbox_assets(
         # the ambient project: a sync runs at session acquisition, outside the
         # turn that binds it, so the ContextVar is always empty here and the
         # overlay would be built for the computer root instead.
+        # A bare machine start has no workspace claim. An explicit root
+        # project can have an empty id and folder and still owns its overlay.
+        defer_tools = project is None and sandbox.asset_installer.requires_tool_project
         project = project or ProjectContext("", "")
         if project.dir_name is None:
             # Downstream joins a folder name onto the root; the root owner is
@@ -1053,33 +1065,48 @@ async def sync_sandbox_assets(
         # _read_unified_manifest → sandbox HTTP GET
         skill_roots = list(skill_dirs) if skill_dirs else None
 
-        (
-            _,
-            local_manifest,
-            remote_manifest,
-            union_ledger,
-            vault_on_disk,
-        ) = await asyncio.gather(
-            sandbox._prune_disabled_tool_modules(project=project),
+        # A failed read must not release the sync and folder locks while
+        # a concurrent prune can still remove this workspace's files.
+        snapshot = await asyncio.gather(
+            sandbox._prune_disabled_tool_modules(project=project)
+            if not defer_tools
+            else asyncio.sleep(0),
             sandbox._compute_sandbox_manifest(
                 skill_roots=skill_roots,
                 managed_skill_root=managed_root,
                 disabled_skills=disabled_skills,
             ),
-            sandbox._read_unified_manifest(),
+            sandbox.asset_installer.read_snapshot(sandbox),
             # The claim and vault reads ride along with the manifest's, so
             # they cost no wall time.
-            read_union_ledger(sandbox, SandboxLayout(sandbox._work_dir)),
+            read_union_ledger(
+                sandbox,
+                SandboxLayout(sandbox._work_dir),
+                strict=sandbox.asset_installer.requires_tool_project,
+            )
+            if not defer_tools
+            else asyncio.sleep(0, result={}),
             _read_vault_digest(sandbox)
             if vault_secrets is not None
             else _no_vault_digest(),
+            return_exceptions=True,
         )
+        for result in snapshot:
+            if isinstance(result, BaseException):
+                raise result
+        (
+            _,
+            local_manifest,
+            (remote_manifest, package_receipt),
+            union_ledger,
+            vault_on_disk,
+        ) = snapshot
         tool_version = local_manifest["modules"]["tool_modules"]["version"]
         # The shared manifest may describe a sibling that discovered identical
         # tools first. Only this project's completed install satisfies its sync.
-        claimed = union_ledger.get("tool_versions", {}).get(project.claim)
-        overlay_due = sync_registry(sandbox) is not None and (
-            rebuild_overlay or bool(project.dir_name and claimed != tool_version)
+        overlay_due = not defer_tools and sync_registry(sandbox) is not None and (
+            rebuild_overlay
+            or sandbox.asset_installer.overlay_due(project, union_ledger, tool_version)
         )
         _mark_sync("manifest")
 
@@ -1133,12 +1160,23 @@ async def sync_sandbox_assets(
             ):
                 changed_modules.discard("skills")
 
+        if defer_tools:
+            # Keep both sides of the previous configuration until a
+            # workspace can replace the ledger and retire its old launchers.
+            for name in ("tool_modules", "mcp_servers"):
+                changed_modules.discard(name)
+                previous = (remote_manifest or {}).get("modules", {}).get(name)
+                if previous is None:
+                    local_manifest["modules"].pop(name, None)
+                else:
+                    local_manifest["modules"][name] = previous
+
         # DALTON-HOOK(wrapper-gap-recovery): verify what the manifest claims
         # only on the branch that would otherwise skip the install, so the
         # settled fast path pays one batched existence probe instead of a
         # re-upload, and a found gap forces exactly one re-install.
         wrapper_gap: list[str] | None = None
-        if "tool_modules" not in changed_modules and not overlay_due:
+        if not defer_tools and "tool_modules" not in changed_modules and not overlay_due:
             wrapper_gap = await sandbox._missing_tool_modules(project)
             if wrapper_gap:
                 logger.info(
@@ -1147,6 +1185,18 @@ async def sync_sandbox_assets(
                 )
                 changed_modules.add("tool_modules")
 
+        # Retry deferred removals without restarting a daemon already
+        # running the current package version.
+        cleanup_only = (
+            "internal_packages" not in changed_modules
+            and (remote_manifest or {}).get("modules", {})
+            .get("internal_packages", {})
+            .get("retirement_pending")
+        )
+        if cleanup_only:
+            changed_modules.add("internal_packages")
+
+        restart_pending = bool((remote_manifest or {}).get("supervisor_restart_pending"))
         if not changed_modules:
             # `is None` guard (like the slow path): the cached manifest may
             # already hold the merged local+agent-installed view — overwriting
@@ -1167,7 +1217,7 @@ async def sync_sandbox_assets(
                         )
                 if sandbox._skills_manifest is None:
                     sandbox._skills_manifest = skills_mod
-            if not (layout_moved or overlay_due):
+            if not (layout_moved or overlay_due or restart_pending):
                 return SyncResult(
                     refreshed_modules=[],
                     forced=False,
@@ -1238,14 +1288,21 @@ async def sync_sandbox_assets(
         if "internal_packages" in changed_modules:
             if on_progress:
                 on_progress("Syncing internal packages...")
-            parallel_uploads.append(
-                ("internal_packages", sandbox._upload_internal_packages())
+            previous = (remote_manifest or {}).get("modules", {}).get(
+                "internal_packages", {}
             )
+            upload = sandbox._upload_internal_packages(
+                previous=previous.get("files"),
+                force=force_refresh,
+                expected_receipt=package_receipt,
+            )
+            parallel_uploads.append(("internal_packages", upload))
         if "skills" in changed_modules and skill_dirs:
             if on_progress:
                 on_progress("Syncing skills...")
             parallel_uploads.append(("skills", _do_skills_upload()))
 
+        packages_replaced = False
         mcp_expected: set[str] | None = None
         skills_error: Exception | None = None
         if parallel_uploads:
@@ -1257,6 +1314,8 @@ async def sync_sandbox_assets(
                     refreshed.append(name)
                     if name == "mcp_servers":
                         mcp_expected = result
+                    elif name == "internal_packages":
+                        packages_replaced = result
                 elif name == "skills" and isinstance(result, Exception):
                     # Skills are independent of the MCP config, so their
                     # failure waits until the config below is installed to
@@ -1276,6 +1335,7 @@ async def sync_sandbox_assets(
             await sandbox._install_tool_modules(
                 project=project,
                 tool_version=tool_version,
+                union_ledger=union_ledger,
                 mcp_registry=sync_registry(sandbox),
             )
             refreshed.append("tool_modules")
@@ -1298,14 +1358,26 @@ async def sync_sandbox_assets(
         # client, so what tells of it is the version the last finished sync
         # recorded. A replacement waits for the calls the daemon is running,
         # a sibling workspace's included, so one on current code is left be.
-        runs_old_code = _client_codegen(remote_manifest) != _client_codegen(
-            local_manifest
-        ) or not {"mcp_servers", "internal_packages"}.isdisjoint(refreshed)
+        runs_old_code = (
+            restart_pending
+            or _client_codegen(remote_manifest) != _client_codegen(local_manifest)
+            or "mcp_servers" in refreshed
+            # A retirement retry can also repair a damaged package.
+            or packages_replaced
+            or ("internal_packages" in refreshed and not cleanup_only)
+        )
         if install_tools or runs_old_code:
             try:
                 await sandbox._start_internal_mcp_servers(replace=runs_old_code)
+                # The return value is the mount probe. The supervisor records
+                # startup separately so callers can still use the fallback.
+                sessions = getattr(sandbox, "mcp_server_sessions", {})
+                failed = sessions.get("supervisor", {}).get("started") is False
             except Exception as e:
+                failed = True
                 logger.warning("Failed to refresh MCP servers", error=str(e))
+            if runs_old_code and failed:
+                local_manifest["supervisor_restart_pending"] = True
             _mark_sync("mcp_start")
 
         # Only after the install: the config must never launch a file the

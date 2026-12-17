@@ -2888,8 +2888,13 @@ async def test_external_user_and_shared_workspace_omit_discord_history_from_comp
     async def _exec_call(command: str, *_a: Any, **_kw: Any) -> Any:
         return await fake_rt.exec(command)
 
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox.asset_installer import AssetInstaller
+
     fake_sandbox = SimpleNamespace(
         _work_dir="/home/workspace",
+        layout=SandboxLayout("/home/workspace"),
+        asset_installer=AssetInstaller(),
         config=base_cfg.model_copy(
             update={"mcp": base_cfg.mcp.model_copy(update={"servers": list(ext_resolved.servers)})}
         ),

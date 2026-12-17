@@ -1445,9 +1445,11 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
     from unittest.mock import AsyncMock
 
     from harness.core.mcp_registry import MCPRegistry
+    from harness.core.paths import SandboxLayout
     from harness.core.project_context import ProjectContext
     from harness.core.sandbox import assets as assets_mod
     from harness.core.sandbox import tool_overlay as overlay_mod
+    from harness.core.sandbox.asset_installer import AssetInstaller
     from harness.core.sandbox.sandbox import Sandbox
     from harness.core.tool_generator import ToolFunctionGenerator
 
@@ -1456,6 +1458,8 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
         _set_profile_env(monkeypatch, exp_profile)
         sb = create_autospec(Sandbox, instance=True)
         sb._work_dir = "/workspace"
+        sb.layout = SandboxLayout(sb._work_dir)
+        sb.asset_installer = AssetInstaller()
         sb.config = SimpleNamespace(
             mcp=SimpleNamespace(
                 servers=[
