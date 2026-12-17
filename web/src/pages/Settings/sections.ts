@@ -31,6 +31,7 @@ import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canS
 import { DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
+import { DALTON_RESTORE_PAGE_TABS_SETTINGS } from '@/lib/dalton/pageTabRestoreSettings'; // DALTON-HOOK(restore-page-tabs)
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
@@ -334,6 +335,7 @@ const BASE_SETTINGS = {
   fontSize: { section: 'general', anchor: 'font-size', labelKey: 'settings:fontSize', descKey: 'settings:fontSizeDesc' },
   // DALTON-HOOK(settings-reorg): surface page_tabs toggle in General > Display while Experiments stays hidden
   pageTabs: { section: 'general', anchor: 'page-tabs', labelKey: 'settings:pageTabs', descKey: 'settings:pageTabsDesc', keywords: '顶部页面标签 页面标签 标签栏 page tabs top tabs' },
+  ...DALTON_RESTORE_PAGE_TABS_SETTINGS, // DALTON-HOOK(restore-page-tabs)
   // DALTON-HOOK(wakeups): the wakeups opt-in sits in General while Experiments stays hidden
   wakeups: { section: 'general', anchor: 'wakeups', labelKey: 'settings:dalton.wakeupsLabel', descKey: 'settings:dalton.wakeupsDesc', keywords: '唤醒 跟进 到价提醒 定时提醒 wakeups follow up price alert', visibleWhen: canShowDaltonWakeupsSetting },
   cardStyle: { section: 'general', anchor: 'card-style', labelKey: 'settings:cardStyle', descKey: 'settings:cardStyleDesc', keywords: '卡片样式 card style' },

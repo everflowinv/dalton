@@ -5,6 +5,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { storageUser, useStorageUser } from '@/lib/userStorage';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
+import { withReopenRestoreAllowed } from '@/lib/dalton/pageTabRestoreRead'; // DALTON-HOOK(restore-page-tabs)
 import {
   loadHistory,
   loadTabs,
@@ -117,7 +118,8 @@ export function PageTabsProvider({ children }: { children: React.ReactNode }) {
 
   const loading = enabled && (!state || loadedFor !== user);
   if (loading) {
-    const loaded = loadTabs(path, user);
+    // DALTON-HOOK(restore-page-tabs): in-place account switch reads the incoming account's saved tabs
+    const loaded = state ? withReopenRestoreAllowed(() => loadTabs(path, user)) : loadTabs(path, user);
     setState(loaded);
     setHistory(historyOf(loaded, location.key, loadHistory()));
     setLoadedFor(user);
