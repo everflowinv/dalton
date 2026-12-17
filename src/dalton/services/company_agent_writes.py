@@ -428,6 +428,9 @@ async def update_company_agent(
         ) from None
     if prepared is None:
         return None
+    from src.dalton.integrations.tracker_calendar import guard_earnings_calendar_binding_write
+
+    guard_earnings_calendar_binding_write(existing=prepared.current, candidate=prepared.update_kwargs, raw_fields=fields)
 
     needs_effort_pref = (
         "llm_model" in prepared.update.model_fields_set

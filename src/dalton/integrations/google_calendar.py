@@ -1131,6 +1131,255 @@ async def list_google_events_for_reconcile(
     return remote_events
 
 
+# ---------------------------------------------------------------------------
+# Earnings calendar per-user adapter (REST owner filter/check + MCP ops)
+# ---------------------------------------------------------------------------
+
+
+def is_google_owner_calendar(cal: Mapping[str, Any]) -> bool:
+    """Return True iff Google CalendarList reports ``accessRole == "owner"``."""
+    role = cal.get("access_role") if "access_role" in cal else cal.get("accessRole")
+    return str(role or "").strip().lower() == "owner"
+
+
+def filter_google_owner_calendars(
+    calendars: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only Google calendars owned by the authenticated user (``accessRole == "owner"``)."""
+    return [dict(c) for c in calendars if isinstance(c, Mapping) and is_google_owner_calendar(c)]
+
+
+async def list_google_owner_calendars(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+) -> list[dict[str, Any]]:
+    """List only Google calendars owned by the authenticated user via CalendarList REST API."""
+    return filter_google_owner_calendars(
+        await client.list_calendars(access_token=access_token)
+    )
+
+
+async def verify_google_calendar_owner(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+) -> dict[str, Any] | None:
+    """Return the owned Google calendar entry iff ``calendar_id`` has ``accessRole == "owner"``."""
+    target = str(calendar_id or "").strip()
+    if not target:
+        return None
+    owned = await list_google_owner_calendars(client, access_token=access_token)
+    for cal in owned:
+        cid = str(cal.get("calendar_id") or "").strip()
+        if cid == target or (target == "primary" and bool(cal.get("primary"))):
+            return cal
+    return None
+
+
+def _normalize_google_earnings_event(
+    raw: Mapping[str, Any], *, calendar_id: str
+) -> dict[str, Any]:
+    norm = normalize_google_event(raw, calendar_id=calendar_id)
+    ev_id = str(norm.get("event_id") or "").strip()
+    return {
+        **norm,
+        "id": ev_id,
+    }
+
+
+async def google_earnings_list_events(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    time_min: str,
+    time_max: str,
+    tz_name: str,
+    query: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List normalized events from a Google calendar via official Calendar MCP."""
+    collected: list[dict[str, Any]] = []
+    page_token: str | None = None
+    max_pages = 10
+    for _ in range(max_pages):
+        remaining = max(1, int(limit) - len(collected))
+        args = build_google_list_events_args(
+            calendar_id=calendar_id,
+            time_min=time_min,
+            time_max=time_max,
+            tz_name=tz_name,
+            query=query,
+            limit=remaining,
+            page_token=page_token,
+        )
+        raw_res = await client.call_mcp_tool(
+            access_token=access_token,
+            tool_name="list_events",
+            arguments=args,
+        )
+        raw_items = (raw_res or {}).get("events") or (raw_res or {}).get("items") or []
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if isinstance(item, Mapping):
+                    norm = _normalize_google_earnings_event(item, calendar_id=calendar_id)
+                    if norm["event_id"]:
+                        collected.append(norm)
+                        if len(collected) >= limit:
+                            break
+        if len(collected) >= limit:
+            break
+        next_tok = str((raw_res or {}).get("nextPageToken") or "").strip() or None
+        if not next_tok:
+            break
+        page_token = next_tok
+    return collected[:limit]
+
+
+async def google_earnings_get_event(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    event_id: str,
+) -> dict[str, Any] | None:
+    """Fetch one Google event via official MCP, returning ``None`` on 404/410."""
+    try:
+        ev = await fetch_google_event(
+            client,
+            access_token=access_token,
+            calendar_id=calendar_id,
+            event_id=event_id,
+        )
+    except GoogleCalendarAPIError as exc:
+        if exc.status_code in (404, 410) or str(exc.error_code) in ("404", "410", "not_found"):
+            return None
+        raise
+    ev_id = str(ev.get("event_id") or "").strip()
+    if not ev_id:
+        return None
+    return {**ev, "id": ev_id}
+
+
+async def google_earnings_create_event(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    summary: str,
+    description: str,
+    start: Mapping[str, str],
+    end: Mapping[str, str],
+    tz_name: str,
+) -> dict[str, Any]:
+    """Create a silent, attendee-free earnings event on Google Calendar via official MCP."""
+    is_all_day = "date" in start
+    ev_tz = str(start.get("timeZone") or tz_name or "UTC")
+    args = build_google_event_write_args(
+        calendar_id=calendar_id,
+        summary=summary,
+        description=description,
+        start_time=start["date"] if is_all_day else start["dateTime"],
+        end_time=end["date"] if is_all_day else end["dateTime"],
+        tz_name=ev_tz,
+        all_day=is_all_day,
+    )
+    raw = await client.call_mcp_tool(
+        access_token=access_token,
+        tool_name="create_event",
+        arguments=args,
+    )
+    raw_ev = (raw or {}).get("event") or raw or {}
+    if not isinstance(raw_ev, Mapping):
+        raise GoogleCalendarAPIError("Google Calendar MCP returned an invalid created event.")
+    norm = _normalize_google_earnings_event(raw_ev, calendar_id=calendar_id)
+    if not norm["event_id"]:
+        raise GoogleCalendarAPIError("Google Calendar MCP created event missing event ID.")
+    return norm
+
+
+async def google_earnings_delete_event(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    event_id: str,
+) -> dict[str, Any]:
+    """Silently delete a Google Calendar event via official MCP (``notificationLevel='NONE'``)."""
+    await client.call_mcp_tool(
+        access_token=access_token,
+        tool_name="delete_event",
+        arguments={
+            "calendarId": calendar_id,
+            "eventId": event_id,
+            "notificationLevel": "NONE",
+        },
+    )
+    return {
+        "provider": "google",
+        "calendar_id": calendar_id,
+        "event_id": event_id,
+        "deleted": True,
+    }
+
+
+async def google_earnings_backfill_marker(
+    client: GoogleCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    event_id: str,
+    marker_line: str,
+) -> dict[str, Any]:
+    """Append ``marker_line`` to an existing Google event's description in place (preserving event ID)."""
+    existing = await google_earnings_get_event(
+        client,
+        access_token=access_token,
+        calendar_id=calendar_id,
+        event_id=event_id,
+    )
+    if existing is None:
+        return {"ok": False, "status": "event_not_found", "event_id": event_id, "updated": False}
+    current_desc = str(existing.get("description") or "")
+    cleaned_marker = str(marker_line or "").strip()
+    if not cleaned_marker:
+        raise ValueError("marker_line is required")
+    if cleaned_marker in current_desc:
+        return {
+            "ok": True,
+            "status": "already_marked",
+            "event_id": event_id,
+            "updated": False,
+            "event": existing,
+        }
+    base = current_desc.rstrip()
+    new_desc = f"{base}\n{cleaned_marker}" if base else cleaned_marker
+    raw_updated = await client.call_mcp_tool(
+        access_token=access_token,
+        tool_name="update_event",
+        arguments={
+            "calendarId": calendar_id,
+            "eventId": event_id,
+            "description": new_desc,
+        },
+    )
+    raw_ev = (raw_updated or {}).get("event") or raw_updated or {}
+    norm = (
+        _normalize_google_earnings_event(raw_ev, calendar_id=calendar_id)
+        if isinstance(raw_ev, Mapping)
+        else existing
+    )
+    return {
+        "ok": True,
+        "status": "updated",
+        "event_id": str(norm.get("event_id") or event_id),
+        "updated": True,
+        "event": norm,
+    }
+
+
 _default_google_calendar_client: GoogleCalendarClientProtocol | None = None
 
 
@@ -1161,17 +1410,26 @@ __all__ = [
     "execute_google_calendar_write",
     "fetch_google_event",
     "fetch_google_event_with_elicitation",
+    "filter_google_owner_calendars",
     "format_google_write_result",
     "format_local_datetime_for_tz",
     "get_google_calendar_client",
+    "google_earnings_backfill_marker",
+    "google_earnings_create_event",
+    "google_earnings_delete_event",
+    "google_earnings_get_event",
+    "google_earnings_list_events",
     "google_event_version_marker",
     "google_reconcile_window_hints",
     "google_remote_event_matches_approved_update",
     "google_required_scopes_for",
     "is_google_event_self_organized",
+    "is_google_owner_calendar",
     "list_google_events_for_reconcile",
+    "list_google_owner_calendars",
     "normalize_google_event",
     "parse_google_get_event_result",
     "parse_google_mcp_response",
     "validate_google_write_fields",
+    "verify_google_calendar_owner",
 ]

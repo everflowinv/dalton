@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from datetime import date
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from fastapi import HTTPException
 from langchain_core.runnables import RunnableConfig
@@ -1658,6 +1658,9 @@ def build_director_tools(
         ticker: str | None = None,
         llm_model: str | None = None,
         reasoning_effort: str | None = None,
+        calendar_provider: Literal["google", "feishu"] | None = None,
+        calendar_id: str | None = None,
+        tickers: list[str] | str | None = None,
         config: RunnableConfig = None,
     ) -> str:
         """Create, update, pause, resume, or list Dalton (`dalton-*`) automations.
@@ -1679,6 +1682,9 @@ def build_director_tools(
             ticker: Optional company ticker for naming validation.
             llm_model: Optional model ID override. Omit on create to inherit the task owner's default model; omit on update to keep the current model; pass `""`, `"default"`, or `"clear"` to clear the override and inherit the owner's default. Cross-user edits accept system-catalog models only.
             reasoning_effort: Optional thinking effort override (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Omit on create to inherit user/model default; omit on update to keep the current value, or pass `""` / `"default"` to clear. Built-in Antigravity effort is determined by the task's model ID; change the model via `llm_model` or the automation's settings.
+            calendar_provider: Personal earnings-calendar sync provider (`"google"` or `"feishu"`). Interactive turns only; server fixes name, instruction, scope, Home workspace, and binding. Omit on update to keep existing provider.
+            calendar_id: Owned target calendar ID for personal earnings-calendar sync. Interactive turns only; omit on update to keep existing calendar when provider is unchanged.
+            tickers: Explicit ticker list (or comma-separated string) for personal earnings-calendar sync; pass `[]` or `""` to follow your `dalton_coverage` list dynamically. Omit on update to keep existing tickers.
         """
         configurable = (config or {}).get("configurable") or {}
         user_id = str(configurable.get("user_id") or "").strip()
@@ -1725,6 +1731,8 @@ def build_director_tools(
             spec["reasoning_effort"] = (
                 None if cleaned_effort in ("", "default", "clear", "null") else cleaned_effort
             )
+        from src.dalton.turn_origin import is_user_started_turn
+
         result = await schedule_dalton_automation_helper(
             name,
             spec,
@@ -1734,6 +1742,11 @@ def build_director_tools(
             ticker=ticker,
             role=role,
             action=action,
+            calendar_provider=calendar_provider,
+            calendar_id=calendar_id,
+            tickers=tickers,
+            interactive_turn=is_user_started_turn(config),
+            run_config=config,
         )
         return json.dumps(result, ensure_ascii=False, default=str)
 

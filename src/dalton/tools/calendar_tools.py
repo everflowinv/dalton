@@ -39,8 +39,10 @@ from langgraph.errors import GraphInterrupt
 from langgraph.types import Command
 from pydantic import WithJsonSchema
 
+from src.dalton.automations.report_continuation import (
+    extract_automation_turn_identity,
+)
 from src.dalton.capabilities import (
-    CapabilityId,
     effective_capabilities,
     get_connector_providers_summary,
     is_connector_service_ready,
@@ -56,7 +58,9 @@ from src.dalton.integrations.constants import (
     FEISHU_CALENDAR_SCOPES,
     PERSONAL_INTEGRATIONS_SETTINGS_PATH,
     format_provider_credentials_missing_guidance,
-    get_connector_spec,
+)
+from src.dalton.integrations.tracker_calendar import (
+    enabled_earnings_calendar_providers,
 )
 from src.dalton.integrations.feishu_calendar import (
     FEISHU_CALENDAR_DISPLAY_NAME,
@@ -70,6 +74,7 @@ from src.dalton.integrations.feishu_calendar import (
     feishu_remote_event_matches_approved_update,
     feishu_required_scopes_for,
     fetch_feishu_event,
+    filter_feishu_owner_calendars,
     get_feishu_calendar_client,
     is_feishu_event_self_organized,
     list_feishu_events_for_reconcile,
@@ -86,6 +91,7 @@ from src.dalton.integrations.google_calendar import (
     execute_google_calendar_write,
     fetch_google_event,
     fetch_google_event_with_elicitation,
+    filter_google_owner_calendars,
     get_google_calendar_client,
     google_event_version_marker,
     google_reconcile_window_hints,
@@ -141,6 +147,7 @@ CalendarActionArg = Annotated[
                 "create_event",
                 "update_event",
                 "delete_event",
+                "earnings_sync",
             ],
         }
     ),
@@ -153,6 +160,7 @@ CalendarActionLiteral = Literal[
     "create_event",
     "update_event",
     "delete_event",
+    "earnings_sync",
 ]
 CalendarProviderLiteral = Literal["auto", "google", "feishu"]
 
@@ -386,16 +394,6 @@ def _is_unattended_automation_turn(config: RunnableConfig | None) -> bool:
         ):
             return True
     return False
-
-
-def _enabled_calendar_providers() -> list[str]:
-    caps = effective_capabilities()
-    providers: list[str] = []
-    for provider in _CALENDAR_PROVIDERS:
-        spec = get_connector_spec(provider, "calendar")
-        if spec is not None and CapabilityId(spec.capability_id) in caps:
-            providers.append(provider)
-    return providers
 
 
 def _provider_display_name(provider: str) -> str:
@@ -1331,6 +1329,8 @@ def create_calendar_tools(
         attendees: list[str] | None = None,
         reminders: list[dict[str, Any]] | None = None,
         use_default_reminders: bool | None = None,
+        owner_only: bool = False,
+        plan: dict[str, Any] | None = None,
         config: RunnableConfig = None,  # type: ignore[assignment]
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
     ) -> Command:
@@ -1340,7 +1340,7 @@ def create_calendar_tools(
         - 适用场景：仅在当前用户本人的私人 Home 会话、一对一私聊，或仅本人可见的私密工作区中使用。首次在某个对话里访问个人日历时，系统会将私密提示保存为本轮会话事件并在界面展示与回放。
         - 平台选择（`provider`）：默认 `"auto"`。仅连接一个日历平台时自动选用；同时连接 Google 日历与飞书日历时，列出日历、列出日程和查询空闲会自动合并两边结果并标注来源；按事件编号查询或新建、修改、删除日程时，若用户已说明平台则直接传 `"google"` 或 `"feishu"`，未说明且同时连接两家时先向用户确认目标平台。
         - 查看动作（`action`）：
-          - `"list_calendars"`：列出当前用户有权限查看的日历列表。
+          - `"list_calendars"`：列出当前用户有权限查看的日历列表；设 `owner_only=true` 仅列出本人拥有的日历（用于财报日历绑定选单）。
           - `"list_events"`：查询指定时间范围（`time_min` 至 `time_max`，ISO 8601 国际标准时间格式，如 `2026-12-01T00:00:00+08:00`）内的日程，可附带 `query` 关键词筛选和 `timezone`（IANA 互联网号码分配局时区名，如 `Asia/Shanghai`、`America/New_York`）。若返回 `truncated=true`，说明时间窗内日程超出翻页上限未列全，需明确告知用户并建议缩小时间范围或加上关键词。
           - `"get_event"`：按 `event_id` 读取单个日程详情。
           - `"check_availability"`：查询 `time_min` 至 `time_max` 之间的忙碌时段与长度不少于 `duration_minutes` 分钟的空闲时段。当返回的 `availability.status` 为 `"unknown"` 时，需明确告知用户当前无法确认空闲（存在需重新授权、读取失败或分页截断的日历），并将空的 `free` 数组说明为状态未知而非没有空档。
@@ -1351,9 +1351,10 @@ def create_calendar_tools(
           - 返回 `error="write_result_unconfirmed"` 时，写入请求已发出但结果不明：转告用户先去日历核对是否已生效，不要自动重试或重复提交。
           - 返回 `error="calendar_write_scope_missing"` 时，说明这个连接目前是只读连接：把返回的 `message` 和设置页链接直接转告用户，用户在设置页点击「允许新建 / 修改 / 删除日程」完成授权后再说一次即可。
           - 返回 `error="calendar_write_app_permission_missing"` 或 `retryable=false` 时，按用户语言把返回的 `message` / `message_en` 直接转告用户，不要重试。
+        - 财报日历受控同步（`"earnings_sync"`）：仅限已绑定的个人财报日历自动任务运行期间调用。省略 `plan` 做只读连通与权限核验；传入 `plan` 执行受管财报日程同步。
         """
         act = str(action or "").strip().lower()
-        if act not in _READ_ACTIONS and act not in _WRITE_ACTIONS:
+        if act not in _READ_ACTIONS and act not in _WRITE_ACTIONS and act != "earnings_sync":
             return _error_command(
                 "invalid_action",
                 f"不支持的日历动作 '{action}'。",
@@ -1368,6 +1369,39 @@ def create_calendar_tools(
                 tool_call_id,
             )
 
+        if act == "earnings_sync":
+            if not enabled_earnings_calendar_providers(
+                capabilities=effective_capabilities()
+            ):
+                return _error_command(
+                    "capability_disabled",
+                    "当前部署尚未开启个人日历功能，请联系管理员在部署设置中启用 Google 日历或飞书日历。",
+                    tool_call_id,
+                )
+            turn_identity = extract_automation_turn_identity(config)
+            if turn_identity is None or turn_identity.get("continues_run_id"):
+                return _error_command(
+                    "not_automation_run",
+                    "earnings_sync 仅限个人财报日历自动任务运行期间调用。",
+                    tool_call_id,
+                )
+            from src.dalton.integrations.tracker_calendar import (
+                execute_earnings_calendar_sync,
+            )
+
+            sync_result = await execute_earnings_calendar_sync(
+                user_id=turn_identity["user_id"],
+                workspace_id=turn_identity["workspace_id"],
+                thread_id=turn_identity["thread_id"],
+                run_id=turn_identity["run_id"],
+                automation_id=turn_identity["turn_origin_automation_id"],
+                execution_id=turn_identity["automation_execution_id"],
+                plan=plan,
+                google_client=_google_cli(),
+                feishu_client=_feishu_cli(),
+            )
+            return _tool_command(sync_result, tool_call_id)
+
         # Batch 1 entry gate: personal calendar is interactive-conversation only.
         if _is_unattended_automation_turn(config):
             return _error_command(
@@ -1376,7 +1410,9 @@ def create_calendar_tools(
                 tool_call_id,
             )
 
-        enabled_providers = _enabled_calendar_providers()
+        enabled_providers = enabled_earnings_calendar_providers(
+            capabilities=effective_capabilities()
+        )
         if not enabled_providers:
             return _error_command(
                 "capability_disabled",
@@ -1614,12 +1650,22 @@ def create_calendar_tools(
                         record_touch_now=True,
                     )
                     if p == "google":
+                        raw_cals = await _google_cli().list_calendars(
+                            access_token=tok.access_token
+                        )
                         calendars.extend(
-                            await _google_cli().list_calendars(access_token=tok.access_token)
+                            filter_google_owner_calendars(raw_cals)
+                            if owner_only
+                            else raw_cals
                         )
                     else:
+                        raw_cals = await _feishu_cli().list_calendars(
+                            access_token=tok.access_token
+                        )
                         calendars.extend(
-                            await _feishu_cli().list_calendars(access_token=tok.access_token)
+                            filter_feishu_owner_calendars(raw_cals)
+                            if owner_only
+                            else raw_cals
                         )
                 except PersonalSurfaceDeniedError as exc:
                     return _error_command(
@@ -1663,6 +1709,18 @@ def create_calendar_tools(
                         "providers": target_providers,
                         "calendars": calendars,
                         "count": len(calendars),
+                        **(
+                            {
+                                "owner_only": True,
+                                "write_authorized_by_provider": {
+                                    p: is_calendar_write_authorized(connected_rows[p])
+                                    for p in target_providers
+                                    if p in connected_rows
+                                },
+                            }
+                            if owner_only
+                            else {}
+                        ),
                         **({"partial_errors": errors_by_provider} if errors_by_provider else {}),
                     },
                 ),
@@ -2926,7 +2984,9 @@ async def _execute_confirmed_calendar_write(
     }[act]
 
     # Re-verify platform capability against the approval's saved provider BEFORE consuming or calling APIs (Item 6)
-    if p not in _enabled_calendar_providers():
+    if p not in enabled_earnings_calendar_providers(
+        capabilities=effective_capabilities()
+    ):
         if approval_row.status in ("pending", "executing"):
             await db.mark_action_approval_status(
                 approval_id, "expired", caller_user_id=caller_user_id

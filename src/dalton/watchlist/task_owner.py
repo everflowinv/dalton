@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -34,9 +34,10 @@ from src.dalton.company_identity import (
     COMPANY_SYSTEM_USER_ID,
     is_company_system_user,
 )
-from src.dalton.coverage.models import row_to_company
+from src.dalton.coverage.models import infer_market, row_to_company
 from src.dalton.report_skills import report_skills
 from src.dalton.database import coverage as coverage_db
+from src.dalton.watchlist.service import normalize_tickers_input
 
 logger = logging.getLogger(__name__)
 
@@ -107,14 +108,37 @@ def isolated_watchlist_input_rel(execution_id: str | None = None) -> str:
     return f"{ISOLATED_WATCHLIST_INPUT_DIR}/{run_key}.yaml"
 
 
-def automation_uses_owner_watchlist(automation: Mapping[str, Any] | None) -> bool:
-    """Return True only for company tasks whose report skill declares ``reads_owner_watchlist``.
+def _extract_personal_earnings_calendar_binding(
+    automation: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """Return ``metadata.earnings_calendar`` for personal earnings-calendar automations, else None."""
+    if not isinstance(automation, Mapping):
+        return None
+    scope = str(automation.get("scope") or "").strip().lower()
+    user_id = str(automation.get("user_id") or "").strip()
+    if scope != "personal" or not user_id or is_company_system_user(user_id):
+        return None
+    from src.dalton.integrations.tracker_calendar import (
+        extract_earnings_calendar_binding,
+        has_earnings_calendar_binding,
+    )
 
-    Matches strictly by ``metadata.report_profile`` or skill name in ``instruction``
-    (never by task display ``name``).
+    if not has_earnings_calendar_binding(automation):
+        return None
+    return extract_earnings_calendar_binding(automation.get("metadata"))
+
+
+def automation_uses_owner_watchlist(automation: Mapping[str, Any] | None) -> bool:
+    """Return True for company owner-watchlist tasks or personal earnings-calendar tasks.
+
+    For company tasks, matches strictly by ``metadata.report_profile`` or skill name in
+    ``instruction`` (never by task display ``name``). For personal tasks, matches only
+    server-bound tasks carrying ``metadata.earnings_calendar``.
     """
     if not isinstance(automation, Mapping):
         return False
+    if _extract_personal_earnings_calendar_binding(automation) is not None:
+        return True
     scope = str(automation.get("scope") or "").strip().lower()
     user_id = str(automation.get("user_id") or "").strip()
     if scope != "company" and not is_company_system_user(user_id):
@@ -165,9 +189,10 @@ async def _check_user_standing(user_id: str) -> Literal["active", "suspended", "
 async def validate_watchlist_owner_candidate(
     user_id: str | None,
     *,
+    allowed_tiers: Collection[str] = ("admin", "internal"),
     conn: Any = None,
 ) -> WatchlistOwnerResolution:
-    """Validate that ``user_id`` is an active ``admin`` or ``internal`` human member (fail-closed)."""
+    """Validate that ``user_id`` is an active human member in ``allowed_tiers`` (fail-closed)."""
     uid = str(user_id or "").strip()
     if not uid:
         return WatchlistOwnerResolution(
@@ -198,7 +223,7 @@ async def validate_watchlist_owner_candidate(
             configured_owner_user_id=uid,
             reason="owner_check_failed",
         )
-    if tier not in ("admin", "internal"):
+    if tier not in allowed_tiers:
         return WatchlistOwnerResolution(
             owner_user_id=None,
             status="owner_inactive",
@@ -572,6 +597,25 @@ def _minimize_company_for_task_input(comp: Mapping[str, Any]) -> dict[str, Any] 
     return entry
 
 
+def render_minimal_tickers_watchlist_yaml(tickers: Sequence[str] | str) -> str:
+    """Render minimal YAML from an explicit ticker list using ``normalize_tickers_input`` and ``infer_market``."""
+    companies: list[dict[str, Any]] = []
+    for sym in normalize_tickers_input(tickers):
+        companies.append(
+            {
+                "ticker": sym,
+                "name": sym,
+                "tier": "watch",
+                "market": infer_market(sym),
+            }
+        )
+    payload = {
+        "schema_version": 1,
+        "companies": companies,
+    }
+    return yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
+
+
 async def render_minimal_owner_watchlist_yaml(
     owner_user_id: str,
     *,
@@ -615,6 +659,115 @@ async def prepare_company_task_watchlist_input(
         return TaskWatchlistPrepResult(applicable=False, status="not_applicable")
 
     eff_ws_id = str(workspace_id or automation.get("workspace_id") or "").strip() or None
+    personal_binding = _extract_personal_earnings_calendar_binding(automation)
+    if personal_binding is not None:
+        owner_uid = str(automation.get("user_id") or "").strip()
+        resolution = await validate_watchlist_owner_candidate(
+            owner_uid,
+            allowed_tiers=("admin", "internal", "external"),
+            conn=conn,
+        )
+        if not resolution.is_valid:
+            return TaskWatchlistPrepResult(
+                applicable=True,
+                status=resolution.status,
+                owner_user_id=None,
+                input_rel_path=None,
+                written=False,
+                skipped_personal_watchlist=True,
+                wake_note=(
+                    "<watchlist_owner_notice>\n"
+                    f"status: {resolution.status}\n"
+                    f"reason: {resolution.reason or resolution.status}\n"
+                    "当前账户未处于在职可用状态，本轮个人财报日历名单准备已跳过。\n"
+                    "</watchlist_owner_notice>"
+                ),
+            )
+        if backend is None and _is_company_home_workspace(eff_ws_id):
+            logger.warning(
+                "[DALTON_WATCHLIST] refusing to write personal earnings watchlist into invalid/company Home "
+                "(automation_id=%s workspace_id=%r)",
+                automation.get("automation_id"),
+                eff_ws_id,
+            )
+            return TaskWatchlistPrepResult(
+                applicable=True,
+                status="write_failed",
+                owner_user_id=owner_uid,
+                input_rel_path=None,
+                written=False,
+                skipped_personal_watchlist=True,
+                wake_note=(
+                    "<watchlist_owner_notice>\n"
+                    "status: write_failed\n"
+                    "reason: invalid_workspace\n"
+                    "任务未绑定有效的个人 Home 工作区，拒绝写入个人财报名单。\n"
+                    "</watchlist_owner_notice>"
+                ),
+            )
+        target_rel_path = isolated_watchlist_input_rel(execution_id)
+        eff_backend: Any = backend
+        try:
+            if eff_backend is None:
+                eff_backend = await _resolve_workspace_sandbox_backend(
+                    str(eff_ws_id),
+                    user_id=owner_uid,
+                    conn=conn,
+                )
+            await _prune_stale_isolated_watchlist_files(eff_backend)
+            explicit_tickers = normalize_tickers_input(personal_binding.get("tickers"))
+            if explicit_tickers:
+                yaml_text = render_minimal_tickers_watchlist_yaml(explicit_tickers)
+            else:
+                yaml_text = await render_minimal_owner_watchlist_yaml(owner_uid, conn=conn)
+            await _write_backend_text(eff_backend, target_rel_path, yaml_text)
+        except Exception as exc:
+            logger.warning(
+                "[DALTON_WATCHLIST] failed to prepare personal earnings watchlist %s for automation=%s: %s",
+                target_rel_path,
+                automation.get("automation_id"),
+                exc,
+            )
+            if eff_backend is not None:
+                try:
+                    await _remove_isolated_watchlist_file(eff_backend, target_rel_path)
+                except Exception as rm_exc:
+                    logger.debug(
+                        "[DALTON_WATCHLIST] could not remove failed file %s: %s",
+                        target_rel_path,
+                        rm_exc,
+                    )
+            return TaskWatchlistPrepResult(
+                applicable=True,
+                status="write_failed",
+                owner_user_id=owner_uid,
+                input_rel_path=None,
+                written=False,
+                skipped_personal_watchlist=True,
+                wake_note=(
+                    "<watchlist_owner_notice>\n"
+                    "status: write_failed\n"
+                    f"reason: {type(exc).__name__}\n"
+                    "本轮个人财报名单输入文件渲染或写入失败，已跳过。\n"
+                    "</watchlist_owner_notice>"
+                ),
+            )
+        return TaskWatchlistPrepResult(
+            applicable=True,
+            status="ok",
+            owner_user_id=owner_uid,
+            input_rel_path=target_rel_path,
+            written=True,
+            skipped_personal_watchlist=False,
+            wake_note=(
+                "<watchlist_input>\n"
+                f"coverage_file: {target_rel_path}\n"
+                "本轮已将个人财报同步名单写入上述本次运行专用隔离输入文件，"
+                f"技能脚本仅通过 --coverage-file {target_rel_path} 读取该隔离输入文件。\n"
+                "</watchlist_input>"
+            ),
+        )
+
     resolution = await resolve_company_task_watchlist_owner(automation, conn=conn)
 
     async def _best_effort_prune_stale(existing_backend: Any = None) -> None:

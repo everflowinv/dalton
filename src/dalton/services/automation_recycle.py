@@ -1184,6 +1184,19 @@ async def rollback_automation(
 
             snap_custom = custom_model_names(dict(pref_bag)) if pref_bag else frozenset()
             snapshot = _require_complete_snapshot(raw_snapshot, custom_models=snap_custom)
+            from src.dalton.integrations.tracker_calendar import (
+                guard_earnings_calendar_binding_write,
+            )
+
+            preserved_binding_fields = guard_earnings_calendar_binding_write(
+                existing=row,
+                candidate=snapshot,
+                mode="rollback",
+            )
+            if preserved_binding_fields:
+                for _k in ("name", "instruction", "workspace_id"):
+                    if _k in preserved_binding_fields:
+                        snapshot[_k] = preserved_binding_fields[_k]
             if snapshot.get("llm_model"):
                 await assert_model_not_retired_under_lock(
                     db,

@@ -313,10 +313,11 @@ async def test_prepare_isolated_per_run_file_strips_personal_fields_and_cleans_s
         "check_team_member_status_live",
         create_autospec(task_owner.check_team_member_status_live, return_value="active"),
     )
+    real_standing = task_owner._check_user_standing
     monkeypatch.setattr(
         task_owner,
         "_check_user_standing",
-        create_autospec(task_owner._check_user_standing, return_value="active"),
+        create_autospec(real_standing, return_value="active"),
     )
     sample_rows = [
         {
@@ -946,3 +947,109 @@ def test_cos_tool_and_prompt_gate_industry_weekly_radar_on_declared_report_skill
         assert "行业周报" not in PromptLoader().render("components/chief_of_staff.md.j2")
     finally:
         report_skills_mod.clear_report_skills_cache()
+
+
+@pytest.mark.asyncio
+async def test_personal_earnings_calendar_watchlist_supports_external_explicit_tickers_and_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ext_user = "ext-user-earn-1"
+    home_ws = "33333333-3333-4333-8333-333333333333"
+    monkeypatch.setattr(
+        task_owner,
+        "get_user_tier",
+        create_autospec(task_owner.get_user_tier, return_value="external"),
+    )
+    monkeypatch.setattr(
+        task_owner,
+        "check_team_member_status_live",
+        create_autospec(task_owner.check_team_member_status_live, return_value="active"),
+    )
+    real_standing = task_owner._check_user_standing
+    monkeypatch.setattr(
+        task_owner,
+        "_check_user_standing",
+        create_autospec(real_standing, return_value="active"),
+    )
+
+    # 1. Explicit tickers -> normalized via normalize_tickers_input & markets inferred via infer_market
+    explicit_auto = {
+        "automation_id": "44444444-4444-4444-8444-444444444444",
+        "user_id": ext_user,
+        "scope": "personal",
+        "name": "dalton-my-earnings-calendar",
+        "workspace_id": home_ws,
+        "instruction": "读取并执行 dalton-earnings-calendar-sync 技能",
+        "metadata": {
+            "earnings_calendar": {
+                "provider": "google",
+                "calendar_id": "cal-ext-1",
+                "tickers": [" aapl ", "0700.hk", "600519.ss", "AAPL"],
+            }
+        },
+    }
+    assert task_owner.automation_uses_owner_watchlist(explicit_auto) is True
+    backend_explicit = _MemoryBackend()
+    res_explicit = await task_owner.prepare_company_task_watchlist_input(
+        explicit_auto,
+        workspace_id=home_ws,
+        execution_id="exec-ext-1",
+        backend=backend_explicit,
+    )
+    assert res_explicit.applicable is True
+    assert res_explicit.status == "ok"
+    assert res_explicit.written is True
+    assert res_explicit.input_rel_path == "state/watchlist_input/exec-ext-1.yaml"
+    parsed_explicit = yaml.safe_load(backend_explicit.files[res_explicit.input_rel_path])
+    assert [(c["ticker"], c["market"]) for c in parsed_explicit["companies"]] == [
+        ("AAPL", "US"),
+        ("0700.HK", "HK"),
+        ("600519.SS", "CN"),
+    ]
+
+    # 2. Empty tickers -> dynamically reads external member's own dalton_coverage rows
+    coverage_rows = [
+        {"ticker": "MSFT", "name": "Microsoft", "tier": "core", "market": "US"},
+        {"ticker": "09988.HK", "name": "Alibaba", "tier": "watch", "market": "HK"},
+    ]
+    list_cov = create_autospec(coverage_db.list_coverage_rows, return_value=coverage_rows)
+    monkeypatch.setattr(coverage_db, "list_coverage_rows", list_cov)
+    dynamic_auto = {
+        **explicit_auto,
+        "metadata": {
+            "earnings_calendar": {
+                "provider": "feishu",
+                "calendar_id": "cal-ext-feishu",
+                "tickers": [],
+            }
+        },
+    }
+    backend_dyn = _MemoryBackend()
+    res_dyn = await task_owner.prepare_company_task_watchlist_input(
+        dynamic_auto,
+        workspace_id=home_ws,
+        execution_id="exec-ext-2",
+        backend=backend_dyn,
+    )
+    assert res_dyn.status == "ok"
+    assert res_dyn.written is True
+    list_cov.assert_awaited_once_with(ext_user, conn=None)
+    parsed_dyn = yaml.safe_load(backend_dyn.files[res_dyn.input_rel_path])
+    assert [c["ticker"] for c in parsed_dyn["companies"]] == ["MSFT", "09988.HK"]
+
+    # 3. Suspended external user -> owner_inactive and skips writing
+    monkeypatch.setattr(
+        task_owner,
+        "_check_user_standing",
+        create_autospec(real_standing, return_value="suspended"),
+    )
+    backend_susp = _MemoryBackend()
+    res_susp = await task_owner.prepare_company_task_watchlist_input(
+        explicit_auto,
+        workspace_id=home_ws,
+        execution_id="exec-ext-3",
+        backend=backend_susp,
+    )
+    assert res_susp.status == "owner_inactive"
+    assert res_susp.written is False
+    assert backend_susp.files == {}

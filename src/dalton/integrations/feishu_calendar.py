@@ -508,32 +508,39 @@ class FeishuCalendarClient:
         page_size: int = 50,
         page_token: str | None = None,
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"page_size": max(50, min(int(page_size), 1000))}
-        if page_token:
-            params["page_token"] = page_token
-        data = await self._request(
-            "GET",
-            "/calendars",
-            access_token=access_token,
-            operation="list_calendars",
-            params=params,
-        )
-        items = data.get("calendar_list") or []
         calendars: list[dict[str, Any]] = []
-        if isinstance(items, list):
-            for item in items:
-                if not isinstance(item, Mapping):
-                    continue
-                calendars.append(
-                    {
-                        "provider": "feishu",
-                        "provider_label": "[飞书日历]",
-                        "calendar_id": str(item.get("calendar_id") or ""),
-                        "summary": str(item.get("summary") or ""),
-                        "primary": str(item.get("type") or "") == "primary",
-                        "role": item.get("role"),
-                    }
-                )
+        cursor: str | None = page_token
+        max_pages = 1 if page_token is not None else 5
+        for _ in range(max_pages):
+            params: dict[str, Any] = {"page_size": max(50, min(int(page_size), 1000))}
+            if cursor:
+                params["page_token"] = cursor
+            data = await self._request(
+                "GET",
+                "/calendars",
+                access_token=access_token,
+                operation="list_calendars",
+                params=params,
+            )
+            items = data.get("calendar_list") or []
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, Mapping):
+                        continue
+                    calendars.append(
+                        {
+                            "provider": "feishu",
+                            "provider_label": "[飞书日历]",
+                            "calendar_id": str(item.get("calendar_id") or ""),
+                            "summary": str(item.get("summary") or ""),
+                            "primary": str(item.get("type") or "") == "primary",
+                            "role": item.get("role"),
+                        }
+                    )
+            next_tok = str(data.get("page_token") or "").strip() or None
+            if not data.get("has_more") or not next_tok:
+                break
+            cursor = next_tok
         return calendars
 
     async def list_events_page(
@@ -1225,6 +1232,212 @@ def classify_feishu_write_error(
     return None
 
 
+# ---------------------------------------------------------------------------
+# Earnings calendar per-user adapter (Calendar v4 owner filter/check + ops)
+# ---------------------------------------------------------------------------
+
+FEISHU_EARNINGS_REQUIRED_SCOPES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        scope
+        for action in ("list_calendars", "list_events", "create_event", "delete_event")
+        for scope in feishu_required_scopes_for(action)
+    )
+)
+
+
+def build_feishu_earnings_idempotency_key(
+    *,
+    automation_id: str,
+    calendar_id: str,
+    ticker: str,
+    day_str: str,
+    timing: str,
+) -> str:
+    """Build a deterministic Feishu Calendar v4 idempotency key for one earnings slot."""
+    raw = f"dalton-earn:{automation_id.lower()}:{calendar_id}:{ticker}:{day_str}:{timing}"
+    return f"dearn-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:32]}"
+
+
+def is_feishu_owner_calendar(cal: Mapping[str, Any]) -> bool:
+    """Return True iff Feishu Calendar v4 reports ``role == "owner"``."""
+    return str(cal.get("role") or "").strip().lower() == "owner"
+
+
+def filter_feishu_owner_calendars(
+    calendars: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only Feishu calendars owned by the authenticated user (``role == "owner"``)."""
+    return [dict(c) for c in calendars if isinstance(c, Mapping) and is_feishu_owner_calendar(c)]
+
+
+async def list_feishu_owner_calendars(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+) -> list[dict[str, Any]]:
+    """List only Feishu calendars owned by the authenticated user via Calendar v4."""
+    return filter_feishu_owner_calendars(
+        await client.list_calendars(access_token=access_token)
+    )
+
+
+async def verify_feishu_calendar_owner(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+) -> dict[str, Any] | None:
+    """Return the owned Feishu calendar entry iff ``calendar_id`` has ``role == "owner"``."""
+    target = str(calendar_id or "").strip()
+    if not target:
+        return None
+    owned = await list_feishu_owner_calendars(client, access_token=access_token)
+    for cal in owned:
+        cid = str(cal.get("calendar_id") or "").strip()
+        if cid == target or (target == "primary" and bool(cal.get("primary"))):
+            return cal
+    return None
+
+
+async def feishu_earnings_list_events(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    time_min: str,
+    time_max: str,
+    tz_name: str,
+    query: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List normalized events from a Feishu calendar via Calendar v4 ``list_events_page``."""
+    collected: list[dict[str, Any]] = []
+    page_token: str | None = None
+    q_low = str(query or "").strip().lower()
+    for _ in range(10):
+        page = await client.list_events_page(
+            access_token=access_token,
+            calendar_id=calendar_id,
+            start_time=time_min,
+            end_time=time_max,
+            tz_name=tz_name,
+            page_size=max(50, min(int(limit), 500)),
+            page_token=page_token,
+        )
+        for item in page.get("items") or []:
+            if not isinstance(item, Mapping):
+                continue
+            if q_low and (
+                q_low not in str(item.get("summary") or "").lower()
+                and q_low not in str(item.get("description") or "").lower()
+            ):
+                continue
+            ev_id = str(item.get("event_id") or item.get("id") or "").strip()
+            if not ev_id:
+                continue
+            collected.append({**dict(item), "event_id": ev_id, "id": ev_id})
+            if len(collected) >= limit:
+                break
+        if len(collected) >= limit:
+            break
+        next_tok = str(page.get("page_token") or "").strip() or None
+        if not page.get("has_more") or not next_tok:
+            break
+        page_token = next_tok
+    return collected[:limit]
+
+
+async def feishu_earnings_get_event(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    event_id: str,
+    tz_name: str = "UTC",
+) -> dict[str, Any] | None:
+    """Fetch one Feishu Calendar event via Calendar v4, returning ``None`` on 404/410."""
+    try:
+        ev = await client.get_event(
+            access_token=access_token,
+            calendar_id=calendar_id,
+            event_id=event_id,
+            tz_name=tz_name,
+        )
+    except FeishuCalendarAPIError as exc:
+        if exc.status_code in (404, 410):
+            return None
+        raise
+    ev_id = str(ev.get("event_id") or ev.get("id") or "").strip()
+    if not ev_id:
+        return None
+    return {**dict(ev), "event_id": ev_id, "id": ev_id}
+
+
+async def feishu_earnings_create_event(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    summary: str,
+    description: str,
+    start: Mapping[str, str],
+    end: Mapping[str, str],
+    tz_name: str,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    """Create a silent, attendee-free earnings event on Feishu via ``execute_feishu_calendar_write``."""
+    is_all_day = "date" in start
+    ev_tz = str(start.get("timeZone") or tz_name or "UTC")
+    body = build_feishu_event_body(
+        summary=summary,
+        description=description,
+        start_time=start["date"] if is_all_day else start["dateTime"],
+        end_time=end["date"] if is_all_day else end["dateTime"],
+        tz_name=ev_tz,
+        all_day=is_all_day,
+        need_notification=False,
+    )
+    res = await execute_feishu_calendar_write(
+        client,
+        action="create_event",
+        access_token=access_token,
+        calendar_id=calendar_id,
+        event_id=None,
+        write_payload=body,
+        attendees=None,
+        tz_name=ev_tz,
+        idempotency_key=idempotency_key,
+        requires_second_confirm=False,
+    )
+    ev = res.get("event") if isinstance(res.get("event"), Mapping) else {}
+    ev_id = str(ev.get("event_id") or ev.get("id") or "").strip()
+    if not ev_id:
+        raise FeishuCalendarAPIError("Feishu Calendar API created event missing event ID.")
+    return {**dict(ev), "event_id": ev_id, "id": ev_id}
+
+
+async def feishu_earnings_delete_event(
+    client: FeishuCalendarClientProtocol,
+    *,
+    access_token: str,
+    calendar_id: str,
+    event_id: str,
+) -> dict[str, Any]:
+    """Silently delete a Feishu Calendar event via ``execute_feishu_calendar_write``."""
+    return await execute_feishu_calendar_write(
+        client,
+        action="delete_event",
+        access_token=access_token,
+        calendar_id=calendar_id,
+        event_id=event_id,
+        write_payload={},
+        attendees=None,
+        tz_name="UTC",
+        idempotency_key="",
+        requires_second_confirm=False,
+    )
+
+
 _default_feishu_calendar_client: FeishuCalendarClientProtocol | None = None
 
 
@@ -1243,6 +1456,7 @@ __all__ = [
     "FEISHU_APP_WRITE_PERMISSION_MISSING_OAUTH_MESSAGE_ZH",
     "FEISHU_CALENDAR_DISPLAY_NAME",
     "FEISHU_CALENDAR_V4_BASE",
+    "FEISHU_EARNINGS_REQUIRED_SCOPES",
     "FEISHU_OAUTH_APP_PERMISSION_ERRORS",
     "FEISHU_USER_SCOPE_MISSING_CODES",
     "FEISHU_USER_WRITE_SCOPE_MISSING_MESSAGE_EN",
@@ -1253,19 +1467,28 @@ __all__ = [
     "FeishuCalendarAPIError",
     "FeishuCalendarClient",
     "FeishuCalendarClientProtocol",
+    "build_feishu_earnings_idempotency_key",
     "build_feishu_event_body",
     "build_feishu_write_spec",
     "classify_feishu_calendar_oauth_error",
     "classify_feishu_write_error",
     "execute_feishu_calendar_write",
+    "feishu_earnings_create_event",
+    "feishu_earnings_delete_event",
+    "feishu_earnings_get_event",
+    "feishu_earnings_list_events",
     "feishu_event_version_marker",
     "feishu_reconcile_window_hints",
     "feishu_remote_event_matches_approved_update",
     "feishu_required_scopes_for",
     "fetch_feishu_event",
+    "filter_feishu_owner_calendars",
     "get_feishu_calendar_client",
     "is_feishu_event_self_organized",
+    "is_feishu_owner_calendar",
     "list_feishu_events_for_reconcile",
+    "list_feishu_owner_calendars",
     "normalize_feishu_event",
     "validate_feishu_write_fields",
+    "verify_feishu_calendar_owner",
 ]
