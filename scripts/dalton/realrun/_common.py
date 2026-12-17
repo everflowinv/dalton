@@ -256,7 +256,7 @@ _EMAIL_PATTERN = re.compile(
     r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
 )
 
-_SETTINGS_BUDGET_RE = re.compile(r"(?:PUT\s+)?/api/v1/dalton/budget")
+_SETTINGS_BUDGET_RE = re.compile(r"check_env\.upsert_test_daily_cap_usd")
 _KNOWLEDGE_AGENDA_RE = re.compile(
     r"(?:(?:POST|PUT)\s+)?/api/v1/dalton/knowledge/[^/\s]+/agenda(?:/(?:import|items))?|dalton_agenda_(?:note|update)"
 )
@@ -406,7 +406,7 @@ def _validate_entry_point_for_kind(
     if kind == "settings_api_budget":
         if not _SETTINGS_BUDGET_RE.fullmatch(ep):
             raise ValueError(
-                f"Synthetic kind 'settings_api_budget' requires exact entry_point 'PUT /api/v1/dalton/budget', got: {ep!r}"
+                f"Synthetic kind 'settings_api_budget' requires exact entry_point 'check_env.upsert_test_daily_cap_usd', got: {ep!r}"
             )
     elif kind == "knowledge_api_agenda":
         if not _KNOWLEDGE_AGENDA_RE.fullmatch(ep):

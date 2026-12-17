@@ -18,8 +18,9 @@ from typing import Any, Literal, Type
 from pydantic import BaseModel, ValidationError
 
 from src.dalton.budget.port import (
-    format_daily_budget_exhausted_message,
+    format_daily_limit_cooldown_message,
     format_task_cap_exhausted_message,
+    resolve_daily_limit_cooldown_locale,
 )
 from src.dalton.budget.service import (
     _is_subscription_model,
@@ -1252,6 +1253,7 @@ async def _check_cash_budget_admission(
     """Verify daily cash budget (and optional scoped task cap) before sending a cash LLM call."""
     floor_usd = Decimal(str(BUDGET_ADMISSION_FLOOR_USD))
 
+    daily_exhausted = False
     async with get_db_connection() as conn:
         async with conn.transaction():
             summary = await reconcile_and_summarize_day(conn, user_id)
@@ -1263,14 +1265,8 @@ async def _check_cash_budget_admission(
 
             effective_floor = min(floor_usd, cap_usd) if cap_usd > Decimal("0") else floor_usd
             if not configured or available <= Decimal("0") or available < effective_floor:
-                settled_total = decs["settled_usd"] + decs["unreserved_usage_usd"]
-                open_total = decs["open_reserved_usd"] + decs["expired_conservative_usd"]
-                msg = format_daily_budget_exhausted_message(
-                    cap_usd, settled_total, open_total, configured=configured
-                )
-                return False, "budget_exhausted", msg
-
-            if thread_id or workspace_id:
+                daily_exhausted = True
+            elif thread_id or workspace_id:
                 cfg = await resolve_user_budget_config(conn, user_id)
                 task_cap = await resolve_effective_task_cap(
                     conn,
@@ -1290,6 +1286,10 @@ async def _check_cash_budget_admission(
                     if task_cap <= Decimal("0") or task_spent >= task_cap:
                         msg = format_task_cap_exhausted_message(task_cap, task_spent)
                         return False, "task_cap_exhausted", msg
+
+    if daily_exhausted:
+        locale = await resolve_daily_limit_cooldown_locale(user_id)
+        return False, "budget_exhausted", format_daily_limit_cooldown_message(locale)
 
     return True, None, None
 

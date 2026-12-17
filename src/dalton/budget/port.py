@@ -21,30 +21,46 @@ from src.dalton.database.budget import (
     resolve_effective_task_cap,
 )
 from src.dalton.budget_constants import BUDGET_LEASE_TTL_SECONDS, BUDGET_RESERVE_CHUNK_USD
+from src.dalton.user_locale import (
+    card_locale_code,
+    default_user_locale,
+    resolve_user_locale,
+)
 from harness.agent.middleware.credit_gate import LeaseVerdict
 from src.server.database.pool import get_db_connection
 from src.server.database.runs import credit_ledger
 
 logger = logging.getLogger(__name__)
 
+_DAILY_LIMIT_COOLDOWN_ZH = (
+    "今日剩余额度不足以开启新一轮对话，额度于每日 00:00（部署时区）重算。如需调整请联系管理员。"
+)
+_DAILY_LIMIT_COOLDOWN_EN = (
+    "Insufficient remaining daily quota to start a new turn. "
+    "Quota resets daily at 00:00 (deployment timezone). "
+    "Contact an administrator to adjust your limit."
+)
 
-def format_daily_budget_exhausted_message(
-    cap_usd: Decimal,
-    settled_usd: Decimal,
-    open_reserved_usd: Decimal,
-    configured: bool = True,
-) -> str:
-    if not configured and cap_usd <= 0:
-        return (
-            "未设置日预算（当前按 $0.00 拒绝）。"
-            "请前往 设置 → 用量与预算 填写每日美元上限后再发起研究任务。"
+
+def format_daily_limit_cooldown_message(locale: str | None = None) -> str:
+    """Return the unified single-sentence bilingual cooldown notice for daily limit blocks."""
+    chosen = locale if locale is not None else (default_user_locale() or "en-US")
+    if card_locale_code(chosen) == "zh":
+        return _DAILY_LIMIT_COOLDOWN_ZH
+    return _DAILY_LIMIT_COOLDOWN_EN
+
+
+async def resolve_daily_limit_cooldown_locale(user_id: str) -> str:
+    """Resolve the user's saved account locale on the daily-limit denial slow path."""
+    try:
+        return await resolve_user_locale(user_id)
+    except Exception as exc:
+        logger.warning(
+            "[DaltonBudget] failed to resolve user locale for %s, falling back to default: %s",
+            user_id,
+            exc,
         )
-    return (
-        f"今日预算 ${cap_usd:.2f} 已用完（已结算 ${settled_usd:.2f}，"
-        f"未结算预留 ${open_reserved_usd:.2f}）。"
-        "订阅模型不占现金额度，但本轮的子智能体和后台任务使用现金模型。"
-        "可在 设置 → 用量与预算 调高额度，或等每日 00:00（部署时区）重置。"
-    )
+        return default_user_locale() or "en-US"
 
 
 def format_task_cap_exhausted_message(task_cap_usd: Decimal, used_usd: Decimal) -> str:
@@ -128,7 +144,7 @@ class LocalBudgetPort:
             forced_budget_day: date | None = None,
             *,
             allow_cross_day_retry: bool = True,
-        ) -> tuple[Optional[LeaseVerdict], date | None]:
+        ) -> tuple[Optional[LeaseVerdict], date | None, bool]:
             target_day = (
                 forced_budget_day
                 if forced_budget_day is not None
@@ -179,7 +195,7 @@ class LocalBudgetPort:
                         and (is_unattended_fallback or probed_unattended)
                     ):
                         if allow_cross_day_retry:
-                            return None, probed_day
+                            return None, probed_day, False
                         summary = await reconcile_and_summarize_day(
                             db_conn, user_id, budget_day=probed_day
                         )
@@ -397,6 +413,7 @@ class LocalBudgetPort:
                         generation=generation,
                     ),
                     None,
+                    False,
                 )
 
             # Denied: never stamp is_unattended_fallback=TRUE and never leave a phantom $0 row.
@@ -412,6 +429,7 @@ class LocalBudgetPort:
                         (spent_usd_reported, run_ref),
                     )
 
+            needs_daily_cooldown_msg = False
             spent_reported_out = float(others + this_floor)
             if (
                 task_left is not None
@@ -445,14 +463,8 @@ class LocalBudgetPort:
                 spent_reported_out = float(unattended_others + this_floor)
             else:
                 q_type = "dalton_daily_budget"
-                settled_total = decs["settled_usd"] + decs["unreserved_usage_usd"]
-                open_total = decs["open_reserved_usd"] + decs["expired_conservative_usd"]
-                msg = format_daily_budget_exhausted_message(
-                    daily_cap,
-                    settled_total,
-                    open_total,
-                    configured=bool(summary.get("configured", True)),
-                )
+                needs_daily_cooldown_msg = True
+                msg = ""
                 cap_val = float(daily_cap)
 
             quota_payload: dict[str, Any] = {
@@ -501,26 +513,38 @@ class LocalBudgetPort:
                     quota=quota_payload,
                 ),
                 None,
+                needs_daily_cooldown_msg,
             )
 
         try:
+            verdict: Optional[LeaseVerdict] = None
+            needs_daily_cooldown_msg = False
             if conn is not None:
-                verdict, _ = await _run_in_tx(conn, allow_cross_day_retry=False)
-                return verdict
+                verdict, _, needs_daily_cooldown_msg = await _run_in_tx(
+                    conn, allow_cross_day_retry=False
+                )
+            else:
+                forced_day: date | None = None
+                for attempt in range(2):
+                    async with get_db_connection() as db_conn:
+                        async with db_conn.transaction():
+                            verdict, retry_day, needs_daily_cooldown_msg = await _run_in_tx(
+                                db_conn,
+                                forced_budget_day=forced_day,
+                                allow_cross_day_retry=(attempt == 0),
+                            )
+                            if retry_day is None:
+                                break
+                            forced_day = retry_day
 
-            forced_day: date | None = None
-            for attempt in range(2):
-                async with get_db_connection() as db_conn:
-                    async with db_conn.transaction():
-                        verdict, retry_day = await _run_in_tx(
-                            db_conn,
-                            forced_budget_day=forced_day,
-                            allow_cross_day_retry=(attempt == 0),
-                        )
-                        if retry_day is None:
-                            return verdict
-                        forced_day = retry_day
-            return None
+            if (
+                verdict is not None
+                and needs_daily_cooldown_msg
+                and verdict.quota is not None
+            ):
+                locale = await resolve_daily_limit_cooldown_locale(user_id)
+                verdict.quota["message"] = format_daily_limit_cooldown_message(locale)
+            return verdict
         except Exception as exc:
             logger.error("[DaltonBudget] acquire failed for run_ref=%s: %s", run_ref, exc, exc_info=True)
             return None

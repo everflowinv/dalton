@@ -628,14 +628,27 @@ describe('publicConfig runtime loading and fallback', () => {
     vi.stubEnv('VITE_DALTON_UI', 'true');
     publicConfig.resetDaltonPublicConfig();
 
-    const dalton = buildCreditPauseState(
+    const daltonOss = buildCreditPauseState(
       { type: 'credit_pause', message: 'Quota reached' },
       'int-2',
     );
-    expect(dalton.links).toEqual([
+    expect(daltonOss.links).toEqual([
       {
         label: '调整日预算',
         labelKey: 'dalton.budget.adjust',
+        url: '/settings?tab=budget#dalton-budget',
+      },
+    ]);
+
+    publicConfig.applyDaltonPublicConfig({ auth_mode: 'local' });
+    const daltonMultiUser = buildCreditPauseState(
+      { type: 'credit_pause', message: 'Quota reached' },
+      'int-3',
+    );
+    expect(daltonMultiUser.links).toEqual([
+      {
+        label: 'View usage',
+        labelKey: 'chat.errorLinkViewUsage',
         url: '/settings?tab=budget#dalton-budget',
       },
     ]);

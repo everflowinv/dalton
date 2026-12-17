@@ -210,14 +210,30 @@ def _fake_db(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, Any]], t
     async def _fetch(conn: Any, user_id: str) -> dict[str, Any] | None:
         return rows.get(user_id)
 
-    async def _upsert(user_id, daily_cap_usd, default_task_cap_usd, unattended_cash_daily_cap_usd=budget_service._UNSET):
+    async def _upsert(
+        user_id,
+        daily_cap_usd,
+        default_task_cap_usd,
+        unattended_cash_daily_cap_usd=budget_service._UNSET,
+        notional_daily_cap_usd=budget_service._UNSET,
+        *,
+        conn=None,
+    ):
+        _ = conn
         # Same contract as the SQL: unsent fields keep the saved value (NULL on a new row).
         row = rows.setdefault(
             user_id,
-            {"user_id": user_id, "daily_cap_usd": None, "default_task_cap_usd": None, "unattended_cash_daily_cap_usd": None},
+            {
+                "user_id": user_id,
+                "daily_cap_usd": None,
+                "notional_daily_cap_usd": None,
+                "default_task_cap_usd": None,
+                "unattended_cash_daily_cap_usd": None,
+            },
         )
         for name, value in (
             ("daily_cap_usd", daily_cap_usd),
+            ("notional_daily_cap_usd", notional_daily_cap_usd),
             ("default_task_cap_usd", default_task_cap_usd),
             ("unattended_cash_daily_cap_usd", unattended_cash_daily_cap_usd),
         ):
@@ -290,24 +306,30 @@ async def test_explicit_null_clears_personal_daily_cap_and_follows_team_default(
     team_cap: list[Decimal | None] = [Decimal("40")]
     _fake_db(monkeypatch, rows, team_cap)
 
-    # First verify router distinguishes explicit null from omitted field.
+    # First verify router distinguishes explicit null from omitted field in single-user OSS mode.
+    from src.server.utils.api import note_caller
+
+    oss_request = _request()
+    note_caller(oss_request, "local-dev-user", "session")
     with ExitStack() as stack:
-        save = _patches(stack, catalog_admin=False)
+        save = _patches(stack, catalog_admin=False, auth_enabled=False)
         await update_budget_endpoint(
             BudgetSettingsUpdateRequest.model_validate({"daily_cap_usd": None}),
             "m-2",
-            _request(),
-            _bearer(),
+            oss_request,
+            None,
         )
         assert save.call_args.kwargs["daily_cap_usd"] is None
+        assert save.call_args.kwargs["notional_daily_cap_usd"] is budget_service._UNSET
 
         await update_budget_endpoint(
             BudgetSettingsUpdateRequest.model_validate({"default_task_cap_usd": 3.0}),
             "m-2",
-            _request(),
-            _bearer(),
+            oss_request,
+            None,
         )
         assert save.call_args.kwargs["daily_cap_usd"] is budget_service._UNSET
+        assert save.call_args.kwargs["notional_daily_cap_usd"] is budget_service._UNSET
 
     # Service layer: save personal cap, then clear it with explicit None.
     await budget_service.save_budget_settings("m-2", daily_cap_usd=25.0)
@@ -347,7 +369,7 @@ async def test_budget_save_errors_return_structured_code_without_raw_exception_t
         save.side_effect = AsyncMock(side_effect=ValueError("secret internal stack hint"))
         with pytest.raises(HTTPException) as exc:
             await update_budget_endpoint(
-                BudgetSettingsUpdateRequest(daily_cap_usd=10.0),
+                BudgetSettingsUpdateRequest(default_task_cap_usd=10.0),
                 "u-1",
                 _request(),
                 _bearer(),
@@ -371,3 +393,162 @@ async def test_budget_save_errors_return_structured_code_without_raw_exception_t
     assert exc.value.status_code == 503
     assert exc.value.detail["code"] == "encryption_key_unconfigured"
     assert "missing key detail" not in str(exc.value.detail)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"daily_cap_usd": 20.0},
+        {"daily_cap_usd": None},
+        {"notional_daily_cap_usd": 50.0},
+        {"notional_daily_cap_usd": None},
+    ],
+)
+async def test_multi_user_personal_budget_put_refuses_daily_limits_with_403(
+    payload: dict[str, Any],
+) -> None:
+    """In multi-user mode, personal PUT /api/v1/dalton/budget rejects both daily limits with 403 admin_required."""
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=True, auth_enabled=True)
+        with pytest.raises(HTTPException) as exc:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest.model_validate(payload),
+                "u-1",
+                _request(),
+                _bearer(),
+            )
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "admin_required"
+    save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_single_user_oss_budget_put_allows_owner_session_and_refuses_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Single-user OSS mode allows local owner web session to set daily_cap_usd and notional_daily_cap_usd,
+    refuses non-web callers, and get_budget_settings exposes notional_daily_cap_usd and admission_floor_usd."""
+    from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
+    from src.server.utils.api import note_caller
+
+    # Non-web caller in single-user OSS mode is refused with 403 session_auth_required
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=False, auth_enabled=False)
+        with pytest.raises(HTTPException) as exc:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest(notional_daily_cap_usd=15.0),
+                "local-dev-user",
+                _request({"X-Service-Token": "svc"}),
+                None,
+            )
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "session_auth_required"
+    save.assert_not_called()
+
+    # Local owner web session succeeds
+    owner_req = _request()
+    note_caller(owner_req, "local-dev-user", "session")
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=False, auth_enabled=False)
+        await update_budget_endpoint(
+            BudgetSettingsUpdateRequest(daily_cap_usd=25.0, notional_daily_cap_usd=80.0),
+            "local-dev-user",
+            owner_req,
+            None,
+        )
+    assert save.call_args.kwargs["daily_cap_usd"] == 25.0
+    assert save.call_args.kwargs["notional_daily_cap_usd"] == 80.0
+
+    # Service layer round-trip for notional_daily_cap_usd and admission_floor_usd
+    rows: dict[str, dict[str, Any]] = {}
+    team_cap: list[Decimal] = [Decimal("40")]
+    _fake_db(monkeypatch, rows, team_cap)
+
+    saved = await budget_service.save_budget_settings("m-1", notional_daily_cap_usd=12.5)
+    assert saved["notional_daily_cap_usd"] == 12.5
+    assert saved["admission_floor_usd"] == float(BUDGET_ADMISSION_FLOOR_USD)
+    assert rows["m-1"]["notional_daily_cap_usd"] == Decimal("12.5")
+
+    cleared = await budget_service.save_budget_settings("m-1", notional_daily_cap_usd=None)
+    assert cleared["notional_daily_cap_usd"] is None
+    assert rows["m-1"]["notional_daily_cap_usd"] is None
+
+
+@pytest.mark.asyncio
+async def test_shared_daily_cap_validation_and_personal_route_422(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared normalize_daily_cap_usd quantizes to 6 decimals and rejects overflow and underflow with 422."""
+    from src.dalton.budget.service import (
+        BudgetCapValidationError,
+        normalize_daily_cap_usd,
+    )
+    from src.server.utils.api import note_caller
+
+    assert normalize_daily_cap_usd(None, field_name="daily_cap_usd", is_set=False) is budget_service._UNSET
+    assert normalize_daily_cap_usd(None, field_name="daily_cap_usd", is_set=True) is None
+    assert normalize_daily_cap_usd(0.0, field_name="daily_cap_usd") == Decimal("0.000000")
+    assert normalize_daily_cap_usd(0.0123456, field_name="daily_cap_usd") == Decimal("0.012346")
+
+    with pytest.raises(BudgetCapValidationError) as exc_small:
+        normalize_daily_cap_usd(0.0000004, field_name="notional_daily_cap_usd")
+    assert exc_small.value.code == "budget_cap_too_small"
+    assert exc_small.value.message == (
+        "notional_daily_cap_usd is below the minimum of $0.000001."
+    )
+
+    for huge in (999999.9999999, 1e22, 1e308):
+        with pytest.raises(BudgetCapValidationError) as exc_large:
+            normalize_daily_cap_usd(huge, field_name="daily_cap_usd")
+        assert exc_large.value.code == "budget_cap_too_large"
+
+    for invalid in (False, -1, float("inf"), float("nan")):
+        with pytest.raises(BudgetCapValidationError) as exc_invalid:
+            normalize_daily_cap_usd(invalid, field_name="daily_cap_usd")
+        assert exc_invalid.value.code == "invalid_budget_value"
+
+    # Personal PUT /budget in single-user OSS mode surfaces BudgetCapValidationError as HTTP 422
+    rows: dict[str, dict[str, Any]] = {}
+    _fake_db(monkeypatch, rows, [Decimal("40")])
+    owner_req = _request()
+    note_caller(owner_req, "local-dev-user", "session")
+    with ExitStack() as stack:
+        _patches(stack, catalog_admin=False, auth_enabled=False)
+        stack.enter_context(
+            patch.object(dalton_router, "save_budget_settings", budget_service.save_budget_settings)
+        )
+        with pytest.raises(HTTPException) as exc_422_small:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest(daily_cap_usd=0.0000004),
+                "local-dev-user",
+                owner_req,
+                None,
+            )
+        assert exc_422_small.value.status_code == 422
+        assert exc_422_small.value.detail == {
+            "code": "budget_cap_too_small",
+            "message": "daily_cap_usd is below the minimum of $0.000001.",
+        }
+
+        for huge in (1_000_000.0, 1e22, 1e308):
+            with pytest.raises(HTTPException) as exc_422_large:
+                await update_budget_endpoint(
+                    BudgetSettingsUpdateRequest(notional_daily_cap_usd=huge),
+                    "local-dev-user",
+                    owner_req,
+                    None,
+                )
+            assert exc_422_large.value.status_code == 422
+            assert exc_422_large.value.detail["code"] == "budget_cap_too_large"
+
+        for bad in (False, -1):
+            with pytest.raises(HTTPException) as exc_422_bad:
+                await update_budget_endpoint(
+                    BudgetSettingsUpdateRequest(daily_cap_usd=bad),
+                    "local-dev-user",
+                    owner_req,
+                    None,
+                )
+            assert exc_422_bad.value.status_code == 422
+            assert exc_422_bad.value.detail["code"] == "invalid_budget_value"

@@ -34,7 +34,7 @@ async def fetch_budget_config(conn: Any, user_id: str) -> dict[str, Any] | None:
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
-            SELECT user_id, daily_cap_usd, default_task_cap_usd,
+            SELECT user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
                    unattended_cash_daily_cap_usd, updated_at
             FROM dalton_budget_config
             WHERE user_id = %s
@@ -49,29 +49,33 @@ async def upsert_budget_config(
     daily_cap_usd: Any,
     default_task_cap_usd: Any,
     unattended_cash_daily_cap_usd: Any = _UNSET,
+    notional_daily_cap_usd: Any = _UNSET,
+    *,
+    conn: Any = None,
 ) -> dict[str, Any]:
     """Write the budget fields that were passed; a field passed as ``_UNSET`` keeps
     its saved value (NULL on a new row), so concurrent saves of different fields
     do not overwrite each other."""
     fields = {
         "daily_cap_usd": daily_cap_usd,
+        "notional_daily_cap_usd": notional_daily_cap_usd,
         "default_task_cap_usd": default_task_cap_usd,
         "unattended_cash_daily_cap_usd": unattended_cash_daily_cap_usd,
     }
     sent = [name for name, value in fields.items() if value is not _UNSET]
     set_clause = "".join(f"{name} = EXCLUDED.{name}, " for name in sent)
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    async with get_db_connection(conn) as db_conn:
+        async with db_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 INSERT INTO dalton_budget_config (
-                    user_id, daily_cap_usd, default_task_cap_usd,
+                    user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
                     unattended_cash_daily_cap_usd, updated_at
                 )
-                VALUES (%s, %s, %s, %s, NOW())
+                VALUES (%s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (user_id) DO UPDATE
                 SET {set_clause}updated_at = NOW()
-                RETURNING user_id, daily_cap_usd, default_task_cap_usd,
+                RETURNING user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
                           unattended_cash_daily_cap_usd, updated_at
                 """,
                 (

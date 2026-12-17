@@ -8649,3 +8649,57 @@ async def test_precheck_skip_dismisses_latest_undismissed_failed_execution(
             degraded_sources=["sec"],
         )
     ) is False
+
+
+@pytest.mark.asyncio
+async def test_check_budget_available_enforces_notional_cap_only_when_local_gate_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_check_budget_available runs is_notional_daily_cap_exhausted only when local_gate_enabled() is True."""
+    from src.dalton.budget import gate as budget_gate
+
+    exhausted_notional_snap = {
+        "cap_usd": 50.0,
+        "spent_usd": 0.0,
+        "open_reserved_usd": 0.0,
+        "notional_cap_usd": 1.0,
+        "subscription_notional_usd": 1.25,
+    }
+    mock_get_budget = create_autospec(
+        budget_service.get_budget_today,
+        return_value=exhausted_notional_snap,
+    )
+    monkeypatch.setattr(budget_service, "get_budget_today", mock_get_budget)
+
+    # Gate OFF -> notional cap check is skipped, cash is healthy -> allowed
+    mock_local_gate = create_autospec(budget_gate.local_gate_enabled, return_value=False)
+    monkeypatch.setattr(budget_gate, "local_gate_enabled", mock_local_gate)
+    ok_off, reason_off = await _check_budget_available(user_id="member-1")
+    assert (ok_off, reason_off) == (True, None)
+
+    # Gate ON -> notional cap exhausted -> blocked
+    mock_local_gate.return_value = True
+    ok_on, reason_on = await _check_budget_available(user_id="member-1")
+    assert (ok_on, reason_on) == (False, "budget_exhausted")
+
+    # Gate ON + explicit 0 notional cap -> blocked even at $0 notional usage
+    mock_get_budget.return_value = {
+        "cap_usd": 50.0,
+        "spent_usd": 0.0,
+        "open_reserved_usd": 0.0,
+        "notional_cap_usd": 0.0,
+        "subscription_notional_usd": 0.0,
+    }
+    ok_zero, reason_zero = await _check_budget_available(user_id="member-1")
+    assert (ok_zero, reason_zero) == (False, "budget_exhausted")
+
+    # Gate ON + notional_cap_usd=None -> unlimited -> allowed
+    mock_get_budget.return_value = {
+        "cap_usd": 50.0,
+        "spent_usd": 0.0,
+        "open_reserved_usd": 0.0,
+        "notional_cap_usd": None,
+        "subscription_notional_usd": 250.0,
+    }
+    ok_unlimited, reason_unlimited = await _check_budget_available(user_id="member-1")
+    assert (ok_unlimited, reason_unlimited) == (True, None)

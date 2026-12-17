@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -8,18 +8,34 @@ import {
   isForbiddenError,
 } from '@/api/errors';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useLocale } from '@/hooks/useLocale';
-import { formatTimestamp } from '@/lib/format';
+import {
+  canShowDaltonMembersCard,
+  diffDailyCapUpdates,
+  isBelowAdmissionFloorInput,
+  positiveAdmissionFloor,
+  isBudgetGateOff,
+  isExplicitZeroInput,
+  parseOptionalNonNegativeCapInput,
+  resolveBudgetSaveErrorKey,
+  selectGateAwareWarningKey,
+} from '@/lib/dalton/budgetSettings';
+import { formatSpendUsd, formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { SettingRow } from '@/pages/Settings/components/SettingsLayout';
+import { useDaltonBudget } from '@/pages/Settings/hooks/useOpenClaw';
 import {
   fetchDaltonMembers,
   removeDaltonMember,
   restoreDaltonMember,
+  updateDaltonMemberBudget,
   updateDaltonMemberTier,
   type DaltonMemberItem,
   type DaltonMemberRemovalMode,
@@ -69,11 +85,7 @@ export function useDaltonMembersQuery(enabled: boolean) {
   });
 }
 
-export function canShowDaltonMembersCard(
-  ctx?: DaltonSettingVisibilityContext | null,
-): boolean {
-  return isDaltonAuth && ctx?.callerTier === 'admin';
-}
+export { canShowDaltonMembersCard };
 
 export const isDaltonMembersSettingVisible = canShowDaltonMembersCard;
 
@@ -129,7 +141,7 @@ export function DaltonMembersCard({
 }: {
   ctx?: DaltonSettingVisibilityContext | null;
 }) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation(['translation', 'settings']);
   const locale = useLocale();
   const identity = useCallerIdentity();
   const currentUserId = useSafeCurrentUserId();
@@ -145,8 +157,31 @@ export function DaltonMembersCard({
   const [removedSectionOpen, setRemovedSectionOpen] = useState(false);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [expandedLimitUserId, setExpandedLimitUserId] = useState<string | null>(null);
+  const [limitCashInput, setLimitCashInput] = useState('');
+  const [limitSubInput, setLimitSubInput] = useState('');
+  const [limitError, setLimitError] = useState<string | null>(null);
+
+  const memberCashCapRef = useRef<HTMLInputElement>(null);
+  const memberSubCapRef = useRef<HTMLInputElement>(null);
+  const expandedLimitUserIdRef = useRef<string | null>(null);
+  const limitBaselineRef = useRef<{
+    userId: string;
+    daily_cap_usd: number | null;
+    notional_daily_cap_usd: number | null;
+  } | null>(null);
 
   const membersQuery = useDaltonMembersQuery(allowed);
+  const budgetQuery = useDaltonBudget(allowed);
+
+  const teamDefaultCap =
+    budgetQuery.data?.team_default_daily_cap_usd ??
+    budgetQuery.data?.new_member_daily_cap_usd ??
+    null;
+  const gateOff = isBudgetGateOff(budgetQuery.data);
+  const admissionFloor = positiveAdmissionFloor(
+    membersQuery.data?.admission_floor_usd ?? budgetQuery.data?.admission_floor_usd,
+  );
 
   const members = useMemo(
     () => membersQuery.data?.members ?? [],
@@ -286,6 +321,70 @@ export function DaltonMembersCard({
     onError: (err) => handleMutationError(err, 'settings:dalton.members.restoreFailed'),
   });
 
+  const updateBudgetMutation = useMutation({
+    mutationFn: ({
+      userId,
+      payload,
+    }: {
+      userId: string;
+      payload: {
+        daily_cap_usd?: number | null;
+        notional_daily_cap_usd?: number | null;
+      };
+    }) => updateDaltonMemberBudget(userId, payload),
+    onSuccess: (res, variables) => {
+      const updated = res.member;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.members() });
+      if (currentUserId && updated.user_id === currentUserId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.budget() });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.budgetToday() });
+      }
+      if (expandedLimitUserIdRef.current !== variables.userId) {
+        return;
+      }
+      const name = daltonMemberDisplayName(updated) ?? updated.user_id;
+      const savedBaseline = {
+        userId: updated.user_id,
+        daily_cap_usd: updated.daily_cap_usd ?? null,
+        notional_daily_cap_usd: updated.notional_daily_cap_usd ?? null,
+      };
+      limitBaselineRef.current = savedBaseline;
+      setLimitError(null);
+      setErrorMessage(null);
+      setLimitCashInput(
+        savedBaseline.daily_cap_usd != null ? String(savedBaseline.daily_cap_usd) : '',
+      );
+      setLimitSubInput(
+        savedBaseline.notional_daily_cap_usd != null
+          ? String(savedBaseline.notional_daily_cap_usd)
+          : '',
+      );
+      setSavedMessage(t('settings:dalton.members.limitsSavedNotice', { name }));
+    },
+    onError: (err, variables) => {
+      const status = apiErrorStatus(err);
+      if (isForbiddenError(err)) {
+        void identity.revalidate();
+      }
+      if (status === 409) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.members() });
+      }
+      if (expandedLimitUserIdRef.current !== variables.userId) {
+        return;
+      }
+      setSavedMessage(null);
+      const detailObj = apiErrorObject(err);
+      const code = typeof detailObj?.code === 'string' ? detailObj.code : null;
+      if (code && code in ERROR_CODE_KEYS) {
+        setLimitError(t(ERROR_CODE_KEYS[code]));
+        return;
+      }
+      setLimitError(
+        t(resolveBudgetSaveErrorKey(err, 'settings:dalton.members.limitsSaveFailed')),
+      );
+    },
+  });
+
   if (!allowed) {
     return null;
   }
@@ -293,7 +392,80 @@ export function DaltonMembersCard({
   const canWrite =
     identity.status === 'ready' && !identity.isConfirming && identity.isAdmin;
   const isMutating =
-    updateMutation.isPending || removeMutation.isPending || restoreMutation.isPending;
+    updateMutation.isPending ||
+    updateBudgetMutation.isPending ||
+    removeMutation.isPending ||
+    restoreMutation.isPending;
+
+  const toggleMemberLimits = (member: DaltonMemberItem) => {
+    if (expandedLimitUserId === member.user_id) {
+      expandedLimitUserIdRef.current = null;
+      limitBaselineRef.current = null;
+      setExpandedLimitUserId(null);
+      setLimitError(null);
+      return;
+    }
+    const baseline = {
+      userId: member.user_id,
+      daily_cap_usd: member.daily_cap_usd ?? null,
+      notional_daily_cap_usd: member.notional_daily_cap_usd ?? null,
+    };
+    expandedLimitUserIdRef.current = member.user_id;
+    limitBaselineRef.current = baseline;
+    setExpandedLimitUserId(member.user_id);
+    setLimitCashInput(baseline.daily_cap_usd != null ? String(baseline.daily_cap_usd) : '');
+    setLimitSubInput(
+      baseline.notional_daily_cap_usd != null ? String(baseline.notional_daily_cap_usd) : '',
+    );
+    setLimitError(null);
+  };
+
+  const handleSaveMemberLimits = async (member: DaltonMemberItem) => {
+    if (!canWrite || isMutating) return;
+    const latest = identity.getLatestIdentity();
+    if (latest.isConfirming || latest.status !== 'ready' || !latest.isAdmin) {
+      return;
+    }
+    setSavedMessage(null);
+    setLimitError(null);
+    const cashParsed = parseOptionalNonNegativeCapInput(
+      limitCashInput,
+      memberCashCapRef.current?.validity?.badInput,
+    );
+    const subParsed = parseOptionalNonNegativeCapInput(
+      limitSubInput,
+      memberSubCapRef.current?.validity?.badInput,
+    );
+    if (!cashParsed.ok || !subParsed.ok) {
+      setLimitError(t('settings:dalton.budget.errors.invalidCap'));
+      return;
+    }
+    const baseline =
+      limitBaselineRef.current?.userId === member.user_id
+        ? limitBaselineRef.current
+        : {
+            daily_cap_usd: member.daily_cap_usd ?? null,
+            notional_daily_cap_usd: member.notional_daily_cap_usd ?? null,
+          };
+    const payload = diffDailyCapUpdates(
+      {
+        daily_cap_usd: cashParsed.value,
+        notional_daily_cap_usd: subParsed.value,
+      },
+      baseline,
+    );
+    if (Object.keys(payload).length === 0) {
+      return;
+    }
+    try {
+      await updateBudgetMutation.mutateAsync({
+        userId: member.user_id,
+        payload,
+      });
+    } catch {
+      /* handled in onError */
+    }
+  };
 
   const getRemoveDisabledReason = (member: DaltonMemberItem): string | null => {
     if (currentUserId && member.user_id === currentUserId) {
@@ -501,6 +673,24 @@ export function DaltonMembersCard({
               const sourceText = grantorLabel(member.granted_by);
               const isUpdatingThis =
                 updateMutation.isPending && updateMutation.variables?.userId === member.user_id;
+              const isSavingLimitsThis =
+                updateBudgetMutation.isPending &&
+                updateBudgetMutation.variables?.userId === member.user_id;
+              const isLimitsExpanded = expandedLimitUserId === member.user_id;
+              const hasCustomLimits =
+                member.daily_cap_usd != null || member.notional_daily_cap_usd != null;
+              const cashLimitSummary =
+                member.daily_cap_usd != null
+                  ? formatSpendUsd(member.daily_cap_usd, locale)
+                  : teamDefaultCap != null
+                    ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+                        amount: formatSpendUsd(teamDefaultCap, locale),
+                      })
+                    : '—';
+              const subLimitSummary =
+                member.notional_daily_cap_usd != null
+                  ? formatSpendUsd(member.notional_daily_cap_usd, locale)
+                  : t('settings:dalton.members.limitUnlimited');
               const removeDisabledReason = getRemoveDisabledReason(member);
               const removeDisabled = !canWrite || isMutating || Boolean(removeDisabledReason);
               return (
@@ -538,10 +728,37 @@ export function DaltonMembersCard({
                           {formatTimestamp(member.updated_at, locale)}
                         </span>
                       )}
+                      {hasCustomLimits && (
+                        <span data-testid={`dalton-member-limits-summary-${member.user_id}`}>
+                          {t('settings:dalton.members.limitsSummary', {
+                            cash: cashLimitSummary,
+                            sub: subLimitSummary,
+                          })}
+                        </span>
+                      )}
                     </span>
                   }
                   trailing={
                     <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-expanded={isLimitsExpanded}
+                        aria-label={t('settings:dalton.members.limitsActionAria', {
+                          name: displayName,
+                        })}
+                        data-testid={`dalton-member-limits-toggle-${member.user_id}`}
+                        onClick={() => toggleMemberLimits(member)}
+                        className="h-9 md:h-8 text-xs gap-1"
+                      >
+                        {isLimitsExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{t('settings:dalton.members.limitsAction')}</span>
+                      </Button>
                       <Select
                         aria-label={t('settings:dalton.members.tierSelectAria', { name: displayName })}
                         data-testid={`dalton-member-tier-${member.user_id}`}
@@ -580,7 +797,147 @@ export function DaltonMembersCard({
                       </span>
                     </>
                   }
-                />
+                >
+                  <Disclosure open={isLimitsExpanded}>
+                    <div
+                      className="space-y-2 py-2"
+                      data-testid={`dalton-member-limits-panel-${member.user_id}`}
+                    >
+                      {gateOff && (
+                        <DaltonInlineNotice
+                          tone="warning"
+                          testId={`dalton-member-limits-gate-off-${member.user_id}`}
+                        >
+                          {t('settings:dalton.budget.gateOffAdminDesc')}
+                        </DaltonInlineNotice>
+                      )}
+                      <div
+                        className="rounded-md border divide-y"
+                        style={{
+                          borderColor: 'var(--color-border-muted)',
+                          backgroundColor: 'var(--color-bg-elevated)',
+                        }}
+                      >
+                        <div>
+                          <SettingRow
+                            label={t('settings:dalton.budget.dailyCapLabel')}
+                            description={
+                              admissionFloor !== null
+                                ? t('settings:dalton.members.dailyCapHint', {
+                                    floor: formatSpendUsd(admissionFloor, locale),
+                                  })
+                                : t('settings:dalton.budget.dailyCapHint')
+                            }
+                            htmlFor={`dalton-member-cash-cap-${member.user_id}`}
+                          >
+                            <Input
+                              ref={isLimitsExpanded ? memberCashCapRef : undefined}
+                              id={`dalton-member-cash-cap-${member.user_id}`}
+                              data-testid={`dalton-member-cash-cap-${member.user_id}`}
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              disabled={!canWrite || isMutating}
+                              placeholder={
+                                teamDefaultCap != null
+                                  ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+                                      amount: formatSpendUsd(teamDefaultCap, locale),
+                                    })
+                                  : '—'
+                              }
+                              value={isLimitsExpanded ? limitCashInput : ''}
+                              onChange={(e) => {
+                                setLimitCashInput(e.target.value);
+                                setLimitError(null);
+                              }}
+                              className="w-full md:w-44 h-9 md:h-8 text-xs tabular-nums"
+                            />
+                          </SettingRow>
+                          {isLimitsExpanded &&
+                            isBelowAdmissionFloorInput(limitCashInput, admissionFloor) && (
+                              <div className="px-4 pb-3">
+                                <DaltonInlineNotice
+                                  tone="warning"
+                                  testId={`dalton-member-cash-low-warning-${member.user_id}`}
+                                >
+                                  {t(
+                                    selectGateAwareWarningKey(
+                                      gateOff,
+                                      'settings:dalton.members.lowLimitWarning',
+                                      'settings:dalton.members.lowLimitWarningGateOff',
+                                    ),
+                                  )}
+                                </DaltonInlineNotice>
+                              </div>
+                            )}
+                        </div>
+                        <div>
+                          <SettingRow
+                            label={t('settings:dalton.members.subDailyCapLabel')}
+                            description={t('settings:dalton.members.subDailyCapHint')}
+                            htmlFor={`dalton-member-sub-cap-${member.user_id}`}
+                          >
+                            <Input
+                              ref={isLimitsExpanded ? memberSubCapRef : undefined}
+                              id={`dalton-member-sub-cap-${member.user_id}`}
+                              data-testid={`dalton-member-sub-cap-${member.user_id}`}
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              disabled={!canWrite || isMutating}
+                              placeholder={t('settings:dalton.members.limitUnlimited')}
+                              value={isLimitsExpanded ? limitSubInput : ''}
+                              onChange={(e) => {
+                                setLimitSubInput(e.target.value);
+                                setLimitError(null);
+                              }}
+                              className="w-full md:w-44 h-9 md:h-8 text-xs tabular-nums"
+                            />
+                          </SettingRow>
+                          {isLimitsExpanded && isExplicitZeroInput(limitSubInput) && (
+                            <div className="px-4 pb-3">
+                              <DaltonInlineNotice
+                                tone="warning"
+                                testId={`dalton-member-sub-zero-warning-${member.user_id}`}
+                              >
+                                {t(
+                                  selectGateAwareWarningKey(
+                                    gateOff,
+                                    'settings:dalton.members.lowLimitWarning',
+                                    'settings:dalton.members.lowLimitWarningGateOff',
+                                  ),
+                                )}
+                              </DaltonInlineNotice>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {isLimitsExpanded && limitError && (
+                        <DaltonInlineNotice
+                          tone="error"
+                          testId={`dalton-member-limits-error-${member.user_id}`}
+                        >
+                          {limitError}
+                        </DaltonInlineNotice>
+                      )}
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-9 md:h-8 text-xs"
+                          disabled={!canWrite || isMutating}
+                          data-testid={`dalton-member-limits-save-${member.user_id}`}
+                          onClick={() => void handleSaveMemberLimits(member)}
+                        >
+                          {isSavingLimitsThis
+                            ? t('dalton.common.saving')
+                            : t('dalton.common.save')}
+                        </Button>
+                      </div>
+                    </div>
+                  </Disclosure>
+                </DaltonItemRow>
               );
             })}
           </DaltonKeyValueList>

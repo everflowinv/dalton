@@ -14,40 +14,26 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
 
 import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 
 def build_dsn_from_env(dsn: str | None = None) -> str:
-    """Build Postgres connection string from `.env` without importing `src.dalton`."""
-    if dsn:
-        return dsn
-    env_dsn = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
-    if env_dsn:
-        return env_dsn
-    db_host = os.getenv("DB_HOST", "127.0.0.1")
-    if db_host in ("postgres", "db", "host.docker.internal"):
-        db_host = "127.0.0.1"
-    db_port = os.getenv("DB_PORT", "5432")
-    db_name = os.getenv("DB_NAME", "postgres")
-    db_user = os.getenv("DB_USER", "postgres")
-    db_password = os.getenv("DB_PASSWORD", "postgres")
-    sslmode = os.getenv("DB_SSLMODE", "prefer")
-    return (
-        f"postgresql://{quote_plus(db_user)}:{quote_plus(db_password)}"
-        f"@{db_host}:{db_port}/{db_name}?sslmode={sslmode}"
-    )
+    """Resolve the host-reachable Postgres DSN via ``src.dalton.pg_config.resolve_pg_config``."""
+    from src.dalton.pg_config import resolve_pg_config
+
+    return resolve_pg_config(pg_dsn=dsn or "", default_host="127.0.0.1")["container_dsn"]
 
 
 def parse_iso_utc(ts_str: str) -> datetime:

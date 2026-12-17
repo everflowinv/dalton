@@ -2145,6 +2145,7 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("router.py", "redeem_invite_endpoint"): CORE_CAPABILITY,
         ("router.py", "list_members_endpoint"): CORE_CAPABILITY,
         ("router.py", "update_member_tier_endpoint"): CORE_CAPABILITY,
+        ("router.py", "update_member_budget_endpoint"): CORE_CAPABILITY,
         ("router.py", "remove_member_endpoint"): CORE_CAPABILITY,
         ("router.py", "restore_member_endpoint"): CORE_CAPABILITY,
         ("router.py", "list_feishu_read_scopes_endpoint"): CapabilityId.FEISHU_DOCS,

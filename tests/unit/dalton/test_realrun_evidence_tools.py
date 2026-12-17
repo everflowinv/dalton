@@ -127,7 +127,7 @@ def test_common_synthetic_validation_and_artifact_writing(
     valid_synthetic = [
         {
             "kind": "settings_api_budget",
-            "entry_point": "PUT /api/v1/dalton/budget",
+            "entry_point": "check_env.upsert_test_daily_cap_usd",
             "description": "Set daily_cash_cap_usd=1.0 for G1 test user",
         },
         {
@@ -141,7 +141,7 @@ def test_common_synthetic_validation_and_artifact_writing(
 
     # Bare strings are rejected (Must-Fix #11)
     with pytest.raises((TypeError, ValueError), match="must be a dict"):
-        validate_synthetic_declarations(["settings_api_budget:PUT /api/v1/dalton/budget"])  # type: ignore[list-item]
+        validate_synthetic_declarations(["settings_api_budget:check_env.upsert_test_daily_cap_usd"])  # type: ignore[list-item]
 
     with pytest.raises(ValueError, match="not in ALLOWED_SYNTHETIC_KINDS"):
         validate_synthetic_declarations([{"kind": "bridge_delay_hook", "entry_point": "sleep_s=242"}])
@@ -152,13 +152,16 @@ def test_common_synthetic_validation_and_artifact_writing(
     with pytest.raises(ValueError, match="Forbidden synthetic injection"):
         validate_synthetic_declarations([{"kind": "direct_signal_insert", "entry_point": "dalton_watch_signals"}])
 
+    with pytest.raises(ValueError, match="Forbidden synthetic injection"):
+        validate_synthetic_declarations([{"kind": "direct_budget_insert", "entry_point": "dalton_budget_config"}])
+
     # Full-string match on entry_point (Must-Fix #11): trailing garbage rejected
     with pytest.raises(ValueError, match="requires exact entry_point"):
         validate_synthetic_declarations(
             [
                 {
                     "kind": "settings_api_budget",
-                    "entry_point": "PUT /api/v1/dalton/budget --extra-unregistered-suffix",
+                    "entry_point": "check_env.upsert_test_daily_cap_usd --extra-unregistered-suffix",
                 }
             ]
         )
@@ -612,7 +615,7 @@ def test_check_report_claims_and_generated_evidence_table_on_sample_files(
                 "combined_cash_usd": 0.0015,
             }
         },
-        "synthetic": [{"kind": "settings_api_budget", "entry_point": "PUT /api/v1/dalton/budget"}],
+        "synthetic": [{"kind": "settings_api_budget", "entry_point": "check_env.upsert_test_daily_cap_usd"}],
     }
     g1_json.write_text(json.dumps(g1_payload, indent=2) + "\n", encoding="utf-8")
     g1_sha = compute_file_sha256(g1_json)
@@ -1025,79 +1028,84 @@ def test_check_env_oauth_provenance_budget_restore_and_g6_markdown(monkeypatch: 
     assert conv_fail["status"] == "FAIL"
     assert "oauth_token_provenance_failed" in str(conv_fail.get("reason"))
 
-    # 2. _restore_budget_state: unconfigured state deletes DB row and verifies configured == False
-    conn_unconf, _, executed_sql = _build_autospec_db_conn(None, [])
-    mock_connect.return_value = conn_unconf
+    # 2. _restore_budget_state: NEVER deletes the row;
+    #    always upserts daily_cap_usd via upsert_test_daily_cap_usd first and restores default_task_cap_usd via PUT
+    mock_upsert_daily = create_autospec(
+        check_env.upsert_test_daily_cap_usd,
+        return_value={"user_id": "realrun-pm-a", "daily_cap_usd": None},
+    )
+    monkeypatch.setattr(check_env, "upsert_test_daily_cap_usd", mock_upsert_daily)
 
     http_unconf = create_autospec(RealRunHttpClient, instance=True)
-    http_unconf.get.return_value = (200, {"configured": False})
+    http_unconf.__enter__.return_value = http_unconf
+    http_unconf.__exit__.return_value = None
+    http_unconf.put.return_value = (200, {"configured": False, "daily_cap_usd": None})
     err_unconf = check_env._restore_budget_state(
-        http_unconf,
         user_id="realrun-pm-a",
-        was_configured=False,
-        prior_budget=None,
+        prior_budget={"daily_cap_usd": None, "default_task_cap_usd": 2.5},
+        client_factory=lambda: http_unconf,
         dsn="postgresql://x",
     )
     assert err_unconf is None
-    conn_unconf.commit.assert_called_once()
-    assert any("DELETE FROM dalton_budget_config" in sql for sql, _ in executed_sql)
-
-    # Restore failure when configured remains True after delete
-    http_unconf_fail = create_autospec(RealRunHttpClient, instance=True)
-    http_unconf_fail.get.return_value = (200, {"configured": True})
-    err_unconf_fail = check_env._restore_budget_state(
-        http_unconf_fail,
-        user_id="realrun-pm-a",
-        was_configured=False,
-        prior_budget=None,
-        dsn="postgresql://x",
+    mock_upsert_daily.assert_called_once_with("realrun-pm-a", None, dsn="postgresql://x")
+    http_unconf.put.assert_called_once_with(
+        "/api/v1/dalton/budget",
+        json_body={"default_task_cap_usd": 2.5},
     )
-    assert err_unconf_fail is not None
 
-    # Restore failure when PUT fails for previously configured budget
+    # Restore failure when PUT fails for previously configured budget (daily_cap_usd upserted + task cap PUT fails)
+    mock_upsert_daily.reset_mock()
     http_conf_fail = create_autospec(RealRunHttpClient, instance=True)
-    http_conf_fail.get.return_value = (200, {"configured": True})
+    http_conf_fail.__enter__.return_value = http_conf_fail
+    http_conf_fail.__exit__.return_value = None
     http_conf_fail.put.return_value = (500, {})
     err_conf_fail = check_env._restore_budget_state(
-        http_conf_fail,
         user_id="realrun-pm-a",
-        was_configured=True,
         prior_budget={"daily_cap_usd": 12.0, "default_task_cap_usd": 3.0},
+        client_factory=lambda: http_conf_fail,
         dsn="postgresql://x",
     )
     assert err_conf_fail == "budget_restore_put_http_500"
+    mock_upsert_daily.assert_called_once_with("realrun-pm-a", 12.0, dsn="postgresql://x")
+    http_conf_fail.put.assert_called_once_with(
+        "/api/v1/dalton/budget",
+        json_body={"default_task_cap_usd": 3.0},
+    )
 
-    # Restore configured budget that followed team default (daily_cap_usd=None) via PUT null
+    # Restore configured budget that followed team default (daily_cap_usd=None):
+    # upserts daily_cap_usd=None to DB and restores default_task_cap_usd via personal PUT
+    mock_upsert_daily.reset_mock()
     http_team_default = create_autospec(RealRunHttpClient, instance=True)
+    http_team_default.__enter__.return_value = http_team_default
+    http_team_default.__exit__.return_value = None
     http_team_default.put.return_value = (200, {"configured": True, "daily_cap_usd": None})
     err_team_default = check_env._restore_budget_state(
-        http_team_default,
         user_id="realrun-pm-a",
-        was_configured=True,
         prior_budget={
-            "configured": True,
             "daily_cap_usd": None,
-            "team_default_daily_cap_usd": 40.0,
             "default_task_cap_usd": 3.0,
         },
+        client_factory=lambda: http_team_default,
         dsn="postgresql://x",
     )
     assert err_team_default is None
+    mock_upsert_daily.assert_called_once_with("realrun-pm-a", None, dsn="postgresql://x")
     http_team_default.put.assert_called_once_with(
         "/api/v1/dalton/budget",
-        json_body={"daily_cap_usd": None, "default_task_cap_usd": 3.0},
+        json_body={"default_task_cap_usd": 3.0},
     )
 
-    # Missing daily_cap_usd key entirely still fails closed
+    # Missing daily_cap_usd key (or None prior_budget) fails closed without mutating anything
+    mock_upsert_daily.reset_mock()
     http_missing_key = create_autospec(RealRunHttpClient, instance=True)
     err_missing_key = check_env._restore_budget_state(
-        http_missing_key,
         user_id="realrun-pm-a",
-        was_configured=True,
-        prior_budget={"configured": True},
+        prior_budget=None,
+        client_factory=lambda: http_missing_key,
         dsn="postgresql://x",
     )
     assert err_missing_key == "budget_restore_missing_prior_daily_cap_usd"
+    mock_upsert_daily.assert_not_called()
     http_missing_key.put.assert_not_called()
 
     # 3. G6 render_comparison_markdown has no Section 2 static table or hand-written legacy comparison claims
@@ -1637,14 +1645,12 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
         key_modified_a=True,
         prior_keys_a=prior_keys_a,
         budget_modified_a=True,
-        was_configured_a=True,
         prior_budget_a=prior_budget_a,
         user_b="realrun-user-b",
         ws_b_id="ws-b-1",
         key_modified_b=True,
         prior_keys_b=prior_keys_b,
         budget_modified_b=True,
-        was_configured_b=False,
         prior_budget_b=prior_budget_b,
     )
     assert all(v is None for v in res_g1_ok.values())
@@ -1676,14 +1682,12 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
             key_modified_a=True,
             prior_keys_a=prior_keys_a,
             budget_modified_a=True,
-            was_configured_a=True,
             prior_budget_a=prior_budget_a,
             user_b="realrun-user-b",
             ws_b_id="ws-b-2",
             key_modified_b=True,
             prior_keys_b=prior_keys_b,
             budget_modified_b=True,
-            was_configured_b=False,
             prior_budget_b=prior_budget_b,
         )
     assert deleted_paths_g1 == [
@@ -1737,7 +1741,6 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
         key_modified_pm=True,
         prior_keys_pm=prior_keys_a,
         budget_modified_pm=True,
-        was_configured_pm=True,
         prior_budget_pm=prior_budget_a,
     )
     assert errs_g4 == []
@@ -1768,7 +1771,6 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
             key_modified_pm=True,
             prior_keys_pm=prior_keys_a,
             budget_modified_pm=True,
-            was_configured_pm=True,
             prior_budget_pm=prior_budget_a,
         )
     assert ("realrun-idle-c", "/api/v1/automations/auto-idle-2") in deleted_paths_g4
@@ -2000,8 +2002,7 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
     probe_client.__enter__.return_value = probe_client
     probe_client.__exit__.return_value = None
     probe_client.get.side_effect = [
-        (200, {"configured": True, "daily_cap_usd": 10.0, "default_task_cap_usd": 5.0}),
-        (200, {"remaining_usd": 0.0, "spent_usd": 10.0}),
+        (200, {"configured": True, "remaining_usd": 0.0, "spent_usd": 10.0}),
     ]
     probe_client.put.return_value = (200, {"ok": True})
     probe_client.post.return_value = (500, {"detail": "ws_create_boom"})
@@ -2029,11 +2030,21 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
         "_for_check_env_probe",
         mock_for_check_env_probe,
     )
+    mock_probe_snapshot = create_autospec(
+        check_env._snapshot_budget_state,
+        return_value={"daily_cap_usd": 10.0, "default_task_cap_usd": 5.0},
+    )
+    monkeypatch.setattr(check_env, "_snapshot_budget_state", mock_probe_snapshot)
     mock_probe_restore = create_autospec(
         check_env._restore_budget_state,
         return_value="budget_restore_put_http_503",
     )
     monkeypatch.setattr(check_env, "_restore_budget_state", mock_probe_restore)
+    mock_probe_upsert = create_autospec(
+        check_env.upsert_test_daily_cap_usd,
+        return_value={"user_id": "realrun-pm-a", "daily_cap_usd": 11.0},
+    )
+    monkeypatch.setattr(check_env, "upsert_test_daily_cap_usd", mock_probe_upsert)
 
     ws_fail_res = check_env.check_conversation_transport(
         base_url="http://127.0.0.1:8000",
@@ -2054,8 +2065,7 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
     probe_client_post_exc.__enter__.return_value = probe_client_post_exc
     probe_client_post_exc.__exit__.return_value = None
     probe_client_post_exc.get.side_effect = [
-        (200, {"configured": True, "daily_cap_usd": 10.0, "default_task_cap_usd": 5.0}),
-        (200, {"remaining_usd": 0.0, "spent_usd": 10.0}),
+        (200, {"configured": True, "remaining_usd": 0.0, "spent_usd": 10.0}),
     ]
     probe_client_post_exc.put.return_value = (200, {"ok": True})
     probe_client_post_exc.post.side_effect = RuntimeError("sensitive_post_network_boom")
@@ -2095,8 +2105,7 @@ def test_r2_round2_cleanup_autospec_d5_d6_d7(monkeypatch: pytest.MonkeyPatch) ->
     probe_client_sse.__enter__.return_value = probe_client_sse
     probe_client_sse.__exit__.return_value = None
     probe_client_sse.get.side_effect = [
-        (200, {"configured": True, "daily_cap_usd": 10.0, "default_task_cap_usd": 5.0}),
-        (200, {"remaining_usd": 0.0, "spent_usd": 10.0}),
+        (200, {"configured": True, "remaining_usd": 0.0, "spent_usd": 10.0}),
     ]
     probe_client_sse.put.return_value = (200, {"ok": True})
     probe_client_sse.post.return_value = (201, {"workspace_id": "ws-probe-sse"})
@@ -2466,3 +2475,205 @@ def test_check_identity_and_version_uses_actual_deployment_admin_and_health_flag
     id_oss, _, _ = check_env.check_identity_and_version("http://127.0.0.1:8000")
     assert id_oss["status"] == "PASS"
     assert id_oss["pm_user"]["requested_user_id"] == "local-dev-user"
+
+
+def test_realrun_upsert_uses_backend_upsert_and_pg_config_and_snapshot_abort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 3 verification:
+    - journal_dump.build_dsn_from_env delegates to src.dalton.pg_config.resolve_pg_config["container_dsn"]
+      (DB_* beats DATABASE_URL and rewrites host 'postgres' -> '127.0.0.1').
+    - _snapshot_budget_state reads raw stored daily_cap_usd & default_task_cap_usd via fetch_budget_config.
+    - upsert_test_daily_cap_usd uses build_dsn_from_env + backend upsert_budget_config.
+    - _restore_budget_state runs DB UPSERT FIRST so daily_cap_usd is restored even when backend is offline,
+      and step 2 failure is explicitly reported.
+    - check_conversation_transport aborts without mutating budget when _snapshot_budget_state fails.
+    - g1_budget._capture_rejection_banner_screenshot uses expected_banner_text instead of hardcoded Chinese.
+    """
+    from contextlib import asynccontextmanager
+    from decimal import Decimal
+    import inspect
+    from unittest.mock import create_autospec
+    import psycopg
+    from scripts.dalton.realrun import _common as common_mod
+    from scripts.dalton.realrun import check_env, g1_budget, journal_dump
+    from src.dalton.database import budget as budget_db
+
+    # 1. Unified DSN rule: DB_* beats DATABASE_URL and rewrites container host 'postgres' -> '127.0.0.1'
+    monkeypatch.setenv("DATABASE_URL", "postgresql://wrong:pw@wrong-host:5432/wrong_db")
+    monkeypatch.setenv("DB_HOST", "postgres")
+    monkeypatch.setenv("DB_PORT", "5433")
+    monkeypatch.setenv("DB_NAME", "dalton_prod")
+    monkeypatch.setenv("DB_USER", "dalton_user")
+    monkeypatch.setenv("DB_PASSWORD", "dalton_pw")
+
+    resolved_dsn = journal_dump.build_dsn_from_env()
+    assert "127.0.0.1:5433/dalton_prod" in resolved_dsn
+    assert "@postgres:" not in resolved_dsn
+    assert "wrong-host" not in resolved_dsn
+
+    fake_conn = create_autospec(psycopg.AsyncConnection, instance=True)
+    fake_conn.__aenter__.return_value = fake_conn
+    fake_conn.__aexit__.return_value = False
+
+    @asynccontextmanager
+    async def _tx():
+        yield None
+
+    fake_conn.transaction.side_effect = _tx
+
+    captured_dsn: list[str] = []
+
+    async def _fake_async_connect(conninfo: str = "", *_args: object, **_kwargs: object) -> object:
+        captured_dsn.append(conninfo)
+        return fake_conn
+
+    monkeypatch.setattr(
+        psycopg.AsyncConnection,
+        "connect",
+        create_autospec(psycopg.AsyncConnection.connect, side_effect=_fake_async_connect),
+    )
+    upsert_spy = create_autospec(
+        budget_db.upsert_budget_config,
+        return_value={"user_id": "realrun-pm-a", "daily_cap_usd": Decimal("12.500000")},
+    )
+    monkeypatch.setattr(budget_db, "upsert_budget_config", upsert_spy)
+
+    out = check_env.upsert_test_daily_cap_usd("realrun-pm-a", 12.5)
+    assert out["daily_cap_usd"] == Decimal("12.500000")
+    assert captured_dsn == [resolved_dsn]
+    upsert_spy.assert_awaited_once_with(
+        "realrun-pm-a",
+        Decimal("12.500000"),
+        budget_db._UNSET,
+        unattended_cash_daily_cap_usd=budget_db._UNSET,
+        notional_daily_cap_usd=budget_db._UNSET,
+        conn=fake_conn,
+    )
+
+    # 2. _snapshot_budget_state reads raw stored columns via backend fetch_budget_config (NULL -> None)
+    fetch_spy = create_autospec(
+        budget_db.fetch_budget_config,
+        return_value={
+            "user_id": "realrun-pm-a",
+            "daily_cap_usd": Decimal("25.000000"),
+            "default_task_cap_usd": None,
+        },
+    )
+    monkeypatch.setattr(budget_db, "fetch_budget_config", fetch_spy)
+    snap_stored = check_env._snapshot_budget_state("realrun-pm-a")
+    assert snap_stored == {"daily_cap_usd": 25.0, "default_task_cap_usd": None}
+    fetch_spy.assert_awaited_once_with(fake_conn, "realrun-pm-a")
+
+    fetch_spy.return_value = None
+    snap_absent = check_env._snapshot_budget_state("realrun-pm-a")
+    assert snap_absent == {"daily_cap_usd": None, "default_task_cap_usd": None}
+
+    # 3. Backend offline during cleanup: DB UPSERT restores daily_cap_usd FIRST, then client_factory failure is reported
+    events: list[str] = []
+
+    def _record_upsert(user_id: str, cap: float | None, *, dsn: str | None = None) -> dict[str, object]:
+        events.append(f"upsert:{user_id}:{cap}")
+        return {"user_id": user_id, "daily_cap_usd": cap}
+
+    def _offline_client_factory() -> common_mod.RealRunHttpClient:
+        events.append("client_factory")
+        raise ConnectionRefusedError("backend offline")
+
+    mock_upsert_order = create_autospec(check_env.upsert_test_daily_cap_usd, side_effect=_record_upsert)
+    monkeypatch.setattr(check_env, "upsert_test_daily_cap_usd", mock_upsert_order)
+    offline_err = check_env._restore_budget_state(
+        user_id="realrun-pm-a",
+        prior_budget={"daily_cap_usd": 25.0, "default_task_cap_usd": 3.0},
+        client_factory=_offline_client_factory,
+    )
+    assert events == ["upsert:realrun-pm-a:25.0", "client_factory"]
+    assert offline_err == "budget_restore_task_cap_exception:ConnectionRefusedError"
+
+    # 4. check_conversation_transport aborts without mutating budget when _snapshot_budget_state fails
+    probe_client = create_autospec(common_mod.RealRunHttpClient, instance=True)
+    probe_client.__enter__.return_value = probe_client
+    probe_client.__exit__.return_value = None
+    monkeypatch.setattr(
+        check_env.RealRunHttpClient,
+        "_for_check_env_probe",
+        create_autospec(
+            common_mod.RealRunHttpClient._for_check_env_probe,
+            return_value=probe_client,
+        ),
+    )
+    monkeypatch.setattr(
+        check_env,
+        "_snapshot_budget_state",
+        create_autospec(check_env._snapshot_budget_state, side_effect=RuntimeError("db down")),
+    )
+    mock_upsert_order.reset_mock()
+
+    res = check_env.check_conversation_transport(
+        base_url="http://127.0.0.1:8000",
+        oauth_provenance={"status": "PASS"},
+    )
+    assert res["status"] == "FAIL"
+    assert res["reason"] == "budget_snapshot_failed:RuntimeError"
+    mock_upsert_order.assert_not_called()
+    probe_client.put.assert_not_called()
+    probe_client.post.assert_not_called()
+
+    # 5. G1 screenshot uses expected_banner_text parameter (from 429 detail.message) instead of hardcoded Chinese
+    sig = inspect.signature(g1_budget._capture_rejection_banner_screenshot)
+    assert "expected_banner_text" in sig.parameters
+    src_text = inspect.getsource(g1_budget._capture_rejection_banner_screenshot)
+    assert "今日剩余额度不足以开启新一轮对话" not in src_text
+    assert "page.get_by_text(banner_text)" in src_text
+
+
+def test_g1_cleanup_restores_both_accounts_daily_cap_when_client_raises_system_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 4: when backend is offline and RealRunHttpClient raises SystemExit,
+    both accounts' daily_cap_usd UPSERTs still run and task-cap restore failures are reported."""
+    from unittest.mock import create_autospec
+    from scripts.dalton.realrun import _common as common_mod
+    from scripts.dalton.realrun import check_env, g1_budget
+
+    upserted: list[tuple[str, float | None]] = []
+
+    def _record_upsert(user_id: str, cap: float | None, *, dsn: str | None = None) -> dict[str, object]:
+        _ = dsn
+        upserted.append((user_id, cap))
+        return {"user_id": user_id, "daily_cap_usd": cap}
+
+    mock_upsert = create_autospec(check_env.upsert_test_daily_cap_usd, side_effect=_record_upsert)
+    mock_client_cls = create_autospec(
+        common_mod.RealRunHttpClient,
+        side_effect=SystemExit("backend health check failed"),
+    )
+    monkeypatch.setattr(check_env, "upsert_test_daily_cap_usd", mock_upsert)
+    monkeypatch.setattr(g1_budget, "RealRunHttpClient", mock_client_cls)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        g1_budget._cleanup_g1_state(
+            backend_url="http://127.0.0.1:8000",
+            user_a="realrun-pm-a",
+            workspace_id="ws-a",
+            subagent_modified_a=False,
+            prior_subagent_a=None,
+            key_modified_a=False,
+            prior_keys_a=None,
+            budget_modified_a=True,
+            prior_budget_a={"daily_cap_usd": 20.0, "default_task_cap_usd": 2.0},
+            user_b="realrun-user-b",
+            ws_b_id="ws-b",
+            key_modified_b=False,
+            prior_keys_b=None,
+            budget_modified_b=True,
+            prior_budget_b={"daily_cap_usd": None, "default_task_cap_usd": None},
+        )
+
+    assert upserted == [
+        ("realrun-pm-a", 20.0),
+        ("realrun-user-b", None),
+    ]
+    err_msg = str(exc_info.value)
+    assert "user_a_budget=budget_restore_task_cap_exception:SystemExit" in err_msg
+    assert "user_b_budget=budget_restore_task_cap_exception:SystemExit" in err_msg

@@ -417,7 +417,11 @@ async def _check_budget_available(user_id: Optional[str] = None) -> tuple[bool, 
         raise ValueError("user_id is required")
     user_id = str(user_id).strip()
     try:
-        from src.dalton.budget.service import get_budget_today
+        from src.dalton.budget.gate import local_gate_enabled
+        from src.dalton.budget.service import (
+            get_budget_today,
+            is_notional_daily_cap_exhausted,
+        )
 
         snap = await get_budget_today(user_id=user_id)
         cap = float(
@@ -436,6 +440,8 @@ async def _check_budget_available(user_id: Optional[str] = None) -> tuple[bool, 
             else (snap.get("reserved_usd") or 0.0)
         )
         if cap > 0 and (spent + reserved) >= cap:
+            return False, "budget_exhausted"
+        if local_gate_enabled() and is_notional_daily_cap_exhausted(snap):
             return False, "budget_exhausted"
     except Exception as e:
         # P0I §5 #7: Preflight fails open here (only avoids skipping wake on transient DB error);

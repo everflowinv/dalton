@@ -3,9 +3,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
+import { formatSpendUsd } from '@/lib/format';
 import { searchableSettings } from '@/pages/Settings/sections';
 import { DaltonMembersCard } from '../DaltonMembersCard';
 import type {
+  DaltonBudgetSettings,
   DaltonMemberItem,
   DaltonMemberRemovalMode,
   DaltonMemberRemoveResponse,
@@ -22,8 +24,15 @@ const h = vi.hoisted(() => ({
   isConfirming: false,
   revalidate: vi.fn(async () => undefined),
   fetchMembers: vi.fn<() => Promise<DaltonMembersListResponse>>(),
+  fetchBudget: vi.fn<() => Promise<DaltonBudgetSettings>>(),
   updateMemberTier: vi.fn<
     (userId: string, tier: DaltonMemberTier) => Promise<DaltonMemberUpdateResponse>
+  >(),
+  updateMemberBudget: vi.fn<
+    (
+      userId: string,
+      payload: { daily_cap_usd?: number | null; notional_daily_cap_usd?: number | null },
+    ) => Promise<DaltonMemberUpdateResponse>
   >(),
   removeMember: vi.fn<
     (
@@ -90,8 +99,13 @@ vi.mock('@/hooks/useLocale', () => ({
 
 vi.mock('@/pages/Settings/utils/daltonApi', () => ({
   fetchDaltonMembers: () => h.fetchMembers(),
+  fetchDaltonBudget: () => h.fetchBudget(),
   updateDaltonMemberTier: (userId: string, tier: DaltonMemberTier) =>
     h.updateMemberTier(userId, tier),
+  updateDaltonMemberBudget: (
+    userId: string,
+    payload: { daily_cap_usd?: number | null; notional_daily_cap_usd?: number | null },
+  ) => h.updateMemberBudget(userId, payload),
   removeDaltonMember: (
     userId: string,
     keepData: boolean,
@@ -113,6 +127,15 @@ vi.mock('react-i18next', () => ({
       }
       if ('count' in opts) {
         return `${key}:${String(opts.count)}`;
+      }
+      if ('amount' in opts) {
+        return `${key}:${String(opts.amount)}`;
+      }
+      if ('floor' in opts) {
+        return `${key}:${String(opts.floor)}`;
+      }
+      if ('cash' in opts && 'sub' in opts) {
+        return `${key}:${String(opts.cash)}:${String(opts.sub)}`;
       }
       return key;
     },
@@ -163,8 +186,21 @@ describe('DaltonMembersCard', () => {
       members: SAMPLE_MEMBERS,
       removed_members: [],
       internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+    h.fetchBudget.mockReset().mockResolvedValue({
+      daily_cap_usd: null,
+      notional_daily_cap_usd: null,
+      team_default_daily_cap_usd: 40,
+      admission_floor_usd: 0.25,
+      default_task_cap_usd: null,
+      budget_gate_enabled: true,
+      timezone: 'Asia/Shanghai',
+      configured: true,
+      task_caps: [],
     });
     h.updateMemberTier.mockReset();
+    h.updateMemberBudget.mockReset();
     h.removeMember.mockReset();
     h.restoreMember.mockReset();
   });
@@ -683,5 +719,370 @@ describe('DaltonMembersCard', () => {
     await waitFor(() => {
       expect(h.fetchMembers.mock.calls.length).toBeGreaterThan(callsBeforeConflict);
     });
+  });
+
+  it('expands member limits disclosure, saves $0.01 and clears to null, and renders limits summary', async () => {
+    h.fetchMembers.mockResolvedValue({
+      members: [
+        SAMPLE_MEMBERS[0],
+        {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: 20,
+          notional_daily_cap_usd: 50,
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+    h.updateMemberBudget
+      .mockResolvedValueOnce({
+        member: {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: 0.01,
+          notional_daily_cap_usd: 0.01,
+        },
+      })
+      .mockResolvedValueOnce({
+        member: {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: null,
+          notional_daily_cap_usd: null,
+        },
+      });
+
+    renderCard();
+
+    // Custom limits summary appears in row meta
+    expect(
+      await screen.findByTestId('dalton-member-limits-summary-u-int-1'),
+    ).toHaveTextContent(
+      `settings:dalton.members.limitsSummary:${formatSpendUsd(20, 'zh-CN')}:${formatSpendUsd(50, 'zh-CN')}`,
+    );
+    expect(
+      screen.queryByTestId('dalton-member-limits-summary-u-admin-1'),
+    ).not.toBeInTheDocument();
+
+    const toggle = screen.getByTestId('dalton-member-limits-toggle-u-int-1');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const cashInput = screen.getByTestId('dalton-member-cash-cap-u-int-1') as HTMLInputElement;
+    const subInput = screen.getByTestId('dalton-member-sub-cap-u-int-1') as HTMLInputElement;
+    expect(cashInput).toHaveAttribute('step', '0.5');
+    expect(subInput).toHaveAttribute('step', '0.5');
+    expect(cashInput.value).toBe('20');
+    expect(subInput.value).toBe('50');
+    await waitFor(() => {
+      expect(cashInput.placeholder).toBe(
+        `settings:dalton.budget.dailyCapPlaceholderTeam:${formatSpendUsd(40, 'zh-CN')}`,
+      );
+    });
+    expect(subInput.placeholder).toBe('settings:dalton.members.limitUnlimited');
+
+    // Save $0.01 (below $0.25 floor triggers low-limit warning, still saves cleanly)
+    fireEvent.change(cashInput, { target: { value: '0.01' } });
+    fireEvent.change(subInput, { target: { value: '0.01' } });
+    expect(
+      screen.getByTestId('dalton-member-cash-low-warning-u-int-1'),
+    ).toHaveTextContent(/^settings:dalton\.members\.lowLimitWarning$/);
+    expect(
+      screen.queryByTestId('dalton-member-sub-zero-warning-u-int-1'),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    await waitFor(() => {
+      expect(h.updateMemberBudget).toHaveBeenCalledWith('u-int-1', {
+        daily_cap_usd: 0.01,
+        notional_daily_cap_usd: 0.01,
+      });
+    });
+    expect(await screen.findByTestId('dalton-members-saved')).toHaveTextContent(
+      'settings:dalton.members.limitsSavedNotice:Bob Analyst',
+    );
+
+    // Clear both fields and save -> sends null for both
+    fireEvent.change(cashInput, { target: { value: '' } });
+    fireEvent.change(subInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    await waitFor(() => {
+      expect(h.updateMemberBudget).toHaveBeenLastCalledWith('u-int-1', {
+        daily_cap_usd: null,
+        notional_daily_cap_usd: null,
+      });
+    });
+  });
+
+  it('submits only changed member limit fields and skips saving when unchanged', async () => {
+    h.fetchMembers.mockResolvedValue({
+      members: [
+        SAMPLE_MEMBERS[0],
+        {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: 20,
+          notional_daily_cap_usd: 50,
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+    h.updateMemberBudget.mockResolvedValueOnce({
+      member: {
+        ...SAMPLE_MEMBERS[1],
+        daily_cap_usd: 30,
+        notional_daily_cap_usd: 50,
+      },
+    });
+
+    renderCard();
+
+    fireEvent.click(await screen.findByTestId('dalton-member-limits-toggle-u-int-1'));
+    // Saving with no edits sends no request
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    expect(h.updateMemberBudget).not.toHaveBeenCalled();
+
+    // Changing only daily_cap_usd must not include notional_daily_cap_usd
+    const cashInput = screen.getByTestId('dalton-member-cash-cap-u-int-1') as HTMLInputElement;
+    fireEvent.change(cashInput, { target: { value: '30' } });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+
+    await waitFor(() => {
+      expect(h.updateMemberBudget).toHaveBeenCalledTimes(1);
+    });
+    expect(h.updateMemberBudget).toHaveBeenCalledWith('u-int-1', { daily_cap_usd: 30 });
+    expect(h.updateMemberBudget.mock.calls[0][1]).not.toHaveProperty('notional_daily_cap_usd');
+
+    // A second save without further edits sends no request (baseline updated from response)
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    expect(h.updateMemberBudget).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not overwrite newly opened member form or notices when an in-flight save settles for another member', async () => {
+    h.fetchMembers.mockResolvedValue({
+      members: [
+        {
+          ...SAMPLE_MEMBERS[0],
+          daily_cap_usd: 15,
+          notional_daily_cap_usd: 40,
+        },
+        {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: 20,
+          notional_daily_cap_usd: 50,
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+
+    let resolveBob!: (value: DaltonMemberUpdateResponse) => void;
+    let rejectBob!: (reason?: unknown) => void;
+    h.updateMemberBudget
+      .mockImplementationOnce(
+        () =>
+          new Promise<DaltonMemberUpdateResponse>((resolve) => {
+            resolveBob = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<DaltonMemberUpdateResponse>((_resolve, reject) => {
+            rejectBob = reject;
+          }),
+      );
+
+    renderCard();
+
+    // Start saving Bob, then switch to Alice while Bob's save is in flight
+    fireEvent.click(await screen.findByTestId('dalton-member-limits-toggle-u-int-1'));
+    fireEvent.change(screen.getByTestId('dalton-member-cash-cap-u-int-1'), {
+      target: { value: '25' },
+    });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    await waitFor(() => {
+      expect(h.updateMemberBudget).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-admin-1'));
+    const aliceCash = screen.getByTestId('dalton-member-cash-cap-u-admin-1') as HTMLInputElement;
+    const aliceSub = screen.getByTestId('dalton-member-sub-cap-u-admin-1') as HTMLInputElement;
+    expect(aliceCash.value).toBe('15');
+    expect(aliceSub.value).toBe('40');
+
+    // Bob's save resolves after switching -> Alice's inputs & notices stay untouched
+    resolveBob({
+      member: {
+        ...SAMPLE_MEMBERS[1],
+        daily_cap_usd: 25,
+        notional_daily_cap_usd: 50,
+      },
+    });
+    await waitFor(() => {
+      expect(aliceCash.value).toBe('15');
+      expect(aliceSub.value).toBe('40');
+    });
+    expect(screen.queryByTestId('dalton-members-saved')).not.toBeInTheDocument();
+
+    // Repeat with an in-flight failure for Bob while switching back to Alice
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-int-1'));
+    fireEvent.change(screen.getByTestId('dalton-member-cash-cap-u-int-1'), {
+      target: { value: '35' },
+    });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+    await waitFor(() => {
+      expect(h.updateMemberBudget).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-admin-1'));
+    rejectBob(
+      new ApiError('Request failed with status code 422', 'ERR_BAD_REQUEST', {
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        headers: {},
+        data: { detail: { code: 'budget_cap_too_small', message: 'too small' } },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('dalton-member-limits-error-u-admin-1'),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it('formats sub-cent positive limits with formatSpendUsd (<$0.01) and omits floor number when admission_floor_usd is absent', async () => {
+    h.fetchMembers.mockResolvedValue({
+      members: [
+        SAMPLE_MEMBERS[0],
+        {
+          ...SAMPLE_MEMBERS[1],
+          daily_cap_usd: 0.001,
+          notional_daily_cap_usd: 0.005,
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+    });
+    h.fetchBudget.mockResolvedValue({
+      daily_cap_usd: null,
+      notional_daily_cap_usd: null,
+      team_default_daily_cap_usd: 40,
+      default_task_cap_usd: null,
+      budget_gate_enabled: true,
+      timezone: 'Asia/Shanghai',
+      configured: true,
+      task_caps: [],
+    });
+
+    renderCard();
+
+    const subCent = formatSpendUsd(0.001, 'zh-CN');
+    expect(subCent).toContain('<');
+    expect(
+      await screen.findByTestId('dalton-member-limits-summary-u-int-1'),
+    ).toHaveTextContent(`settings:dalton.members.limitsSummary:${subCent}:${subCent}`);
+
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-int-1'));
+    const panel = screen.getByTestId('dalton-member-limits-panel-u-int-1');
+    expect(panel).toHaveTextContent('settings:dalton.budget.dailyCapHint');
+    expect(panel).not.toHaveTextContent('0.25');
+  });
+
+  it('uses backend admission_floor_usd for threshold and hint interpolation, and switches warning copy when gate is off', async () => {
+    h.fetchMembers.mockResolvedValue({
+      members: SAMPLE_MEMBERS,
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.5,
+    });
+    h.fetchBudget.mockResolvedValue({
+      daily_cap_usd: null,
+      notional_daily_cap_usd: null,
+      team_default_daily_cap_usd: 40,
+      admission_floor_usd: 0.5,
+      default_task_cap_usd: null,
+      budget_gate_enabled: false,
+      timezone: 'Asia/Shanghai',
+      configured: true,
+      task_caps: [],
+    });
+
+    renderCard();
+
+    fireEvent.click(await screen.findByTestId('dalton-member-limits-toggle-u-int-1'));
+    const panel = screen.getByTestId('dalton-member-limits-panel-u-int-1');
+    expect(panel).toHaveTextContent(
+      `settings:dalton.members.dailyCapHint:${formatSpendUsd(0.5, 'zh-CN')}`,
+    );
+    expect(
+      await screen.findByTestId('dalton-member-limits-gate-off-u-int-1'),
+    ).toHaveTextContent('settings:dalton.budget.gateOffAdminDesc');
+
+    const cashInput = screen.getByTestId('dalton-member-cash-cap-u-int-1') as HTMLInputElement;
+    const subInput = screen.getByTestId('dalton-member-sub-cap-u-int-1') as HTMLInputElement;
+
+    // 0.40 is below backend floor 0.50 -> warning with gate-off copy
+    fireEvent.change(cashInput, { target: { value: '0.40' } });
+    expect(
+      screen.getByTestId('dalton-member-cash-low-warning-u-int-1'),
+    ).toHaveTextContent('settings:dalton.members.lowLimitWarningGateOff');
+
+    // 0.50 meets backend floor -> no cash low-limit warning
+    fireEvent.change(cashInput, { target: { value: '0.50' } });
+    expect(
+      screen.queryByTestId('dalton-member-cash-low-warning-u-int-1'),
+    ).not.toBeInTheDocument();
+
+    // 0 on subscription cap -> warning with gate-off copy
+    fireEvent.change(subInput, { target: { value: '0' } });
+    expect(
+      screen.getByTestId('dalton-member-sub-zero-warning-u-int-1'),
+    ).toHaveTextContent('settings:dalton.members.lowLimitWarningGateOff');
+  });
+
+  it('maps shared budget 422 error codes and exposes daily-limit search keywords under dalton-members', async () => {
+    h.updateMemberBudget
+      .mockRejectedValueOnce(
+        new ApiError('Request failed with status code 422', 'ERR_BAD_REQUEST', {
+          status: 422,
+          statusText: 'Unprocessable Entity',
+          headers: {},
+          data: { detail: { code: 'budget_cap_too_small', message: 'too small' } },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('Request failed with status code 422', 'ERR_BAD_REQUEST', {
+          status: 422,
+          statusText: 'Unprocessable Entity',
+          headers: {},
+          data: { detail: { code: 'budget_cap_too_large', message: 'too large' } },
+        }),
+      );
+
+    renderCard();
+
+    fireEvent.click(await screen.findByTestId('dalton-member-limits-toggle-u-int-1'));
+    const subInput = screen.getByTestId('dalton-member-sub-cap-u-int-1') as HTMLInputElement;
+    fireEvent.change(subInput, { target: { value: '0.0000004' } });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+
+    expect(
+      await screen.findByTestId('dalton-member-limits-error-u-int-1'),
+    ).toHaveTextContent('settings:dalton.budget.errors.capTooSmall');
+
+    fireEvent.change(subInput, { target: { value: '1000000' } });
+    fireEvent.click(screen.getByTestId('dalton-member-limits-save-u-int-1'));
+
+    expect(
+      await screen.findByTestId('dalton-member-limits-error-u-int-1'),
+    ).toHaveTextContent('settings:dalton.budget.errors.capTooLarge');
+
+    const adminEntries = searchableSettings(false, { callerTier: 'admin' });
+    const membersEntry = adminEntries.find((e) => e.anchor === 'dalton-members');
+    expect(membersEntry).toBeDefined();
+    expect(membersEntry?.keywords).toContain('每日限额');
+    expect(membersEntry?.keywords).toContain('subscription quota');
   });
 });

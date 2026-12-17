@@ -9,7 +9,7 @@ import {
 } from './DaltonCosSharingCard';
 import { canShowDaltonHomeTeamMemoryCard } from './DaltonHomeTeamMemoryCard';
 import { canShowDaltonInviteAdminCard } from './DaltonInvitesCard';
-import { canShowDaltonMembersCard } from './DaltonMembersCard';
+import { canShowDaltonMembersCard } from '@/lib/dalton/budgetSettings';
 import { canShowDaltonFeishuScopesCard } from './FeishuReadScopesCard';
 import { canShowDaltonWeixinBindCard } from './weixinVisibility';
 import { canShowDaltonWakeupsSetting } from './wakeupsVisibility';

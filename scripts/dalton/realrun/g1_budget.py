@@ -61,7 +61,9 @@ from scripts.dalton.realrun.check_env import (  # noqa: E402
     _restore_budget_state,
     _restore_subagent_state,
     _snapshot_api_keys_state,
+    _snapshot_budget_state,
     _snapshot_subagent_state,
+    upsert_test_daily_cap_usd,
 )
 from scripts.dalton.realrun.journal_dump import build_dsn_from_env  # noqa: E402
 
@@ -216,6 +218,7 @@ def _capture_rejection_banner_screenshot(
     user_id: str,
     workspace_id: str,
     thread_id: str,
+    expected_banner_text: str,
 ) -> tuple[dict[str, Any], bytes]:
     """Open the live frontend application (`frontend_url`) in headless Chromium as `user_id`,
     trigger the budget-exhausted chat submission on the live page so the real UI renders the
@@ -270,10 +273,12 @@ def _capture_rejection_banner_screenshot(
             textarea.fill("继续下一轮分析（日现金额度耗尽验证）")
             textarea.press("Enter")
 
-            banner = page.get_by_text("今日预算").first
+            banner_text = expected_banner_text.strip()
+            assert banner_text, "expected_banner_text must be non-empty"
+            banner = page.get_by_text(banner_text).first
             banner.wait_for(state="visible", timeout=15000)
             assert banner.is_visible(), (
-                "Expected budget-exhausted banner ('今日预算') to be visible before taking screenshot"
+                f"Expected daily-limit cooldown banner ({banner_text!r}) to be visible before taking screenshot"
             )
 
             raw_bytes = page.screenshot(full_page=True)
@@ -328,14 +333,12 @@ def _cleanup_g1_state(
     key_modified_a: bool,
     prior_keys_a: dict[str, Any] | None,
     budget_modified_a: bool,
-    was_configured_a: bool,
     prior_budget_a: dict[str, Any] | None,
     user_b: str,
     ws_b_id: str | None,
     key_modified_b: bool,
     prior_keys_b: dict[str, Any] | None,
     budget_modified_b: bool,
-    was_configured_b: bool,
     prior_budget_b: dict[str, Any] | None,
 ) -> dict[str, str | None]:
     """Run all G1 cleanup steps in independent `try` blocks and raise if any step failed."""
@@ -349,7 +352,31 @@ def _cleanup_g1_state(
         "restore_err_b": None,
     }
 
-    if workspace_id or subagent_modified_a or key_modified_a or budget_modified_a:
+    if budget_modified_a:
+        try:
+            errors["restore_err_a"] = _restore_budget_state(
+                user_id=user_a,
+                prior_budget=prior_budget_a,
+                client_factory=lambda: RealRunHttpClient(
+                    base_url=backend_url, user_id=user_a, timeout_s=30.0
+                ),
+            )
+        except (Exception, SystemExit) as exc:
+            errors["restore_err_a"] = f"budget_a_restore_exception:{type(exc).__name__}"
+
+    if budget_modified_b:
+        try:
+            errors["restore_err_b"] = _restore_budget_state(
+                user_id=user_b,
+                prior_budget=prior_budget_b,
+                client_factory=lambda: RealRunHttpClient(
+                    base_url=backend_url, user_id=user_b, timeout_s=30.0
+                ),
+            )
+        except (Exception, SystemExit) as exc:
+            errors["restore_err_b"] = f"budget_b_restore_exception:{type(exc).__name__}"
+
+    if workspace_id or subagent_modified_a or key_modified_a:
         try:
             with RealRunHttpClient(base_url=backend_url, user_id=user_a, timeout_s=30.0) as cleanup_a:
                 if workspace_id:
@@ -377,21 +404,15 @@ def _cleanup_g1_state(
                         )
                     except Exception as exc:
                         errors["restore_key_err_a"] = f"key_a_restore_exception:{type(exc).__name__}"
+        except (Exception, SystemExit) as exc:
+            if workspace_id and errors["ws_a_err"] is None:
+                errors["ws_a_err"] = f"cleanup_a_exception:{type(exc).__name__}"
+            if subagent_modified_a and errors["restore_subagent_err_a"] is None:
+                errors["restore_subagent_err_a"] = f"cleanup_a_exception:{type(exc).__name__}"
+            if key_modified_a and errors["restore_key_err_a"] is None:
+                errors["restore_key_err_a"] = f"cleanup_a_exception:{type(exc).__name__}"
 
-                if budget_modified_a:
-                    try:
-                        errors["restore_err_a"] = _restore_budget_state(
-                            cleanup_a,
-                            user_id=user_a,
-                            was_configured=was_configured_a,
-                            prior_budget=prior_budget_a,
-                        )
-                    except Exception as exc:
-                        errors["restore_err_a"] = f"budget_a_restore_exception:{type(exc).__name__}"
-        except Exception as exc:
-            errors["restore_err_a"] = f"cleanup_a_exception:{type(exc).__name__}"
-
-    if ws_b_id or key_modified_b or budget_modified_b:
+    if ws_b_id or key_modified_b:
         try:
             with RealRunHttpClient(base_url=backend_url, user_id=user_b, timeout_s=30.0) as cleanup_b:
                 if ws_b_id:
@@ -410,19 +431,11 @@ def _cleanup_g1_state(
                         )
                     except Exception as exc:
                         errors["delete_key_err_b"] = f"key_b_restore_exception:{type(exc).__name__}"
-
-                if budget_modified_b:
-                    try:
-                        errors["restore_err_b"] = _restore_budget_state(
-                            cleanup_b,
-                            user_id=user_b,
-                            was_configured=was_configured_b,
-                            prior_budget=prior_budget_b,
-                        )
-                    except Exception as exc:
-                        errors["restore_err_b"] = f"budget_b_restore_exception:{type(exc).__name__}"
-        except Exception as exc:
-            errors["restore_err_b"] = f"cleanup_b_exception:{type(exc).__name__}"
+        except (Exception, SystemExit) as exc:
+            if ws_b_id and errors["ws_b_err"] is None:
+                errors["ws_b_err"] = f"cleanup_b_exception:{type(exc).__name__}"
+            if key_modified_b and errors["delete_key_err_b"] is None:
+                errors["delete_key_err_b"] = f"cleanup_b_exception:{type(exc).__name__}"
 
     if any(v is not None for v in errors.values()):
         raise RuntimeError(
@@ -541,7 +554,6 @@ def main() -> int:
     user_b_cap_delta_usd = 0.30
 
     prior_budget_a: dict[str, Any] | None = None
-    was_configured_a = False
     budget_modified_a = False
     prior_keys_a: dict[str, Any] | None = None
     key_modified_a = False
@@ -550,7 +562,6 @@ def main() -> int:
     workspace_id: str | None = None
 
     prior_budget_b: dict[str, Any] | None = None
-    was_configured_b = False
     budget_modified_b = False
     prior_keys_b: dict[str, Any] | None = None
     key_modified_b = False
@@ -562,10 +573,7 @@ def main() -> int:
         with RealRunHttpClient(base_url=args.backend, user_id=user_a, timeout_s=300.0) as client:
             client.ensure_user()
 
-            st_prior_a, body_prior_a = client.get("/api/v1/dalton/budget")
-            if st_prior_a == 200 and isinstance(body_prior_a, dict):
-                prior_budget_a = body_prior_a
-                was_configured_a = bool(body_prior_a.get("configured"))
+            prior_budget_a = _snapshot_budget_state(user_a)
 
             prior_keys_a = _snapshot_api_keys_state(client)
             prior_subagent_a = _snapshot_subagent_state(client, "general-purpose")
@@ -581,13 +589,14 @@ def main() -> int:
                 f"--cap-usd {cap_delta_usd} must exceed admission_floor_usd {floor_usd}, or the first turn is refused"
             )
 
-            # 1. Set daily budget cap to (today's already spent cash + $0.30) via Settings API for user A (P0J §8.1 #19)
+            # 1. Set daily budget cap to (today's already spent cash + $0.30) via check_env helper for user A (P0J §8.1 #19)
+            upsert_test_daily_cap_usd(user_a, cap_usd)
+            budget_modified_a = True
             st_b, budget_cfg = client.put(
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": cap_usd, "default_task_cap_usd": 0.50},
+                json_body={"default_task_cap_usd": 0.50},
             )
             assert st_b == 200, f"PUT /api/v1/dalton/budget failed: {st_b} {budget_cfg}"
-            budget_modified_a = True
 
             # 2. Scenario ②: Configure BYOK cash key in Settings (`PUT /api/v1/users/me/api-keys`)
             #    only when the user does NOT already have a DeepSeek key (D6), and verify cash spend
@@ -815,6 +824,10 @@ def main() -> int:
             assert detail.get("type") == "dalton_daily_budget", (
                 f"Expected detail.type == 'dalton_daily_budget', got {rejected_body}"
             )
+            expected_banner_text = str(detail.get("message") or "").strip()
+            assert expected_banner_text, (
+                f"Expected non-empty detail.message on 429 response, got {rejected_body}"
+            )
 
             screenshot_path = (
                 REPO_ROOT
@@ -831,6 +844,7 @@ def main() -> int:
                 user_id=user_a,
                 workspace_id=workspace_id,
                 thread_id=thread_id,
+                expected_banner_text=expected_banner_text,
             )
 
         # 7. Two-user budget isolation: while user_a (`realrun-pm-a`) is rejected with HTTP 429,
@@ -838,10 +852,7 @@ def main() -> int:
         #    runs a `deepseek-flash` conversation turn, and succeeds with HTTP 200 (P0J §8.1 #19).
         with RealRunHttpClient(base_url=args.backend, user_id=user_b, timeout_s=180.0) as client_b:
             client_b.ensure_user()
-            st_prior_b, body_prior_b = client_b.get("/api/v1/dalton/budget")
-            if st_prior_b == 200 and isinstance(body_prior_b, dict):
-                prior_budget_b = body_prior_b
-                was_configured_b = bool(body_prior_b.get("configured"))
+            prior_budget_b = _snapshot_budget_state(user_b)
 
             prior_keys_b = _snapshot_api_keys_state(client_b)
 
@@ -852,12 +863,13 @@ def main() -> int:
             baseline_spent_b = float(init_today_b.get("spent_usd") or 0.0)
             user_b_cap_usd = round(baseline_spent_b + user_b_cap_delta_usd, 6)
 
+            upsert_test_daily_cap_usd(user_b, user_b_cap_usd)
+            budget_modified_b = True
             st_b_cfg, b_cfg = client_b.put(
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": user_b_cap_usd, "default_task_cap_usd": user_b_cap_delta_usd},
+                json_body={"default_task_cap_usd": user_b_cap_delta_usd},
             )
             assert st_b_cfg == 200, f"user_b PUT /api/v1/dalton/budget failed: {st_b_cfg} {b_cfg}"
-            budget_modified_b = True
 
             if not bool((prior_keys_b or {}).get("had_user_deepseek_key")):
                 key_modified_b = True
@@ -908,14 +920,12 @@ def main() -> int:
             key_modified_a=key_modified_a,
             prior_keys_a=prior_keys_a,
             budget_modified_a=budget_modified_a,
-            was_configured_a=was_configured_a,
             prior_budget_a=prior_budget_a,
             user_b=user_b,
             ws_b_id=ws_b_id,
             key_modified_b=key_modified_b,
             prior_keys_b=prior_keys_b,
             budget_modified_b=budget_modified_b,
-            was_configured_b=was_configured_b,
             prior_budget_b=prior_budget_b,
         )
 
@@ -937,7 +947,7 @@ def main() -> int:
     synthetic: list[dict[str, Any]] = [
         {
             "kind": "settings_api_budget",
-            "entry_point": "PUT /api/v1/dalton/budget",
+            "entry_point": "check_env.upsert_test_daily_cap_usd",
             "description": (
                 f"通过设置接口为测试用户 A ({user_a}) 设低日额度 ${cap_usd:.4f}（当日已有现金花费 ${baseline_spent_a:.4f} + ${cap_delta_usd:.2f}）、"
                 f"为用户 B ({user_b}) 设日额度 ${user_b_cap_usd:.4f}（当日已有现金花费 ${baseline_spent_b:.4f} + ${user_b_cap_delta_usd:.2f}），"

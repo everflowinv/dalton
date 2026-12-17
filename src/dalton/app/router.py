@@ -83,7 +83,8 @@ class ProviderProbeRequest(BaseModel):
 class BudgetSettingsUpdateRequest(BaseModel):
     """Fields left out of the request keep their saved values."""
 
-    daily_cap_usd: float | None = Field(default=None, ge=0.0)
+    daily_cap_usd: Any = None
+    notional_daily_cap_usd: Any = None
     default_task_cap_usd: float | None = Field(default=None, gt=0.0)
     unattended_cash_daily_cap_usd: float | None = Field(default=None, ge=0.0)
     company_unattended_cash_daily_cap_usd: float | None = Field(default=None, ge=0.0)
@@ -967,6 +968,20 @@ async def update_budget_endpoint(
         if "unattended_cash_daily_cap_usd" in fields_set
         else _UNSET
     )
+    # Personal daily spending limits (cash & subscription notional) are admin-only
+    # in multi-user mode (via PUT /api/v1/dalton/members/{user_id}/budget). In
+    # single-user loopback OSS mode, the local owner manages them from a web session.
+    if fields_set & {"daily_cap_usd", "notional_daily_cap_usd"}:
+        if is_dalton_auth_enabled():
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "admin_required",
+                    "message": "Daily spending limits can only be modified by an administrator.",
+                },
+            )
+        if is_dalton_single_user_oss_mode():
+            refuse_non_web_session(request, credentials)
     # Team fields are written only from an administrator's web session, checked
     # live (not the cached role); service and CLI callers are refused. In the
     # single-user loopback mode the local owner's own requests write them.
@@ -994,6 +1009,11 @@ async def update_budget_endpoint(
                 if "daily_cap_usd" in fields_set
                 else _UNSET
             ),
+            notional_daily_cap_usd=(
+                body.notional_daily_cap_usd
+                if "notional_daily_cap_usd" in fields_set
+                else _UNSET
+            ),
             default_task_cap_usd=(
                 body.default_task_cap_usd
                 if "default_task_cap_usd" in fields_set
@@ -1015,6 +1035,16 @@ async def update_budget_endpoint(
             },
         ) from exc
     except ValueError as exc:
+        from src.dalton.budget.service import BudgetCapValidationError
+
+        if isinstance(exc, BudgetCapValidationError):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": exc.code,
+                    "message": exc.message,
+                },
+            ) from exc
         raise HTTPException(
             status_code=400,
             detail={
@@ -3316,6 +3346,15 @@ class MemberTierUpdateRequest(BaseModel):
     tier: Literal["admin", "internal", "external"]
 
 
+class MemberBudgetUpdateRequest(BaseModel):
+    """Payload for ``PUT /api/v1/dalton/members/{user_id}/budget``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    daily_cap_usd: Any = None
+    notional_daily_cap_usd: Any = None
+
+
 class MemberRemoveRequest(BaseModel):
     """Payload for ``POST /api/v1/dalton/members/{user_id}/remove``."""
 
@@ -3410,6 +3449,7 @@ async def list_members_endpoint(
 ) -> JSONResponse:
     """List team members with their role tier, grantor, updated_at, holder flag, and active removals."""
     _ = admin_user_id
+    from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
     from src.dalton.database import member_removals as member_removals_db
     from src.dalton.database import members as members_db
 
@@ -3428,6 +3468,7 @@ async def list_members_endpoint(
             "members": members,
             "removed_members": removed_members,
             "internal_transfer_enabled": INTERNAL_MEMBER_TRANSFER_ENABLED,
+            "admission_floor_usd": float(BUDGET_ADMISSION_FLOOR_USD),
         },
         headers=_MEMBERS_NO_STORE_HEADERS,
     )
@@ -3535,6 +3576,104 @@ async def update_member_tier_endpoint(
             }
 
     await auth_roles._notify_roles_changed(target_uid, publish=True)
+    return JSONResponse(
+        status_code=200,
+        content={"member": member_payload},
+        headers=_MEMBERS_NO_STORE_HEADERS,
+    )
+
+
+@router.put("/members/{user_id}/budget")
+@handle_api_exceptions("update dalton member budget", logger)
+async def update_member_budget_endpoint(
+    user_id: str,
+    body: MemberBudgetUpdateRequest,
+    admin_user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Update a member's daily cash cap and/or daily subscription notional cap (admin session only)."""
+    _ = admin_user_id
+    from src.dalton.auth.sessions import account_advisory_lock_key
+    from src.dalton.budget.service import (
+        BudgetCapValidationError,
+        normalize_daily_cap_usd,
+    )
+    from src.dalton.company_identity import is_company_system_user
+    from src.dalton.database import member_removals as member_removals_db
+    from src.dalton.database import members as members_db
+    from src.dalton.database.budget import _UNSET, upsert_budget_config
+    from src.server.database.pool import get_db_connection
+
+    target_uid = str(user_id or "").strip()
+    if not target_uid or is_company_system_user(target_uid):
+        raise HTTPException(status_code=400, detail="无效的成员 ID")
+
+    fields_set = body.model_fields_set
+    try:
+        daily_cap_arg = normalize_daily_cap_usd(
+            body.daily_cap_usd,
+            field_name="daily_cap_usd",
+            is_set="daily_cap_usd" in fields_set,
+        )
+        notional_cap_arg = normalize_daily_cap_usd(
+            body.notional_daily_cap_usd,
+            field_name="notional_daily_cap_usd",
+            is_set="notional_daily_cap_usd" in fields_set,
+        )
+    except BudgetCapValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+            },
+        ) from exc
+
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            await conn.execute("SET LOCAL lock_timeout = '5s'")
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(%s)",
+                (account_advisory_lock_key(target_uid),),
+            )
+            if await member_removals_db.has_active_member_removal(
+                target_uid, conn=conn
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "member_removed",
+                        "message": "该成员处于删除或封存流程中，请先恢复后再调整限额。",
+                    },
+                )
+
+            existing = await members_db.get_member_with_role(target_uid, conn=conn)
+            if existing is None:
+                raise HTTPException(status_code=404, detail="成员不存在")
+
+            saved_row: dict[str, Any] | None = None
+            if daily_cap_arg is not _UNSET or notional_cap_arg is not _UNSET:
+                saved_row = await upsert_budget_config(
+                    target_uid,
+                    daily_cap_arg,
+                    _UNSET,
+                    unattended_cash_daily_cap_usd=_UNSET,
+                    notional_daily_cap_usd=notional_cap_arg,
+                    conn=conn,
+                )
+
+            if saved_row is not None:
+                raw_daily = saved_row.get("daily_cap_usd")
+                raw_notional = saved_row.get("notional_daily_cap_usd")
+                member_payload = {
+                    **existing,
+                    "daily_cap_usd": None if raw_daily is None else float(raw_daily),
+                    "notional_daily_cap_usd": (
+                        None if raw_notional is None else float(raw_notional)
+                    ),
+                }
+            else:
+                member_payload = dict(existing)
+
     return JSONResponse(
         status_code=200,
         content={"member": member_payload},

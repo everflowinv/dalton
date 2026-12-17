@@ -1893,6 +1893,7 @@ async def test_get_budget_settings_exposes_unattended_cash_fallback_enabled_flag
         "daily_cap_usd": Decimal("100.00"),
         "personal_daily_cap_usd": Decimal("100.00"),
         "team_default_daily_cap_usd": Decimal("100.00"),
+        "notional_daily_cap_usd": None,
         "default_task_cap_usd": None,
         "unattended_cash_daily_cap_usd": Decimal("2.00"),
         "timezone": "Asia/Shanghai",

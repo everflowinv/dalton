@@ -116,11 +116,18 @@ def test_members_routes_registered_as_core_capability() -> None:
         DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "update_member_tier_endpoint")]
         is CORE_CAPABILITY
     )
+    assert (
+        DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "update_member_budget_endpoint")]
+        is CORE_CAPABILITY
+    )
 
 
 def test_list_members_returns_formatted_roster_for_admin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from decimal import Decimal
+    from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
+
     _setup_supabase_session(monkeypatch, caller_uid=ADMIN_UID, is_admin=True)
     now = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
     get_conn_mock, conn, _ = _make_autospec_tx_db()
@@ -134,6 +141,8 @@ def test_list_members_returns_formatted_roster_for_admin(
             "granted_by": "env_import",
             "updated_at": now,
             "is_credential_holder": True,
+            "daily_cap_usd": Decimal("25.500000"),
+            "notional_daily_cap_usd": Decimal("100.000000"),
         },
         {
             "user_id": EXTERNAL_UID,
@@ -143,6 +152,8 @@ def test_list_members_returns_formatted_roster_for_admin(
             "granted_by": ADMIN_UID,
             "updated_at": now,
             "is_credential_holder": False,
+            "daily_cap_usd": None,
+            "notional_daily_cap_usd": None,
         },
     ]
     monkeypatch.setattr(members_db, "get_db_connection", get_conn_mock)
@@ -155,6 +166,7 @@ def test_list_members_returns_formatted_roster_for_admin(
     assert resp.status_code == 200
     assert resp.headers.get("cache-control") == "no-store"
     body = resp.json()
+    assert body["admission_floor_usd"] == float(BUDGET_ADMISSION_FLOOR_USD)
     assert len(body["members"]) == 2
     assert body["members"][0] == {
         "user_id": ADMIN_UID,
@@ -165,6 +177,8 @@ def test_list_members_returns_formatted_roster_for_admin(
         "granted_by": "env_import",
         "updated_at": now.isoformat(),
         "is_credential_holder": True,
+        "daily_cap_usd": 25.5,
+        "notional_daily_cap_usd": 100.0,
     }
     assert body["members"][1] == {
         "user_id": EXTERNAL_UID,
@@ -175,6 +189,8 @@ def test_list_members_returns_formatted_roster_for_admin(
         "granted_by": ADMIN_UID,
         "updated_at": now.isoformat(),
         "is_credential_holder": False,
+        "daily_cap_usd": None,
+        "notional_daily_cap_usd": None,
     }
 
 
@@ -926,3 +942,213 @@ async def test_set_user_role_returns_locked_previous_tier_for_admin_and_non_admi
         "SELECT tier FROM dalton_user_roles WHERE user_id = %s FOR UPDATE" in s
         for s in promote_sqls
     )
+
+
+def test_put_member_budget_updates_clears_and_preserves_unsent_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Admin session PUT /members/{user_id}/budget sets/clears daily caps via shared validation,
+    echoes the UPSERTed DB row, never takes the catalog shared lock, and leaves task/unattended caps _UNSET."""
+    from decimal import Decimal
+    from src.dalton.database import budget as budget_db
+    from src.dalton.database import member_removals as member_removals_db
+    from src.dalton.database import team_model_catalog as tmc_db
+
+    _setup_supabase_session(monkeypatch, caller_uid=ADMIN_UID, is_admin=True)
+    get_conn_mock, conn, _ = _make_autospec_tx_db()
+    monkeypatch.setattr(db_pool_mod, "get_db_connection", get_conn_mock)
+    catalog_lock_spy = create_autospec(tmc_db.acquire_catalog_shared_lock, return_value=None)
+    monkeypatch.setattr(tmc_db, "acquire_catalog_shared_lock", catalog_lock_spy)
+    monkeypatch.setattr(
+        member_removals_db,
+        "has_active_member_removal",
+        create_autospec(member_removals_db.has_active_member_removal, return_value=False),
+    )
+
+    existing = {
+        "user_id": INTERNAL_UID,
+        "name": "Bob",
+        "email": "bob@example.test",
+        "display_name": "Bob",
+        "tier": "internal",
+        "granted_by": ADMIN_UID,
+        "updated_at": None,
+        "is_credential_holder": False,
+        "daily_cap_usd": 30.0,
+        "notional_daily_cap_usd": 50.0,
+    }
+    monkeypatch.setattr(
+        members_db,
+        "get_member_with_role",
+        create_autospec(members_db.get_member_with_role, return_value=existing),
+    )
+    upsert_spy = create_autospec(
+        budget_db.upsert_budget_config,
+        return_value={
+            "user_id": INTERNAL_UID,
+            "daily_cap_usd": Decimal("30.000000"),
+            "notional_daily_cap_usd": Decimal("0.012346"),
+        },
+    )
+    monkeypatch.setattr(budget_db, "upsert_budget_config", upsert_spy)
+
+    client = TestClient(_make_test_app())
+
+    # 1. Partial update: quantizes to 6 decimals, passes _UNSET for omitted fields, echoes DB row,
+    #    and does NOT acquire catalog shared lock
+    resp = client.put(
+        f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"notional_daily_cap_usd": 0.0123456},
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
+    assert resp.json()["member"]["daily_cap_usd"] == 30.0
+    assert resp.json()["member"]["notional_daily_cap_usd"] == 0.012346
+    catalog_lock_spy.assert_not_called()
+    upsert_spy.assert_awaited_once_with(
+        INTERNAL_UID,
+        budget_db._UNSET,
+        budget_db._UNSET,
+        unattended_cash_daily_cap_usd=budget_db._UNSET,
+        notional_daily_cap_usd=Decimal("0.012346"),
+        conn=conn,
+    )
+
+    # 2. Explicit null clears both caps and echoes DB row
+    upsert_spy.reset_mock()
+    upsert_spy.return_value = {
+        "user_id": INTERNAL_UID,
+        "daily_cap_usd": None,
+        "notional_daily_cap_usd": None,
+    }
+    resp_clear = client.put(
+        f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"daily_cap_usd": None, "notional_daily_cap_usd": None},
+    )
+    assert resp_clear.status_code == 200
+    assert resp_clear.json()["member"]["daily_cap_usd"] is None
+    assert resp_clear.json()["member"]["notional_daily_cap_usd"] is None
+    upsert_spy.assert_awaited_once_with(
+        INTERNAL_UID,
+        None,
+        budget_db._UNSET,
+        unattended_cash_daily_cap_usd=budget_db._UNSET,
+        notional_daily_cap_usd=None,
+        conn=conn,
+    )
+
+    # 3. Overflow NUMERIC(12,6) (>= 1,000,000, including 1e22 and 1e308) -> 422 (never 500)
+    upsert_spy.reset_mock()
+    for huge_val in (1_000_000.0, 1e22, 1e308):
+        resp_too_large = client.put(
+            f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+            headers={"Authorization": "Bearer admin-jwt"},
+            json={"daily_cap_usd": huge_val},
+        )
+        assert resp_too_large.status_code == 422
+        assert resp_too_large.json()["detail"]["code"] == "budget_cap_too_large"
+    upsert_spy.assert_not_called()
+
+    # 4. Positive value that underflows to 0 at 6 decimals -> 422 with unified English message
+    resp_too_small = client.put(
+        f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"notional_daily_cap_usd": 0.0000004},
+    )
+    assert resp_too_small.status_code == 422
+    assert resp_too_small.json()["detail"]["code"] == "budget_cap_too_small"
+    assert resp_too_small.json()["detail"]["message"] == (
+        "notional_daily_cap_usd is below the minimum of $0.000001."
+    )
+    upsert_spy.assert_not_called()
+
+    # 5. Booleans and negatives go through normalize_daily_cap_usd -> unified {code, message} 422
+    for invalid_val in (False, True, -1):
+        resp_invalid = client.put(
+            f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+            headers={"Authorization": "Bearer admin-jwt"},
+            json={"daily_cap_usd": invalid_val},
+        )
+        assert resp_invalid.status_code == 422
+        assert resp_invalid.json()["detail"]["code"] == "invalid_budget_value"
+    upsert_spy.assert_not_called()
+
+    # 6. Extra forbidden field -> 422
+    resp_extra = client.put(
+        f"/api/v1/dalton/members/{INTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"default_task_cap_usd": 5.0},
+    )
+    assert resp_extra.status_code == 422
+
+
+def test_put_member_budget_refuses_non_admin_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-admin web session cannot call PUT /members/{user_id}/budget."""
+    _setup_supabase_session(monkeypatch, caller_uid=INTERNAL_UID, is_admin=False)
+    client = TestClient(_make_test_app())
+    resp_non_admin = client.put(
+        f"/api/v1/dalton/members/{EXTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer member-jwt"},
+        json={"daily_cap_usd": 10.0},
+    )
+    assert resp_non_admin.status_code == 403
+
+
+def test_put_member_budget_auth_and_target_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PUT /members/{user_id}/budget refuses service tokens and rejects system/removed/unknown targets."""
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+    from src.dalton.database import member_removals as member_removals_db
+
+    _setup_supabase_session(monkeypatch, caller_uid=ADMIN_UID, is_admin=True)
+    client = TestClient(_make_test_app())
+
+    # 1. Service token -> 403 session_auth_required
+    resp_svc = client.put(
+        f"/api/v1/dalton/members/{EXTERNAL_UID}/budget",
+        headers={"X-Service-Token": SVC_TOKEN, "X-User-Id": ADMIN_UID},
+        json={"daily_cap_usd": 10.0},
+    )
+    assert resp_svc.status_code == 403
+
+    # 2. System user -> 400
+    resp_sys = client.put(
+        f"/api/v1/dalton/members/{COMPANY_SYSTEM_USER_ID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"daily_cap_usd": 10.0},
+    )
+    assert resp_sys.status_code == 400
+
+    # 3. Removed member -> 409 member_removed
+    get_conn_mock, _, _ = _make_autospec_tx_db()
+    monkeypatch.setattr(db_pool_mod, "get_db_connection", get_conn_mock)
+    mock_has_removal = create_autospec(
+        member_removals_db.has_active_member_removal, return_value=True
+    )
+    monkeypatch.setattr(member_removals_db, "has_active_member_removal", mock_has_removal)
+    resp_removed = client.put(
+        f"/api/v1/dalton/members/{EXTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"daily_cap_usd": 10.0},
+    )
+    assert resp_removed.status_code == 409
+    assert resp_removed.json()["detail"]["code"] == "member_removed"
+
+    # 4. Unknown user -> 404
+    mock_has_removal.return_value = False
+    monkeypatch.setattr(
+        members_db,
+        "get_member_with_role",
+        create_autospec(members_db.get_member_with_role, return_value=None),
+    )
+    resp_missing = client.put(
+        f"/api/v1/dalton/members/{EXTERNAL_UID}/budget",
+        headers={"Authorization": "Bearer admin-jwt"},
+        json={"daily_cap_usd": 10.0},
+    )
+    assert resp_missing.status_code == 404
