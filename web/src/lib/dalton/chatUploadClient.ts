@@ -1,5 +1,5 @@
 import { api, ApiError } from '@/api/client';
-import { inferImageMimeType } from '@/pages/ChatAgent/utils/fileUpload';
+import { inferImageMimeType, type AttachmentMeta } from '@/pages/ChatAgent/utils/fileUpload';
 import {
   CHAT_UPLOAD_PART_SIZE,
   MAX_CHAT_UPLOAD_FILE_SIZE,
@@ -425,4 +425,69 @@ export async function uploadChatFile(
     }
     throw err;
   }
+}
+
+/**
+ * Updates attachment metadata after restaging, skipping Dalton chunked uploads
+ * and syncing each restaged file's `attachment_id` and `readyAt`.
+ */
+export function applyRestagedMeta(
+  meta: AttachmentMeta[] | null,
+  contexts: Record<string, unknown>[] | null,
+  restaged: ReadonlyMap<string, { attachmentId: string; readyAt: number }>,
+): AttachmentMeta[] | null {
+  if (!meta) return null;
+  const ids = (contexts ?? []).flatMap((c) => (typeof c.attachment_id === 'string' ? [c.attachment_id] : []));
+  let k = 0;
+  return meta.map((m) => {
+    if (!m.file || m.upload_id || m.uploadId) return m;
+    const fallbackId = ids[k++];
+    const fresh = restaged.get(m.attachment_id ?? fallbackId);
+    if (!fresh) return m;
+    return {
+      ...m,
+      ...(m.attachment_id !== undefined ? { attachment_id: fresh.attachmentId } : {}),
+      readyAt: fresh.readyAt,
+    };
+  });
+}
+
+/**
+ * Removes one opening side-chat attachment by its identifier (`upload_id` for Dalton
+ * chunked uploads, `attachment_id` for staged files, `dataUrl` for inline files) and
+ * invokes the matching cleanup entry (`cancelChatUpload` or `discardStaged`).
+ */
+export function removeOpeningAttachment(
+  contexts: Record<string, unknown>[],
+  meta: AttachmentMeta[],
+  index: number,
+  discardStaged: (attachmentId: string) => void,
+): { contexts: Record<string, unknown>[]; meta: AttachmentMeta[] } | null {
+  const target = meta[index];
+  if (!target) return null;
+  const uploadId = target.upload_id ?? target.uploadId;
+  let matched: Record<string, unknown> | undefined;
+  if (uploadId) {
+    matched = contexts.find((c) => c.type === 'chat_upload' && c.upload_id === uploadId);
+    if (!matched) return null;
+    void cancelChatUpload(uploadId);
+  } else if (target.attachment_id) {
+    matched = contexts.find((c) => c.attachment_id === target.attachment_id);
+    if (!matched || typeof matched.attachment_id !== 'string') return null;
+    discardStaged(matched.attachment_id);
+  } else if (typeof target.dataUrl === 'string') {
+    matched = contexts.find((c) => c.data === target.dataUrl);
+    if (!matched) return null;
+  } else {
+    const stagedPos = meta
+      .slice(0, index)
+      .filter((m) => !m.upload_id && !m.uploadId && typeof m.dataUrl !== 'string').length;
+    matched = contexts.filter((c) => typeof c.attachment_id === 'string')[stagedPos];
+    if (!matched || typeof matched.attachment_id !== 'string') return null;
+    discardStaged(matched.attachment_id);
+  }
+  return {
+    contexts: contexts.filter((c) => c !== matched),
+    meta: meta.filter((_, i) => i !== index),
+  };
 }

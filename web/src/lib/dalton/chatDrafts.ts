@@ -9,7 +9,7 @@ import {
 } from 'react';
 import * as z from 'zod/mini';
 import { useUser } from '@/hooks/useUser';
-import type { QuoteMention } from '@/components/ui/chat-input.types';
+import type { ComposerDraft, ComposerSend, QuoteMention } from '@/components/ui/chat-input.types';
 import { draftContentKey, flushDrafts, readDraft, scheduleDraftSave } from '@/lib/composerDrafts';
 import { storageUser } from '@/lib/userStorage';
 
@@ -1101,4 +1101,113 @@ export function useComposerDraft({
     onCompositionEnd,
     draftHeld: heldSends > 0,
   };
+}
+
+// --- Thin-hook bridges for ChatInput and useChatMessages ---
+
+/** Builds the `takeSend` dispatch callback that wires `submitWithDraft` and `dropDraft` onto `onSend`. */
+export function dispatchSendWithDraft(
+  submitWithDraft: UseComposerDraftResult['submitWithDraft'],
+  onSend: (send: ComposerSend) => void | boolean | Promise<void | boolean>,
+  dropDraft: () => void,
+): (taken: ComposerSend, totalBeforeTake: number) => void {
+  return (taken, totalBeforeTake) => {
+    submitWithDraft(
+      (onAccepted, onHandedOff, onRestore, onHostReturned) =>
+        onSend({
+          ...taken,
+          modelOptions: {
+            ...taken.modelOptions,
+            onAccepted,
+            onHandedOff,
+            onNotTaken: onRestore,
+            onReturnedUnsent: onHostReturned,
+          },
+        }),
+      {
+        filesWithheld: taken.files.length < totalBeforeTake,
+        onCopyKept: (kept) => {
+          if (kept) dropDraft();
+        },
+      },
+    );
+  };
+}
+
+/** Excludes returned steers whose composer draft settles them back whole. */
+export function filterNonDraftOwnedSteers<T extends { request_key?: string | null }>(
+  steers: readonly T[],
+  composerKeys?: ReadonlySet<string>,
+): T[] {
+  if (!composerKeys || composerKeys.size === 0) return [...steers];
+  return steers.filter((steer) => !steer.request_key || !composerKeys.has(steer.request_key));
+}
+
+type ParkedUnsentEntry = {
+  modelOptions?: { draft?: ComposerDraft; onReturnedUnsent?: () => void };
+  settleQueued?: unknown;
+};
+
+/** True when a queued parked send hands its full `ComposerDraft` back via `onReturnedUnsent`. */
+function returnsFullParkedDraft<T extends ParkedUnsentEntry>(
+  entry: T,
+): entry is T & { modelOptions: { draft: ComposerDraft; onReturnedUnsent: () => void } } {
+  return Boolean(entry.settleQueued && entry.modelOptions?.draft && entry.modelOptions?.onReturnedUnsent);
+}
+
+/** Keeps unsent steers that belong to the host give-back path (no draft lifecycle, or carrying a full ComposerDraft with onReturnedUnsent). */
+export function filterUnsentForGiveBack<T extends ParkedUnsentEntry>(unsent: readonly T[]): T[] {
+  return unsent.filter((u) => !u.settleQueued || returnsFullParkedDraft(u));
+}
+
+/** Merges a returned `ComposerDraft` onto any draft already queued for the composer. */
+export function mergeComposerDrafts(prev: ComposerDraft | null, next: ComposerDraft): ComposerDraft {
+  if (!prev) return next;
+  return {
+    text: [prev.text, next.text].filter(Boolean).join('\n'),
+    files: [...prev.files, ...next.files],
+    mentions: [...prev.mentions, ...next.mentions],
+    commands: [...prev.commands, ...next.commands],
+  };
+}
+
+/**
+ * Settles sends dropped from `queuedSendRef` / `notRunningSendsRef`.
+ * When `returnDraft` is true and a parked compaction send holds a full `ComposerDraft`
+ * (including side-chat reference chips, files, mentions, commands), restores that draft
+ * via `setReturnedDraft` and signals `onReturnedUnsent` so Dalton's text-only in-flight
+ * copy does not overwrite it.
+ */
+export function settleDroppedParkedSends(
+  queued: {
+    modelOptions?: { draft?: ComposerDraft };
+    onReturnedUnsent?: () => void;
+    settleQueued?: (sent: boolean) => void;
+  } | null,
+  unsent: ReadonlyArray<{
+    modelOptions?: { draft?: ComposerDraft; onReturnedUnsent?: () => void };
+    settleQueued?: (sent: boolean) => void;
+  }>,
+  {
+    returnDraft,
+    setReturnedDraft,
+  }: {
+    returnDraft: boolean;
+    setReturnedDraft: Dispatch<SetStateAction<ComposerDraft | null>>;
+  },
+): void {
+  if (queued) {
+    const draft = queued.modelOptions?.draft;
+    if (returnDraft && draft) {
+      setReturnedDraft((prev) => mergeComposerDrafts(prev, draft));
+      queued.onReturnedUnsent?.();
+    }
+    queued.settleQueued?.(false);
+  }
+  for (const entry of [...unsent].reverse()) {
+    if (returnDraft && returnsFullParkedDraft(entry)) {
+      entry.modelOptions.onReturnedUnsent();
+    }
+    entry.settleQueued?.(false);
+  }
 }

@@ -177,6 +177,7 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
             "workspace_owner_id": "u-bob",
             "workspace_status": ws_state["status"],
             "title": "Alice Dispatched Thread",
+            "is_shareable_thread": True,
             "metadata": {
                 "dispatched_by": {
                     "user_id": "u-alice",
@@ -374,6 +375,7 @@ async def test_build_dispatched_by_meta_and_secretary_thread_owner_check(
         "owner_id": "u-alice",
         "thread_user_id": "u-alice",
         "workspace_owner_id": "u-bob",
+        "is_shareable_thread": True,
     }
     monkeypatch.setattr(
         conv_threads_read,

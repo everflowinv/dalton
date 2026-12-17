@@ -477,6 +477,7 @@ class TestHomeStandInRefusal:
                     "workspace_owner_id": OWNER_ID,
                     "user_id": OWNER_ID,
                     "thread_user_id": OWNER_ID,
+                    "is_shareable_thread": True,
                 }
             if tid == "t-normal":
                 return {
@@ -484,6 +485,7 @@ class TestHomeStandInRefusal:
                     "workspace_owner_id": OWNER_ID,
                     "user_id": OWNER_ID,
                     "thread_user_id": OWNER_ID,
+                    "is_shareable_thread": True,
                 }
             return None
 

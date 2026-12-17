@@ -4,6 +4,7 @@
  * computer, so a file attaches the same way whether or not the thread's
  * computer exists yet.
  */
+import type { SendOptions } from '../session/types';
 import { holdReload } from '@/lib/reloadHolds';
 import {
   beginAttachment,
@@ -23,6 +24,7 @@ import {
   type UploadProgress,
 } from '@/lib/partUpload';
 import { inferImageMimeType, stagedFilesOf, type AttachmentMeta } from './fileUpload'; // DALTON-HOOK(mobile-web)
+import { applyRestagedMeta } from '@/lib/dalton/chatUploadClient'; // DALTON-HOOK(chat-large-upload)
 
 export interface AttachmentUploadOptions {
   onProgress?: (progress: UploadProgress) => void;
@@ -98,7 +100,7 @@ export async function uploadAttachment(
 export async function stageAttachment(file: File, options: AttachmentUploadOptions = {}): Promise<string> {
   const release = holdReload();
   try {
-    const id = await uploadAttachment(file, options);
+    const id = await beginUnlessAborted(uploadAttachment(file, options), options.signal, deleteAttachment);
     if (options.signal?.aborted) {
       discardAttachment(id);
       throw canceled();
@@ -117,6 +119,14 @@ export interface FreshParts {
   restaged: Map<string, { attachmentId: string; readyAt: number }>;
 }
 
+// A retry that returns to the composer must restore the replacement ids too.
+export function withRestagedFiles(options: SendOptions, { restaged }: FreshParts): SendOptions {
+  const { draft } = options;
+  if (!draft || !restaged.size) return options;
+  const files = draft.files.map((file) => ({ ...file, ...restaged.get(file.attachmentId) }));
+  return { ...options, draft: { ...draft, files } };
+}
+
 /**
  * Stages again each of a send's files that is past `RESTAGE_AFTER_MS`, for a
  * send that waited while the server's clock ran: one held behind a running
@@ -127,35 +137,36 @@ export async function freshenStaged(
   contexts: Record<string, unknown>[] | null,
   meta: AttachmentMeta[] | null,
   workspaceId?: string | null,
+  options: Pick<AttachmentUploadOptions, 'signal' | 'onProgress'> = {},
 ): Promise<FreshParts | null> {
   const restaged: FreshParts['restaged'] = new Map();
   const now = Date.now();
-  const stale = stagedFilesOf(contexts, meta).filter((f) => f.readyAt !== undefined && now - f.readyAt >= RESTAGE_AFTER_MS);
+  const files = stagedFilesOf(contexts, meta);
+  const stale = files.filter((f) => f.readyAt !== undefined && now - f.readyAt >= RESTAGE_AFTER_MS);
   for (const f of stale) {
     try {
-      const attachmentId = await stageAttachment(f.file, { workspaceId });
+      const attachmentId = await stageAttachment(f.file, { workspaceId, ...options });
       restaged.set(f.attachmentId, { attachmentId, readyAt: Date.now() });
     } catch {
-      if (Date.now() - (f.readyAt ?? now) < STAGED_FOR_MS) continue;
-      for (const r of restaged.values()) discardAttachment(r.attachmentId);
-      return null;
+      if (options.signal?.aborted || Date.now() - (f.readyAt ?? now) >= STAGED_FOR_MS) break;
     }
+  }
+  // A retained id can expire while another file is being uploaded.
+  const finished = Date.now();
+  if (options.signal?.aborted || files.some((f) =>
+    finished - (restaged.get(f.attachmentId)?.readyAt ?? f.readyAt ?? finished) >= STAGED_FOR_MS)) {
+    for (const r of restaged.values()) discardAttachment(r.attachmentId);
+    return null;
   }
   if (restaged.size === 0) return { contexts, meta, restaged };
   for (const old of restaged.keys()) discardAttachment(old);
-  const ids = (contexts ?? []).flatMap((c) => (typeof c.attachment_id === 'string' ? [c.attachment_id] : []));
-  let k = 0;
   return {
     contexts: contexts?.map((c) => {
       const fresh = typeof c.attachment_id === 'string' ? restaged.get(c.attachment_id) : undefined;
       return fresh ? { ...c, attachment_id: fresh.attachmentId } : c;
     }) ?? null,
-    // The records hold the files in the order the items name them.
-    meta: meta?.map((m) => {
-      if (!m.file) return m;
-      const fresh = restaged.get(ids[k++]);
-      return fresh ? { ...m, readyAt: fresh.readyAt } : m;
-    }) ?? null,
+    // DALTON-HOOK(chat-large-upload): skip chat_upload entries and sync restaged attachment_id / readyAt
+    meta: applyRestagedMeta(meta, contexts, restaged),
     restaged,
   };
 }

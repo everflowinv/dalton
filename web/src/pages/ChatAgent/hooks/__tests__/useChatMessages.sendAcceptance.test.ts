@@ -303,6 +303,55 @@ describe('useChatMessages – send acceptance (DALTON composer drafts)', () => {
       expect(load(DRAFT_KEY)).toBe('held while compacting');
     });
 
+    it('restores the full ComposerDraft (including side-chat chips) when cancelling a parked compaction send', async () => {
+      mockSendStream.mockResolvedValue({ disconnected: false });
+      const { result } = renderHookWithProviders(() => useDraftChatHarness('thread-compaction-side'));
+      const fullDraft = {
+        text: 'follow up with side chat',
+        files: [],
+        mentions: [
+          {
+            kind: 'chip' as const,
+            source: 'side-chat' as const,
+            parentId: 'thread-compaction-side',
+            sideId: 'side-99',
+            bookmark: 'bm-1',
+            throughTurn: 1,
+            after: null,
+            label: 'Side chat',
+            snippet: 'Referenced side chat',
+          },
+        ],
+        commands: [],
+      };
+      act(() => {
+        result.current.composer.setMessage(fullDraft.text);
+        result.current.chat.setIsCompacting('summarize');
+      });
+      let sendPromise!: Promise<boolean>;
+      act(() => {
+        result.current.composer.submitWithDraft((onAccepted, _onHandedOff, _onRestore, onHostReturned) => {
+          sendPromise = result.current.chat.handleSendMessage(
+            fullDraft.text,
+            null,
+            null,
+            { onAccepted, onReturnedUnsent: onHostReturned, draft: fullDraft },
+          );
+          return sendPromise;
+        });
+      });
+
+      await act(async () => {
+        await result.current.chat.stopCompaction();
+        await sendPromise;
+      });
+
+      expect(result.current.chat.queuedSend).toBe(false);
+      expect(result.current.chat.returnedDraft).toEqual(fullDraft);
+      // Host returned the full draft, so Dalton's text-only restore did not overwrite the box
+      expect(result.current.composer.message).toBe('');
+    });
+
     it('accepts the parked send once compaction finishes and it actually goes out, clearing the draft', async () => {
       mockSendStream.mockImplementation(
         async (_msg: string, _ws: string, _tid: string | null, opts: StreamOptions) => {
@@ -1638,6 +1687,99 @@ describe('useChatMessages – send acceptance (DALTON composer drafts)', () => {
       expect(result.current.composer.inFlightCopies).toHaveLength(0);
       expect(storedCopies()).toHaveLength(0);
       expect(result.current.chat.returnedSteering).toBeNull();
+      unmount();
+    });
+
+    it('stopping after two steers queued behind not_running returns the second draft once, not twice', async () => {
+      // First steer gets 409 not_running (enters notRunningSendsRef); second steer
+      // queues behind it via queueBehindRefused with full ComposerDraft + onReturnedUnsent.
+      // Clicking Stop must hand back the second steer exactly once (no duplicate from
+      // dropParked's settleQueued + giveBackStoppedSteers).
+      let releaseFirst!: (v: { disconnected: boolean; aborted: boolean }) => void;
+      const notRunning = Object.assign(new Error('No running turn'), {
+        status: 409,
+        errorInfo: { code: 'not_running', message: 'No running turn to steer into.' },
+      });
+      mockSendStream.mockImplementation(
+        async (_msg: string, _ws: string, _tid: string | null, opts: StreamOptions) => {
+          if (mockSendStream.mock.calls.length === 1) {
+            opts.onEvent?.({ event: 'thread_id', thread_id: 'thread-qbehind' } as never);
+            return new Promise((resolve) => {
+              releaseFirst = resolve;
+            });
+          }
+          throw notRunning;
+        },
+      );
+
+      const accepted = vi.fn();
+      const { result, unmount } = renderHookWithProviders(() => useDraftChatHarness());
+      let first!: Promise<boolean>;
+      act(() => {
+        first = result.current.chat.handleSendMessage('first turn');
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(result.current.chat.isLoading).toBe(true);
+      });
+
+      const sendSteerWithDraft = (text: string) => {
+        const draft = { text, files: [], mentions: [], commands: [] };
+        act(() => {
+          result.current.composer.setMessage(text);
+        });
+        act(() => {
+          result.current.composer.submitWithDraft((onAccepted, onHandedOff, onRestore, onHostReturned) =>
+            result.current.chat.handleSendMessage(text, null, null, {
+              draft,
+              onAccepted: () => {
+                onAccepted();
+                accepted();
+              },
+              onHandedOff,
+              onNotTaken: onRestore,
+              onReturnedUnsent: onHostReturned,
+            }),
+          );
+        });
+      };
+
+      // Steer #1 hits 409 not_running and enters notRunningSendsRef
+      sendSteerWithDraft('first follow-up');
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // Steer #2 queues behind Steer #1 via queueBehindRefused
+      sendSteerWithDraft('second follow-up');
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        await result.current.chat.stopWorkflow();
+      });
+      await act(async () => {
+        releaseFirst({ disconnected: false, aborted: false });
+        await first.catch(() => undefined);
+      });
+
+      expect(accepted).not.toHaveBeenCalled();
+      // Host returnedDraft owns the restore for both queued steers, so Dalton's
+      // text-only copy did NOT already write them into the composer.
+      expect(result.current.composer.message).toBe('');
+      expect(result.current.chat.returnedDraft?.text).toBe('first follow-up\nsecond follow-up');
+
+      // Applying host giveBack (as useComposerGiveBack does) seats the second steer exactly once.
+      act(() => {
+        const rd = result.current.chat.returnedDraft!;
+        result.current.composer.giveBack(rd.text);
+        result.current.chat.clearReturnedDraft();
+      });
+      expect(result.current.composer.message.match(/first follow-up/g)).toHaveLength(1);
+      expect(result.current.composer.message.match(/second follow-up/g)).toHaveLength(1);
+      expect(storedCopies()).toHaveLength(0);
       unmount();
     });
 

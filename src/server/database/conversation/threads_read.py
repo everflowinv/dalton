@@ -158,6 +158,27 @@ TURN_COUNT_LATERAL = """
     ) tc ON TRUE
 """
 
+async def get_side_chats(thread_id: str, workspace_id: str, user_id: str) -> list[dict]:
+    """List started chats by their first question. A blank tab has no query."""
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT t.conversation_thread_id AS thread_id, q.content AS title
+            FROM conversation_threads t
+            JOIN LATERAL ({_sql.first_query()}) q ON TRUE
+            WHERE t.workspace_id = %s
+              AND t.metadata->'fork'->>'kind' = 'side_chat'
+              AND (t.metadata->'fork'->>'detached') IS DISTINCT FROM 'true'
+              AND (t.metadata->'fork'->>'closed') IS DISTINCT FROM 'true'
+              AND lower(t.metadata->'fork'->>'thread_id') = %s
+              AND t.metadata->'fork'->>'by' = %s
+            ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
+            """,
+            (workspace_id, normalize_uuid(thread_id), user_id),
+        )
+        return await cur.fetchall()
+
+
 async def get_workspace_threads(
     workspace_id: str,
     limit: int = 20,
@@ -532,7 +553,7 @@ def owned_threads(user: str) -> str:
             ORDER BY cr.run_seq DESC
             LIMIT 1
         ) la ON TRUE
-        WHERE COALESCE(ct.user_id, w.user_id) = {user} AND w.status != 'deleted'"""
+        WHERE COALESCE(ct.user_id, w.user_id) = {user} AND w.status != 'deleted' AND {_sql.not_side_chat('ct')}"""
 
 
 def snapshot_sql(owned: str, cap: str) -> str:
@@ -758,7 +779,7 @@ async def list_computer_threads(
               AND si.workspace_id = {stand_in_id_sql("si.user_id")}
               AND h.status <> 'deleted'
               AND h.computer_id IS DISTINCT FROM si.computer_id
-              AND NOT COALESCE(t.has_personal_integration_data, FALSE)  -- DALTON-HOOK(personal-integrations)
+              AND NOT COALESCE(t.has_personal_integration_data, FALSE) AND ({_sql.shareable_thread('t')})  -- DALTON-HOOK(personal-integrations)
         ),
         digest AS (
             SELECT encode(sha256(convert_to(coalesce(string_agg(
@@ -921,7 +942,7 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
             async with conn.cursor(row_factory=dict_row) as cur:
                 # DALTON-HOOK(colleague-dispatch): return thread owner (user_id / owner_id / thread_user_id), workspace_owner_id, workspace_status, workspace_config, and metadata.
                 await cur.execute(
-                    """
+                    f"""
                     SELECT COALESCE(t.user_id, w.user_id) AS user_id,
                            COALESCE(t.user_id, w.user_id) AS owner_id,
                            COALESCE(t.user_id, w.user_id) AS thread_user_id,
@@ -932,8 +953,10 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                            t.is_shared, t.msg_type, t.workspace_id,
                            t.llm_model, t.reasoning_effort, t.fast_mode,
                            t.title, t.created_at, t.bot_id, t.bot_role,
-                           -- DALTON-HOOK(personal-integrations): expose personal integration privacy flag
-                           COALESCE(t.has_personal_integration_data, FALSE) AS has_personal_integration_data
+                           t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat,
+                           -- DALTON-HOOK(personal-integrations): expose personal integration and side-chat shareability flags
+                           COALESCE(t.has_personal_integration_data, FALSE) AS has_personal_integration_data,
+                           {_sql.shareable_thread("t")} AS is_shareable_thread
                     FROM conversation_threads t
                     JOIN workspaces w ON w.workspace_id = t.workspace_id
                     WHERE t.conversation_thread_id = %s

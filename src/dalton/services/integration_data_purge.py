@@ -999,7 +999,7 @@ async def _purge_thread_checkpoints(
                 # turns (or fork_turn_base is unknown), classify it as suffix so personal
                 # integration messages copied into the fork snapshot are redacted.
                 if str(meta.get("source") or "") == "fork":
-                    if fork_turn_base is None or min_turn < fork_turn_base:
+                    if fork_turn_base is None or min_turn == 0 or min_turn < fork_turn_base:
                         suffix_cp_ids.add(cid)
                     else:
                         pre_touch_cp_ids.add(cid)
@@ -1935,7 +1935,7 @@ async def _purge_single_thread_layers(
 
             suffix_task_ids: list[str] = []
             suffix_task_run_ids: list[str] = []
-            include_fork_copied_tasks = fork_turn_base is not None and min_turn < fork_turn_base
+            include_fork_copied_tasks = fork_turn_base is not None and (min_turn == 0 or min_turn < fork_turn_base)
             if suffix_run_ids or include_fork_copied_tasks:
                 if suffix_run_ids and include_fork_copied_tasks:
                     await cur.execute(

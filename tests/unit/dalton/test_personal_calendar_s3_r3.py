@@ -909,13 +909,13 @@ async def test_p1_transcript_multiturn_redaction_and_first_assistant_prose(
     seg_main = await read_thread_first_personal_segment(
         tid,
         is_task=False,
-        conn=_ScriptedConn([(True,), (1,)]),
+        conn=_ScriptedConn([(True, False), (1,)]),
     )
     assert seg_main == 2
     seg_task = await read_thread_first_personal_segment(
         tid,
         is_task=True,
-        conn=_ScriptedConn([(True,)]),
+        conn=_ScriptedConn([(True, False)]),
     )
     assert seg_task == 1
 

@@ -750,7 +750,12 @@ class TestUnifiedBackendEntrypoints:
 
         mock_meta = create_autospec(
             conv_db.get_thread_auth_meta,
-            return_value={"user_id": TEST_USER_ID, "workspace_owner_id": TEST_USER_ID, "workspace_id": "ws1"},
+            return_value={
+                "user_id": TEST_USER_ID,
+                "workspace_owner_id": TEST_USER_ID,
+                "workspace_id": "ws1",
+                "is_shareable_thread": True,
+            },
         )
         monkeypatch.setattr(conv_db, "get_thread_auth_meta", mock_meta)
         assert client.get("/api/v1/threads/t1/messages/stream", headers=other_hdr).status_code == 403

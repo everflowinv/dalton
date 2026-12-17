@@ -21,6 +21,7 @@ from typing import Any, Literal, Optional
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.conversation import _sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 def personal_workspace_sql(workspace_id: str) -> str:
@@ -35,9 +36,10 @@ def served_on_computer_sql(thread: str) -> str:
     there, where no person asks: every thread of a personal workspace, and a
     shared workspace's once shared with it. The workspace's own row decides
     which kind it is."""
-    # DALTON-HOOK(personal-integrations): exclude personal-integration threads from shared computer transcript mount
+    # DALTON-HOOK(personal-integrations): exclude personal-integration threads and side-chat / private_context forks from computer transcript mount
     return (
         f"(NOT COALESCE({thread}.has_personal_integration_data, FALSE)"
+        f" AND ({_sql.shareable_thread(thread)})"
         f" AND ({thread}.workspace_shared_at IS NOT NULL"
         f" OR {personal_workspace_sql(f'{thread}.workspace_id')}))"
     )
@@ -260,10 +262,11 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     "SELECT created_by, workspace_shared_at, is_shared, share_permissions,"
-                    " COALESCE(has_personal_integration_data, FALSE) AS has_personal_integration_data"
+                    " COALESCE(has_personal_integration_data, FALSE) AS has_personal_integration_data"  # DALTON-HOOK(personal-integrations)
                     " FROM conversation_threads"
-                    " WHERE conversation_thread_id = %s FOR UPDATE",  # DALTON-HOOK(personal-integrations)
-                    (thread_id,),
+                    " WHERE conversation_thread_id = %s"
+                    f" AND (NOT %s OR {_sql.shareable_thread('conversation_threads')}) FOR UPDATE",
+                    (thread_id, shared),
                 )
                 row = await cur.fetchone()
                 if row is None:

@@ -885,7 +885,7 @@ async def test_thread_maintenance_aligns_is_automation_turn_with_latest_attempt(
     inputs_mock = create_autospec(AgentInputs, instance=True)
     inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
     inputs_mock.thread_history = None
-    inputs_mock.transcript_borrowed = ()
+    inputs_mock.transcript_origin = None
     inputs_mock.build_kwargs.return_value = {}
 
     fake_config = create_autospec(AgentConfig, instance=True)

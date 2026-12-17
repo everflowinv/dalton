@@ -354,6 +354,7 @@ async def verify_thread_owner(
                         owner_id=str(owner_id),
                         workspace_owner_id=str(ws_owner_id) if ws_owner_id else None,
                         workspace_id=str(ws_id) if ws_id else None,
+                        meta=meta,
                     )
                     return None
                 except HTTPException as exc:
@@ -367,6 +368,7 @@ async def verify_thread_owner(
                                 owner_id=str(owner_id),
                                 workspace_owner_id=str(ws_owner_id) if ws_owner_id else None,
                                 workspace_id=str(ws_id) if ws_id else None,
+                                meta=meta,
                             )
                         except HTTPException:
                             return error_command(

@@ -1053,6 +1053,14 @@ async def test_thread_access_external_isolation_and_home_classification(
         "require_team_reader",
         create_autospec(dalton_sharing.require_team_reader, return_value="ok"),
     )
+    monkeypatch.setattr(
+        dalton_sharing.conv_db,
+        "get_thread_auth_meta",
+        create_autospec(
+            dalton_sharing.conv_db.get_thread_auth_meta,
+            return_value={"is_shareable_thread": True, "has_personal_integration_data": False},
+        ),
+    )
 
     for sharing_on in (False, True):
         monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda _on=sharing_on: _on)
@@ -1196,6 +1204,14 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
         dalton_sharing,
         "require_team_reader",
         create_autospec(dalton_sharing.require_team_reader, return_value="ok"),
+    )
+    monkeypatch.setattr(
+        dalton_sharing.conv_db,
+        "get_thread_auth_meta",
+        create_autospec(
+            dalton_sharing.conv_db.get_thread_auth_meta,
+            return_value={"is_shareable_thread": True, "has_personal_integration_data": False},
+        ),
     )
 
     ws_row = {

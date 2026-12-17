@@ -68,14 +68,15 @@ export { removeStoredThreadId } from './utils/threadStorage';
 // DALTON-HOOK(chat-large-upload): normalize server-verified and caller-owned steer attachments
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage, mergeAcceptedAttachments, normalizeAttachments } from './utils/messageHelpers';
 import { namesStagedFiles, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
-import { discardAttachment, freshenStaged } from '../utils/attachmentUpload';
+import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
 import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
-import { createRequestKeyTracker, sendFingerprint, type SendOutcome } from './utils/requestKey';
+import { onSideChatAccepted, returnedSideDrafts, rewindShared, undoReturnedShares } from './utils/sideChatBookmarks';
+import { createRequestKeyTracker, sendFingerprint, sharedSideIds, type SendOutcome } from './utils/requestKey';
 import { commentSendOf, openerMatchText, readArtifactCommentsShown } from '../components/artifactComments/artifactCommentSend';
 import { afterCompaction, withServerTotals, withoutServerTotals } from '../session/tokenUsage';
 import { readSender } from '../session/turnSender';
@@ -122,6 +123,8 @@ import { foldFailedSteer } from '../session/stream/steeringDelivery';
 import { DROPPED_BEFORE_RUN, forkRequest, retryRequest, retryRequestFor, sendRequest, settleRetryNotice, type HeldRetry, type RetryNotice, type TurnRequest } from '../session/stream/autoRetry';
 import { createLiveTranscript, type LiveMessages } from '../session/stream/liveMessages';
 import { refreshAfterAccountDefaultsWrite } from '@/lib/dalton/accountDefaults'; // DALTON-HOOK(account-defaults)
+// DALTON-HOOK(composer-drafts): parked-send draft restore, draft merge & draft-owned steer filter helpers
+import { filterNonDraftOwnedSteers, filterUnsentForGiveBack, mergeComposerDrafts, settleDroppedParkedSends } from '@/lib/dalton/chatDrafts';
 // DALTON-HOOK(provenance-batch): frame-batched live provenance buffer
 import { createProvenanceFrameBuffer } from '../session/stream/provenanceBatch';
 import { useSubagentHistory } from '../session/subagents/useSubagentHistory';
@@ -178,8 +181,19 @@ interface Resend {
   shown?: ShownBubbles;
 }
 
+// An older server may omit the admitted turn on a duplicate response.
+function duplicateTurn(info: Record<string, unknown>) {
+  return typeof info.turn_index === 'number' ? info.turn_index : undefined;
+}
+
 /** What a host hands the chat beyond the workspace and thread it shows. */
 export interface ChatMessagesOptions {
+  sideChat?: {
+    mode: 'new' | 'resume';
+    onAccepted: (key: string) => void;
+    onRefused: (key: string) => boolean;
+    onReturnedSteering?: (text: string) => void;
+  };
   updateSubagentCard?: CardUpdater | null;
   onFileArtifact?: ((event: SSEEvent) => void) | null;
   onPreviewUrl?: ((data: PreviewData) => void) | null;
@@ -217,8 +231,10 @@ export function useChatMessages(
     platform = null,
     readComposerOptions = null,
     returnsUnsent = null,
+    sideChat: sideChatOptions,
   }: ChatMessagesOptions = {},
 ) {
+  const sideChat = sideChatOptions?.mode;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // DALTON-HOOK(model-picker-races): Dalton queued-send tuning merger & Antigravity effort sanitizer gated on VITE_DALTON_UI + useCapabilities()
@@ -298,7 +314,7 @@ export function useChatMessages(
   const isLoadingRef = useRef(isLoading);
   isLoadingRef.current = isLoading;
   const [isLoadingHistory, setIsLoadingHistory] = useState(
-    () => !!(initialThreadId && initialThreadId !== '__default__')
+    () => sideChat !== 'new' && !!(initialThreadId && initialThreadId !== '__default__')
   );
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
 
@@ -385,13 +401,19 @@ export function useChatMessages(
     onAccepted?: () => void;
     onHandedOff?: () => void;
     onNotTaken?: () => void;
+    onReturnedUnsent?: () => void;
     settleQueued: (sent: boolean) => void;
   } | null>(null);
   const [messageError, setMessageError] = useState<string | StructuredError | null>(null);
   // Steer text for the composer: the user's steers a stop took back from the
   // run, and any the stop overtook on their way to it.
   const [returnedSteering, setReturnedSteering] = useState<string | null>(null);
-  const giveBackSteering = (text: string) => setReturnedSteering((prev) => (prev ? `${prev}\n${text}` : text));
+  // Stop can finish after the pane closes. Hand text straight to its
+  // session in that case instead of queuing state on the old mount.
+  const giveBackSteering = (text: string) => {
+    if (sideChatOptions?.onReturnedSteering) sideChatOptions.onReturnedSteering(text);
+    else setReturnedSteering((prev) => (prev ? `${prev}\n${text}` : text));
+  };
   // Steers the server refused as `not_running`, oldest first: each goes out
   // as a send once the view lets the ended turn go (the flush effect below).
   const notRunningSendsRef = useRef<{
@@ -791,6 +813,7 @@ export function useChatMessages(
   // retransmits of the same send until its first frame proves acceptance.
   // It also settles each request's file comments, which the host watches.
   const [requestKeys] = useState(createRequestKeyTracker);
+  const { queuedShares } = requestKeys;
   const requestKeyRef = useRef(requestKeys);
   // What each failed reply's Retry sends, once the client stops retrying it,
   // and the fork it stands for, by bubble: a failure on another thread holds
@@ -960,10 +983,10 @@ export function useChatMessages(
   // Keep threadIdRef in sync with state (for use inside closures)
   useEffect(() => {
     threadIdRef.current = threadId;
-    if (workspaceId && threadId && threadId !== '__default__') {
+    if (!sideChat && workspaceId && threadId && threadId !== '__default__') {
       setStoredThreadId(workspaceId, threadId);
     }
-  }, [workspaceId, threadId]);
+  }, [workspaceId, threadId, sideChat]);
 
   // A page restored from the back/forward cache comes back with a reader whose
   // socket is gone. On foreground, if a main stream is genuinely active and
@@ -1022,7 +1045,7 @@ export function useChatMessages(
    * steers waiting for the next turn, which it returns. Their keys are spent
    * and their comments go back to what the lists say.
    */
-  const dropParked = ({ steers = true }: { steers?: boolean } = {}) => {
+  const dropParked = ({ steers = true, returnDraft = true }: { steers?: boolean; returnDraft?: boolean } = {}) => {
     const queued = queuedSendRef.current;
     queuedSendRef.current = null;
     setQueuedSend(false);
@@ -1031,14 +1054,8 @@ export function useChatMessages(
       requestKeys.spend(requestKey);
       requestKeys.settle(requestKey, 'dropped');
     }
-    // DALTON-HOOK(composer-drafts): the parked sends die here — settle their
-    // queueing calls' deferred booleans as failed so each send seats its own
-    // in-flight copy back whole (text, quote chips, and attachment notice; the
-    // plain-text giveBack below carries only text).
-    queued?.settleQueued(false);
-    // DALTON-HOOK(composer-drafts): settle newest first so each older send
-    // prepends its copy ahead of the newer restored text, preserving send order.
-    for (const entry of [...unsent].reverse()) entry.settleQueued?.(false);
+    // DALTON-HOOK(composer-drafts): restore full ComposerDraft (including side-chat chips) on stop, or settle text copy
+    settleDroppedParkedSends(queued, unsent, { returnDraft, setReturnedDraft });
     // The optimistic shimmer bubble of the one parked during compaction.
     if (queued) setMessages((prev) => prev.filter((m) => m.id !== queued.messageId));
     return unsent;
@@ -1104,10 +1121,9 @@ export function useChatMessages(
         // stale compacting indicator). So do refused steers waiting to open
         // its next turn, and those still waiting on their answers. Their
         // bubbles go with the messages above, so nothing would ever send them.
-        // DALTON-HOOK(composer-drafts): dropParked settles the parked send's
-        // deferred outcome as failed, so its composer draft comes back.
+        // DALTON-HOOK(composer-drafts): leaving this thread settles parked copies to storage without filling the next thread's composer
         notRunningGenRef.current += 1;
-        dropParked();
+        dropParked({ returnDraft: false });
         setIsCompacting(false);
         // A send held on the thread we're leaving is no wait of B's, nor
         // is its CLI wait or where its turn ran. A workspace starting is
@@ -1316,7 +1332,7 @@ export function useChatMessages(
     // Run identity not disclosed (the key belongs to another user's run —
     // shouldn't happen for an honest client): fall through to a plain error.
     if (!runId || !dupThreadId) return false;
-    requestKeys.settle(requestKey, 'accepted'); // consumed by the accepted copy
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true); // consumed by the accepted copy
     // A new chat's copy may have made the thread: the reload, the route and
     // the next send all read the state.
     // DALTON-HOOK(antigravity-series): record createdThreadId when duplicate adoption transitions from __default__
@@ -1349,7 +1365,7 @@ export function useChatMessages(
     const runId = e.errorInfo.run_id;
     if (typeof runId !== 'string' || !runId || e.errorInfo.thread_id !== threadIdRef.current) return false;
     // The copy arrived, with what it carried; the Retry goes by the run's id.
-    requestKeys.settle(requestKey, 'accepted');
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true);
     noteLiveRun({ latestRunIdRef, latestRunEpochRef }, runId);
     const transcript = liveMessages.get();
     const at = transcript.findIndex((m) => m.id === assistantMessageId);
@@ -1373,7 +1389,7 @@ export function useChatMessages(
     const e = err as { status?: number; errorInfo?: Record<string, unknown> };
     // A copy of another user's names no run: shown as the refusal it is.
     if (e?.status !== 409 || e?.errorInfo?.code !== 'duplicate_request' || !e.errorInfo.run_id) return false;
-    requestKeys.settle(requestKey, 'accepted');
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true);
     if (e.errorInfo.steered !== true) {
       // A copy of this send started the turn the answer names, as its
       // question, and only that copy's answer was lost, so the steer is no
@@ -1528,6 +1544,9 @@ export function useChatMessages(
 
   // Load history when workspace or threadId changes, then check for reconnection
   useEffect(() => {
+    // A newly minted side chat has a checkpoint but no visible turns. An
+    // initial replay would race its first send. Explicit reloads still run.
+    if (sideChat === 'new' && reloadTrigger === 0) return;
     const reloadAsked = reloadTrigger !== reloadSeenRef.current;
     reloadSeenRef.current = reloadTrigger;
     // A reconnect stream is live on a DIFFERENT thread than the one we're now
@@ -1928,7 +1947,7 @@ export function useChatMessages(
     };
     // Note: loadConversationHistory is not in deps because it uses workspaceId and threadId from closure
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, threadId, reloadTrigger]);
+  }, [workspaceId, threadId, reloadTrigger, sideChat]);
 
   // DALTON-HOOK(chat-large-upload): reconcile accepted steers still waiting after run_end until each reaches a terminal state
   const isWaitingAcceptedSteer = (m: ChatMessage): m is UserMessage =>
@@ -2225,6 +2244,9 @@ export function useChatMessages(
     // A message queued during compaction goes too, so the isCompacting→false
     // transition below never auto-sends what the user just cancelled.
     const unsent = dropParked();
+    // Aborting a plain POST can release its draft before cancel tells us
+    // that another tab's run had already queued it as a steer.
+    const atStop = new Map(queuedShares);
 
     // (a) Abort the main reader NOW so the stop feels instant. The aborted
     // stream resolves with { aborted: true } and the send finally skips
@@ -2315,21 +2337,18 @@ export function useChatMessages(
       if (!outcome || outcome.state === 'another_run_active') {
         toast({ description: t('chat.stopFailed'), variant: 'destructive' });
       }
-      // DALTON-HOOK(composer-drafts): queued sends with a composer behind
-      // them settle their own copy back whole (dropParked resolved them
-      // false); only the rest — sends no draft lifecycle owns — go back as
-      // plain text, so no words land in the box twice.
-      const unsentTexts = unsent.filter((u) => !(u as { settleQueued?: unknown }).settleQueued);
+      // DALTON-HOOK(composer-drafts): keep unsent steers that restore via full ComposerDraft or have no draft lifecycle
       giveBackStoppedSteers(
         outcome?.returned_steers ?? [],
-        unsentTexts,
+        filterUnsentForGiveBack(unsent),
+        atStop,
         new Set([...composerSteerKeysRef.current, ...settledComposerSteerKeysRef.current]),
       );
       settledComposerSteerKeysRef.current.clear();
       // The aborted reader never hears the run_end that rereads the plan.
       refreshClaudeCodePlan();
     } else {
-      giveBackStoppedSteers([], unsent.filter((u) => !(u as { settleQueued?: unknown }).settleQueued), composerSteerKeysRef.current);
+      giveBackStoppedSteers([], filterUnsentForGiveBack(unsent), atStop, composerSteerKeysRef.current);
       settledComposerSteerKeysRef.current.clear();
     }
   };
@@ -2350,6 +2369,7 @@ export function useChatMessages(
       attachmentMeta?: AttachmentMeta[] | null;
       modelOptions?: SendOptions;
     }[],
+    atStop: ReadonlyMap<string, ComposerDraft> = queuedShares,
     // DALTON-HOOK(composer-drafts): request keys of steers still in flight
     // with a composer draft behind them — their POST's own not-taken settle
     // seats the copy back whole, so the text channel must skip them or the
@@ -2361,23 +2381,24 @@ export function useChatMessages(
     const drop = new Set<string>(unsent.map((u) => u.steerId));
     const texts: string[] = [];
     const seen = new Set<string>();
+    const returnedKeys = new Set<string>();
+    const restore: HeldSteer[] = [];
+    const drafts: ComposerDraft[] = [];
     for (const steer of returned) {
       const key = steer.request_key;
       if (key && seen.has(key)) continue;
       // The stop gave its file comments back; the note goes to the composer.
       const comments = readArtifactCommentsShown(steer.artifact_comments);
       if (comments) requestKeys.returned(comments);
-      // A returned steer whose POST is still out with a draft behind it goes
-      // back through that draft's own settle (its drop reads not-taken) —
-      // bookkeeping below still applies, the text channel does not.
-      const ownedByDraft = !!key && !!composerKeys?.has(key);
       if (key) {
         seen.add(key);
         // The server keeps a returned steer's key spent, so the text sent
         // again from the composer is a new send under a new key.
         requestKeys.spend(key);
+        requestKeys.settle(key, 'dropped');
         const copies = transcript.filter((m): m is UserMessage => m.role === 'user' && keyOf(m) === key);
         if (copies.some((m) => m.steeringDelivered)) continue;
+        returnedKeys.add(key);
         for (const m of copies) drop.add(m.id as string);
       } else {
         const text = steer.content.trim();
@@ -2385,23 +2406,40 @@ export function useChatMessages(
           && !m.steeringDelivered && !!m.steering && String(m.content ?? '').trim() === text);
         if (copy) drop.add(copy.id as string);
       }
-      // DALTON-HOOK(composer-drafts): text channel skips draft-owned returns.
-      if (steer.content && !ownedByDraft) texts.push(steer.content);
+      restore.push(steer);
+    }
+    const chips = returnedKeys.size ? returnedSideDrafts(threadId, restore, atStop) : null;
+    if (returnedKeys.size) {
+      for (const key of returnedKeys) queuedShares.delete(key);
+      // Queue the rollback ahead of the next Add without delaying the
+      // composer's handoff. Add also checks missing receipts on the server.
+      void undoReturnedShares(threadId, returnedKeys).catch((error) => {
+        console.warn('[stopWorkflow] could not roll back side chat receipts', error);
+      });
+    }
+    if (threadIdRef.current !== threadId) return;
+    // DALTON-HOOK(composer-drafts): skip returned steers whose composer draft settles them back whole
+    for (const steer of filterNonDraftOwnedSteers(restore, composerKeys)) {
+      const restored = steer.request_key && chips?.get(steer.request_key);
+      if (restored) drafts.push(restored);
+      const text = restored ? restored.text : steer.content;
+      if (text) texts.push(text);
     }
     // One that never went comes back as the composer held it, its pills and
     // files with its text; one sent without that, as the text that went.
-    const drafts: ComposerDraft[] = [];
     for (const u of unsent) {
       const draft = u.modelOptions?.draft;
       if (draft) drafts.push(draft);
-      else texts.push(u.message);
+      const text = draft?.text ?? u.message;
+      if (text) texts.push(text);
     }
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
-    if (texts.length > 0) giveBackSteering(texts.join('\n'));
+    // One handoff preserves the order of plain and chip-bearing steers.
+    if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
     const files = unsent.flatMap((u) => (u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)));
     if (drafts.length > 0 || files.length > 0) {
       setReturnedDraft((prev) => ({
-        text: [prev?.text, ...drafts.map((d) => d.text)].filter(Boolean).join('\n'),
+        text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
         mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
@@ -2513,7 +2551,11 @@ export function useChatMessages(
     // answer was lost reuses the key and dedups against the accepted copy.
     // Other steers can be waiting on their answers too, and each keeps its own
     // key for its own re-send.
-    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend), { alongside: true, key: resend.requestKey, comments: artifactComments });
+    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, modelOptions.draft), {
+      alongside: true, key: resend.requestKey, comments: artifactComments,
+      sideIds: sharedSideIds(modelOptions.draft), shareDraft: modelOptions.draft,
+      onAccepted: onSideChatAccepted(threadId, modelOptions.draft, steeredTurn, true, queuedShares),
+    });
     const userMessage: ChatMessage = {
       ...createUserMessage(message, steeredTurn, { attachments: attachmentMeta, widgetSnapshots, artifactComments, id: resend.shown?.userId }),
       steering: true,
@@ -2537,6 +2579,7 @@ export function useChatMessages(
     let accepted = false;
     try {
       const result = await sendChatMessageStream(message, workspaceId, threadId, {
+        requireSideChat: !!sideChat,
         onEvent: (event) => {
           if (event.event === 'steering_accepted') {
             accepted = true;
@@ -2569,7 +2612,7 @@ export function useChatMessages(
                 };
               })
             );
-            requestKeys.settle(requestKey, 'accepted');
+            requestKeys.settle(requestKey, 'accepted', typeof event.turn_index === 'number' ? event.turn_index : steeredTurn);
             return;
           }
           // A steer-only POST carries no turn of its own: its one other
@@ -2657,9 +2700,11 @@ export function useChatMessages(
       // twice. Sends without a draft lifecycle keep the upstream text give-back.
       if (wasStoppedRef.current) {
         requestKeys.spend(requestKey);
-        setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
-        if (modelOptions.onAccepted) return false;
-        if (code === 'stopping') giveBackSteering(message);
+        if (modelOptions.onAccepted) {
+          setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
+          return false;
+        }
+        giveBackStoppedSteers([], [{ message, steerId: userMessage.id as string, modelOptions }]);
         return false;
       }
       console.error('Error sending steering:', err);
@@ -2695,20 +2740,13 @@ export function useChatMessages(
         ended = { refused: banner };
         requestKeys.spend(requestKey);
         modelOptions.onReturnedUnsent?.();
-        setReturnedDraft((prev) => (prev
-          ? {
-              text: [prev.text, steerDraft.text].filter(Boolean).join('\n'),
-              files: [...prev.files, ...steerDraft.files],
-              mentions: [...prev.mentions, ...steerDraft.mentions],
-              commands: [...prev.commands, ...steerDraft.commands],
-            }
-          : steerDraft));
+        setReturnedDraft((prev) => mergeComposerDrafts(prev, steerDraft));
         setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
         setMessageError(banner);
         return false;
       }
       refusalAfterReloadRef.current = { epoch: sessionEpochRef.current, banner };
-      ended = { refused: banner };
+      ended = { refused: banner, awaitingDelivery: !refused };
       // Update user message to show steering failure. A stream end or a
       // give-up while it was out may have marked it persisted, but the server
       // never stored it, so a reload must leave it with its error. The error
@@ -2775,14 +2813,17 @@ export function useChatMessages(
     }
     if (wasStoppedRef.current) {
       requestKeys.spend(requestKey);
-      setMessages((prev) => prev.filter((m) => m.id !== steerId));
       // DALTON-HOOK(composer-drafts): stopped before it joined the queue —
       // not taken. A composer-linked entry settles its copy back whole
       // (text, chips, the attachment notice); only entries no draft
-      // lifecycle owns take the upstream plain-text give-back, so the words
+      // lifecycle owns take the upstream give-back, so the words
       // never land twice.
-      if (settleQueued) settleQueued(false);
-      else giveBackSteering(message);
+      if (settleQueued) {
+        setMessages((prev) => prev.filter((m) => m.id !== steerId));
+        settleQueued(false);
+      } else {
+        giveBackStoppedSteers([], [{ message, steerId, modelOptions }]);
+      }
       return false;
     }
     enqueueNotRunningSend({ gen, message, additionalContext, attachmentMeta, modelOptions, requestKey, steerId, seq, settleQueued });
@@ -2816,8 +2857,8 @@ export function useChatMessages(
   ): void => {
     // Parked with the others, it holds its comments until it goes out.
     const requestKey = requestKeys.take(
-      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments)),
-      { alongside: true, key, comments: modelOptions.artifactComments },
+      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments), modelOptions.draft),
+      { alongside: true, key, comments: modelOptions.artifactComments, sideIds: sharedSideIds(modelOptions.draft) },
     );
     const waiting: ChatMessage = {
       ...createUserMessage(message, newestTurn(liveMessages.get()) ?? undefined, {
@@ -2857,9 +2898,10 @@ export function useChatMessages(
     banner: string | StructuredError | null,
     artifactComments: ArtifactCommentsShown | undefined,
     holdsDraft: boolean,
+    refusedKey?: string,
   ): boolean => {
-    if (!draft || !(holdsDraft || returnsUnsent?.())) return false;
-    setReturnedDraft(draft);
+    if (draft && (holdsDraft || returnsUnsent?.())) setReturnedDraft(draft);
+    else if (!refusedKey || !sideChatOptions?.onRefused(refusedKey)) return false;
     heldRetriesRef.current.delete(bubbles.assistantId);
     setMessages((prev) => prev.filter((m) => m.id !== bubbles.userId && m.id !== bubbles.assistantId));
     setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chat.sendReturned')));
@@ -2895,10 +2937,14 @@ export function useChatMessages(
       /** Reads a frame of the send's stream, ahead of the processor. */
       observe(event: SSEEvent): void {
         if (isSubagentEvent(event)) return;
+        if (!started && (event.event === 'error' || event.event === 'retry') && typeof event.run_id === 'string') {
+          // START committed the question even if setup failed before metadata.
+          started = true;
+          requestKeys.settle(send.request.requestKey, 'accepted', event.turn_index, false);
+          return;
+        }
         if (forkRefusalMessage(event) !== null) {
-          // One that names a run was refused after the run started.
-          if (typeof event.run_id === 'string') started = true;
-          else refused = event;
+          refused = event;
           return;
         }
         // DALTON-HOOK(composer-drafts): pre-START stream refusals (e.g. policy_denied / account_suspended without run_id) never started a run
@@ -2910,8 +2956,6 @@ export function useChatMessages(
           started = true;
           return;
         }
-        // A failure that names its run came after the server started it.
-        if ((event.event === 'error' || event.event === 'retry') && event.recovery && typeof event.run_id === 'string') started = true;
       },
       /** Whether the server refused the send before starting its run. */
       refused: () => !!refused && !started,
@@ -2986,7 +3030,7 @@ export function useChatMessages(
 
     // Chat activity bumps the thread to the top of the nav panel's list
     // (clicking around never reorders; new threads surface via the new-id rule).
-    bumpThreadNavOrder(workspaceId, threadIdRef.current);
+    if (!sideChat) bumpThreadNavOrder(workspaceId, threadIdRef.current);
 
     // The three branches below park or steer a send in a chat that is busy. A
     // hidden opener only ever opens a new chat, which is never busy, so they
@@ -3005,10 +3049,8 @@ export function useChatMessages(
       // message) so the user sees what will send. Only the latest queued
       // message is held, so replace any earlier optimistic bubble.
       const prevQueuedId = queuedSendRef.current?.messageId;
-      // DALTON-HOOK(composer-drafts): the earlier park is dropped by this
-      // replacement — settle it as failed so its own in-flight copy returns to
-      // the composer beside whatever was typed since.
-      queuedSendRef.current?.settleQueued(false);
+      // DALTON-HOOK(composer-drafts): replacing a parked compaction send restores its full draft if present
+      settleDroppedParkedSends(queuedSendRef.current, [], { returnDraft: true, setReturnedDraft });
       // A placeholder: the send it becomes adds a bubble of its own.
       const queuedMsg = createUserMessage(message, undefined, {
         attachments: attachmentMeta,
@@ -3024,7 +3066,7 @@ export function useChatMessages(
       }
       // Alongside, as a steer's: whether the send it becomes drops the
       // others' keys is the flush's to decide.
-      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend), { alongside: true, comments: artifactComments });
+      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, draft), { alongside: true, comments: artifactComments, sideIds: sharedSideIds(draft) });
       // DALTON-HOOK(composer-drafts): a queued position is not acceptance — a
       // stop can still drop the message, and the draft must come back with it.
       // The composer caller (the one that passed onAccepted) receives a promise
@@ -3052,6 +3094,7 @@ export function useChatMessages(
         onAccepted,
         onHandedOff,
         onNotTaken,
+        onReturnedUnsent,
         settleQueued: resolveQueued,
       };
       setMessages((prev) => {
@@ -3079,7 +3122,7 @@ export function useChatMessages(
       // DALTON-HOOK(composer-drafts): as above — the resolver rides the entry
       // only when a composer is behind it.
       // DALTON-HOOK(antigravity-series): preserve modelPickSeq across queued not_running sends
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, ...(isDaltonBuild ? { modelPickSeq, displayModel, antigravitySeriesId } : {}), reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft, onAccepted, onHandedOff, onNotTaken }, { shown: resend.shown }, outcome ? resolveQueued : undefined);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, ...(isDaltonBuild ? { modelPickSeq, displayModel, antigravitySeriesId } : {}), reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft, onAccepted, onHandedOff, onNotTaken, onReturnedUnsent }, { shown: resend.shown }, outcome ? resolveQueued : undefined);
       tookIn(threadId);
       return outcome ?? true;
     }
@@ -3116,7 +3159,27 @@ export function useChatMessages(
     // under the key it was sent with. A new chat's fingerprint names the
     // thread its create makes, so its key waits for it; any other's is taken
     // now, and the comments are on their way from the click.
-    const takeKey = (tid: string) => requestKeys.take(sendFingerprint(tid, message, commentSend), { key: resend.requestKey, comments: artifactComments });
+    // A /retry has its own transport key but acknowledges the original side draft.
+    const sideKey = resend.requestKey;
+    const acceptSide = sideChatOptions && sideKey
+      ? () => sideChatOptions.onAccepted(sideKey)
+      : undefined;
+    // START and a subsequent /retry can both acknowledge one question.
+    // Record its original server turn exactly once, across transport keys.
+    const sideIds = sharedSideIds(draft);
+    let accepted: TurnRequest['onAccepted'];
+    const takeKey = (tid: string) => {
+      const receipt = acceptSide ?? onSideChatAccepted(tid, draft, turnIndex, false, queuedShares);
+      let recorded = false;
+      if (receipt) accepted = (...args: Parameters<typeof receipt>) => {
+        if (recorded) return;
+        recorded = true;
+        receipt(...args);
+      };
+      return requestKeys.take(sendFingerprint(tid, message, commentSend, draft), {
+        key: resend.requestKey, comments: artifactComments, onAccepted: accepted, sideIds, shareDraft: draft,
+      });
+    };
     const keyNow = !threadId || threadId === '__default__' ? null : takeKey(threadId);
     if (keyNow) tookIn(threadId);
 
@@ -3233,6 +3296,11 @@ export function useChatMessages(
     const requestKey = keyNow ?? takeKey(effectiveThreadId);
     // DALTON-HOOK(antigravity-series): retain first submitted model & pickSeq per requestKey for 409 duplicate adoption
     turnModelTrackerRef.current.recordSubmission(requestKey, { model: model || null, pickSeq: modelPickSeq ?? null });
+    const sentRequest = sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext });
+    sentRequest.sideIds = sideIds;
+    if (sideIds?.length) sentRequest.shareDraft = draft;
+    sentRequest.sideDraftKey = sideKey;
+    sentRequest.onAccepted = accepted;
     // A send with no words learns its new thread's id from the server's first frame.
     if (!keyNow) tookIn(effectiveThreadId);
     // How the request ended for its comments, unless the server answered first.
@@ -3243,7 +3311,7 @@ export function useChatMessages(
       userId: userMessage?.id ?? null,
       assistantId: assistantMessageId,
       turnIndex,
-      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey },
+      request: { ...sentRequest, requestKey },
       watermarkBefore,
       // DALTON-HOOK(composer-drafts): keeps the send's acceptance with the Retry a plain failure leaves.
       onAccepted: notifyAccepted,
@@ -3259,7 +3327,7 @@ export function useChatMessages(
         admission.observe(event);
         // Headers come ahead of the checks that can still refuse: the first
         // frame is when the server has the comments this send carries.
-        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted');
+        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
         // DALTON-HOOK(composer-drafts): the send is accepted once the server has started its
         // run — the main agent's metadata frame (or a recoverable failure naming the run), the
         // same signals `admission` counts as started, or a `steering_accepted` for the POST
@@ -3285,6 +3353,7 @@ export function useChatMessages(
       };
 
       const result = await sendChatMessageStream(message, workspaceId, effectiveThreadId, {
+        requireSideChat: !!sideChat,
         onEvent: processEvent,
         additionalContext,
         locale: userLocale,
@@ -3356,7 +3425,7 @@ export function useChatMessages(
       // backoff settles the draft back whole (onNotTaken), and the failed
       // reply's Retry, its held acceptance included, can still settle it sent.
       // DALTON-HOOK(antigravity-series): preserve modelPickSeq across automatic resends
-      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, ...(isDaltonBuild ? { modelPickSeq } : {}), reasoningEffort, fastMode, onAccepted: notifyAccepted, onNotTaken }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey, null, admission.unstarted())) {
+      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, ...(isDaltonBuild ? { modelPickSeq } : {}), reasoningEffort, fastMode, onAccepted: notifyAccepted, onNotTaken }, sentRequest, requestKey, null, admission.unstarted())) {
         wasDisconnected = true;
         ended = 'handedOff';
         onHandedOff?.();
@@ -3391,7 +3460,7 @@ export function useChatMessages(
           const bubbles = userMessage && { userId: userMessage.id, assistantId: assistantMessageId };
           // DALTON-HOOK(composer-drafts): a host that actually took the send back (returnedDraft → its giveBack)
           // owns the input restore — tell the composer, whose failure settle then keeps only the stored draft.
-          if (bubbles && returnUnsent(draft, bubbles, refusal.words, artifactComments, refusal.holdsDraft)) onReturnedUnsent?.();
+          if (bubbles && returnUnsent(draft, bubbles, refusal.words, artifactComments, refusal.holdsDraft, requestKey)) onReturnedUnsent?.();
           // As meetRefusal does for a refusal that came as an error.
           if (refusal.holdsDraft) requestThreadReload();
         }
@@ -3427,7 +3496,7 @@ export function useChatMessages(
           // accepted (its response was lost) — adopt that run instead of
           // erroring; the reconnect owns finalization from here.
           // DALTON-HOOK(antigravity-series): forward modelPickSeq on duplicate-request retry and confirm admission when adopting an already-started run (preserving retryFailedDuplicate short-circuit order)
-          const retriedDuplicate = retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), { model, ...(isDaltonBuild ? { modelPickSeq } : {}), reasoningEffort, fastMode }, requestKey);
+          const retriedDuplicate = retryFailedDuplicate(err, assistantMessageId, sentRequest, { model, ...(isDaltonBuild ? { modelPickSeq } : {}), reasoningEffort, fastMode }, requestKey);
           const adoptedDuplicate = !retriedDuplicate && adoptDuplicateRun(err, assistantMessageId, requestKey);
           if (retriedDuplicate || adoptedDuplicate) {
             wasDisconnected = true;
@@ -3440,7 +3509,8 @@ export function useChatMessages(
           const bubbles = userMessage ? { userId: userMessage.id, assistantId: assistantMessageId } : null;
           const { banner, answered, holdsDraft } = meetRefusal(err);
           if (!holdsDraft && (err as Record<string, unknown>).status !== 429) console.error('Error sending message:', err);
-          const returned = !!bubbles && returnUnsent(draft, bubbles, banner, artifactComments, holdsDraft);
+          const refusedKey = admission.unstarted() && (answered || isClientError(err)) ? requestKey : undefined;
+          const returned = !!bubbles && returnUnsent(draft, bubbles, banner, artifactComments, holdsDraft, refusedKey);
           // Held for another member's turn: the hold says it all.
           ended = { refused: returned && holdsDraft ? null : banner };
           // DALTON-HOOK(composer-drafts): the send went back to the composer as its draft — a false outcome
@@ -3512,7 +3582,7 @@ export function useChatMessages(
     if (!queued) return;
     queuedSendRef.current = null;
     setQueuedSend(false);
-    const { message, additionalContext, attachmentMeta, modelOptions, messageId, onAccepted: queuedAccepted, onHandedOff: queuedHandedOff, onNotTaken: queuedNotTaken, settleQueued } = queued;
+    const { message, additionalContext, attachmentMeta, modelOptions, messageId, onAccepted: queuedAccepted, onHandedOff: queuedHandedOff, onNotTaken: queuedNotTaken, onReturnedUnsent: queuedReturnedUnsent, settleQueued } = queued;
     // Drop the optimistic shimmer bubble; the send path re-adds the real one
     // (steering shimmer if a turn is still running, else a normal user bubble)
     // in its place, in the same batch.
@@ -3526,7 +3596,7 @@ export function useChatMessages(
     // which deletes nothing on its own.
     // DALTON-HOOK(model-picker-races): refresh tuning / intra-series Antigravity variant from live composer at flush time (gated on VITE_DALTON_UI + useCapabilities)
     const flushedOptions = resolveQueuedOptions(modelOptions, readComposerOptions?.());
-    void handleSendMessage(message, additionalContext, attachmentMeta, { ...flushedOptions, onAccepted: queuedAccepted, onHandedOff: queuedHandedOff, onNotTaken: queuedNotTaken }, { shown: { userId: messageId } })
+    void handleSendMessage(message, additionalContext, attachmentMeta, { ...flushedOptions, onAccepted: queuedAccepted, onHandedOff: queuedHandedOff, onNotTaken: queuedNotTaken, onReturnedUnsent: queuedReturnedUnsent }, { shown: { userId: messageId } })
       .then(settleQueued);
     // Fires on isCompacting transitions. The send handler is captured from
     // the render where isCompacting went false — that render is the correct
@@ -3570,10 +3640,7 @@ export function useChatMessages(
         if (parts) {
           next.additionalContext = parts.contexts;
           next.attachmentMeta = parts.meta;
-          const draft = next.modelOptions.draft;
-          if (draft && parts.restaged.size > 0) {
-            next.modelOptions = { ...next.modelOptions, draft: { ...draft, files: draft.files.map((f) => ({ ...f, ...parts.restaged.get(f.attachmentId) })) } };
-          }
+          next.modelOptions = withRestagedFiles(next.modelOptions, parts);
           next.fresh = true;
         } else {
           // Gone from the server and not staged again: back to the composer,
@@ -3728,6 +3795,7 @@ export function useChatMessages(
     };
     try {
       const result = await sendHitlResponse(hitlResponse, workspaceId, threadId, {
+        requireSideChat: !!sideChat,
         onEvent: processEvent,
         llmModel: model,
         reasoningEffort,
@@ -4022,11 +4090,21 @@ export function useChatMessages(
   const streamFromCheckpoint = useStableHandler(async (request: TurnRequest, truncateIndex: number, snapshot: readonly ChatMessage[], modelOptions: ResendModelOptions = {}, { rerun, cut, shown }: { rerun?: { spent: number; send?: UnstartedSend | null }; cut?: ForkCut | null; shown?: ShownBubbles } = {}) => {
     const { message, checkpointId, forkFromTurn, retryOf } = request;
     const viaRetryEndpoint = retryOf !== null;
+    // Carry the cut through both automatic and manual /retry, even if the
+    // failed attempt committed the fork before it could send metadata.
+    if (forkFromTurn !== null && !request.onAccepted) {
+      let applied = false;
+      request = { ...request, onAccepted: () => {
+        if (applied) return;
+        applied = true;
+        rewindShared(threadId, forkFromTurn, message === null);
+      } };
+    }
     // Callers check the slot is free: an edit or regenerate already holds it
     // for its checkpoint read, and takes it again below with the same result.
 
     // Edit/regenerate/retry are chat activity — bump like a fresh send.
-    bumpThreadNavOrder(workspaceId, threadIdRef.current);
+    if (!sideChat) bumpThreadNavOrder(workspaceId, threadIdRef.current);
 
     // DALTON-HOOK(antigravity-series): record the exact model & pick sequence starting this checkpoint/fork/retry turn (admitted flips true once the server confirms run start)
     const confirmCheckpointTurnModel = () => {
@@ -4157,7 +4235,10 @@ export function useChatMessages(
       viaRetryEndpoint
         ? `retry|${threadId}`
         : `fork|${threadId}|${checkpointId ?? ''}|${forkFromTurn ?? ''}|${message ?? ''}`,
-      { key: request.requestKey, comments: request.artifactComments },
+      {
+        key: request.requestKey, comments: request.artifactComments,
+        onAccepted: request.onAccepted, sideIds: request.sideIds, shareDraft: request.shareDraft,
+      },
     );
     // DALTON-HOOK(antigravity-series): retain first submitted model & pickSeq per requestKey for 409 duplicate adoption
     turnModelTrackerRef.current.recordSubmission(requestKey, { model: modelOptions.model || null, pickSeq: modelOptions.modelPickSeq ?? null });
@@ -4215,9 +4296,13 @@ export function useChatMessages(
       let runFrameSeen = false;
       const processEvent = (event: SSEEvent) => {
         if (forkRefusalMessage(event) !== null) refusalFrame = event;
+        // A setup failure after START names the committed run even when
+        // metadata never arrived. Admission refusals have no such run.
+        if (forkFromTurn !== null && !refusalFrame && event.run_id && !isSubagentEvent(event)
+          && (event.event === 'error' || event.event === 'retry')) request.onAccepted?.();
         admission?.observe(event);
         if (event.event === 'metadata' && !isSubagentEvent(event)) runFrameSeen = true;
-        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted');
+        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
         // DALTON-HOOK(composer-drafts): this request is a resent attempt of a
         // send whose drop scheduled it — the send the server finally took is
         // this one, so its acceptance (the run's first frame, a recoverable
@@ -4266,8 +4351,10 @@ export function useChatMessages(
             request.additionalContext,
             request.keepFullContext,
             request.packContext,
+            !!sideChat,
           )
         : await sendChatMessageStream(message || '', workspaceId, threadId, {
+            requireSideChat: !!sideChat,
             onEvent: processEvent,
             additionalContext: request.additionalContext,
             locale: userLocale,
@@ -4300,6 +4387,9 @@ export function useChatMessages(
       if (admission?.refused()) {
         admission.unadmit();
         ended = { refused: admission.refusal()?.words ?? null };
+        if (plainSend && sendUserId !== null && request.sideDraftKey) {
+          returnUnsent(undefined, { userId: sendUserId, assistantId: assistantMessageId }, ended.refused, undefined, false, request.sideDraftKey);
+        }
         return;
       }
 
@@ -4375,7 +4465,11 @@ export function useChatMessages(
       const isCatalogRouteChanged =
         ckptErrInfo?.type === 'catalog_route_changed' ||
         ckptErrInfo?.code === 'catalog_route_changed';
-      const { banner } = meetRefusal(err);
+      const { banner, answered } = meetRefusal(err);
+      if (plainSend && sendUserId !== null && request.sideDraftKey && admission?.unstarted() && (answered || isClientError(err))) {
+        ended = { refused: banner };
+        if (returnUnsent(undefined, { userId: sendUserId, assistantId: assistantMessageId }, banner, undefined, false, request.sideDraftKey)) return;
+      }
       // A resend's comments wait with the reason, as its first send's did.
       ended = { refused: banner };
       if (banner !== null) setMessageError(banner);
@@ -4434,9 +4528,18 @@ export function useChatMessages(
         setMessages,
         getMessages: liveMessages.get,
         // A copy of a dropped request may have arrived, and its key says so.
-        request: request && notice === DROPPED_BEFORE_RUN ? { ...request, requestKey } : request,
+        request: request && notice === DROPPED_BEFORE_RUN ? { ...request, requestKey }
+          // A retry replaces the response. The question kept its original key.
+          : request?.onAccepted && !request.retryOf && notice.recovery === 'retry'
+            ? { ...request, onAccepted: (turn) => request.onAccepted?.(turn, requestKey, false) }
+            : request,
         failedRunId: currentRunIdRef.current,
         resend: (next, truncateIndex, snapshot, nextSpent) => {
+          // /retry carries the receipt under a new key. Retire the failed
+          // attempt even when it never sent metadata.
+          if (notice.recovery === 'retry' || (next.sideIds?.length && next.requestKey !== requestKey)) {
+            requestKeys.settle(requestKey, 'dropped');
+          }
           void streamFromCheckpoint(next, truncateIndex, snapshot, modelOptions, { rerun: { spent: nextSpent, send }, cut });
         },
         holdRetry: (held) => {
@@ -4785,6 +4888,11 @@ export function useChatMessages(
     queuedSend,
     isLoadingHistory,
     historyLoadFailed,
+    retryHistory: () => {
+      if (historyLoadFailed && !historyLoadingRef.current && !isStreamingRef.current) {
+        setReloadTrigger((n) => n + 1);
+      }
+    },
     isLoadingThread,
     // Older history, paged in above the transcript as the reader scrolls up,
     // and behind first paint when the newest page stopped short on its bytes.
@@ -4811,6 +4919,7 @@ export function useChatMessages(
     // What becomes of the file comments each send carries, for the views
     // that show them waiting.
     watchCommentSends: requestKeys.watchComments,
+    readShare: requestKeys.readShare,
     editDrafts,
     handleSendMessage,
     stopWorkflow,

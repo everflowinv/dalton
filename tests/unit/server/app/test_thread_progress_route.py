@@ -129,6 +129,7 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
         "thread_user_id": "owner-1",
         "workspace_owner_id": "owner-1",
         "workspace_id": "ws-shared",
+        "is_shareable_thread": True,  # DALTON-HOOK(colleague-dispatch): sharing reads fail closed without the upstream shareable flag
     }
     ws_row = {
         "workspace_id": "ws-shared",

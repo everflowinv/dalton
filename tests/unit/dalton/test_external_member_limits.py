@@ -366,6 +366,7 @@ class TestIsolationMatrix:
             return_value={
                 "workspace_id": "11111111-1111-4111-8111-111111111111",
                 "user_id": "u-ext",
+                "is_shareable_thread": True,
             },
         )
         monkeypatch.setattr(dalton_sharing.conv_db, "get_thread_auth_meta", meta_mock)

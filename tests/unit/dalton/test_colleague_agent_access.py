@@ -2985,6 +2985,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                         "name": "Alpha",
                         "thread_user_id": user_a,
                         "thread_metadata": {},
+                        "side_parent": None,
                     }
                 elif "UPDATE workspaces" in sql:
                     if self._conn._holds_share and len(share_holders) > 1:

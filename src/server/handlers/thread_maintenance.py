@@ -268,7 +268,7 @@ async def _thread_agent(
         session.sandbox,
         layout.workspace,
         history=inputs.thread_history,
-        transcript_borrowed=inputs.transcript_borrowed,
+        transcript_origin=inputs.transcript_origin,
     )
     # DALTON-HOOK(dalton-tools): align automation-only tool mount with thread's latest run for cache prefix parity
     from src.dalton.tools import resolve_thread_automation_tool_mount
