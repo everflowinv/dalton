@@ -156,6 +156,53 @@ describe("HITL Interrupt Parsing (`action_requests`), Answering via `/messages` 
       steer_only: false,
       hitl_response: expectedSkippedHitl,
     });
+
+    // 4. User answers with only an image -> the answer names the saved workspace file instead of an empty approve
+    vi.mocked(h.backend.registerAndResolveInbound).mockResolvedValueOnce({
+      ...baseI1,
+      request_key: makeInboundRequestKey("feishu", "m_image_ask"),
+      run_id: RUN_ID,
+      turn_index: 1,
+      pending_interrupt: savedInterrupt ?? null,
+      uploaded_attachments: [
+        {
+          filename: "chart.jpg",
+          workspace_path: "uploads/feishu/m_image_ask/chart.jpg",
+          mime_type: "image/jpeg",
+          size_bytes: 10,
+        },
+      ],
+    });
+    vi.mocked(h.backend.getThreadStatus).mockResolvedValueOnce({
+      ...statusInterrupted,
+      run_id: RUN_ID,
+      latest_turn_index: 1,
+    });
+
+    await h.feishuAdapter.emitInbound({
+      platform: "feishu",
+      platformUserId: "ou_alice",
+      chatType: "dm",
+      chatAddress: "feishu:@me",
+      chatId: "ou_alice",
+      threadScopeKey: "dm:ou_alice",
+      messageId: "m_image_ask",
+      text: "",
+    });
+
+    expect(h.backend.appendCalls[3]?.payload).toMatchObject({
+      messages: [],
+      hitl_response: {
+        int_ask_1: {
+          decisions: [
+            {
+              type: "approve",
+              message: "[Attached file in workspace: uploads/feishu/m_image_ask/chart.jpg]",
+            },
+          ],
+        },
+      },
+    });
   });
 
   it("clears stale `pending_interrupt` when GET /status shows the interrupt was already resolved on Web, and preserves `pending_interrupt` across `writer_capacity` SSE error (Codex r2 #4, Grok r2 #7)", async () => {

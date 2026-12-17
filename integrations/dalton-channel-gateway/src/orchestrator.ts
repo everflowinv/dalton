@@ -4098,7 +4098,11 @@ export class ChannelGatewayOrchestrator {
     // (`src/ptc_agent/agent/middleware/ask_user.py:56-80`: `skip` sends `type: "reject"`, normal answer sends `type: "approve"`)
     if (kind === "ask_user_question") {
       const normalizedQuestions = this.extractQuestionsFromInterrupt(pendingInterrupt);
-      const isSkip = /^(skip|跳过)$/i.test(trimmed);
+      // Attachments sent as the answer are already saved in the workspace; name their paths in the answer so the agent can open them.
+      const attachmentLines = (resolved.uploaded_attachments ?? []).map(
+        (att) => `[Attached file in workspace: ${att.workspace_path}]`,
+      );
+      const isSkip = /^(skip|跳过)$/i.test(trimmed) && attachmentLines.length === 0;
       const decision = isSkip
         ? {
             type: "reject",
@@ -4106,10 +4110,12 @@ export class ChannelGatewayOrchestrator {
           }
         : {
             type: "approve",
-            message: this.resolveAskUserQuestionAnswerText(
-              trimmed,
-              normalizedQuestions,
-            ),
+            message: [
+              this.resolveAskUserQuestionAnswerText(trimmed, normalizedQuestions),
+              ...attachmentLines,
+            ]
+              .filter((s) => s.length > 0)
+              .join("\n\n"),
           };
       const hitlResponse = {
         [interruptId]: {
