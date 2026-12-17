@@ -361,9 +361,11 @@ def prepare_alphaengine_search_request(
     op: str,
     caller_user: str = "",
     fanout: bool = False,
+    caller_tier: str = "internal",
 ) -> SearchCachePlan:
     """Canonicalize parameters, build cache keys, and strip `fresh` from upstream args."""
-    del caller_user  # Personal scope always bypasses cache; cached keys are team-wide only.
+    del caller_user  # Personal scope always bypasses cache; cached keys are tier-scoped only.
+    is_external = str(caller_tier or "").strip().lower() == "external"
     upstream = copy.deepcopy(arguments) if isinstance(arguments, dict) else {}
     raw_params = upstream.get("params")
     params_dict: dict[str, Any] = dict(raw_params) if isinstance(raw_params, dict) else {}
@@ -412,7 +414,7 @@ def prepare_alphaengine_search_request(
         req_limit = _parse_positive_int(upstream.get("limit"))
         if req_limit is not None:
             upstream["limit"] = req_limit
-        user_scope = "team"
+        user_scope = "external" if is_external else "team"
         base_obj_v4 = {
             "v": CACHE_KEY_VERSION,
             "op": OP_TRANSCRIPT,
@@ -426,19 +428,25 @@ def prepare_alphaengine_search_request(
             },
         }
         cache_obj_v4 = {**base_obj_v4, "limit": req_limit}
-        base_obj_v3 = {
-            "v": LEGACY_CACHE_KEY_VERSION_V3,
-            "op": OP_TRANSCRIPT,
-            "scope": user_scope,
-            "params": {
-                "mode": eff_mode,
-                "ticker": ticker,
-                "query": norm_query,
-                "date_from": date_from_raw,
-                "date_to": date_to_raw,
-            },
-        }
-        cache_obj_v3 = {**base_obj_v3, "limit": req_limit}
+        if is_external:
+            legacy_cache_key = ""
+            legacy_base_key = ""
+        else:
+            base_obj_v3 = {
+                "v": LEGACY_CACHE_KEY_VERSION_V3,
+                "op": OP_TRANSCRIPT,
+                "scope": user_scope,
+                "params": {
+                    "mode": eff_mode,
+                    "ticker": ticker,
+                    "query": norm_query,
+                    "date_from": date_from_raw,
+                    "date_to": date_to_raw,
+                },
+            }
+            cache_obj_v3 = {**base_obj_v3, "limit": req_limit}
+            legacy_cache_key = _sha256_canonical(cache_obj_v3)
+            legacy_base_key = _sha256_canonical(base_obj_v3)
         return SearchCachePlan(
             op=OP_TRANSCRIPT,
             cacheable=True,
@@ -451,8 +459,8 @@ def prepare_alphaengine_search_request(
             date_from=date_from,
             date_to=date_to,
             upstream_arguments=upstream,
-            legacy_cache_key=_sha256_canonical(cache_obj_v3),
-            legacy_base_key=_sha256_canonical(base_obj_v3),
+            legacy_cache_key=legacy_cache_key,
+            legacy_base_key=legacy_base_key,
         )
 
     # OP_SEARCH_LIBRARY: normalize parameters uniformly for first-page, personal,
@@ -573,7 +581,7 @@ def prepare_alphaengine_search_request(
             upstream_arguments=upstream,
         )
 
-    user_scope = "team"
+    user_scope = "external" if is_external else "team"
     base_obj_v4 = {
         "v": CACHE_KEY_VERSION,
         "op": OP_SEARCH_LIBRARY,
@@ -590,21 +598,27 @@ def prepare_alphaengine_search_request(
     }
     cache_obj_v4 = {**base_obj_v4, "limit": req_limit}
 
-    base_obj_v3 = {
-        "v": LEGACY_CACHE_KEY_VERSION_V3,
-        "op": OP_SEARCH_LIBRARY,
-        "scope": user_scope,
-        "params": {
-            "mode": eff_mode,
-            "ticker": norm_ticker,
-            "query": norm_query,
-            "date_from": date_from_raw,
-            "date_to": date_to_raw,
-            "sort": eff_sort,
-            "filters": canonical_filters_v3,
-        },
-    }
-    cache_obj_v3 = {**base_obj_v3, "limit": req_limit}
+    if is_external:
+        legacy_cache_key = ""
+        legacy_base_key = ""
+    else:
+        base_obj_v3 = {
+            "v": LEGACY_CACHE_KEY_VERSION_V3,
+            "op": OP_SEARCH_LIBRARY,
+            "scope": user_scope,
+            "params": {
+                "mode": eff_mode,
+                "ticker": norm_ticker,
+                "query": norm_query,
+                "date_from": date_from_raw,
+                "date_to": date_to_raw,
+                "sort": eff_sort,
+                "filters": canonical_filters_v3,
+            },
+        }
+        cache_obj_v3 = {**base_obj_v3, "limit": req_limit}
+        legacy_cache_key = _sha256_canonical(cache_obj_v3)
+        legacy_base_key = _sha256_canonical(base_obj_v3)
 
     return SearchCachePlan(
         op=OP_SEARCH_LIBRARY,
@@ -618,8 +632,8 @@ def prepare_alphaengine_search_request(
         date_from=date_from,
         date_to=date_to,
         upstream_arguments=upstream,
-        legacy_cache_key=_sha256_canonical(cache_obj_v3),
-        legacy_base_key=_sha256_canonical(base_obj_v3),
+        legacy_cache_key=legacy_cache_key,
+        legacy_base_key=legacy_base_key,
     )
 
 

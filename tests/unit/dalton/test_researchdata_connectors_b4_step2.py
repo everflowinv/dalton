@@ -992,8 +992,14 @@ async def test_r2_item6_alphaengine_host_workspace_bucket_rate_limit_and_timeout
     rt.registry.register_connector(ae)  # type: ignore[arg-type]
     app = create_app(cfg, runtime=rt)
 
-    tok_ws_a = sign_caller_token({"user": "user-same", "workspace": "ws-alpha", "thread": "t1"}, admin_token=admin_secret)
-    tok_ws_b = sign_caller_token({"user": "user-same", "workspace": "ws-beta", "thread": "t2"}, admin_token=admin_secret)
+    tok_ws_a = sign_caller_token(
+        {"user": "user-same", "workspace": "ws-alpha", "thread": "t1", "tier": "internal"},
+        admin_token=admin_secret,
+    )
+    tok_ws_b = sign_caller_token(
+        {"user": "user-same", "workspace": "ws-beta", "thread": "t2", "tier": "internal"},
+        admin_token=admin_secret,
+    )
     assert tok_ws_a and tok_ws_b
 
     try:

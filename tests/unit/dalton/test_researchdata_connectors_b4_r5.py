@@ -78,6 +78,18 @@ from tests.unit.dalton.test_researchdata_connectors_b4_r3 import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
+
+@pytest.fixture(autouse=True)
+def _internal_caller_identity():
+    """These tests cover internal-member AlphaEngine behaviour; unsigned calls are treated as external."""
+    from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
+
+    token = CURRENT_CALLER_IDENTITY.set(
+        CallerIdentity(verified=True, user="u_internal", tier="internal")
+    )
+    yield
+    CURRENT_CALLER_IDENTITY.reset(token)
+
 @pytest.mark.asyncio
 async def test_r5_item1_shutdown_drains_blocked_ledger_publish_and_receipt_write_before_lock_release(
     tmp_path: Path,

@@ -1227,6 +1227,7 @@ async def test_personal_meeting_variants_always_bypass_cache(
 ) -> None:
     """Real `AlphaEngineConnector` bypasses cache across Alice, Bob, and anonymous callers for all personal-meeting variants."""
     from src.dalton.capabilities import CapabilityId
+    from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
 
     connector = _make_owned_alphaengine_connector(tmp_path)
     upstream_calls = 0
@@ -1263,6 +1264,9 @@ async def test_personal_meeting_variants_always_bypass_cache(
     ]
     active_caps = frozenset({CapabilityId.ALPHAENGINE})
     expected_calls = 0
+    caller_tok = CURRENT_CALLER_IDENTITY.set(
+        CallerIdentity(verified=True, user="alice", tier="internal")
+    )
     try:
         for params_item in personal_variants:
             args_personal = {
@@ -1295,6 +1299,7 @@ async def test_personal_meeting_variants_always_bypass_cache(
             row_count = conn.execute("SELECT COUNT(*) FROM ae_search_cache").fetchone()[0]
         assert row_count == 0
     finally:
+        CURRENT_CALLER_IDENTITY.reset(caller_tok)
         connector.release_owner_lock()
 
     assert upstream_calls == expected_calls
@@ -1416,48 +1421,56 @@ async def test_p2_v4_key_normalization_and_v3_dual_read_write_back(
         # Query with original v3 query ("TSMC CoWoS") under v4:
         # v4 key misses, falls back to v3 key, hits without calling upstream, and writes v4 copy;
         # subsequent lowercase query ("tsmc cowos") then hits the migrated v4 entry directly!
-        wall_box[0] += 100.0
-        r_hit = await asyncio.wait_for(
-            connector.call_tool(
-                "search_library",
-                dict(v3_args),
-                active_caps=active_caps,
-                caller_key="alice",
-            ),
-            timeout=5.0,
-        )
-        assert upstream_mock.call_count == 0
-        assert r_hit["ok"] is True
-        assert r_hit["_bridge_cache"]["status"] == "hit"
-        assert r_hit["results"][0]["doc_id"].startswith("v3_")
+        from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
 
-        # Verify a v4 row was written into SQLite with the original fetched_at / expires_at
-        with sqlite3.connect(str(cache.db_path)) as conn:
-            v4_row = conn.execute(
-                "SELECT fetched_at, expires_at FROM ae_search_cache WHERE cache_key = ?",
-                (plan.cache_key,),
-            ).fetchone()
-        assert v4_row is not None
-        assert v4_row[0] == pytest.approx(orig_fetched_at)
-        assert v4_row[1] == pytest.approx(orig_expires_at)
-
-        # Now lowercase query hits the migrated v4 entry directly without touching v3 or upstream
-        r_hit_lower = await asyncio.wait_for(
-            connector.call_tool(
-                "search_library",
-                {
-                    "query": "tsmc cowos",
-                    "start": "2026-10-01",
-                    "end": "2026-11-10",
-                    "limit": 5,
-                },
-                active_caps=active_caps,
-                caller_key="alice",
-            ),
-            timeout=5.0,
+        caller_tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="alice", tier="internal")
         )
-        assert upstream_mock.call_count == 0
-        assert r_hit_lower["ok"] is True
-        assert r_hit_lower["_bridge_cache"]["status"] == "hit"
+        try:
+            wall_box[0] += 100.0
+            r_hit = await asyncio.wait_for(
+                connector.call_tool(
+                    "search_library",
+                    dict(v3_args),
+                    active_caps=active_caps,
+                    caller_key="alice",
+                ),
+                timeout=5.0,
+            )
+            assert upstream_mock.call_count == 0
+            assert r_hit["ok"] is True
+            assert r_hit["_bridge_cache"]["status"] == "hit"
+            assert r_hit["results"][0]["doc_id"].startswith("v3_")
+
+            # Verify a v4 row was written into SQLite with the original fetched_at / expires_at
+            with sqlite3.connect(str(cache.db_path)) as conn:
+                v4_row = conn.execute(
+                    "SELECT fetched_at, expires_at FROM ae_search_cache WHERE cache_key = ?",
+                    (plan.cache_key,),
+                ).fetchone()
+            assert v4_row is not None
+            assert v4_row[0] == pytest.approx(orig_fetched_at)
+            assert v4_row[1] == pytest.approx(orig_expires_at)
+
+            # Now lowercase query hits the migrated v4 entry directly without touching v3 or upstream
+            r_hit_lower = await asyncio.wait_for(
+                connector.call_tool(
+                    "search_library",
+                    {
+                        "query": "tsmc cowos",
+                        "start": "2026-10-01",
+                        "end": "2026-11-10",
+                        "limit": 5,
+                    },
+                    active_caps=active_caps,
+                    caller_key="alice",
+                ),
+                timeout=5.0,
+            )
+            assert upstream_mock.call_count == 0
+            assert r_hit_lower["ok"] is True
+            assert r_hit_lower["_bridge_cache"]["status"] == "hit"
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(caller_tok)
     finally:
         connector.release_owner_lock()

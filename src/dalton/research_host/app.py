@@ -1532,7 +1532,13 @@ def create_app(
                     status_code=200,
                     content=jsonrpc_result(
                         req_id,
-                        {"tools": _list_connector_tools(connector, active_caps)},
+                        {
+                            "tools": _list_connector_tools(
+                                connector,
+                                active_caps,
+                                is_internal=caller.is_internal_or_admin,
+                            )
+                        },
                     ),
                 )
             if method == "tools/call":
