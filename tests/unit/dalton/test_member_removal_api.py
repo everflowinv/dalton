@@ -102,6 +102,20 @@ def _patch_worker_wake(monkeypatch: pytest.MonkeyPatch) -> Any:
     return worker_instance
 
 
+
+def _passthrough_notional_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Member payloads keep their rows as-is; cap resolution has its own tests."""
+    from src.dalton.budget import service as budget_service
+
+    async def _same(members: list[dict[str, Any]], *, conn: Any = None) -> list[dict[str, Any]]:
+        return members
+
+    monkeypatch.setattr(
+        budget_service,
+        "enrich_member_notional_caps",
+        create_autospec(budget_service.enrich_member_notional_caps, side_effect=_same),
+    )
+
 def _make_phase1_guard_db(
     *,
     role_rows: list[dict[str, Any]],
@@ -672,6 +686,7 @@ def test_external_seal_and_restore_closed_loop(
         "list_members_with_roles",
         create_autospec(members_db.list_members_with_roles, side_effect=_list_members),
     )
+    _passthrough_notional_caps(monkeypatch)
     monkeypatch.setattr(
         members_db,
         "get_member_with_role",
@@ -835,6 +850,7 @@ def test_trash_30d_and_undo_restore_closed_loop(
         "list_members_with_roles",
         create_autospec(members_db.list_members_with_roles, side_effect=_list_members),
     )
+    _passthrough_notional_caps(monkeypatch)
     monkeypatch.setattr(
         members_db,
         "get_member_with_role",

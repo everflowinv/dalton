@@ -19,8 +19,12 @@ export interface DaltonTaskCapEntry {
 export interface DaltonBudgetSettings {
   /** User's own saved personal daily cap; null means following the team default. */
   daily_cap_usd: number | null;
-  /** User's own saved subscription notional daily cap; null means unlimited. */
+  /** User's own saved subscription notional daily cap; null means following the team default (or unlimited). */
   notional_daily_cap_usd?: number | null;
+  /** Read-only current team default subscription notional daily cap for this user's tier. */
+  team_default_notional_daily_cap_usd?: number | null;
+  /** Source of the effective subscription notional daily cap ('personal' | 'team_default' | null). */
+  notional_daily_cap_source?: 'personal' | 'team_default' | null;
   /** Read-only current team default daily cap for placeholder display. */
   team_default_daily_cap_usd?: number | null;
   /** Minimum cash remaining required to start a new turn (from backend). */
@@ -30,6 +34,10 @@ export interface DaltonBudgetSettings {
   company_unattended_cash_daily_cap_usd?: number | null;
   /** Returned to admins only. */
   new_member_daily_cap_usd?: number | null;
+  /** Returned to admins only. */
+  internal_notional_daily_cap_usd?: number | null;
+  /** Returned to admins only. */
+  external_notional_daily_cap_usd?: number | null;
   unattended_cash_fallback_enabled?: boolean;
   budget_gate_enabled?: boolean;
   timezone: string;
@@ -51,6 +59,7 @@ export interface DaltonBudgetToday {
   remaining_usd: number;
   subscription_notional_usd: number;
   notional_cap_usd?: number | null;
+  notional_cap_source?: 'personal' | 'team_default' | null;
   budget_gate_enabled?: boolean;
   by_provider?: Record<
     string,
@@ -338,6 +347,8 @@ export async function updateDaltonBudget(payload: {
   unattended_cash_daily_cap_usd?: number | null;
   company_unattended_cash_daily_cap_usd?: number | null;
   new_member_daily_cap_usd?: number | null;
+  internal_notional_daily_cap_usd?: number | null;
+  external_notional_daily_cap_usd?: number | null;
 }): Promise<DaltonBudgetSettings> {
   const { data } = await api.put<DaltonBudgetSettings>('/api/v1/dalton/budget', payload);
   return data;
@@ -540,6 +551,9 @@ export interface DaltonMemberItem {
   is_credential_holder: boolean;
   daily_cap_usd?: number | null;
   notional_daily_cap_usd?: number | null;
+  effective_notional_daily_cap_usd?: number | null;
+  team_default_notional_daily_cap_usd?: number | null;
+  notional_daily_cap_source?: 'personal' | 'team_default' | null;
 }
 
 export type DaltonMemberRemovalMode = 'transfer_to_admin' | 'seal_external' | 'trash_30d';

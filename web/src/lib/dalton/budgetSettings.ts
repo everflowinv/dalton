@@ -48,6 +48,25 @@ export function parseOptionalNonNegativeCapInput(
 }
 
 /**
+ * Build a partial cap update payload containing only keys whose parsed value
+ * differs from the baseline (`null` only when cleared from a non-null value).
+ */
+export function diffOptionalCapUpdates<K extends string>(
+  parsed: Partial<Record<K, number | null>>,
+  baseline?: Partial<Record<K, number | null>> | null,
+): Partial<Record<K, number | null>> {
+  const patch: Partial<Record<K, number | null>> = {};
+  for (const key of Object.keys(parsed) as K[]) {
+    const next = parsed[key];
+    if (next === undefined) continue;
+    if (next !== (baseline?.[key] ?? null)) {
+      patch[key] = next;
+    }
+  }
+  return patch;
+}
+
+/**
  * Build a partial daily-cap update payload containing only fields whose parsed
  * value differs from the baseline (`null` only when cleared from a non-null value).
  */
@@ -61,17 +80,7 @@ export function diffDailyCapUpdates(
     notional_daily_cap_usd?: number | null;
   } | null,
 ): { daily_cap_usd?: number | null; notional_daily_cap_usd?: number | null } {
-  const patch: {
-    daily_cap_usd?: number | null;
-    notional_daily_cap_usd?: number | null;
-  } = {};
-  if (parsed.daily_cap_usd !== (baseline?.daily_cap_usd ?? null)) {
-    patch.daily_cap_usd = parsed.daily_cap_usd;
-  }
-  if (parsed.notional_daily_cap_usd !== (baseline?.notional_daily_cap_usd ?? null)) {
-    patch.notional_daily_cap_usd = parsed.notional_daily_cap_usd;
-  }
-  return patch;
+  return diffOptionalCapUpdates(parsed, baseline);
 }
 
 /** Return true when a numeric input string explicitly parses to zero (not blank). */
@@ -176,7 +185,7 @@ export function canShowDaltonTeamBudgetCard(
 }
 
 const TEAM_BUDGET_SEARCH_KEYWORDS =
-  '团队预算 新成员默认日预算 公司自动任务 每日现金上限 team budget new member default daily cap company cash cap';
+  '团队预算 新成员默认日预算 内部成员 外部成员 订阅每日上限 订阅额度默认 公司自动任务 每日现金上限 team budget new member default daily cap internal external subscription notional cap company cash cap';
 
 /**
  * Search index entries for the team budget card, kept outside the card component so

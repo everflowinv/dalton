@@ -50,6 +50,7 @@
     "budget": {
       "company_unattended_cash_daily_cap_usd": 10.0,
       "default_daily_cap_usd": 100.0,
+      "default_external_notional_daily_cap_usd": 200.0,
       "default_task_cap_usd": null,
       "unattended_cash_daily_cap_usd": 2.0
     },

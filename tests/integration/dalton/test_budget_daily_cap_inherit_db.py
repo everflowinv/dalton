@@ -76,7 +76,9 @@ async def test_member_without_daily_cap_follows_team_default_and_downgrade_fills
         assert Decimal(str(row["default_task_cap_usd"])) == Decimal("2")
         await budget_service.save_budget_settings(pinned, daily_cap_usd=Decimal("25"))
         # The cash fallback cap alone also leaves both other fields as saved.
-        await budget_service.update_unattended_cash_daily_cap(pinned, Decimal("1.5"))
+        await budget_service.save_budget_settings(
+            pinned, unattended_cash_daily_cap_usd=Decimal("1.5")
+        )
         row = await _stored_row(get_conn, pinned)
         assert Decimal(str(row["daily_cap_usd"])) == Decimal("25")
         assert Decimal(str(row["default_task_cap_usd"])) == Decimal("2")

@@ -9,17 +9,24 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation
-from typing import Any
+from decimal import Decimal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from psycopg.rows import dict_row
 
 from src.config.env import USD_TO_CREDITS_RATE
-from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
+from src.dalton.budget_constants import (
+    BUDGET_ADMISSION_FLOOR_USD,
+    BudgetCapValidationError as BudgetCapValidationError,
+    normalize_daily_cap_usd,
+)
 from src.dalton.budget.team_defaults import (
+    NOTIONAL_CAP_UNSET,
     read_team_new_member_daily_cap,
+    read_team_notional_daily_cap,
     write_team_new_member_daily_cap,
+    write_team_notional_daily_cap,
 )
 from src.dalton.database.budget import (
     _UNSET,
@@ -483,6 +490,98 @@ def default_unattended_cash_daily_cap_usd(user_id: str) -> Decimal:
     return Decimal(str(settings.unattended_cash_daily_cap_usd))
 
 
+async def _resolve_team_notional_daily_cap(
+    conn: Any,
+    tier: Literal["internal", "external"],
+    budget_defaults: Any,
+) -> Decimal | None:
+    """Resolve team default subscription notional daily cap for ``tier``.
+
+    Saved DB value wins (including explicit empty -> unlimited). When unsaved:
+    internal defaults to unlimited in code; external falls back to
+    ``dalton.yaml`` ``budget.default_external_notional_daily_cap_usd``.
+    """
+    saved = await read_team_notional_daily_cap(conn, tier)
+    if saved is not NOTIONAL_CAP_UNSET:
+        return saved
+    if tier == "external":
+        return normalize_daily_cap_usd(
+            budget_defaults.default_external_notional_daily_cap_usd,
+            field_name="default_external_notional_daily_cap_usd",
+        )
+    return None
+
+
+def _resolve_effective_notional_cap(
+    personal_notional: Decimal | None,
+    team_default_notional: Decimal | None,
+) -> tuple[Decimal | None, Literal["personal", "team_default"] | None]:
+    """Single source of truth for effective subscription notional cap & source."""
+    if personal_notional is not None:
+        return personal_notional, "personal"
+    if team_default_notional is not None:
+        return team_default_notional, "team_default"
+    return None, None
+
+
+async def enrich_member_notional_caps(
+    members: list[dict[str, Any]],
+    *,
+    conn: Any = None,
+) -> list[dict[str, Any]]:
+    """Attach backend-resolved effective notional daily cap & source to member payloads.
+
+    Uses the exact same precedence rule as ``resolve_user_budget_config`` while
+    reading only the needed internal/external team defaults once for the whole list.
+    """
+    if not members:
+        return []
+    budget_defaults = get_dalton_settings().budget
+    present_tiers = {
+        str(m.get("tier") or "").strip().lower() for m in members
+    } & {"internal", "external"}
+
+    tier_defaults: dict[str, Decimal | None] = {}
+    if present_tiers:
+        async def _resolve_on(db_conn: Any) -> None:
+            for tier in ("internal", "external"):
+                if tier in present_tiers:
+                    tier_defaults[tier] = await _resolve_team_notional_daily_cap(
+                        db_conn, tier, budget_defaults
+                    )
+
+        if conn is not None:
+            await _resolve_on(conn)
+        else:
+            async with get_db_connection() as db_conn:
+                await _resolve_on(db_conn)
+
+    enriched: list[dict[str, Any]] = []
+    for member in members:
+        tier = str(member.get("tier") or "").strip().lower()
+        raw_personal = member.get("notional_daily_cap_usd")
+        personal_notional = (
+            Decimal(str(raw_personal)) if raw_personal is not None else None
+        )
+        tier_default = tier_defaults.get(tier)
+        effective_notional, source = _resolve_effective_notional_cap(
+            personal_notional, tier_default
+        )
+        enriched.append(
+            {
+                **member,
+                "effective_notional_daily_cap_usd": (
+                    float(effective_notional) if effective_notional is not None else None
+                ),
+                "team_default_notional_daily_cap_usd": (
+                    float(tier_default) if tier_default is not None else None
+                ),
+                "notional_daily_cap_source": source,
+            }
+        )
+    return enriched
+
+
 async def resolve_user_budget_config(
     conn: Any,
     user_id: str,
@@ -495,6 +594,11 @@ async def resolve_user_budget_config(
     new-member default: the team value saved on the budget page, else
     `default_daily_cap_usd`. If neither is set, `daily_cap_usd` is 0 (fail-closed)
     and `configured` is False.
+
+    When ``notional_daily_cap_usd`` is empty, internal and external members follow
+    their tier's team default (saved on the budget page, else ``dalton.yaml``);
+    personal values take precedence, and admins/company accounts are not affected
+    by tier defaults.
     """
     row = await fetch_budget_config(conn, user_id)
     dalton_settings = get_dalton_settings()
@@ -513,7 +617,7 @@ async def resolve_user_budget_config(
         if row is not None and row.get("daily_cap_usd") is not None
         else None
     )
-    notional_daily_cap: Decimal | None = (
+    personal_notional_daily_cap: Decimal | None = (
         Decimal(str(row["notional_daily_cap_usd"]))
         if row is not None and row.get("notional_daily_cap_usd") is not None
         else None
@@ -522,7 +626,24 @@ async def resolve_user_budget_config(
     if personal_daily_cap is None or include_team_default:
         team_default_daily_cap = await read_team_new_member_daily_cap(conn)
         if team_default_daily_cap is None and settings.default_daily_cap_usd is not None:
-            team_default_daily_cap = Decimal(str(settings.default_daily_cap_usd))
+            team_default_daily_cap = normalize_daily_cap_usd(
+                settings.default_daily_cap_usd,
+                field_name="default_daily_cap_usd",
+            )
+
+    team_default_notional_daily_cap: Decimal | None = None
+    if personal_notional_daily_cap is None or include_team_default:
+        from src.dalton.access_tiers import get_user_tier
+
+        user_tier = await get_user_tier(user_id, conn=conn)
+        if user_tier in ("internal", "external"):
+            team_default_notional_daily_cap = await _resolve_team_notional_daily_cap(
+                conn, user_tier, settings
+            )
+
+    notional_daily_cap, notional_daily_cap_source = _resolve_effective_notional_cap(
+        personal_notional_daily_cap, team_default_notional_daily_cap
+    )
 
     daily_cap: Decimal | None = (
         personal_daily_cap if personal_daily_cap is not None else team_default_daily_cap
@@ -541,6 +662,9 @@ async def resolve_user_budget_config(
         "daily_cap_usd": daily_cap if daily_cap is not None else Decimal("0"),
         "personal_daily_cap_usd": personal_daily_cap,
         "notional_daily_cap_usd": notional_daily_cap,
+        "personal_notional_daily_cap_usd": personal_notional_daily_cap,
+        "team_default_notional_daily_cap_usd": team_default_notional_daily_cap,
+        "notional_daily_cap_source": notional_daily_cap_source,
         "team_default_daily_cap_usd": team_default_daily_cap,
         "default_task_cap_usd": task_cap,
         "unattended_cash_daily_cap_usd": ucash_cap,
@@ -706,6 +830,7 @@ async def reconcile_and_summarize_day(
         "notional_cap_usd": (
             float(notional_cap_usd) if notional_cap_usd is not None else None
         ),
+        "notional_cap_source": cfg.get("notional_daily_cap_source"),
         "default_task_cap_usd": (
             float(cfg["default_task_cap_usd"])
             if cfg["default_task_cap_usd"] is not None
@@ -917,8 +1042,13 @@ async def get_budget_settings(
             else None
         )
         notional_daily_cap = (
-            float(cfg["notional_daily_cap_usd"])
-            if cfg["notional_daily_cap_usd"] is not None
+            float(cfg["personal_notional_daily_cap_usd"])
+            if cfg["personal_notional_daily_cap_usd"] is not None
+            else None
+        )
+        team_default_notional_float = (
+            float(cfg["team_default_notional_daily_cap_usd"])
+            if cfg["team_default_notional_daily_cap_usd"] is not None
             else None
         )
         team_default_float = (
@@ -929,6 +1059,8 @@ async def get_budget_settings(
         out: dict[str, Any] = {
             "daily_cap_usd": personal_daily_cap,
             "notional_daily_cap_usd": notional_daily_cap,
+            "team_default_notional_daily_cap_usd": team_default_notional_float,
+            "notional_daily_cap_source": cfg.get("notional_daily_cap_source"),
             "admission_floor_usd": float(BUDGET_ADMISSION_FLOOR_USD),
             "team_default_daily_cap_usd": team_default_float,
             "default_task_cap_usd": (
@@ -957,104 +1089,22 @@ async def get_budget_settings(
             ],
         }
         if include_company:
+            budget_defaults = get_dalton_settings().budget
+            internal_notional = await _resolve_team_notional_daily_cap(
+                conn, "internal", budget_defaults
+            )
+            external_notional = await _resolve_team_notional_daily_cap(
+                conn, "external", budget_defaults
+            )
             out["company_unattended_cash_daily_cap_usd"] = company_ucash
             out["new_member_daily_cap_usd"] = team_default_float
+            out["internal_notional_daily_cap_usd"] = (
+                float(internal_notional) if internal_notional is not None else None
+            )
+            out["external_notional_daily_cap_usd"] = (
+                float(external_notional) if external_notional is not None else None
+            )
         return out
-
-
-async def update_unattended_cash_daily_cap(
-    subject_id: str,
-    cap_usd: float | Decimal | None,
-) -> dict[str, Any]:
-    """Update only ``unattended_cash_daily_cap_usd`` for ``subject_id`` (preserving other budget fields)."""
-    ucash_dec: Decimal | None
-    if cap_usd is None:
-        ucash_dec = None
-    else:
-        ucash_dec = Decimal(str(cap_usd))
-        if ucash_dec.is_nan() or ucash_dec.is_infinite() or ucash_dec < 0:
-            raise ValueError("unattended_cash_daily_cap_usd must be >= 0")
-    await upsert_budget_config(
-        subject_id,
-        _UNSET,
-        _UNSET,
-        unattended_cash_daily_cap_usd=ucash_dec,
-    )
-    return await get_budget_settings(subject_id)
-
-
-_DAILY_CAP_QUANTUM = Decimal("0.000001")
-_DAILY_CAP_MAX_EXCLUSIVE = Decimal("1000000")
-
-
-class BudgetCapValidationError(ValueError):
-    """Raised when a daily USD cap fails shared range or precision validation (HTTP 422)."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
-def normalize_daily_cap_usd(
-    value: Any,
-    *,
-    field_name: str,
-    is_set: bool = True,
-) -> Any:
-    """Validate and quantize ``daily_cap_usd`` / ``notional_daily_cap_usd`` in one place.
-
-    Distinguishes three cases:
-    - Omitted (``not is_set`` or ``value is _UNSET``) -> returns ``_UNSET``
-    - Explicit null (``value is None``) -> returns ``None``
-    - Numeric value -> finite non-negative ``Decimal`` quantized to 6 decimal places
-      (``NUMERIC(12, 6)``), strictly below 1,000,000 USD, rejecting positive values
-      that underflow to 0 after quantization (e.g. ``0.0000004``).
-    """
-    if not is_set or value is _UNSET:
-        return _UNSET
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise BudgetCapValidationError(
-            "invalid_budget_value",
-            f"{field_name} must be a finite non-negative number.",
-        )
-    try:
-        dec = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise BudgetCapValidationError(
-            "invalid_budget_value",
-            f"{field_name} must be a finite non-negative number.",
-        ) from exc
-    if dec.is_nan() or dec.is_infinite() or dec < Decimal("0"):
-        raise BudgetCapValidationError(
-            "invalid_budget_value",
-            f"{field_name} must be a finite non-negative number.",
-        )
-    if dec >= _DAILY_CAP_MAX_EXCLUSIVE:
-        raise BudgetCapValidationError(
-            "budget_cap_too_large",
-            f"{field_name} must be less than 1,000,000 USD.",
-        )
-    try:
-        quantized = dec.quantize(_DAILY_CAP_QUANTUM)
-    except InvalidOperation as exc:
-        raise BudgetCapValidationError(
-            "invalid_budget_value",
-            f"{field_name} must be a finite non-negative number.",
-        ) from exc
-    if dec > Decimal("0") and quantized == Decimal("0"):
-        raise BudgetCapValidationError(
-            "budget_cap_too_small",
-            f"{field_name} is below the minimum of $0.000001.",
-        )
-    if quantized >= _DAILY_CAP_MAX_EXCLUSIVE:
-        raise BudgetCapValidationError(
-            "budget_cap_too_large",
-            f"{field_name} must be less than 1,000,000 USD.",
-        )
-    return quantized
 
 
 async def save_budget_settings(
@@ -1066,18 +1116,40 @@ async def save_budget_settings(
     unattended_cash_daily_cap_usd: Any = _UNSET,
     company_unattended_cash_daily_cap_usd: Any = _UNSET,
     new_member_daily_cap_usd: Any = _UNSET,
+    internal_notional_daily_cap_usd: Any = _UNSET,
+    external_notional_daily_cap_usd: Any = _UNSET,
     include_company: bool = False,
 ) -> dict[str, Any]:
-    """Save the fields that were sent; an omitted field keeps its value.
+    """Validate all fields up front, then save all changes atomically in one transaction.
 
-    The caller's own budget row is written only when one of its fields is sent, so
-    an admin who changes only a team value does not get a personal row.
+    An omitted field keeps its saved value. The caller's own budget row is written
+    only when one of its fields is sent, so an admin who changes only team values
+    does not get a personal row.
     """
     from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
 
     cap_arg = normalize_daily_cap_usd(daily_cap_usd, field_name="daily_cap_usd")
     notional_arg = normalize_daily_cap_usd(
         notional_daily_cap_usd, field_name="notional_daily_cap_usd"
+    )
+    new_member_arg = normalize_daily_cap_usd(
+        new_member_daily_cap_usd, field_name="new_member_daily_cap_usd"
+    )
+    internal_notional_arg = normalize_daily_cap_usd(
+        internal_notional_daily_cap_usd,
+        field_name="internal_notional_daily_cap_usd",
+    )
+    external_notional_arg = normalize_daily_cap_usd(
+        external_notional_daily_cap_usd,
+        field_name="external_notional_daily_cap_usd",
+    )
+    ucash_arg = normalize_daily_cap_usd(
+        unattended_cash_daily_cap_usd,
+        field_name="unattended_cash_daily_cap_usd",
+    )
+    company_ucash_arg = normalize_daily_cap_usd(
+        company_unattended_cash_daily_cap_usd,
+        field_name="company_unattended_cash_daily_cap_usd",
     )
     task_dec: Any = _UNSET
     if default_task_cap_usd is not _UNSET:
@@ -1091,48 +1163,63 @@ async def save_budget_settings(
         ):
             raise ValueError("default_task_cap_usd must be > 0 when set")
 
-    ucash_arg: Any = _UNSET
-    if unattended_cash_daily_cap_usd is not _UNSET:
-        if unattended_cash_daily_cap_usd is None:
-            ucash_arg = None
-        else:
-            ucash_dec = Decimal(str(unattended_cash_daily_cap_usd))
-            if ucash_dec.is_nan() or ucash_dec.is_infinite() or ucash_dec < 0:
-                raise ValueError("unattended_cash_daily_cap_usd must be >= 0")
-            ucash_arg = ucash_dec
-
-    # The team value goes first: it checks its value and the encryption key, so a
-    # refused save leaves the other fields untouched.
-    if new_member_daily_cap_usd is not _UNSET:
-        await write_team_new_member_daily_cap(
-            new_member_daily_cap_usd, actor_user_id=user_id
-        )
-    if (
-        cap_arg is not _UNSET
+    has_writes = (
+        new_member_arg is not _UNSET
+        or internal_notional_arg is not _UNSET
+        or external_notional_arg is not _UNSET
+        or cap_arg is not _UNSET
         or notional_arg is not _UNSET
         or task_dec is not _UNSET
         or ucash_arg is not _UNSET
-    ):
-        # Only the sent fields are written. Passing daily_cap_usd=None clears the
-        # personal cap so the member follows the team default again; omitting it
-        # leaves the saved value untouched.
-        await upsert_budget_config(
-            user_id,
-            cap_arg,
-            task_dec,
-            unattended_cash_daily_cap_usd=ucash_arg,
-            notional_daily_cap_usd=notional_arg,
-        )
-    if company_unattended_cash_daily_cap_usd is not _UNSET:
-        await update_unattended_cash_daily_cap(
-            COMPANY_SYSTEM_USER_ID,
-            company_unattended_cash_daily_cap_usd,
-        )
+        or company_ucash_arg is not _UNSET
+    )
+    if has_writes:
+        async with get_db_connection() as conn:
+            async with conn.transaction():
+                if new_member_arg is not _UNSET:
+                    await write_team_new_member_daily_cap(
+                        new_member_arg, actor_user_id=user_id, conn=conn
+                    )
+                if internal_notional_arg is not _UNSET:
+                    await write_team_notional_daily_cap(
+                        "internal", internal_notional_arg, actor_user_id=user_id, conn=conn
+                    )
+                if external_notional_arg is not _UNSET:
+                    await write_team_notional_daily_cap(
+                        "external", external_notional_arg, actor_user_id=user_id, conn=conn
+                    )
+                if (
+                    cap_arg is not _UNSET
+                    or notional_arg is not _UNSET
+                    or task_dec is not _UNSET
+                    or ucash_arg is not _UNSET
+                ):
+                    # Only the sent fields are written. Passing daily_cap_usd=None clears
+                    # the personal cap so the member follows the team default again;
+                    # omitting it leaves the saved value untouched.
+                    await upsert_budget_config(
+                        user_id,
+                        cap_arg,
+                        task_dec,
+                        unattended_cash_daily_cap_usd=ucash_arg,
+                        notional_daily_cap_usd=notional_arg,
+                        conn=conn,
+                    )
+                if company_ucash_arg is not _UNSET:
+                    await upsert_budget_config(
+                        COMPANY_SYSTEM_USER_ID,
+                        _UNSET,
+                        _UNSET,
+                        unattended_cash_daily_cap_usd=company_ucash_arg,
+                        conn=conn,
+                    )
     return await get_budget_settings(
         user_id,
         include_company=include_company
-        or company_unattended_cash_daily_cap_usd is not _UNSET
-        or new_member_daily_cap_usd is not _UNSET,
+        or company_ucash_arg is not _UNSET
+        or new_member_arg is not _UNSET
+        or internal_notional_arg is not _UNSET
+        or external_notional_arg is not _UNSET,
     )
 
 

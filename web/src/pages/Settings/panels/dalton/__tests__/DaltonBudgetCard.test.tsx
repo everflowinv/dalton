@@ -87,7 +87,11 @@ vi.mock('../../../hooks/useOpenClaw', () => ({
             cap_usd: h.budgetData.daily_cap_usd ?? h.budgetData.team_default_daily_cap_usd ?? 0,
             spent_usd: 0.06,
             subscription_notional_usd: 1.5,
-            notional_cap_usd: h.budgetData.notional_daily_cap_usd ?? null,
+            notional_cap_usd:
+              h.budgetData.notional_daily_cap_usd ??
+              h.budgetData.team_default_notional_daily_cap_usd ??
+              null,
+            notional_cap_source: h.budgetData.notional_daily_cap_source ?? null,
             budget_gate_enabled: h.budgetGateEnabled,
             runs: [],
           }),
@@ -177,11 +181,30 @@ describe('DaltonBudgetCard personal budget controls', () => {
     );
     first.unmount();
 
-    h.budgetData = { ...h.budgetData, notional_daily_cap_usd: 50 };
-    renderPersonalCard();
+    h.budgetData = { ...h.budgetData, notional_daily_cap_usd: 50, notional_daily_cap_source: 'personal' };
+    const second = renderPersonalCard();
     expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
       `${formatSpendUsd(1.5, 'zh-CN')} / ${formatSpendUsd(50, 'zh-CN')}`,
     );
+    expect(screen.getByTestId('dalton-budget-sub-today')).not.toHaveTextContent(
+      'dailyCapPlaceholderTeam',
+    );
+    second.unmount();
+
+    // When effective notional cap comes from team default, show the team-default hint.
+    h.budgetData = {
+      ...h.budgetData,
+      notional_daily_cap_usd: null,
+      team_default_notional_daily_cap_usd: 200,
+      notional_daily_cap_source: 'team_default',
+    };
+    renderPersonalCard();
+    const subSummary = screen.getByTestId('dalton-budget-sub-today');
+    expect(subSummary).toHaveTextContent(
+      `${formatSpendUsd(1.5, 'zh-CN')} / ${formatSpendUsd(200, 'zh-CN')}`,
+    );
+    expect(subSummary).toHaveTextContent('dailyCapPlaceholderTeam');
+    expect(subSummary).toHaveTextContent(formatSpendUsd(200, 'zh-CN'));
   });
 
   it('prefers /budget/today caps (including explicit null and sub-cent amounts) and falls back to /budget when today is unloaded', () => {
@@ -523,6 +546,8 @@ describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
       unattended_cash_daily_cap_usd: 2,
       company_unattended_cash_daily_cap_usd: 10,
       new_member_daily_cap_usd: 100,
+      internal_notional_daily_cap_usd: null,
+      external_notional_daily_cap_usd: 200,
       unattended_cash_fallback_enabled: true,
       timezone: 'Asia/Shanghai',
       configured: true,
@@ -667,5 +692,61 @@ describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
     expect(teamBudgetSection(ossUnresolvedCtx)).toBeNull();
     renderTeamCard(ossUnresolvedCtx);
     expect(screen.queryByTestId('dalton-team-budget-card')).not.toBeInTheDocument();
+  });
+
+  it('saves and clears internal and external default subscription notional caps', async () => {
+    renderTeamCard(adminCtx);
+
+    const internalInput = screen.getByTestId(
+      'dalton-budget-internal-notional-cap-input',
+    ) as HTMLInputElement;
+    const externalInput = screen.getByTestId(
+      'dalton-budget-external-notional-cap-input',
+    ) as HTMLInputElement;
+
+    expect(internalInput).toHaveValue(null);
+    expect(internalInput.value).toBe('');
+    expect(externalInput).toHaveValue(200);
+
+    // Save internal default and update external default in one Save click.
+    fireEvent.change(internalInput, { target: { value: '150' } });
+    fireEvent.change(externalInput, { target: { value: '250' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        internal_notional_daily_cap_usd: 150,
+        external_notional_daily_cap_usd: 250,
+      });
+    });
+
+    // Clear both back to empty (unlimited -> null).
+    fireEvent.change(internalInput, { target: { value: '' } });
+    fireEvent.change(externalInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenLastCalledWith({
+        internal_notional_daily_cap_usd: null,
+        external_notional_daily_cap_usd: null,
+      });
+    });
+    expect(internalInput.value).toBe('');
+    expect(externalInput.value).toBe('');
+
+    // Zero warning and badInput rejection on external notional default.
+    fireEvent.change(externalInput, { target: { value: '0' } });
+    expect(
+      screen.getByTestId('dalton-budget-external-notional-cap-zero-warning'),
+    ).toHaveTextContent(/^settings:dalton\.budget\.teamNotionalDailyCapZeroWarning$/);
+
+    setBadNumberInput(externalInput, true);
+    fireEvent.change(externalInput, { target: { value: '' } });
+    const prevCalls = h.mutateAsync.mock.calls.length;
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.invalidCap'),
+    ).toBeInTheDocument();
+    expect(h.mutateAsync).toHaveBeenCalledTimes(prevCalls);
   });
 });

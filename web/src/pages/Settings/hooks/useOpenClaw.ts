@@ -102,6 +102,7 @@ export function useUpdateDaltonBudget() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.budget() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.budgetToday() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.members() });
     },
   });
 }

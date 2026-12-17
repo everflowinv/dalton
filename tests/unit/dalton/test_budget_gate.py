@@ -96,6 +96,14 @@ async def test_budget_day_follows_deployment_timezone(
             side_effect=AsyncMock(return_value=None),
         ),
     )
+    monkeypatch.setattr(
+        budget_service,
+        "read_team_notional_daily_cap",
+        create_autospec(
+            budget_service.read_team_notional_daily_cap,
+            side_effect=AsyncMock(return_value=budget_service.NOTIONAL_CAP_UNSET),
+        ),
+    )
 
     # 1. User without a personal budget row inherits deployment default DALTON_TIMEZONE
     monkeypatch.setattr(
@@ -143,6 +151,14 @@ async def test_member_without_row_uses_team_new_member_default_then_yaml(
         side_effect=AsyncMock(return_value=Decimal("40")),
     )
     monkeypatch.setattr(budget_service, "read_team_new_member_daily_cap", read_team)
+    monkeypatch.setattr(
+        budget_service,
+        "read_team_notional_daily_cap",
+        create_autospec(
+            team_defaults.read_team_notional_daily_cap,
+            side_effect=AsyncMock(return_value=team_defaults.NOTIONAL_CAP_UNSET),
+        ),
+    )
 
     resolved = await budget_service.resolve_user_budget_config(fake_conn, "new-member")
     assert resolved["daily_cap_usd"] == Decimal("40")
@@ -215,3 +231,83 @@ async def test_team_new_member_default_no_row_unreadable_row_and_missing_key(
         )
     ) == Decimal("0")
     assert await read(_fake_settings_conn(row_exists=True, decrypt="abc")) == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_team_notional_default_unset_explicit_empty_value_and_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from psycopg.errors import ExternalRoutineInvocationException
+
+    from src.dalton.budget import team_defaults
+
+    read = team_defaults.read_team_notional_daily_cap
+
+    # No saved row: NOTIONAL_CAP_UNSET (so dalton.yaml applies even without encryption key).
+    assert (
+        await read(_fake_settings_conn(row_exists=False), "external")
+        is team_defaults.NOTIONAL_CAP_UNSET
+    )
+
+    # Saved row without encryption key: fail closed at $0.
+    assert await read(_fake_settings_conn(row_exists=True, decrypt="200"), "external") == Decimal("0")
+
+    monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "k" * 32)
+    # Explicit empty string means admin cleared it to unlimited (None, not NOTIONAL_CAP_UNSET).
+    assert await read(_fake_settings_conn(row_exists=True, decrypt=""), "external") is None
+    # Readable numeric value.
+    assert await read(_fake_settings_conn(row_exists=True, decrypt="200"), "external") == Decimal("200")
+    assert await read(_fake_settings_conn(row_exists=True, decrypt="0"), "internal") == Decimal("0")
+    # Decryption failure, unparsable, or out-of-range value: fail closed at $0 via shared validator.
+    assert await read(
+        _fake_settings_conn(
+            row_exists=True, decrypt=ExternalRoutineInvocationException("bad key")
+        ),
+        "external",
+    ) == Decimal("0")
+    for invalid_stored in ("abc", "-1", "1000000", "0.0000004"):
+        assert (
+            await read(_fake_settings_conn(row_exists=True, decrypt=invalid_stored), "internal")
+            == Decimal("0")
+        )
+
+    # Clearing via write_team_notional_daily_cap persists explicit empty string even when no row existed.
+    executed: list[tuple[str, Any]] = []
+    conn = create_autospec(AsyncConnection, instance=True)
+    cur = create_autospec(AsyncCursor, instance=True)
+    fetch_queue: list[Any] = [None, (7,)]  # SELECT 1 -> None (no row), UPDATE meta -> rev 7
+
+    async def _exec(sql: str, params: Any = None, *args: Any, **kwargs: Any) -> None:
+        executed.append((sql.strip(), params))
+
+    async def _fetchone() -> Any:
+        return fetch_queue.pop(0)
+
+    cur.execute.side_effect = _exec
+    cur.fetchone.side_effect = _fetchone
+
+    @asynccontextmanager
+    async def _cm(*args: Any, **kwargs: Any):
+        yield cur
+
+    @asynccontextmanager
+    async def _tx(*args: Any, **kwargs: Any):
+        yield conn
+
+    @asynccontextmanager
+    async def _yield_conn(existing: Any = None):
+        yield conn if existing is None else existing
+
+    conn.cursor.side_effect = _cm
+    conn.transaction.side_effect = _tx
+    monkeypatch.setattr(
+        team_defaults,
+        "get_db_connection",
+        create_autospec(team_defaults.get_db_connection, side_effect=_yield_conn),
+    )
+
+    await team_defaults.write_team_notional_daily_cap("external", None, actor_user_id="admin-1")
+    insert_calls = [p for sql, p in executed if "INSERT INTO deployment_settings " in sql]
+    assert len(insert_calls) == 1
+    assert insert_calls[0][0] == team_defaults.EXTERNAL_NOTIONAL_DAILY_CAP_SETTING_KEY
+    assert insert_calls[0][1] == ""

@@ -78,6 +78,17 @@ def _setup_supabase_session(
         "admit_caller",
         create_autospec(dc_auth.admit_caller, return_value=None),
     )
+    from src.dalton.budget import service as budget_service_mod
+    from src.dalton.budget.team_defaults import NOTIONAL_CAP_UNSET
+
+    monkeypatch.setattr(
+        budget_service_mod,
+        "read_team_notional_daily_cap",
+        create_autospec(
+            budget_service_mod.read_team_notional_daily_cap,
+            return_value=NOTIONAL_CAP_UNSET,
+        ),
+    )
 
 
 def _make_autospec_tx_db() -> tuple[Any, Any, dict[str, int]]:
@@ -157,6 +168,9 @@ def test_list_members_returns_formatted_roster_for_admin(
         },
     ]
     monkeypatch.setattr(members_db, "get_db_connection", get_conn_mock)
+    from src.dalton.budget import service as budget_service_mod
+
+    monkeypatch.setattr(budget_service_mod, "get_db_connection", get_conn_mock)
 
     client = TestClient(_make_test_app())
     resp = client.get(
@@ -179,7 +193,11 @@ def test_list_members_returns_formatted_roster_for_admin(
         "is_credential_holder": True,
         "daily_cap_usd": 25.5,
         "notional_daily_cap_usd": 100.0,
+        "effective_notional_daily_cap_usd": 100.0,
+        "team_default_notional_daily_cap_usd": None,
+        "notional_daily_cap_source": "personal",
     }
+    expected_ext_default = settings_mod.get_dalton_settings().budget.default_external_notional_daily_cap_usd
     assert body["members"][1] == {
         "user_id": EXTERNAL_UID,
         "name": None,
@@ -191,6 +209,9 @@ def test_list_members_returns_formatted_roster_for_admin(
         "is_credential_holder": False,
         "daily_cap_usd": None,
         "notional_daily_cap_usd": None,
+        "effective_notional_daily_cap_usd": expected_ext_default,
+        "team_default_notional_daily_cap_usd": expected_ext_default,
+        "notional_daily_cap_source": "team_default" if expected_ext_default is not None else None,
     }
 
 
