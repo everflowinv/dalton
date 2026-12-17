@@ -451,7 +451,7 @@ async def apply_thread_share_update(
     return await update_fn(thread_id, **kwargs)
 
 
-EXTERNAL_THREAD_SHARE_FORBIDDEN_DETAIL = "外部成员不能开启对话分享"
+EXTERNAL_ORG_SHARE_FORBIDDEN_DETAIL = "外部成员仅支持创建公开分享链接"
 
 
 async def resolve_thread_share_audience_policy(
@@ -467,8 +467,9 @@ async def resolve_thread_share_audience_policy(
     organization-audience, and public-link policy checks:
     - External/unknown callers turning sharing OFF (``is_shared=False``) drop any
       accompanying permissions payload and skip audience checks (200).
-    - External/unknown callers turning sharing ON (``is_shared=True``) are
-      rejected with ``403 external_member_forbidden`` regardless of audience.
+    - External/unknown callers turning sharing ON (``is_shared=True``) may only
+      create a public, text-only link (the caller passes ``enforce_public_no_files``);
+      choosing or keeping the organization audience is ``403 external_member_forbidden``.
     """
     from src.dalton.auth_guards import raise_external_member_forbidden
     from src.server.app.threads import sharing as sharing_app
@@ -483,12 +484,13 @@ async def resolve_thread_share_audience_policy(
     is_shared = bool(request.is_shared)
     request_permissions = request.permissions
     two_tier_active = sharing_app._is_two_tier_policy_active()
+    external_caller = False
     if two_tier_active:
         caller_tier = await sharing_app._resolve_tier_fn()(x_user_id)
         if caller_tier not in ("admin", "internal"):
-            if is_shared:
-                raise_external_member_forbidden(EXTERNAL_THREAD_SHARE_FORBIDDEN_DETAIL)
-            return None
+            if not is_shared:
+                return None
+            external_caller = True
 
     has_explicit_audience = (
         request_permissions is not None
@@ -500,6 +502,8 @@ async def resolve_thread_share_audience_policy(
         else thread_audience(sharing_app._perms(thread.get("share_permissions")))
     )
     if chosen == ORGANIZATION:
+        if external_caller:
+            raise_external_member_forbidden(EXTERNAL_ORG_SHARE_FORBIDDEN_DETAIL)
         if has_explicit_audience and (not two_tier_active or teams_door_open()):
             await require_members_audience(owner_id)
         return request_permissions

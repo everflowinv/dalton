@@ -201,7 +201,7 @@ async def test_internal_member_can_use_both_tiers_and_files_only_on_organization
 
 
 @pytest.mark.asyncio
-async def test_external_member_cannot_enable_any_thread_share(
+async def test_external_member_public_text_only_and_organization_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tiers = {"ext": "external"}
@@ -222,18 +222,19 @@ async def test_external_member_cannot_enable_any_thread_share(
     initial = await threads_sharing.get_thread_share(THREAD_EXT, x_user_id="ext")
     assert initial.audiences == ["public"]
 
-    # External member cannot enable public sharing either (design 已决 7)
-    with pytest.raises(HTTPException) as exc_pub:
-        await threads_sharing.update_thread_share(
-            THREAD_EXT,
-            ThreadShareRequest(
-                is_shared=True,
-                permissions=SharePermissions(audience="public"),
-            ),
-            x_user_id="ext",
-        )
-    assert exc_pub.value.status_code == 403
-    assert exc_pub.value.detail["code"] == "external_member_forbidden"
+    # External member may create a public, text-only share of their own thread (lane 191)
+    pub = await threads_sharing.update_thread_share(
+        THREAD_EXT,
+        ThreadShareRequest(
+            is_shared=True,
+            permissions=SharePermissions(audience="public", allow_files=True, allow_download=True),
+        ),
+        x_user_id="ext",
+    )
+    assert pub.is_shared is True
+    assert pub.permissions.audience == "public"
+    assert pub.permissions.allow_files is False
+    assert pub.permissions.allow_download is False
 
     # External member trying to pick organization is rejected with 403 external_member_forbidden
     with pytest.raises(HTTPException) as exc_org:
