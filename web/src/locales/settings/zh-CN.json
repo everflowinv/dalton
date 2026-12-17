@@ -1233,7 +1233,6 @@
     "channelBindingsUnbindConfirm": "解除后，{{platform}} 私聊将无法继续触发当前账号，需要重新绑定才能恢复使用。确认解除吗？",
     "channelBindingsUnbindSuccess": "已解除{{platform}}账号绑定。",
     "channelBindingsUnbindFailed": "解除{{platform}}绑定失败，请稍后重试。",
-    "channelBindingsUnbindBlockedByGroups": "当前账号在{{platform}}登记有团队群或频道，如需解除绑定请联系其他管理员处理。",
     "channelPlatformFeishu": "飞书",
     "channelPlatformDiscord": "Discord",
     "systemJobsLabel": "自动巡检与团队公共任务",

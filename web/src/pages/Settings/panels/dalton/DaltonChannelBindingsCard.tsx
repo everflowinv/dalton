@@ -8,7 +8,6 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { apiErrorStatus, formatApiErrorDetail } from '@/api/errors';
 import { copyText } from '@/lib/clipboard';
-import { isChannelDmAddress } from '@/lib/dalton/channelAddress';
 import { formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import {
@@ -34,21 +33,6 @@ const PLATFORMS: BindPlatform[] = ['feishu', 'discord'];
 
 export const CHANNEL_BINDINGS_POLL_MS = 5000;
 export const CHANNEL_BINDINGS_MAX_WAIT_MS = 5 * 60 * 1000;
-
-function hasRegisteredGroupChats(
-  apps: Record<string, unknown> | undefined,
-  platform: BindPlatform,
-): boolean {
-  if (!apps || typeof apps !== 'object' || Array.isArray(apps)) return false;
-  const appCfg = apps[platform];
-  if (!appCfg || typeof appCfg !== 'object' || Array.isArray(appCfg)) return false;
-  const chats = (appCfg as Record<string, unknown>).chats;
-  if (!chats || typeof chats !== 'object' || Array.isArray(chats)) return false;
-  return Object.keys(chats).some((addr) => {
-    const trimmed = addr.trim();
-    return Boolean(trimmed) && !isChannelDmAddress(trimmed);
-  });
-}
 
 export interface IssuedBindCodeState {
   code: string;
@@ -396,10 +380,6 @@ export function DaltonChannelBindingsCard() {
           const knownLinked = typeof state?.linked === 'boolean' ? state.linked : null;
           const unavailable = knownLinked === null;
           const linked = knownLinked === true;
-          const hasTeamChats = hasRegisteredGroupChats(
-            bindingsQuery.data?.settings?.apps,
-            platform,
-          );
           const generated = codes[platform];
           const isExpired = Boolean(generated && generated.expiresAtMs <= now);
           const isGenerating = pendingPlatforms[platform] === true;
@@ -469,7 +449,7 @@ export function DaltonChannelBindingsCard() {
                         ? t('settings:dalton.channelBindingsGenerating', { platform: label })
                         : t('settings:dalton.channelBindingsGenerate', { platform: label })}
                     </Button>
-                    {linked && !hasTeamChats && (
+                    {linked && (
                       <DaltonActionConfirmButton
                         label={
                           isUnbinding
@@ -493,18 +473,6 @@ export function DaltonChannelBindingsCard() {
                   </div>
                 )}
               </div>
-
-              {linked && hasTeamChats && (
-                <p
-                  className="text-xs"
-                  style={{ color: 'var(--color-text-secondary)' }}
-                  data-testid={`dalton-channel-unbind-blocked-${platform}`}
-                >
-                  {t('settings:dalton.channelBindingsUnbindBlockedByGroups', {
-                    platform: label,
-                  })}
-                </p>
-              )}
 
               {generateError[platform] && (
                 <DaltonInlineNotice tone="error">{generateError[platform]}</DaltonInlineNotice>

@@ -10977,5 +10977,289 @@ async def test_bot_topic_concurrent_i1_and_i7_two_connections_feishu_and_discord
                 )
 
 
+@pytest.mark.asyncio
+async def test_personal_unbind_preserves_team_chats_and_pops_empty_real_pg(
+    db_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 1 real-PG verification:
+    - Web unbind (user_id) and bot /unbind (platform_user_id) on feishu & discord keep non-DM
+      team chats in apps[platform].chats and dalton_channel_chat_bindings while resetting personal
+      routing, bumping version, deleting identity, advancing generation, and deactivating watches.
+    - Post-unbind: I-8 register_automation_run rejects, I-6 agent_send denies with not_linked,
+      and _verify_group_target_deliverable still passes for retained team chats.
+    - Rebind merges default personal routing back while preserving kept team chats.
+    - Unbind with no non-DM chats (empty or DM-only) pops apps[platform] and bumps version.
+    """
+    pool: AsyncConnectionPool = db_env["pool"]
+    prefix = db_env["prefix"]
+    user_a = db_env["user_a"]
+    ws_a1 = db_env["ws_a1"]
+    created_bindings: list[tuple[str, str]] = []
+    created_threads: list[str] = []
+    created_deliveries: list[str] = []
+
+    monkeypatch.setattr(
+        cg_db,
+        "get_user_tier",
+        create_autospec(cg_db.get_user_tier, return_value="internal"),
+    )
+
+    try:
+        cases = [
+            ("feishu", f"feishu:{prefix}_oc_team_web", "飞书投研群", f"{prefix}_ou_web", "web"),
+            ("feishu", f"feishu:{prefix}_oc_team_bot", "飞书宏观群", f"{prefix}_ou_bot", "bot"),
+            ("discord", "discord:123456789012345681", "discord-web", f"{prefix}_dc_web", "web"),
+            ("discord", "discord:123456789012345682", "discord-bot", f"{prefix}_dc_bot", "bot"),
+        ]
+        for idx, (platform, group_addr, group_name, puid, entry) in enumerate(cases):
+            created_bindings.append((platform, group_addr))
+            code_info = await cg_db.create_bind_code(user_id=user_a, platform=platform)
+            bound = await cg_db.consume_bind_code_or_unbind(
+                action="bind",
+                platform=platform,
+                platform_user_id=puid,
+                platform_username=f"Alice-{idx}",
+                code=code_info["code"],
+                is_group=False,
+            )
+            assert bound["ok"] is True
+
+            tid = str(uuid4())
+            created_threads.append(tid)
+            db_env["cleanup_thread_ids"].append(tid)
+            async with pool.connection() as conn:
+                async with conn.cursor(row_factory=dict_row) as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO conversation_threads (
+                            conversation_thread_id, workspace_id, user_id, current_status, title, thread_index
+                        )
+                        VALUES (%s::uuid, %s::uuid, %s, 'completed', %s, %s)
+                        """,
+                        (tid, ws_a1, user_a, f"{prefix}_unbind_t_{idx}", idx),
+                    )
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_thread_watches (
+                            thread_id, dalton_user_id, platform, target_address,
+                            scope_key, generation, watch_active
+                        )
+                        VALUES (%s::uuid, %s, %s, %s, %s, %s, TRUE)
+                        """,
+                        (tid, user_a, platform, f"{platform}:@me", f"dm:{puid}", int(bound["generation"])),
+                    )
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_chat_bindings (
+                            platform, chat_address, chat_name, workspace_id,
+                            bound_by_user_id, updated_at
+                        )
+                        VALUES (%s, %s, %s, %s::uuid, %s, NOW())
+                        ON CONFLICT (platform, chat_address) DO UPDATE
+                        SET chat_name = EXCLUDED.chat_name,
+                            workspace_id = EXCLUDED.workspace_id,
+                            updated_at = NOW()
+                        """,
+                        (platform, group_addr, group_name, ws_a1, user_a),
+                    )
+                    apps_payload = {
+                        platform: {
+                            "preferred": f"{platform}:@me",
+                            "chats": {
+                                f"{platform}:@me": {"workspace_id": ws_a1, "name": "DM"},
+                                group_addr: {"workspace_id": ws_a1, "name": group_name},
+                            },
+                            "automation_output": {ws_a1: group_addr},
+                            "agent_messages": {
+                                "enabled": True,
+                                "allowed": [f"{platform}:@me", group_addr],
+                            },
+                        }
+                    }
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_user_settings (user_id, version, apps, updated_at)
+                        VALUES (%s, 'v10', %s::jsonb, NOW())
+                        ON CONFLICT (user_id) DO UPDATE
+                        SET version = 'v10',
+                            apps = EXCLUDED.apps,
+                            updated_at = NOW()
+                        """,
+                        (user_a, json.dumps(apps_payload)),
+                    )
+
+            if entry == "web":
+                unbound = await cg_db.consume_bind_code_or_unbind(
+                    action="unbind",
+                    platform=platform,
+                    user_id=user_a,
+                )
+            else:
+                unbound = await cg_db.consume_bind_code_or_unbind(
+                    action="unbind",
+                    platform=platform,
+                    platform_user_id=puid,
+                )
+            assert unbound["ok"] is True
+            assert unbound["generations"][f"dm:{puid}"] == int(bound["generation"]) + 1
+
+            async with pool.connection() as conn:
+                async with conn.cursor(row_factory=dict_row) as cur:
+                    await cur.execute(
+                        "SELECT 1 FROM dalton_channel_identities WHERE user_id = %s AND platform = %s",
+                        (user_a, platform),
+                    )
+                    assert await cur.fetchone() is None
+
+                    await cur.execute(
+                        "SELECT watch_active FROM dalton_channel_thread_watches WHERE thread_id = %s::uuid",
+                        (tid,),
+                    )
+                    w_row = await cur.fetchone()
+                    assert w_row is not None and w_row["watch_active"] is False
+
+                    await cur.execute(
+                        "SELECT chat_name FROM dalton_channel_chat_bindings WHERE platform = %s AND chat_address = %s",
+                        (platform, group_addr),
+                    )
+                    cb_row = await cur.fetchone()
+                    assert cb_row is not None and cb_row["chat_name"] == group_name
+
+                    await cur.execute(
+                        "SELECT version, apps FROM dalton_channel_user_settings WHERE user_id = %s",
+                        (user_a,),
+                    )
+                    s_row = await cur.fetchone()
+                    assert s_row is not None
+                    assert s_row["version"] == "v11"
+                    assert s_row["apps"][platform] == {
+                        "preferred": None,
+                        "chats": {group_addr: {"workspace_id": ws_a1, "name": group_name}},
+                        "automation_output": {},
+                        "agent_messages": {"enabled": False, "allowed": []},
+                    }
+
+                    ok_grp, err_grp, resolved_name = await cg_db._verify_group_target_deliverable(
+                        cur,
+                        user_id=user_a,
+                        user_tier="internal",
+                        platform=platform,
+                        chat_address=group_addr,
+                        conn=conn,
+                    )
+                    assert ok_grp is True and err_grp is None and resolved_name == group_name
+
+            # I-8 rejects because personal identity is deleted
+            i8_res = await cg_db.register_automation_run(
+                execution_id=str(uuid4()),
+                user_id=user_a,
+                workspace_id=ws_a1,
+                automation_name="Daily",
+                entries=[platform, group_addr],
+            )
+            assert len(i8_res["targets"]) == 2
+            assert all(t["ok"] is False for t in i8_res["targets"])
+
+            # I-6 agent_send denies with not_linked
+            dkey = f"agent_send:{prefix}:{idx}:{uuid4()}"
+            created_deliveries.append(dkey)
+            i6_res = await cg_db.authorize_and_claim_delivery(
+                delivery_key=dkey,
+                kind="agent_send",
+                user_id=user_a,
+                platform=platform,
+                target=group_addr,
+                has_non_empty_text=True,
+                total_chunks=1,
+            )
+            assert i6_res["claim_status"] == "denied"
+            assert i6_res["code"] == "not_linked"
+
+            # Rebind merges default personal routing back while retaining team chat
+            rebind_code = await cg_db.create_bind_code(user_id=user_a, platform=platform)
+            rebound = await cg_db.consume_bind_code_or_unbind(
+                action="bind",
+                platform=platform,
+                platform_user_id=f"{puid}_rebind",
+                code=rebind_code["code"],
+                is_group=False,
+            )
+            assert rebound["ok"] is True
+            async with pool.connection() as conn:
+                async with conn.cursor(row_factory=dict_row) as cur:
+                    await cur.execute(
+                        "SELECT apps FROM dalton_channel_user_settings WHERE user_id = %s",
+                        (user_a,),
+                    )
+                    rebound_row = await cur.fetchone()
+                    assert rebound_row is not None
+                    assert rebound_row["apps"][platform]["preferred"] == f"{platform}:@me"
+                    assert rebound_row["apps"][platform]["chats"] == {
+                        group_addr: {"workspace_id": ws_a1, "name": group_name}
+                    }
+
+            # Now replace chats with DM-only and unbind -> pops apps[platform] and bumps version
+            async with pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    dm_only = {
+                        platform: {
+                            "preferred": f"{platform}:@me",
+                            "chats": {f"{platform}:@me": {"workspace_id": ws_a1, "name": "DM"}},
+                            "automation_output": {},
+                            "agent_messages": {"enabled": True, "allowed": [f"{platform}:@me"]},
+                        }
+                    }
+                    await cur.execute(
+                        """
+                        UPDATE dalton_channel_user_settings
+                        SET version = 'v20', apps = %s::jsonb, updated_at = NOW()
+                        WHERE user_id = %s
+                        """,
+                        (json.dumps(dm_only), user_a),
+                    )
+            pop_unbind = await cg_db.consume_bind_code_or_unbind(
+                action="unbind",
+                platform=platform,
+                user_id=user_a,
+            )
+            assert pop_unbind["ok"] is True
+            async with pool.connection() as conn:
+                async with conn.cursor(row_factory=dict_row) as cur:
+                    await cur.execute(
+                        "SELECT version, apps FROM dalton_channel_user_settings WHERE user_id = %s",
+                        (user_a,),
+                    )
+                    popped = await cur.fetchone()
+                    assert popped is not None
+                    assert popped["version"] == "v21"
+                    assert platform not in (popped["apps"] or {})
+    finally:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                if created_deliveries:
+                    await cur.execute(
+                        "DELETE FROM dalton_channel_deliveries WHERE delivery_key = ANY(%s)",
+                        (created_deliveries,),
+                    )
+                if created_threads:
+                    await cur.execute(
+                        "DELETE FROM dalton_channel_thread_watches WHERE thread_id = ANY(%s::uuid[])",
+                        (created_threads,),
+                    )
+                for plat, addr in created_bindings:
+                    await cur.execute(
+                        "DELETE FROM dalton_channel_chat_bindings WHERE platform = %s AND chat_address = %s",
+                        (plat, addr),
+                    )
+                await cur.execute(
+                    "DELETE FROM dalton_channel_automation_runs WHERE user_id = %s",
+                    (user_a,),
+                )
+                await cur.execute(
+                    "DELETE FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_a,),
+                )
+
+
 if __name__ == "__main__" and "--serve-http-harness" in sys.argv:
     asyncio.run(_serve_cli_harness_main())
