@@ -13,10 +13,13 @@ from src.dalton.budget.gate import build_local_run_gate, enforce_local_admission
 from src.dalton.llm.complete import _check_cash_budget_admission
 from src.dalton.budget.port import (
     LocalBudgetPort,
-    format_daily_budget_exhausted_message,
+    format_daily_limit_cooldown_message,
     format_task_cap_exhausted_message,
 )
-from src.dalton.budget.service import _local_day_bounds
+from src.dalton.budget.service import (
+    _local_day_bounds,
+    is_notional_daily_cap_exhausted,
+)
 from src.dalton.llm.assist import AssistResult, assist_json
 from src.dalton.llm.complete import (
     BudgetExhaustedError,
@@ -45,20 +48,17 @@ def test_local_day_bounds_shanghai():
     assert 1 <= retry_s <= 86400
 
 
-def test_budget_exhausted_messages_chinese():
-    unconfigured = format_daily_budget_exhausted_message(
-        Decimal("0"), Decimal("0"), Decimal("0"), configured=False
+def test_budget_exhausted_messages_bilingual():
+    zh_msg = format_daily_limit_cooldown_message("zh-CN")
+    assert zh_msg == (
+        "今日剩余额度不足以开启新一轮对话，额度于每日 00:00（部署时区）重算。如需调整请联系管理员。"
     )
-    assert "未设置日预算" in unconfigured
-    assert "设置 → 用量与预算" in unconfigured
-
-    daily = format_daily_budget_exhausted_message(
-        Decimal("30.00"), Decimal("28.50"), Decimal("1.50"), configured=True
+    en_msg = format_daily_limit_cooldown_message("en-US")
+    assert en_msg == (
+        "Insufficient remaining daily quota to start a new turn. "
+        "Quota resets daily at 00:00 (deployment timezone). "
+        "Contact an administrator to adjust your limit."
     )
-    assert "今日预算 $30.00 已用完" in daily
-    assert "$28.50" in daily
-    assert "$1.50" in daily
-    assert "现金模型" in daily
 
     task = format_task_cap_exhausted_message(Decimal("5.00"), Decimal("5.00"))
     assert "本任务预算 $5.00 已用完" in task
@@ -1560,3 +1560,354 @@ async def test_local_budget_port_answers_the_upstream_gate_methods() -> None:
     port = LocalBudgetPort()
     assert await port.account_refusal("user-1") is None
     assert port.tool_credits({"web_search": 3}) == 0.0
+
+
+def test_local_day_bounds_dst_retry_after_uses_utc_difference() -> None:
+    """Retry-After on DST transition days equals exact UTC seconds until next local midnight."""
+    from datetime import datetime, timezone
+
+    # 2026-03-08 is US spring-forward day (23h day in America/New_York: 05:00Z -> next day 04:00Z)
+    spring_now = datetime(2026, 3, 8, 5, 30, 0, tzinfo=timezone.utc)  # 00:30 EST
+    b_day_s, start_s, end_s, retry_s = _local_day_bounds("America/New_York", now_utc=spring_now)
+    assert b_day_s.isoformat() == "2026-03-08"
+    assert start_s == datetime(2026, 3, 8, 5, 0, 0, tzinfo=timezone.utc)
+    assert end_s == datetime(2026, 3, 9, 4, 0, 0, tzinfo=timezone.utc)
+    assert retry_s == int((end_s - spring_now).total_seconds()) == 22 * 3600 + 30 * 60
+
+    # 2026-11-01 is US fall-back day (25h day in America/New_York: 04:00Z -> next day 05:00Z)
+    fall_now = datetime(2026, 11, 1, 4, 30, 0, tzinfo=timezone.utc)  # 00:30 EDT
+    b_day_f, start_f, end_f, retry_f = _local_day_bounds("America/New_York", now_utc=fall_now)
+    assert b_day_f.isoformat() == "2026-11-01"
+    assert start_f == datetime(2026, 11, 1, 4, 0, 0, tzinfo=timezone.utc)
+    assert end_f == datetime(2026, 11, 2, 5, 0, 0, tzinfo=timezone.utc)
+    assert retry_f == int((end_f - fall_now).total_seconds()) == 24 * 3600 + 30 * 60
+
+
+def test_is_notional_daily_cap_exhausted_boundaries() -> None:
+    assert is_notional_daily_cap_exhausted({"notional_cap_usd": None, "subscription_notional_usd": 99.0}) is False
+    assert is_notional_daily_cap_exhausted({"subscription_notional_usd": 99.0}) is False
+    assert is_notional_daily_cap_exhausted({"notional_cap_usd": 10.0, "subscription_notional_usd": 9.99}) is False
+    assert is_notional_daily_cap_exhausted({"notional_cap_usd": 10.0, "subscription_notional_usd": 10.0}) is True
+    assert is_notional_daily_cap_exhausted({"notional_cap_usd": 0.0, "subscription_notional_usd": 0.0}) is True
+    assert (
+        is_notional_daily_cap_exhausted(
+            {
+                "notional_cap_usd": 10.0,
+                "subscription_notional_usd": 9.99,
+                "_decimals": {
+                    "notional_cap_usd": Decimal("0.01"),
+                    "subscription_notional_usd": Decimal("0.01"),
+                },
+            }
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_enforce_local_admission_notional_cap_and_bilingual_locale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Notional cap NULL passes; cap reached or 0 raises 429 with limit_kind='notional' and localized copy;
+    when both cash and notional are exhausted, cash takes precedence."""
+    from contextlib import asynccontextmanager
+    import psycopg
+    from src.dalton.budget import gate as gate_mod
+    from src.dalton.budget import port as port_mod
+    from src.dalton import user_locale as user_locale_mod
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+
+    @asynccontextmanager
+    async def _tx():
+        yield None
+
+    @asynccontextmanager
+    async def _get_conn(_existing=None):
+        yield conn
+
+    conn.transaction.side_effect = _tx
+    monkeypatch.setattr(gate_mod, "get_db_connection", _get_conn)
+
+    def _summary(
+        *,
+        cap_usd: str = "50.00",
+        spent_usd: str = "0.00",
+        notional_cap: str | None = None,
+        notional_used: str = "0.00",
+    ) -> dict:
+        nc = Decimal(notional_cap) if notional_cap is not None else None
+        nu = Decimal(notional_used)
+        return {
+            "configured": True,
+            "retry_after_seconds": 1200,
+            "notional_cap_usd": float(nc) if nc is not None else None,
+            "subscription_notional_usd": float(nu),
+            "_decimals": {
+                "cap_usd": Decimal(cap_usd),
+                "spent_usd": Decimal(spent_usd),
+                "notional_cap_usd": nc,
+                "subscription_notional_usd": nu,
+                "settled_usd": Decimal(spent_usd),
+                "unreserved_usage_usd": Decimal("0.00"),
+                "open_reserved_usd": Decimal("0.00"),
+                "expired_conservative_usd": Decimal("0.00"),
+            },
+        }
+
+    # 1. Notional cap NULL -> unlimited -> passes
+    mock_reconcile = create_autospec(
+        gate_mod.reconcile_and_summarize_day,
+        return_value=_summary(notional_cap=None, notional_used="500.00"),
+    )
+    monkeypatch.setattr(gate_mod, "reconcile_and_summarize_day", mock_reconcile)
+    mock_resolve_locale = create_autospec(
+        user_locale_mod.resolve_user_locale,
+        return_value="en-US",
+    )
+    monkeypatch.setattr(port_mod, "resolve_user_locale", mock_resolve_locale)
+
+    await enforce_local_admission("u-unlimited")
+
+    # 2. Notional cap reached with en-US locale -> 429 limit_kind="notional" in English
+    mock_resolve_locale.return_value = "en-US"
+    mock_reconcile.return_value = _summary(notional_cap="0.01", notional_used="0.01")
+    with pytest.raises(HTTPException) as exc_en:
+        await enforce_local_admission("u-en")
+    assert exc_en.value.status_code == 429
+    assert exc_en.value.detail["type"] == "dalton_daily_budget"
+    assert exc_en.value.detail["limit_kind"] == "notional"
+    assert exc_en.value.detail["message"] == format_daily_limit_cooldown_message("en-US")
+
+    # 3. Notional cap == 0 with zh-CN locale -> 429 limit_kind="notional" in Chinese
+    mock_resolve_locale.return_value = "zh-CN"
+    mock_reconcile.return_value = _summary(notional_cap="0", notional_used="0")
+    with pytest.raises(HTTPException) as exc_zh:
+        await enforce_local_admission("u-zh")
+    assert exc_zh.value.status_code == 429
+    assert exc_zh.value.detail["limit_kind"] == "notional"
+    assert exc_zh.value.detail["message"] == format_daily_limit_cooldown_message("zh-CN")
+
+    # 4. Both cash and notional exhausted -> cash takes precedence
+    mock_reconcile.return_value = _summary(
+        cap_usd="1.00",
+        spent_usd="0.90",
+        notional_cap="0.01",
+        notional_used="0.50",
+    )
+    with pytest.raises(HTTPException) as exc_both:
+        await enforce_local_admission("u-both")
+    assert exc_both.value.status_code == 429
+    assert exc_both.value.detail["limit_kind"] == "cash"
+    assert exc_both.value.detail["message"] == format_daily_limit_cooldown_message("zh-CN")
+
+
+@pytest.mark.asyncio
+async def test_acquire_and_cash_admission_return_localized_cooldown_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In-turn lease denial (LocalBudgetPort.acquire) and one-shot cash denial
+    (_check_cash_budget_admission) both return unified copy matching users.locale."""
+    from contextlib import asynccontextmanager
+    import psycopg
+    from src.dalton.budget import port as port_mod
+    from src.dalton.llm import complete as complete_mod
+    from src.dalton import user_locale as user_locale_mod
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+    cur = create_autospec(psycopg.AsyncCursor, instance=True)
+    cur.__aenter__.return_value = cur
+    cur.__aexit__.return_value = False
+    cur.fetchone.return_value = {
+        "run_ref": "run-en",
+        "reserved_usd": Decimal("1.00"),
+        "observed_usd": Decimal("0.50"),
+        "usage_usd": Decimal("0.50"),
+        "task_cap_usd": None,
+        "generation": 2,
+    }
+    conn.cursor.return_value = cur
+
+    @asynccontextmanager
+    async def _tx():
+        yield None
+
+    @asynccontextmanager
+    async def _get_conn(_existing=None):
+        yield conn
+
+    conn.transaction.side_effect = _tx
+
+    exhausted_summary = {
+        "configured": True,
+        "retry_after_seconds": 1800,
+        "_raw_rows": [
+            {
+                "run_ref": "run-en",
+                "reserved_usd": Decimal("1.00"),
+                "observed_usd": Decimal("0.50"),
+                "usage_usd": Decimal("0.50"),
+                "charge_usd": Decimal("1.00"),
+                "task_cap_usd": None,
+                "generation": 2,
+            }
+        ],
+        "_decimals": {
+            "cap_usd": Decimal("1.00"),
+            "spent_usd": Decimal("1.50"),
+            "settled_usd": Decimal("0.50"),
+            "unreserved_usage_usd": Decimal("0.00"),
+            "open_reserved_usd": Decimal("1.00"),
+            "expired_conservative_usd": Decimal("0.00"),
+        },
+    }
+
+    monkeypatch.setattr(port_mod, "get_db_connection", _get_conn)
+    monkeypatch.setattr(
+        port_mod,
+        "reconcile_and_summarize_day",
+        create_autospec(port_mod.reconcile_and_summarize_day, return_value=exhausted_summary),
+    )
+    monkeypatch.setattr(
+        port_mod,
+        "resolve_user_budget_config",
+        create_autospec(
+            port_mod.resolve_user_budget_config,
+            return_value={
+                "user_id": "u-locale",
+                "daily_cap_usd": Decimal("1.00"),
+                "default_task_cap_usd": None,
+                "timezone": "Asia/Shanghai",
+                "configured": True,
+            },
+        ),
+    )
+    monkeypatch.setattr(complete_mod, "get_db_connection", _get_conn)
+    monkeypatch.setattr(
+        complete_mod,
+        "reconcile_and_summarize_day",
+        create_autospec(complete_mod.reconcile_and_summarize_day, return_value=exhausted_summary),
+    )
+
+    port = LocalBudgetPort()
+    for loc in ("en-US", "zh-CN"):
+        monkeypatch.setattr(
+            port_mod,
+            "resolve_user_locale",
+            create_autospec(user_locale_mod.resolve_user_locale, return_value=loc),
+        )
+        verdict = await port.acquire("u-locale", "run-en", spent_credits=500.0, byok=True)
+        assert verdict is not None and verdict.granted is False
+        assert verdict.quota is not None
+        assert verdict.quota["message"] == format_daily_limit_cooldown_message(loc)
+
+        allowed, reason, msg = await _check_cash_budget_admission("u-locale")
+        assert allowed is False
+        assert reason == "budget_exhausted"
+        assert msg == format_daily_limit_cooldown_message(loc)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_subscription_notional_filters_by_user_id_preserving_other_aggregates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In service.reconcile_and_summarize_day, subscription_notional_usd includes attempt rows
+    owned by user_id and excludes legacy journal rows with user_id=None (or other users),
+    while by_provider, journal_unknown_usage_*, and cash spend stay untouched."""
+    from src.dalton.budget import service as svc_mod
+
+    journal_rows = [
+        # Attempt row owned by user-a -> included in user-a's subscription_notional_usd
+        {
+            "invocation_id": "inv-attempt-own",
+            "user_id": "user-a",
+            "model_key": "claude-sonnet-5-5-low-oauth",
+            "provider": "antigravity-oauth",
+            "billing_type": "oauth",
+            "state": "done",
+            "attempt": 1,
+            "cash_usd": Decimal("0"),
+            "notional_usd": Decimal("0.25"),
+            "usage_known": True,
+            "unknown_usage_calls": 0,
+        },
+        # Legacy dalton_llm_journal row with user_id=None -> excluded from subscription_notional_usd,
+        # but still counted in by_provider and journal_unknown_usage_count
+        {
+            "invocation_id": "inv-legacy-null",
+            "user_id": None,
+            "model_key": "claude-sonnet-5-5-low-oauth",
+            "provider": "antigravity-oauth",
+            "billing_type": "oauth",
+            "state": "indeterminate",
+            "attempt": 1,
+            "cash_usd": Decimal("0"),
+            "notional_usd": Decimal("0.80"),
+            "usage": {"usage_known": False, "unknown_usage_calls": 1},
+            "usage_known": None,
+            "unknown_usage_calls": None,
+        },
+    ]
+
+    monkeypatch.setattr(
+        svc_mod,
+        "resolve_user_budget_config",
+        create_autospec(
+            svc_mod.resolve_user_budget_config,
+            return_value={
+                "user_id": "user-a",
+                "daily_cap_usd": Decimal("50.00"),
+                "personal_daily_cap_usd": Decimal("50.00"),
+                "notional_daily_cap_usd": Decimal("1.00"),
+                "team_default_daily_cap_usd": None,
+                "default_task_cap_usd": None,
+                "unattended_cash_daily_cap_usd": Decimal("0"),
+                "timezone": "Asia/Shanghai",
+                "configured": True,
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "acquire_budget_advisory_lock",
+        create_autospec(svc_mod.acquire_budget_advisory_lock, return_value=None),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "reconcile_reservations_sql",
+        create_autospec(svc_mod.reconcile_reservations_sql, return_value=None),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "fetch_day_reservations",
+        create_autospec(svc_mod.fetch_day_reservations, return_value=[]),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "fetch_unreserved_usage_today",
+        create_autospec(svc_mod.fetch_unreserved_usage_today, return_value=Decimal("0.10")),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "fetch_journal_cash_today",
+        create_autospec(svc_mod.fetch_journal_cash_today, return_value=Decimal("0.05")),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "fetch_today_token_usages",
+        create_autospec(svc_mod.fetch_today_token_usages, return_value=[]),
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "fetch_journal_rows_in_window",
+        create_autospec(svc_mod.fetch_journal_rows_in_window, return_value=journal_rows),
+    )
+
+    summary = await svc_mod.reconcile_and_summarize_day(object(), "user-a")
+    assert summary["subscription_notional_usd"] == pytest.approx(0.25)
+    assert summary["notional_cap_usd"] == pytest.approx(1.0)
+    assert summary["journal_cash_usd"] == pytest.approx(0.05)
+    assert summary["spent_usd"] == pytest.approx(0.15)
+    assert summary["journal_unknown_usage_count"] == 1
+    assert summary["by_provider"]["antigravity-oauth"]["notional_usd"] == pytest.approx(1.05)
+    assert summary["by_provider"]["antigravity-oauth"]["calls"] == 2

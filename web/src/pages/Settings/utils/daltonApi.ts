@@ -19,8 +19,12 @@ export interface DaltonTaskCapEntry {
 export interface DaltonBudgetSettings {
   /** User's own saved personal daily cap; null means following the team default. */
   daily_cap_usd: number | null;
+  /** User's own saved subscription notional daily cap; null means unlimited. */
+  notional_daily_cap_usd?: number | null;
   /** Read-only current team default daily cap for placeholder display. */
   team_default_daily_cap_usd?: number | null;
+  /** Minimum cash remaining required to start a new turn (from backend). */
+  admission_floor_usd?: number;
   default_task_cap_usd: number | null;
   unattended_cash_daily_cap_usd?: number | null;
   company_unattended_cash_daily_cap_usd?: number | null;
@@ -46,6 +50,7 @@ export interface DaltonBudgetToday {
   spent_usd: number;
   remaining_usd: number;
   subscription_notional_usd: number;
+  notional_cap_usd?: number | null;
   budget_gate_enabled?: boolean;
   by_provider?: Record<
     string,
@@ -328,6 +333,7 @@ export async function fetchDaltonBudget(): Promise<DaltonBudgetSettings> {
 /** Fields left out keep their saved values. */
 export async function updateDaltonBudget(payload: {
   daily_cap_usd?: number | null;
+  notional_daily_cap_usd?: number | null;
   default_task_cap_usd?: number | null;
   unattended_cash_daily_cap_usd?: number | null;
   company_unattended_cash_daily_cap_usd?: number | null;
@@ -532,6 +538,8 @@ export interface DaltonMemberItem {
   granted_by: string | null;
   updated_at: string | null;
   is_credential_holder: boolean;
+  daily_cap_usd?: number | null;
+  notional_daily_cap_usd?: number | null;
 }
 
 export type DaltonMemberRemovalMode = 'transfer_to_admin' | 'seal_external' | 'trash_30d';
@@ -555,6 +563,7 @@ export interface DaltonMembersListResponse {
   members: DaltonMemberItem[];
   removed_members?: DaltonRemovedMemberItem[];
   internal_transfer_enabled?: boolean;
+  admission_floor_usd?: number;
 }
 
 export interface DaltonMemberUpdateResponse {
@@ -583,6 +592,21 @@ export async function updateDaltonMemberTier(
   const { data } = await api.patch<DaltonMemberUpdateResponse>(
     `/api/v1/dalton/members/${encodeURIComponent(userId)}`,
     { tier },
+  );
+  return data;
+}
+
+/** Admin-only update of a team member's daily cash and subscription notional limits. */
+export async function updateDaltonMemberBudget(
+  userId: string,
+  payload: {
+    daily_cap_usd?: number | null;
+    notional_daily_cap_usd?: number | null;
+  },
+): Promise<DaltonMemberUpdateResponse> {
+  const { data } = await api.put<DaltonMemberUpdateResponse>(
+    `/api/v1/dalton/members/${encodeURIComponent(userId)}/budget`,
+    payload,
   );
   return data;
 }

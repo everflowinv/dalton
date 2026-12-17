@@ -25,11 +25,13 @@ Checks in order:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -484,42 +486,103 @@ def check_realrun_workspace_provenance(
     }
 
 
+def _snapshot_budget_state(
+    user_id: str,
+    *,
+    dsn: str | None = None,
+) -> dict[str, float | None]:
+    """Read raw stored ``daily_cap_usd`` and ``default_task_cap_usd`` for ``user_id`` via
+    backend ``fetch_budget_config`` before mutating budget; raises on DB failure."""
+    from src.dalton.database.budget import fetch_budget_config
+
+    conn_str = build_dsn_from_env(dsn)
+
+    async def _run() -> dict[str, Any] | None:
+        async with await psycopg.AsyncConnection.connect(conn_str) as conn:
+            return await fetch_budget_config(conn, user_id)
+
+    row = asyncio.run(_run())
+    if row is None:
+        return {"daily_cap_usd": None, "default_task_cap_usd": None}
+    raw_daily = row.get("daily_cap_usd")
+    raw_task = row.get("default_task_cap_usd")
+    return {
+        "daily_cap_usd": None if raw_daily is None else float(raw_daily),
+        "default_task_cap_usd": None if raw_task is None else float(raw_task),
+    }
+
+
+def upsert_test_daily_cap_usd(
+    user_id: str,
+    daily_cap_usd: float | None,
+    *,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Thin realrun entrypoint delegating ``daily_cap_usd`` writes to backend ``upsert_budget_config``.
+
+    Uses ``build_dsn_from_env`` (backed by ``src.dalton.pg_config.resolve_pg_config``) and
+    writes only ``daily_cap_usd`` (leaving all other columns untouched via ``_UNSET``).
+    """
+    from src.dalton.budget.service import normalize_daily_cap_usd
+    from src.dalton.database.budget import _UNSET, upsert_budget_config
+
+    cap_val = normalize_daily_cap_usd(daily_cap_usd, field_name="daily_cap_usd")
+    conn_str = build_dsn_from_env(dsn)
+
+    async def _run() -> dict[str, Any]:
+        async with await psycopg.AsyncConnection.connect(conn_str) as conn:
+            async with conn.transaction():
+                return await upsert_budget_config(
+                    user_id,
+                    cap_val,
+                    _UNSET,
+                    unattended_cash_daily_cap_usd=_UNSET,
+                    notional_daily_cap_usd=_UNSET,
+                    conn=conn,
+                )
+
+    return asyncio.run(_run())
+
+
 def _restore_budget_state(
-    cleanup_client: RealRunHttpClient,
     *,
     user_id: str,
-    was_configured: bool,
     prior_budget: dict[str, Any] | None,
+    client_factory: Callable[[], RealRunHttpClient],
     dsn: str | None = None,
 ) -> str | None:
-    """Restore `user_id`'s budget state after `check_conversation_transport`; return error string on failure."""
-    try:
-        if was_configured:
-            if not isinstance(prior_budget, dict) or "daily_cap_usd" not in prior_budget:
-                return "budget_restore_missing_prior_daily_cap_usd"
-            prior_daily = prior_budget["daily_cap_usd"]
-            st_put, _ = cleanup_client.put(
-                "/api/v1/dalton/budget",
-                json_body={
-                    "daily_cap_usd": None if prior_daily is None else float(prior_daily),
-                    "default_task_cap_usd": prior_budget.get("default_task_cap_usd"),
-                },
-            )
-            if st_put != 200:
-                return f"budget_restore_put_http_{st_put}"
-            return None
+    """Restore ``user_id``'s ``daily_cap_usd`` via DB UPSERT FIRST (does not require backend online),
+    then construct an HTTP client via ``client_factory`` to restore ``default_task_cap_usd`` via
+    personal ``PUT /api/v1/dalton/budget``.
 
-        conn_str = build_dsn_from_env(dsn)
-        with psycopg.connect(conn_str) as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM dalton_budget_config WHERE user_id = %s", (user_id,))
-            conn.commit()
-        st_get, body_get = cleanup_client.get("/api/v1/dalton/budget")
-        if st_get != 200 or not isinstance(body_get, dict) or bool(body_get.get("configured")) is not False:
-            return f"budget_restore_unconfigured_verify_failed:{st_get}"
-        return None
+    Never deletes the ``dalton_budget_config`` row so other columns (``notional_daily_cap_usd``,
+    ``unattended_cash_daily_cap_usd``, etc.) are preserved. Any failure in step 1 or step 2
+    (including backend offline raising ``SystemExit``) is returned explicitly and never silently skipped.
+    """
+    if not isinstance(prior_budget, dict) or "daily_cap_usd" not in prior_budget:
+        return "budget_restore_missing_prior_daily_cap_usd"
+
+    errs: list[str] = []
+    prior_daily = prior_budget["daily_cap_usd"]
+    try:
+        upsert_test_daily_cap_usd(
+            user_id,
+            None if prior_daily is None else float(prior_daily),
+            dsn=dsn,
+        )
     except Exception as exc:
-        return f"budget_restore_exception:{type(exc).__name__}"
+        errs.append(f"budget_restore_daily_cap_exception:{type(exc).__name__}")
+
+    task_body = {"default_task_cap_usd": prior_budget.get("default_task_cap_usd")}
+    try:
+        with client_factory() as client:
+            st_put, _ = client.put("/api/v1/dalton/budget", json_body=task_body)
+            if st_put != 200:
+                errs.append(f"budget_restore_put_http_{st_put}")
+    except (Exception, SystemExit) as exc:
+        errs.append(f"budget_restore_task_cap_exception:{type(exc).__name__}")
+
+    return "; ".join(errs) if errs else None
 
 
 def _snapshot_api_keys_state(client: RealRunHttpClient) -> dict[str, Any]:
@@ -670,7 +733,6 @@ def check_conversation_transport(
     t0 = now_utc_iso()
     ws_id: str | None = None
     prior_budget: dict[str, Any] | None = None
-    was_configured = False
     budget_modified = False
     budget_restore_error: str | None = None
     workspace_cleanup_error: str | None = None
@@ -683,36 +745,46 @@ def check_conversation_transport(
         with RealRunHttpClient._for_check_env_probe(
             base_url=base_url, user_id="realrun-pm-a", timeout_s=120.0
         ) as client:
-            st_b, body_b = client.get("/api/v1/dalton/budget")
-            st_bt, body_bt = client.get("/api/v1/dalton/budget/today")
-            if st_b == 200 and isinstance(body_b, dict):
-                prior_budget = body_b
-                was_configured = bool(body_b.get("configured"))
-            remaining_usd = (
-                float(body_bt.get("remaining_usd") or 0.0)
-                if st_bt == 200 and isinstance(body_bt, dict)
-                else 0.0
-            )
-            spent_usd = (
-                float(body_bt.get("spent_usd") or 0.0)
-                if st_bt == 200 and isinstance(body_bt, dict)
-                else 0.0
-            )
-            # Only set a temporary budget if realrun-pm-a has none configured or remaining_usd <= 0
-            if not was_configured or remaining_usd <= 0.0:
-                probe_cap = max(5.0, spent_usd + 1.0)
-                st_put_tmp, _ = client.put(
-                    "/api/v1/dalton/budget",
-                    json_body={"daily_cap_usd": probe_cap, "default_task_cap_usd": 5.0},
+            try:
+                prior_budget = _snapshot_budget_state("realrun-pm-a", dsn=dsn)
+            except Exception as exc:
+                early_fail = {
+                    "status": "FAIL",
+                    "reason": f"budget_snapshot_failed:{type(exc).__name__}",
+                    "error": _safe_exc_summary(exc, "budget snapshot failed"),
+                }
+            else:
+                st_bt, body_bt = client.get("/api/v1/dalton/budget/today")
+                is_configured = (
+                    bool(body_bt.get("configured"))
+                    if st_bt == 200 and isinstance(body_bt, dict)
+                    else False
                 )
-                if st_put_tmp != 200:
-                    early_fail = {
-                        "status": "FAIL",
-                        "reason": f"temporary_budget_put_failed:{st_put_tmp}",
-                        "http_status": st_put_tmp,
-                    }
-                else:
+                remaining_usd = (
+                    float(body_bt.get("remaining_usd") or 0.0)
+                    if st_bt == 200 and isinstance(body_bt, dict)
+                    else 0.0
+                )
+                spent_usd = (
+                    float(body_bt.get("spent_usd") or 0.0)
+                    if st_bt == 200 and isinstance(body_bt, dict)
+                    else 0.0
+                )
+                # Only set a temporary budget if realrun-pm-a has none configured or remaining_usd <= 0
+                if not is_configured or remaining_usd <= 0.0:
+                    probe_cap = max(5.0, spent_usd + 1.0)
+                    upsert_test_daily_cap_usd("realrun-pm-a", probe_cap, dsn=dsn)
                     budget_modified = True
+                    st_put_tmp, _ = client.put(
+                        "/api/v1/dalton/budget",
+                        json_body={"default_task_cap_usd": 5.0},
+                    )
+                    if st_put_tmp != 200:
+                        early_fail = {
+                            "status": "FAIL",
+                            "reason": f"temporary_budget_put_failed:{st_put_tmp}",
+                            "http_status": st_put_tmp,
+                        }
 
             if early_fail is None:
                 st_ws, body_ws = client.post(
@@ -758,41 +830,34 @@ def check_conversation_transport(
     finally:
         if ws_id or budget_modified:
             cleanup_errors: list[str] = []
-            try:
-                with RealRunHttpClient._for_check_env_probe(
-                    base_url=base_url, user_id="realrun-pm-a", timeout_s=30.0
-                ) as cleanup_client:
-                    if ws_id:
-                        try:
-                            st_del_ws = delete_workspace_when_idle(cleanup_client, ws_id)
-                            if st_del_ws not in (200, 204, 404):
-                                workspace_cleanup_error = f"workspace_delete_http_{st_del_ws}"
-                                cleanup_errors.append(workspace_cleanup_error)
-                        except Exception as exc:
-                            workspace_cleanup_error = f"workspace_delete_exception:{type(exc).__name__}"
+            if budget_modified:
+                try:
+                    err_b = _restore_budget_state(
+                        user_id="realrun-pm-a",
+                        prior_budget=prior_budget,
+                        dsn=dsn,
+                        client_factory=lambda: RealRunHttpClient._for_check_env_probe(
+                            base_url=base_url, user_id="realrun-pm-a", timeout_s=30.0
+                        ),
+                    )
+                    if err_b:
+                        budget_restore_error = err_b
+                        cleanup_errors.append(err_b)
+                except Exception as exc:
+                    budget_restore_error = f"budget_restore_exception:{type(exc).__name__}"
+                    cleanup_errors.append(budget_restore_error)
+            if ws_id:
+                try:
+                    with RealRunHttpClient._for_check_env_probe(
+                        base_url=base_url, user_id="realrun-pm-a", timeout_s=30.0
+                    ) as cleanup_client:
+                        st_del_ws = delete_workspace_when_idle(cleanup_client, ws_id)
+                        if st_del_ws not in (200, 204, 404):
+                            workspace_cleanup_error = f"workspace_delete_http_{st_del_ws}"
                             cleanup_errors.append(workspace_cleanup_error)
-                    if budget_modified:
-                        try:
-                            err_b = _restore_budget_state(
-                                cleanup_client,
-                                user_id="realrun-pm-a",
-                                was_configured=was_configured,
-                                prior_budget=prior_budget,
-                                dsn=dsn,
-                            )
-                            if err_b:
-                                budget_restore_error = err_b
-                                cleanup_errors.append(err_b)
-                        except Exception as exc:
-                            budget_restore_error = f"budget_restore_exception:{type(exc).__name__}"
-                            cleanup_errors.append(budget_restore_error)
-            except Exception as exc:
-                cleanup_exc_msg = f"cleanup_exception:{type(exc).__name__}"
-                if ws_id and workspace_cleanup_error is None:
-                    workspace_cleanup_error = cleanup_exc_msg
-                if budget_modified and budget_restore_error is None:
-                    budget_restore_error = cleanup_exc_msg
-                cleanup_errors.append(cleanup_exc_msg)
+                except (Exception, SystemExit) as exc:
+                    workspace_cleanup_error = f"workspace_delete_exception:{type(exc).__name__}"
+                    cleanup_errors.append(workspace_cleanup_error)
             if cleanup_errors:
                 restore_error = "; ".join(cleanup_errors)
 

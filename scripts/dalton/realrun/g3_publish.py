@@ -59,7 +59,11 @@ from scripts.dalton.realrun._common import (  # noqa: E402
     resolve_local_dev_user_id,
     write_evidence_and_summary,
 )
-from scripts.dalton.realrun.check_env import _restore_budget_state  # noqa: E402
+from scripts.dalton.realrun.check_env import (  # noqa: E402
+    _restore_budget_state,
+    _snapshot_budget_state,
+    upsert_test_daily_cap_usd,
+)
 from scripts.dalton.realrun.journal_dump import parse_iso_utc  # noqa: E402
 
 G3_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "dalton" / "g3"
@@ -781,7 +785,6 @@ def main(argv: list[str] | None = None) -> int:
 
     created_ws_ids: list[str] = []
     prior_budget_pm: dict[str, Any] | None = None
-    was_configured_pm = False
     budget_modified_pm = False
 
     try:
@@ -792,10 +795,7 @@ def main(argv: list[str] | None = None) -> int:
             client.ensure_user()
             user_b_client.ensure_user()
 
-            st_prior_b, body_prior_b = client.get("/api/v1/dalton/budget")
-            if st_prior_b == 200 and isinstance(body_prior_b, dict):
-                prior_budget_pm = body_prior_b
-                was_configured_pm = bool(body_prior_b.get("configured"))
+            prior_budget_pm = _snapshot_budget_state(pm_user)
             st_prior_bt, body_prior_bt = client.get("/api/v1/dalton/budget/today")
             baseline_spent_pm = (
                 float(body_prior_bt.get("spent_usd") or 0.0)
@@ -807,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
                 [
                     {
                         "kind": "settings_api_budget",
-                        "entry_point": "PUT /api/v1/dalton/budget",
+                        "entry_point": "check_env.upsert_test_daily_cap_usd",
                         "description": (
                             f"为测试用户 {pm_user} 配置相对日预算上限 ${g3_cap_usd:.4f} "
                             f"（max($5.00, 当日已有现金花费 ${baseline_spent_pm:.4f} + $5.00)），"
@@ -832,13 +832,14 @@ def main(argv: list[str] | None = None) -> int:
                 ]
             )
 
+            upsert_test_daily_cap_usd(pm_user, g3_cap_usd)
+            budget_modified_pm = True
             st_b_put, body_b_put = client.request(
                 "PUT",
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": g3_cap_usd, "default_task_cap_usd": None, "timezone": "Asia/Shanghai"},
+                json_body={"default_task_cap_usd": None},
             )
             assert st_b_put == 200, f"PUT /api/v1/dalton/budget failed: {st_b_put} {body_b_put}"
-            budget_modified_pm = True
 
             # ------------------------------------------------------------------
             # 1. Report 1: GOOGL full draft + independent GOOGL SEC evidence
@@ -1085,29 +1086,31 @@ def main(argv: list[str] | None = None) -> int:
             }
     finally:
         cleanup_errors: list[str] = []
-        try:
-            with RealRunHttpClient(args.backend, user_id=pm_user, timeout_s=30.0, record=False) as cleanup_pm:
-                for ws_id_del in created_ws_ids:
-                    try:
-                        st_del_ws = delete_workspace_when_idle(cleanup_pm, ws_id_del)
-                        if st_del_ws not in (200, 204, 404):
-                            cleanup_errors.append(f"delete_ws_{ws_id_del}:http_{st_del_ws}")
-                    except Exception as exc:
-                        cleanup_errors.append(f"delete_ws_{ws_id_del}_exception:{type(exc).__name__}")
-                if budget_modified_pm:
-                    try:
-                        err_pm = _restore_budget_state(
-                            cleanup_pm,
-                            user_id=pm_user,
-                            was_configured=was_configured_pm,
-                            prior_budget=prior_budget_pm,
-                        )
-                        if err_pm is not None:
-                            cleanup_errors.append(f"restore_budget_pm:{err_pm}")
-                    except Exception as exc:
-                        cleanup_errors.append(f"restore_budget_pm_exception:{type(exc).__name__}")
-        except Exception as exc:
-            cleanup_errors.append(f"cleanup_exception:{type(exc).__name__}")
+        if budget_modified_pm:
+            try:
+                err_pm = _restore_budget_state(
+                    user_id=pm_user,
+                    prior_budget=prior_budget_pm,
+                    client_factory=lambda: RealRunHttpClient(
+                        args.backend, user_id=pm_user, timeout_s=30.0, record=False
+                    ),
+                )
+                if err_pm is not None:
+                    cleanup_errors.append(f"restore_budget_pm:{err_pm}")
+            except (Exception, SystemExit) as exc:
+                cleanup_errors.append(f"restore_budget_pm_exception:{type(exc).__name__}")
+        if created_ws_ids:
+            try:
+                with RealRunHttpClient(args.backend, user_id=pm_user, timeout_s=30.0, record=False) as cleanup_pm:
+                    for ws_id_del in created_ws_ids:
+                        try:
+                            st_del_ws = delete_workspace_when_idle(cleanup_pm, ws_id_del)
+                            if st_del_ws not in (200, 204, 404):
+                                cleanup_errors.append(f"delete_ws_{ws_id_del}:http_{st_del_ws}")
+                        except Exception as exc:
+                            cleanup_errors.append(f"delete_ws_{ws_id_del}_exception:{type(exc).__name__}")
+            except (Exception, SystemExit) as exc:
+                cleanup_errors.append(f"cleanup_exception:{type(exc).__name__}")
         if cleanup_errors:
             raise RuntimeError(f"G3 cleanup/restoration failed: {cleanup_errors}")
 

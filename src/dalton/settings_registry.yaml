@@ -937,14 +937,15 @@ settings:
   # 8. Dalton 专属设置接口（挂载于 src.server.app.setup.app 的 Dalton 路由）
   # ===========================================================================
   - key: dalton.budget
-    stored_in: dalton_budget_config（daily_cap_usd / default_task_cap_usd）
-    web_entry: 设置 → 用量与预算 → 个人每日美元预算
-    cos: excluded:涉及个人每日美元花费上限与成本风控，由本人在设置页管理
+    stored_in: dalton_budget_config（daily_cap_usd / notional_daily_cap_usd / default_task_cap_usd）
+    web_entry: 多用户下两项每日限额只能由管理员在「设置 → 团队管理 → 成员与权限 → 团队成员」修改，单任务默认上限仍在个人「设置 → 用量与预算」页；单人 OSS 下两项每日限额与单任务默认上限均由本机所有者在「设置 → 用量与预算」页修改
+    cos: excluded:涉及花费上限与成本风控，研究总监只读；多用户下两项每日限额告诉用户去找管理员修改，单任务上限（及单人 OSS 下两项每日限额）由本人在「用量与预算」页修改
     profiles: [everflow, core]
     routes:
       - PUT /api/v1/dalton/budget
     route_fields:
       - daily_cap_usd
+      - notional_daily_cap_usd
       - default_task_cap_usd
 
   - key: dalton.budget.unattended_cash_daily_cap
@@ -1630,3 +1631,14 @@ settings:
       - PATCH /api/v1/dalton/members/{user_id}
     route_fields:
       - tier
+
+  - key: dalton.members.budget
+    stored_in: dalton_budget_config（daily_cap_usd / notional_daily_cap_usd）
+    web_entry: 设置 → 团队管理 → 成员与权限 → 团队成员 → 限额
+    cos: excluded:admin_session_only
+    profiles: [everflow, core]
+    routes:
+      - PUT /api/v1/dalton/members/{user_id}/budget
+    route_fields:
+      - daily_cap_usd
+      - notional_daily_cap_usd

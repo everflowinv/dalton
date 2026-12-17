@@ -7,14 +7,16 @@ Zero call count, retry count, or sub-pool limits.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from psycopg.rows import dict_row
 
 from src.config.env import USD_TO_CREDITS_RATE
+from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
 from src.dalton.budget.team_defaults import (
     read_team_new_member_daily_cap,
     write_team_new_member_daily_cap,
@@ -69,15 +71,20 @@ def _local_day_bounds(
         tz = ZoneInfo("UTC")
 
     now = now_utc or datetime.now(timezone.utc)
-    local_now = now.astimezone(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now_utc_val = now.astimezone(timezone.utc)
+    local_now = now_utc_val.astimezone(tz)
     b_day = budget_day if budget_day is not None else local_now.date()
     local_start = datetime.combine(b_day, time.min, tzinfo=tz)
     local_end = datetime.combine(b_day + timedelta(days=1), time.min, tzinfo=tz)
-    retry_after = max(1, int((local_end - local_now).total_seconds()))
+    day_start_utc = local_start.astimezone(timezone.utc)
+    day_end_utc = local_end.astimezone(timezone.utc)
+    retry_after = max(1, int((day_end_utc - now_utc_val).total_seconds()))
     return (
         b_day,
-        local_start.astimezone(timezone.utc),
-        local_end.astimezone(timezone.utc),
+        day_start_utc,
+        day_end_utc,
         retry_after,
     )
 
@@ -506,6 +513,11 @@ async def resolve_user_budget_config(
         if row is not None and row.get("daily_cap_usd") is not None
         else None
     )
+    notional_daily_cap: Decimal | None = (
+        Decimal(str(row["notional_daily_cap_usd"]))
+        if row is not None and row.get("notional_daily_cap_usd") is not None
+        else None
+    )
     team_default_daily_cap: Decimal | None = None
     if personal_daily_cap is None or include_team_default:
         team_default_daily_cap = await read_team_new_member_daily_cap(conn)
@@ -528,12 +540,38 @@ async def resolve_user_budget_config(
         "user_id": user_id,
         "daily_cap_usd": daily_cap if daily_cap is not None else Decimal("0"),
         "personal_daily_cap_usd": personal_daily_cap,
+        "notional_daily_cap_usd": notional_daily_cap,
         "team_default_daily_cap_usd": team_default_daily_cap,
         "default_task_cap_usd": task_cap,
         "unattended_cash_daily_cap_usd": ucash_cap,
         "timezone": deployment_tz,
         "configured": daily_cap is not None,
     }
+
+
+def is_notional_daily_cap_exhausted(summary: Mapping[str, Any]) -> bool:
+    """Return True when the user has an explicit notional daily cap and today's
+    subscription notional spend has reached or exceeded it (including cap == 0)."""
+    decs = summary.get("_decimals") if isinstance(summary.get("_decimals"), Mapping) else None
+    raw_cap = (
+        decs["notional_cap_usd"]
+        if decs is not None and "notional_cap_usd" in decs
+        else summary.get("notional_cap_usd")
+    )
+    if raw_cap is None:
+        return False
+    raw_used = (
+        decs["subscription_notional_usd"]
+        if decs is not None and "subscription_notional_usd" in decs
+        else summary.get("subscription_notional_usd")
+    )
+    cap = raw_cap if isinstance(raw_cap, Decimal) else Decimal(str(raw_cap))
+    used = (
+        raw_used
+        if isinstance(raw_used, Decimal)
+        else Decimal(str(raw_used if raw_used is not None else "0"))
+    )
+    return used >= cap
 
 
 async def reconcile_and_summarize_day(
@@ -571,6 +609,7 @@ async def reconcile_and_summarize_day(
             for j in journal_rows
             if isinstance(j, dict)
             and not is_pricing_failed_journal_row(j)
+            and j.get("user_id") == user_id
             and (
                 j.get("state") in ("done", "indeterminate")
                 or Decimal(str(j.get("notional_usd") or "0")) > Decimal("0")
@@ -646,6 +685,7 @@ async def reconcile_and_summarize_day(
 
     spent_usd = settled_usd + open_reserved_usd + expired_conservative_usd + unreserved_usd
     cap_usd = cfg["daily_cap_usd"]
+    notional_cap_usd: Decimal | None = cfg.get("notional_daily_cap_usd")
     remaining_usd = max(Decimal("0"), cap_usd - spent_usd)
     raw_ucash_cap = cfg.get("unattended_cash_daily_cap_usd")
     unattended_cash_cap_usd = (
@@ -663,6 +703,9 @@ async def reconcile_and_summarize_day(
         "configured": cfg["configured"],
         "budget_gate_enabled": bool(is_dalton_budget_gate_enabled()),
         "cap_usd": float(cap_usd),
+        "notional_cap_usd": (
+            float(notional_cap_usd) if notional_cap_usd is not None else None
+        ),
         "default_task_cap_usd": (
             float(cfg["default_task_cap_usd"])
             if cfg["default_task_cap_usd"] is not None
@@ -688,6 +731,8 @@ async def reconcile_and_summarize_day(
         "_raw_rows": rows,
         "_decimals": {
             "cap_usd": cap_usd,
+            "notional_cap_usd": notional_cap_usd,
+            "subscription_notional_usd": sub_notional_usd,
             "unattended_cash_cap_usd": unattended_cash_cap_usd,
             "unattended_fallback_spent_usd": unattended_fallback_spent_usd,
             "unattended_cash_remaining_usd": unattended_cash_remaining_usd,
@@ -871,6 +916,11 @@ async def get_budget_settings(
             if cfg["personal_daily_cap_usd"] is not None
             else None
         )
+        notional_daily_cap = (
+            float(cfg["notional_daily_cap_usd"])
+            if cfg["notional_daily_cap_usd"] is not None
+            else None
+        )
         team_default_float = (
             float(cfg["team_default_daily_cap_usd"])
             if cfg["team_default_daily_cap_usd"] is not None
@@ -878,6 +928,8 @@ async def get_budget_settings(
         )
         out: dict[str, Any] = {
             "daily_cap_usd": personal_daily_cap,
+            "notional_daily_cap_usd": notional_daily_cap,
+            "admission_floor_usd": float(BUDGET_ADMISSION_FLOOR_USD),
             "team_default_daily_cap_usd": team_default_float,
             "default_task_cap_usd": (
                 float(cfg["default_task_cap_usd"])
@@ -931,10 +983,85 @@ async def update_unattended_cash_daily_cap(
     return await get_budget_settings(subject_id)
 
 
+_DAILY_CAP_QUANTUM = Decimal("0.000001")
+_DAILY_CAP_MAX_EXCLUSIVE = Decimal("1000000")
+
+
+class BudgetCapValidationError(ValueError):
+    """Raised when a daily USD cap fails shared range or precision validation (HTTP 422)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def normalize_daily_cap_usd(
+    value: Any,
+    *,
+    field_name: str,
+    is_set: bool = True,
+) -> Any:
+    """Validate and quantize ``daily_cap_usd`` / ``notional_daily_cap_usd`` in one place.
+
+    Distinguishes three cases:
+    - Omitted (``not is_set`` or ``value is _UNSET``) -> returns ``_UNSET``
+    - Explicit null (``value is None``) -> returns ``None``
+    - Numeric value -> finite non-negative ``Decimal`` quantized to 6 decimal places
+      (``NUMERIC(12, 6)``), strictly below 1,000,000 USD, rejecting positive values
+      that underflow to 0 after quantization (e.g. ``0.0000004``).
+    """
+    if not is_set or value is _UNSET:
+        return _UNSET
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise BudgetCapValidationError(
+            "invalid_budget_value",
+            f"{field_name} must be a finite non-negative number.",
+        )
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise BudgetCapValidationError(
+            "invalid_budget_value",
+            f"{field_name} must be a finite non-negative number.",
+        ) from exc
+    if dec.is_nan() or dec.is_infinite() or dec < Decimal("0"):
+        raise BudgetCapValidationError(
+            "invalid_budget_value",
+            f"{field_name} must be a finite non-negative number.",
+        )
+    if dec >= _DAILY_CAP_MAX_EXCLUSIVE:
+        raise BudgetCapValidationError(
+            "budget_cap_too_large",
+            f"{field_name} must be less than 1,000,000 USD.",
+        )
+    try:
+        quantized = dec.quantize(_DAILY_CAP_QUANTUM)
+    except InvalidOperation as exc:
+        raise BudgetCapValidationError(
+            "invalid_budget_value",
+            f"{field_name} must be a finite non-negative number.",
+        ) from exc
+    if dec > Decimal("0") and quantized == Decimal("0"):
+        raise BudgetCapValidationError(
+            "budget_cap_too_small",
+            f"{field_name} is below the minimum of $0.000001.",
+        )
+    if quantized >= _DAILY_CAP_MAX_EXCLUSIVE:
+        raise BudgetCapValidationError(
+            "budget_cap_too_large",
+            f"{field_name} must be less than 1,000,000 USD.",
+        )
+    return quantized
+
+
 async def save_budget_settings(
     user_id: str,
     *,
     daily_cap_usd: Any = _UNSET,
+    notional_daily_cap_usd: Any = _UNSET,
     default_task_cap_usd: Any = _UNSET,
     unattended_cash_daily_cap_usd: Any = _UNSET,
     company_unattended_cash_daily_cap_usd: Any = _UNSET,
@@ -948,15 +1075,10 @@ async def save_budget_settings(
     """
     from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
 
-    cap_arg: Any = _UNSET
-    if daily_cap_usd is not _UNSET:
-        if daily_cap_usd is None:
-            cap_arg = None
-        else:
-            cap_dec = Decimal(str(daily_cap_usd))
-            if cap_dec.is_nan() or cap_dec.is_infinite() or cap_dec < 0:
-                raise ValueError("daily_cap_usd must be >= 0")
-            cap_arg = cap_dec
+    cap_arg = normalize_daily_cap_usd(daily_cap_usd, field_name="daily_cap_usd")
+    notional_arg = normalize_daily_cap_usd(
+        notional_daily_cap_usd, field_name="notional_daily_cap_usd"
+    )
     task_dec: Any = _UNSET
     if default_task_cap_usd is not _UNSET:
         task_dec = (
@@ -985,7 +1107,12 @@ async def save_budget_settings(
         await write_team_new_member_daily_cap(
             new_member_daily_cap_usd, actor_user_id=user_id
         )
-    if cap_arg is not _UNSET or task_dec is not _UNSET or ucash_arg is not _UNSET:
+    if (
+        cap_arg is not _UNSET
+        or notional_arg is not _UNSET
+        or task_dec is not _UNSET
+        or ucash_arg is not _UNSET
+    ):
         # Only the sent fields are written. Passing daily_cap_usd=None clears the
         # personal cap so the member follows the team default again; omitting it
         # leaves the saved value untouched.
@@ -994,6 +1121,7 @@ async def save_budget_settings(
             cap_arg,
             task_dec,
             unattended_cash_daily_cap_usd=ucash_arg,
+            notional_daily_cap_usd=notional_arg,
         )
     if company_unattended_cash_daily_cap_usd is not _UNSET:
         await update_unattended_cash_daily_cap(

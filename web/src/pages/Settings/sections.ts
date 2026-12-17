@@ -27,8 +27,8 @@ import {
 } from '@/hooks/useCapabilities';
 import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
-import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonMembersCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
-import { DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
+import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
+import { DALTON_MEMBERS_SEARCH_ENTRIES, DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
 import { DALTON_RESTORE_PAGE_TABS_SETTINGS } from '@/lib/dalton/pageTabRestoreSettings'; // DALTON-HOOK(restore-page-tabs)
@@ -441,8 +441,8 @@ const BASE_SETTINGS = {
   daltonTeamModelAdvanced: { section: 'teamModels', anchor: 'dalton-team-model-advanced', labelKey: 'settings:dalton.teamModelAdvancedLabel', descKey: 'settings:dalton.teamModelAdvancedDesc', keywords: '禁用供应商 全局熔断 辅助任务兜底模型 兜底模型 disabled providers assist fallback models' },
   daltonNativeModels: { section: 'teamModels', anchor: 'dalton-native-models', labelKey: 'dalton.nativeModels.title', descKey: 'dalton.nativeModels.footnote', keywords: '模型目录同步 同步模型 退役模型 model catalog sync', capability: 'native_oauth_sync' },
 
-  // DALTON-HOOK(settings-section): admin-only team member tier management card
-  daltonMembers: { section: 'teamMembers', anchor: 'dalton-members', labelKey: 'settings:dalton.membersLabel', descKey: 'settings:dalton.membersDesc', keywords: '成员管理 成员列表 权限档位 管理员 内部成员 外部成员 改档 members tier role admin internal external', visibleWhen: canShowDaltonMembersCard },
+  // DALTON-HOOK(settings-section): admin-only team member tier & daily limit management card
+  ...DALTON_MEMBERS_SEARCH_ENTRIES,
   daltonInvites: { section: 'teamMembers', anchor: 'dalton-invites', labelKey: 'settings:dalton.invitesLabel', descKey: 'settings:dalton.invitesDesc', keywords: '团队邀请 成员权限 邀请链接 team invites allowlist', visibleWhen: canShowDaltonInviteAdminCard },
   ...DALTON_TEAM_BUDGET_SEARCH_ENTRIES, // DALTON-HOOK(team-budget)
   daltonFeishuScopes: { section: 'teamMembers', anchor: 'dalton-feishu-scopes', labelKey: 'settings:dalton.feishuScopesLabel', descKey: 'settings:dalton.feishuScopesDesc', keywords: '飞书读取权限 飞书授权 文档 知识库 多维表格 feishu read scopes', capability: 'feishu_docs', visibleWhen: canShowDaltonFeishuScopesCard },

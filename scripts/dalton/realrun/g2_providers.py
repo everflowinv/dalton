@@ -50,6 +50,8 @@ from scripts.dalton.realrun.check_env import (  # noqa: E402
     _restore_api_keys_state,
     _restore_budget_state,
     _snapshot_api_keys_state,
+    _snapshot_budget_state,
+    upsert_test_daily_cap_usd,
 )
 
 
@@ -244,7 +246,6 @@ def main() -> int:
     user_b_ws_id: str | None = None
     created_auto_id: str | None = None
     prior_budget_pm: dict[str, Any] | None = None
-    was_configured_pm = False
     budget_modified_pm = False
     prior_keys_pm: dict[str, Any] | None = None
     key_modified_pm = False
@@ -260,10 +261,7 @@ def main() -> int:
             pm_client.ensure_user()
             user_b_client.ensure_user()
 
-            st_prior_b, body_prior_b = pm_client.get("/api/v1/dalton/budget")
-            if st_prior_b == 200 and isinstance(body_prior_b, dict):
-                prior_budget_pm = body_prior_b
-                was_configured_pm = bool(body_prior_b.get("configured"))
+            prior_budget_pm = _snapshot_budget_state(pm_user)
             prior_keys_pm = _snapshot_api_keys_state(pm_client)
             st_prior_bt, body_prior_bt = pm_client.get("/api/v1/dalton/budget/today")
             baseline_spent_pm = (
@@ -275,7 +273,7 @@ def main() -> int:
             synthetic.append(
                 {
                     "kind": "settings_api_budget",
-                    "entry_point": "PUT /api/v1/dalton/budget",
+                    "entry_point": "check_env.upsert_test_daily_cap_usd",
                     "description": (
                         f"为测试用户 {pm_user} 设置相对日预算上限 ${g2_cap_usd:.4f} "
                         f"（max($5.00, 当日已有现金花费 ${baseline_spent_pm:.4f} + $5.00)），"
@@ -309,12 +307,13 @@ def main() -> int:
             user_b_ws_id = str(ws_b_resp["workspace_id"])
 
             # 2. Configure budget and temporary DeepSeek BYOK key for pm_user (preserving any pre-existing user key per P0J §8.1 #19)
+            upsert_test_daily_cap_usd(pm_user, g2_cap_usd)
+            budget_modified_pm = True
             st_budget_put, resp_budget_put = pm_client.put(
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": g2_cap_usd, "default_task_cap_usd": 1.0},
+                json_body={"default_task_cap_usd": 1.0},
             )
             assert st_budget_put == 200, f"PUT /api/v1/dalton/budget failed: {st_budget_put} {resp_budget_put}"
-            budget_modified_pm = True
             if not bool((prior_keys_pm or {}).get("had_user_deepseek_key")):
                 key_modified_pm = True
             ensure_temporary_deepseek_byok(pm_client, prior_keys_pm)
@@ -365,7 +364,17 @@ def main() -> int:
                 "PUT",
                 "/api/v1/dalton/budget",
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": g2_cap_usd, "default_task_cap_usd": 1.0},
+                json_body={"default_task_cap_usd": 1.0},
+            )
+            st_mb_put, body_mb_put = _invoke_and_record(
+                "PUT",
+                "/api/v1/dalton/members/{user_id}/budget",
+                f"/api/v1/dalton/members/{pm_user}/budget",
+                json_body={"daily_cap_usd": g2_cap_usd},
+            )
+            assert st_mb_put == 403, (
+                f"Expected PUT /api/v1/dalton/members/{{user_id}}/budget to return 403 for service token, "
+                f"got {st_mb_put}: {body_mb_put}"
             )
             st_tc_put, body_tc_put = _invoke_and_record(
                 "PUT",
@@ -569,6 +578,26 @@ def main() -> int:
                 cleanup_errors.append(f"{err_prefix}:{type(exc).__name__}")
                 return None, False
 
+        if budget_modified_pm:
+            try:
+                restore_budget_err_pm = _restore_budget_state(
+                    user_id=pm_user,
+                    prior_budget=prior_budget_pm,
+                    client_factory=lambda: RealRunHttpClient(
+                        base_url=args.backend,
+                        user_id=pm_user,
+                        timeout_s=30.0,
+                        record=False,
+                    ),
+                )
+                if restore_budget_err_pm is not None:
+                    cleanup_errors.append(f"restore_budget_pm:{restore_budget_err_pm}")
+            except BaseException as exc:
+                if not isinstance(exc, Exception) and pending_base_exc is None:
+                    pending_base_exc = exc
+                restore_budget_err_pm = f"restore_budget_pm_exception:{type(exc).__name__}"
+                cleanup_errors.append(restore_budget_err_pm)
+
         cleanup_pm, should_close_pm = _open_cleanup_client(pm_user, "cleanup_pm_exception")
         try:
             if cleanup_pm is not None:
@@ -603,21 +632,6 @@ def main() -> int:
                             pending_base_exc = exc
                         restore_key_err_pm = f"restore_key_pm_exception:{type(exc).__name__}"
                         cleanup_errors.append(restore_key_err_pm)
-                if budget_modified_pm:
-                    try:
-                        restore_budget_err_pm = _restore_budget_state(
-                            cleanup_pm,
-                            user_id=pm_user,
-                            was_configured=was_configured_pm,
-                            prior_budget=prior_budget_pm,
-                        )
-                        if restore_budget_err_pm is not None:
-                            cleanup_errors.append(f"restore_budget_pm:{restore_budget_err_pm}")
-                    except BaseException as exc:
-                        if not isinstance(exc, Exception) and pending_base_exc is None:
-                            pending_base_exc = exc
-                        restore_budget_err_pm = f"restore_budget_pm_exception:{type(exc).__name__}"
-                        cleanup_errors.append(restore_budget_err_pm)
             elif key_modified_pm:
                 restore_key_err_pm = "restore_key_pm_no_client"
                 cleanup_errors.append(restore_key_err_pm)

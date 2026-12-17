@@ -11,6 +11,7 @@ import type { PlanRefusal } from '@/api/model';
 import type { PlanLimit, UpstreamErrorHint, UpstreamPayer } from '@/lib/upstreamFailure';
 import type { RuleStop } from '@/lib/turnRefusal';
 import type { ErrorKind } from '@/types/sse';
+import { buildDaltonRateLimitError } from '@/lib/dalton/budgetLinks'; // DALTON-HOOK(budget-admission)
 
 /** A 429's `detail`, as it comes off the wire. Only the two fields this module
  *  acts on are named: the counts the quota service also sends are already folded
@@ -145,6 +146,8 @@ export function buildRateLimitError(
   if (info.type === SEAT_ALLOWANCE_USED && typeof info.message === 'string' && info.message) {
     return { message: info.message, ruleStop: { kind: 'limit' } };
   }
+  const daltonError = buildDaltonRateLimitError(info); // DALTON-HOOK(budget-admission)
+  if (daltonError) return daltonError; // DALTON-HOOK(budget-admission)
   const message =
     info.type === OUR_OWN_LIMIT
       ? 'Too many concurrent requests. Please wait a moment.'

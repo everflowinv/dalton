@@ -29,6 +29,12 @@ def _iso_or_none(value: Any) -> str | None:
     return str(value)
 
 
+def _float_or_none(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
 def _format_member_role_row(row: Mapping[str, Any]) -> dict[str, Any]:
     uid = str(row.get("user_id") or "").strip()
     raw_name = row.get("name")
@@ -52,11 +58,13 @@ def _format_member_role_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "granted_by": granted_by,
         "updated_at": _iso_or_none(row.get("updated_at")),
         "is_credential_holder": bool(row.get("is_credential_holder")),
+        "daily_cap_usd": _float_or_none(row.get("daily_cap_usd")),
+        "notional_daily_cap_usd": _float_or_none(row.get("notional_daily_cap_usd")),
     }
 
 
 async def list_members_with_roles(*, conn: Any = None) -> list[dict[str, Any]]:
-    """Return all team members in ``dalton_user_roles`` joined with ``users`` and credential holder status."""
+    """Return all team members in ``dalton_user_roles`` joined with ``users``, holder status, and daily limits."""
     from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
 
     sql = """
@@ -67,10 +75,13 @@ async def list_members_with_roles(*, conn: Any = None) -> list[dict[str, Any]]:
             r.tier,
             r.granted_by,
             r.updated_at,
-            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder
+            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder,
+            bc.daily_cap_usd,
+            bc.notional_daily_cap_usd
         FROM dalton_user_roles r
         JOIN users u ON u.user_id = r.user_id
         LEFT JOIN dalton_credential_holder h ON h.singleton_id = 1
+        LEFT JOIN dalton_budget_config bc ON bc.user_id = r.user_id
         WHERE r.user_id <> %s
         ORDER BY
             CASE r.tier
@@ -93,7 +104,7 @@ async def get_member_with_role(
     *,
     conn: Any = None,
 ) -> dict[str, Any] | None:
-    """Return one member row from ``dalton_user_roles`` joined with ``users`` and holder status."""
+    """Return one member row from ``dalton_user_roles`` joined with ``users``, holder status, and daily limits."""
     uid = str(user_id or "").strip()
     if not uid:
         return None
@@ -105,10 +116,13 @@ async def get_member_with_role(
             r.tier,
             r.granted_by,
             r.updated_at,
-            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder
+            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder,
+            bc.daily_cap_usd,
+            bc.notional_daily_cap_usd
         FROM dalton_user_roles r
         JOIN users u ON u.user_id = r.user_id
         LEFT JOIN dalton_credential_holder h ON h.singleton_id = 1
+        LEFT JOIN dalton_budget_config bc ON bc.user_id = r.user_id
         WHERE r.user_id = %s
         LIMIT 1
     """

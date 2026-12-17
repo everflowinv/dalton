@@ -8,8 +8,9 @@ import {
   canShowDaltonTeamBudgetInPersonal,
   teamBudgetSection,
 } from '@/lib/dalton/budgetSettings';
+import { formatSpendUsd } from '@/lib/format';
 import { searchableSettings } from '../../../sections';
-import type { DaltonBudgetSettings } from '../../../utils/daltonApi';
+import type { DaltonBudgetSettings, DaltonBudgetToday } from '../../../utils/daltonApi';
 import type { DaltonSettingVisibilityContext } from '../DaltonCosSharingCard';
 import { DaltonBudgetCard } from '../DaltonBudgetCard';
 import { DaltonTeamBudgetCard } from '../DaltonTeamBudgetCard';
@@ -19,6 +20,7 @@ const h = vi.hoisted(() => ({
   isAdmin: true,
   isSingleUserOss: false,
   budgetGateEnabled: true,
+  todayOverride: undefined as DaltonBudgetToday | null | undefined,
   mutateAsync: vi.fn(async (_payload: unknown): Promise<unknown> => ({})),
   budgetData: {
     daily_cap_usd: 100,
@@ -77,14 +79,18 @@ vi.mock('../../../hooks/useOpenClaw', () => ({
     refetch: vi.fn(),
   }),
   useDaltonBudgetToday: () => ({
-    data: {
-      day: '2026-12-01',
-      cap_usd: h.budgetData.daily_cap_usd ?? h.budgetData.team_default_daily_cap_usd ?? 0,
-      spent_usd: 0.06,
-      subscription_notional_usd: 1.5,
-      budget_gate_enabled: h.budgetGateEnabled,
-      runs: [],
-    },
+    data:
+      h.todayOverride === null
+        ? undefined
+        : (h.todayOverride ?? {
+            day: '2026-12-01',
+            cap_usd: h.budgetData.daily_cap_usd ?? h.budgetData.team_default_daily_cap_usd ?? 0,
+            spent_usd: 0.06,
+            subscription_notional_usd: 1.5,
+            notional_cap_usd: h.budgetData.notional_daily_cap_usd ?? null,
+            budget_gate_enabled: h.budgetGateEnabled,
+            runs: [],
+          }),
     isLoading: false,
     isError: false,
     isFetching: false,
@@ -139,14 +145,17 @@ function setBadNumberInput(input: HTMLInputElement, badInput: boolean) {
 
 describe('DaltonBudgetCard personal budget controls', () => {
   beforeEach(() => {
-    h.isDaltonAuth = true;
+    h.isDaltonAuth = false;
     h.isAdmin = true;
-    h.isSingleUserOss = false;
+    h.isSingleUserOss = true;
     h.budgetGateEnabled = true;
+    h.todayOverride = undefined;
     h.mutateAsync.mockClear();
     h.budgetData = {
       daily_cap_usd: 100,
+      notional_daily_cap_usd: null,
       team_default_daily_cap_usd: 40,
+      admission_floor_usd: 0.25,
       default_task_cap_usd: null,
       unattended_cash_daily_cap_usd: 2,
       company_unattended_cash_daily_cap_usd: 10,
@@ -156,6 +165,139 @@ describe('DaltonBudgetCard personal budget controls', () => {
       configured: true,
       task_caps: [],
     };
+  });
+
+  it('displays spent / cap for cash and subscription notional (unlimited vs capped) in top summary', () => {
+    const first = renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-cash-today')).toHaveTextContent(
+      `${formatSpendUsd(0.06, 'zh-CN')} / ${formatSpendUsd(100, 'zh-CN')}`,
+    );
+    expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
+      `${formatSpendUsd(1.5, 'zh-CN')} / settings:dalton.members.limitUnlimited`,
+    );
+    first.unmount();
+
+    h.budgetData = { ...h.budgetData, notional_daily_cap_usd: 50 };
+    renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
+      `${formatSpendUsd(1.5, 'zh-CN')} / ${formatSpendUsd(50, 'zh-CN')}`,
+    );
+  });
+
+  it('prefers /budget/today caps (including explicit null and sub-cent amounts) and falls back to /budget when today is unloaded', () => {
+    h.budgetData = {
+      ...h.budgetData,
+      daily_cap_usd: 100,
+      notional_daily_cap_usd: 60,
+    };
+    h.todayOverride = {
+      day: '2026-12-01',
+      cap_usd: 0.005,
+      settled_usd: 0.004,
+      open_reserved_usd: 0,
+      expired_conservative_usd: 0,
+      unreserved_usage_usd: 0,
+      spent_usd: 0.004,
+      remaining_usd: 0.001,
+      subscription_notional_usd: 0.002,
+      notional_cap_usd: null,
+      budget_gate_enabled: true,
+      runs: [],
+    };
+    const first = renderPersonalCard();
+    const subCent = formatSpendUsd(0.005, 'zh-CN');
+    expect(subCent).toContain('<');
+    expect(screen.getByTestId('dalton-budget-cash-today')).toHaveTextContent(
+      `${subCent} / ${subCent}`,
+    );
+    expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
+      `${subCent} / settings:dalton.members.limitUnlimited`,
+    );
+    first.unmount();
+
+    // When /budget/today has not returned yet, fall back to /budget caps
+    h.todayOverride = null;
+    renderPersonalCard();
+    expect(screen.getByTestId('dalton-budget-cash-today')).toHaveTextContent(
+      `${formatSpendUsd(0, 'zh-CN')} / ${formatSpendUsd(100, 'zh-CN')}`,
+    );
+    expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
+      `${formatSpendUsd(0, 'zh-CN')} / ${formatSpendUsd(60, 'zh-CN')}`,
+    );
+  });
+
+  it('hides daily cap inputs in multi-user mode, shows admin hint, and omits daily caps on save', async () => {
+    h.isDaltonAuth = true;
+    h.isSingleUserOss = false;
+    h.budgetData = {
+      ...h.budgetData,
+      daily_cap_usd: 25,
+      notional_daily_cap_usd: 60,
+    };
+    renderPersonalCard();
+
+    expect(document.getElementById('dalton-budget-daily-cap-input')).toBeNull();
+    expect(screen.queryByTestId('dalton-budget-notional-cap-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dalton-budget-managed-by-admin')).toHaveTextContent(
+      'settings:dalton.budget.managedByAdminHint',
+    );
+    expect(screen.getByTestId('dalton-budget-cash-today')).toHaveTextContent(
+      `${formatSpendUsd(0.06, 'zh-CN')} / ${formatSpendUsd(25, 'zh-CN')}`,
+    );
+    expect(screen.getByTestId('dalton-budget-sub-today')).toHaveTextContent(
+      `${formatSpendUsd(1.5, 'zh-CN')} / ${formatSpendUsd(60, 'zh-CN')}`,
+    );
+
+    fireEvent.change(document.getElementById('dalton-budget-task-cap-input') as HTMLInputElement, {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        default_task_cap_usd: 5,
+      });
+    });
+    const payload = h.mutateAsync.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('daily_cap_usd');
+    expect(payload).not.toHaveProperty('notional_daily_cap_usd');
+  });
+
+  it('edits and clears notional_daily_cap_usd in single-user OSS mode with zero warning', async () => {
+    h.budgetData = {
+      ...h.budgetData,
+      notional_daily_cap_usd: 30,
+    };
+    const { unmount } = renderPersonalCard();
+
+    const subInput = screen.getByTestId('dalton-budget-notional-cap-input') as HTMLInputElement;
+    expect(subInput).toHaveValue(30);
+
+    fireEvent.change(subInput, { target: { value: '0' } });
+    expect(screen.getByTestId('dalton-budget-notional-cap-zero-warning')).toHaveTextContent(
+      /^settings:dalton\.budget\.subDailyCapZeroWarning$/,
+    );
+
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({ notional_daily_cap_usd: 0 });
+    });
+
+    fireEvent.change(subInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenLastCalledWith({ notional_daily_cap_usd: null });
+    });
+    unmount();
+
+    h.budgetGateEnabled = false;
+    renderPersonalCard();
+    fireEvent.change(screen.getByTestId('dalton-budget-notional-cap-input'), {
+      target: { value: '0' },
+    });
+    expect(screen.getByTestId('dalton-budget-notional-cap-zero-warning')).toHaveTextContent(
+      'settings:dalton.budget.subDailyCapZeroWarningGateOff',
+    );
   });
 
   it('loads empty personal daily cap as empty input with team default placeholder', () => {
@@ -170,7 +312,7 @@ describe('DaltonBudgetCard personal budget controls', () => {
     expect(input).toHaveValue(null);
     expect(input.value).toBe('');
     expect(input.placeholder).toContain('dailyCapPlaceholderTeam');
-    expect(input.placeholder).toContain('$40.00');
+    expect(input.placeholder).toContain(formatSpendUsd(40, 'zh-CN'));
     expect(
       screen.queryByTestId('dalton-budget-daily-cap-zero-warning'),
     ).not.toBeInTheDocument();
@@ -282,13 +424,26 @@ describe('DaltonBudgetCard personal budget controls', () => {
     });
   });
 
-  it('maps structured 400 error codes to localized copy instead of raw server strings', async () => {
-    h.mutateAsync.mockRejectedValueOnce({
-      response: {
-        status: 400,
-        data: { detail: { code: 'invalid_budget_value', message: 'raw python ValueError' } },
-      },
-    });
+  it('maps structured 400 and 422 error codes to localized copy instead of raw server strings', async () => {
+    h.mutateAsync
+      .mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: { detail: { code: 'invalid_budget_value', message: 'raw python ValueError' } },
+        },
+      })
+      .mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: { detail: { code: 'budget_cap_too_small', message: 'raw too small' } },
+        },
+      })
+      .mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: { detail: { code: 'budget_cap_too_large', message: 'raw too large' } },
+        },
+      });
     renderPersonalCard();
 
     fireEvent.change(document.getElementById('dalton-budget-daily-cap-input') as HTMLInputElement, {
@@ -300,6 +455,16 @@ describe('DaltonBudgetCard personal budget controls', () => {
       await screen.findByText('settings:dalton.budget.errors.invalidCap'),
     ).toBeInTheDocument();
     expect(screen.queryByText('raw python ValueError')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.capTooSmall'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.capTooLarge'),
+    ).toBeInTheDocument();
   });
 
   it('shows admin, single-user OSS, and member gate-off notice copy', () => {

@@ -13,9 +13,13 @@ from psycopg.rows import dict_row
 from src.config.env import HOST_MODE, USD_TO_CREDITS_RATE
 from src.dalton.budget.port import (
     LOCAL_PORT,
-    format_daily_budget_exhausted_message,
+    format_daily_limit_cooldown_message,
+    resolve_daily_limit_cooldown_locale,
 )
-from src.dalton.budget.service import reconcile_and_summarize_day
+from src.dalton.budget.service import (
+    is_notional_daily_cap_exhausted,
+    reconcile_and_summarize_day,
+)
 from src.dalton.llm import role_policy
 from src.dalton.llm.role_policy import DaltonStartupConfigError
 from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
@@ -124,14 +128,30 @@ async def enforce_local_admission(user_id: str, byok: bool = False) -> None:
     available = cap_usd - spent_usd
     configured = bool(summary.get("configured", True))
 
-    if not configured or available <= Decimal("0") or available < floor_usd:
-        settled_total = decs["settled_usd"] + decs["unreserved_usage_usd"]
-        open_total = decs["open_reserved_usd"] + decs["expired_conservative_usd"]
-        msg = format_daily_budget_exhausted_message(
-            cap_usd, settled_total, open_total, configured=configured
-        )
-        used_credits = int(spent_usd * rate)
-        limit_credits = int(cap_usd * rate)
+    cash_exhausted = not configured or available <= Decimal("0") or available < floor_usd
+    notional_exhausted = (not cash_exhausted) and is_notional_daily_cap_exhausted(summary)
+
+    if cash_exhausted or notional_exhausted:
+        locale = await resolve_daily_limit_cooldown_locale(user_id)
+        msg = format_daily_limit_cooldown_message(locale)
+        if cash_exhausted:
+            limit_kind = "cash"
+            used_credits = int(spent_usd * rate)
+            limit_credits = int(cap_usd * rate)
+        else:
+            limit_kind = "notional"
+            raw_notional_used = (
+                decs["subscription_notional_usd"]
+                if "subscription_notional_usd" in decs
+                else Decimal(str(summary.get("subscription_notional_usd") or "0"))
+            )
+            raw_notional_cap = (
+                decs["notional_cap_usd"]
+                if "notional_cap_usd" in decs and decs["notional_cap_usd"] is not None
+                else Decimal(str(summary.get("notional_cap_usd") or "0"))
+            )
+            used_credits = int(raw_notional_used * rate)
+            limit_credits = int(raw_notional_cap * rate)
         rem_credits = max(0, limit_credits - used_credits)
         retry_after = int(summary.get("retry_after_seconds") or 3600)
 
@@ -140,6 +160,7 @@ async def enforce_local_admission(user_id: str, byok: bool = False) -> None:
             detail={
                 "message": msg,
                 "type": "dalton_daily_budget",
+                "limit_kind": limit_kind,
                 "used_credits": used_credits,
                 "credit_limit": limit_credits,
                 "remaining_credits": rem_credits,

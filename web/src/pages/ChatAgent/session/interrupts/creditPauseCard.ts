@@ -7,6 +7,7 @@ import type { CreditPauseState } from '@/types/chat';
 import type { ActionRequest } from '@/types/sse';
 import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(pause-links)
 import { isPlatformMode } from '@/config/hostMode';
+import { buildDaltonBudgetLinks } from '@/lib/dalton/budgetLinks'; // DALTON-HOOK(pause-links)
 import { buildRateLimitError } from '@/utils/rateLimitError';
 
 export function buildCreditPauseState(
@@ -28,7 +29,7 @@ export function buildCreditPauseState(
   // DALTON-HOOK(pause-links): point OSS credit pause card to Dalton budget settings
   // DALTON-HOOK(settings-reorg): Dalton budget moved to ?tab=budget#dalton-budget
   if (!isPlatformMode && (isDaltonBuild || message?.includes('Dalton') || message?.includes('今日预算') || message?.includes('任务预算'))) {
-    links = [{ label: '调整日预算', labelKey: 'dalton.budget.adjust', url: '/settings?tab=budget#dalton-budget' }];
+    links = buildDaltonBudgetLinks();
   }
   return { status: 'pending', message, links, interruptId };
 }

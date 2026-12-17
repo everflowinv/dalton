@@ -81,8 +81,10 @@ from scripts.dalton.realrun.check_env import (  # noqa: E402
     _restore_budget_state,
     _restore_subagent_state,
     _snapshot_api_keys_state,
+    _snapshot_budget_state,
     _snapshot_subagent_state,
     is_batch4_cutover_active,
+    upsert_test_daily_cap_usd,
 )
 from scripts.dalton.realrun.journal_dump import build_dsn_from_env  # noqa: E402
 
@@ -799,7 +801,6 @@ def _cleanup_g4_state(
     key_modified_pm: bool,
     prior_keys_pm: dict[str, Any] | None,
     budget_modified_pm: bool,
-    was_configured_pm: bool,
     prior_budget_pm: dict[str, Any] | None,
 ) -> list[str]:
     """Run all G4 cleanup/restoration steps in independent `try` blocks and raise if any step failed.
@@ -808,6 +809,20 @@ def _cleanup_g4_state(
     in `pm_user` restoration never leaves `realrun-idle-c` resources behind.
     """
     cleanup_errors: list[str] = []
+
+    if budget_modified_pm:
+        try:
+            err_pm = _restore_budget_state(
+                user_id=pm_user,
+                prior_budget=prior_budget_pm,
+                client_factory=lambda: RealRunHttpClient(
+                    base_url=backend_url, user_id=pm_user, timeout_s=30.0, record=False
+                ),
+            )
+            if err_pm is not None:
+                cleanup_errors.append(f"restore_budget_pm:{err_pm}")
+        except (Exception, SystemExit) as exc:
+            cleanup_errors.append(f"restore_budget_pm_exception:{type(exc).__name__}")
 
     if created_idle_auto_ids or created_idle_ws_ids:
         try:
@@ -826,10 +841,10 @@ def _cleanup_g4_state(
                             cleanup_errors.append(f"delete_idle_ws_{ws_id_del}:http_{st_del_iw}")
                     except Exception as exc:
                         cleanup_errors.append(f"delete_idle_ws_{ws_id_del}_exception:{type(exc).__name__}")
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             cleanup_errors.append(f"cleanup_idle_exception:{type(exc).__name__}")
 
-    if created_auto_ids or created_ws_ids or subagent_modified_pm or key_modified_pm or budget_modified_pm:
+    if created_auto_ids or created_ws_ids or subagent_modified_pm or key_modified_pm:
         try:
             with RealRunHttpClient(base_url=backend_url, user_id=pm_user, timeout_s=30.0, record=False) as cleanup_pm:
                 for auto_id_del in created_auto_ids:
@@ -866,19 +881,7 @@ def _cleanup_g4_state(
                             cleanup_errors.append(f"restore_key_pm:{err_key_pm}")
                     except Exception as exc:
                         cleanup_errors.append(f"restore_key_pm_exception:{type(exc).__name__}")
-                if budget_modified_pm:
-                    try:
-                        err_pm = _restore_budget_state(
-                            cleanup_pm,
-                            user_id=pm_user,
-                            was_configured=was_configured_pm,
-                            prior_budget=prior_budget_pm,
-                        )
-                        if err_pm is not None:
-                            cleanup_errors.append(f"restore_budget_pm:{err_pm}")
-                    except Exception as exc:
-                        cleanup_errors.append(f"restore_budget_pm_exception:{type(exc).__name__}")
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             cleanup_errors.append(f"cleanup_pm_exception:{type(exc).__name__}")
 
     if cleanup_errors:
@@ -929,7 +932,6 @@ def main() -> int:
     synthetic: list[dict[str, Any]] = []
 
     prior_budget_pm: dict[str, Any] = {}
-    was_configured_pm = False
     budget_modified_pm = False
     prior_keys_pm: dict[str, Any] | None = None
     key_modified_pm = False
@@ -950,10 +952,7 @@ def main() -> int:
             user_b_client.ensure_user()
             idle_client.ensure_user()
 
-            st_prior_b, body_prior_b = client.get("/api/v1/dalton/budget")
-            if st_prior_b == 200 and isinstance(body_prior_b, dict):
-                prior_budget_pm = body_prior_b
-                was_configured_pm = bool(body_prior_b.get("configured"))
+            prior_budget_pm = _snapshot_budget_state(pm_user)
             prior_keys_pm = _snapshot_api_keys_state(client)
             prior_subagent_pm = _snapshot_subagent_state(client, "general-purpose")
 
@@ -966,17 +965,18 @@ def main() -> int:
             initial_cap_usd = round(max(15.0, baseline_spent_pm + 15.0), 2)
 
             # Configure initial daily budget and BYOK DeepSeek key
+            upsert_test_daily_cap_usd(pm_user, initial_cap_usd)
+            budget_modified_pm = True
             st_b, body_b = client.request(
                 "PUT",
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": initial_cap_usd, "default_task_cap_usd": 5.0},
+                json_body={"default_task_cap_usd": 5.0},
             )
             assert st_b == 200, f"PUT /api/v1/dalton/budget failed: {st_b} {body_b}"
-            budget_modified_pm = True
             synthetic.append(
                 {
                     "kind": "settings_api_budget",
-                    "entry_point": "PUT /api/v1/dalton/budget",
+                    "entry_point": "check_env.upsert_test_daily_cap_usd",
                     "description": (
                         f"初始化测试用户 {pm_user} 相对日预算上限 ${initial_cap_usd:.2f} "
                         f"（max($15.00, 当日已有现金花费 ${baseline_spent_pm:.4f} + $15.00)），"
@@ -1487,12 +1487,13 @@ def main() -> int:
                     f"Failed to accumulate >= $0.01 cash spend before Scenario 6: spent_usd={spent_before_s6}"
                 )
             print(f"[G4] Scenario 6 cash spend before lowering cap: ${spent_before_s6:.6f}", flush=True)
+            upsert_test_daily_cap_usd(pm_user, 0.01)
             st_cap_low, cap_low_body = client.request(
                 "PUT",
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": 0.01, "default_task_cap_usd": 0.01},
+                json_body={"default_task_cap_usd": 0.01},
             )
-            assert st_cap_low == 200, f"Failed to lower daily_cap_usd: {st_cap_low} {cap_low_body}"
+            assert st_cap_low == 200, f"Failed to lower default_task_cap_usd: {st_cap_low} {cap_low_body}"
 
             st_s6_w, s6_w_trig = client.request("POST", f"/api/v1/automations/{googl_watch_id}/trigger")
             assert st_s6_w == 200, f"Scenario 6 watch trigger failed: {st_s6_w} {s6_w_trig}"
@@ -1512,10 +1513,11 @@ def main() -> int:
             )
 
             # Restore daily_cap_usd after Scenario 6 verification (finally block also restores exact prior state)
+            upsert_test_daily_cap_usd(pm_user, initial_cap_usd)
             client.request(
                 "PUT",
                 "/api/v1/dalton/budget",
-                json_body={"daily_cap_usd": initial_cap_usd, "default_task_cap_usd": 5.0},
+                json_body={"default_task_cap_usd": 5.0},
             )
             print(
                 f"[G4] Scenario 6 done: watch_status={s6_w_exec.get('status')} "
@@ -1538,7 +1540,6 @@ def main() -> int:
             key_modified_pm=key_modified_pm,
             prior_keys_pm=prior_keys_pm,
             budget_modified_pm=budget_modified_pm,
-            was_configured_pm=was_configured_pm,
             prior_budget_pm=prior_budget_pm,
         )
 
