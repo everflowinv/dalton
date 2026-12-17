@@ -60,7 +60,7 @@
 2. **扩列与复算写回脚本存在默认行为冲突**：
    - 上游扩列脚本 `plugins/langalpha_deliverables/skills/xlsx/scripts/insert.py:1332` 在每次插行列后固定写入 `calc.set("fullCalcOnLoad", "1")`；
    - 重算脚本 `plugins/langalpha_deliverables/skills/xlsx/scripts/recalc.py:308-312,528-570` 中，`IronCalc`（Rust 电子表格计算引擎）遇到 `#NAME?`（函数名无法识别错误）会退出并回退至 `LibreOffice`；工作簿含外链时须传 `--force` 才会写回，而 `--force` 会将 `LibreOffice` 对外链和 `CIQ` 算出的 `#NAME?` / `#REF!`（断裂引用错误）无差别写进全书所有工作表（含多公司整本中的非目标公司表），覆盖原模型正常数值缓存；
-   - `gridcraft-cli`（0.19.1）目前仅安装在宿主机 `~/.local/bin/gridcraft-cli`，Linux 沙箱镜像（`Dockerfile.sandbox` 与 `_image_recipe.py`）内仅装有 `LibreOffice` 与 `IronCalc`。宿主机实测 `gridcraft-cli` 对中国电商原模型 57,173 条公式重算耗时 0.7 秒，保留冻结窗格，保存时会丢弃可选的 `calcChain.xml`（公式求值顺序缓存）与 Excel 2010 扩展条件格式（`<extLst>` / `x14`，即工作表扩展节点列表与条件格式扩展命名空间）。
+   - `gridcraft-cli`（0.20.0）随沙箱工具集安装到每台电脑的 `/usr/local/bin/gridcraft-cli`（`src/harness/core/sandbox/toolset_runtime/units.json`），与 `LibreOffice`、`IronCalc` 并存。宿主机实测 `gridcraft-cli` 对中国电商原模型 57,173 条公式重算耗时 0.7 秒，保留冻结窗格，保存时会丢弃可选的 `calcChain.xml`（公式求值顺序缓存）与 Excel 2010 扩展条件格式（`<extLst>` / `x14`，即工作表扩展节点列表与条件格式扩展命名空间）。
 3. **子智能体工具集、工作流读盘能力与选模机制限制**：
    - `src/ptc_agent/agent/subagents/merge.py:130` 对所有插件/自定义子智能体默认挂载完整 `filesystem` 读写工具集；`QuickJS`（嵌入式轻量级 JavaScript 引擎）宿主 `prelude.js` 仅暴露 `agent`、`phase`、`log`、`parallel`、`pipeline`，脚本自身无法读取工作区文件，而 `driver.py:593-597` 的 `reviewDraft` 只计算被审文件哈希记日志、尚未注入文件正文；
    - `agent_config.dalton.yaml:10,77` 中主回合模型与实际执行建模的 `general-purpose` 子智能体模型不同，`dalton-reviewer.md:3` 又静态钉死模型，需按实际建模子任务的模型动态选择异族审查模型；
