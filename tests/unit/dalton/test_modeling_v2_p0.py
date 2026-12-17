@@ -14351,3 +14351,22 @@ async def test_p0b_r10_3_heartbeat_renew_failure_stops_driver_and_publish_rechec
             run_id="run-recalc-owner",
             recalc_mod_override=fake_recalc,
         )
+
+
+def test_new_shared_strings_part_uses_default_namespace_after_openpyxl_import(tmp_path: Path) -> None:
+    """A workbook with no sharedStrings part gets one written as ``<sst xmlns=...>``.
+
+    openpyxl (imported here, as in the skill's prefill step) registers "s" for
+    SpreadsheetML; a prefixed ``<s:sst>`` opens in Excel but not in the web viewer.
+    """
+    _, _, base = _copy_fixture_to_ws(tmp_path)
+    infos, payload = mhooks._read_package(base)
+    payload.pop("xl/sharedStrings.xml", None)
+    infos = [i for i in infos if i.filename != "xl/sharedStrings.xml"]
+    sst = mhooks._SharedStringsMutator(infos, payload)
+    sst.intern("Revenue")
+    sst.flush()
+    root = etree.fromstring(payload["xl/sharedStrings.xml"])
+    assert root.prefix is None
+    assert root.tag == f"{{{mhooks._SML}}}sst"
+    assert b"<sst " in payload["xl/sharedStrings.xml"]
