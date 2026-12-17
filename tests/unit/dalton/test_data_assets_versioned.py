@@ -851,6 +851,14 @@ def test_drift_check_matched_drifted_one_sided_missing_root_and_seed_baseline(tm
         check=False,
     )
     assert seed_proc.returncode == 0, seed_proc.stdout + seed_proc.stderr
+    render_card_src = (
+        REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts" / "render_card.py"
+    )
+    assert (seeded_var / "scripts" / "render_card.py").is_file()
+    assert (seeded_var / "scripts" / "render_card.py").read_bytes() == render_card_src.read_bytes()
+    assert seed_proc.stdout.index("scripts/render_card.py") < seed_proc.stdout.index(
+        "scripts/feishu_send_card.py"
+    )
 
     clean_drift = subprocess.run(
         [sys.executable, str(DRIFT_SCRIPT), "--var-dir", str(seeded_var), "--json"],
@@ -865,8 +873,32 @@ def test_drift_check_matched_drifted_one_sided_missing_root_and_seed_baseline(tm
     assert clean_data["drifted"] == []
     assert clean_data["repo_only"] == []
     assert clean_data["var_only"] == []
+    assert "scripts/render_card.py" in clean_data["matched"]
     assert "skills/model-usage-cost/scripts/antigravity_series.py" in clean_data["matched"]
     assert "skills/model-usage-cost/references/antigravity_series.json" in clean_data["matched"]
+
+    scripts_only_drift = subprocess.run(
+        [
+            sys.executable,
+            str(DRIFT_SCRIPT),
+            "--var-dir",
+            str(seeded_var),
+            "--subdirs",
+            "scripts",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert scripts_only_drift.returncode == 0, scripts_only_drift.stdout + scripts_only_drift.stderr
+    scripts_only_data = json.loads(scripts_only_drift.stdout)
+    assert scripts_only_data["ok"] is True
+    assert scripts_only_data["drifted"] == []
+    assert scripts_only_data["repo_only"] == []
+    assert scripts_only_data["var_only"] == []
+    assert "scripts/render_card.py" in scripts_only_data["matched"]
 
     (seeded_var / "scripts" / "prod_only_untracked.py").write_text("print('prod')\n", encoding="utf-8")
     extra_drift = subprocess.run(
@@ -1083,6 +1115,7 @@ def test_seed_openclaw_data_respects_profile_for_everflow_only(tmp_path: Path) -
     )
     assert core_proc.returncode == 0, core_proc.stdout + core_proc.stderr
     assert not (core_target / "everflow_only.txt").exists()
+    assert not (core_target / "scripts" / "render_card.py").exists()
     assert not (core_target / "skills" / "model-usage-cost" / "references" / "antigravity_series.json").exists()
     for entry in everflow_only:
         assert not (core_target / entry).exists(), f"core seed should skip {entry}"
@@ -1092,6 +1125,18 @@ def test_seed_openclaw_data_respects_profile_for_everflow_only(tmp_path: Path) -
     # 2. Everflow profile via APP_ENV=dalton (with required preflight keys persisted in target config)
     ef_target = tmp_path / "everflow-target"
     _write_data_tasks_env(ef_target, _EVERFLOW_PREFLIGHT_KEYS)
+    ef_dry = subprocess.run(
+        ["bash", str(SEED_SCRIPT), "--dry-run", "--target", str(ef_target)],
+        env=_clean_env(APP_ENV="dalton"),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert ef_dry.returncode == 0, ef_dry.stdout + ef_dry.stderr
+    assert ef_dry.stdout.index("scripts/render_card.py") < ef_dry.stdout.index(
+        "scripts/feishu_send_card.py"
+    )
     ef_proc = subprocess.run(
         ["bash", str(SEED_SCRIPT), "--apply", "--target", str(ef_target)],
         env=_clean_env(APP_ENV="dalton"),
@@ -1102,6 +1147,10 @@ def test_seed_openclaw_data_respects_profile_for_everflow_only(tmp_path: Path) -
     )
     assert ef_proc.returncode == 0, ef_proc.stdout + ef_proc.stderr
     assert not (ef_target / "everflow_only.txt").exists()
+    assert (ef_target / "scripts" / "render_card.py").is_file()
+    assert ef_proc.stdout.index("scripts/render_card.py") < ef_proc.stdout.index(
+        "scripts/feishu_send_card.py"
+    )
     assert (ef_target / "skills" / "model-usage-cost" / "references" / "antigravity_series.json").is_file()
     for entry in everflow_only:
         assert (ef_target / entry).is_file(), f"everflow seed should install {entry}"

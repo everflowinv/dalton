@@ -122,6 +122,8 @@ is_credential_relpath() {
 
 ASSETS_DIR="${SCRIPT_DIR}/data_assets"
 EVERFLOW_ONLY_LIST="${ASSETS_DIR}/everflow_only.txt"
+FEISHU_RENDER_CARD_SRC="${REPO_ROOT}/plugins/dalton/skills/dalton-conventions/scripts/render_card.py"
+FEISHU_RENDER_CARD_REL="scripts/render_card.py"
 ANTIGRAVITY_SERIES_MODULE_SRC="${REPO_ROOT}/src/dalton/llm/antigravity_series.py"
 ANTIGRAVITY_SERIES_MODULE_REL="skills/model-usage-cost/scripts/antigravity_series.py"
 ANTIGRAVITY_SERIES_JSON_REL="skills/model-usage-cost/references/antigravity_series.json"
@@ -607,6 +609,11 @@ if [[ -d "${ASSETS_DIR}" ]]; then
   )
 fi
 
+SHOULD_SYNC_FEISHU_RENDER_CARD=0
+if [[ "${DEPLOYMENT_PROFILE}" != "core" && -f "${FEISHU_RENDER_CARD_SRC}" && -f "${ASSETS_DIR}/scripts/feishu_send_card.py" ]]; then
+  SHOULD_SYNC_FEISHU_RENDER_CARD=1
+fi
+
 SHOULD_SYNC_ANTIGRAVITY_SERIES=0
 if [[ "${DEPLOYMENT_PROFILE}" != "core" && -f "${ANTIGRAVITY_SERIES_MODULE_SRC}" && -f "${ASSETS_DIR}/skills/model-usage-cost/scripts/usage_sources.py" ]]; then
   SHOULD_SYNC_ANTIGRAVITY_SERIES=1
@@ -625,6 +632,11 @@ if [[ "${MODE}" == "dry-run" ]]; then
     else
       echo "[seed_openclaw_data] DRY-RUN preflight: missing ${#MISSING_PREFLIGHT_KEYS[@]} required key(s) in ${ACTIVE_PREFLIGHT_CFG}: ${MISSING_PREFLIGHT_KEYS[*]}"
     fi
+  fi
+  if [[ "${SHOULD_SYNC_FEISHU_RENDER_CARD}" -eq 1 ]]; then
+    echo "[seed_openclaw_data] DRY-RUN asset: ${FEISHU_RENDER_CARD_SRC} -> ${TARGET_DIR}/${FEISHU_RENDER_CARD_REL}"
+  elif [[ "${DEPLOYMENT_PROFILE}" == "core" ]]; then
+    echo "[seed_openclaw_data] DRY-RUN skip (core profile): ${FEISHU_RENDER_CARD_REL}"
   fi
   for rel_asset in "${ASSET_FILES[@]}"; do
     if [[ "${rel_asset}" == "everflow_only.txt" ]] || is_credential_relpath "${rel_asset}"; then
@@ -684,6 +696,13 @@ atomic_install_file() {
   mv -f "${ASSET_TMP}" "${dst}"
   ASSET_TMP=""
 }
+
+if [[ "${SHOULD_SYNC_FEISHU_RENDER_CARD}" -eq 1 ]]; then
+  atomic_install_file "${FEISHU_RENDER_CARD_SRC}" "${TARGET_DIR}/${FEISHU_RENDER_CARD_REL}"
+  echo "[seed_openclaw_data] Applied asset: ${FEISHU_RENDER_CARD_SRC} -> ${TARGET_DIR}/${FEISHU_RENDER_CARD_REL}"
+elif [[ "${DEPLOYMENT_PROFILE}" == "core" ]]; then
+  echo "[seed_openclaw_data] Skip (core profile): ${FEISHU_RENDER_CARD_REL}"
+fi
 
 for rel_asset in "${ASSET_FILES[@]}"; do
   if [[ "${rel_asset}" == "everflow_only.txt" ]] || is_credential_relpath "${rel_asset}"; then
