@@ -173,10 +173,22 @@ def _patch_resolve_llm_config_deps(
     async def _load_skills(user_id: str, workspace_id: str | None) -> Any:
         return user_skills_svc.EMPTY_USER_SKILL_BUNDLE
 
-    async def _get_byok_one(user_id: str, provider: str) -> dict[str, Any] | None:
+    async def _get_byok_one(
+        user_id: str,
+        provider: str,
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any] | None:
         return byok_configs.get(provider)
 
-    async def _get_byok_batch(user_id: str, providers: list[str]) -> dict[str, dict[str, Any]]:
+    async def _get_byok_batch(
+        user_id: str,
+        providers: list[str],
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, dict[str, Any]]:
         return {p: byok_configs[p] for p in providers if p in byok_configs}
 
     monkeypatch.setattr(

@@ -454,6 +454,71 @@ async def poll_device_authorization(device_code: str) -> dict[str, Any] | None:
         raise ValueError(f"Muse sign-in failed (HTTP {resp.status_code}: {error or 'unknown'})")
 
 
+async def is_valid_muse_token_row(
+    tokens: dict[str, Any] | None,
+    *,
+    user_id: str,
+    record_legacy_event: bool = True,
+) -> bool:
+    """Shared Muse credential validity check (invalidated / legacy un-minted / expired)."""
+    if not tokens:
+        return False
+
+    if is_invalidated_muse_token(tokens):
+        logger.warning(
+            "[muse_oauth] Muse API key for user_id=%s is marked invalid; please reconnect Muse.",
+            user_id,
+        )
+        return False
+
+    if not is_minted_muse_token(tokens):
+        logger.warning(
+            "[muse_oauth] Legacy un-minted Muse OAuth token detected for user_id=%s; require reconnect.",
+            user_id,
+        )
+        if record_legacy_event:
+            await _record_provider_event_safe(
+                user_id,
+                "auth_expired",
+                {
+                    "error_kind": "auth_expired",
+                    "reason": "legacy_unminted_token",
+                    "message": "检测到未换发 API key 的旧版 Muse token，请重新连接 Muse。",
+                },
+            )
+        return False
+
+    now = datetime.now(timezone.utc)
+    if token_expiry(tokens) <= now:
+        logger.warning("[muse_oauth] Muse API key expired for user_id=%s; please reconnect Muse.", user_id)
+        return False
+
+    return True
+
+
+async def get_valid_token_for_owner(
+    owner_user_id: str,
+    *,
+    conn: Any = None,
+) -> dict[str, Any] | None:
+    """Validate a Muse credential strictly for ``owner_user_id`` (no holder folding)."""
+    from src.server.services.oauth_health import connection_state
+
+    tokens = await get_oauth_tokens(
+        owner_user_id,
+        MUSE_PROVIDER,
+        owner_user_id=owner_user_id,
+        conn=conn,
+    )
+    if not await is_valid_muse_token_row(
+        tokens, user_id=owner_user_id, record_legacy_event=False
+    ):
+        return None
+    if connection_state(tokens) != "connected":
+        return None
+    return tokens
+
+
 async def get_valid_token(user_id: str) -> dict[str, Any] | None:
     """Return the stored minted Muse API key for `user_id`, or `None` if missing, legacy, or invalidated.
 
@@ -465,35 +530,7 @@ async def get_valid_token(user_id: str) -> dict[str, Any] | None:
 
     cred_user_id = credential_user_id(user_id)
     tokens = await get_oauth_tokens(cred_user_id, MUSE_PROVIDER)
-    if not tokens:
-        return None
-
-    if is_invalidated_muse_token(tokens):
-        logger.warning(
-            "[muse_oauth] Muse API key for user_id=%s is marked invalid; please reconnect Muse.",
-            user_id,
-        )
-        return None
-
-    if not is_minted_muse_token(tokens):
-        logger.warning(
-            "[muse_oauth] Legacy un-minted Muse OAuth token detected for user_id=%s; require reconnect.",
-            user_id,
-        )
-        await _record_provider_event_safe(
-            user_id,
-            "auth_expired",
-            {
-                "error_kind": "auth_expired",
-                "reason": "legacy_unminted_token",
-                "message": "检测到未换发 API key 的旧版 Muse token，请重新连接 Muse。",
-            },
-        )
-        return None
-
-    now = datetime.now(timezone.utc)
-    if token_expiry(tokens) <= now:
-        logger.warning("[muse_oauth] Muse API key expired for user_id=%s; please reconnect Muse.", user_id)
+    if not await is_valid_muse_token_row(tokens, user_id=user_id):
         return None
 
     meta = await get_muse_cached_meta(user_id)

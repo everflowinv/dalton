@@ -16,9 +16,16 @@ from src.dalton.credentials import (  # DALTON-HOOK(team-credentials): stamp cre
     is_team_credential_sharing_enabled,
 )
 from src.dalton.database.provider_events import sanitize_error_text
+from src.dalton.personal_credentials import validate_credential_scope
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_optional_credential_scope(credential_scope: str | None) -> str | None:
+    if credential_scope is None:
+        return None
+    return validate_credential_scope(credential_scope)
 
 _REPORTED_TOKEN_KEYS: tuple[str, ...] = (
     "input_tokens",
@@ -284,12 +291,13 @@ async def inspect_journal_state(
                             recorded_crash AS (
                                 INSERT INTO dalton_llm_journal_attempts (
                                     invocation_id, attempt, call_seq, user_id, scope_ref, purpose, model_key,
-                                    provider, billing_type, outcome, error_kind, usage,
+                                    provider, billing_type, credential_scope, outcome, error_kind, usage,
                                     cash_usd, notional_usd, usage_known, unknown_usage_calls, occurred_at
                                 )
                                 SELECT
                                     u.invocation_id, u.attempt, 1, u.user_id, u.scope_ref, u.purpose, u.model_key,
-                                    u.provider, u.billing_type, 'indeterminate', COALESCE(u.error_kind, 'crash'),
+                                    u.provider, u.billing_type, COALESCE(u.credential_scope, 'team'),
+                                    'indeterminate', COALESCE(u.error_kind, 'crash'),
                                     jsonb_build_object('usage_known', false, 'unknown_usage_calls', 1),
                                     0, 0, FALSE, 1, COALESCE(u.claimed_at, NOW())
                                 FROM updated_journal u
@@ -360,6 +368,7 @@ async def claim_journal_invocation(
     resend_indeterminate: bool = False,
     resend_max_attempts: int | None = None,
     stamp_credential_holder: bool = True,
+    credential_scope: str | None = None,
     conn: Any = None,
 ) -> tuple[str, dict[str, Any]]:
     """Atomically claim or evaluate an invocation in `dalton_llm_journal` (P0N.7 §3).
@@ -371,6 +380,7 @@ async def claim_journal_invocation(
     - `'indeterminate'`: prior attempt crashed/timed out; do not resend unless `resend_indeterminate=True` and the attempt cap (`resend_max_attempts`) is not reached
     - `'conflict'`: `invocation_id` exists with a mismatched `request_hash`
     """
+    eff_scope = _validate_optional_credential_scope(credential_scope)
     # DALTON-HOOK(team-credentials): keep user_id as caller and stamp credential_user_id in usage JSONB only when sharing is enabled and not deployment-keyed
     sharing_enabled = is_team_credential_sharing_enabled()
     initial_usage = (
@@ -381,15 +391,18 @@ async def claim_journal_invocation(
 
     async def _do_claim(c: Any) -> tuple[str, dict[str, Any]]:
         async with c.cursor(row_factory=dict_row) as cur:
+            scope_col_sql = ", credential_scope" if eff_scope is not None else ""
+            scope_val_sql = ", %s" if eff_scope is not None else ""
+            scope_param: tuple[Any, ...] = (eff_scope,) if eff_scope is not None else ()
             if initial_usage is not None:
                 initial_usage_json = json.dumps(initial_usage, ensure_ascii=False, default=str)
                 await cur.execute(
-                    """
+                    f"""
                     INSERT INTO dalton_llm_journal (
                         invocation_id, user_id, scope_ref, purpose, model_key,
-                        provider, billing_type, request_hash, usage, state, attempt, claimed_at
+                        provider, billing_type, request_hash, usage{scope_col_sql}, state, attempt, claimed_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, 'pending', 1, NOW())
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb{scope_val_sql}, 'pending', 1, NOW())
                     ON CONFLICT (invocation_id) DO NOTHING
                     RETURNING *
                     """,
@@ -403,16 +416,17 @@ async def claim_journal_invocation(
                         billing_type,
                         request_hash,
                         initial_usage_json,
+                        *scope_param,
                     ),
                 )
             else:
                 await cur.execute(
-                    """
+                    f"""
                     INSERT INTO dalton_llm_journal (
                         invocation_id, user_id, scope_ref, purpose, model_key,
-                        provider, billing_type, request_hash, state, attempt, claimed_at
+                        provider, billing_type, request_hash{scope_col_sql}, state, attempt, claimed_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', 1, NOW())
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s{scope_val_sql}, 'pending', 1, NOW())
                     ON CONFLICT (invocation_id) DO NOTHING
                     RETURNING *
                     """,
@@ -425,6 +439,7 @@ async def claim_journal_invocation(
                         provider,
                         billing_type,
                         request_hash,
+                        *scope_param,
                     ),
                 )
             inserted = await cur.fetchone()
@@ -486,12 +501,13 @@ async def claim_journal_invocation(
                         recorded_crash AS (
                             INSERT INTO dalton_llm_journal_attempts (
                                 invocation_id, attempt, call_seq, user_id, scope_ref, purpose, model_key,
-                                provider, billing_type, outcome, error_kind, usage,
+                                provider, billing_type, credential_scope, outcome, error_kind, usage,
                                 cash_usd, notional_usd, usage_known, unknown_usage_calls, occurred_at
                             )
                             SELECT
                                 u.invocation_id, u.attempt, 1, u.user_id, u.scope_ref, u.purpose, u.model_key,
-                                u.provider, u.billing_type, 'indeterminate', COALESCE(u.error_kind, 'crash'),
+                                u.provider, u.billing_type, COALESCE(u.credential_scope, 'team'),
+                                'indeterminate', COALESCE(u.error_kind, 'crash'),
                                 jsonb_build_object('usage_known', false, 'unknown_usage_calls', 1),
                                 0, 0, FALSE, 1, COALESCE(u.claimed_at, NOW())
                             FROM updated_journal u
@@ -525,23 +541,25 @@ async def claim_journal_invocation(
                 if not stamp_credential_holder
                 else ""
             )
+            reclaim_scope = eff_scope if eff_scope is not None else "team"
             await cur.execute(
                 f"""
                 WITH prev AS (
                     SELECT invocation_id, attempt, user_id, scope_ref, purpose, model_key,
-                           provider, billing_type, state, claimed_at
+                           provider, billing_type, credential_scope, state, claimed_at
                     FROM dalton_llm_journal
                     WHERE invocation_id = %s
                 ),
                 recorded_stale AS (
                     INSERT INTO dalton_llm_journal_attempts (
                         invocation_id, attempt, call_seq, user_id, scope_ref, purpose, model_key,
-                        provider, billing_type, outcome, error_kind, usage,
+                        provider, billing_type, credential_scope, outcome, error_kind, usage,
                         cash_usd, notional_usd, usage_known, unknown_usage_calls, occurred_at
                     )
                     SELECT
                         p.invocation_id, p.attempt, 1, p.user_id, p.scope_ref, p.purpose, p.model_key,
-                        p.provider, p.billing_type, 'indeterminate', 'crash',
+                        p.provider, p.billing_type, COALESCE(p.credential_scope, 'team'),
+                        'indeterminate', 'crash',
                         jsonb_build_object('usage_known', false, 'unknown_usage_calls', 1),
                         0, 0, FALSE, 1, COALESCE(p.claimed_at, NOW())
                     FROM prev p
@@ -557,7 +575,8 @@ async def claim_journal_invocation(
                     error_text = NULL,
                     model_key = %s,
                     provider = COALESCE(%s, provider),
-                    billing_type = COALESCE(%s, billing_type){usage_reset_sql}
+                    billing_type = COALESCE(%s, billing_type),
+                    credential_scope = '{reclaim_scope}'{usage_reset_sql}
                 WHERE invocation_id = %s
                 RETURNING *
                 """,
@@ -568,6 +587,7 @@ async def claim_journal_invocation(
                 **existing,
                 "state": "pending",
                 "attempt": int(existing.get("attempt") or 1) + 1,
+                "credential_scope": reclaim_scope,
             }
 
     if conn is not None:
@@ -801,9 +821,11 @@ def _plan_attempt_settlement(
     existing_attempt_rows: list[Mapping[str, Any]],
     outer_usage: Mapping[str, Any] | None,
     stamp_credential_holder: bool,
+    parent_row: Mapping[str, Any] | None = None,
 ) -> _AttemptSettlementPlan:
-    """Derive parent cost, token deltas, `per_call_usages`, and unknown-usage flags strictly
-    from the detail rows actually inserted or upgraded from zero-cost unknown placeholders."""
+    """Derive parent cost, token deltas, `per_call_usages`, unknown-usage flags, and
+    authoritative per-record `credential_scope` strictly from the detail rows actually
+    inserted or upgraded from zero-cost unknown placeholders."""
     cur_attempt = int(attempt)
     incoming_by_seq: dict[int, dict[str, Any]] = {}
     for rec in records_payload:
@@ -814,6 +836,26 @@ def _plan_attempt_settlement(
         (int(r["attempt"]), int(r["call_seq"])): r
         for r in existing_attempt_rows
     }
+    attempt_recorded_scope: str | None = None
+    for existing_row in existing_attempt_rows:
+        if int(existing_row["attempt"]) == cur_attempt and existing_row.get("credential_scope"):
+            attempt_recorded_scope = validate_credential_scope(
+                str(existing_row["credential_scope"])
+            )
+            break
+
+    parent_attempt = (
+        int(parent_row["attempt"])
+        if isinstance(parent_row, Mapping) and parent_row.get("attempt") is not None
+        else None
+    )
+    parent_scope = (
+        validate_credential_scope(str(parent_row["credential_scope"]))
+        if isinstance(parent_row, Mapping)
+        and parent_attempt == cur_attempt
+        and parent_row.get("credential_scope")
+        else None
+    )
 
     unsettled_records: list[dict[str, Any]] = []
     delta_cash = Decimal("0")
@@ -831,6 +873,14 @@ def _plan_attempt_settlement(
         old = existing_by_key.get((cur_attempt, seq))
         if old is not None and not _is_unsettled_placeholder_row(old):
             continue
+
+        if rec.get("credential_scope") is None:
+            resolved_scope = (
+                validate_credential_scope(str(old["credential_scope"]))
+                if old is not None and old.get("credential_scope")
+                else attempt_recorded_scope or parent_scope or "team"
+            )
+            rec = {**rec, "credential_scope": resolved_scope}
 
         unsettled_records.append(rec)
         delta_cash += Decimal(str(rec.get("cash_usd") or "0"))
@@ -953,8 +1003,10 @@ def _normalize_attempt_call_records(
     default_usage_known: bool,
     default_unknown_calls: int,
     default_occurred_at: datetime | None,
+    default_credential_scope: str | None = None,
 ) -> list[dict[str, Any]]:
     """Normalize per-request ledger rows for insertion via `jsonb_to_recordset`."""
+    eff_default_scope = _validate_optional_credential_scope(default_credential_scope)
     normalized: list[dict[str, Any]] = []
     if call_records:
         for idx, rec in enumerate(call_records, start=1):
@@ -985,12 +1037,19 @@ def _normalize_attempt_call_records(
             rec_model = rec.get("model_key")
             rec_prov = rec.get("provider")
             rec_btype = rec.get("billing_type")
+            raw_rec_scope = rec.get("credential_scope")
+            rec_scope = (
+                _validate_optional_credential_scope(str(raw_rec_scope))
+                if raw_rec_scope is not None and str(raw_rec_scope).strip()
+                else eff_default_scope
+            )
             normalized.append(
                 {
                     "call_seq": max(1, int(rec.get("call_seq") or idx)),
                     "model_key": str(rec_model).strip() if isinstance(rec_model, str) and rec_model.strip() else None,
                     "provider": str(rec_prov) if isinstance(rec_prov, str) and rec_prov else None,
                     "billing_type": str(rec_btype) if isinstance(rec_btype, str) and rec_btype else None,
+                    "credential_scope": rec_scope,
                     "outcome": outcome,
                     "error_kind": rec.get("error_kind"),
                     "usage": dict(raw_u) if isinstance(raw_u, Mapping) else raw_u,
@@ -1009,6 +1068,7 @@ def _normalize_attempt_call_records(
             "model_key": None,
             "provider": None,
             "billing_type": None,
+            "credential_scope": eff_default_scope,
             "outcome": default_outcome,
             "error_kind": default_error_kind,
             "usage": dict(default_usage) if isinstance(default_usage, Mapping) else default_usage,
@@ -1041,6 +1101,7 @@ async def complete_journal_done(
     unknown_usage_calls: int = 0,
     occurred_at: datetime | None = None,
     call_records: list[dict[str, Any]] | None = None,
+    credential_scope: str | None = None,
     conn: Any = None,
 ) -> dict[str, Any] | None:
     """Transition a journal row to `state='done'` with response (or NULL when `persist_raw=False`), usage, and costs.
@@ -1055,6 +1116,7 @@ async def complete_journal_done(
     provider charges are never lost, double-counted, or misattributed across
     budget-timezone midnight.
     """
+    eff_scope = _validate_optional_credential_scope(credential_scope)
     resp_json = (
         json.dumps(response, ensure_ascii=False, default=str)
         if response is not None
@@ -1076,6 +1138,7 @@ async def complete_journal_done(
         default_usage_known=eff_usage_known,
         default_unknown_calls=eff_unknown_calls,
         default_occurred_at=occurred_at,
+        default_credential_scope=eff_scope,
     )
 
     model_update_sql = ""
@@ -1089,6 +1152,12 @@ async def complete_journal_done(
         attempt_model_sql = "COALESCE(%s::text, j.model_key)"
         attempt_model_params = (eff_model_key,)
 
+    scope_update_sql = ""
+    scope_update_params: tuple[Any, ...] = ()
+    if eff_scope is not None:
+        scope_update_sql = ",\n                        credential_scope = COALESCE(%s, credential_scope)"
+        scope_update_params = (eff_scope,)
+
     async def _do_update(c: Any) -> dict[str, Any] | None:
         async with c.cursor(row_factory=dict_row) as cur:
             # Lock the parent row by invocation_id first (regardless of current
@@ -1097,14 +1166,14 @@ async def complete_journal_done(
             # takeover — serialize before inspecting `dalton_llm_journal_attempts`.
             await cur.execute(
                 """
-                SELECT state
+                SELECT *
                 FROM dalton_llm_journal
                 WHERE invocation_id = %s
                 FOR UPDATE
                 """,
                 (invocation_id,),
             )
-            await cur.fetchone()
+            parent_row = await cur.fetchone()
 
             # Read all existing attempt detail rows in the next statement (a
             # fresh READ COMMITTED snapshot after the parent row lock) so parent
@@ -1112,7 +1181,7 @@ async def complete_journal_done(
             # attempt-ledger writes are derived from one authoritative view.
             await cur.execute(
                 """
-                SELECT attempt, call_seq, cash_usd, notional_usd, usage_known, unknown_usage_calls, usage
+                SELECT attempt, call_seq, cash_usd, notional_usd, usage_known, unknown_usage_calls, usage, credential_scope
                 FROM dalton_llm_journal_attempts
                 WHERE invocation_id = %s
                 ORDER BY attempt, call_seq
@@ -1126,6 +1195,7 @@ async def complete_journal_done(
                 existing_attempt_rows=existing_attempt_rows,
                 outer_usage=usage,
                 stamp_credential_holder=stamp_credential_holder,
+                parent_row=parent_row,
             )
 
             if not plan.unsettled_records:
@@ -1141,7 +1211,7 @@ async def complete_journal_done(
                         provider = COALESCE(%s, provider),
                         billing_type = COALESCE(%s, billing_type),
                         error_kind = NULL,
-                        error_text = NULL{model_update_sql}
+                        error_text = NULL{model_update_sql}{scope_update_sql}
                     WHERE invocation_id = %s AND attempt = %s
                       AND state IN ('pending', 'indeterminate')
                     RETURNING *
@@ -1151,6 +1221,7 @@ async def complete_journal_done(
                         provider,
                         billing_type,
                         *model_update_params,
+                        *scope_update_params,
                         invocation_id,
                         int(attempt),
                     ),
@@ -1203,7 +1274,7 @@ async def complete_journal_done(
                             provider = COALESCE(%s, provider),
                             billing_type = COALESCE(%s, billing_type),
                             error_kind = NULL,
-                            error_text = NULL{model_update_sql}
+                            error_text = NULL{model_update_sql}{scope_update_sql}
                         -- Only the attempt that claimed the row writes it back. A stale
                         -- mark (pending -> indeterminate) keeps the attempt number, so
                         -- that attempt may still settle it; a takeover bumps the attempt
@@ -1222,7 +1293,7 @@ async def complete_journal_done(
                     recorded_attempt AS (
                         INSERT INTO dalton_llm_journal_attempts (
                             invocation_id, attempt, call_seq, user_id, scope_ref, purpose, model_key,
-                            provider, billing_type, outcome, error_kind, usage,
+                            provider, billing_type, credential_scope, outcome, error_kind, usage,
                             cash_usd, notional_usd, usage_known, unknown_usage_calls, occurred_at
                         )
                         SELECT
@@ -1235,6 +1306,7 @@ async def complete_journal_done(
                             COALESCE(r.model_key, {attempt_model_sql}),
                             COALESCE(r.provider, %s::text, j.provider),
                             COALESCE(r.billing_type, %s::text, j.billing_type),
+                            r.credential_scope,
                             r.outcome,
                             r.error_kind,
                             r.usage,
@@ -1249,6 +1321,7 @@ async def complete_journal_done(
                             model_key TEXT,
                             provider TEXT,
                             billing_type TEXT,
+                            credential_scope TEXT,
                             outcome TEXT,
                             error_kind TEXT,
                             usage JSONB,
@@ -1264,6 +1337,7 @@ async def complete_journal_done(
                         SET model_key = EXCLUDED.model_key,
                             provider = EXCLUDED.provider,
                             billing_type = EXCLUDED.billing_type,
+                            credential_scope = EXCLUDED.credential_scope,
                             outcome = EXCLUDED.outcome,
                             error_kind = EXCLUDED.error_kind,
                             usage = EXCLUDED.usage,
@@ -1288,6 +1362,7 @@ async def complete_journal_done(
                         provider,
                         billing_type,
                         *model_update_params,
+                        *scope_update_params,
                         invocation_id,
                         int(attempt),
                         plan.delta_cash,
@@ -1397,6 +1472,7 @@ async def complete_journal_failed(
     unknown_usage_calls: int | None = None,
     occurred_at: datetime | None = None,
     call_records: list[dict[str, Any]] | None = None,
+    credential_scope: str | None = None,
     conn: Any = None,
 ) -> dict[str, Any] | None:
     """Transition a journal row to `state='failed'` or `state='indeterminate'`.
@@ -1409,6 +1485,7 @@ async def complete_journal_failed(
     `dalton_llm_journal_attempts` at its send time (`occurred_at`, falling back
     to `claimed_at`).
     """
+    eff_scope = _validate_optional_credential_scope(credential_scope)
     if state not in ("failed", "indeterminate"):
         state = "indeterminate"
     safe_err = sanitize_error_text(error_text, max_len=300)
@@ -1451,6 +1528,7 @@ async def complete_journal_failed(
         default_usage_known=eff_usage_known,
         default_unknown_calls=eff_unknown_calls,
         default_occurred_at=occurred_at,
+        default_credential_scope=eff_scope,
     )
 
     provider_update_sql = ""
@@ -1479,6 +1557,12 @@ async def complete_journal_failed(
         attempt_model_sql = "COALESCE(%s::text, j.model_key)"
         attempt_model_params = (eff_model_key,)
 
+    scope_update_sql = ""
+    scope_update_params: tuple[Any, ...] = ()
+    if eff_scope is not None:
+        scope_update_sql = ",\n                        credential_scope = COALESCE(%s, credential_scope)"
+        scope_update_params = (eff_scope,)
+
     async def _do_update(c: Any) -> dict[str, Any] | None:
         async with c.cursor(row_factory=dict_row) as cur:
             # Lock the parent row by invocation_id first (regardless of current
@@ -1488,14 +1572,14 @@ async def complete_journal_failed(
             # before inspecting `dalton_llm_journal_attempts`.
             await cur.execute(
                 """
-                SELECT state
+                SELECT *
                 FROM dalton_llm_journal
                 WHERE invocation_id = %s
                 FOR UPDATE
                 """,
                 (invocation_id,),
             )
-            await cur.fetchone()
+            parent_row = await cur.fetchone()
 
             # Read all existing attempt detail rows in the next statement (a
             # fresh READ COMMITTED snapshot after the parent row lock) so parent
@@ -1503,7 +1587,7 @@ async def complete_journal_failed(
             # attempt-ledger writes are derived from one authoritative view.
             await cur.execute(
                 """
-                SELECT attempt, call_seq, cash_usd, notional_usd, usage_known, unknown_usage_calls, usage
+                SELECT attempt, call_seq, cash_usd, notional_usd, usage_known, unknown_usage_calls, usage, credential_scope
                 FROM dalton_llm_journal_attempts
                 WHERE invocation_id = %s
                 ORDER BY attempt, call_seq
@@ -1517,6 +1601,7 @@ async def complete_journal_failed(
                 existing_attempt_rows=existing_attempt_rows,
                 outer_usage=usage,
                 stamp_credential_holder=stamp_credential_holder,
+                parent_row=parent_row,
             )
 
             if not plan.unsettled_records:
@@ -1529,7 +1614,7 @@ async def complete_journal_failed(
                     SET state = %s,
                         completed_at = NOW(),
                         error_kind = %s,
-                        error_text = %s{provider_update_sql}{model_update_sql}
+                        error_text = %s{provider_update_sql}{model_update_sql}{scope_update_sql}
                     WHERE invocation_id = %s AND attempt = %s
                       AND state IN ('pending', 'indeterminate')
                     RETURNING *
@@ -1540,6 +1625,7 @@ async def complete_journal_failed(
                         safe_err,
                         *provider_update_params,
                         *model_update_params,
+                        *scope_update_params,
                         invocation_id,
                         int(attempt),
                     ),
@@ -1589,7 +1675,7 @@ async def complete_journal_failed(
                             error_kind = %s,
                             error_text = %s,
                             cash_usd = COALESCE(cash_usd, 0) + COALESCE(%s, 0),
-                            notional_usd = COALESCE(notional_usd, 0) + COALESCE(%s, 0){parent_usage_sql}{provider_update_sql}{model_update_sql}
+                            notional_usd = COALESCE(notional_usd, 0) + COALESCE(%s, 0){parent_usage_sql}{provider_update_sql}{model_update_sql}{scope_update_sql}
                         -- Only the attempt that claimed the row writes it back. A stale
                         -- mark (pending -> indeterminate) keeps the attempt number, so
                         -- that attempt may still settle it; a takeover bumps the attempt
@@ -1608,7 +1694,7 @@ async def complete_journal_failed(
                     recorded_attempt AS (
                         INSERT INTO dalton_llm_journal_attempts (
                             invocation_id, attempt, call_seq, user_id, scope_ref, purpose, model_key,
-                            provider, billing_type, outcome, error_kind, usage,
+                            provider, billing_type, credential_scope, outcome, error_kind, usage,
                             cash_usd, notional_usd, usage_known, unknown_usage_calls, occurred_at
                         )
                         SELECT
@@ -1621,6 +1707,7 @@ async def complete_journal_failed(
                             COALESCE(r.model_key, {attempt_model_sql}),
                             {attempt_provider_sql},
                             {attempt_billing_sql},
+                            r.credential_scope,
                             r.outcome,
                             r.error_kind,
                             r.usage,
@@ -1635,6 +1722,7 @@ async def complete_journal_failed(
                             model_key TEXT,
                             provider TEXT,
                             billing_type TEXT,
+                            credential_scope TEXT,
                             outcome TEXT,
                             error_kind TEXT,
                             usage JSONB,
@@ -1650,6 +1738,7 @@ async def complete_journal_failed(
                         SET model_key = EXCLUDED.model_key,
                             provider = EXCLUDED.provider,
                             billing_type = EXCLUDED.billing_type,
+                            credential_scope = EXCLUDED.credential_scope,
                             outcome = EXCLUDED.outcome,
                             error_kind = EXCLUDED.error_kind,
                             usage = EXCLUDED.usage,
@@ -1675,6 +1764,7 @@ async def complete_journal_failed(
                         parent_delta_usage_json,
                         *provider_update_params,
                         *model_update_params,
+                        *scope_update_params,
                         invocation_id,
                         int(attempt),
                         plan.delta_cash,
@@ -1713,6 +1803,7 @@ async def fetch_journal_rows_in_window(
     day_end_utc: datetime,
     *,
     user_id: str | None = None,
+    credential_scope: str | None = None,
     conn: Any = None,
 ) -> list[dict[str, Any]]:
     """Fetch per-attempt journal rows occurring within `[day_start_utc, day_end_utc)`
@@ -1721,35 +1812,51 @@ async def fetch_journal_rows_in_window(
 
     P0H §5 B2: Errors are logged at ERROR level and re-raised so budget reconciliation fails closed.
     """
+    eff_scope = _validate_optional_credential_scope(credential_scope)
+    scope_clause_a = (
+        f"\n                      AND COALESCE(a.credential_scope, 'team') = '{eff_scope}'"
+        if eff_scope is not None
+        else ""
+    )
+    scope_clause_j = (
+        f"\n                      AND COALESCE(j.credential_scope, 'team') = '{eff_scope}'"
+        if eff_scope is not None
+        else ""
+    )
+
     async def _do_fetch(c: Any) -> list[dict[str, Any]]:
         async with c.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT
                     invocation_id, user_id, scope_ref, purpose, model_key,
-                    provider, billing_type, state, attempt, usage,
+                    provider, billing_type, credential_scope, state, attempt, usage,
                     cash_usd, notional_usd, error_kind, usage_known,
                     unknown_usage_calls, created_at, completed_at
                 FROM (
                     SELECT
                         a.invocation_id, a.user_id, a.scope_ref, a.purpose, a.model_key,
-                        a.provider, a.billing_type, a.outcome AS state, a.attempt, a.usage,
+                        a.provider, a.billing_type,
+                        COALESCE(a.credential_scope, 'team') AS credential_scope,
+                        a.outcome AS state, a.attempt, a.usage,
                         a.cash_usd, a.notional_usd, a.error_kind, a.usage_known,
                         a.unknown_usage_calls, a.occurred_at AS created_at, a.occurred_at AS completed_at
                     FROM dalton_llm_journal_attempts a
                     WHERE a.occurred_at >= %s
                       AND a.occurred_at < %s
-                      AND (%s::text IS NULL OR a.user_id = %s OR a.user_id IS NULL)
+                      AND (%s::text IS NULL OR a.user_id = %s OR a.user_id IS NULL){scope_clause_a}
                     UNION ALL
                     SELECT
                         j.invocation_id, j.user_id, j.scope_ref, j.purpose, j.model_key,
-                        j.provider, j.billing_type, j.state, j.attempt, j.usage,
+                        j.provider, j.billing_type,
+                        COALESCE(j.credential_scope, 'team') AS credential_scope,
+                        j.state, j.attempt, j.usage,
                         j.cash_usd, j.notional_usd, j.error_kind, NULL::boolean AS usage_known,
                         NULL::int AS unknown_usage_calls, j.created_at, j.completed_at
                     FROM dalton_llm_journal j
                     WHERE j.created_at >= %s
                       AND j.created_at < %s
-                      AND (%s::text IS NULL OR j.user_id = %s OR j.user_id IS NULL)
+                      AND (%s::text IS NULL OR j.user_id = %s OR j.user_id IS NULL){scope_clause_j}
                       AND NOT EXISTS (
                           SELECT 1
                           FROM dalton_llm_journal_attempts a

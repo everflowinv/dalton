@@ -33,7 +33,7 @@ async def fetch_budget_config(conn: Any, user_id: str) -> dict[str, Any] | None:
         await cur.execute(
             """
             SELECT user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
-                   unattended_cash_daily_cap_usd, updated_at
+                   unattended_cash_daily_cap_usd, personal_api_daily_cap_usd, updated_at
             FROM dalton_budget_config
             WHERE user_id = %s
             """,
@@ -48,6 +48,7 @@ async def upsert_budget_config(
     default_task_cap_usd: Any,
     unattended_cash_daily_cap_usd: Any = _UNSET,
     notional_daily_cap_usd: Any = _UNSET,
+    personal_api_daily_cap_usd: Any = _UNSET,
     *,
     conn: Any = None,
 ) -> dict[str, Any]:
@@ -59,6 +60,7 @@ async def upsert_budget_config(
         "notional_daily_cap_usd": notional_daily_cap_usd,
         "default_task_cap_usd": default_task_cap_usd,
         "unattended_cash_daily_cap_usd": unattended_cash_daily_cap_usd,
+        "personal_api_daily_cap_usd": personal_api_daily_cap_usd,
     }
     sent = [name for name, value in fields.items() if value is not _UNSET]
     set_clause = "".join(f"{name} = EXCLUDED.{name}, " for name in sent)
@@ -68,13 +70,13 @@ async def upsert_budget_config(
                 f"""
                 INSERT INTO dalton_budget_config (
                     user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
-                    unattended_cash_daily_cap_usd, updated_at
+                    unattended_cash_daily_cap_usd, personal_api_daily_cap_usd, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, NOW())
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (user_id) DO UPDATE
                 SET {set_clause}updated_at = NOW()
                 RETURNING user_id, daily_cap_usd, notional_daily_cap_usd, default_task_cap_usd,
-                          unattended_cash_daily_cap_usd, updated_at
+                          unattended_cash_daily_cap_usd, personal_api_daily_cap_usd, updated_at
                 """,
                 (
                     user_id,
@@ -943,28 +945,31 @@ async def fetch_unreserved_usage_today(
                                 )
                             )
                             FROM jsonb_array_elements(u.token_usage::jsonb -> 'per_call_costs') c
-                            WHERE COALESCE(c @> '{"pricing_failed": true}'::jsonb, FALSE)
-                               OR (
-                                   COALESCE(u.token_usage::jsonb @> '{"pricing_failed": true}'::jsonb, FALSE)
-                                   AND NOT EXISTS (
-                                       SELECT 1
-                                       FROM jsonb_array_elements(u.token_usage::jsonb -> 'per_call_costs') c2
-                                       WHERE COALESCE(c2 @> '{"pricing_failed": true}'::jsonb, FALSE)
-                                   )
-                                   AND COALESCE(c->>'billing_type', 'platform') <> 'oauth'
-                                   AND COALESCE(NULLIF(c->>'cost', '')::numeric, 0) <= 0
-                                   AND (
-                                       NOT (
-                                           jsonb_typeof(u.token_usage::jsonb -> 'pricing_failed_models') = 'array'
-                                           AND jsonb_array_length(u.token_usage::jsonb -> 'pricing_failed_models') > 0
-                                       )
-                                       OR EXISTS (
-                                           SELECT 1
-                                           FROM jsonb_array_elements_text(u.token_usage::jsonb -> 'pricing_failed_models') fm(name)
-                                           WHERE fm.name = COALESCE(c->>'model_name', '')
-                                       )
-                                   )
-                               )
+                            WHERE COALESCE(c->>'credential_scope', 'team') = 'team'
+                              AND (
+                                  COALESCE(c @> '{"pricing_failed": true}'::jsonb, FALSE)
+                                  OR (
+                                      COALESCE(u.token_usage::jsonb @> '{"pricing_failed": true}'::jsonb, FALSE)
+                                      AND NOT EXISTS (
+                                          SELECT 1
+                                          FROM jsonb_array_elements(u.token_usage::jsonb -> 'per_call_costs') c2
+                                          WHERE COALESCE(c2 @> '{"pricing_failed": true}'::jsonb, FALSE)
+                                      )
+                                      AND COALESCE(c->>'billing_type', 'platform') <> 'oauth'
+                                      AND COALESCE(NULLIF(c->>'cost', '')::numeric, 0) <= 0
+                                      AND (
+                                          NOT (
+                                              jsonb_typeof(u.token_usage::jsonb -> 'pricing_failed_models') = 'array'
+                                              AND jsonb_array_length(u.token_usage::jsonb -> 'pricing_failed_models') > 0
+                                          )
+                                          OR EXISTS (
+                                              SELECT 1
+                                              FROM jsonb_array_elements_text(u.token_usage::jsonb -> 'pricing_failed_models') fm(name)
+                                              WHERE fm.name = COALESCE(c->>'model_name', '')
+                                          )
+                                      )
+                                  )
+                              )
                         ), 0)
                         WHEN u.token_usage IS NOT NULL
                          AND COALESCE(u.token_usage::jsonb @> '{"pricing_failed": true}'::jsonb, FALSE)
@@ -1004,14 +1009,27 @@ async def fetch_journal_cash_today(
     day_start_utc: datetime,
     day_end_utc: datetime,
     user_id: str | None = None,
+    *,
+    credential_scope: str | None = "team",
 ) -> Decimal:
     """Sum `cash_usd` for today's one-shot journal attempts attributed by each attempt's
     `occurred_at` (with legacy fallback for `dalton_llm_journal` rows that predate
     `dalton_llm_journal_attempts`) (P0N.6 §5, P0N.7, P0H §5 B2).
 
+    Defaults to ``credential_scope='team'`` so team cash budgets exclude personal
+    credentials once Step 2 writes ``credential_scope='personal'`` (existing rows
+    default to ``'team'``). Pass ``credential_scope=None`` to sum across all scopes.
     Fails closed by logging ERROR and re-raising on DB query failure.
     """
-    query = """
+    scope_clause_a = ""
+    scope_clause_j = ""
+    if credential_scope is not None:
+        from src.dalton.credentials import validate_credential_scope
+
+        norm_scope = validate_credential_scope(credential_scope)
+        scope_clause_a = f"\n              AND COALESCE(a.credential_scope, 'team') = '{norm_scope}'"
+        scope_clause_j = f"\n              AND COALESCE(j.credential_scope, 'team') = '{norm_scope}'"
+    query = f"""
         SELECT COALESCE(SUM(cash_usd), 0) AS journal_cash_usd
         FROM (
             SELECT a.cash_usd
@@ -1019,14 +1037,14 @@ async def fetch_journal_cash_today(
             WHERE a.occurred_at >= %s
               AND a.occurred_at < %s
               AND (a.outcome IN ('done', 'indeterminate') OR a.cash_usd > 0)
-              AND (%s::text IS NULL OR a.user_id = %s OR a.user_id IS NULL)
+              AND (%s::text IS NULL OR a.user_id = %s OR a.user_id IS NULL){scope_clause_a}
             UNION ALL
             SELECT j.cash_usd
             FROM dalton_llm_journal j
             WHERE j.created_at >= %s
               AND j.created_at < %s
               AND (j.state IN ('done', 'indeterminate') OR j.cash_usd > 0)
-              AND (%s::text IS NULL OR j.user_id = %s OR j.user_id IS NULL)
+              AND (%s::text IS NULL OR j.user_id = %s OR j.user_id IS NULL){scope_clause_j}
               AND NOT EXISTS (
                   SELECT 1
                   FROM dalton_llm_journal_attempts a
@@ -1126,12 +1144,14 @@ async def fetch_scoped_task_spend(
                     FROM dalton_llm_journal_attempts a
                     WHERE (a.outcome IN ('done', 'indeterminate') OR a.cash_usd > 0)
                       AND (%s::text IS NULL OR a.user_id = %s OR a.user_id IS NULL)
+                      AND COALESCE(a.credential_scope, 'team') = 'team'
                       AND a.scope_ref LIKE %s
                     UNION ALL
                     SELECT j.cash_usd
                     FROM dalton_llm_journal j
                     WHERE (j.state IN ('done', 'indeterminate') OR j.cash_usd > 0)
                       AND (%s::text IS NULL OR j.user_id = %s OR j.user_id IS NULL)
+                      AND COALESCE(j.credential_scope, 'team') = 'team'
                       AND j.scope_ref LIKE %s
                       AND NOT EXISTS (
                           SELECT 1
@@ -1169,4 +1189,177 @@ async def fetch_today_token_usages(
             (user_id, day_start_utc, day_end_utc),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+
+async def fetch_personal_api_usage_today(
+    conn: Any,
+    user_id: str,
+    day_start_utc: datetime,
+    day_end_utc: datetime,
+) -> Decimal:
+    """Sum today's priced personal API-key USD from ``conversation_usages`` via ``dalton_personal_api_usd``.
+
+    Includes all of ``user_id``'s usage rows today regardless of whether the turn
+    also held a team reservation (e.g. personal main model + team subagent).
+    Unpriced personal calls contribute $0 (no conservative floor).
+    """
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT COALESCE(
+                SUM(dalton_personal_api_usd(cu.token_usage::jsonb)),
+                0
+            ) AS personal_api_usd
+            FROM conversation_usages cu
+            WHERE cu.user_id = %s
+              AND cu.created_at >= %s
+              AND cu.created_at < %s
+              AND cu.token_usage IS NOT NULL
+            """,
+            (user_id, day_start_utc, day_end_utc),
+        )
+        row = await cur.fetchone()
+        return Decimal(str((row or {}).get("personal_api_usd") or "0"))
+
+
+async def fetch_personal_api_journal_cash_today(
+    conn_or_cur: Any,
+    day_start_utc: datetime,
+    day_end_utc: datetime,
+    user_id: str,
+) -> Decimal:
+    """Sum today's priced personal API-key USD from ``dalton_llm_journal_attempts`` for ``user_id``.
+
+    Strictly scoped to ``user_id``, ``billing_type = 'byok'``, ``credential_scope = 'personal'``,
+    and excludes unpriced / pricing-failed calls. Fails closed on DB error.
+    """
+    query = """
+        SELECT COALESCE(SUM(cash_usd), 0) AS personal_journal_cash_usd
+        FROM (
+            SELECT a.cash_usd
+            FROM dalton_llm_journal_attempts a
+            WHERE a.occurred_at >= %s
+              AND a.occurred_at < %s
+              AND a.user_id = %s
+              AND a.billing_type = 'byok'
+              AND a.credential_scope = 'personal'
+              AND (a.outcome IN ('done', 'indeterminate') OR a.cash_usd > 0)
+              AND NOT COALESCE(a.usage @> '{"unpriced": true}'::jsonb, FALSE)
+              AND NOT COALESCE(a.usage @> '{"pricing_failed": true}'::jsonb, FALSE)
+            UNION ALL
+            SELECT j.cash_usd
+            FROM dalton_llm_journal j
+            WHERE j.created_at >= %s
+              AND j.created_at < %s
+              AND j.user_id = %s
+              AND j.billing_type = 'byok'
+              AND j.credential_scope = 'personal'
+              AND (j.state IN ('done', 'indeterminate') OR j.cash_usd > 0)
+              AND NOT COALESCE(j.usage @> '{"unpriced": true}'::jsonb, FALSE)
+              AND NOT COALESCE(j.usage @> '{"pricing_failed": true}'::jsonb, FALSE)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM dalton_llm_journal_attempts a
+                  WHERE a.invocation_id = j.invocation_id
+              )
+        ) AS billed
+    """
+    params = (
+        day_start_utc,
+        day_end_utc,
+        user_id,
+        day_start_utc,
+        day_end_utc,
+        user_id,
+    )
+    try:
+        if hasattr(conn_or_cur, "cursor"):
+            async with conn_or_cur.cursor(row_factory=dict_row) as cur:
+                await cur.execute(query, params)
+                row = await cur.fetchone()
+        else:
+            await conn_or_cur.execute(query, params)
+            row = await conn_or_cur.fetchone()
+        if isinstance(row, dict):
+            val = row.get("personal_journal_cash_usd") or row.get("cash_usd") or "0"
+        elif isinstance(row, (tuple, list)) and row:
+            val = row[0] or "0"
+        else:
+            val = "0"
+        return Decimal(str(val))
+    except Exception as exc:
+        logger.error("[DaltonBudget] fetch_personal_api_journal_cash_today failed: %s", exc)
+        raise
+
+
+async def has_unpriced_personal_api_calls_today(
+    conn: Any,
+    user_id: str,
+    day_start_utc: datetime,
+    day_end_utc: datetime,
+) -> bool:
+    """Return True when ``user_id`` made at least one unpriced personal API-key call today."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT (
+                EXISTS (
+                    SELECT 1
+                    FROM conversation_usages cu,
+                         jsonb_array_elements(cu.token_usage::jsonb -> 'per_call_costs') c
+                    WHERE cu.user_id = %s
+                      AND cu.created_at >= %s
+                      AND cu.created_at < %s
+                      AND cu.token_usage IS NOT NULL
+                      AND jsonb_typeof(cu.token_usage::jsonb -> 'per_call_costs') = 'array'
+                      AND COALESCE(c->>'billing_type', '') = 'byok'
+                      AND COALESCE(c->>'credential_scope', 'team') = 'personal'
+                      AND (
+                          COALESCE(LOWER(c->>'unpriced'), 'false') = 'true'
+                          OR COALESCE(c @> '{"pricing_failed": true}'::jsonb, FALSE)
+                      )
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM dalton_llm_journal_attempts a
+                    WHERE a.user_id = %s
+                      AND a.occurred_at >= %s
+                      AND a.occurred_at < %s
+                      AND a.billing_type = 'byok'
+                      AND a.credential_scope = 'personal'
+                      AND (
+                          COALESCE(a.usage @> '{"unpriced": true}'::jsonb, FALSE)
+                          OR COALESCE(a.usage @> '{"pricing_failed": true}'::jsonb, FALSE)
+                      )
+                )
+            ) AS has_unpriced
+            """,
+            (user_id, day_start_utc, day_end_utc, user_id, day_start_utc, day_end_utc),
+        )
+        row = await cur.fetchone()
+        return bool((row or {}).get("has_unpriced"))
+
+
+async def fetch_personal_api_spend_today(
+    conn: Any,
+    user_id: str,
+    day_start_utc: datetime,
+    day_end_utc: datetime,
+) -> dict[str, Any]:
+    """Summarize today's priced personal API-key spend across conversations and journal calls."""
+    conversation_usd = await fetch_personal_api_usage_today(
+        conn, user_id, day_start_utc, day_end_utc
+    )
+    journal_usd = await fetch_personal_api_journal_cash_today(
+        conn, day_start_utc, day_end_utc, user_id
+    )
+    has_unpriced = await has_unpriced_personal_api_calls_today(
+        conn, user_id, day_start_utc, day_end_utc
+    )
+    return {
+        "conversation_usd": conversation_usd,
+        "journal_usd": journal_usd,
+        "total_usd": conversation_usd + journal_usd,
+        "has_unpriced": has_unpriced,
+    }
 

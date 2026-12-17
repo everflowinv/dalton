@@ -36,7 +36,12 @@ _LIVE_FLAG = """
 
 
 @asynccontextmanager
-async def connection_change(user_id: str, provider: str):
+async def connection_change(
+    user_id: str,
+    provider: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+):
     """Hold one connection's writer lock, so a sign-in's save and a disconnect
     queue rather than interleave: a disconnect landing between a save's claim
     and its write would delete nothing, and the write would bring the
@@ -46,13 +51,13 @@ async def connection_change(user_id: str, provider: str):
     Writes made inside pass the yielded connection (``conn=``); the cached
     ``has_any_oauth_token`` is dropped once they commit.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): lock the team credential holder's row
+    target_user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): lock the explicit owner or team credential holder's row
     async with get_db_connection() as conn, conn.transaction():
         await conn.execute(
-            "SELECT pg_advisory_xact_lock(%s)", (advisory_key("OAUTH", user_id, provider),)
+            "SELECT pg_advisory_xact_lock(%s)", (advisory_key("OAUTH", target_user_id, provider),)
         )
         yield conn
-    await invalidate_oauth_active_cache(user_id)
+    await invalidate_oauth_active_cache(target_user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
 
 
 @asynccontextmanager
@@ -74,6 +79,8 @@ async def upsert_oauth_tokens(
     plan_type: Optional[str] = None,
     expires_at: Optional[datetime] = None,
     conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> None:
     """Insert or update OAuth tokens for a provider (encrypted).
 
@@ -82,8 +89,8 @@ async def upsert_oauth_tokens(
     """
     actor_user_id = user_id
     enc_key = get_encryption_key()
-    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth upsert
-        user_id = await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(standalone-core): pin team holder and admin role inside OAuth write transaction
+    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth upsert
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(personal-credentials): direct owner upsert or pin team holder/admin role
         async with db.cursor() as cur:
             await cur.execute(
                 f"""
@@ -117,7 +124,7 @@ async def upsert_oauth_tokens(
             )
     # A lock holder drops it once its transaction commits.
     if conn is None:
-        await invalidate_oauth_active_cache(user_id)
+        await invalidate_oauth_active_cache(user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
 
 
 async def replace_refreshed_tokens(
@@ -171,7 +178,11 @@ async def replace_refreshed_tokens(
 
 
 async def get_oauth_tokens(
-    user_id: str, provider: str, *, conn=None
+    user_id: str,
+    provider: str,
+    *,
+    conn=None,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> Optional[Dict[str, Any]]:
     """
     Get decrypted OAuth tokens for a provider, on ``conn`` where a caller
@@ -181,7 +192,7 @@ async def get_oauth_tokens(
         {access_token, refresh_token, account_id, email, plan_type, expires_at,
         updated_at, needs_reauth_at, last_error_code} or None if not found.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read team credential holder tokens
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read explicit owner or team credential holder tokens
     enc_key = get_encryption_key()
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -207,11 +218,17 @@ async def get_oauth_tokens(
             return row
 
 
-async def delete_oauth_tokens(user_id: str, provider: str, conn=None) -> None:
+async def delete_oauth_tokens(
+    user_id: str,
+    provider: str,
+    conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> None:
     """Remove OAuth tokens for a provider."""
     actor_user_id = user_id
-    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth delete
-        user_id = await resolve_credential_write_holder(actor_user_id, conn=db, for_disconnect=True)  # DALTON-HOOK(standalone-core): pin team holder and admin role inside OAuth delete transaction
+    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth delete
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db, for_disconnect=True)  # DALTON-HOOK(personal-credentials): direct owner delete or pin team holder/admin role
         async with db.cursor() as cur:
             await cur.execute(
                 "DELETE FROM user_oauth_tokens WHERE user_id = %s AND provider = %s",
@@ -222,11 +239,15 @@ async def delete_oauth_tokens(user_id: str, provider: str, conn=None) -> None:
             )
     # A lock holder drops it once its transaction commits.
     if conn is None:
-        await invalidate_oauth_active_cache(user_id)
+        await invalidate_oauth_active_cache(user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
 
 
 async def get_oauth_connection(
-    user_id: str, provider: str
+    user_id: str,
+    provider: str,
+    *,
+    conn=None,  # DALTON-HOOK(personal-credentials)
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> Optional[Dict[str, Any]]:
     """The stored connection without its tokens (no decryption), or None.
 
@@ -234,9 +255,9 @@ async def get_oauth_connection(
         {account_id, email, plan_type, expires_at, needs_reauth_at,
         last_error_code}
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): check team credential holder status
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): check explicit owner or team credential holder status
+    async with get_db_connection(conn) as db_conn:  # DALTON-HOOK(personal-credentials): reuse caller's connection when given
+        async with db_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT account_id, email, plan_type, expires_at, updated_at,"""  # DALTON-HOOK(quota-exhaustion): expose updated_at for credential_identity cooldown key parity
@@ -428,11 +449,15 @@ async def has_any_oauth_token(user_id: str) -> bool:
     return result
 
 
-async def invalidate_oauth_active_cache(user_id: str) -> None:
+async def invalidate_oauth_active_cache(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> None:
     """Delete the cached ``has_any_oauth_token`` result so the next call hits
     the DB. Fails open: a write that landed is never reported as failed
     because Redis was not there to hear of it."""
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): invalidate cache for team credential holder
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): invalidate cache for explicit owner or team credential holder
     from src.utils.cache.redis_cache import get_cache_client
 
     try:

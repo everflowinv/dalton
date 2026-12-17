@@ -18,14 +18,40 @@ import logging
 import threading
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, NoReturn
+from typing import Any, AsyncIterator, Literal, NoReturn
 
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 
+from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID, is_company_system_user
 from src.dalton.settings import is_dalton_auth_enabled
 
 logger = logging.getLogger(__name__)
+
+TEAM_CREDENTIAL_OWNER_ID: str = COMPANY_SYSTEM_USER_ID
+
+CredentialScope = Literal["personal", "team"]
+CREDENTIAL_SCOPE_PERSONAL: CredentialScope = "personal"
+CREDENTIAL_SCOPE_TEAM: CredentialScope = "team"
+VALID_CREDENTIAL_SCOPES: frozenset[str] = frozenset(
+    {CREDENTIAL_SCOPE_PERSONAL, CREDENTIAL_SCOPE_TEAM}
+)
+
+
+def validate_credential_scope(scope: str) -> CredentialScope:
+    """Strictly validate a credential scope string (only ``'personal'`` or ``'team'``)."""
+    if not isinstance(scope, str):
+        raise ValueError(
+            f"Invalid credential_scope={scope!r}; expected 'personal' or 'team'"
+        )
+    cleaned = scope.strip().lower()
+    if cleaned == CREDENTIAL_SCOPE_PERSONAL:
+        return CREDENTIAL_SCOPE_PERSONAL
+    if cleaned == CREDENTIAL_SCOPE_TEAM:
+        return CREDENTIAL_SCOPE_TEAM
+    raise ValueError(
+        f"Invalid credential_scope={scope!r}; expected 'personal' or 'team'"
+    )
 
 _holder_lkg_lock = threading.RLock()
 _last_good: tuple[bool, str | None] = (False, None)
@@ -295,6 +321,39 @@ def get_team_credential_holder_id(*, use_lkg: bool = True) -> str | None:
         raise HTTPException(
             status_code=503, detail=TEAM_CREDENTIAL_DB_UNAVAILABLE_DETAIL
         ) from exc
+
+
+def get_team_credential_owner_id() -> str | None:
+    """Return the fixed team credential owner ID in multi-user mode, or ``None`` in single-user mode.
+
+    Preparation for Step 2: multi-user deployments store team-shared credentials
+    under ``TEAM_CREDENTIAL_OWNER_ID`` (``COMPANY_SYSTEM_USER_ID``), while
+    single-user ``oss`` mode keeps ``None``.
+    """
+    if not is_dalton_auth_enabled():
+        return None
+    return TEAM_CREDENTIAL_OWNER_ID
+
+
+def credential_check_user_ids(
+    user_id: str | None,
+    *,
+    team_owner_id: str | None = None,
+) -> list[str]:
+    """Return ordered, deduplicated user IDs to check for credentials (actor first, then team owner)."""
+    resolved_team = (
+        team_owner_id if team_owner_id is not None else get_team_credential_owner_id()
+    )
+    uid = str(user_id or "").strip()
+    team_uid = str(resolved_team or "").strip()
+    if not uid or is_company_system_user(uid):
+        if team_uid:
+            return [team_uid]
+        return [uid] if uid else []
+    ids = [uid]
+    if team_uid and team_uid != uid:
+        ids.append(team_uid)
+    return ids
 
 
 def is_team_credential_sharing_enabled() -> bool:
@@ -575,11 +634,14 @@ def enforce_shared_byok_endpoint_policy(
     holder_custom_provider_config: Mapping[str, Any] | None = None,
     require_holder_custom_provider: bool = False,
     holding_provider: str | None = None,
+    credential_scope: str | None = None,
 ) -> None:
     """Reject custom endpoint/connection/header overrides when using a team-shared BYOK key.
 
-    No-op when team sharing is disabled or ``user_id`` is the credential holder itself.
-    When ``credential_user_id(user_id) != user_id``:
+    No-op when team sharing is disabled or ``user_id`` is the credential holder itself
+    (or when ``credential_scope`` is explicitly ``"personal"``).
+    When ``credential_scope == "team"`` or (when ``credential_scope is None``)
+    ``credential_user_id(user_id) != user_id``:
     1. Rejects any ``ENDPOINT_PARAM_KEYS``, ``CONNECTION_PARAM_KEYS``,
        ``VERTEX_PARAM_KEYS``, or routing-altering headers (including under
        ``model_kwargs``) in ``custom_config["parameters"]``.
@@ -593,7 +655,10 @@ def enforce_shared_byok_endpoint_policy(
        ``byok_config["base_url"]`` or ``manifest_base_url`` (from the holder's
        parent provider or the manifest default).
     """
-    if not uses_shared_team_credential(user_id):
+    if credential_scope is None:
+        if not uses_shared_team_credential(user_id):
+            return
+    elif validate_credential_scope(credential_scope) != CREDENTIAL_SCOPE_TEAM:
         return
 
     if custom_config is not None:

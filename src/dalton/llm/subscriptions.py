@@ -11,6 +11,7 @@ code can tell a live key from an invalidated or legacy row.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -121,3 +122,16 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             lock_ttl_ms=int(XAI_REFRESH_LOCK_TTL_MS),
         ),
     ]
+
+
+def dalton_owner_subscription_validator(
+    provider: str,
+) -> Optional[Callable[..., Awaitable[Optional[dict[str, Any]]]]]:
+    """Return the explicit-owner token validator for a Dalton subscription that uses
+    a non-refreshable protocol (e.g. Muse), or ``None`` for standard refreshable lines."""
+    from .providers.muse.oauth import MUSE_PROVIDER, get_valid_token_for_owner
+
+    validators: dict[str, Callable[..., Awaitable[Optional[dict[str, Any]]]]] = {
+        MUSE_PROVIDER: get_valid_token_for_owner,
+    }
+    return validators.get(provider)

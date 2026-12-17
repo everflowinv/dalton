@@ -70,7 +70,7 @@ async def test_key_under_variant_slug_uses_own_coding_endpoint():
         patch("src.llms.llm.LLM.get_model_config", return_value=mc),
         patch(
             f"{DB_KEYS}.get_byok_configs_for_providers",
-            new_callable=AsyncMock,
+            autospec=True,  # DALTON-HOOK(personal-credentials)
             return_value={"vendor-x-coding": {"api_key": "k", "base_url": None}},
         ),
         patch("src.llms.llm.create_llm", return_value=mock_llm) as mock_create,
@@ -159,10 +159,11 @@ async def test_cache_miss_falls_back_to_direct_lookup():
     mc = _mock_mc()
     # Cache has the parent recorded-absent but NOT the variant slug.
     cache = {"vendor-x": None}
-    direct = AsyncMock(
+    with patch(
+        f"{DB_KEYS}.get_byok_configs_for_providers",
+        autospec=True,  # DALTON-HOOK(personal-credentials)
         return_value={"vendor-x-coding": {"api_key": "k", "base_url": None}},
-    )
-    with patch(f"{DB_KEYS}.get_byok_configs_for_providers", direct):
+    ) as direct:
         byok_config, holding = await walk_byok_candidates(
             "u", "vendor-x-coding", mc, _byok_cache=cache,
         )
@@ -330,7 +331,7 @@ async def test_resolver_pairs_a_key_only_with_the_credential_that_issued_it(
     mc = _config_over(SEPARATE_FAMILY)
     mc.llm_config = {model_provider: {"provider": model_provider}}
 
-    async def fetch(user_id, providers):
+    async def fetch(user_id, providers, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         return {
             p: {"api_key": f"key-{p}", "base_url": saved_url}
             for p in providers if p == held_under
@@ -340,7 +341,7 @@ async def test_resolver_pairs_a_key_only_with_the_credential_that_issued_it(
     with (
         _no_custom_model(),
         patch("src.llms.llm.LLM.get_model_config", return_value=mc),
-        patch(f"{DB_KEYS}.get_byok_configs_for_providers", side_effect=fetch),
+        patch(f"{DB_KEYS}.get_byok_configs_for_providers", autospec=True, side_effect=fetch),
         patch("src.llms.llm.create_llm", return_value=mock_llm) as mock_create,
     ):
         result = await resolve_byok_llm_client("u", model_provider, True)
@@ -366,7 +367,7 @@ async def test_a_custom_model_follows_a_separate_credential_to_its_own_endpoint(
 
     mc = _config_over(SEPARATE_FAMILY)
 
-    async def fetch(user_id, providers):
+    async def fetch(user_id, providers, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         return {
             p: {"api_key": "key-coding", "base_url": None}
             for p in providers if p == "vendor-y-coding"
@@ -377,7 +378,7 @@ async def test_a_custom_model_follows_a_separate_credential_to_its_own_endpoint(
             clients.user_models, "get_custom_provider_config",
             new=AsyncMock(return_value=None),
         ),
-        patch(f"{DB_KEYS}.get_byok_configs_for_providers", side_effect=fetch),
+        patch(f"{DB_KEYS}.get_byok_configs_for_providers", autospec=True, side_effect=fetch),
     ):
         byok, base_url, custom, _ = await clients._resolve_custom_model_byok(
             "u", "my-model", {"name": "my-model", "provider": "vendor-y"}, mc,
@@ -398,7 +399,7 @@ async def test_prefetch_reads_what_the_walk_inspects():
     mc = _config_over(SEPARATE_FAMILY)
     asked: list[list[str]] = []
 
-    async def fetch(user_id, providers):
+    async def fetch(user_id, providers, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         asked.append(list(providers))
         return {}
 
@@ -410,7 +411,7 @@ async def test_prefetch_reads_what_the_walk_inspects():
             clients.user_models, "classify_model",
             new=AsyncMock(return_value=(clients.ModelSource.SYSTEM, {"provider": "vendor-y"})),
         ),
-        patch(f"{DB_KEYS}.get_byok_configs_for_providers", side_effect=fetch),
+        patch(f"{DB_KEYS}.get_byok_configs_for_providers", autospec=True, side_effect=fetch),
     ):
         cache = await clients._prefetch_byok_cache("u", config, "vendor-y", {}, [])
         found = await clients.walk_byok_candidates("u", "vendor-y", mc, _byok_cache=cache)

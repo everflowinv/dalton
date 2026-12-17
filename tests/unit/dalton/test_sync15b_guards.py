@@ -510,8 +510,8 @@ class TestMigrationHeads:
         assert rev_155 is not None and rev_155.down_revision == "154"
 
         dalton_dir = ScriptDirectory(str(REPO_ROOT / "src" / "dalton" / "migrations"))
-        assert dalton_dir.get_heads() == ["d086"]
-        assert dalton_dir.get_revision("d086").down_revision == "d085"
+        assert dalton_dir.get_heads() == ["d087"]
+        assert dalton_dir.get_revision("d087").down_revision == "d086"
         assert dalton_dir.get_revision("d085").down_revision == "d084"
         assert dalton_dir.get_revision("d084").down_revision == "d083"
         assert dalton_dir.get_revision("d083").down_revision == "d082"

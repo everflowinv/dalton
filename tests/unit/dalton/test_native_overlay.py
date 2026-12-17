@@ -1259,7 +1259,13 @@ async def test_glm_coding_plan_only_accepts_own_key(
     # Case 1: Parent z-ai-cn has BYOK key, z-ai-cn-coding has none, env is unset -> no client / unconfigured
     monkeypatch.delenv("ZAI_CN_CODING_API_KEY", raising=False)
 
-    async def _byok_only_parent(user_id: str, providers: list[str]) -> dict:
+    async def _byok_only_parent(
+        user_id: str,
+        providers: list[str],
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict:
         store = {"z-ai-cn": {"api_key": parent_token, "base_url": None}}
         return {p: store[p] for p in providers if p in store}
 
@@ -1288,7 +1294,13 @@ async def test_glm_coding_plan_only_accepts_own_key(
         create_llm("glm-5.3-plan")
 
     # Case 2: z-ai-cn-coding has its own BYOK key -> uses its own BYOK key
-    async def _byok_own_and_parent(user_id: str, providers: list[str]) -> dict:
+    async def _byok_own_and_parent(
+        user_id: str,
+        providers: list[str],
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict:
         store = {
             "z-ai-cn": {"api_key": parent_token, "base_url": None},
             "z-ai-cn-coding": {"api_key": own_byok_token, "base_url": None},
