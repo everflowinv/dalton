@@ -47,6 +47,7 @@ from src.dalton.data_jobs.runner_wrapper import (
 from src.dalton.data_jobs.safe_fs import SafeFsError
 from src.dalton.data_jobs.scheduler import build_data_task_notify_automation
 from src.dalton.database.channel_gateway import (
+    _delivery_attempt,
     _lock_weixin_account_for_key_share_in_tx,
     _verify_group_target_deliverable,
 )
@@ -1848,6 +1849,7 @@ async def authorize_and_claim_data_task_delivery(
                             "message": "Weixin reply token is not activated yet; send any message to your bot first.",
                         }
 
+                next_attempt = _delivery_attempt(existing) + 1
                 if auth.platform == "weixin":
                     await cur.execute(
                         """
@@ -1855,15 +1857,16 @@ async def authorize_and_claim_data_task_delivery(
                             delivery_key, kind, user_id, thread_id, run_id, execution_id,
                             is_current, has_non_empty_text, platform, target_address,
                             status, total_chunks, sent_chunks, platform_message_ids,
-                            files_status,
+                            files_status, delivery_attempt,
                             weixin_account_id, weixin_bot_id, weixin_bot_generation, weixin_recipient_id,
                             created_at, updated_at
                         )
-                        VALUES (%s, 'data_task', %s, NULL, %s, %s::uuid, FALSE, %s, %s, %s, 'in_flight', %s, 0, '[]'::jsonb, '[]'::jsonb, %s::uuid, %s, %s, %s, NOW(), NOW())
+                        VALUES (%s, 'data_task', %s, NULL, %s, %s::uuid, FALSE, %s, %s, %s, 'in_flight', %s, 0, '[]'::jsonb, '[]'::jsonb, 1, %s::uuid, %s, %s, %s, NOW(), NOW())
                         ON CONFLICT (delivery_key) DO UPDATE SET
                             user_id = EXCLUDED.user_id,
                             status = 'in_flight',
                             total_chunks = EXCLUDED.total_chunks,
+                            delivery_attempt = %s,
                             weixin_account_id = EXCLUDED.weixin_account_id,
                             weixin_bot_id = EXCLUDED.weixin_bot_id,
                             weixin_bot_generation = EXCLUDED.weixin_bot_generation,
@@ -1885,6 +1888,7 @@ async def authorize_and_claim_data_task_delivery(
                             wx_bot_id,
                             wx_bot_gen,
                             wx_recipient_id,
+                            next_attempt,
                         ),
                     )
                 else:
@@ -1894,12 +1898,13 @@ async def authorize_and_claim_data_task_delivery(
                             delivery_key, kind, user_id, thread_id, run_id, execution_id,
                             is_current, has_non_empty_text, platform, target_address,
                             status, total_chunks, sent_chunks, platform_message_ids,
-                            files_status, created_at, updated_at
+                            files_status, delivery_attempt, created_at, updated_at
                         )
-                        VALUES (%s, 'data_task', %s, NULL, %s, %s::uuid, FALSE, %s, %s, %s, 'in_flight', %s, 0, '[]'::jsonb, '[]'::jsonb, NOW(), NOW())
+                        VALUES (%s, 'data_task', %s, NULL, %s, %s::uuid, FALSE, %s, %s, %s, 'in_flight', %s, 0, '[]'::jsonb, '[]'::jsonb, 1, NOW(), NOW())
                         ON CONFLICT (delivery_key) DO UPDATE SET
                             status = 'in_flight',
                             total_chunks = EXCLUDED.total_chunks,
+                            delivery_attempt = %s,
                             error_code = NULL,
                             error_message = NULL,
                             updated_at = NOW()
@@ -1913,6 +1918,7 @@ async def authorize_and_claim_data_task_delivery(
                             auth.platform,
                             auth.canonical_target_address,
                             int(total_chunks or 0),
+                            next_attempt,
                         ),
                     )
 
@@ -1921,6 +1927,7 @@ async def authorize_and_claim_data_task_delivery(
                     "recipient_id": auth.recipient_id,
                     "platform": auth.platform,
                     "target_address": auth.canonical_target_address,
+                    "delivery_attempt": next_attempt,
                     "is_current": False,
                     "home_workspace_id": get_home_workspace_id(auth.owner_user_id),
                     "weixin_context_token": wx_ctx_token,
