@@ -186,6 +186,16 @@ def build_tool_signature_registry(*, is_automation_turn: bool = False) -> dict[s
         "resume",
         "tool_call_id",
     }
+    # Subagent tool (`Task`, src/harness/agent/middleware/background_subagent/subagent.py).
+    registry["Task"] = {
+        "description",
+        "prompt",
+        "subagent_type",
+        "action",
+        "task_id",
+        "model",
+        "effort",
+    }
 
     # 6. Batch 3b & Batch 4 split research connectors from their real MCP `list_tools()` schemas.
     from src.dalton.capabilities import CapabilityId

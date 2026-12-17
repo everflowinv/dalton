@@ -4413,6 +4413,9 @@ async def _default_assist_extract_facts(
     return out
 
 
+_AUDIT_MD_MAX_MATCH_SAMPLES = 30
+
+
 def _render_audit_md(report: dict[str, Any]) -> str:
     counts = report["counts"]
     lines = [
@@ -4434,6 +4437,8 @@ def _render_audit_md(report: dict[str, Any]) -> str:
         lines.append(f"- **重叠期对账行（已跳过逐格核验）**：{', '.join(report['skipped_reconciliation_rows'])}")
     items = report.get("items") or []
     pm_items = [it for it in items if isinstance(it, Mapping) and it.get("verdict") == "POSSIBLE_MISMATCH"]
+    match_items = [it for it in items if isinstance(it, Mapping) and it.get("verdict") == "MATCH"]
+    missing_cnt = sum(1 for it in items if isinstance(it, Mapping) and it.get("verdict") == "MISSING_EVIDENCE")
     if pm_items:
         lines.extend(["", "## 待核对差异明细（POSSIBLE_MISMATCH）"])
         for it in pm_items:
@@ -4446,10 +4451,15 @@ def _render_audit_md(report: dict[str, Any]) -> str:
             "|---|---|---|---:|---:|---|---|---|",
         ]
     )
+    shown_items = [*pm_items, *match_items[:_AUDIT_MD_MAX_MATCH_SAMPLES]]
     if not items:
         lines.append("| - | - | 无待核验历史实数格 | - | - | MISSING_EVIDENCE | - | 本轮未检测到需核验的历史实数格 |")
+    elif not shown_items:
+        lines.append(
+            f"| - | - | 无命中项（全部为 MISSING_EVIDENCE） | - | - | MISSING_EVIDENCE | - | 共 {missing_cnt} 项缺证据，完整明细见 model-audit.json |"
+        )
     else:
-        for it in items:
+        for it in shown_items:
             exp_s = f"{it['expected_value']:,.2f}" if it.get("expected_value") is not None else "N/A"
             mod_s = f"{it['model_value']:,.2f}"
             verdict = it["verdict"]
@@ -4460,6 +4470,16 @@ def _render_audit_md(report: dict[str, Any]) -> str:
             lines.append(
                 f"| `{it['sheet']}!{it['cell']}` | {it['period']} | {it['label']} | {mod_s} | {exp_s} | {verdict} | {cite_s} | {detail} |"
             )
+    omitted_notes: list[str] = []
+    if len(match_items) > _AUDIT_MD_MAX_MATCH_SAMPLES:
+        omitted_notes.append(
+            f"其余 {len(match_items) - _AUDIT_MD_MAX_MATCH_SAMPLES} 条 MATCH 抽样已省略"
+        )
+    if missing_cnt > 0:
+        omitted_notes.append(f"MISSING_EVIDENCE 共 {missing_cnt} 项已省略逐行明细")
+    if omitted_notes:
+        lines.append("")
+        lines.append(f"> {'；'.join(omitted_notes)}，完整明细见 `model-audit.json`。")
     lines.append("")
     return "\n".join(lines)
 

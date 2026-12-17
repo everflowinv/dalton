@@ -46,6 +46,7 @@ import model_fingerprint  # noqa: E402
 import model_readable  # noqa: E402
 import model_style  # noqa: E402
 import model_xlsx_hooks  # noqa: E402
+import report_meta  # noqa: E402
 
 _EXCEL_ERRORS = (
     "#DIV/0!", "#REF!", "#NAME?", "#VALUE!", "#N/A",
@@ -763,6 +764,19 @@ _COMPARISON_LABEL_RE = re.compile(
 def _is_meta_sheet(sheet_name: str) -> bool:
     low = sheet_name.lower()
     return any(k in low for k in ("readme", "changelog"))
+
+
+def _is_guidance_sheet_name(name: str) -> bool:
+    low = str(name or "").lower()
+    return "guidance" in low or "指引" in low
+
+
+def _segment_member_rows(seg_rows: list[Any], extra_row: Any = None) -> set[int]:
+    """Collect segment member row indices together with an optional unallocated/elimination row."""
+    members = {int(r) for r in seg_rows}
+    if extra_row is not None:
+        members.add(int(extra_row))
+    return members
 
 
 def _has_text_comparison_result(c_cell: dict[str, Any]) -> bool:
@@ -1959,10 +1973,12 @@ def run_checks(
 
     # C02 Period coverage, historical actual preservation & forecast sequence continuity
     ordered_target_sheets = [s for s in cand_order if s in target_sheets]
-    # Primary forecast sheet: single sheet via model_basis._select_target_model_sheet
-    primary_forecast_sheet = model_basis._select_target_model_sheet(cand_fp, tk)
+    # Primary forecast sheet: same choice as the review table (skips guidance /
+    # helper sheets, prefers the sheet carrying P&L anchors).
+    primary_forecast_sheet = _select_primary_pl_sheet(cand_fp, tk)
     wb_earliest_act_ann: int | None = None
     wb_earliest_act_q: tuple[int, int] | None = None
+    period_axis_sheets: set[str] = set()
     for sh_name in ordered_target_sheets:
         b_sh = (base_fp.get("sheets") or {}).get(sh_name)
         c_sh = (cand_fp.get("sheets") or {}).get(sh_name)
@@ -2038,6 +2054,7 @@ def run_checks(
             and "consensus" not in sh_name.lower()
         )
         if has_period_axis:
+            period_axis_sheets.add(sh_name)
             raw_fy_mo = c_axis.get("fiscal_year_end_month")
             is_dec_fy = isinstance(raw_fy_mo, int) and not isinstance(raw_fy_mo, bool) and raw_fy_mo == 12
             c_fy_mo = int(raw_fy_mo) if (isinstance(raw_fy_mo, int) and not isinstance(raw_fy_mo, bool)) else 12
@@ -3148,6 +3165,33 @@ def run_checks(
                 return "missing_evidence"
         return "actionable"
 
+    _mapped_base_cells_cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _get_mapped_base_cells(sh: str) -> dict[str, dict[str, Any]]:
+        cached = _mapped_base_cells_cache.get(sh)
+        if cached is not None:
+            return cached
+        b_sh_loc = (base_fp.get("sheets") or {}).get(sh)
+        mapped: dict[str, dict[str, Any]] = {}
+        if b_sh_loc:
+            for old_c, bc in (b_sh_loc.get("cells") or {}).items():
+                nc = model_edit.map_coord_str(cm, sh, old_c)
+                if nc:
+                    mapped[nc.upper()] = bc
+        _mapped_base_cells_cache[sh] = mapped
+        return mapped
+
+    def _cell_num(cells_map: dict[str, dict[str, Any]], col_l: str, row_idx: int | None) -> float | None:
+        if row_idx is None:
+            return None
+        v = cells_map.get(f"{col_l}{row_idx}", {}).get("cached_value")
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def _sheet_row_note(cells_map: dict[str, dict[str, Any]], note_col: Any, row_idx: int | None) -> str:
+        if row_idx is None or note_col is None:
+            return ""
+        return str(cells_map.get(f"{get_column_letter(int(note_col))}{row_idx}", {}).get("cached_value") or "").strip()
+
     for sh_name in target_sheets:
         if not sh_name.lower().startswith("model"):
             continue
@@ -3163,24 +3207,13 @@ def run_checks(
         sh_tcols = touched_cols.get(sh_name, set())
 
         b_sh_m = (base_fp.get("sheets") or {}).get(sh_name)
-        b_cells_m: dict[str, dict[str, Any]] = {}
-        if b_sh_m:
-            for old_c, bc in (b_sh_m.get("cells") or {}).items():
-                nc = model_edit.map_coord_str(cm, sh_name, old_c)
-                if nc:
-                    b_cells_m[nc.upper()] = bc
+        b_cells_m = _get_mapped_base_cells(sh_name)
 
         def _val(col_l: str, row_idx: int | None) -> float | None:
-            if row_idx is None:
-                return None
-            v = c_cells.get(f"{col_l}{row_idx}", {}).get("cached_value")
-            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+            return _cell_num(c_cells, col_l, row_idx)
 
         def _b_val(col_l: str, row_idx: int | None) -> float | None:
-            if row_idx is None:
-                return None
-            v = b_cells_m.get(f"{col_l}{row_idx}", {}).get("cached_value")
-            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+            return _cell_num(b_cells_m, col_l, row_idx)
 
         # --- C09 Balance Sheet ---
         ta_r = anchors.get("total_assets_row")
@@ -3231,9 +3264,7 @@ def run_checks(
         ]
 
         def _row_note(row_idx: int | None) -> str:
-            if row_idx is None or note_col_m is None:
-                return ""
-            return str(c_cells.get(f"{get_column_letter(int(note_col_m))}{row_idx}", {}).get("cached_value") or "").strip()
+            return _sheet_row_note(c_cells, note_col_m, row_idx)
 
         if ec_r is not None and bsc_r is not None:
             for col_l, cinfo in c_cols.items():
@@ -3424,91 +3455,6 @@ def run_checks(
                             sheet=sh_name, cell=f"{ann_col}{r_idx}",
                         )
 
-        # --- C11 Group == Segments + Unallocated & Eliminations (Operating Profit & Segment Revenue) ---
-        grp_op_r = anchors.get("operating_income_row")
-        seg_op_rows = list(anchors.get("segment_op_rows") or [])
-        seg_unalloc_r = anchors.get("segment_unalloc_row")
-        grp_rev_r = anchors.get("total_revenue_row")
-        seg_rev_rows = list(anchors.get("segment_rev_rows") or [])
-        seg_rev_elim_r = anchors.get("segment_rev_elim_row")
-
-        if not seg_op_rows and not seg_rev_rows:
-            _add_finding(findings, "C11", "not_applicable", f"No segment reporting rows on {sh_name!r}", sheet=sh_name)
-        else:
-            if seg_op_rows:
-                if grp_op_r is None:
-                    _add_finding(findings, "C11", "missing_evidence", f"Missing Group Operating Income anchor on {sh_name!r}", sheet=sh_name)
-                else:
-                    for col_l, cinfo in c_cols.items():
-                        if cinfo.get("kind") not in ("annual", "quarter"):
-                            continue
-                        g_op = _val(col_l, grp_op_r)
-                        s_vals = [_val(col_l, sr) for sr in seg_op_rows]
-                        if g_op is None or any(v is None for v in s_vals):
-                            continue
-                        unalloc = _val(col_l, seg_unalloc_r) if seg_unalloc_r is not None else 0.0
-                        seg_sum = sum(float(v) for v in s_vals if v is not None) + float(unalloc or 0.0)
-                        tol = _unit_tolerance(unit_scale, g_op)
-                        cand_diff = g_op - seg_sum
-                        if abs(cand_diff) > tol:
-                            if _has_reconcile_note(_row_note(grp_op_r)):
-                                continue
-                            b_g_op = _b_val(col_l, grp_op_r)
-                            b_s_vals = [_b_val(col_l, sr) for sr in seg_op_rows]
-                            if b_g_op is not None and all(v is not None for v in b_s_vals):
-                                b_unalloc = _b_val(col_l, seg_unalloc_r) if seg_unalloc_r is not None else 0.0
-                                b_seg_sum = sum(float(v) for v in b_s_vals if v is not None) + float(b_unalloc or 0.0)
-                                base_diff: float | None = b_g_op - b_seg_sum
-                                b_tol = _unit_tolerance(unit_scale, b_g_op)
-                            else:
-                                base_diff = None
-                                b_tol = tol
-                            op_parts = [(sh_name, f"{col_l}{grp_op_r}")] + [(sh_name, f"{col_l}{sr}") for sr in seg_op_rows]
-                            if seg_unalloc_r is not None:
-                                op_parts.append((sh_name, f"{col_l}{seg_unalloc_r}"))
-                            sev = _classify_discrepancy(cand_diff, base_diff, tol, b_tol, participating_cells=op_parts)
-                            suffix = " (recalc failed; cached formula value is stale)" if sev == "missing_evidence" else ""
-                            _add_finding(
-                                findings, "C11", sev,
-                                f"Group vs Segment Operating Profit disconnect at {sh_name}!{col_l}{grp_op_r}: Group={g_op:.2f} vs Segments+Unalloc={seg_sum:.2f} (diff={cand_diff:+.2f}){suffix}",
-                                sheet=sh_name, cell=f"{col_l}{grp_op_r}",
-                            )
-            if seg_rev_rows and grp_rev_r is not None:
-                for col_l, cinfo in c_cols.items():
-                    if cinfo.get("kind") not in ("annual", "quarter"):
-                        continue
-                    g_rev = _val(col_l, grp_rev_r)
-                    sr_vals = [_val(col_l, sr) for sr in seg_rev_rows]
-                    if g_rev is None or any(v is None for v in sr_vals):
-                        continue
-                    rev_elim = _val(col_l, seg_rev_elim_r) if seg_rev_elim_r is not None else 0.0
-                    seg_rev_sum = sum(float(v) for v in sr_vals if v is not None) + float(rev_elim or 0.0)
-                    tol = _unit_tolerance(unit_scale, g_rev)
-                    cand_diff = g_rev - seg_rev_sum
-                    if abs(cand_diff) > tol:
-                        if _has_reconcile_note(_row_note(grp_rev_r)):
-                            continue
-                        b_g_rev = _b_val(col_l, grp_rev_r)
-                        b_sr_vals = [_b_val(col_l, sr) for sr in seg_rev_rows]
-                        if b_g_rev is not None and all(v is not None for v in b_sr_vals):
-                            b_elim = _b_val(col_l, seg_rev_elim_r) if seg_rev_elim_r is not None else 0.0
-                            b_seg_rev_sum = sum(float(v) for v in b_sr_vals if v is not None) + float(b_elim or 0.0)
-                            base_diff = b_g_rev - b_seg_rev_sum
-                            b_tol = _unit_tolerance(unit_scale, b_g_rev)
-                        else:
-                            base_diff = None
-                            b_tol = tol
-                        rev_parts = [(sh_name, f"{col_l}{grp_rev_r}")] + [(sh_name, f"{col_l}{sr}") for sr in seg_rev_rows]
-                        if seg_rev_elim_r is not None:
-                            rev_parts.append((sh_name, f"{col_l}{seg_rev_elim_r}"))
-                        sev = _classify_discrepancy(cand_diff, base_diff, tol, b_tol, participating_cells=rev_parts)
-                        suffix = " (recalc failed; cached formula value is stale)" if sev == "missing_evidence" else ""
-                        _add_finding(
-                            findings, "C11", sev,
-                            f"Group vs Segment Revenue disconnect at {sh_name}!{col_l}{grp_rev_r}: Group={g_rev:.2f} vs Segments+Elim={seg_rev_sum:.2f} (diff={cand_diff:+.2f}){suffix}",
-                            sheet=sh_name, cell=f"{col_l}{grp_rev_r}",
-                        )
-
         # --- C12 Cash & Share rollforward ---
         bc_r, nc_r = anchors.get("beginning_cash_row"), anchors.get("net_change_cash_row")
         q_ordered = sorted(
@@ -3605,6 +3551,171 @@ def run_checks(
                                 f"Share rollforward broken at {sh_name}!{col_l}{es_r}: Beg({bs_v:.2f}) + Chg({chg_sum:+.2f}) != End({es_v:.2f}){suffix}",
                                 sheet=sh_name, cell=f"{col_l}{es_r}",
                             )
+
+    # --- C11 Group == Segments + Unallocated & Eliminations across ALL target period-axis sheets ---
+    for sh_name in ordered_target_sheets:
+        c_sh = (cand_fp.get("sheets") or {}).get(sh_name)
+        if not c_sh:
+            continue
+        is_model_sh = sh_name.lower().startswith("model")
+        if not is_model_sh and sh_name not in period_axis_sheets:
+            continue
+        c_axis = c_sh.get("period_axis") or {}
+        c_cols = c_axis.get("columns") or {}
+        anchors = c_sh.get("semantic_anchors") or {}
+        grp_op_r = anchors.get("operating_income_row")
+        seg_op_rows = list(anchors.get("segment_op_rows") or [])
+        seg_unalloc_r = anchors.get("segment_unalloc_row")
+        grp_rev_r = anchors.get("total_revenue_row")
+        seg_rev_rows = list(anchors.get("segment_rev_rows") or [])
+        seg_rev_elim_r = anchors.get("segment_rev_elim_row")
+
+        if not seg_op_rows and not seg_rev_rows:
+            if is_model_sh:
+                _add_finding(findings, "C11", "not_applicable", f"No segment reporting rows on {sh_name!r}", sheet=sh_name)
+            continue
+
+        unit_scale = float(c_axis.get("unit_scale") or 1.0)
+        c_cells = c_sh.get("cells") or {}
+        note_col_c11 = c_axis.get("source_note_col")
+        b_sh_c11 = (base_fp.get("sheets") or {}).get(sh_name)
+        b_cells_c11 = _get_mapped_base_cells(sh_name)
+        unmapped_update_sheet = (str(mode).strip().lower() != "build") and (b_sh_c11 is None)
+
+        sh_touched_c11 = touched_cells.get(sh_name, set())
+        sh_roll_cols_c11 = {
+            str(c).upper() for c in ((cm.get("rollover_actual_cols") or {}).get(sh_name) or ())
+        }
+        c11_legacy_examples: list[str] = []
+
+        def _c11_severity(
+            col_l: str,
+            cand_diff: float,
+            base_diff: float | None,
+            tol: float,
+            b_tol: float,
+            parts: list[tuple[str, str]],
+        ) -> str:
+            if unmapped_update_sheet:
+                return "baseline_legacy"
+            in_round_scope = (col_l.upper() in sh_roll_cols_c11) or any(
+                crd.upper() in sh_touched_c11 for _, crd in parts
+            )
+            if not in_round_scope and b_sh_c11 is not None:
+                in_round_scope = any(
+                    not _num_close(
+                        c_cells.get(crd.upper(), {}).get("cached_value"),
+                        b_cells_c11.get(crd.upper(), {}).get("cached_value"),
+                    )
+                    for _, crd in parts
+                )
+            if not in_round_scope:
+                return "baseline_legacy"
+            return _classify_discrepancy(cand_diff, base_diff, tol, b_tol, participating_cells=parts)
+
+        if seg_op_rows:
+            op_member_rows = _segment_member_rows(seg_op_rows, seg_unalloc_r)
+            if grp_op_r is None:
+                _add_finding(findings, "C11", "missing_evidence", f"Missing Group Operating Income anchor on {sh_name!r}", sheet=sh_name)
+            elif int(grp_op_r) in op_member_rows:
+                _add_finding(
+                    findings,
+                    "C11",
+                    "not_applicable",
+                    f"Group Operating Income anchor row {grp_op_r} overlaps segment/unallocated rows on {sh_name!r}; skipped",
+                    sheet=sh_name,
+                )
+            else:
+                for col_l, cinfo in c_cols.items():
+                    if cinfo.get("kind") not in ("annual", "quarter"):
+                        continue
+                    g_op = _cell_num(c_cells, col_l, grp_op_r)
+                    s_vals = [_cell_num(c_cells, col_l, sr) for sr in seg_op_rows]
+                    if g_op is None or any(v is None for v in s_vals):
+                        continue
+                    unalloc = _cell_num(c_cells, col_l, seg_unalloc_r) if seg_unalloc_r is not None else 0.0
+                    seg_sum = sum(float(v) for v in s_vals if v is not None) + float(unalloc or 0.0)
+                    tol = _unit_tolerance(unit_scale, g_op)
+                    cand_diff = g_op - seg_sum
+                    if abs(cand_diff) > tol:
+                        if _has_reconcile_note(_sheet_row_note(c_cells, note_col_c11, grp_op_r)):
+                            continue
+                        b_g_op = _cell_num(b_cells_c11, col_l, grp_op_r)
+                        b_s_vals = [_cell_num(b_cells_c11, col_l, sr) for sr in seg_op_rows]
+                        if b_g_op is not None and all(v is not None for v in b_s_vals):
+                            b_unalloc = _cell_num(b_cells_c11, col_l, seg_unalloc_r) if seg_unalloc_r is not None else 0.0
+                            b_seg_sum = sum(float(v) for v in b_s_vals if v is not None) + float(b_unalloc or 0.0)
+                            base_diff: float | None = b_g_op - b_seg_sum
+                            b_tol = _unit_tolerance(unit_scale, b_g_op)
+                        else:
+                            base_diff = None
+                            b_tol = tol
+                        op_parts = [(sh_name, f"{col_l}{grp_op_r}")] + [(sh_name, f"{col_l}{sr}") for sr in seg_op_rows]
+                        if seg_unalloc_r is not None:
+                            op_parts.append((sh_name, f"{col_l}{seg_unalloc_r}"))
+                        sev = _c11_severity(col_l, cand_diff, base_diff, tol, b_tol, op_parts)
+                        suffix = " (recalc failed; cached formula value is stale)" if sev == "missing_evidence" else ""
+                        _add_finding(
+                            findings, "C11", sev,
+                            f"Group vs Segment Operating Profit disconnect at {sh_name}!{col_l}{grp_op_r}: Group={g_op:.2f} vs Segments+Unalloc={seg_sum:.2f} (diff={cand_diff:+.2f}){suffix}",
+                            sheet=sh_name, cell=f"{col_l}{grp_op_r}",
+                        )
+                        if sev == "baseline_legacy":
+                            p_raw = str(cinfo.get("raw") or col_l)
+                            c11_legacy_examples.append(f"{col_l}{grp_op_r}({p_raw} OP差{cand_diff:+.1f})")
+        if seg_rev_rows and grp_rev_r is not None:
+            rev_member_rows = _segment_member_rows(seg_rev_rows, seg_rev_elim_r)
+            if int(grp_rev_r) in rev_member_rows:
+                _add_finding(
+                    findings,
+                    "C11",
+                    "not_applicable",
+                    f"Group Revenue anchor row {grp_rev_r} overlaps segment/elimination rows on {sh_name!r}; skipped",
+                    sheet=sh_name,
+                )
+            else:
+                for col_l, cinfo in c_cols.items():
+                    if cinfo.get("kind") not in ("annual", "quarter"):
+                        continue
+                    g_rev = _cell_num(c_cells, col_l, grp_rev_r)
+                    sr_vals = [_cell_num(c_cells, col_l, sr) for sr in seg_rev_rows]
+                    if g_rev is None or any(v is None for v in sr_vals):
+                        continue
+                    rev_elim = _cell_num(c_cells, col_l, seg_rev_elim_r) if seg_rev_elim_r is not None else 0.0
+                    seg_rev_sum = sum(float(v) for v in sr_vals if v is not None) + float(rev_elim or 0.0)
+                    tol = _unit_tolerance(unit_scale, g_rev)
+                    cand_diff = g_rev - seg_rev_sum
+                    if abs(cand_diff) > tol:
+                        if _has_reconcile_note(_sheet_row_note(c_cells, note_col_c11, grp_rev_r)):
+                            continue
+                        b_g_rev = _cell_num(b_cells_c11, col_l, grp_rev_r)
+                        b_sr_vals = [_cell_num(b_cells_c11, col_l, sr) for sr in seg_rev_rows]
+                        if b_g_rev is not None and all(v is not None for v in b_sr_vals):
+                            b_elim = _cell_num(b_cells_c11, col_l, seg_rev_elim_r) if seg_rev_elim_r is not None else 0.0
+                            b_seg_rev_sum = sum(float(v) for v in b_sr_vals if v is not None) + float(b_elim or 0.0)
+                            base_diff = b_g_rev - b_seg_rev_sum
+                            b_tol = _unit_tolerance(unit_scale, b_g_rev)
+                        else:
+                            base_diff = None
+                            b_tol = tol
+                        rev_parts = [(sh_name, f"{col_l}{grp_rev_r}")] + [(sh_name, f"{col_l}{sr}") for sr in seg_rev_rows]
+                        if seg_rev_elim_r is not None:
+                            rev_parts.append((sh_name, f"{col_l}{seg_rev_elim_r}"))
+                        sev = _c11_severity(col_l, cand_diff, base_diff, tol, b_tol, rev_parts)
+                        suffix = " (recalc failed; cached formula value is stale)" if sev == "missing_evidence" else ""
+                        _add_finding(
+                            findings, "C11", sev,
+                            f"Group vs Segment Revenue disconnect at {sh_name}!{col_l}{grp_rev_r}: Group={g_rev:.2f} vs Segments+Elim={seg_rev_sum:.2f} (diff={cand_diff:+.2f}){suffix}",
+                            sheet=sh_name, cell=f"{col_l}{grp_rev_r}",
+                        )
+                        if sev == "baseline_legacy":
+                            p_raw = str(cinfo.get("raw") or col_l)
+                            c11_legacy_examples.append(f"{col_l}{grp_rev_r}({p_raw} 收入差{cand_diff:+.1f})")
+        if c11_legacy_examples:
+            ex_s = "；".join(c11_legacy_examples[:2])
+            c11_notice = f"`{sh_name}` 分部合计不一致 {len(c11_legacy_examples)} 处（基线遗留，不进修改回路，例：{ex_s}）"
+            summary_notices.append(c11_notice)
+            optional_notices.append(c11_notice)
 
     # C13 fullCalcOnLoad, default-template empty-cache guard, exempt cells, baseline error comparison, downstream diffs & new circular references
     recalc_skipped = (recalc_st == "skipped")
@@ -5474,14 +5585,228 @@ def _direct_predecessor_audit_info(
     }
 
 
+_TREND_TABLE_MAX_ROWS = 12
+_TREND_TABLE_MAX_LINES = 15
+_TREND_TABLE_MAX_CHARS = 2500
+
+_REVIEW_BUNDLE_MAX_TOTAL_CHARS = 8000
+_REVIEW_BUNDLE_FILE_SPECS: tuple[tuple[str, str, int], ...] = (
+    ("model-review-pack.md", "模型审查摘录", 3800),
+    ("model-check.md", "格式与结构检查报告", 1900),
+    ("consensus-diff.md", "一致预期对照表", 1100),
+    ("model-audit.md", "历史数字核验摘要", 700),
+)
+
+
+def _select_primary_pl_sheet(cand_fp: dict[str, Any], ticker: str) -> str | None:
+    """Resolve primary P&L / forecast sheet strictly within the target company's non-guidance sheets."""
+    sheets_fp = cand_fp.get("sheets") or {}
+    target_set = _target_sheets_for_ticker(cand_fp, ticker) if ticker else set(sheets_fp.keys())
+    target_non_guidance = {s for s in target_set if not _is_guidance_sheet_name(s)}
+    if not target_non_guidance:
+        return None
+    filtered_order = [
+        e for e in (cand_fp.get("sheet_order") or [])
+        if str(e.get("name") or "") in target_non_guidance
+    ]
+    filtered_sheets = {k: v for k, v in sheets_fp.items() if k in target_non_guidance}
+    filtered_fp = {"sheet_order": filtered_order, "sheets": filtered_sheets}
+    pl_anchor_keys = ("total_revenue_row", "operating_income_row", "net_income_row", "eps_row")
+
+    def _has_pl_anchors(sh_name: str | None) -> bool:
+        if not sh_name or sh_name not in filtered_sheets:
+            return False
+        sh_d = filtered_sheets.get(sh_name)
+        if not isinstance(sh_d, dict):
+            return False
+        c_cols = (sh_d.get("period_axis") or {}).get("columns") or {}
+        if not any(m.get("kind") in ("annual", "quarter") for m in c_cols.values() if isinstance(m, dict)):
+            return False
+        anc = sh_d.get("semantic_anchors") or {}
+        return any(anc.get(k) is not None for k in pl_anchor_keys)
+
+    preferred = model_basis._select_target_model_sheet(filtered_fp, ticker or None)
+    if _has_pl_anchors(preferred):
+        return preferred
+
+    for entry in filtered_order:
+        sname = str(entry.get("name") or "")
+        if not sname or _is_meta_sheet(sname) or "consensus" in sname.lower():
+            continue
+        if _has_pl_anchors(sname):
+            return sname
+    return preferred if (preferred and preferred in filtered_sheets) else None
+
+
+def _fmt_trend_num(val: float) -> str:
+    return f"{val:,.2f}" if abs(val) < 100 else f"{val:,.1f}"
+
+
+def _extract_trend_table(cand_fp: dict[str, Any], ticker: str) -> list[str]:
+    """Deterministically build the '近 4 季实际 / 预测对照' markdown table (<=12 rows, <=15 lines, <=2500 chars)."""
+    primary_sh = _select_primary_pl_sheet(cand_fp, ticker)
+    if not primary_sh:
+        return ["- 未定位到标准收入/利润/EPS 锚点。"]
+    sh_d = (cand_fp.get("sheets") or {}).get(primary_sh)
+    if not isinstance(sh_d, dict):
+        return ["- 未定位到标准收入/利润/EPS 锚点。"]
+
+    p_axis = sh_d.get("period_axis") or {}
+    c_cols = p_axis.get("columns") or {}
+    fy_end = int(p_axis.get("fiscal_year_end_month") or 12)
+    cells_fp = sh_d.get("cells") or {}
+    anchors = sh_d.get("semantic_anchors") or {}
+    lim = sh_d.get("line_item_map") or {}
+
+    q_actual: list[tuple[tuple[int, int], str, str]] = []
+    q_forecast: list[tuple[tuple[int, int], str, str]] = []
+    q_lookup: dict[tuple[int, int], str] = {}
+    a_actual: list[tuple[int, str, str]] = []
+    a_forecast: list[tuple[int, str, str]] = []
+    a_lookup: dict[int, str] = {}
+
+    for col_l, cinfo in c_cols.items():
+        if not isinstance(cinfo, dict):
+            continue
+        raw_lbl = str(cinfo.get("raw") or col_l).strip()
+        if cinfo.get("kind") == "quarter" and cinfo.get("year") and cinfo.get("quarter"):
+            qk = _quarter_fy_fq(cinfo, fy_end)
+            q_lookup[qk] = col_l
+            if cinfo.get("is_forecast"):
+                q_forecast.append((qk, col_l, raw_lbl))
+            else:
+                q_actual.append((qk, col_l, raw_lbl))
+        elif cinfo.get("kind") == "annual" and cinfo.get("year"):
+            yk = int(cinfo["year"])
+            a_lookup[yk] = col_l
+            if cinfo.get("is_forecast"):
+                a_forecast.append((yk, col_l, raw_lbl))
+            else:
+                a_actual.append((yk, col_l, raw_lbl))
+
+    q_actual.sort(key=lambda x: x[0])
+    q_forecast.sort(key=lambda x: x[0])
+    a_actual.sort(key=lambda x: x[0])
+    a_forecast.sort(key=lambda x: x[0])
+
+    use_quarterly = bool(q_actual or q_forecast)
+    sel_cols: list[tuple[Any, str, str]] = (
+        [*q_actual[-4:], *q_forecast[:4]]
+        if use_quarterly
+        else [*a_actual[-3:], *a_forecast[:3]]
+    )
+    if not sel_cols:
+        return ["- 未定位到标准收入/利润/EPS 锚点。"]
+
+    def _num(col_l: str, row_idx: int | None) -> float | None:
+        if row_idx is None:
+            return None
+        v = (cells_fp.get(f"{col_l}{row_idx}") or {}).get("cached_value")
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    rev_r = anchors.get("total_revenue_row")
+    gp_r = anchors.get("gross_profit_row")
+    op_r = anchors.get("operating_income_row")
+    ni_r = anchors.get("net_income_row")
+    eps_r = anchors.get("eps_row")
+    seg_rev_rows = list(anchors.get("segment_rev_rows") or [])[:4]
+    seg_op_rows = list(anchors.get("segment_op_rows") or [])
+    seg_unalloc_r = anchors.get("segment_unalloc_row")
+
+    row_specs: list[tuple[str, int | None, str]] = []
+    if rev_r is not None:
+        row_specs.append(("总收入", int(rev_r), "yoy"))
+    for sr in seg_rev_rows:
+        s_lbl = str((lim.get(str(sr)) or {}).get("label") or f"行{sr}").strip()
+        row_specs.append((f"分部:{_truncate_text(s_lbl, 16)}", int(sr), "yoy"))
+    if gp_r is not None:
+        row_specs.append(("毛利", int(gp_r), "margin"))
+    if op_r is not None:
+        row_specs.append(("营业利润", int(op_r), "margin"))
+    op_member_rows = _segment_member_rows(seg_op_rows, seg_unalloc_r)
+    if op_r is not None and seg_op_rows and int(op_r) not in op_member_rows:
+        row_specs.append(("集团-分部OP差", None, "op_diff"))
+    if ni_r is not None:
+        row_specs.append(("净利润", int(ni_r), "margin"))
+    if eps_r is not None:
+        row_specs.append(("稀释EPS", int(eps_r), "yoy"))
+    row_specs = row_specs[:_TREND_TABLE_MAX_ROWS]
+
+    if not row_specs:
+        return ["- 未定位到标准收入/利润/EPS 锚点。"]
+
+    headers = ["指标", *[lbl.replace("|", "/") for _, _, lbl in sel_cols]]
+    table_lines: list[str] = [
+        "| " + " | ".join(headers) + " |",
+        "|" + "|".join(["---"] + ["---:" for _ in headers[1:]]) + "|",
+    ]
+
+    data_rows_added = 0
+    for r_name, r_idx, mode_kind in row_specs:
+        cells_out: list[str] = []
+        any_val = False
+        for pkey, col_l, _ in sel_cols:
+            if mode_kind == "op_diff":
+                g_op = _num(col_l, int(op_r)) if op_r is not None else None
+                s_vals = [_num(col_l, int(sr)) for sr in seg_op_rows]
+                if g_op is not None and all(v is not None for v in s_vals):
+                    unalloc = _num(col_l, int(seg_unalloc_r)) if seg_unalloc_r is not None else 0.0
+                    diff = g_op - (sum(float(v) for v in s_vals if v is not None) + float(unalloc or 0.0))
+                    cells_out.append(f"{diff:+.1f}")
+                    any_val = True
+                else:
+                    cells_out.append("-")
+                continue
+
+            v = _num(col_l, r_idx)
+            if v is None:
+                cells_out.append("-")
+                continue
+            any_val = True
+            num_s = _fmt_trend_num(v)
+            if mode_kind == "yoy":
+                py_col = q_lookup.get((pkey[0] - 1, pkey[1])) if use_quarterly else a_lookup.get(pkey - 1)
+                py_v = _num(py_col, r_idx) if py_col else None
+                if py_v is not None and abs(py_v) > 1e-9:
+                    yoy = (v - py_v) / abs(py_v) * 100.0
+                    cells_out.append(f"{num_s} ({yoy:+.1f}%)")
+                else:
+                    cells_out.append(f"{num_s} (-)")
+            elif mode_kind == "margin":
+                rev_v = _num(col_l, int(rev_r)) if rev_r is not None else None
+                if rev_v is not None and abs(rev_v) > 1e-9:
+                    m_pct = v / rev_v * 100.0
+                    cells_out.append(f"{num_s} ({m_pct:.1f}%)")
+                else:
+                    cells_out.append(num_s)
+            else:
+                cells_out.append(num_s)
+        if not any_val:
+            continue
+        row_line = "| " + " | ".join([r_name.replace("|", "/"), *cells_out]) + " |"
+        if len(table_lines) + 1 > _TREND_TABLE_MAX_LINES:
+            break
+        if sum(len(ln) + 1 for ln in table_lines) + len(row_line) + 1 > _TREND_TABLE_MAX_CHARS:
+            break
+        table_lines.append(row_line)
+        data_rows_added += 1
+
+    if data_rows_added == 0:
+        return ["- 未定位到标准收入/利润/EPS 锚点。"]
+    if len("\n".join(table_lines)) > _TREND_TABLE_MAX_CHARS:
+        table_lines = "\n".join(table_lines)[:_TREND_TABLE_MAX_CHARS].rstrip().splitlines()
+    return table_lines
+
+
 def _extract_review_pack_details(
     candidate_path: Path | None,
     ticker: str,
     coord_map: dict[str, Any] | None,
     dynamic_refs: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Read touched driver/guidance rows, changelog, dynamic ref deps, and key forecast formulas."""
+    """Read trend table, touched driver/guidance rows, changelog, dynamic ref deps, and key forecast formulas."""
     details: dict[str, Any] = {
+        "trend_lines": [],
         "drivers_and_guidance": [],
         "changelog_lines": [],
         "dynamic_dep_excerpts": [],
@@ -5494,6 +5819,9 @@ def _extract_review_pack_details(
         cand_fp = model_fingerprint.build_fingerprint(candidate_path, ticker=ticker or None)
     except Exception:
         return details
+
+    details["trend_lines"] = _extract_trend_table(cand_fp, ticker)
+    primary_pl_sh = _select_primary_pl_sheet(cand_fp, ticker)
 
     cm = coord_map if isinstance(coord_map, dict) else {}
     touched_by_sh: dict[str, set[str]] = {}
@@ -5519,7 +5847,7 @@ def _extract_review_pack_details(
             if isinstance(cinfo, dict) and cinfo.get("is_forecast")
         ]
         touched_sh = touched_by_sh.get(sh, set())
-        is_guidance_sh = "guidance" in low_sh or "指引" in low_sh
+        is_guidance_sh = _is_guidance_sheet_name(sh)
         for coord in sorted(touched_sh)[:40]:
             cmeta = cells_fp.get(coord)
             if not isinstance(cmeta, dict):
@@ -5537,8 +5865,8 @@ def _extract_review_pack_details(
                     f"`{sh}!{coord}` ({p_lbl} | {r_lbl or cat}): `{val_s}`"
                 )
 
-        # Sample key revenue/profit/EPS forecast formulas on target Model sheet
-        if low_sh.startswith("model") and forecast_cols:
+        # Sample key revenue/profit/EPS forecast formulas strictly on the resolved primary P&L sheet
+        if primary_pl_sh is not None and sh == primary_pl_sh and forecast_cols:
             anchors = sh_data.get("semantic_anchors") or {}
             sample_cols = forecast_cols[:3]
             for anchor_key, label_zh in (
@@ -5642,6 +5970,9 @@ def _render_review_pack_md(
         "## 1. 关键数字变更摘要",
         summary_10lines,
         "",
+        "## 1.5 近 4 季实际 / 预测对照",
+        *(details["trend_lines"] or ["- 未定位到标准收入/利润/EPS 锚点。"]),
+        "",
         "## 2. 本轮新增/修改的驱动假设、管理层指引与变更记录",
     ]
     if details["drivers_and_guidance"]:
@@ -5701,6 +6032,155 @@ def _render_review_pack_md(
         )
     lines.append("")
     return "\n".join(lines)
+
+
+def _slim_audit_md_for_bundle(text: str) -> str:
+    """Keep header counts and POSSIBLE_MISMATCH section from model-audit.md; drop full detail table."""
+    marker = "\n## 完整核验明细"
+    idx = text.find(marker)
+    if idx != -1:
+        return text[:idx].rstrip()
+    if text.startswith("## 完整核验明细"):
+        return ""
+    return text.strip()
+
+
+def _extract_review_pack_head_with_summary(before_trend: str, max_body_lines: int = 5) -> str:
+    """Keep header lines up to ``## 1.`` plus the first ``max_body_lines`` non-empty summary body lines."""
+    raw_lines = before_trend.splitlines()
+    out: list[str] = []
+    in_summary = False
+    body_kept = 0
+    for ln in raw_lines:
+        stripped = ln.strip()
+        if not in_summary:
+            out.append(ln)
+            if stripped.startswith("## 1."):
+                in_summary = True
+        else:
+            if not stripped:
+                continue
+            out.append(_truncate_text(ln, 160))
+            body_kept += 1
+            if body_kept >= max_body_lines:
+                break
+    return "\n".join(out).strip()
+
+
+def _truncate_bundle_section(text: str, filename: str, max_chars: int, *, prioritize_trend: bool = False) -> tuple[str, bool]:
+    """Truncate a bundle section to ``max_chars``, prioritizing summary head + §1.5 trend table for review-pack."""
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned, False
+    notice = f"\n…（已截断，全文见 {filename}）"
+    budget = max(0, max_chars - len(notice))
+    if budget <= 0:
+        return notice.strip()[:max_chars], True
+
+    if prioritize_trend:
+        m_trend = re.search(r"(## 1\.5 .*?)(?=\n## 2\.|\Z)", cleaned, re.DOTALL)
+        if m_trend:
+            trend_blk = m_trend.group(1).strip()
+            before_trend = cleaned[: m_trend.start()].strip()
+            after_trend = cleaned[m_trend.end() :].strip()
+            if len(trend_blk) + 2 <= budget:
+                head_blk = _extract_review_pack_head_with_summary(before_trend, max_body_lines=5)
+                head_budget = max(0, budget - len(trend_blk) - 2)
+                if len(head_blk) > head_budget:
+                    head_blk = head_blk[:head_budget].rstrip()
+                core = f"{head_blk}\n\n{trend_blk}" if head_blk else trend_blk
+                rem = budget - len(core)
+                if rem > 40 and after_trend:
+                    body = f"{core}\n\n{after_trend[: rem - 2].rstrip()}"
+                else:
+                    body = core
+                return f"{body}{notice}", True
+            return f"{trend_blk[:budget].rstrip()}{notice}", True
+
+    return f"{cleaned[:budget].rstrip()}{notice}", True
+
+
+def build_review_bundle(
+    *,
+    research_dir: str | Path,
+    candidate_path: str | Path,
+    out_path: str | Path | None = None,
+    max_total_chars: int = _REVIEW_BUNDLE_MAX_TOTAL_CHARS,
+) -> dict[str, Any]:
+    """Build a bounded read-only review bundle (<=8,000 chars) for manual ``dalton-model-reviewer`` dispatch."""
+    if max_total_chars <= 0 or max_total_chars > _REVIEW_BUNDLE_MAX_TOTAL_CHARS:
+        raise ValueError(
+            f"max_total_chars must be within 1..{_REVIEW_BUNDLE_MAX_TOTAL_CHARS}, got {max_total_chars}"
+        )
+    rdir = Path(research_dir).expanduser().resolve()
+    dump_dir = rdir / "model_dump"
+    dump_dir.mkdir(parents=True, exist_ok=True)
+    cand = Path(candidate_path).expanduser().resolve()
+    if not cand.is_file():
+        raise FileNotFoundError(f"candidate workbook not found: {cand}")
+    cand_sha = model_fingerprint.file_sha256(cand).lower()
+    target_out = Path(out_path).expanduser().resolve() if out_path else (dump_dir / "model-review-bundle.md")
+
+    header_lines = [
+        f"请作为零工具独立模型审查员，仅依据以下只读材料审查候选模型 `{cand.name}`（`model_sha256: {cand_sha}`），严格返回单个 JSON 对象：`{{\"verdict\":\"pass|revise\",\"summary\":\"...\",\"must_fix\":[],\"notes\":[]}}`。",
+        "",
+    ]
+    header_txt = "\n".join(header_lines)
+
+    sections: list[str] = []
+    file_metas: list[dict[str, Any]] = []
+    for fname, title_zh, cap_chars in _REVIEW_BUNDLE_FILE_SPECS:
+        fpath = dump_dir / fname
+        if not fpath.is_file() or fpath.stat().st_size == 0:
+            body = f"[缺证据：未生成 {fname}]"
+            sections.append(f"=== {title_zh}（{fname}）===\n{body}")
+            file_metas.append({"name": fname, "status": "missing", "original_chars": 0, "included_chars": len(body), "truncated": False})
+            continue
+
+        raw_text = fpath.read_text(encoding="utf-8", errors="replace")
+        if not report_meta.report_matches_candidate_sha(fname, raw_text, cand_sha):
+            body = f"[缺证据：{fname} 哈希与当前候选模型不匹配，已排除]"
+            sections.append(f"=== {title_zh}（{fname}）===\n{body}")
+            file_metas.append({
+                "name": fname,
+                "status": "stale_model_sha256",
+                "original_chars": len(raw_text),
+                "included_chars": len(body),
+                "truncated": False,
+            })
+            continue
+
+        proc_text = _slim_audit_md_for_bundle(raw_text) if fname == "model-audit.md" else raw_text
+        trimmed, was_trunc = _truncate_bundle_section(
+            proc_text,
+            fname,
+            cap_chars,
+            prioritize_trend=(fname == "model-review-pack.md"),
+        )
+        sections.append(f"=== {title_zh}（{fname}）===\n{trimmed}")
+        file_metas.append({
+            "name": fname,
+            "status": "ok",
+            "original_chars": len(raw_text),
+            "included_chars": len(trimmed),
+            "truncated": was_trunc or (len(proc_text) < len(raw_text.strip())),
+        })
+
+    bundle_text = header_txt + "\n\n".join(sections) + "\n"
+    if len(bundle_text) > max_total_chars:
+        tail_notice = "\n…（已截断，全文见 model_dump/）\n"
+        keep = max(0, max_total_chars - len(tail_notice))
+        bundle_text = bundle_text[:keep].rstrip() + tail_notice
+
+    target_out.parent.mkdir(parents=True, exist_ok=True)
+    target_out.write_text(bundle_text, encoding="utf-8")
+    return {
+        "bundle_path": str(target_out),
+        "candidate_sha256": cand_sha,
+        "total_chars": len(bundle_text),
+        "max_chars": max_total_chars,
+        "files": file_metas,
+    }
 
 
 def _collect_verify_by_sha(existing: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -7525,6 +8005,11 @@ def main(argv: list[str] | None = None) -> int:
     p_vd.add_argument("--expected-mode", default=None, choices=["build", "update"])
     p_vd.add_argument("--manual", action="store_true")
 
+    p_rb = sub.add_parser("review-bundle", help="Build bounded <=8,000-char read-only bundle for manual model review")
+    p_rb.add_argument("--research-dir", required=True)
+    p_rb.add_argument("--candidate", required=True)
+    p_rb.add_argument("--out", default=None)
+
     args = parser.parse_args(argv)
 
     if args.cmd == "check":
@@ -7600,6 +8085,19 @@ def main(argv: list[str] | None = None) -> int:
 
             print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0 if res["readable"] else 1
+
+    if args.cmd == "review-bundle":
+        try:
+            res = build_review_bundle(
+                research_dir=args.research_dir,
+                candidate_path=args.candidate,
+                out_path=args.out,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+            return 1
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
 
     if args.cmd == "update-p1":
         en_list = [s.strip() for s in args.enabled_stages.split(",") if s.strip()] or None
