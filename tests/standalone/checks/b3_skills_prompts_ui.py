@@ -181,7 +181,9 @@ def check_skills_interception() -> dict[str, Any]:
 
     for name in PROPRIETARY_SKILL_SAMPLES:
         assert name in disabled, f"{name} missing from disabled_dalton_skills()"
-        assert name in outside, f"{name} missing from skills_outside_sandbox()"
+        # Everflow-only skills are left out of the Core package; one not on disk has nothing to sync.
+        if (dalton_registry.DALTON_SKILLS_DIR / name).is_dir():
+            assert name in outside, f"{name} missing from skills_outside_sandbox()"
         assert registry.get_skill(name) is None, f"get_skill({name!r}) must return None in Core"
         assert (
             skill_content.build_skill_content(
