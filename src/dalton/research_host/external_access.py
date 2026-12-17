@@ -13,7 +13,9 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, Generic, TypeVar
+
+T = TypeVar("T")
 
 logger = logging.getLogger("dalton-research-host")
 
@@ -108,6 +110,101 @@ async def _default_db_overrides_loader() -> dict[str, bool]:
     return await _load_overrides_from_db()
 
 
+class ShortTtlPolicyCache(Generic[T]):
+    """Shared short-TTL async policy cache with LKG retention and failure-window backoff."""
+
+    def __init__(
+        self,
+        *,
+        ttl_s: float = DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S,
+        loader: Callable[[], Awaitable[Any]],
+        sanitize: Callable[[Any], T],
+        copy_value: Callable[[T], T],
+        initial_value: Callable[[], T],
+        clock: Callable[[], float] = time.monotonic,
+        label: str = "Policy",
+        cold_start_failure_note: str = "failing closed",
+        throttle_cold_start_failure: bool = False,
+    ) -> None:
+        self.ttl_s = max(0.0, float(ttl_s))
+        self._loader = loader
+        self._sanitize = sanitize
+        self._copy_value = copy_value
+        self._clock = clock
+        self._label = label
+        self._cold_start_failure_note = cold_start_failure_note
+        self._throttle_cold_start_failure = throttle_cold_start_failure
+        self._value: T = initial_value()
+        self._has_loaded: bool = False
+        self._loaded_at: float | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def has_loaded(self) -> bool:
+        return self._has_loaded
+
+    def get_cached(self) -> T:
+        return self._copy_value(self._value)
+
+    def set_value(self, raw: Any) -> None:
+        self._value = self._sanitize(raw)
+        self._has_loaded = True
+        self._loaded_at = self._clock()
+
+    def invalidate(self) -> None:
+        self._loaded_at = None
+
+    def _is_fresh(self, now: float) -> bool:
+        return self._loaded_at is not None and (now - self._loaded_at) < self.ttl_s
+
+    async def get_or_none(self, *, force_refresh: bool = False) -> T | None:
+        """Return cached/refreshed policy value, or ``None`` if no load has ever succeeded."""
+        now = self._clock()
+        if not force_refresh and self._is_fresh(now):
+            return self._copy_value(self._value) if self._has_loaded else None
+
+        async with self._lock:
+            now = self._clock()
+            if not force_refresh and self._is_fresh(now):
+                return self._copy_value(self._value) if self._has_loaded else None
+            try:
+                loaded = await self._loader()
+                self._value = self._sanitize(loaded)
+                self._has_loaded = True
+                self._loaded_at = self._clock()
+                return self._copy_value(self._value)
+            except Exception as exc:
+                if self._has_loaded:
+                    self._loaded_at = self._clock()
+                    logger.warning(
+                        "%s reload failed (%s); retaining last known-good overrides",
+                        self._label,
+                        type(exc).__name__,
+                    )
+                    return self._copy_value(self._value)
+                if self._throttle_cold_start_failure:
+                    self._loaded_at = self._clock()
+                logger.warning(
+                    "%s initial load failed (%s); %s",
+                    self._label,
+                    type(exc).__name__,
+                    self._cold_start_failure_note,
+                )
+                return None
+
+
+def _sanitize_external_overrides(loaded: Any) -> dict[str, bool]:
+    if not isinstance(loaded, Mapping):
+        raise TypeError(
+            f"External access policy loader returned {type(loaded).__name__}, expected Mapping"
+        )
+    return {
+        sid: bool(v)
+        for k, v in loaded.items()
+        if (sid := validate_source_id(k)) is not None and isinstance(v, bool)
+    }
+
+
 class ExternalAccessPolicyCache:
     """Short-TTL async cache for admin external-readability overrides.
 
@@ -116,7 +213,7 @@ class ExternalAccessPolicyCache:
       returns ``None`` so external callers fail closed (unreadable).
     - Loaded with empty overrides (``{}``): connector defaults apply.
     - Reload failure after a prior successful load/push: retains the last
-      known-good overrides instead of clearing them.
+      known-good overrides and advances the retry window by ``ttl_s``.
     """
 
     def __init__(
@@ -126,82 +223,35 @@ class ExternalAccessPolicyCache:
         loader: Callable[[], Awaitable[Mapping[str, bool]]] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.ttl_s = max(0.0, float(ttl_s))
-        self._loader = loader
-        self._clock = clock
-        self._overrides: dict[str, bool] = {}
-        self._has_loaded: bool = False
-        self._loaded_at: float | None = None
-        self._lock = asyncio.Lock()
+        self._cache: ShortTtlPolicyCache[dict[str, bool]] = ShortTtlPolicyCache(
+            ttl_s=ttl_s,
+            loader=loader or _default_db_overrides_loader,
+            sanitize=_sanitize_external_overrides,
+            copy_value=dict,
+            initial_value=dict,
+            clock=clock,
+            label="External access policy",
+            cold_start_failure_note="failing closed for external callers",
+            throttle_cold_start_failure=False,
+        )
+        self.ttl_s = self._cache.ttl_s
 
     @property
     def has_loaded(self) -> bool:
-        return self._has_loaded
+        return self._cache.has_loaded
 
     def get_cached_overrides(self) -> dict[str, bool]:
-        return dict(self._overrides)
+        return self._cache.get_cached()
 
     def update_overrides(self, overrides: Mapping[str, bool]) -> None:
-        cleaned = {
-            sid: bool(v)
-            for k, v in overrides.items()
-            if (sid := validate_source_id(k)) is not None and isinstance(v, bool)
-        }
-        self._overrides = cleaned
-        self._has_loaded = True
-        self._loaded_at = self._clock()
+        self._cache.set_value(overrides)
 
     def invalidate(self) -> None:
-        self._loaded_at = None
+        self._cache.invalidate()
 
     async def get_overrides_or_none(self, *, force_refresh: bool = False) -> dict[str, bool] | None:
         """Return effective overrides, or ``None`` if no load/push has ever succeeded."""
-        now = self._clock()
-        if (
-            not force_refresh
-            and self._has_loaded
-            and self._loaded_at is not None
-            and (now - self._loaded_at) < self.ttl_s
-        ):
-            return dict(self._overrides)
-
-        async with self._lock:
-            now = self._clock()
-            if (
-                not force_refresh
-                and self._has_loaded
-                and self._loaded_at is not None
-                and (now - self._loaded_at) < self.ttl_s
-            ):
-                return dict(self._overrides)
-            loader = self._loader or _default_db_overrides_loader
-            try:
-                loaded = await loader()
-                if not isinstance(loaded, Mapping):
-                    raise TypeError(
-                        f"External access policy loader returned {type(loaded).__name__}, expected Mapping"
-                    )
-                cleaned = {
-                    sid: bool(v)
-                    for k, v in loaded.items()
-                    if (sid := validate_source_id(k)) is not None and isinstance(v, bool)
-                }
-                self._overrides = cleaned
-                self._has_loaded = True
-                self._loaded_at = self._clock()
-                return dict(self._overrides)
-            except Exception as exc:
-                if self._has_loaded:
-                    logger.warning(
-                        "External access policy reload failed (%s); retaining last known-good overrides",
-                        type(exc).__name__,
-                    )
-                    return dict(self._overrides)
-                logger.warning(
-                    "External access policy initial load failed (%s); failing closed for external callers",
-                    type(exc).__name__,
-                )
-                return None
+        return await self._cache.get_or_none(force_refresh=force_refresh)
 
     async def get_overrides(self, *, force_refresh: bool = False) -> dict[str, bool]:
         loaded = await self.get_overrides_or_none(force_refresh=force_refresh)

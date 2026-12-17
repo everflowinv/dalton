@@ -138,6 +138,41 @@ def normalize_caller_tier(value: Any) -> str:
     return "external"
 
 
+def _resolve_quota_identity(
+    user: str,
+    tier: str,
+    *,
+    quota_user: Any = None,
+    quota_tier: Any = None,
+) -> tuple[str, str]:
+    """Derive ``(quota_user, quota_tier)`` from execution ``(user, tier)`` and optional overrides.
+
+    Defaults to ``(user, tier)``; when ``quota_user`` differs from ``user`` and
+    ``quota_tier`` is omitted, fails closed to ``"external"``.
+    """
+    raw_quota_user = _clean(quota_user)
+    eff_quota_user = raw_quota_user or user
+    if quota_tier not in (None, ""):
+        eff_quota_tier = normalize_caller_tier(quota_tier)
+    elif raw_quota_user and raw_quota_user != user:
+        eff_quota_tier = "external"
+    else:
+        eff_quota_tier = tier
+    return eff_quota_user, eff_quota_tier
+
+
+def automation_quota_configurable(automation: Mapping[str, Any], user_id: Any) -> dict[str, str]:
+    """Run config for an automation firing: connector quotas go to the creator.
+
+    Only set when the creator differs from the runner; otherwise the runner's
+    own identity is the quota identity (``_resolve_quota_identity`` default).
+    """
+    creator = _clean(automation.get("created_by"))
+    if creator and creator != _clean(user_id):
+        return {"quota_user_id": creator}
+    return {}
+
+
 async def resolve_caller_tier(user_id: Any) -> str:
     """Resolve ``user_id``'s tier via ``get_user_tier``; fail closed to ``external``."""
     uid = _clean(user_id)
@@ -179,21 +214,31 @@ def sign_caller_token(
 
     Payload fields: ``user``, ``workspace``, ``thread``, ``run_origin``,
     ``run_id``, ``turn_origin_automation_id``, ``automation_execution_id``,
-    ``tier``, and ``exp``.
+    ``tier``, ``quota_user``, ``quota_tier``, and ``exp``.
     """
     hmac_key = _derive_caller_hmac_key(admin_token)
     if hmac_key is None:
         return None
     raw_origin = _clean(claims.get("run_origin"))
+    user = _clean(claims.get("user"))
+    tier = normalize_caller_tier(claims.get("tier"))
+    quota_user, quota_tier = _resolve_quota_identity(
+        user,
+        tier,
+        quota_user=claims.get("quota_user"),
+        quota_tier=claims.get("quota_tier"),
+    )
     payload = {
-        "user": _clean(claims.get("user")),
+        "user": user,
         "workspace": _clean(claims.get("workspace")),
         "thread": _clean(claims.get("thread")),
         "run_origin": "automation" if raw_origin == "automation" else "",
         "run_id": _clean(claims.get("run_id")),
         "turn_origin_automation_id": _clean(claims.get("turn_origin_automation_id")),
         "automation_execution_id": _clean(claims.get("automation_execution_id")),
-        "tier": normalize_caller_tier(claims.get("tier")),
+        "tier": tier,
+        "quota_user": quota_user,
+        "quota_tier": quota_tier,
         "exp": _coerce_exp(exp if exp is not None else claims.get("exp")),
     }
     payload_bytes = json.dumps(
@@ -279,15 +324,25 @@ def verify_caller_token(
         if now > float(exp):
             return None
         raw_origin = _clean(claims.get("run_origin")).lower()
+        user = _clean(claims.get("user"))
+        tier = normalize_caller_tier(claims.get("tier"))
+        quota_user, quota_tier = _resolve_quota_identity(
+            user,
+            tier,
+            quota_user=claims.get("quota_user"),
+            quota_tier=claims.get("quota_tier"),
+        )
         return {
-            "user": _clean(claims.get("user")),
+            "user": user,
             "workspace": _clean(claims.get("workspace")),
             "thread": _clean(claims.get("thread")),
             "run_origin": "automation" if raw_origin == "automation" else "",
             "run_id": _clean(claims.get("run_id")),
             "turn_origin_automation_id": _clean(claims.get("turn_origin_automation_id")),
             "automation_execution_id": _clean(claims.get("automation_execution_id")),
-            "tier": normalize_caller_tier(claims.get("tier")),
+            "tier": tier,
+            "quota_user": quota_user,
+            "quota_tier": quota_tier,
         }
     except Exception:
         return None
@@ -310,37 +365,19 @@ def clamp_caller_tier(token_tier: Any, live_tier: Any) -> str:
     return tok if _CALLER_TIER_RANK[tok] <= _CALLER_TIER_RANK[live] else live
 
 
-async def verify_caller_token_live(
-    token: str,
+async def _clamp_live_tier_for_user(
+    uid: str,
+    tok_tier: str,
     *,
-    admin_token: str | None = None,
-    now_ts: float | None = None,
     pool: Any = None,
-) -> dict[str, str] | None:
-    """Verify HMAC + ``exp`` on ``token`` and clamp ``tier`` to the user's current live tier.
-
-    Reuses ``src.dalton.access_tiers.get_user_tier(uid, conn=...)`` directly (no
-    second identity cache). When the caller passes an open ``pool`` (such as
-    ``ResearchHostRuntime._db_pool``), checks out a connection from that pool;
-    otherwise calls ``get_user_tier(uid)`` directly. Fails closed to
-    ``"external"`` on any lookup failure or missing role row.
-    """
-    claims = verify_caller_token(token, admin_token=admin_token, now_ts=now_ts)
-    if claims is None:
-        return None
-
-    tok_tier = normalize_caller_tier(claims.get("tier"))
-    claims["tier"] = tok_tier
-    if tok_tier == "external":
-        return claims
-
-    uid = _clean(claims.get("user"))
+) -> str:
+    norm_tok = normalize_caller_tier(tok_tier)
+    if norm_tok == "external":
+        return "external"
     if not uid:
-        claims["tier"] = "external"
-        return claims
+        return "external"
     if is_system_caller_id(uid):
-        return claims
-
+        return norm_tok
     try:
         from src.dalton.access_tiers import get_user_tier
 
@@ -356,8 +393,39 @@ async def verify_caller_token_live(
             type(exc).__name__,
         )
         live_tier = "external"
+    return clamp_caller_tier(norm_tok, live_tier)
 
-    claims["tier"] = clamp_caller_tier(tok_tier, live_tier)
+
+async def verify_caller_token_live(
+    token: str,
+    *,
+    admin_token: str | None = None,
+    now_ts: float | None = None,
+    pool: Any = None,
+) -> dict[str, str] | None:
+    """Verify HMAC + ``exp`` on ``token`` and clamp ``tier`` / ``quota_tier`` to live tiers.
+
+    Reuses ``src.dalton.access_tiers.get_user_tier(uid, conn=...)`` directly (no
+    second identity cache). When the caller passes an open ``pool`` (such as
+    ``ResearchHostRuntime._db_pool``), checks out a connection from that pool;
+    otherwise calls ``get_user_tier(uid)`` directly. Fails closed to
+    ``"external"`` on any lookup failure or missing role row.
+    """
+    claims = verify_caller_token(token, admin_token=admin_token, now_ts=now_ts)
+    if claims is None:
+        return None
+
+    uid = claims["user"]
+    clamped_tier = await _clamp_live_tier_for_user(uid, claims["tier"], pool=pool)
+    claims["tier"] = clamped_tier
+
+    quota_uid = claims["quota_user"]
+    if quota_uid == uid:
+        claims["quota_tier"] = clamp_caller_tier(claims["quota_tier"], clamped_tier)
+    else:
+        claims["quota_tier"] = await _clamp_live_tier_for_user(
+            quota_uid, claims["quota_tier"], pool=pool
+        )
     return claims
 
 
@@ -372,6 +440,8 @@ def bound_caller(
     turn_origin_automation_id: Any = None,
     automation_execution_id: Any = None,
     tier: Any = None,
+    quota_user: Any = None,
+    quota_tier: Any = None,
     exp: int | float | None = None,
 ) -> Iterator[None]:
     """Bind the caller's identity for the awaited body, best effort.
@@ -396,6 +466,14 @@ def bound_caller(
         yield
         return
     values["tier"] = normalize_caller_tier(tier)
+    eff_quota_user, eff_quota_tier = _resolve_quota_identity(
+        values.get("user", ""),
+        values["tier"],
+        quota_user=quota_user,
+        quota_tier=quota_tier,
+    )
+    values["quota_user"] = eff_quota_user
+    values["quota_tier"] = eff_quota_tier
     values["exp"] = _coerce_exp(exp)
     token = _current.set(values)
     try:
@@ -409,6 +487,7 @@ def bound_caller_from_config(
     fallback_thread_id: str,
     *,
     tier: Any = None,
+    quota_tier: Any = None,
 ) -> contextlib.AbstractContextManager[None]:
     """Bind caller identity from a LangGraph ``RunnableConfig`` synchronously."""
     cfg = dict((config or {}).get("configurable") or {})
@@ -417,6 +496,8 @@ def bound_caller_from_config(
     turn_origin_automation_id = cfg.get("turn_origin_automation_id")
     automation_execution_id = cfg.get("automation_execution_id")
     effective_tier = tier if tier is not None else cfg.get("caller_tier")
+    quota_user_id = cfg.get("quota_user_id")
+    effective_quota_tier = quota_tier if quota_tier is not None else cfg.get("quota_tier")
     raw_deadline = cfg.get("turn_deadline")
     raw_limit = cfg.get("turn_time_limit")
     exp: int | None = None
@@ -442,6 +523,8 @@ def bound_caller_from_config(
         turn_origin_automation_id=turn_origin_automation_id,
         automation_execution_id=automation_execution_id,
         tier=effective_tier,
+        quota_user=quota_user_id,
+        quota_tier=effective_quota_tier,
         exp=exp,
     )
 
@@ -453,7 +536,19 @@ async def abound_caller_from_config(
 ) -> AsyncIterator[None]:
     """Resolve caller tier asynchronously and bind caller identity for the awaited body."""
     caller_tier = await resolve_caller_tier_from_config(config)
-    with bound_caller_from_config(config, fallback_thread_id, tier=caller_tier):
+    cfg = dict((config or {}).get("configurable") or {})
+    clean_uid = _clean(cfg.get("user_id"))
+    quota_uid = _clean(cfg.get("quota_user_id")) or clean_uid
+    if quota_uid and quota_uid != clean_uid:
+        quota_tier = await resolve_caller_tier(quota_uid)
+    else:
+        quota_tier = caller_tier
+    with bound_caller_from_config(
+        config,
+        fallback_thread_id,
+        tier=caller_tier,
+        quota_tier=quota_tier,
+    ):
         yield
 
 

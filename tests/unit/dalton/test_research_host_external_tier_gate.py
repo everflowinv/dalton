@@ -1507,20 +1507,24 @@ async def test_host_overrides_survive_cache_expiry_db_failure_restart_and_cold_s
     fake_direct_conn = create_autospec(AsyncConnection, instance=True)
     real_get_pool = rsa.get_or_create_pool
     real_open_conn = rsa.open_session_connection
-    real_read_overrides = rsa.read_research_source_overrides
+    real_read_setting = rsa.read_encrypted_deployment_setting
 
     monkeypatch.setattr(rsa, "get_or_create_pool", create_autospec(real_get_pool, return_value=fake_pool))
     open_conn_mock = create_autospec(real_open_conn, return_value=fake_direct_conn)
     monkeypatch.setattr(rsa, "open_session_connection", open_conn_mock)
-    read_mock = create_autospec(real_read_overrides, return_value=(7, {"alphaengine": False}, None))
-    monkeypatch.setattr(rsa, "read_research_source_overrides", read_mock)
+    read_mock = create_autospec(real_read_setting, return_value=(7, '{"alphaengine":false}', None))
+    monkeypatch.setattr(rsa, "read_encrypted_deployment_setting", read_mock)
 
-    from src.dalton.research_host.external_access import EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL
+    from src.dalton.research_host.external_access import (
+        EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
+        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+    )
 
     loaded = await rsa._load_overrides_from_db()
     assert loaded == {"alphaengine": False}
     open_conn_mock.assert_awaited_once()
     read_mock.assert_awaited_once_with(
+        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
         conn=fake_direct_conn,
         raise_on_decrypt_error=True,
         statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,

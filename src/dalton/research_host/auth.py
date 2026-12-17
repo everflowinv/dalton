@@ -41,11 +41,29 @@ class CallerIdentity:
     thread: str = ""
     run_origin: str = ""
     tier: str = "external"
+    quota_user: str = ""
+    quota_tier: str = ""
 
     @property
     def is_internal_or_admin(self) -> bool:
         """True only for verified ``admin`` or ``internal`` callers (fail-closed)."""
         return bool(self.verified and self.tier in ("admin", "internal"))
+
+    @property
+    def effective_quota_user(self) -> str:
+        """Quota attribution user (defaults to execution user, or ``anonymous`` when unverified)."""
+        if not self.verified:
+            return "anonymous"
+        return self.quota_user or self.user or "anonymous"
+
+    @property
+    def effective_quota_tier(self) -> str:
+        """Quota tier for ``effective_quota_user`` (fail-closed to ``external`` when unverified)."""
+        if not self.verified:
+            return "external"
+        if self.quota_tier:
+            return self.quota_tier
+        return self.tier if self.user else "external"
 
     @property
     def caller_key(self) -> str:
@@ -117,5 +135,7 @@ async def resolve_verified_caller_identity(
                 thread=claims["thread"],
                 run_origin=claims["run_origin"],
                 tier=claims["tier"],
+                quota_user=claims["quota_user"],
+                quota_tier=claims["quota_tier"],
             )
     return CallerIdentity(verified=False)

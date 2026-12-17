@@ -28,11 +28,11 @@ import os
 import re
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 from psycopg.errors import ExternalRoutineInvocationException
@@ -85,6 +85,7 @@ from src.server.database.pool import (
 )
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 _MCP_ROUTE_RE = re.compile(r"/mcp/([a-z0-9][a-z0-9_-]{0,63})(?:[/?#]|$)", re.IGNORECASE)
 _INTERNAL_ONLY_EXTERNAL_HIDDEN_MCP_SERVERS: frozenset[str] = frozenset(
@@ -177,19 +178,20 @@ class ResearchSourceWriteResult:
     overrides: dict[str, bool]
 
 
-async def read_research_source_overrides(
+async def read_encrypted_deployment_setting(
+    setting_name: str,
     *,
     conn: Any = None,
     raise_on_decrypt_error: bool = False,
     statement_timeout_sql: str | None = None,
-) -> tuple[int, dict[str, bool], datetime | None]:
-    """Read ``(revision, overrides, updated_at)`` from ``deployment_settings`` in Postgres.
+) -> tuple[int, str | None, datetime | None]:
+    """Read ``(revision, plaintext, updated_at)`` for one encrypted ``deployment_settings`` key.
 
-    Distinguishes a clean absence of saved overrides (returns ``{}``) from an
+    Distinguishes a clean absence of the row (returns ``plaintext=None``) from an
     existing row that cannot be decrypted when ``raise_on_decrypt_error=True``.
     """
 
-    async def _run(db_conn: Any) -> tuple[int, dict[str, bool], datetime | None]:
+    async def _run(db_conn: Any) -> tuple[int, str | None, datetime | None]:
         async with db_conn.transaction():
             async with db_conn.cursor() as cur:
                 await cur.execute(
@@ -206,38 +208,38 @@ async def read_research_source_overrides(
                 if not encryption_configured():
                     await cur.execute(
                         "SELECT 1 FROM deployment_settings WHERE name = %s",
-                        (RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,),
+                        (setting_name,),
                     )
                     exists_row = await cur.fetchone()
                     if exists_row is not None and raise_on_decrypt_error:
                         raise RuntimeError(
-                            f"Encryption key unavailable while reading saved {RESEARCH_SOURCE_EXTERNAL_READABLE_KEY}"
+                            f"Encryption key unavailable while reading saved {setting_name}"
                         )
-                    return revision, {}, None
+                    return revision, None, None
                 enc_key = get_encryption_key()
                 try:
                     async with db_conn.transaction():
                         await cur.execute(
                             "SELECT pgp_sym_decrypt(value, %s) AS plaintext, updated_at "
                             "FROM deployment_settings WHERE name = %s",
-                            (enc_key, RESEARCH_SOURCE_EXTERNAL_READABLE_KEY),
+                            (enc_key, setting_name),
                         )
                         row = await cur.fetchone()
                 except ExternalRoutineInvocationException:
                     if raise_on_decrypt_error:
                         raise
                     logger.warning(
-                        "Deployment setting %s failed decryption; treating overrides as empty",
-                        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        "Deployment setting %s failed decryption; treating value as absent",
+                        setting_name,
                     )
-                    return revision, {}, None
+                    return revision, None, None
                 if row is None:
-                    return revision, {}, None
+                    return revision, None, None
                 plaintext = _col(row, 0, "plaintext")
                 updated_at = _col(row, 1, "updated_at")
                 return (
                     revision,
-                    parse_overrides_json(plaintext if isinstance(plaintext, str) else None),
+                    plaintext if isinstance(plaintext, str) else None,
                     updated_at if isinstance(updated_at, datetime) else None,
                 )
 
@@ -247,40 +249,80 @@ async def read_research_source_overrides(
         return await _run(owned)
 
 
-async def _load_overrides_from_db(*, conn: Any = None) -> dict[str, bool]:
-    """Load saved overrides from Postgres using an open pool or direct connection.
-
-    Never swallows DB or decryption errors so ``ExternalAccessPolicyCache`` can
-    distinguish a read failure from a clean empty override map.
-    """
+async def _with_db_read_conn(
+    fn: Callable[[Any], Awaitable[_T]],
+    *,
+    conn: Any = None,
+    pool: Any = None,
+) -> _T:
+    """Run ``fn(db_conn)`` using ``conn``, an explicit/shared open pool, or a direct session connection."""
     if conn is not None:
-        _rev, overrides, _ts = await read_research_source_overrides(
-            conn=conn,
-            raise_on_decrypt_error=True,
-            statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
-        )
-        return overrides
+        return await fn(conn)
 
-    pool = get_or_create_pool()
-    if not pool.closed:
-        async with pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as pooled_conn:
-            _rev, overrides, _ts = await read_research_source_overrides(
-                conn=pooled_conn,
-                raise_on_decrypt_error=True,
-                statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
-            )
-            return overrides
+    if pool is not None and not getattr(pool, "closed", True):
+        async with pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as host_conn:
+            return await fn(host_conn)
+
+    shared_pool = get_or_create_pool()
+    if not shared_pool.closed:
+        async with shared_pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as pooled_conn:
+            return await fn(pooled_conn)
 
     direct_conn = await open_session_connection()
     try:
-        _rev, overrides, _ts = await read_research_source_overrides(
-            conn=direct_conn,
+        return await fn(direct_conn)
+    finally:
+        await direct_conn.close()
+
+
+async def load_encrypted_deployment_setting_from_db(
+    setting_name: str,
+    *,
+    conn: Any = None,
+    pool: Any = None,
+) -> str | None:
+    """Single background read entrypoint for encrypted ``deployment_settings`` rows.
+
+    Resolves connection (``conn`` -> open ``pool`` -> shared pool -> direct session)
+    with ``EXTERNAL_ACCESS_POOL_TIMEOUT_S``, strict decryption, and ``statement_timeout``.
+    """
+
+    async def _read(db_conn: Any) -> str | None:
+        _rev, plaintext, _ts = await read_encrypted_deployment_setting(
+            setting_name,
+            conn=db_conn,
             raise_on_decrypt_error=True,
             statement_timeout_sql=EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL,
         )
-        return overrides
-    finally:
-        await direct_conn.close()
+        return plaintext
+
+    return await _with_db_read_conn(_read, conn=conn, pool=pool)
+
+
+async def read_research_source_overrides(
+    *,
+    conn: Any = None,
+    raise_on_decrypt_error: bool = False,
+    statement_timeout_sql: str | None = None,
+) -> tuple[int, dict[str, bool], datetime | None]:
+    """Read ``(revision, overrides, updated_at)`` from ``deployment_settings`` in Postgres."""
+    revision, plaintext, updated_at = await read_encrypted_deployment_setting(
+        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+        conn=conn,
+        raise_on_decrypt_error=raise_on_decrypt_error,
+        statement_timeout_sql=statement_timeout_sql,
+    )
+    return revision, parse_overrides_json(plaintext), updated_at
+
+
+async def _load_overrides_from_db(*, conn: Any = None, pool: Any = None) -> dict[str, bool]:
+    """Load saved external-readability overrides via the shared encrypted-setting reader."""
+    plaintext = await load_encrypted_deployment_setting_from_db(
+        RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+        conn=conn,
+        pool=pool,
+    )
+    return parse_overrides_json(plaintext)
 
 
 async def _bump_workspaces_mcp_config_version() -> None:

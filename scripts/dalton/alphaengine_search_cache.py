@@ -28,6 +28,11 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 try:
+    from scripts.dalton import alphaengine_usage_report as _ae_usage_report
+except ImportError:
+    import alphaengine_usage_report as _ae_usage_report  # type: ignore[no-redef]
+
+try:
     from scripts.dalton import log_redaction as _log_redaction
 except ImportError:
     import log_redaction as _log_redaction  # type: ignore[no-redef]
@@ -69,6 +74,7 @@ CURSOR_SAFE_AGE_S = 12 * 60
 
 DEFAULT_MAX_ROWS = 10_000
 CLEANUP_EVERY_WRITES = 50
+QUOTA_RETENTION_DAYS = 14
 
 _FILTER_CODE_ARRAY_KEYS: frozenset[str] = frozenset(
     {
@@ -311,6 +317,14 @@ class CacheHit:
     note: str = ""
     stale: bool = False
     stale_reason: str = ""
+
+
+@dataclass(frozen=True)
+class QuotaConsumeResult:
+    allowed: bool
+    used: int
+    limit: int | None
+    beijing_date: str
 
 
 def _value_has_personal_code(val: Any, personal_codes: frozenset[str]) -> bool:
@@ -1219,13 +1233,31 @@ class AlphaEngineSearchCache:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ae_user_daily_search_quota (
+                beijing_date TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                used_count INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY (beijing_date, user_id)
+            )
+            """
+        )
         self._chmod_secure()
         return conn
 
     def _cleanup_conn(self, conn: sqlite3.Connection, now: float) -> None:
+        cutoff_beijing_date = _ae_usage_report._beijing_day(
+            iso_utc(now - QUOTA_RETENTION_DAYS * 86400)
+        )
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("DELETE FROM ae_search_cache WHERE retain_until <= ?", (now,))
+            conn.execute(
+                "DELETE FROM ae_user_daily_search_quota WHERE beijing_date < ?",
+                (cutoff_beijing_date,),
+            )
             row = conn.execute("SELECT COUNT(*) FROM ae_search_cache").fetchone()
             total = int(row[0]) if row else 0
             if total > self._max_rows:
@@ -1746,6 +1778,131 @@ class AlphaEngineSearchCache:
 
     async def record_doc_read(self, doc_id: str) -> bool:
         return await self._run_in_write_thread(self.record_doc_read_sync, doc_id)
+
+    def try_consume_user_search_quota_sync(
+        self,
+        user_id: str,
+        *,
+        limit: int | None,
+        now: float | None = None,
+    ) -> QuotaConsumeResult:
+        """Atomically check and consume 1 daily search quota unit for ``user_id``.
+
+        - ``limit is None``: unlimited (still records ``used_count`` and returns ``allowed=True``).
+        - ``limit <= 0``: paused (returns ``allowed=False`` without incrementing).
+        - ``limit > 0``: increments under ``BEGIN IMMEDIATE`` iff ``used_count < limit``.
+        Uses ``alphaengine_usage_report._beijing_day`` for Asia/Shanghai midnight rollover.
+        """
+        clean_user = str(user_id or "").strip() or "anonymous"
+        eff_limit: int | None = None if limit is None else max(0, int(limit))
+        beijing_date = ""
+
+        self._begin_write_thread()
+        try:
+            with self._lock:
+                self._assert_lock_held("try_consume_user_search_quota_sync")
+                if self._sealed:
+                    raise AlphaEngineCacheSealedError("AlphaEngineSearchCache is sealed for handoff")
+                conn: sqlite3.Connection | None = None
+                try:
+                    conn = self._open_conn()
+                    conn.execute("BEGIN IMMEDIATE")
+                    wrote = False
+                    try:
+                        ts = self._now_fn() if now is None else float(now)
+                        beijing_date = _ae_usage_report._beijing_day(iso_utc(ts))
+                        row = conn.execute(
+                            """
+                            SELECT used_count FROM ae_user_daily_search_quota
+                            WHERE beijing_date = ? AND user_id = ?
+                            """,
+                            (beijing_date, clean_user),
+                        ).fetchone()
+                        cur_used = int(row[0]) if row is not None else 0
+                        if eff_limit is not None and (eff_limit == 0 or cur_used >= eff_limit):
+                            conn.execute("COMMIT")
+                            return QuotaConsumeResult(
+                                allowed=False,
+                                used=cur_used,
+                                limit=eff_limit,
+                                beijing_date=beijing_date,
+                            )
+                        new_used = cur_used + 1
+                        if row is None:
+                            conn.execute(
+                                """
+                                INSERT INTO ae_user_daily_search_quota (
+                                    beijing_date, user_id, used_count, updated_at
+                                ) VALUES (?, ?, 1, ?)
+                                """,
+                                (beijing_date, clean_user, ts),
+                            )
+                        else:
+                            conn.execute(
+                                """
+                                UPDATE ae_user_daily_search_quota
+                                SET used_count = ?, updated_at = ?
+                                WHERE beijing_date = ? AND user_id = ?
+                                """,
+                                (new_used, ts, beijing_date, clean_user),
+                            )
+                        wrote = True
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+
+                    if wrote:
+                        self._write_count += 1
+                        if self._write_count % self._cleanup_every_writes == 0:
+                            self._cleanup_conn(conn, ts)
+                    self._chmod_secure()
+                    return QuotaConsumeResult(
+                        allowed=True,
+                        used=new_used,
+                        limit=eff_limit,
+                        beijing_date=beijing_date,
+                    )
+                except (sqlite3.Error, OSError, ValueError) as exc:
+                    self._warn_degraded("try_consume_user_search_quota", exc)
+                    fallback_date = beijing_date or _ae_usage_report._beijing_day(
+                        iso_utc(self._now_fn() if now is None else float(now))
+                    )
+                    if eff_limit == 0:
+                        return QuotaConsumeResult(
+                            allowed=False,
+                            used=0,
+                            limit=0,
+                            beijing_date=fallback_date,
+                        )
+                    return QuotaConsumeResult(
+                        allowed=True,
+                        used=0,
+                        limit=eff_limit,
+                        beijing_date=fallback_date,
+                    )
+                finally:
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except sqlite3.Error:
+                            pass
+        finally:
+            self._end_write_thread()
+
+    async def try_consume_user_search_quota(
+        self,
+        user_id: str,
+        *,
+        limit: int | None,
+        now: float | None = None,
+    ) -> QuotaConsumeResult:
+        return await self._run_in_write_thread(
+            self.try_consume_user_search_quota_sync,
+            user_id,
+            limit=limit,
+            now=now,
+        )
 
     @staticmethod
     def _read_usage_json_unlocked(usage_file: Path) -> dict[str, dict[str, int]]:

@@ -35,6 +35,10 @@ from src.dalton.research_host.auth import (
     resolve_verified_caller_identity,
     verify_constant_time_token,
 )
+from src.dalton.research_host.connector_quota import (
+    ConnectorQuotaPolicyCache,
+    QuotaOverridesMap,
+)
 from src.dalton.research_host.connector_registry import (
     ConnectorRegistry,
     extract_connector_source_meta,
@@ -55,7 +59,6 @@ from src.dalton.research_host.mcp_protocol import (
 from src.dalton.research_host.wiki_store import CompanyWikiConnector, OpenWikiStore
 from src.dalton.research_host.external_access import (
     DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S,
-    EXTERNAL_ACCESS_POOL_TIMEOUT_S,
     ExternalAccessPolicyCache,
     resolve_cache_ttl_s,
     resolve_source_external_readable,
@@ -253,6 +256,8 @@ class ResearchHostRuntime:
         capabilities_provider: Any = None,
         external_access_loader: Any = None,
         external_access_clock: Any = None,
+        connector_quota_loader: Any = None,
+        connector_quota_clock: Any = None,
     ) -> None:
         if config.mcp_token and config.admin_token and config.mcp_token == config.admin_token:
             raise ValueError(
@@ -261,14 +266,21 @@ class ResearchHostRuntime:
         self.config = config
         self._capabilities_provider = capabilities_provider
         self._custom_external_access_loader = external_access_loader
+        self._custom_connector_quota_loader = connector_quota_loader
         self._db_pool: Any = None
         self.external_access = ExternalAccessPolicyCache(
             ttl_s=config.external_access_cache_ttl_s,
             loader=external_access_loader or self._load_external_overrides_from_db,
             clock=external_access_clock or time.monotonic,
         )
+        self.connector_quota = ConnectorQuotaPolicyCache(
+            ttl_s=config.external_access_cache_ttl_s,
+            loader=connector_quota_loader or self._load_connector_quota_overrides_from_db,
+            clock=connector_quota_clock or time.monotonic,
+        )
         self.registry = ConnectorRegistry()
         self.registry.connector_tool_dispatcher = self.dispatch_connector_tool_call
+        self.registry.quota_resolver = self.connector_quota.resolve_limit
         self.wiki_store = OpenWikiStore(
             config.data_root,
             audit_file=config.wiki_audit_file,
@@ -381,14 +393,18 @@ class ResearchHostRuntime:
         self.registry.register_connector(self.federated_connector)
 
     async def _load_external_overrides_from_db(self) -> dict[str, bool]:
-        """Read saved external-access overrides via the host DB pool (or direct connection fallback)."""
+        """Read saved external-access overrides via the shared background setting loader."""
         from src.dalton.research_source_access import _load_overrides_from_db
 
-        pool = self._db_pool
-        if pool is not None and not getattr(pool, "closed", True):
-            async with pool.connection(timeout=EXTERNAL_ACCESS_POOL_TIMEOUT_S) as conn:
-                return await _load_overrides_from_db(conn=conn)
-        return await _load_overrides_from_db()
+        return await _load_overrides_from_db(pool=self._db_pool)
+
+    async def _load_connector_quota_overrides_from_db(self) -> QuotaOverridesMap:
+        """Read saved connector daily quota overrides via the shared background setting loader."""
+        from src.dalton.research_host.connector_quota import (
+            load_connector_quota_overrides_from_db,
+        )
+
+        return await load_connector_quota_overrides_from_db(pool=self._db_pool)
 
     async def open_db_pool(self) -> None:
         """Open a lightweight Postgres pool for reading admin overrides and warm the policy cache."""
@@ -424,7 +440,10 @@ class ResearchHostRuntime:
             )
             return
         # Best-effort warm so saved overrides take effect immediately on host boot/restart.
-        await self.external_access.get_overrides_or_none(force_refresh=True)
+        if self._custom_external_access_loader is None:
+            await self.external_access.get_overrides_or_none(force_refresh=True)
+        if self._custom_connector_quota_loader is None:
+            await self.connector_quota.get_overrides(force_refresh=True)
 
     async def is_source_external_readable(
         self,

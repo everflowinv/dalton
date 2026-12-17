@@ -38,7 +38,7 @@ DEFAULT_LEDGER = os.path.expanduser(
 
 _OPS = ("search", "read", "meta", "status")
 
-_OP_CATEGORY_MAP = {
+OP_CATEGORY_MAP: dict[str, str] = {
     "search": "search",
     "search_library": "search",
     "transcript": "search",
@@ -51,17 +51,24 @@ _OP_CATEGORY_MAP = {
     "get_recording_task": "meta",
     "read": "read",
     "get_document": "read",
+    "write": "write",
+    "book_institution_meeting": "write",
     "status": "status",
     "auth_status": "status",
 }
-_META_OPERATIONS = frozenset(
-    {
-        "get_document_info",
-        "list_attachments",
-        "get_recording_status",
-        "get_recording_task",
-    }
-)
+
+
+def is_search_operation(op: object) -> bool:
+    """Return True if *op* consumes the daily search quota.
+
+    Operations mapped to ``"search"`` and any unregistered operation
+    conservatively count as search; ``read`` / ``meta`` / ``write`` / ``status``
+    operations are exempt.
+    """
+    op_clean = str(op or "").strip()
+    if not op_clean:
+        return True
+    return OP_CATEGORY_MAP.get(op_clean, "search") == "search"
 
 
 def _clean_identity(value: object) -> str:
@@ -127,13 +134,10 @@ def summarize(entries: list[dict], query_entries: list[dict] | None = None) -> d
         day = _beijing_day(entry.get("ts"))
         raw_op_field = str(entry.get("op") or "").strip()
         raw_operation = str(entry.get("operation") or "").strip()
-        if raw_operation in _META_OPERATIONS or raw_op_field in _META_OPERATIONS:
-            op = "meta"
-        else:
-            op = _OP_CATEGORY_MAP.get(
-                raw_op_field,
-                _OP_CATEGORY_MAP.get(raw_operation, raw_op_field or "call"),
-            )
+        op = OP_CATEGORY_MAP.get(
+            raw_operation,
+            OP_CATEGORY_MAP.get(raw_op_field, raw_op_field or "call"),
+        )
         ok = bool(entry.get("ok"))
         cache_state = str(entry.get("cache") or "").strip().lower()
         upstream_flag = entry.get("upstream")
@@ -171,7 +175,7 @@ def summarize(entries: list[dict], query_entries: list[dict] | None = None) -> d
         by_user[user]["total"] += 1
         by_thread[thread][op] += 1
         by_thread[thread]["total"] += 1
-        if op == "read" and raw_operation not in _META_OPERATIONS and ok:
+        if op == "read" and ok:
             doc_id = str(entry.get("doc_id") or "").strip()
             if doc_id:
                 doc_reads[doc_id] += 1

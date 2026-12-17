@@ -49,6 +49,49 @@ _CONNECTOR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _research_host_client_singleton: ResearchHostClient | None = None
 
 
+def raise_if_research_upstream_error(
+    payload: Mapping[str, Any],
+    default_msg: str,
+) -> None:
+    """Translate a failed research-host payload into a structured ``McpToolError``."""
+    if payload.get("ok", True):
+        return
+    status = str(payload.get("status") or "").strip().lower()
+    err_code = str(payload.get("error_code") or "").strip().lower()
+    if err_code == "capability_disabled":
+        raise McpToolError("capability_disabled", "该数据源当前未启用或不可用。", retryable=False)
+    if status == "quota_exceeded" or err_code == "quota_exceeded":
+        quota = payload.get("quota")
+        raise McpToolError(
+            "quota_exceeded",
+            str(payload.get("error") or payload.get("reason") or default_msg),
+            retryable=False,
+            extra={"quota": dict(quota)} if isinstance(quota, Mapping) else None,
+        )
+    if status in ("not_found", "empty"):
+        raise McpToolError("not_found", "未找到符合条件的记录。")
+    if status in ("invalid_arguments", "bad_request"):
+        raise McpToolError(
+            "invalid_argument",
+            str(payload.get("error") or payload.get("reason") or "请求参数无效。"),
+            retryable=False,
+        )
+    if status == "timeout" or err_code in ("timeout", "upstream_timeout"):
+        raise McpToolError(
+            "timeout",
+            "上游数据源响应超时，请稍后重试。",
+            retryable=True,
+            retry_after_s=5,
+            audit_status="timeout",
+        )
+    raise McpToolError(
+        "upstream_error",
+        str(payload.get("error") or payload.get("reason") or default_msg),
+        retryable=True,
+        retry_after_s=5,
+    )
+
+
 def _extract_signed_caller_user(token: str) -> str:
     """Decode the payload segment of a signed caller token and return its ``user`` claim."""
     raw = str(token or "").strip()

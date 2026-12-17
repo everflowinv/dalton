@@ -55,6 +55,7 @@ from src.dalton.mcp_gateway.research_client import (
     extract_research_document_page,
     get_research_host_client,
     load_mcp_gateway_plugins,
+    raise_if_research_upstream_error,
 )
 from src.dalton.mcp_gateway.server import current_mcp_principal
 
@@ -230,16 +231,30 @@ def _normalize_federated_search_payload(
     limit: int,
     include_top_level_blocks: bool = True,
 ) -> dict[str, Any]:
-    """Normalize ``/mcp/federated`` search output, preserving partial-timeout metadata."""
+    """Normalize ``/mcp/federated`` search output, preserving partial-timeout and quota metadata."""
     source_status = payload.get("source_status")
     timed_out_sources: list[str] = []
+    quota_exceeded_sources: dict[str, dict[str, Any]] = {}
     if isinstance(source_status, dict):
         for src_name, info in source_status.items():
             if not isinstance(info, dict):
                 continue
             st = str(info.get("status") or "").strip().lower()
+            ec = str(info.get("error_code") or "").strip().lower()
             if st in ("timeout", "timed_out"):
                 timed_out_sources.append(str(src_name))
+            if st == "quota_exceeded" or ec == "quota_exceeded":
+                qe_entry: dict[str, Any] = {
+                    "ok": False,
+                    "status": "quota_exceeded",
+                    "error_code": "quota_exceeded",
+                    "retryable": False,
+                }
+                if info.get("reason") or info.get("error"):
+                    qe_entry["reason"] = str(info.get("reason") or info.get("error"))
+                if isinstance(info.get("quota"), dict):
+                    qe_entry["quota"] = dict(info["quota"])
+                quota_exceeded_sources[str(src_name)] = qe_entry
 
     raw_hits: list[tuple[dict[str, Any], str]] = []
     top_results = payload.get("results")
@@ -274,35 +289,27 @@ def _normalize_federated_search_payload(
 
     status_raw = str(payload.get("status") or "").strip().lower()
     if not payload.get("ok", True) and not hits and status_raw not in ("partial", "empty"):
-        err_code = str(payload.get("error_code") or "").strip().lower()
-        if err_code == "capability_disabled":
-            raise McpToolError(
-                "capability_disabled",
-                "请求的数据源当前未启用或不可用。",
-                retryable=False,
+        if quota_exceeded_sources:
+            raise_if_research_upstream_error(
+                next(iter(quota_exceeded_sources.values())),
+                "今日搜索额度已用完，请直接如实转告用户，停止重试。",
             )
-        if status_raw == "bad_request":
-            raise McpToolError(
-                "invalid_argument",
-                str(payload.get("error") or "检索参数无效。"),
-                retryable=False,
-            )
-        raise McpToolError(
-            "upstream_error",
-            str(payload.get("error") or "研究库检索失败，请稍后重试。"),
-            retryable=True,
-            retry_after_s=5,
-        )
+        raise_if_research_upstream_error(payload, "研究库检索失败，请稍后重试。")
 
-    out_status = "partial" if (status_raw == "partial" or timed_out_sources) else (
-        "ok" if hits else "empty"
+    out_status = (
+        "partial"
+        if (status_raw == "partial" or timed_out_sources or quota_exceeded_sources)
+        else ("ok" if hits else "empty")
     )
-    return {
+    out: dict[str, Any] = {
         "source": requested_source,
         "status": out_status,
         "hits": hits,
         "partial_sources_timed_out": timed_out_sources,
     }
+    if quota_exceeded_sources:
+        out["source_status"] = quota_exceeded_sources
+    return out
 
 
 async def _run_federated_search(

@@ -1110,6 +1110,8 @@ class AutomationExecutor:
             extra_configurable: dict[str, Any] = {
                 "automation_execution_id": execution_id,
             }
+            from src.dalton.sandbox_caller_identity import automation_quota_configurable  # DALTON-HOOK(connector-daily-quota)
+            extra_configurable.update(automation_quota_configurable(automation, user_id))  # DALTON-HOOK(connector-daily-quota): creator pays connector quota
             if firing.late:
                 additional_context = [
                     *(additional_context or []),

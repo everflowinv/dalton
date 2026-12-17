@@ -31,6 +31,13 @@ import httpx
 
 from src.dalton.capabilities import CapabilityId
 from src.dalton.research_host.auth import CURRENT_CALLER_HEADERS, CURRENT_CALLER_IDENTITY
+from src.dalton.research_host.connector_quota import (
+    ConnectorDailyQuotaSpec,
+    QuotaResolver,
+    normalize_quota_tier,
+    resolve_connector_daily_quota,
+)
+from src.dalton.sandbox_caller_identity import is_system_caller_id
 
 _RUNTIME_DIR = str(Path(__file__).resolve().parent.parent)
 _SCRIPTS_DALTON_DIR = str(Path(__file__).resolve().parent.parent.parent)
@@ -186,6 +193,38 @@ def _external_forbidden_response(reason: str) -> dict[str, Any]:
         "http_status": 403,
         "retryable": False,
         "error": reason,
+    }
+
+
+def _quota_exceeded_response(
+    *,
+    used: int,
+    limit: int,
+    tier: str,
+    beijing_date: str,
+) -> dict[str, Any]:
+    if limit <= 0:
+        msg = (
+            f"当前 AlphaEngine 搜索额度已暂停（每日上限 0 次，今日已用 {used} / 0 次）；"
+            "如需调整请联系管理员。请直接如实转告用户，停止重试。"
+        )
+    else:
+        msg = (
+            f"今天的 AlphaEngine 搜索额度（{limit} 次）已用完（今日已用 {used} / {limit} 次），"
+            "北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
+        )
+    return {
+        "ok": False,
+        "status": "quota_exceeded",
+        "error_code": "quota_exceeded",
+        "retryable": False,
+        "quota": {
+            "used": used,
+            "limit": limit,
+            "tier": tier,
+            "date": beijing_date,
+        },
+        "error": msg,
     }
 
 
@@ -639,6 +678,7 @@ class AlphaEngineConnector:
     required_capabilities = (CapabilityId.ALPHAENGINE,)
     require_all_capabilities = True
     external_readable = True
+    daily_quota = ConnectorDailyQuotaSpec(default_internal=600, default_external=300)
     label_zh = "卖方研报与业绩会（AlphaEngine）"
     label_en = "Sell-Side Research (AlphaEngine)"
     description_zh = "卖方研究报告、机构会议记录与财报电话会转写。"
@@ -661,6 +701,7 @@ class AlphaEngineConnector:
         max_inflight: int = 6,
         max_inflight_per_caller: int = 2,
         automation_reserved: int = 2,
+        quota_resolver: QuotaResolver | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> None:
         assets = resolve_alphaengine_asset_paths(environ=environ)
@@ -688,6 +729,7 @@ class AlphaEngineConnector:
         self.upstream_url = str(upstream_url or DEFAULT_ALPHAENGINE_UPSTREAM_URL).strip()
         self._http_client_factory = http_client_factory or httpx.AsyncClient
         self._company_name_resolver = company_name_resolver
+        self._quota_resolver = quota_resolver
         self._owner_lock = AlphaEngineOwnerLock(self.cache_db, service_name="dalton-research-host")
         self.lock_file = self._owner_lock.lock_file
         self.cache = _ae_cache.AlphaEngineSearchCache(
@@ -1230,6 +1272,52 @@ class AlphaEngineConnector:
         """Fail-closed: True only for HMAC-verified `admin` or `internal` callers."""
         caller_id = CURRENT_CALLER_IDENTITY.get()
         return bool(caller_id is not None and caller_id.is_internal_or_admin)
+
+    async def _consume_search_quota_if_needed(self, op: str) -> dict[str, Any] | None:
+        """Atomically consume 1 search quota unit for ``op`` after validation and allowlist checks."""
+        if not _legacy_shared.is_search_operation(op):
+            return None
+        caller = CURRENT_CALLER_IDENTITY.get()
+        if caller is not None and caller.verified and is_system_caller_id(caller.user):
+            return None
+        if caller is not None and caller.verified:
+            quota_user = caller.effective_quota_user
+            quota_tier = normalize_quota_tier(caller.effective_quota_tier)
+        else:
+            quota_user = "anonymous"
+            quota_tier = "external"
+
+        if self._quota_resolver is not None:
+            limit = await self._quota_resolver(self.route_id, quota_tier, self.daily_quota)
+        else:
+            limit = resolve_connector_daily_quota(
+                self.route_id,
+                quota_tier,
+                spec=self.daily_quota,
+            )
+
+        consume_res = await self.cache.try_consume_user_search_quota(
+            quota_user,
+            limit=limit,
+        )
+        if consume_res.allowed:
+            return None
+        eff_limit = 0 if consume_res.limit is None else consume_res.limit
+        logger.warning(
+            "AlphaEngine daily search quota exceeded op=%s user=%s tier=%s used=%d limit=%d date=%s",
+            op,
+            quota_user,
+            quota_tier,
+            consume_res.used,
+            eff_limit,
+            consume_res.beijing_date,
+        )
+        return _quota_exceeded_response(
+            used=consume_res.used,
+            limit=eff_limit,
+            tier=quota_tier,
+            beijing_date=consume_res.beijing_date,
+        )
 
     def list_tools(self, *, is_internal: bool = True) -> list[dict[str, Any]]:
         shared_params = {"type": "object", "description": "Operation-specific filter/paging params"}
@@ -1789,6 +1877,11 @@ class AlphaEngineConnector:
                 is_internal=is_internal,
             )
 
+        # 0. Per-user daily search quota (after validation & external allowlist, before cache lookup)
+        quota_err = await self._consume_search_quota_if_needed("search_library")
+        if quota_err is not None:
+            return quota_err
+
         # 1. Cache lookup (unless fresh=True or non-cacheable)
         if plan.cacheable and not plan.fresh:
             hit, _degraded = await self.cache.get(
@@ -2000,6 +2093,11 @@ class AlphaEngineConnector:
                 caller_key=caller_key,
                 is_internal=is_internal,
             )
+
+        # 0. Per-user daily search quota (after validation & external allowlist, before cache lookup)
+        quota_err = await self._consume_search_quota_if_needed("transcript")
+        if quota_err is not None:
+            return quota_err
 
         # 1. Shared cache lookup (unless fresh=True)
         if plan.cacheable and not plan.fresh:
@@ -2493,7 +2591,7 @@ class AlphaEngineConnector:
                     deadline_mono=deadline_mono,
                     is_internal=is_internal,
                 )
-                if res.get("error_code") == "forbidden":
+                if res.get("error_code") in ("forbidden", "quota_exceeded"):
                     return res
             elif op == "transcript":
                 res = await self._run_transcript(
@@ -2502,7 +2600,7 @@ class AlphaEngineConnector:
                     deadline_mono=deadline_mono,
                     is_internal=is_internal,
                 )
-                if res.get("error_code") == "forbidden":
+                if res.get("error_code") in ("forbidden", "quota_exceeded"):
                     return res
             elif op == "list_filters":
                 params = dict(arguments.get("params") or {})
@@ -2532,6 +2630,9 @@ class AlphaEngineConnector:
                 if ftype == "watchlist_stocks" and not str(params.get("group_id") or "").strip():
                     return {"ok": False, "status": "invalid_arguments", "error_code": "invalid_arguments", "error": "list_filters(watchlist_stocks) requires params.group_id"}
                 params["filter_type"] = ftype
+                quota_err = await self._consume_search_quota_if_needed(op)
+                if quota_err is not None:
+                    return quota_err
                 rem_q = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_filters queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_filters")
@@ -2611,15 +2712,21 @@ class AlphaEngineConnector:
                     params["limit"] = max(1, min(100, int(arguments["limit"])))
                 if arguments.get("own_reservations_only") is not None and "own_reservations_only" not in params:
                     params["own_reservations_only"] = bool(arguments["own_reservations_only"])
+                quota_err = await self._consume_search_quota_if_needed(op)
+                if quota_err is not None:
+                    return quota_err
                 rem_q = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_recording_tasks queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_recording_tasks")
                     res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
             else:
-                # get_recording_status / auth_status
+                # get_recording_status / auth_status (and any future unregistered op)
                 params = dict(arguments.get("params") or {})
                 if op == "auth_status" and arguments.get("read_only") is True:
                     params["read_only"] = True
+                quota_err = await self._consume_search_quota_if_needed(op)
+                if quota_err is not None:
+                    return quota_err
                 rem_q = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op} queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op}")

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
 
 from src.dalton.capabilities import CapabilityId
+from src.dalton.research_host.connector_quota import QuotaResolver
 
 logger = logging.getLogger("dalton-research-host")
 
@@ -190,6 +191,8 @@ class ConnectorRegistry:
     )
     # Optional runtime-bound generic dispatcher for in-process connector `tools/call`
     connector_tool_dispatcher: Callable[..., Awaitable[tuple[int, dict[str, Any]]]] | None = None
+    # Optional runtime-bound daily quota resolver `(connector_id, tier, spec) -> limit | None`
+    quota_resolver: QuotaResolver | None = None
     # Optional shutdown hooks (e.g., releasing exclusive file locks)
     shutdown_hooks: list[Callable[[], Awaitable[None] | None]] = field(default_factory=list)
     # Optional callbacks invoked after a wiki document with an original file is committed
@@ -520,7 +523,7 @@ def load_extra_plugin_connectors(
                 accepts_caps = "active_caps" in sig.parameters
             except (TypeError, ValueError):
                 accepts_caps = False
-            staging = ConnectorRegistry()
+            staging = ConnectorRegistry(quota_resolver=registry.quota_resolver)
             if accepts_caps:
                 register_fn(staging, config, active_caps=active_caps)
             else:
