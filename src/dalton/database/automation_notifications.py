@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from src.dalton.channel_targets import parse_channel_target
 from src.dalton.data_jobs.manifest import automation_skip_chat_id
 from src.dalton.database.channel_gateway import (
+    _delivery_attempt,
     _lock_weixin_account_for_key_share_in_tx,
 )
 from src.dalton.notify.channel_transport import (
@@ -73,7 +74,7 @@ def _normalize_delivery_id(raw: str | None) -> str | None:
         return None
 
 
-def _payload_mapping(raw: Any) -> dict[str, Any]:
+def payload_mapping(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str) and raw.strip():
         try:
             raw = json.loads(raw)
@@ -459,7 +460,7 @@ async def decide_automation_notification_plan(
     """Build the gateway plan for one already-loaded notify row."""
     if row is None:
         return _deny("failed", "delivery_not_found", "Notify delivery row was not found.")
-    payload = _payload_mapping(row.get("payload_json"))
+    payload = payload_mapping(row.get("payload_json"))
     blocked = _gateway_notification_block(row, payload)
     if blocked is not None:
         return blocked
@@ -1021,6 +1022,7 @@ async def authorize_and_claim_automation_notify_delivery(
                             "Weixin reply token is not activated yet; send any message to your bot first.",
                         )
 
+                next_attempt = _delivery_attempt(existing) + 1
                 if plan["platform"] == "weixin":
                     await cur.execute(
                         """
@@ -1028,7 +1030,7 @@ async def authorize_and_claim_automation_notify_delivery(
                             delivery_key, kind, user_id, thread_id, run_id, execution_id,
                             is_current, has_non_empty_text, platform, target_address,
                             status, total_chunks, sent_chunks, platform_message_ids,
-                            files_status,
+                            files_status, delivery_attempt,
                             weixin_account_id, weixin_bot_id, weixin_bot_generation, weixin_recipient_id,
                             created_at, updated_at
                         )
@@ -1036,13 +1038,14 @@ async def authorize_and_claim_automation_notify_delivery(
                             %s, 'automation_notify', %s, NULL, %s, %s::uuid,
                             FALSE, %s, %s, %s,
                             'in_flight', %s, 0, '[]'::jsonb,
-                            '[]'::jsonb,
+                            '[]'::jsonb, 1,
                             %s::uuid, %s, %s, %s,
                             NOW(), NOW()
                         )
                         ON CONFLICT (delivery_key) DO UPDATE SET
                             status = 'in_flight',
                             total_chunks = EXCLUDED.total_chunks,
+                            delivery_attempt = %s,
                             weixin_account_id = EXCLUDED.weixin_account_id,
                             weixin_bot_id = EXCLUDED.weixin_bot_id,
                             weixin_bot_generation = EXCLUDED.weixin_bot_generation,
@@ -1064,6 +1067,7 @@ async def authorize_and_claim_automation_notify_delivery(
                             wx_bot_id,
                             wx_bot_gen,
                             wx_recipient_id,
+                            next_attempt,
                         ),
                     )
                 else:
@@ -1073,17 +1077,18 @@ async def authorize_and_claim_automation_notify_delivery(
                             delivery_key, kind, user_id, thread_id, run_id, execution_id,
                             is_current, has_non_empty_text, platform, target_address,
                             status, total_chunks, sent_chunks, platform_message_ids,
-                            files_status, created_at, updated_at
+                            files_status, delivery_attempt, created_at, updated_at
                         )
                         VALUES (
                             %s, 'automation_notify', %s, NULL, %s, %s::uuid,
                             FALSE, %s, %s, %s,
                             'in_flight', %s, 0, '[]'::jsonb,
-                            '[]'::jsonb, NOW(), NOW()
+                            '[]'::jsonb, 1, NOW(), NOW()
                         )
                         ON CONFLICT (delivery_key) DO UPDATE SET
                             status = 'in_flight',
                             total_chunks = EXCLUDED.total_chunks,
+                            delivery_attempt = %s,
                             error_code = NULL,
                             error_message = NULL,
                             updated_at = NOW()
@@ -1097,6 +1102,7 @@ async def authorize_and_claim_automation_notify_delivery(
                             plan["platform"],
                             plan["canonical_target_address"],
                             int(total_chunks or 0),
+                            next_attempt,
                         ),
                     )
                 claim_res: dict[str, Any] = {
@@ -1104,6 +1110,7 @@ async def authorize_and_claim_automation_notify_delivery(
                     "recipient_id": plan["recipient_id"],
                     "platform": plan["platform"],
                     "target_address": plan["canonical_target_address"],
+                    "delivery_attempt": next_attempt,
                     "is_current": False,
                     "home_workspace_id": get_home_workspace_id(owner_user_id or "automation-notify"),
                     "weixin_context_token": wx_ctx_token,
@@ -1237,7 +1244,7 @@ async def reconcile_uncertain_automation_notify_deliveries(
                 break
             if not isinstance(row, Mapping):
                 continue
-            payload = _payload_mapping(row.get("payload_json"))
+            payload = payload_mapping(row.get("payload_json"))
             if _gateway_notification_block(row, payload) is not None:
                 continue
             delivery_id = _normalize_delivery_id(str(row.get("delivery_id") or ""))

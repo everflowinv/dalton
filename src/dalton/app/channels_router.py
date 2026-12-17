@@ -1096,6 +1096,51 @@ async def internal_deliverables_download_endpoint(
 
 
 @channels_router.get(
+    "/internal/card-media",
+    dependencies=[Depends(require_channel_service_token)],
+)
+async def internal_card_media_download_endpoint(
+    request: Request,
+    delivery_key: str = Query(..., min_length=1),
+    delivery_attempt: int = Query(..., ge=1),
+    path: str = Query(..., min_length=1),
+) -> Any:
+    """Download a verified card inline image for an active in_flight channel delivery."""
+    from urllib.parse import quote as _url_quote
+
+    from src.dalton.card_media import download_card_media
+
+    if "workspace_id" in request.query_params or "thread_id" in request.query_params:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "code": "invalid_card_media_request",
+                "message": "Caller-supplied workspace_id and thread_id are not accepted.",
+            },
+        )
+    try:
+        raw_epoch = request.headers.get("X-Gateway-Epoch")
+        content_bytes, mime_type, filename = await download_card_media(
+            delivery_key=delivery_key,
+            delivery_attempt=delivery_attempt,
+            path=path,
+            gateway_epoch=raw_epoch,
+        )
+        encoded_name = _url_quote(filename, safe="")
+        return Response(
+            content=content_bytes,
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": f"inline; filename*=UTF-8''{encoded_name}",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except HTTPException as exc:
+        return _handle_structured_http_error(exc)
+
+
+@channels_router.get(
     "/internal/snapshots/status",
     dependencies=[Depends(require_channel_service_token)],
 )

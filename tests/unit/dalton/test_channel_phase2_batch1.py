@@ -1161,7 +1161,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
         "get_instance",
         classmethod(lambda _cls: _FakeWsMgr("running")),
     )
-    sb, work_dir = await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+    sb, work_dir = await cd.get_live_sandbox("ws-research", user_id="user-alice")
     assert sb is fake_sandbox
     assert work_dir == "/home/workspace/Research"
     assert session_calls == [("ws-research", "user-alice")]
@@ -1173,7 +1173,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
         classmethod(lambda _cls: _FakeWsMgr("unreachable")),
     )
     with pytest.raises(HTTPException) as exc_unreach:
-        await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+        await cd.get_live_sandbox("ws-research", user_id="user-alice")
     assert exc_unreach.value.status_code == 503
     assert exc_unreach.value.detail["code"] == "deliverable_sandbox_unavailable"
 
@@ -1182,7 +1182,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
     monkeypatch.setattr(
         ws_db, "get_workspace", create_autospec(real_get_workspace, return_value=ws_row_stopped)
     )
-    sb_stopped, dir_stopped = await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+    sb_stopped, dir_stopped = await cd.get_live_sandbox("ws-research", user_id="user-alice")
     assert sb_stopped is None
     assert dir_stopped is None
     assert session_calls == []
@@ -1198,7 +1198,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
             ),
         )
         with pytest.raises(HTTPException) as exc_trans:
-            await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+            await cd.get_live_sandbox("ws-research", user_id="user-alice")
         assert exc_trans.value.status_code == 503
         assert exc_trans.value.detail["code"] == "deliverable_sandbox_unavailable"
         assert session_calls == []
@@ -1217,7 +1217,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
         "get_instance",
         classmethod(lambda _cls: _FakeWsMgr("stopped")),
     )
-    sb_none, dir_none = await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+    sb_none, dir_none = await cd.get_live_sandbox("ws-research", user_id="user-alice")
     assert sb_none is None
     assert dir_none is None
 
@@ -1228,7 +1228,7 @@ async def test_default_get_live_sandbox_uses_get_session_if_running_and_refuses_
         create_autospec(real_get_workspace, side_effect=lambda *_a, **_kw: next(ws_sequence_stopping)),
     )
     with pytest.raises(HTTPException) as exc_race:
-        await cd._default_get_live_sandbox("ws-research", user_id="user-alice")
+        await cd.get_live_sandbox("ws-research", user_id="user-alice")
     assert exc_race.value.status_code == 503
     assert exc_race.value.detail["code"] == "deliverable_sandbox_unavailable"
 

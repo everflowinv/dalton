@@ -195,7 +195,7 @@ _MIME_OVERRIDES: dict[str, str] = {
 }
 
 
-def _has_control_chars(value: str) -> bool:
+def has_control_chars(value: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
@@ -212,7 +212,7 @@ def normalize_deliverable_rel_path(
     if not isinstance(raw_path, str):
         return None
     cleaned = raw_path.strip().replace("\\", "/")
-    if not cleaned or _has_control_chars(cleaned):
+    if not cleaned or has_control_chars(cleaned):
         return None
 
     if work_dir:
@@ -324,7 +324,7 @@ def _stamp_to_dict(stamp: FileStamp) -> dict[str, Any]:
     }
 
 
-def _stamps_match(recorded: dict[str, Any] | None, current: FileStamp | None) -> bool:
+def stamps_match(recorded: dict[str, Any] | None, current: FileStamp | None) -> bool:
     if not isinstance(recorded, dict) or current is None:
         return False
     try:
@@ -338,7 +338,7 @@ def _stamps_match(recorded: dict[str, Any] | None, current: FileStamp | None) ->
         return False
 
 
-def _mtime_str_to_micros(mtime_str: str | None) -> int | None:
+def mtime_str_to_micros(mtime_str: str | None) -> int | None:
     if not mtime_str:
         return None
     try:
@@ -346,6 +346,93 @@ def _mtime_str_to_micros(mtime_str: str | None) -> int | None:
         return int(dec * Decimal(1_000_000))
     except (InvalidOperation, ValueError):
         return None
+
+
+def verify_online_deliverable_version(
+    *,
+    content: bytes,
+    stamp: FileStamp | None,
+    expected_size: int | None = None,
+    expected_sha256: str | None = None,
+    recorded_stamp: dict[str, Any] | None = None,
+) -> None:
+    """Verify live sandbox read bytes and FileStamp against recorded turn metadata."""
+    if expected_size is not None and len(content) != expected_size:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "deliverable_version_mismatch",
+                "message": "File content changed after tool write.",
+            },
+        )
+    if expected_sha256 and hashlib.sha256(content).hexdigest() != expected_sha256:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "deliverable_version_mismatch",
+                "message": "File content changed after tool write.",
+            },
+        )
+    if recorded_stamp is not None and not stamps_match(recorded_stamp, stamp):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "deliverable_version_mismatch",
+                "message": "FileStamp changed after tool write.",
+            },
+        )
+
+
+def verify_offline_deliverable_version(
+    *,
+    backup: dict[str, Any],
+    raw_bytes: bytes,
+    expected_size: int | None = None,
+    expected_sha256: str | None = None,
+    recorded_stamp: dict[str, Any] | None = None,
+) -> None:
+    """Verify stopped-workspace offline backup bytes and mtime against recorded turn metadata."""
+    b_size = int(backup.get("file_size") or len(raw_bytes))
+    b_hash = str(
+        backup.get("content_hash") or backup.get("blob_sha256") or ""
+    ).strip().lower()
+    if expected_size is not None and (
+        b_size != expected_size or len(raw_bytes) != expected_size
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "deliverable_version_mismatch",
+                "message": "Offline backup hash or size does not match recorded turn deliverable.",
+            },
+        )
+    if expected_sha256 and (
+        hashlib.sha256(raw_bytes).hexdigest() != expected_sha256
+        or (b_hash and b_hash != expected_sha256)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "deliverable_version_mismatch",
+                "message": "Offline backup hash or size does not match recorded turn deliverable.",
+            },
+        )
+    if recorded_stamp is not None:
+        rec_micros = mtime_str_to_micros(recorded_stamp.get("mtime"))
+        b_mtime_ns = backup.get("mtime_ns")
+        b_micros = (
+            int(b_mtime_ns) // 1000
+            if isinstance(b_mtime_ns, int)
+            else None
+        )
+        if rec_micros is None or b_micros is None or rec_micros != b_micros:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "deliverable_version_mismatch",
+                    "message": "Offline backup timestamp does not match recorded FileStamp.",
+                },
+            )
 
 
 class TurnDeliverableRecorder:
@@ -535,7 +622,7 @@ async def collect_persistable_turn_deliverables(
     return items
 
 
-async def _default_get_live_sandbox(
+async def get_live_sandbox(
     workspace_id: str,
     *,
     user_id: str | None = None,
@@ -645,16 +732,27 @@ async def _default_get_live_sandbox(
     return sandbox, str(work_dir).rstrip("/")
 
 
-async def _default_read_offline_backup(
+async def read_offline_backup(
     workspace_id: str,
     rel_path: str,
     *,
     user_id: str,
     conn: Any = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any] | None:
     """Read offline ``workspace_files`` metadata and raw bytes when sandbox is stopped."""
     from src.server.app.workspace_files._shared import http_file_bytes
     from src.server.database import workspace_file as wf_db
+
+    if max_bytes is not None:
+        meta_rec = await wf_db.get_file(
+            workspace_id, rel_path, include_content=False, conn=conn
+        )
+        if not meta_rec or str(meta_rec.get("kind") or "file") != "file":
+            return None
+        meta_size = meta_rec.get("file_size")
+        if isinstance(meta_size, int) and not isinstance(meta_size, bool) and meta_size > max_bytes:
+            raise FileTooLargeToServe(rel_path, meta_size)
 
     file_rec = await wf_db.get_file(
         workspace_id, rel_path, include_content=True, conn=conn
@@ -937,7 +1035,7 @@ async def download_verified_deliverable(
             if get_live_sandbox_fn is not None:
                 sandbox, work_dir = await get_live_sandbox_fn(cleaned_ws)
             else:
-                sandbox, work_dir = await _default_get_live_sandbox(
+                sandbox, work_dir = await get_live_sandbox(
                     cleaned_ws, user_id=user_id
                 )
 
@@ -988,30 +1086,16 @@ async def download_verified_deliverable(
                             "message": f"Resolved path rejected: {reason_dual}",
                         },
                     )
-                if (
-                    len(contained.content) != expected_size
-                    or hashlib.sha256(contained.content).hexdigest() != expected_sha256
-                ):
-                    raise HTTPException(
-                        status_code=409,
-                        detail={
-                            "code": "deliverable_version_mismatch",
-                            "message": "File content changed after tool write.",
-                        },
-                    )
-                if recorded_stamp is not None and not _stamps_match(
-                    recorded_stamp, contained.stamp
-                ):
-                    raise HTTPException(
-                        status_code=409,
-                        detail={
-                            "code": "deliverable_version_mismatch",
-                            "message": "FileStamp changed after tool write.",
-                        },
-                    )
+                verify_online_deliverable_version(
+                    content=contained.content,
+                    stamp=contained.stamp,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                    recorded_stamp=recorded_stamp,
+                )
                 raw_bytes = contained.content
             else:
-                offline_reader = offline_backup_reader_fn or _default_read_offline_backup
+                offline_reader = offline_backup_reader_fn or read_offline_backup
                 backup = await offline_reader(
                     cleaned_ws, norm_rel, user_id=user_id, conn=owned_conn
                 )
@@ -1024,39 +1108,13 @@ async def download_verified_deliverable(
                         },
                     )
                 b_bytes = bytes(backup["content"])
-                b_size = int(backup.get("file_size") or len(b_bytes))
-                b_hash = str(
-                    backup.get("content_hash") or backup.get("blob_sha256") or ""
-                ).strip().lower()
-                if (
-                    b_size != expected_size
-                    or len(b_bytes) != expected_size
-                    or hashlib.sha256(b_bytes).hexdigest() != expected_sha256
-                    or (b_hash and b_hash != expected_sha256)
-                ):
-                    raise HTTPException(
-                        status_code=409,
-                        detail={
-                            "code": "deliverable_version_mismatch",
-                            "message": "Offline backup hash or size does not match recorded turn deliverable.",
-                        },
-                    )
-                if recorded_stamp is not None:
-                    rec_micros = _mtime_str_to_micros(recorded_stamp.get("mtime"))
-                    b_mtime_ns = backup.get("mtime_ns")
-                    b_micros = (
-                        int(b_mtime_ns) // 1000
-                        if isinstance(b_mtime_ns, int)
-                        else None
-                    )
-                    if rec_micros is None or b_micros is None or rec_micros != b_micros:
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "code": "deliverable_version_mismatch",
-                                "message": "Offline backup timestamp does not match recorded FileStamp.",
-                            },
-                        )
+                verify_offline_deliverable_version(
+                    backup=backup,
+                    raw_bytes=b_bytes,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                    recorded_stamp=recorded_stamp,
+                )
                 raw_bytes = b_bytes
 
     if raw_bytes is None or len(raw_bytes) > MAX_DELIVERABLE_BYTES:
