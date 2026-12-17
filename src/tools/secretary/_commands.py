@@ -14,6 +14,8 @@ from typing import Any
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command, interrupt
 
+from harness.agent.wire import read_decision
+
 try:
     from langchain.tools import InjectedToolCallId
 except ImportError:
@@ -59,14 +61,12 @@ def hitl_confirm(
     response = interrupt(
         {"action_requests": [{"type": action_type, **payload}]}
     )
-
-    approved = False
     # DALTON-HOOK(cos-settings-tools): a server-stamped scope_changed resume never approves execution
-    if isinstance(response, dict) and not response.get("scope_changed"):
-        decisions = response.get("decisions", [])
-        if decisions and decisions[0].get("type") == "approve":
-            approved = True
-
+    approved = (
+        False
+        if isinstance(response, dict) and response.get("scope_changed")
+        else read_decision(response).approved
+    )
     return approved, response if isinstance(response, dict) else {}
 
 
@@ -161,10 +161,7 @@ def decline_handoff_command(response: dict, tool_call_id: str) -> Command:
     A bare decline read to the model as leave to do the work itself, though
     the user declined where it would go, not that it should be done here.
     """
-    from harness.agent.wire import rejection_feedback
-
-    decisions = response.get("decisions") or [{}]
-    feedback = rejection_feedback(decisions[0].get("message"))
+    feedback = read_decision(response).feedback
     said = f', saying: "{feedback}"' if feedback else ""
     message = (
         f"User declined the hand-off{said}. Unless they said to do the work "

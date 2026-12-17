@@ -64,7 +64,14 @@ from src.llms.input_transformations import (
     REPEATED,
     thinking_drops,
 )
-from src.llms.model_identity import CATALOG_MODEL_KEY, api_model_id, catalog_model
+from src.llms.model_identity import (
+    CATALOG_EFFORT_KEY,
+    CATALOG_MODEL_KEY,
+    FALLBACK_KEY,
+    api_model_id,
+    catalog_model,
+    client_effort,
+)
 from src.llms.provider_compaction import is_compaction_request
 from src.llms.reasoning_payload import (
     is_unfinished_reply,
@@ -124,11 +131,6 @@ logger = structlog.get_logger(__name__)
 RESILIENCE_TRACE_ATTR = "__model_resilience__"
 
 _ERROR_SUMMARY_MAX_CHARS = 300
-
-#: The ``response_metadata`` key naming the fallback that wrote an answer. Its
-#: usage counts that model's tokens, so compaction measures nothing for the
-#: primary by it.
-FALLBACK_KEY = "model_fallback"
 
 _as_sent: ContextVar[bool] = ContextVar("model_resilience_as_sent", default=False)
 _fallback: ContextVar[bool] = ContextVar("model_resilience_fallback", default=False)
@@ -768,7 +770,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         self,
         response: ModelResponse,
         name: str,
-        index: int,
+        fallback: Any | None,
         request: ModelRequest,
         stripped: list[str],
     ) -> ModelCallResult:
@@ -778,12 +780,18 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         fallback refusing another model's reasoning says nothing about what
         the primary reads."""
         _report_drops(response, name, request.messages)
-        marks = {FALLBACK_KEY: name} if index else {}
-        catalog = name if index else self._catalog_name(request)
+        if fallback is None:
+            catalog, client = self._catalog_name(request), request.model
+            marks = {}
+        else:
+            catalog, client = name, fallback
+            marks = {FALLBACK_KEY: name}
         if catalog:
             marks[CATALOG_MODEL_KEY] = catalog
+            if effort := client_effort(client):
+                marks[CATALOG_EFFORT_KEY] = effort
         _mark(response, marks)
-        if index or not stripped:
+        if fallback is not None or not stripped:
             return response
         return ExtendedModelResponse(
             model_response=response, command=Command(update={UNSENT_THINKING_KEY: set(stripped)})
@@ -848,7 +856,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
                     with _answering(index):
                         response = handler(req)
                     _refuse_unfinished(response)
-                    return self._answered(response, name, index, request, stripped)
+                    return self._answered(response, name, client, request, stripped)
                 except Exception as exc:
                     if in_capacity_backoff and _is_cancellation_or_turn_timeout(exc):  # DALTON-HOOK(antigravity-capacity-retry)
                         raise
@@ -1014,7 +1022,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
                     _refuse_unfinished(response)
                     if _channel_fb_eligible:  # DALTON-HOOK(quota-exhaustion)
                         self._channel_quota_fallback.record_model_answered(name)
-                    return self._answered(response, name, index, request, stripped)
+                    return self._answered(response, name, client, request, stripped)
                 except Exception as exc:
                     if in_capacity_backoff and _is_cancellation_or_turn_timeout(exc):  # DALTON-HOOK(antigravity-capacity-retry)
                         raise

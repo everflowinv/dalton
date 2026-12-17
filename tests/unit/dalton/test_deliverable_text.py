@@ -648,7 +648,7 @@ def test_r3_live_sse_resolves_per_message_captured_images_for_rewritten_same_pat
         additional_kwargs={CONTINUED_FROM_KWARG: "m-1"},
         response_metadata={"captured_images": {"charts/price.png": "https://cdn/v2.png"}},
     )
-    producer._note_saved_images({"model": {"messages": [m1, m2]}})
+    producer._note_saved_messages({"model": {"messages": [m1, m2]}})
     by_msg = producer.captured_images_by_message
     assert by_msg["m-1"] == {"charts/price.png": "https://cdn/v1.png"}
     assert by_msg["m-2"] == {"charts/price.png": "https://cdn/v2.png"}
@@ -742,10 +742,19 @@ async def test_r3_automation_excerpt_uses_generic_text_notice_on_binding_failure
             "delivered_text_delivery_keys": ["run-reuse-1:tc-ok"],
         },
     )
+    from src.server.services.runs import finalization as finalization_mod
+
     with (
         patch("src.dalton.database.channel_gateway.get_execution_agent_send_delivery_status", db_status_reuse),
         patch("src.server.services.history.reader.CheckpointHistoryReader.get_instance", return_value=reuse_reader),
-        patch("src.server.services.runs.finalization.settled_run", AsyncMock(return_value=({}, None))),
+        patch.object(
+            finalization_mod,
+            "settled_run",
+            create_autospec(
+                finalization_mod.settled_run,
+                return_value=finalization_mod.SettledRun(images={}, posted_nothing=None),
+            ),
+        ),
     ):
         ans = await read_run_answer("th-reuse", "run-reuse-1")
         assert reuse_reader.aget_run_turn.await_count == 1
@@ -1151,7 +1160,7 @@ async def test_r5_same_path_two_image_versions_delivery_context_finalize_and_i7(
         ],
         response_metadata={"captured_images": {"charts/price.png": "https://cdn.example/v2.png"}},
     )
-    producer._note_saved_images({"model": {"messages": [m_v1]}})
+    producer._note_saved_messages({"model": {"messages": [m_v1]}})
     # At the moment tc-v1 sends, /agent/send body receives msg-v1 + v1.png.
     body_v1 = await aattach_retry_send_dedup(
         {
@@ -1169,7 +1178,7 @@ async def test_r5_same_path_two_image_versions_delivery_context_finalize_and_i7(
     assert body_v1["captured_images"] == {"charts/price.png": "https://cdn.example/v1.png"}
 
     # Later in the same turn, charts/price.png is overwritten with v2.png.
-    producer._note_saved_images({"model": {"messages": [m_v2]}})
+    producer._note_saved_messages({"model": {"messages": [m_v2]}})
     body_v2 = await aattach_retry_send_dedup(
         {
             "thread_id": "th-r5-img",
@@ -1533,12 +1542,12 @@ async def test_read_run_answer_resolves_settled_run_images_for_bot_posted_bubble
     reader_mock.aget_run_turn.return_value = turn
     settled_mock = create_autospec(
         finalization_mod.settled_run,
-        return_value=(
-            {
+        return_value=finalization_mod.SettledRun(
+            images={
                 "charts/trend.png": "https://cdn.example/trend.png",
                 "charts/val.png": "https://cdn.example/val_global.png",
             },
-            False,
+            posted_nothing=False,
         ),
     )
 
@@ -1589,7 +1598,7 @@ async def test_read_run_answer_respects_drew_nothing_and_calls_posted_in_once() 
     reader_silent.aget_run_turn.return_value = silent_turn
     settled_silent = create_autospec(
         finalization_mod.settled_run,
-        return_value=({}, True),
+        return_value=finalization_mod.SettledRun(images={}, posted_nothing=True),
     )
 
     with (
@@ -1618,7 +1627,7 @@ async def test_read_run_answer_respects_drew_nothing_and_calls_posted_in_once() 
     reader_once.aget_run_turn.return_value = posted_turn
     settled_once = create_autospec(
         finalization_mod.settled_run,
-        return_value=({}, False),
+        return_value=finalization_mod.SettledRun(images={}, posted_nothing=False),
     )
     posted_in_spy = create_autospec(
         committed_mod.posted_in,
@@ -1670,7 +1679,7 @@ async def test_bot_retried_attempt_bubble_ignored_in_checkpoint_extraction() -> 
     reader_mock.aget_run_turn.return_value = turn
     settled_mock = create_autospec(
         finalization_mod.settled_run,
-        return_value=({}, False),
+        return_value=finalization_mod.SettledRun(images={}, posted_nothing=False),
     )
 
     with (

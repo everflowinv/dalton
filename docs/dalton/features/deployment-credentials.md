@@ -629,9 +629,9 @@
 
 ---
 
-### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 256 项）
+### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 258 项）
 
-针对 §7 复核项 2 与静态对账单测 `tests/unit/dalton/test_deployment_credentials_env_inventory.py` 中的待复核集合，本节完成全仓 `scripts/standalone/*.sh`、`scripts/standalone/*.py`、`scripts/dalton/ops/**/*.sh`、`scripts/dalton/ops/prod/export_ops_status.py`、`src/` 增量代码、渠道网关 `integrations/dalton-channel-gateway/src/` 及插件 `mcp.json` 的逐项清点归档（本节独立列于 §1.6 之后，使基线表 §1.2–§1.5 的 463 项与单测保持一致，静态单测正式计数为 256 项〔§1.7.2 186 项 + §1.7.3 70 项〕，与基线 453 项合计 709 项）。
+针对 §7 复核项 2 与静态对账单测 `tests/unit/dalton/test_deployment_credentials_env_inventory.py` 中的待复核集合，本节完成全仓 `scripts/standalone/*.sh`、`scripts/standalone/*.py`、`scripts/dalton/ops/**/*.sh`、`scripts/dalton/ops/prod/export_ops_status.py`、`src/` 增量代码、渠道网关 `integrations/dalton-channel-gateway/src/` 及插件 `mcp.json` 的逐项清点归档（本节独立列于 §1.6 之后，使基线表 §1.2–§1.5 的 463 项与单测保持一致，静态单测正式计数为 258 项〔§1.7.2 186 项 + §1.7.3 72 项〕，与基线 453 项合计 711 项）。
 
 #### 1.7.1 §7 复核项 2 点名脚本变量定类明细
 
@@ -654,7 +654,7 @@
    - 宿主数据任务守护进程的发布管理（`prod/deploy_main.sh --bridge`，守护进程已加载时生效）：`DALTON_HOST_TASK_DAEMON_ENV_FILE`、`DALTON_HOST_TASK_DAEMON_PLIST_FILE`、`DALTON_HOST_TASK_DAEMON_PORT`（默认 `8952`）、`DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT`（默认 `60` 秒）、`DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT`（默认 `30` 秒）、`DALTON_HOST_TASK_DAEMON_POLL_INTERVAL`（默认 `1` 秒）。
    - 部署前等待进行中的研究任务（`prod/deploy_main.sh`：重启宿主机服务之前等待运行中的定时任务，进入后端排空之前等待长时间研究对话；`--no-wait-long-tasks` 跳过，用于紧急部署）：`DALTON_DRAIN_LONG_TASK_MIN`（默认 `30` 分钟，对话当前工作已运行超过该时长且子智能体仍在活动时先等待）、`DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 `60` 分钟，每处等待的上限，到时照常继续）。
 
-#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 70 项）
+#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 72 项）
 
 | 归档子表 | 变量名清单 | 代码读取位置与归档理由 |
 |---|---|---|
@@ -681,6 +681,7 @@
 | **A3**（+2，上游 sync20 数据库 TLS 与 Host 校验） | `DB_SSLROOTCERT`、`SERVER_ALLOWED_HOSTS` | `src/utils/postgres_conninfo.py`、`src/config/env.py`、`src/server/app/loopback_guard.py`、`.env.example`：PostgreSQL TLS CA 证书包路径（`verify-full` / `system`）与 Host 头校验允许的额外主机名列表 |
 | **A6**（+1，上游 sync20 渲染浏览器沙箱开关） | `LANGALPHA_RENDER_BROWSER_SANDBOX` | `src/config/settings.py`、`src/server/services/headless_browser.py`、`deploy/Dockerfile.backend`、`deploy/Dockerfile.dev`、`scripts/dalton/Dockerfile.dalton`、`.env.example`：无头 Chromium 渲染是否启用内核沙箱（容器以 root 运行时镜像设为 `0`） |
 | **A2**（+1，上游 sync21 内部服务令牌轮换） | `INTERNAL_SERVICE_ROLLOVER_TOKEN` | `src/server/utils/api.py`、`src/server/app/threads/_deps.py`、`.env.example`：上游轮换 `INTERNAL_SERVICE_TOKEN` 过渡期接受的第二个内部服务令牌（已列入 `SERVER_ONLY_CREDENTIAL_ENV_NAMES` 防沙箱注入；Dalton 登录形态暂不启用） |
+| **A6**（+2，上游 sync23 SSH 预置发行包） | `SSH_RELEASE_DIR`、`SSH_RELEASE_MIRROR` | `src/config/ssh_release.py`：运维预置 Linux SSH 计算机运行时与 helper 发行清单目录及公共 HTTPS 镜像基址（未配置时不启用预置发行包） |
 
 ---
 

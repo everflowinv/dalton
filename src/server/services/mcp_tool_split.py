@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from src.server.services import connector_families
 from src.server.services.connector_families import member_for_url, overlay_tool_schemas
 from src.server.services.egress.naming import fold_tool_name, folded_contains
 from src.server.services.tool_binding import (  # DALTON-HOOK(hide-trading)
@@ -74,8 +75,8 @@ def split_server_tools(
     ``sandbox_tools`` is what the wrappers and docs are generated from;
     ``direct`` is None when nothing on this server is bound directly.
     """
-    if denied:
-        tools = [t for t in tools if not folded_contains(denied, t.get("name"))]
+    policy = connector_families.curated(vendor)
+    tools = [t for t in tools if policy.permits(t.get("name") or "", denied)]
     # DALTON-HOOK(hide-trading): strip order tools before splitting into sandbox wrappers and direct tools
     tools = [
         t for t in tools if not is_order_tool(vendor, str(t.get("name") or ""))

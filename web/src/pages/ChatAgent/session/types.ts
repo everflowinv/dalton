@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import type { ChatMessage } from '@/types/chat';
+import type { ChatMessage, TurnModel } from '@/types/chat';
 import type { ActionRequest, ToolCallData } from '@/types/sse';
 import type { ReportSource } from '@/types/api';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
@@ -114,6 +114,8 @@ interface SSEEvent {
   posted_nothing?: boolean;
   // DALTON-HOOK(deliverable-text): per-message captured image map on `run_end`
   images_by_message?: Record<string, Record<string, string>>;
+  /** The model that wrote the reply, on visible text, bot posts, run_end and replayed user_message. */
+  reply_model?: TurnModel | null;
   [key: string]: unknown;
 }
 

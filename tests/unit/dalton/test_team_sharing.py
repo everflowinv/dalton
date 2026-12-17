@@ -2122,7 +2122,9 @@ class TestSkillsListingAccess:
     skill write keeps the strict owner check."""
 
     def _listing_patches(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import src.server.services.user_skills.listing as skills_listing
         from src.server.database.account_disables import AccountDisables
+        from src.server.services.org_catalog.delivery import NO_CATALOG
 
         for name, returns in (
             ("get_disabled_builtin_skills", set()),
@@ -2131,20 +2133,31 @@ class TestSkillsListingAccess:
             ("list_user_skills", []),
             ("list_enabled_user_skills", []),
             ("list_account_disables", AccountDisables(bundles=frozenset(), servers=frozenset())),
+            ("catalog_delivery", NO_CATALOG),
         ):
             monkeypatch.setattr(
-                skills_app,
+                skills_listing,
                 name,
-                create_autospec(getattr(skills_app, name), return_value=returns),
+                create_autospec(getattr(skills_listing, name), return_value=returns),
             )
+        import src.server.database.account_disables as account_disables_db
+
+        monkeypatch.setattr(
+            account_disables_db,
+            "list_account_disables",
+            create_autospec(
+                account_disables_db.list_account_disables,
+                return_value=AccountDisables(bundles=frozenset(), servers=frozenset()),
+            ),
+        )
 
         from src.server.services.user_skills.audience import Audience
 
         monkeypatch.setattr(
-            skills_app,
+            skills_listing,
             "skill_audience",
             create_autospec(
-                skills_app.skill_audience,
+                skills_listing.skill_audience,
                 return_value=Audience(needs={}, flags={}),
             ),
         )
@@ -2884,6 +2897,9 @@ class TestSkillsOwnerIdentityReads:
     def _identity_listing_patches(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> dict[str, Any]:
+        import src.server.services.user_skills.listing as skills_listing
+        from src.server.services.org_catalog.delivery import NO_CATALOG
+
         mocks: dict[str, Any] = {}
         for fn_name in ("list_user_skills", "list_enabled_user_skills"):
 
@@ -2892,9 +2908,9 @@ class TestSkillsOwnerIdentityReads:
             ) -> list[dict[str, Any]]:
                 return self._owner_rows(user_id, workspace_id)
 
-            mock = create_autospec(getattr(skills_app, fn_name), side_effect=_list)
+            mock = create_autospec(getattr(skills_listing, fn_name), side_effect=_list)
             mocks[fn_name] = mock
-            monkeypatch.setattr(skills_app, fn_name, mock)
+            monkeypatch.setattr(skills_listing, fn_name, mock)
         from src.server.database.account_disables import AccountDisables
 
         for name, returns in (
@@ -2902,20 +2918,31 @@ class TestSkillsOwnerIdentityReads:
             ("get_skill_command_overrides", {}),
             ("workspace_skill_exclusions", (set(), frozenset())),
             ("list_account_disables", AccountDisables(bundles=frozenset(), servers=frozenset())),
+            ("catalog_delivery", NO_CATALOG),
         ):
             monkeypatch.setattr(
-                skills_app,
+                skills_listing,
                 name,
-                create_autospec(getattr(skills_app, name), return_value=returns),
+                create_autospec(getattr(skills_listing, name), return_value=returns),
             )
+        import src.server.database.account_disables as account_disables_db
+
+        monkeypatch.setattr(
+            account_disables_db,
+            "list_account_disables",
+            create_autospec(
+                account_disables_db.list_account_disables,
+                return_value=AccountDisables(bundles=frozenset(), servers=frozenset()),
+            ),
+        )
 
         from src.server.services.user_skills.audience import Audience
 
         monkeypatch.setattr(
-            skills_app,
+            skills_listing,
             "skill_audience",
             create_autospec(
-                skills_app.skill_audience,
+                skills_listing.skill_audience,
                 return_value=Audience(needs={}, flags={}),
             ),
         )

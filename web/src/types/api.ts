@@ -523,6 +523,7 @@ export interface Thread {
   interrupt_reason?: string | null;
   latest_run_seq?: number;
   latest_run_id?: string | null;
+  latest_run_model?: string | null;
   last_seen_run_seq?: number;
   run_started_at?: string | null;
   // DALTON-HOOK(colleague-dispatch): thread ownership & dispatcher metadata

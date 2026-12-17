@@ -15,11 +15,14 @@ import pytest
 from fastapi import HTTPException
 
 import src.server.app.skills as skills_app
+import src.server.database.account_disables as account_disables_db
 import src.server.services.features as features_svc
+import src.server.services.user_skills.listing as skills_listing
 from harness.agent.middleware.skills import list_skills
 from src.dalton import sharing
 from src.dalton.skill_feature_gate import skills_off_for_reader
 from src.server.database.account_disables import AccountDisables
+from src.server.services.org_catalog.delivery import NO_CATALOG
 from src.server.services.user_skills import Audience
 
 SKILL = "dalton-market-watch"
@@ -59,14 +62,14 @@ async def test_the_listing_follows_the_readers_wakeups_flag(
     flags = _flags_stand_in({"u-1": wakeups_on})
     monkeypatch.setattr(features_svc, "effective_flags_for_user", flags)
     monkeypatch.setattr(
-        skills_app,
+        skills_listing,
         "skill_audience",
-        create_autospec(skills_app.skill_audience, side_effect=_open_audience),
+        create_autospec(skills_listing.skill_audience, side_effect=_open_audience),
     )
 
     # The deployment offers it, so only the reader's flag decides.
     assert SKILL in {entry["name"] for entry in list_skills()}
-    listed = {entry["name"] for entry in await skills_app._offered_platform_skills("u-1")}
+    listed = {entry["name"] for entry in await skills_listing.offered_platform_skills("u-1")}
     assert (SKILL in listed) is wakeups_on
     assert _called_with(flags) == ["u-1"]
 
@@ -113,25 +116,32 @@ async def test_a_shared_workspace_lists_by_the_visitors_flag(
     async def _no_ws_exclusions(ws_id: str) -> tuple[set[str], frozenset[str]]:
         return set(), frozenset()
 
-    async def _bundles(uid: str) -> skills_app._BundleState:
-        return skills_app._BundleState(
+    async def _bundles(uid: str) -> skills_listing.BundleState:
+        return skills_listing.BundleState(
             owners={}, disables=AccountDisables(bundles=frozenset(), servers=frozenset())
         )
 
     async def _no_account_disables(uid: str) -> AccountDisables:
         return AccountDisables(bundles=frozenset(), servers=frozenset())
 
+    async def _no_catalog(uid: str):
+        return NO_CATALOG
+
     for target, name, effect in (
         (sharing, "require_workspace_access", _access),
         (skills_app, "skill_audience", _open_audience),
         (skills_app, "get_disabled_builtin_skills", _empty_set),
-        (skills_app, "get_skill_command_overrides", _empty_map),
-        (skills_app, "_bundle_state", _bundles),
-        (skills_app, "list_account_disables", _no_account_disables),
-        (skills_app, "workspace_skill_exclusions", _no_ws_exclusions),
-        (skills_app, "list_user_skills", _no_rows),
-        (skills_app, "list_enabled_user_skills", _no_rows),
         (skills_app, "get_user_skill", _none),
+        (skills_listing, "skill_audience", _open_audience),
+        (skills_listing, "get_disabled_builtin_skills", _empty_set),
+        (skills_listing, "get_skill_command_overrides", _empty_map),
+        (skills_listing, "bundle_state", _bundles),
+        (skills_listing, "list_account_disables", _no_account_disables),
+        (account_disables_db, "list_account_disables", _no_account_disables),
+        (skills_listing, "workspace_skill_exclusions", _no_ws_exclusions),
+        (skills_listing, "list_user_skills", _no_rows),
+        (skills_listing, "list_enabled_user_skills", _no_rows),
+        (skills_listing, "catalog_delivery", _no_catalog),
     ):
         monkeypatch.setattr(
             target, name, create_autospec(getattr(target, name), side_effect=effect)

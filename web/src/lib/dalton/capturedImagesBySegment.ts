@@ -1,8 +1,7 @@
 /**
  * Per-segment captured image pinning for live `run_end` frames.
  *
- * Keeps `capturedImages.ts` and `processStreamEvent.ts` to thin `DALTON-HOOK`
- * delegates while resolving `event.images_by_message` per text segment (falling
+ * Keeps `settledTurn.ts` to a thin `DALTON-HOOK` delegate while resolving `event.images_by_message` per text segment (falling
  * back to global `event.images` only for unmatched segments or bubbles without
  * matched segments), so same-path chart rewrites across continuation messages
  * match reload/channel behavior and each bubble only receives its own map.

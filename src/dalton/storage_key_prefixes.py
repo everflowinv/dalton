@@ -20,6 +20,7 @@ MAIN_BUCKET_KEY_ROOTS: tuple[str, ...] = (
     "memo",
     "user-skills",
     "org-library",
+    "org-catalog",
     *UPSTREAM_MEDIA_ROOTS,
 )
 

@@ -360,20 +360,13 @@ async def until_revoked(capability: Capability) -> None:
             continue
 
 
-# DALTON-HOOK(member-removal): return bool indicating whether revocation counter write succeeded
 async def revoke(sandbox_id: str | None) -> bool:
     """End every capability minted for *sandbox_id*, on every worker.
 
-    Best effort, and idempotent: a failure is logged, and the capabilities
-    still lapse on their own expiry. Returns True when the revocation counter
-    was written (or there is no sandbox id), False when Redis is disabled/unavailable
-    or the write fails.
+    False if Redis could not record the revocation. Callers can retry.
     """
     if not sandbox_id:
         return True
-    cache = get_cache_client()
-    if not cache.enabled:
-        return False
     try:
         client = _redis()
         key = _generation_key(sandbox_id)

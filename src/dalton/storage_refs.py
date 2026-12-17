@@ -864,6 +864,17 @@ STARTUP_MAIN_BUCKET_PROBES: tuple[StartupConsumerProbe, ...] = (
         source_ref="migrations/versions/140_org_library_skills.py:35-59; src/server/services/skill_archive_storage.py:67-91",
     ),
     StartupConsumerProbe(
+        name="org_catalog_versions",
+        table="public.org_catalog_versions",
+        count_sql=(
+            "SELECT COUNT(*) FROM ("
+            f"SELECT 1 FROM org_catalog_versions WHERE archive_key IS NOT NULL LIMIT {STARTUP_COUNT_CAP}"
+            ") sub"
+        ),
+        where_summary=f"archive_key IS NOT NULL (capped at {STARTUP_COUNT_CAP})",
+        source_ref="migrations/versions/174_org_catalog.py:74-93; src/server/services/skill_archive_storage.py",
+    ),
+    StartupConsumerProbe(
         name="chat_attachments",
         table="public.chat_attachments",
         count_sql=(
@@ -1265,7 +1276,16 @@ STRICT_MAIN_BUCKET_CONSUMERS: tuple[StrictConsumerSpec, ...] = (
         where_summary="kind = 'skill' AND archive_key IS NOT NULL (partial index)",
         source_ref="migrations/versions/140_org_library_skills.py:35-59; src/server/services/skill_archive_storage.py:67-91",
     ),
-    # --- Full-table batched PK scans (8-13) ---
+    # --- Full-table batched PK scans (8-14) ---
+    _build_batched_bool_spec(
+        name="org_catalog_versions",
+        table="public.org_catalog_versions",
+        table_ident="org_catalog_versions",
+        pk_columns=("item_id", "version"),
+        hit_expr="archive_key IS NOT NULL",
+        where_summary="full-table batched scan: archive_key IS NOT NULL",
+        source_ref="migrations/versions/174_org_catalog.py:74-93; src/server/services/skill_archive_storage.py",
+    ),
     _build_batched_bool_spec(
         name="chat_attachments",
         table="public.chat_attachments",
@@ -2205,6 +2225,35 @@ def parse_skill_content_hash(content_hash: str | None) -> str:
             f"Invalid skill archive content_hash (expected 'sha256:<64 lowercase hex>'): {content_hash!r}"
         )
     return match.group(1)
+
+
+def _build_skill_archive_ref(
+    consumer: str,
+    row_id: str,
+    archive_key: Any,
+    content_hash: Any,
+) -> ObjectReference:
+    """Build a strict or invalid ObjectReference for a sha256-hashed skill archive row."""
+    clean_key = str(archive_key).strip().lstrip("/")
+    try:
+        expected_hex = parse_skill_content_hash(content_hash)
+    except ValueError as exc:
+        return ObjectReference(
+            consumer=consumer,
+            bucket_role="main",
+            object_key=clean_key,
+            row_id=row_id,
+            check_mode="invalid",
+            invalid_reason=str(exc),
+        )
+    return ObjectReference(
+        consumer=consumer,
+        bucket_role="main",
+        object_key=clean_key,
+        row_id=row_id,
+        expected_sha256=expected_hex,
+        check_mode="strict",
+    )
 
 
 def _apply_bucket_prefix(object_key: str, key_prefix: str) -> str:
@@ -3479,31 +3528,9 @@ async def enumerate_snapshot_refs(
                 )
                 for row in await cur.fetchall():
                     skill_id, akey, chash = _extract_tuple(row, 3)
-                    clean_key = str(akey).strip().lstrip("/")
-                    try:
-                        expected_hex = parse_skill_content_hash(chash)
-                    except ValueError as exc:
-                        inv.references.append(
-                            ObjectReference(
-                                consumer="user_skills",
-                                bucket_role="main",
-                                object_key=clean_key,
-                                row_id=str(skill_id),
-                                check_mode="invalid",
-                                invalid_reason=str(exc),
-                            )
-                        )
-                    else:
-                        inv.references.append(
-                            ObjectReference(
-                                consumer="user_skills",
-                                bucket_role="main",
-                                object_key=clean_key,
-                                row_id=str(skill_id),
-                                expected_sha256=expected_hex,
-                                check_mode="strict",
-                            )
-                        )
+                    inv.references.append(
+                        _build_skill_archive_ref("user_skills", str(skill_id), akey, chash)
+                    )
             else:
                 inv.skipped_missing_tables.append("public.user_skills")
 
@@ -3516,33 +3543,28 @@ async def enumerate_snapshot_refs(
                 )
                 for row in await cur.fetchall():
                     item_id, akey, chash = _extract_tuple(row, 3)
-                    clean_key = str(akey).strip().lstrip("/")
-                    try:
-                        expected_hex = parse_skill_content_hash(chash)
-                    except ValueError as exc:
-                        inv.references.append(
-                            ObjectReference(
-                                consumer="org_library_items",
-                                bucket_role="main",
-                                object_key=clean_key,
-                                row_id=str(item_id),
-                                check_mode="invalid",
-                                invalid_reason=str(exc),
-                            )
-                        )
-                    else:
-                        inv.references.append(
-                            ObjectReference(
-                                consumer="org_library_items",
-                                bucket_role="main",
-                                object_key=clean_key,
-                                row_id=str(item_id),
-                                expected_sha256=expected_hex,
-                                check_mode="strict",
-                            )
-                        )
+                    inv.references.append(
+                        _build_skill_archive_ref("org_library_items", str(item_id), akey, chash)
+                    )
             else:
                 inv.skipped_missing_tables.append("public.org_library_items")
+
+            # 9b. org_catalog_versions (archive_key + content_hash 'sha256:<hex>')
+            if await _table_exists(cur, "public.org_catalog_versions"):
+                await cur.execute(
+                    "SELECT item_id, version, archive_key, content_hash "
+                    "FROM org_catalog_versions "
+                    "WHERE archive_key IS NOT NULL AND archive_key <> ''"
+                )
+                for row in await cur.fetchall():
+                    item_id, version, akey, chash = _extract_tuple(row, 4)
+                    inv.references.append(
+                        _build_skill_archive_ref(
+                            "org_catalog_versions", f"{item_id}:v{version}", akey, chash
+                        )
+                    )
+            else:
+                inv.skipped_missing_tables.append("public.org_catalog_versions")
 
             # 10. Widgets (turn_slices, checkpoint_blobs, checkpoint_writes)
             if await _table_exists(cur, "public.turn_slices"):
@@ -4727,7 +4749,7 @@ def reconcile_inventory_against_manifest(
 
     Follows the §3.1 reconciliation matrix:
     - Strict consumers verify existence, size (when specified), and ``archived_sha256``.
-    - Skill archives (``user_skills`` / ``org_library_items``) validate ``sha256:<hex>`` prefix.
+    - Skill archives (``user_skills`` / ``org_library_items`` / ``org_catalog_versions``) validate ``sha256:<hex>`` prefix.
     - ``provenance_result_bodies`` checks existence only; size mismatch logs WARNING and passes.
     - ``succeeded`` ASR jobs check ``<job_id>/state.json`` (status='succeeded'), ``result.json``,
       and ``raw_response.json`` whenever the job writes it.

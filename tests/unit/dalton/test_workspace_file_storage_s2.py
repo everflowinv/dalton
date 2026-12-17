@@ -1711,7 +1711,8 @@ class TestStep2Round2Fixes:
         self,
     ) -> None:
         strict_names = [c.name for c in storage_refs.STRICT_MAIN_BUCKET_CONSUMERS]
-        assert len(strict_names) == 17
+        assert len(strict_names) == 18
+        assert "org_catalog_versions" in strict_names
         assert "widgets_checkpoint_writes" in strict_names
         assert "widgets_checkpoint_blobs" in strict_names
         assert "widgets_turn_slices" in strict_names

@@ -108,6 +108,7 @@ async def test_keep_on_writes_as_upstream_built_it(monkeypatch: pytest.MonkeyPat
     db = create_autospec(computer_cli_tokens)
     db.current.return_value = computer_cli_tokens.TokenRow()
     db.save_token.return_value = True
+    db.mark_held.return_value = True
     monkeypatch.setattr(cli_tokens, "db", db)
     monkeypatch.setattr(cli_tokens, "_client", lambda: None)
     monkeypatch.setattr(core, "_DROP_RETRY_S", 0)

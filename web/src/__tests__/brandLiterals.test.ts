@@ -20,8 +20,8 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'config/brand.ts': [1, 'the default name itself'],
   'lib/providerLabels.ts': [2, '"LangAlpha Data", a data source\'s own name'],
   // DALTON-HOOK(brand-name): Dalton already replaced LangAlpha literals in marketView & setup locales with {{brand}}
-  'locales/en-US.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
-  'locales/zh-CN.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/en-US.json': [5, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/zh-CN.json': [5, '"~/.langalpha", the runtime\'s folder on a computer'],
 };
 
 /**

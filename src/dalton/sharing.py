@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from psycopg.rows import dict_row
@@ -3223,3 +3223,25 @@ def enrich_thread_lifecycle_fields(
     else:
         lc["is_read"] = not bool(lc.get("unseen"))
     return {**lc, **extra}
+
+
+if TYPE_CHECKING:
+    from src.server.database.account_disables import AccountDisables
+
+
+async def resolve_skill_listing_audience(
+    owner_user_id: str,
+    owner_disables: AccountDisables,
+    audience_user_id: str | None,
+) -> tuple[str, AccountDisables]:
+    """Resolve the effective audience user id and account disables for a skills listing.
+
+    In a shared workspace view, skill settings follow ``owner_user_id`` while
+    platform MCP audience and account disables follow ``audience_user_id``.
+    """
+    from src.server.database import account_disables
+
+    audience_id = audience_user_id if audience_user_id is not None else owner_user_id
+    if audience_id == owner_user_id:
+        return audience_id, owner_disables
+    return audience_id, await account_disables.list_account_disables(audience_id)
