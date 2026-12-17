@@ -678,7 +678,7 @@ class AlphaEngineConnector:
     required_capabilities = (CapabilityId.ALPHAENGINE,)
     require_all_capabilities = True
     external_readable = True
-    daily_quota = ConnectorDailyQuotaSpec(default_internal=600, default_external=300)
+    daily_quota = ConnectorDailyQuotaSpec(default_internal=1000, default_external=300)
     label_zh = "卖方研报与业绩会（AlphaEngine）"
     label_en = "Sell-Side Research (AlphaEngine)"
     description_zh = "卖方研究报告、机构会议记录与财报电话会转写。"

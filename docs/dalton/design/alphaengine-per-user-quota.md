@@ -32,9 +32,9 @@
 
 ### 2.1 核心通用机制：单处声明、团队覆写与同步
 
-- **单处声明默认值**：核心新增 `ConnectorDailyQuotaSpec(default_internal: int, default_external: int)`（位于 `src/dalton/research_host/connector_quota.py`）。连接器类通过可选属性 `daily_quota` 声明一次（AlphaEngine 仅在 `AlphaEngineConnector` 声明 `600 / 300`，设置页经现有 `GET /admin/sources` 读取同一份元数据，彻底避免双写）。
+- **单处声明默认值**：核心新增 `ConnectorDailyQuotaSpec(default_internal: int, default_external: int)`（位于 `src/dalton/research_host/connector_quota.py`）。连接器类通过可选属性 `daily_quota` 声明一次（AlphaEngine 仅在 `AlphaEngineConnector` 声明 `1000 / 300`，设置页经现有 `GET /admin/sources` 读取同一份元数据，彻底避免双写）。
 - **团队覆写与同步**：复用加密表 `deployment_settings`、乐观锁与审计表，新增通用键 **`DALTON_CONNECTOR_DAILY_QUOTA`**（按 `connector_id` 存 `{"internal": N, "external": M}`，零数据库迁移）。`dalton-research-host` 以 `ConnectorQuotaPolicyCache`（复用 `_db_pool` 与 `resolve_cache_ttl_s()` 10s TTL）读取覆写，管理员保存时由后端推送 `POST /admin/connector-quota/refresh` 即时生效；通过 `ConnectorRegistry.quota_resolver` 注入给连接器。
-- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`600 / 300`）并记录告警日志；显式填入 `0` 表示暂停该档搜索，覆写值为 `null`（管理员删空）表示不限，该档无覆写键时使用连接器声明默认值。
+- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`1000 / 300`）并记录告警日志；显式填入 `0` 表示暂停该档搜索，覆写值为 `null`（管理员删空）表示不限，该档无覆写键时使用连接器声明默认值。
 
 ### 2.2 身份签名、定时任务归属与 AlphaEngine 计数口径
 
@@ -95,7 +95,7 @@
 ## 5. 分离与插件化
 
 1. **核心通用机制**：`src/dalton/research_host/connector_quota.py`、`DALTON_CONNECTOR_DAILY_QUOTA`、`/connector-daily-quotas` 与 `/admin/connector-quota/refresh` 全部按 `connector_id` + 成员档位工作，核心代码与迁移零 AlphaEngine 字样。
-2. **AlphaEngine 专属收口**：搜索操作分类（`OP_CATEGORY_MAP`）、默认值 `600 / 300`、外部内容白名单、SQLite 计数与拦截文案全部留在 `scripts/dalton/` 与 `AlphaEngineConnector`，由连接器单处声明接入，核心零 AlphaEngine 分支。
+2. **AlphaEngine 专属收口**：搜索操作分类（`OP_CATEGORY_MAP`）、默认值 `1000 / 300`、外部内容白名单、SQLite 计数与拦截文案全部留在 `scripts/dalton/` 与 `AlphaEngineConnector`，由连接器单处声明接入，核心零 AlphaEngine 分支。
 3. **能力门控与声明文案**：设置卡仅在 `src.dalton.capabilities` 与前端 `useCapabilities()` 打开对应能力时显示，连接器名称来自连接器声明，独立核心安装完全不可见。
 4. **外部开放走通用访问声明**：开放通过连接器 `external_readable` 与 `DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE` 完成，核心访问判断零 AlphaEngine 特例。
 5. **形态、上游钩子、迁移与运维**：形态只用 `src.dalton.profile`；上游文件仅 `automation_executor.py` 留 2 行 `DALTON-HOOK(connector-daily-quota)` 传入 `quota_user_id`；本期零迁移，后续若有新表进 Dalton 迁移链（`d087+`）；生产运维脚本放 `scripts/dalton/ops/prod/`。
@@ -108,7 +108,7 @@
 ### 6.1 Step 1：签名强制、外部白名单、计数与错误转换（先合并上线，约 1 小时）
 
 - **改动文件**：`src/dalton/sandbox_caller_identity.py`、`src/server/services/automation_executor.py`（`DALTON-HOOK`）、`src/dalton/research_host/{auth.py,connector_quota.py,connector_registry.py,app.py,federated.py}`、`src/dalton/capabilities.py`（`DALTON_ROUTE_CAPABILITY_REGISTRY` 登记宿主刷新路由）、`scripts/dalton/{alphaengine_usage_report.py,alphaengine_search_cache.py}`、`scripts/dalton/research_runtime/{legacy_shared.py,host_connectors/alphaengine.py,host_connectors/__init__.py,extra_plugins/dalton-mcp-gateway/connector_tools.py}`。
-- **合并条件**：默认 `600 / 300` 已生效，同步通过 `test_core_capabilities_gate.py` 与 `tests/unit/server/test_account_suspended_gate.py` 路由覆盖检查。
+- **合并条件**：默认 `1000 / 300` 已生效，同步通过 `test_core_capabilities_gate.py` 与 `tests/unit/server/test_account_suspended_gate.py` 路由覆盖检查。
 
 ### 6.2 Step 2：设置读写接口与管理员设置卡（Step 1 合并后实施，约 1 小时）
 
@@ -135,6 +135,6 @@ pnpm --dir web test src/pages/Settings/panels/dalton/__tests__/DaltonBudgetCard.
 
 ## 7. 风险与范围边界
 
-- **读取覆写失败时的降级行为**：冷启动或数据库暂不可用时，额度缓存回退到连接器声明的默认上限（内部 `600`、外部 `300`）并打告警日志；此时外部可读开关仍按既有闭锁策略拒绝外部请求，内部成员按默认 `600` 放行。
+- **读取覆写失败时的降级行为**：冷启动或数据库暂不可用时，额度缓存回退到连接器声明的默认上限（内部 `1000`、外部 `300`）并打告警日志；此时外部可读开关仍按既有闭锁策略拒绝外部请求，内部成员按默认 `1000` 放行。
 - **本地 SQLite 持久范围**：`alphaengine_search_cache.db` 使用 `WAL` + `synchronous=NORMAL`，常规进程重启保留当日计数；若遭遇整机断电或运维手动删库，当日计数会从 0 重新累积。
 - **本期边界**：聚焦两档团队默认值与 AlphaEngine 公开卖方/业绩会搜索限额；逐人额度覆写、个人设置页余量面板与其他连接器接入留待后续按需复用 `connector_daily_quota` 扩展。
