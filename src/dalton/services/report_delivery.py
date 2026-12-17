@@ -42,6 +42,7 @@ from src.dalton.database.automation_reports import (
     automation_has_validated_report_profile,
     is_general_card_report_enabled,
     parse_report_profile,
+    resolve_report_card_targets,
 )
 from src.dalton.database.channel_gateway import (
     _verify_workspace_write_permission,
@@ -425,20 +426,24 @@ def report_skill_sql_regex() -> str:
     return "(" + "|".join(re.escape(tok) for tok in tokens) + ")"
 
 
-def report_profile_route_targets(metadata: Mapping[str, Any] | None) -> list[str]:
+def report_profile_route_targets(
+    metadata: Mapping[str, Any] | None,
+    *,
+    automation: Mapping[str, Any] | None = None,
+) -> list[str]:
     """Extract deduplicated route targets from a validated ``metadata.report_profile``.
 
     Empty while the profile's skill provider is unavailable.
     """
     try:
-        parsed, err = parse_report_profile(metadata)
+        parsed, err = parse_report_profile(metadata, automation=automation)
     except ReportProfilesUnavailable:
         return []
     if parsed is None or err is not None:
         return []
     targets: list[str] = []
     for t in (
-        list(parsed.get("report_targets") or [])
+        resolve_report_card_targets(automation, parsed)
         + list(parsed.get("text_targets") or [])
         + list(parsed.get("failure_targets") or [])
     ):
@@ -451,6 +456,8 @@ def report_profile_route_targets(metadata: Mapping[str, Any] | None) -> list[str
 def build_missing_report_profile_warning(
     instruction: str | None,
     metadata: Mapping[str, Any] | None,
+    *,
+    automation: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Return creation/update warning when a report automation lacks a valid ``report_profile``."""
     if not instruction_uses_report_skill(instruction):
@@ -460,7 +467,9 @@ def build_missing_report_profile_warning(
     if negated_count > 0 and not _DIRECT_AUTOMATION_REPORT_RE.search(stripped):
         return None
     try:
-        if automation_has_validated_report_profile({"metadata": metadata}):
+        auto_view = dict(automation) if isinstance(automation, Mapping) else {}
+        auto_view["metadata"] = metadata
+        if automation_has_validated_report_profile(auto_view):
             return None
     except ReportProfilesUnavailable:
         # Unknown while the provider is down: do not warn about a profile that may be valid.
@@ -1408,7 +1417,7 @@ async def handle_missing_report_profile_rejection(
             async with db_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     """
-                    SELECT automation_id, user_id, name, metadata
+                    SELECT automation_id, user_id, name, metadata, scope, notify_routes
                     FROM automations
                     WHERE automation_id = %s::uuid
                     FOR UPDATE
@@ -1418,7 +1427,7 @@ async def handle_missing_report_profile_rejection(
                 row = await cur.fetchone()
                 if not row:
                     return False
-                parsed, err = parse_report_profile(row.get("metadata"))
+                parsed, err = parse_report_profile(row.get("metadata"), automation=row)
                 if parsed is not None and err is None:
                     return False
                 eff_owner = str(row.get("user_id") or eff_owner).strip()
@@ -1904,6 +1913,7 @@ class ReportProfilePrecheckResult:
     needs_confirmation: bool
     target_labels: dict[str, str]
     change: ValidatedReportProfileChange
+    effective_report_targets: list[str] = field(default_factory=list)
 
 
 def _coerce_config_version(raw: Any) -> int | None:
@@ -2569,9 +2579,12 @@ async def precheck_report_profile_change(
             code="forbidden",
         )
 
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(auto_map)
     old_meta = copy.deepcopy(dict(auto_map.get("metadata") or {}))
     with _profiles_available():
-        prev_parsed, _ = parse_report_profile(old_meta)
+        prev_parsed, _ = parse_report_profile(old_meta, automation=auto_map)
     previous_groups = (
         list(previous_groups_override)
         if previous_groups_override is not None
@@ -2618,12 +2631,20 @@ async def precheck_report_profile_change(
             needs_confirmation=False,
             target_labels={},
             change=change,
+            effective_report_targets=[],
         )
 
     if not isinstance(new_profile, Mapping):
         raise ReportDeliveryError(
             "report_profile 必须是包含 profile、report_targets 的对象。",
             code="profile_invalid",
+        )
+
+    if is_company and new_profile.get("report_targets"):
+        raise ReportDeliveryError(
+            "公司任务的报告卡片目标直接取任务的通知路由（notify_routes），不能单独配置 report_targets；"
+            "请通过公司任务推送设置（dalton_company_tasks）修改通知路由。",
+            code="invalid_request",
         )
 
     raw_profile_id = str(new_profile.get("profile") or "").strip()
@@ -2633,17 +2654,20 @@ async def precheck_report_profile_change(
                 GENERAL_CARD_REPORT_CAPABILITY_DISABLED_MESSAGE,
                 code="capability_disabled",
             )
-        raw_report_targets = new_profile.get("report_targets")
-        if not isinstance(raw_report_targets, list) or not any(
-            isinstance(item, str) and item.strip() for item in raw_report_targets
-        ):
-            raise ReportDeliveryError(
-                GENERAL_CARD_REPORT_TARGETS_REQUIRED_MESSAGE,
-                code="report_targets_required",
-            )
+        if not is_company:
+            raw_report_targets = new_profile.get("report_targets")
+            if not isinstance(raw_report_targets, list) or not any(
+                isinstance(item, str) and item.strip() for item in raw_report_targets
+            ):
+                raise ReportDeliveryError(
+                    GENERAL_CARD_REPORT_TARGETS_REQUIRED_MESSAGE,
+                    code="report_targets_required",
+                )
 
     with _profiles_available():
-        parsed_ok, parse_err = parse_report_profile({"report_profile": new_profile})
+        parsed_ok, parse_err = parse_report_profile(
+            {"report_profile": new_profile}, automation=auto_map
+        )
     if parse_err or parsed_ok is None:
         card_formats = " / ".join(
             fmt for sender in card_senders(enabled_only=False) for fmt in sender.card_target_formats
@@ -2674,14 +2698,15 @@ async def precheck_report_profile_change(
     )
     authorized_group_bindings: list[dict[str, Any]] = []
 
-    norm_report = list(parsed_ok.get("report_targets") or [])
+    effective_report = resolve_report_card_targets(auto_map, parsed_ok)
+    submitted_report = [] if is_company else list(effective_report)
     norm_text = list(parsed_ok["text_targets"]) if parsed_ok.get("text_targets") is not None else None
     norm_failure = (
         list(parsed_ok["failure_targets"])
         if parsed_ok.get("failure_targets") is not None
         else None
     )
-    all_raw_targets = norm_report + (norm_text or []) + (norm_failure or [])
+    all_raw_targets = submitted_report + (norm_text or []) + (norm_failure or [])
 
     prev_weixin_dm_targets: set[str] = set()
     raw_prev_dms: list[str] = []
@@ -2729,10 +2754,19 @@ async def precheck_report_profile_change(
         group_targets.append(canonical)
         authorized_group_bindings.append(checked.binding)
 
+    if is_company:
+        for eff_t in effective_report:
+            if eff_t in target_labels:
+                continue
+            binding = target_ctx.bindings_by_target.get(eff_t)
+            if binding:
+                target_labels[eff_t] = format_group_target_label(eff_t, binding)
+
     stored_profile: dict[str, Any] = {
         "profile": parsed_ok["profile"],
-        "report_targets": norm_report,
     }
+    if not is_company:
+        stored_profile["report_targets"] = submitted_report
     if norm_failure is not None:
         stored_profile["failure_targets"] = norm_failure
     if norm_text is not None:
@@ -2751,7 +2785,7 @@ async def precheck_report_profile_change(
         next_meta.pop(REPORT_PROFILE_MISSING_NOTICE_KEY, None)
 
     route_targets: list[str] = []
-    for t in norm_report + (norm_text or []) + (norm_failure or []):
+    for t in effective_report + (norm_text or []) + (norm_failure or []):
         if t not in route_targets:
             route_targets.append(t)
 
@@ -2782,7 +2816,7 @@ async def precheck_report_profile_change(
         action=eff_action,
         config_version=config_version,
         profile=str(parsed_ok["profile"]),
-        report_targets=norm_report,
+        report_targets=submitted_report,
         text_targets=norm_text,
         failure_targets=norm_failure,
         stored_profile=stored_profile,
@@ -2791,6 +2825,7 @@ async def precheck_report_profile_change(
         needs_confirmation=needs_confirmation,
         target_labels=target_labels,
         change=change,
+        effective_report_targets=effective_report,
     )
 
 
@@ -2977,7 +3012,7 @@ async def get_report_delivery_config(
         with _profiles_available():
             for item in automations:
                 meta = item.get("metadata")
-                parsed, err = parse_report_profile(meta)
+                parsed, err = parse_report_profile(meta, automation=item)
                 if parsed is not None or instruction_uses_report_skill(item.get("instruction")):
                     summaries.append(
                         {
@@ -2999,7 +3034,7 @@ async def get_report_delivery_config(
     owner_user_id = str(auto.get("user_id") or "").strip()
     meta = auto.get("metadata")
     with _profiles_available():
-        parsed, profile_err = parse_report_profile(meta)
+        parsed, profile_err = parse_report_profile(meta, automation=auto)
         inferred_profile, candidate_profiles = infer_report_profile(
             auto.get("instruction"),
             metadata=meta if isinstance(meta, Mapping) else None,
@@ -3018,10 +3053,13 @@ async def get_report_delivery_config(
 
     intended_targets: list[str] = []
     if parsed:
-        for k in ("report_targets", "text_targets", "failure_targets"):
-            for t in parsed.get(k) or []:
-                if t not in intended_targets:
-                    intended_targets.append(t)
+        for t in (
+            resolve_report_card_targets(auto, parsed)
+            + list(parsed.get("text_targets") or [])
+            + list(parsed.get("failure_targets") or [])
+        ):
+            if t not in intended_targets:
+                intended_targets.append(t)
 
     effective_set = {str(t).strip() for t in effective_route_targets}
     missing_from_route = [t for t in intended_targets if t not in effective_set]
@@ -3367,13 +3405,18 @@ async def compute_route_warning_for_automation(
     )
 
 
+COMPANY_MISSING_REPORT_CARD_TARGETS_WARNING = (
+    "报告卡片没有可发送的群或账号，请在公司任务通知路由中配置支持卡片发送的目标。"
+)
+
+
 async def populate_route_warnings(items: Sequence[Any]) -> None:
     """Recompute ``route_warning`` on read items that carry a validated ``metadata.report_profile``.
 
     Uses the exact same eligibility and route-coverage rules as ``compute_route_warning_for_automation``
     and batches per-owner preference lookups once per distinct owner.
     """
-    from src.dalton.company_identity import is_company_system_user
+    from src.dalton.services.company_task_read import is_shared_company_agent
 
     if not items:
         return
@@ -3389,9 +3432,6 @@ async def populate_route_warnings(items: Sequence[Any]) -> None:
         meta = getattr(item, "metadata", None)
         if not isinstance(meta, Mapping) or "report_profile" not in meta:
             continue
-        targets = report_profile_route_targets(meta)
-        if not targets:
-            continue
         owner_id = str(getattr(item, "user_id", None) or "").strip()
         scope = str(getattr(item, "scope", None) or "").strip()
         auto_map: dict[str, Any] = {
@@ -3405,9 +3445,29 @@ async def populate_route_warnings(items: Sequence[Any]) -> None:
             "dalton_notify_effective": getattr(item, "dalton_notify_effective", None),
             "dalton_notify_route_targets": getattr(item, "dalton_notify_route_targets", None),
         }
-        if scope == "company" or is_company_system_user(owner_id):
-            company_candidates.append((item, auto_map, targets))
-        elif owner_id:
+        if is_shared_company_agent(auto_map):
+            try:
+                parsed, err = parse_report_profile(meta, automation=auto_map)
+            except ReportProfilesUnavailable:
+                parsed, err = None, "profiles_unavailable"
+            if parsed is None or err is not None:
+                continue
+            card_targets = resolve_report_card_targets(auto_map, parsed)
+            if not card_targets and (
+                parsed["profile"] == GENERAL_CARD_REPORT_PROFILE
+                or not parsed.get("text_targets")
+            ):
+                item.route_warning = COMPANY_MISSING_REPORT_CARD_TARGETS_WARNING
+                continue
+            targets = report_profile_route_targets(meta, automation=auto_map)
+            if targets:
+                company_candidates.append((item, auto_map, targets))
+            continue
+
+        targets = report_profile_route_targets(meta, automation=auto_map)
+        if not targets:
+            continue
+        if owner_id:
             personal_by_owner.setdefault(owner_id, []).append((item, auto_map, targets))
 
     for item, auto_map, targets in company_candidates:
@@ -3743,6 +3803,16 @@ async def precheck_report_delivery_set(
             code="forbidden",
         )
 
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(auto)
+    if is_company and report_targets:
+        raise ReportDeliveryError(
+            "公司任务的报告卡片目标直接取任务的通知路由（notify_routes），不能单独配置 report_targets；"
+            "请通过公司任务推送设置（dalton_company_tasks）修改通知路由。",
+            code="invalid_request",
+        )
+
     old_meta = copy.deepcopy(dict(auto.get("metadata") or {}))
     resolved_profile = resolve_report_profile_id(
         auto.get("instruction"),
@@ -3761,14 +3831,13 @@ async def precheck_report_delivery_set(
                 out.append(parsed_t[0])
         return out
 
-    norm_report = _dedup_parse(report_targets)
+    norm_report = resolve_report_card_targets(auto) if is_company else _dedup_parse(report_targets)
     norm_text = _dedup_parse(text_targets) if text_targets is not None else None
     norm_failure = _dedup_parse(failure_targets) if failure_targets is not None else None
 
-    candidate_profile: dict[str, Any] = {
-        "profile": resolved_profile,
-        "report_targets": norm_report,
-    }
+    candidate_profile: dict[str, Any] = {"profile": resolved_profile}
+    if not is_company:
+        candidate_profile["report_targets"] = norm_report
     if norm_failure is not None:
         candidate_profile["failure_targets"] = norm_failure
     if norm_text is not None:
@@ -3824,6 +3893,16 @@ async def set_report_delivery_config(
             code="forbidden",
         )
 
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(auto)
+    if is_company and report_targets:
+        raise ReportDeliveryError(
+            "公司任务的报告卡片目标直接取任务的通知路由（notify_routes），不能单独配置 report_targets；"
+            "请通过公司任务推送设置（dalton_company_tasks）修改通知路由。",
+            code="invalid_request",
+        )
+
     current_cv = _coerce_config_version(auto.get("config_version"))
     if expected_config_version is not None and current_cv != expected_config_version:
         raise ReportDeliveryError(
@@ -3849,14 +3928,13 @@ async def set_report_delivery_config(
                 out.append(parsed_t[0])
         return out
 
-    norm_report = _dedup_parse(report_targets)
+    norm_report = resolve_report_card_targets(auto) if is_company else _dedup_parse(report_targets)
     norm_text = _dedup_parse(text_targets) if text_targets is not None else None
     norm_failure = _dedup_parse(failure_targets) if failure_targets is not None else None
 
-    candidate_profile: dict[str, Any] = {
-        "profile": resolved_profile,
-        "report_targets": norm_report,
-    }
+    candidate_profile: dict[str, Any] = {"profile": resolved_profile}
+    if not is_company:
+        candidate_profile["report_targets"] = norm_report
     if norm_failure is not None:
         candidate_profile["failure_targets"] = norm_failure
     if norm_text is not None:
@@ -3950,12 +4028,6 @@ async def set_report_delivery_config(
                     code="conflict",
                 )
 
-            synced_pref_row = await sync_report_delivery_routes_in_tx(
-                db_conn,
-                owner_user_id=owner_user_id,
-                automation_id=aid_str,
-                change=validated,
-            )
             audit_ver = (
                 updated.get("config_version")
                 if isinstance(updated.get("config_version"), int)
@@ -3964,12 +4036,19 @@ async def set_report_delivery_config(
             )
             if audit_ver is not None and validated.audit_version is None:
                 validated.audit_version = audit_ver
-            await refresh_report_audit_snapshot_in_tx(
-                db_conn,
-                automation_id=aid_str,
-                audit_version=audit_ver,
-                pref_row=synced_pref_row,
-            )
+            if not is_company:
+                synced_pref_row = await sync_report_delivery_routes_in_tx(
+                    db_conn,
+                    owner_user_id=owner_user_id,
+                    automation_id=aid_str,
+                    change=validated,
+                )
+                await refresh_report_audit_snapshot_in_tx(
+                    db_conn,
+                    automation_id=aid_str,
+                    audit_version=audit_ver,
+                    pref_row=synced_pref_row,
+                )
 
             if validated.requires_admin_group_notice:
                 validated.admin_notify_claimed = await claim_admin_group_notice_slot(
@@ -3988,11 +4067,12 @@ async def set_report_delivery_config(
                         conn=db_conn,
                     )
 
-    try:
-        await invalidate_user_prefs_cache(owner_user_id)
-        await invalidate_user_profile_cache(owner_user_id)
-    except Exception:
-        pass
+    if not is_company:
+        try:
+            await invalidate_user_prefs_cache(owner_user_id)
+            await invalidate_user_profile_cache(owner_user_id)
+        except Exception:
+            pass
 
     finalized = await validated.finalize(
         automation=updated,
@@ -4088,6 +4168,9 @@ async def clear_report_delivery_config(
             code="forbidden",
         )
 
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(auto)
     old_meta = dict(auto.get("metadata") or {})
     had_profile = "report_profile" in old_meta
 
@@ -4132,12 +4215,6 @@ async def clear_report_delivery_config(
                     code="conflict",
                 )
 
-            synced_pref_row = await sync_report_delivery_routes_in_tx(
-                db_conn,
-                owner_user_id=owner_user_id,
-                automation_id=aid_str,
-                change=validated,
-            )
             audit_ver = (
                 updated.get("config_version")
                 if isinstance(updated.get("config_version"), int)
@@ -4146,12 +4223,21 @@ async def clear_report_delivery_config(
             )
             if audit_ver is not None and validated.audit_version is None:
                 validated.audit_version = audit_ver
-            await refresh_report_audit_snapshot_in_tx(
-                db_conn,
-                automation_id=aid_str,
-                audit_version=audit_ver,
-                pref_row=synced_pref_row,
-            )
+            if not is_company:
+                synced_pref_row = await sync_report_delivery_routes_in_tx(
+                    db_conn,
+                    owner_user_id=owner_user_id,
+                    automation_id=aid_str,
+                    change=validated,
+                )
+                await refresh_report_audit_snapshot_in_tx(
+                    db_conn,
+                    automation_id=aid_str,
+                    audit_version=audit_ver,
+                    pref_row=synced_pref_row,
+                )
+            elif aid_str:
+                await reset_missing_profile_notice_deliveries(db_conn, aid_str)
 
             if validated.requires_admin_group_notice:
                 validated.admin_notify_claimed = await claim_admin_group_notice_slot(
@@ -4170,11 +4256,12 @@ async def clear_report_delivery_config(
                         conn=db_conn,
                     )
 
-    try:
-        await invalidate_user_prefs_cache(owner_user_id)
-        await invalidate_user_profile_cache(owner_user_id)
-    except Exception:
-        pass
+    if not is_company:
+        try:
+            await invalidate_user_prefs_cache(owner_user_id)
+            await invalidate_user_profile_cache(owner_user_id)
+        except Exception:
+            pass
 
     finalized = await validated.finalize(
         automation=updated,

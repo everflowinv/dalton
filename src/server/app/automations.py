@@ -112,12 +112,12 @@ def _body_validation_error(exc: ValidationError) -> HTTPException:
     return HTTPException(status_code=422, detail=detail)
 
 
-def _validate_model(model: Any, body: Any) -> Any:
+def _validate_model(model: Any, body: Any, *, context: dict[str, Any] | None = None) -> Any:
     # DALTON-HOOK(company-automations): choose the model after the id is classified
     if _body_is_missing(body):
         raise HTTPException(status_code=422, detail="Request body is required")
     try:
-        return model.model_validate(body)
+        return model.model_validate(body, context=context)
     except ValidationError as exc:
         raise _body_validation_error(exc) from None
 
@@ -601,7 +601,10 @@ async def update_automation(
         )
     # Former UUID path parameter normalized the text. Keep that canonical form.
     agent_id = str(parsed.agent_id)
-    request = _validate_model(AutomationUpdate, body)
+    # DALTON-HOOK(report-delivery): defer report_profile shape check until the automation row is loaded
+    request = _validate_model(
+        AutomationUpdate, body, context={"defer_report_profile_validation": True}
+    )
     if request.metadata:
         request = request.model_copy(update={"metadata": _caller_metadata(request.metadata)})
     user_id = principal.user_id
@@ -633,6 +636,9 @@ async def update_automation(
             if "report_profile" in request.metadata:
                 raise_not_found("Automation")
         else:
+            if "report_profile" in request.metadata:
+                # DALTON-HOOK(report-delivery): validate report_profile against the loaded automation row
+                _validate_model(AutomationUpdate, body, context={"automation": existing_row})
             existing_is_company = existing_row.get("scope") == "company" or is_company_system_user(
                 existing_row.get("user_id")
             )
@@ -744,7 +750,7 @@ async def update_automation(
                 from src.dalton.services.report_delivery import build_missing_report_profile_warning
 
                 company_resp.report_delivery_warning = build_missing_report_profile_warning(
-                    company_resp.instruction, company_resp.metadata
+                    company_resp.instruction, company_resp.metadata, automation=company_row
                 )
                 company_resp.route_warning = route_warning
                 return company_resp
@@ -801,7 +807,7 @@ async def update_automation(
         from src.dalton.services.report_delivery import build_missing_report_profile_warning
 
         resp.report_delivery_warning = build_missing_report_profile_warning(
-            resp.instruction, resp.metadata
+            resp.instruction, resp.metadata, automation=automation
         )
         resp.route_warning = route_warning
         return resp
@@ -822,7 +828,7 @@ async def update_automation(
     from src.dalton.services.report_delivery import build_missing_report_profile_warning
 
     company_resp.report_delivery_warning = build_missing_report_profile_warning(
-        company_resp.instruction, company_resp.metadata
+        company_resp.instruction, company_resp.metadata, automation=company_row
     )
     return company_resp
 

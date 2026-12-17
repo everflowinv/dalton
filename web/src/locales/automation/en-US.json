@@ -448,7 +448,6 @@
   "summaryReportCards_other": "Report cards to {{count}} recipients",
   "summaryReportCards_one": "Report cards to {{count}} recipient",
   "summaryDaltonNotify": "Result notifications: see \"Send results to\" in task details",
-  "notifyReportCardTargetsReadOnly": "Report cards go to: {{targets}}",
   "notifyReportProfileTracker": "{{ticker}} Bull/Bear Tracker Report",
   "notifyReportProfiles": {
     "general-card-report": "General Card Report"

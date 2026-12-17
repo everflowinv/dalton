@@ -1243,7 +1243,7 @@ async def _validate_report_automation_route_entries(
                 or instruction_uses_report_skill(auto.get("instruction"))
             ):
                 continue
-            existing_parsed, _ = parse_report_profile(meta)
+            existing_parsed, _ = parse_report_profile(meta, automation=auto)
             if existing_parsed:
                 profile_id = str(existing_parsed["profile"])
             else:

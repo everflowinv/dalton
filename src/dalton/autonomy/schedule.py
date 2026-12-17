@@ -2453,6 +2453,7 @@ async def schedule_dalton_automation_helper(
             warning = build_missing_report_profile_warning(
                 updated_row.get("instruction"),
                 updated_row.get("metadata"),
+                automation=updated_row,
             )
             if warning:
                 result["warning"] = warning
@@ -2686,6 +2687,7 @@ async def schedule_dalton_automation_helper(
             warning = build_missing_report_profile_warning(
                 created.get("instruction") if isinstance(created, dict) else (instruction or ""),
                 created.get("metadata") if isinstance(created, dict) else create_meta,
+                automation=created if isinstance(created, Mapping) else None,
             )
             if warning:
                 created_result["warning"] = warning

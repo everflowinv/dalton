@@ -109,7 +109,9 @@ async def authorize_ai_finance_execution(
                 if code:
                     return _deny(code)
                 assert row is not None
-                parsed, profile_err = parse_report_profile(row.get("metadata"))
+                parsed, profile_err = parse_report_profile(
+                    row.get("metadata"), automation=row
+                )
                 if profile_err or parsed is None:
                     missing_profile_ctx = {
                         "owner_user_id": str(row.get("user_id") or "").strip(),

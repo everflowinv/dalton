@@ -445,7 +445,6 @@
   "summaryReportCards_one": "报告卡片 {{count}} 个对象",
   "summaryReportCards_other": "报告卡片 {{count}} 个对象",
   "summaryDaltonNotify": "结果通知见任务详情「推送到」",
-  "notifyReportCardTargetsReadOnly": "报告卡片发到：{{targets}}",
   "notifyReportProfileTracker": "{{ticker}} 多空跟踪报告",
   "notifyReportProfiles": {
     "general-card-report": "通用卡片报告"

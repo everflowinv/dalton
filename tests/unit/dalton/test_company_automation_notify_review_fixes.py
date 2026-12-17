@@ -184,17 +184,33 @@ def test_company_agent_notify_patch_endpoint_toggle_routes_conflict_and_capabili
         AsyncMock(side_effect=lambda uid: "admin" if uid == "admin-1" else "internal"),
     )
 
-    caller = {"uid": "admin-1"}
+    caller = {"uid": "admin-1", "auth": "session"}
     app = FastAPI()
     app.include_router(dalton_router)
     app.dependency_overrides[get_principal] = lambda: Principal(
-        user_id=caller["uid"], auth="jwt", computer_id=None
+        user_id=caller["uid"], auth=caller["auth"], computer_id=None
     )
+    monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+    web_headers = {
+        "Origin": "http://testserver",
+        "Sec-Fetch-Site": "same-origin",
+    }
     client = TestClient(app)
+
+    # 0. PAT caller is refused with 403 (web login session required)
+    caller["auth"] = "pat"
+    r0 = client.patch(
+        f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
+        json={"notify_enabled": False, "expected_config_version": 1},
+    )
+    assert r0.status_code == 403
+    caller["auth"] = "session"
 
     # 1. Toggle notify_enabled off -> 200, version 1 -> 2
     r1 = client.patch(
         f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
         json={"notify_enabled": False, "expected_config_version": 1},
     )
     assert r1.status_code == 200, r1.text
@@ -210,6 +226,7 @@ def test_company_agent_notify_patch_endpoint_toggle_routes_conflict_and_capabili
     # 2. Update notify_routes -> 200, version 2 -> 3
     r2 = client.patch(
         f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
         json={
             "notify_enabled": True,
             "notify_routes": ["feishu:chat:oc_new_group"],
@@ -226,6 +243,7 @@ def test_company_agent_notify_patch_endpoint_toggle_routes_conflict_and_capabili
     # 3. Stale expected_config_version -> 409 conflict
     r3 = client.patch(
         f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
         json={"notify_enabled": False, "expected_config_version": 2},
     )
     assert r3.status_code == 409
@@ -234,6 +252,7 @@ def test_company_agent_notify_patch_endpoint_toggle_routes_conflict_and_capabili
     caller["uid"] = "member-1"
     r4 = client.patch(
         f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
         json={"notify_enabled": False, "expected_config_version": 3},
     )
     assert r4.status_code == 403
@@ -243,6 +262,7 @@ def test_company_agent_notify_patch_endpoint_toggle_routes_conflict_and_capabili
     monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "0")
     r5 = client.patch(
         f"/api/v1/dalton/company-automations/{aid}/notify",
+        headers=web_headers,
         json={"notify_enabled": False, "expected_config_version": 3},
     )
     assert r5.status_code == 404
