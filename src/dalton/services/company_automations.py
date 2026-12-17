@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.dalton.access_tiers import is_internal_or_admin
 from src.dalton.approved_via import ALLOWED_APPROVED_VIA, ApprovedVia  # noqa: F401 - re-exported
 from src.dalton.autonomy.classification import AUTOMATION_SCOPES, AutomationScope
-from src.dalton.company_identity import is_company_system_user
+from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID, is_company_system_user
 from src.dalton.database import company_automations as company_auto_db
 
 if TYPE_CHECKING:
@@ -854,9 +854,17 @@ def populate_report_delivery_warnings(items: Sequence[Any]) -> None:
             continue
         if getattr(item, "report_delivery_warning", None):
             continue
+        auto_view = {
+            "user_id": getattr(item, "user_id", None),
+            "scope": getattr(item, "scope", None),
+            "metadata": getattr(item, "metadata", None),
+            "notify_routes": getattr(item, "notify_routes", None),
+            "dalton_notify_route_targets": getattr(item, "dalton_notify_route_targets", None),
+        }
         warning = build_missing_report_profile_warning(
             getattr(item, "instruction", None),
             getattr(item, "metadata", None),
+            automation=auto_view,
         )
         if warning:
             item.report_delivery_warning = warning
@@ -1306,6 +1314,52 @@ async def update_company_automation_notify(
         )
         new_enabled = old_enabled if notify_enabled is None else bool(notify_enabled)
         new_routes = old_routes if cleaned_routes is None else list(cleaned_routes)
+
+        if cleaned_routes is not None:
+            from src.dalton.channel_targets import parse_channel_target
+            from src.dalton.channels.card_sender import card_sender_for
+            from src.dalton.database.automation_reports import (
+                automation_has_validated_report_profile,
+            )
+            from src.dalton.services import report_delivery as report_delivery_svc
+            from src.server.app.automations import _report_delivery_http_error
+
+            if automation_has_validated_report_profile(locked_row):
+                old_canonical = {
+                    parsed_old.canonical
+                    for t in old_routes
+                    if (parsed_old := parse_channel_target(t)) is not None
+                }
+                added_card_groups = [
+                    tgt
+                    for tgt in new_routes
+                    if (parsed_tgt := parse_channel_target(tgt)) is not None
+                    and parsed_tgt.kind == "group"
+                    and card_sender_for(parsed_tgt, enabled_only=False) is not None
+                    and parsed_tgt.canonical not in old_canonical
+                ]
+                if added_card_groups:
+                    bindings = await report_delivery_svc.list_authorized_group_bindings(
+                        conn=db_conn
+                    )
+                    target_ctx = report_delivery_svc.TargetCheckContext(
+                        caller_tier="admin",
+                        caller_dm_set=set(),
+                        owner_dm_set=set(),
+                        bindings_by_target={b["target"]: b for b in bindings},
+                    )
+                    try:
+                        for tgt in added_card_groups:
+                            await report_delivery_svc.check_target_for_sender(
+                                actor_uid,
+                                tgt,
+                                COMPANY_SYSTEM_USER_ID,
+                                context=target_ctx,
+                                via_rest=True,
+                                conn=db_conn,
+                            )
+                    except report_delivery_svc.ReportDeliveryError as exc:
+                        raise _report_delivery_http_error(exc) from None
 
         try:
             hist_cols, skipped = await company_auto_db.prepare_update_history_columns(

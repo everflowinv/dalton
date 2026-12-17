@@ -4165,6 +4165,7 @@ async def report_delivery_precheck_endpoint(
         "config_version": precheck.config_version if act == "update" else None,
         "profile": precheck.profile,
         "report_targets": precheck.report_targets,
+        "effective_report_targets": precheck.effective_report_targets,
         "text_targets": precheck.text_targets,
         "failure_targets": precheck.failure_targets,
         "group_targets": precheck.group_targets,
@@ -4225,6 +4226,7 @@ async def issue_report_delivery_confirmation_endpoint(
                 "config_version": precheck.config_version if act == "update" else None,
                 "profile": precheck.profile,
                 "report_targets": precheck.report_targets,
+                "effective_report_targets": precheck.effective_report_targets,
                 "text_targets": precheck.text_targets,
                 "failure_targets": precheck.failure_targets,
                 "target_labels": precheck.target_labels,
@@ -4253,6 +4255,7 @@ async def issue_report_delivery_confirmation_endpoint(
         "config_version": precheck.config_version if act == "update" else None,
         "profile": precheck.profile,
         "report_targets": precheck.report_targets,
+        "effective_report_targets": precheck.effective_report_targets,
         "text_targets": precheck.text_targets,
         "failure_targets": precheck.failure_targets,
         "target_labels": precheck.target_labels,
@@ -4276,8 +4279,10 @@ async def update_company_automation_notify_endpoint(
     automation_id: str,
     body: CompanyAutomationNotifyUpdateRequest,
     principal: CurrentPrincipal,
+    http_request: Request,
 ) -> dict[str, Any]:
     require_capability(CapabilityId.CHANNEL_GATEWAY)
+    _require_web_session_for_report_delivery_confirm(principal, http_request)
     from src.dalton.services.company_automations import (
         update_company_automation_notify,
     )

@@ -90,6 +90,15 @@ function isWeixinUserTarget(target: string): boolean {
   return target.startsWith('weixin:user:');
 }
 
+function isCompanyNotifyTask(automation: NotifySectionTask): boolean {
+  return (
+    automation.scope === 'company' ||
+    automation.notify_storage_mode === 'task_row' ||
+    automation.dalton_notify_source === 'task_row' ||
+    automation.engine_kind === 'script'
+  );
+}
+
 export function extractValidReportProfileId(automation: NotifySectionTask): string | null {
   const meta = automation.metadata;
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
@@ -98,16 +107,13 @@ export function extractValidReportProfileId(automation: NotifySectionTask): stri
   const rp = raw as Record<string, unknown>;
   const profile = typeof rp.profile === 'string' ? rp.profile.trim() : '';
   if (!profile) return null;
-  const reportTargets = Array.isArray(rp.report_targets)
-    ? rp.report_targets.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : null;
   const hasFailureKey = Object.prototype.hasOwnProperty.call(rp, 'failure_targets');
   const failureTargets = hasFailureKey
     ? Array.isArray(rp.failure_targets)
       ? rp.failure_targets
       : null
     : null;
-  if (!reportTargets || (hasFailureKey && failureTargets === null)) return null;
+  if (hasFailureKey && failureTargets === null) return null;
   const hasTextKey = Object.prototype.hasOwnProperty.call(rp, 'text_targets');
   const textTargets = hasTextKey
     ? Array.isArray(rp.text_targets)
@@ -115,6 +121,13 @@ export function extractValidReportProfileId(automation: NotifySectionTask): stri
       : null
     : null;
   if (hasTextKey && textTargets === null) return null;
+  if (isCompanyNotifyTask(automation)) {
+    return profile;
+  }
+  const reportTargets = Array.isArray(rp.report_targets)
+    ? rp.report_targets.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : null;
+  if (!reportTargets) return null;
   if (reportTargets.length === 0 && (!textTargets || textTargets.length === 0)) return null;
   return profile;
 }
@@ -175,11 +188,7 @@ export function AutomationNotifySection({
   const canDiscord = hasCapability('channel_discord');
   const canWeixin = hasCapability('channel_weixin');
 
-  const isCompany =
-    automation.scope === 'company' ||
-    automation.notify_storage_mode === 'task_row' ||
-    automation.dalton_notify_source === 'task_row' ||
-    automation.engine_kind === 'script';
+  const isCompany = isCompanyNotifyTask(automation);
   const isDeleted = Boolean(automation.deleted_at);
   const isExcluded = !automation.dalton_notify_category;
   const isCustom = automation.dalton_notify_category === 'custom';
@@ -456,11 +465,13 @@ export function AutomationNotifySection({
             name: formatReportProfileLabel(validProfileId, t, reportProfileCatalog),
           })
         : t('automation:notifyContentSummaryCard');
-  // Report cards (set in the task's edit form) are listed here too, so one
-  // section shows everywhere a run's results go.
-  const reportCardTargets = validProfileId
-    ? (extractReportProfile(automation.metadata)?.report_targets ?? [])
-    : [];
+  // Personal task report cards (set in the task's edit form) are listed here too,
+  // so one section shows everywhere a run's results go. Company tasks send report
+  // cards directly to their notify_routes shown above, so no separate line is needed.
+  const reportCardTargets =
+    !isCompany && validProfileId
+      ? (extractReportProfile(automation.metadata)?.report_targets ?? [])
+      : [];
 
   // 1. Excluded background patrol tasks (server returns dalton_notify_category = null for excluded dalton_kind)
   if (isExcluded) {
@@ -511,8 +522,7 @@ export function AutomationNotifySection({
       <p data-testid="automation-notify-content-desc">{contentDescription}</p>
       {reportCardTargetItems.length > 0 && (
         <p data-testid="automation-notify-report-targets">
-          {/* Company tasks are edited elsewhere, so only personal tasks get the "change in Edit" pointer. */}
-          {t(isCompany ? 'automation:notifyReportCardTargetsReadOnly' : 'automation:notifyReportCardTargets', {
+          {t('automation:notifyReportCardTargets', {
             targets: formatUnitList(
               reportCardTargetItems.map((item) =>
                 item.secondaryText ? `${item.label} (${item.secondaryText})` : item.label,

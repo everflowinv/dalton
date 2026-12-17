@@ -687,4 +687,30 @@ describe('AutomationNotifySection', () => {
     expect(summary).toHaveTextContent('宏观早报群');
     expect(summary).not.toHaveTextContent('feishu:chat:oc_unique');
   });
+
+  it('omits stale report_targets line on company tasks whose card targets follow notify_routes', () => {
+    renderWithProviders(
+      <AutomationNotifySection
+        automation={baseTask({
+          scope: 'company',
+          notify_storage_mode: 'task_row',
+          dalton_notify_source: 'task_row',
+          dalton_notify_effective: true,
+          dalton_notify_route_targets: ['feishu:chat:oc_morning'],
+          metadata: {
+            report_profile: {
+              profile: 'ai-finance-daily',
+              report_targets: ['feishu:user:ou_stale_person'],
+              failure_targets: [],
+            },
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId('automation-notify-content-desc')).toHaveTextContent(
+      '推送内容：按《AI + 金融日报》固定格式',
+    );
+    expect(screen.queryByTestId('automation-notify-report-targets')).not.toBeInTheDocument();
+  });
 });

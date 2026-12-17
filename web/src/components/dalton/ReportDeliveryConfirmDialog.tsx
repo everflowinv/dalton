@@ -107,10 +107,11 @@ export default function ReportDeliveryConfirmDialog({
 
   const isCreate = precheck.action === 'create';
   const labels = precheck.target_labels || {};
+  const displayReportTargets = precheck.effective_report_targets ?? precheck.report_targets;
   const effectiveTextTargets =
-    precheck.text_targets === null ? precheck.report_targets : precheck.text_targets;
+    precheck.text_targets === null ? displayReportTargets : precheck.text_targets;
   const allDialogTargets = [
-    ...precheck.report_targets,
+    ...displayReportTargets,
     ...effectiveTextTargets,
     ...(precheck.failure_targets ?? []),
   ];
@@ -161,7 +162,7 @@ export default function ReportDeliveryConfirmDialog({
           >
             <TargetList
               label={t('automation:reportDeliveryConfirmReportTargets', '报告卡片目标')}
-              targets={precheck.report_targets}
+              targets={displayReportTargets}
               contextTargets={allDialogTargets}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
@@ -170,7 +171,7 @@ export default function ReportDeliveryConfirmDialog({
             <TargetList
               label={t('automation:reportDeliveryConfirmTextTargets', '纯文本目标')}
               note={
-                precheck.text_targets === null && precheck.report_targets.length > 0
+                precheck.text_targets === null && displayReportTargets.length > 0
                   ? t('automation:reportDeliveryTextInheritedNote', '沿用报告卡片目标')
                   : null
               }

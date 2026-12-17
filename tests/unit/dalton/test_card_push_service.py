@@ -12,6 +12,7 @@ from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg import AsyncCursor
 
 from src.dalton.channels import outbound_gate
 from src.dalton.channels.card_sender import (
@@ -480,3 +481,175 @@ async def test_same_push_id_for_another_sender_or_targets_is_refused(
     assert result["ok"] is False
     assert result["code"] == "scope_changed"
     assert not any("INSERT" in sql for sql in cur.statements)
+
+
+@pytest.mark.asyncio
+async def test_resume_company_task_uses_notify_routes_while_personal_keeps_report_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+
+    new_group = "feishu:chat:oc_example_new_group"
+    stale_dm = "feishu:user:ou_stale_person"
+    _patch_world(
+        monkeypatch,
+        tier="admin",
+        bindings=[
+            *_BINDINGS,
+            {
+                "platform": "feishu",
+                "chat_address": "feishu:oc_example_new_group",
+                "target": new_group,
+                "chat_name": "New Push Group",
+                "workspace_id": None,
+            },
+        ],
+    )
+    company_auto = {
+        "automation_id": str(uuid4()),
+        "user_id": COMPANY_SYSTEM_USER_ID,
+        "scope": "company",
+        "notify_storage_mode": "task_row",
+        "notify_enabled": True,
+        "notify_routes": [new_group, "discord:channel:1234567890"],
+        "metadata": {
+            "report_profile": {
+                "profile": "ai-finance-daily",
+                "report_targets": [stale_dm],
+            }
+        },
+    }
+    loader = create_autospec(rd_svc._load_automation_for_actor, return_value=company_auto)
+    monkeypatch.setattr(rd_svc, "_load_automation_for_actor", loader)
+
+    checked_company = await card_push.check_card_push(
+        sender_user_id=_SENDER_UID,
+        thread_id=str(uuid4()),
+        targets=[],
+        cards=[_card()],
+        origin_automation_id=company_auto["automation_id"],
+    )
+    assert isinstance(checked_company, card_push.CheckedCardPush)
+    assert [t.canonical for t in checked_company.targets] == [new_group]
+
+    personal_auto = {
+        "automation_id": str(uuid4()),
+        "user_id": _SENDER_UID,
+        "scope": "personal",
+        "notify_routes": [new_group],
+        "metadata": {
+            "report_profile": {
+                "profile": "ai-finance-daily",
+                "report_targets": [_GROUP],
+            }
+        },
+    }
+    loader.return_value = personal_auto
+    checked_personal = await card_push.check_card_push(
+        sender_user_id=_SENDER_UID,
+        thread_id=str(uuid4()),
+        targets=[],
+        cards=[_card()],
+        origin_automation_id=personal_auto["automation_id"],
+    )
+    assert isinstance(checked_personal, card_push.CheckedCardPush)
+    assert [t.canonical for t in checked_personal.targets] == [_GROUP]
+
+
+@pytest.mark.asyncio
+async def test_company_resume_refuses_unrouted_explicit_target_and_rechecks_on_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+    from src.server.database import automation as auto_db
+
+    routed_group = "feishu:chat:oc_example_new_group"
+    _patch_world(
+        monkeypatch,
+        tier="admin",
+        bindings=[
+            *_BINDINGS,
+            {
+                "platform": "feishu",
+                "chat_address": "feishu:oc_example_new_group",
+                "target": routed_group,
+                "chat_name": "Routed Group",
+                "workspace_id": None,
+            },
+        ],
+    )
+    aid = str(uuid4())
+    company_auto = {
+        "automation_id": aid,
+        "user_id": COMPANY_SYSTEM_USER_ID,
+        "scope": "company",
+        "notify_storage_mode": "task_row",
+        "notify_enabled": True,
+        "notify_routes": [routed_group],
+        "metadata": {"report_profile": {"profile": "ai-finance-daily"}},
+    }
+    monkeypatch.setattr(
+        rd_svc,
+        "_load_automation_for_actor",
+        create_autospec(rd_svc._load_automation_for_actor, return_value=company_auto),
+    )
+
+    # Explicit target outside current notify_routes is refused
+    refused = await card_push.check_card_push(
+        sender_user_id=_SENDER_UID,
+        thread_id=str(uuid4()),
+        targets=[_GROUP],
+        cards=[_card()],
+        origin_automation_id=aid,
+    )
+    assert isinstance(refused, dict)
+    assert refused["ok"] is False
+    assert refused["code"] == "target_not_routed"
+
+    # Explicit target inside current notify_routes is accepted
+    accepted = await card_push.check_card_push(
+        sender_user_id=_SENDER_UID,
+        thread_id=str(uuid4()),
+        targets=[routed_group],
+        cards=[_card()],
+        origin_automation_id=aid,
+    )
+    assert isinstance(accepted, card_push.CheckedCardPush)
+    assert [t.canonical for t in accepted.targets] == [routed_group]
+
+    # Claim-time re-check skips target removed from company task's notify_routes
+    push_id = str(uuid4())
+    push_row = _push_row(push_id, target=_GROUP)
+    push_row["automation_id"] = aid
+    push_row["payload_json"]["origin_automation_id"] = aid
+    push_row["payload_json"]["origin_scope"] = "company"
+    get_auto_mock = create_autospec(auto_db.get_automation, return_value=company_auto)
+    monkeypatch.setattr(auto_db, "get_automation", get_auto_mock)
+    decision = await card_push.authorize_card_push_target(
+        _Cursor([push_row]),
+        object(),
+        run_id=push_id,
+        target=_GROUP,
+    )
+    assert decision is not None
+    assert decision["allowed"] is False
+    assert decision["deny_code"] == "target_removed"
+
+    # Soft-deleted / recycled company task (get_automation returns None) is also refused on claim
+    get_auto_mock.return_value = None
+    recycled_row = _push_row(push_id, target=routed_group)
+    recycled_row["automation_id"] = aid
+    recycled_row["payload_json"]["origin_automation_id"] = aid
+    recycled_row["payload_json"]["origin_scope"] = "company"
+    recycled_cur = create_autospec(AsyncCursor, instance=True)
+    recycled_cur.fetchall.return_value = [recycled_row]
+    recycled_decision = await card_push.authorize_card_push_target(
+        recycled_cur,
+        object(),
+        run_id=push_id,
+        target=routed_group,
+    )
+    assert recycled_decision is not None
+    assert recycled_decision["allowed"] is False
+    assert recycled_decision["deny_code"] == "target_not_routed"
+    assert recycled_decision["deny_status"] == "skipped"

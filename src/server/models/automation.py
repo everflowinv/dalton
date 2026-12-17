@@ -651,7 +651,7 @@ class AutomationUpdate(_ScheduleFields):
     @model_validator(mode="after")
     def _keeps_the_stored_kind(self, info: ValidationInfo) -> "AutomationUpdate":
         # DALTON-HOOK(report-delivery): reject malformed report_profile shape on REST/model validation; null clears it
-        _validate_metadata_report_profile(self.metadata, allow_null=True)
+        _validate_metadata_report_profile(self.metadata, allow_null=True, context=info.context)
         kind = (info.context or {}).get("trigger_type")
         if kind is None:
             return self
@@ -665,16 +665,18 @@ class AutomationUpdate(_ScheduleFields):
 
 
 # DALTON-HOOK(report-delivery): validate metadata.report_profile structure
-def _validate_metadata_report_profile(metadata: Any, *, allow_null: bool = False) -> None:
+def _validate_metadata_report_profile(
+    metadata: Any, *, allow_null: bool = False, context: Any = None
+) -> None:
     if not isinstance(metadata, dict) or "report_profile" not in metadata:
         return
     if allow_null and metadata.get("report_profile") is None:
         return
     from src.dalton.database.automation_reports import (
-        validate_report_profile_metadata_for_rest,
+        validate_report_profile_metadata_in_context,
     )
 
-    validate_report_profile_metadata_for_rest(metadata)
+    validate_report_profile_metadata_in_context(metadata, context)
 
 
 # DALTON-HOOK(company-automations): optional version body for pause/resume endpoints

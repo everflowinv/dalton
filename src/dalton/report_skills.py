@@ -328,7 +328,7 @@ def automation_allows_cross_workspace_journal(
     )
 
     try:
-        parsed, err = parse_report_profile(metadata)
+        parsed, err = parse_report_profile(metadata, automation=automation)
     except ReportProfilesUnavailable:
         return False
     if err is not None or parsed is None:

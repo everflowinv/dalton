@@ -125,7 +125,9 @@ async def authorize_market_digest_execution(
                 if code:
                     return _deny(code)
                 assert row is not None
-                parsed, profile_err = parse_report_profile(row.get("metadata"))
+                parsed, profile_err = parse_report_profile(
+                    row.get("metadata"), automation=row
+                )
                 if profile_err or parsed is None:
                     missing_profile_ctx = {
                         "owner_user_id": str(row.get("user_id") or "").strip(),
@@ -178,6 +180,9 @@ async def load_market_digest_shift_schedules_and_outcomes(
             await cur.execute(
                 """
                 SELECT automation_id::text AS automation_id,
+                       user_id,
+                       scope,
+                       notify_routes,
                        cron_expression,
                        timezone,
                        status,
@@ -192,7 +197,7 @@ async def load_market_digest_shift_schedules_and_outcomes(
             auto_rows = await cur.fetchall()
             auto_map: dict[str, tuple[str, str]] = {}
             for r in auto_rows:
-                parsed, err = parse_report_profile(r.get("metadata"))
+                parsed, err = parse_report_profile(r.get("metadata"), automation=r)
                 if err or parsed is None:
                     continue
                 per = profile_to_period.get(str(parsed.get("profile") or "").strip())

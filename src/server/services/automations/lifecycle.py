@@ -943,7 +943,10 @@ async def prepare_owned_automation_update(
         return None
 
     kind = current["trigger_type"]
-    update = AutomationUpdate.model_validate(fields, context={"trigger_type": kind})
+    # DALTON-HOOK(report-delivery): pass stored row so company tasks validate report_profile without report_targets
+    update = AutomationUpdate.model_validate(
+        fields, context={"trigger_type": kind, "automation": current}
+    )
     if (refusal := trigger_edit_refusal(kind, update.model_fields_set)) is not None:
         raise refusal
     # DALTON-HOOK(company-automations): strip expected_config_version from database update kwargs

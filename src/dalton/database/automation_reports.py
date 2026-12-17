@@ -331,30 +331,88 @@ ORDER BY target ASC, delivery_id ASC
 """
 
 
+def resolve_report_card_targets(
+    automation: Mapping[str, Any] | None,
+    profile: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Return report card targets for ``automation``.
+
+    Company tasks take card targets directly from ``notify_routes`` (converted
+    to canonical form via ``parse_channel_target`` and filtered to targets the
+    report card sender accepts); any residual ``metadata.report_profile.report_targets``
+    is ignored. Personal tasks keep reading ``profile["report_targets"]``.
+    """
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    if is_shared_company_agent(automation):
+        assert isinstance(automation, Mapping)
+        raw_routes = automation.get("notify_routes")
+        if raw_routes is None:
+            raw_routes = automation.get("dalton_notify_route_targets")
+        if not isinstance(raw_routes, Sequence) or isinstance(raw_routes, (str, bytes)):
+            return []
+        targets: list[str] = []
+        seen: set[str] = set()
+        for item in raw_routes:
+            if not isinstance(item, str):
+                continue
+            parsed = parse_channel_target(item)
+            if parsed is None or _report_card_sender_for(parsed) is None:
+                continue
+            canonical = parsed.canonical
+            if canonical in seen:
+                continue
+            seen.add(canonical)
+            targets.append(canonical)
+        return targets
+
+    effective_profile = profile
+    if effective_profile is None and isinstance(automation, Mapping):
+        effective_profile, _ = parse_report_profile(automation.get("metadata"))
+    if not isinstance(effective_profile, Mapping):
+        return []
+    raw = effective_profile.get("report_targets")
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        return []
+    return list(raw)
+
+
 def parse_report_profile(
     metadata: Any,
+    *,
+    automation: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Return ``(profile, None)`` for a strict report profile.
 
     ``(None, None)`` means ``report_profile`` is absent. ``(None,
     "profile_invalid")`` means the key is present but not one of the
     configured profiles, or a list, target, or extra key is illegal.
+    For company tasks, card targets always come from ``automation["notify_routes"]``
+    via :func:`resolve_report_card_targets`; any residual ``report_targets`` in
+    ``metadata.report_profile`` is ignored.
     """
     if not isinstance(metadata, Mapping) or "report_profile" not in metadata:
         return None, None
     raw = metadata.get("report_profile")
     if not isinstance(raw, Mapping):
         return None, "profile_invalid"
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(automation)
     keys = set(raw)
+    required_keys = frozenset({"profile"}) if is_company else _PROFILE_REQUIRED_KEYS
     allowed_keys = _PROFILE_REQUIRED_KEYS | _PROFILE_OPTIONAL_KEYS
-    if not _PROFILE_REQUIRED_KEYS <= keys or not keys <= allowed_keys:
+    if not required_keys <= keys or not keys <= allowed_keys:
         return None, "profile_invalid"
     profile_id = raw.get("profile")
     if not isinstance(profile_id, str) or profile_id not in REPORT_PROFILES:
         return None, "profile_invalid"
-    report_targets = _clean_target_list(raw.get("report_targets"), outcome="cards")
-    if report_targets is None:
-        return None, "profile_invalid"
+    if is_company:
+        report_targets = resolve_report_card_targets(automation)
+    else:
+        report_targets = _clean_target_list(raw.get("report_targets"), outcome="cards")
+        if report_targets is None:
+            return None, "profile_invalid"
     if "failure_targets" in raw:
         failure_targets = _clean_target_list(
             raw.get("failure_targets"), outcome="failure_text"
@@ -372,14 +430,16 @@ def parse_report_profile(
     # A report needs somewhere to send. failure_targets alone is not enough.
     # General card report delivers cards to report_targets, so report_targets must be non-empty.
     # For other profiles, text_targets counts only when that key is present.
-    if profile_id == GENERAL_CARD_REPORT_PROFILE:
-        if not report_targets:
+    # Company tasks derive card targets from notify_routes at authorization time.
+    if not is_company:
+        if profile_id == GENERAL_CARD_REPORT_PROFILE:
+            if not report_targets:
+                return None, "profile_invalid"
+        elif text_targets is None:
+            if not report_targets:
+                return None, "profile_invalid"
+        elif not report_targets and not text_targets:
             return None, "profile_invalid"
-    elif text_targets is None:
-        if not report_targets:
-            return None, "profile_invalid"
-    elif not report_targets and not text_targets:
-        return None, "profile_invalid"
     return {
         "profile": profile_id,
         "report_targets": report_targets,
@@ -388,21 +448,39 @@ def parse_report_profile(
     }, None
 
 
-def validate_report_profile_metadata_for_rest(metadata: Mapping[str, Any]) -> None:
+def validate_report_profile_metadata_in_context(
+    metadata: Mapping[str, Any], context: Mapping[str, Any] | None
+) -> None:
+    """Model-validator entry: skip while the REST PATCH defers until the row loads; else validate against ``context['automation']``."""
+    ctx = context or {}
+    if ctx.get("defer_report_profile_validation"):
+        return
+    validate_report_profile_metadata_for_rest(metadata, automation=ctx.get("automation"))
+
+
+def validate_report_profile_metadata_for_rest(
+    metadata: Mapping[str, Any],
+    *,
+    automation: Mapping[str, Any] | None = None,
+) -> None:
     """Validate ``metadata.report_profile`` for REST create/update with actionable errors."""
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
+    is_company = is_shared_company_agent(automation)
     raw = metadata.get("report_profile")
     if isinstance(raw, Mapping):
         raw_profile = str(raw.get("profile") or "").strip()
         if raw_profile == GENERAL_CARD_REPORT_PROFILE:
             if not is_general_card_report_enabled():
                 raise ValueError(GENERAL_CARD_REPORT_CAPABILITY_DISABLED_MESSAGE)
-            raw_report_targets = raw.get("report_targets")
-            if not isinstance(raw_report_targets, list) or not any(
-                isinstance(item, str) and item.strip() for item in raw_report_targets
-            ):
-                raise ValueError(GENERAL_CARD_REPORT_TARGETS_REQUIRED_MESSAGE)
+            if not is_company:
+                raw_report_targets = raw.get("report_targets")
+                if not isinstance(raw_report_targets, list) or not any(
+                    isinstance(item, str) and item.strip() for item in raw_report_targets
+                ):
+                    raise ValueError(GENERAL_CARD_REPORT_TARGETS_REQUIRED_MESSAGE)
     try:
-        parsed, err = parse_report_profile(metadata)
+        parsed, err = parse_report_profile(metadata, automation=automation)
     except ReportProfilesUnavailable as exc:
         raise ValueError(
             f"Report types of skill {exc.skill!r} are temporarily unavailable; please retry"
@@ -417,7 +495,7 @@ def automation_has_validated_report_profile(automation: Any) -> bool:
     """True only when ``automation["metadata"]`` carries a valid report profile."""
     if not isinstance(automation, Mapping):
         return False
-    parsed, err = parse_report_profile(automation.get("metadata"))
+    parsed, err = parse_report_profile(automation.get("metadata"), automation=automation)
     return parsed is not None and err is None
 
 
@@ -1052,7 +1130,9 @@ async def submit_automation_report(
                     if code:
                         return _error(action, code, "Server run identity does not match this execution.")
                     assert row is not None
-                    parsed, profile_err = parse_report_profile(row.get("metadata"))
+                    parsed, profile_err = parse_report_profile(
+                        row.get("metadata"), automation=row
+                    )
                     if profile_err or parsed is None:
                         from src.dalton.services.report_delivery import (
                             claim_missing_report_profile_notice,
@@ -1398,7 +1478,7 @@ async def read_automation_report_status(
                         report_run_id=cleaned_run,
                     )
                     if resent:
-                        parsed, _ = parse_report_profile(row.get("metadata"))
+                        parsed, _ = parse_report_profile(row.get("metadata"), automation=row)
                         result = _resent_in_chat_result(
                             resent,
                             report_run_id=cleaned_run,
@@ -1550,20 +1630,35 @@ async def _resolve_failure_targets(
     return fallback_targets, FAILURE_TARGETS_SOURCE_OPS_SETTINGS
 
 
-def _outcome_targets(profile: Mapping[str, Any], content_kind: str) -> list[str] | None:
+def _outcome_targets(
+    profile: Mapping[str, Any],
+    content_kind: str,
+    *,
+    automation: Mapping[str, Any] | None = None,
+) -> list[str] | None:
     """Recipients for one saved outcome.
 
     Text uses ``text_targets`` when that key is a list, including an empty
-    list. ``None`` means the key was omitted, so text falls back to
-    ``report_targets``. Cards stay on ``report_targets``.
+    list. ``None`` means the key was omitted, so text falls back to report card
+    targets. Cards use :func:`resolve_report_card_targets` (company tasks read
+    ``notify_routes``; personal tasks read ``report_targets``).
     """
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
     if content_kind == "cards":
+        if is_shared_company_agent(automation):
+            return resolve_report_card_targets(automation, profile)
         raw = profile.get("report_targets")
     elif content_kind == "failure_text":
         raw = profile.get("failure_targets")
     elif content_kind == "text":
         chosen = profile.get("text_targets")
-        raw = profile.get("report_targets") if chosen is None else chosen
+        if chosen is None:
+            if is_shared_company_agent(automation):
+                return resolve_report_card_targets(automation, profile)
+            raw = profile.get("report_targets")
+        else:
+            raw = chosen
     else:
         return None
     if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
@@ -2327,7 +2422,7 @@ async def _authorize_all_targets(
                 return None, "no_authorized_target"
         return intended_ops, None
 
-    intended = _outcome_targets(profile, content_kind)
+    intended = _outcome_targets(profile, content_kind, automation=automation)
     if not intended:
         return None, "no_authorized_target"
     from src.dalton.database import channel_gateway as channel_gateway_db
@@ -2492,8 +2587,10 @@ def saved_report_target_still_configured(
         return False, "payload_invalid"
     if not automation_has_validated_report_profile(automation):
         return False, "profile_invalid"
+    auto_map = automation if isinstance(automation, Mapping) else None
     parsed, err = parse_report_profile(
-        automation.get("metadata") if isinstance(automation, Mapping) else None
+        auto_map.get("metadata") if auto_map is not None else None,
+        automation=auto_map,
     )
     if err or parsed is None:
         return False, "profile_invalid"
@@ -2510,7 +2607,7 @@ def saved_report_target_still_configured(
         # Deliver strictly by the enqueued target_snapshot (already verified above);
         # do not re-filter against current global ops settings at claim time.
         return True, ""
-    intended = _outcome_targets(parsed, kind)
+    intended = _outcome_targets(parsed, kind, automation=auto_map)
     if intended is None or cleaned not in intended:
         return False, "target_removed"
     return True, ""
@@ -3676,7 +3773,7 @@ async def _authorize_failure_alert_row(
                 code=gate_reason or "not_unit_lead_analyst",
                 message="The coverage unit handoff or target policy no longer permits delivering this failure notice.",
             )
-    parsed, err = parse_report_profile(automation.get("metadata"))
+    parsed, err = parse_report_profile(automation.get("metadata"), automation=automation)
     if err or parsed is None or str(parsed.get("profile") or "") != str(payload.get("profile") or ""):
         return _deny_report(
             status="skipped",

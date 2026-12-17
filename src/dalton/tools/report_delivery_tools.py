@@ -114,6 +114,10 @@ def _build_confirm_card_payload(
     snapshot: Mapping[str, Any],
 ) -> dict[str, Any]:
     report_targets = list(snapshot.get("report_targets") or [])
+    raw_effective = snapshot.get("effective_report_targets")
+    display_report_targets = (
+        list(raw_effective) if isinstance(raw_effective, list) else report_targets
+    )
     raw_text = snapshot.get("text_targets")
     text_targets = list(raw_text) if isinstance(raw_text, list) else None
     raw_failure = snapshot.get("failure_targets")
@@ -130,10 +134,10 @@ def _build_confirm_card_payload(
     tool_call_id = str(snapshot.get("tool_call_id") or "")
 
     report_display = _format_card_targets(
-        report_targets, target_labels, empty_text="无"
+        display_report_targets, target_labels, empty_text="无"
     )
     text_display = _format_text_card_targets(
-        text_targets, report_targets, target_labels
+        text_targets, display_report_targets, target_labels
     )
     failure_display = _format_card_targets(
         failure_targets, target_labels, empty_text="无", none_text="跟随全局运维通知设置"
@@ -166,6 +170,7 @@ def _build_confirm_card_payload(
         "config_version": config_version,
         "profile": profile,
         "report_targets": report_targets,
+        "effective_report_targets": display_report_targets,
         "text_targets": text_targets,
         "failure_targets": failure_targets,
         "group_targets": group_targets,
@@ -196,14 +201,14 @@ def create_report_delivery_tools() -> list[BaseTool]:
         """读取、配置或撤销定时报告任务（调用 `automation_report` 的任务）的发送对象（`metadata.report_profile` 与通知路由）。
 
         适用范围（仅内部成员和管理员可用，且只能修改自己的任务；管理员可代改）：
-        - 与 `dalton_notify_settings` 的区别：凡是调用 `automation_report` 提交卡片/文字的定时任务，投递目标由任务的 `metadata.report_profile` 决定，并用本工具配置；本工具在写入 `report_profile` 时会同步打开对应的 `automation:<id>` 通知路由。
+        - 与 `dalton_notify_settings` / `dalton_company_tasks` 的区别：个人定时报告任务（调用 `automation_report`）的卡片/文字目标由 `metadata.report_profile` 决定，用本工具配置并同步打开 `automation:<id>` 通知路由；公司任务的报告卡片目标一律直接取该任务的通知路由（`notify_routes`），由管理员用 `dalton_company_tasks` 修改，不再单独设置 `report_targets`。
 
         动作说明：
         - `action="get"`：查看 `automation_id` 当前的发送配置（`report_profile`、成功/失败目标、是否被属主推送总开关或 `automation:<id>` 路由拦截），并列出可选的发送对象（已绑定私信渠道 + 已开通报告接收且非管理员调用者在指定 `automation_id` 时会核对为群成员的群/频道）。省略 `automation_id` 时列出你的报告类任务与可选目标（群列表此时不逐群核对成员资格，`membership_status="unchecked_in_list"`）。
         - `action="set"`：配置 `report_profile` 并打开 `automation:<id>` 路由。
           - `automation_id` 必填。
           - `profile`（报告类型）：有专用报告技能时填对应类型（指令可唯一推断时可省略）。其他通用报告任务显式填 `general-card-report`（通用卡片报告，卡片发给报告卡片目标 `report_targets`，须至少配置一个飞书卡片目标），并在任务指令中写明三件事：按通用卡片格式调用 `automation_report` 提交卡片；无新增时保持静默；遇到运行失败（如取数或入库中断）时，调用 `automation_report(action="submit", report_run_id="<失败批次ID>", material="yes", failure_text="<简短失败说明>")` 提交，且失败批次 ID 与成功卡片的批次 ID 区分开。提交 `failure_text` 后，系统会发送给失败提醒目标（`failure_targets`）或全局运维通知目标。
-          - `report_targets`：报告卡片目标列表（仅支持已授权 `feishu:chat:oc_*` 或已绑定 `feishu:user:ou_*`）。
+          - `report_targets`：个人任务的报告卡片目标列表（仅支持已授权 `feishu:chat:oc_*` 或已绑定 `feishu:user:ou_*`）；公司任务不支持单独设置 `report_targets`，请改用 `dalton_company_tasks` 修改通知路由。
           - `text_targets`：可选纯文字摘要目标列表（支持飞书、Discord 或个人微信 `weixin:user:*`）。
           - `failure_targets`：可选失败提醒目标。省略时跟随全局的「运维通知发送位置」；传入目标列表（支持飞书群/私聊、Discord 频道/私信、微信私信）会覆盖本任务的失败提醒位置；传 `[]` 会关闭本任务的失败提醒。
           - 真实用户确认机制：若目标包含任何群/频道（`feishu:chat:*` / `discord:channel:*`）或非调用者本人的私信目标，服务端会自动弹出交互确认卡片，待用户在界面核对并批准后生效；仅设置调用者本人已绑定私信目标无需确认。未在群报告授权名单里的群或非群成员会被拒绝；后台无人值守自动化轮次禁止配置群/频道或非本人私信目标。
@@ -330,6 +335,7 @@ def create_report_delivery_tools() -> list[BaseTool]:
                             "config_version": precheck.config_version,
                             "profile": str(verified_profile or ""),
                             "report_targets": list(verified_report_targets),
+                            "effective_report_targets": list(precheck.effective_report_targets),
                             "text_targets": (
                                 list(verified_text_targets)
                                 if verified_text_targets is not None

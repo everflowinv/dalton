@@ -148,7 +148,8 @@ async def check_card_push(
     ``check_target_for_sender`` with the sender as owner (a group open for
     reports that the sender is a member of, admins included, or the sender's
     own DM). When resuming (``origin_automation_id``) and ``targets`` is
-    empty, the task's ``report_targets`` are used.
+    empty, the task's report card targets are used (``notify_routes`` for
+    company tasks; ``report_targets`` for personal tasks).
     """
     from src.dalton.database import automation_reports as reports
     from src.dalton.services import report_delivery
@@ -170,10 +171,25 @@ async def check_card_push(
     except report_delivery.ReportDeliveryError as exc:
         return _error(exc.code, exc.message)
 
+    from src.dalton.channel_targets import parse_channel_target
+    from src.dalton.services.company_task_read import is_shared_company_agent
+
     raw_targets = [str(t or "").strip() for t in targets or [] if str(t or "").strip()]
-    if not raw_targets and automation is not None:
-        profile, _err = reports.parse_report_profile(automation.get("metadata"))
-        raw_targets = [str(t) for t in (profile or {}).get("report_targets") or []]
+    if automation is not None and is_shared_company_agent(automation):
+        allowed_targets = reports.resolve_report_card_targets(automation)
+        if not raw_targets:
+            raw_targets = list(allowed_targets)
+        else:
+            allowed_set = set(allowed_targets)
+            for t in raw_targets:
+                parsed_t = parse_channel_target(t)
+                if parsed_t is None or parsed_t.canonical not in allowed_set:
+                    return _error(
+                        "target_not_routed",
+                        "Every target for a company task resume must be in its current notify_routes.",
+                    )
+    elif not raw_targets and automation is not None:
+        raw_targets = reports.resolve_report_card_targets(automation)
     if not raw_targets:
         return _error("no_target", "At least one target is required.")
     sender = card_sender_for(raw_targets[0])
@@ -300,8 +316,12 @@ async def save_card_push(
     if workspace_id:
         payload["workspace_id"] = str(workspace_id).strip()
     if origin_aid:
+        from src.dalton.services.company_task_read import is_shared_company_agent
+
         payload["origin_automation_id"] = origin_aid
         payload["origin_report_run_id"] = origin_rrid
+        if is_shared_company_agent(checked.origin_automation):
+            payload["origin_scope"] = "company"
 
     async with get_db_connection(conn) as owned:
         async with owned.transaction():
@@ -478,6 +498,30 @@ async def authorize_card_push_target(
     refusal = await outbound_refusal(None, thread_id)
     if refusal is not None:
         return _deny(refusal[0], refusal[1])
+    origin_aid = str(row.get("automation_id") or payload.get("origin_automation_id") or "").strip()
+    if origin_aid:
+        from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+        from src.dalton.notify.dispatch import evaluate_user_notify_eligibility
+        from src.dalton.services.company_task_read import is_shared_company_agent
+        from src.server.database import automation as auto_db
+
+        origin_auto = await auto_db.get_automation(origin_aid, COMPANY_SYSTEM_USER_ID, conn=conn)
+        if payload.get("origin_scope") == "company" or is_shared_company_agent(origin_auto):
+            if not is_shared_company_agent(origin_auto):
+                return _deny(
+                    "target_not_routed",
+                    "Origin company task no longer exists or is in recycle bin.",
+                    "skipped",
+                )
+            allowed, deny_reason, _ = await evaluate_user_notify_eligibility(
+                COMPANY_SYSTEM_USER_ID, origin_auto, target=cleaned_target
+            )
+            if not allowed:
+                return _deny(
+                    deny_reason or "target_not_routed",
+                    "Target is no longer routed on this company task.",
+                    "skipped",
+                )
 
     items = [
         {
