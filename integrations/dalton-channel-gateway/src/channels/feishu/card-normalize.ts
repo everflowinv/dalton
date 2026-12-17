@@ -8,6 +8,10 @@
 import { rewriteSandboxLinks } from "../../shared/sandbox-links.js";
 import { parseChannelMarkdown, type MdastNode } from "../../shared/text.js";
 import {
+  stripFeishuMarkdownImagesForMinimalCard,
+  stripFeishuTicketsFromText,
+} from "./card-images.js";
+import {
   escapeFeishuCardMarkdownText,
   FEISHU_CARD_MAX_BYTES,
   type FeishuSchema2Card,
@@ -603,22 +607,8 @@ function countVerifiedMarkdownLinks(markdown: string): number {
   return count;
 }
 
-const MINIMAL_CARD_IMAGE_FALLBACK = "（图片）";
-
 function stripMarkdownImagesForMinimalCard(text: string): string {
-  return text
-    .replace(
-      /!\[([^\]]*)\]\([^)\n]*\)/g,
-      (_m, alt: string) => alt.trim() || MINIMAL_CARD_IMAGE_FALLBACK,
-    )
-    .replace(
-      /!\[([^\]]*)\]\[[^\]]*\]/g,
-      (_m, alt: string) => alt.trim() || MINIMAL_CARD_IMAGE_FALLBACK,
-    )
-    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?\S[^\n]*$/gm, "")
-    .replace(/<img\b[^>]*>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return stripFeishuMarkdownImagesForMinimalCard(text);
 }
 
 /**
@@ -644,17 +634,21 @@ export function buildMinimalMarkdownFallbackCardWithMeta(
   if (isRecord(card.header)) {
     const title = readHeaderText(card.header.title);
     if (title) {
-      const safeTitle = rewriteSandboxLinks(
-        escapePlainTextForFeishuMarkdown(title),
-        webBaseUrl,
-        threadId,
-        workspaceId,
+      const safeTitle = stripFeishuTicketsFromText(
+        rewriteSandboxLinks(
+          escapePlainTextForFeishuMarkdown(title),
+          webBaseUrl,
+          threadId,
+          workspaceId,
+        ),
       );
       parts.push(`**${safeTitle}**`);
     }
     const subtitle = readHeaderText(card.header.subtitle);
     if (subtitle) {
-      parts.push(escapePlainTextForFeishuMarkdown(subtitle));
+      parts.push(
+        stripFeishuTicketsFromText(escapePlainTextForFeishuMarkdown(subtitle)),
+      );
     }
   }
 
@@ -667,11 +661,13 @@ export function buildMinimalMarkdownFallbackCardWithMeta(
 
   const rawText = parts.length > 0 ? parts.join("\n\n") : FALLBACK_EMPTY_TEXT;
   const cleaned = stripMarkdownImagesForMinimalCard(rawText) || FALLBACK_EMPTY_TEXT;
-  const rewritten = rewriteSandboxLinks(
-    cleaned,
-    webBaseUrl,
-    threadId,
-    workspaceId,
+  const rewritten = stripFeishuTicketsFromText(
+    rewriteSandboxLinks(
+      cleaned,
+      webBaseUrl,
+      threadId,
+      workspaceId,
+    ),
   );
   const escaped = escapeFeishuCardMarkdownText(rewritten);
   const fitted = fitMinimalCardWithinMaxBytes(

@@ -731,6 +731,8 @@ def _rewrite_report_card_node(
     thread_id: str | None,
     workspace_id: str | None,
     url_key: bool = False,
+    preserve_image_syntax: bool = False,
+    in_markdown_content: bool = False,
 ) -> Any:
     from src.dalton.notify.dispatch import (
         build_workspace_file_deep_link,
@@ -757,6 +759,7 @@ def _rewrite_report_card_node(
             public_base=public_base,
             thread_id=thread_id,
             workspace_id=workspace_id,
+            preserve_image_syntax=preserve_image_syntax and in_markdown_content,
         )
     if isinstance(node, list):
         rebuilt: list[Any] = []
@@ -767,6 +770,8 @@ def _rewrite_report_card_node(
                 thread_id=thread_id,
                 workspace_id=workspace_id,
                 url_key=False,
+                preserve_image_syntax=preserve_image_syntax,
+                in_markdown_content=False,
             )
             if res is not None:
                 rebuilt.append(res)
@@ -784,6 +789,8 @@ def _rewrite_report_card_node(
                     thread_id=thread_id,
                     workspace_id=workspace_id,
                     url_key=is_url,
+                    preserve_image_syntax=preserve_image_syntax,
+                    in_markdown_content=False,
                 )
                 if is_url and rv is None:
                     dropped_url = True
@@ -796,6 +803,7 @@ def _rewrite_report_card_node(
                 return None
             return rewritten_behavior
 
+        is_md_node = node.get("tag") == "markdown"
         rewritten_map: dict[str, Any] = {}
         for k, v in node.items():
             is_url = isinstance(k, str) and k.casefold() in _URL_KEYS
@@ -805,6 +813,8 @@ def _rewrite_report_card_node(
                 thread_id=thread_id,
                 workspace_id=workspace_id,
                 url_key=is_url,
+                preserve_image_syntax=preserve_image_syntax,
+                in_markdown_content=is_md_node and k == "content",
             )
             if is_url and rv is None:
                 continue
@@ -837,6 +847,7 @@ def _rewrite_automation_report_inputs(
     text: Any,
     thread_id: str | None,
     workspace_id: str | None,
+    sender: ChannelCardSender | None = None,
 ) -> tuple[Any, Any, Any]:
     """Rewrite workspace file links in report inputs before card/text validation."""
     from src.dalton.notify.dispatch import (
@@ -846,6 +857,7 @@ def _rewrite_automation_report_inputs(
     from src.dalton.settings import get_dalton_public_app_url
 
     public_base = normalize_public_web_base_url(get_dalton_public_app_url())
+    preserve_card_images = bool(getattr(sender, "preserves_card_markdown_images", False))
     new_text = (
         rewrite_workspace_links_for_external(
             text,
@@ -872,6 +884,7 @@ def _rewrite_automation_report_inputs(
             public_base=public_base,
             thread_id=thread_id,
             workspace_id=workspace_id,
+            preserve_image_syntax=preserve_card_images,
         )
     else:
         new_cards = cards
@@ -1184,6 +1197,7 @@ async def submit_automation_report(
                                 or ""
                             ).strip()
                             or None,
+                            sender=report_card_sender(),
                         )
                     )
                     prepared, content_err = prepare_automation_report_content(
@@ -1687,39 +1701,77 @@ def _report_card_sender_for(target: Any) -> ChannelCardSender | None:
 def _validate_card(card: Mapping[str, Any], sender: ChannelCardSender) -> str | None:
     if not sender.is_card(card):
         return "invalid_card"
-    return _scan_value(card)
+    return _scan_value(
+        card,
+        allow_markdown_response_images=bool(
+            getattr(sender, "preserves_card_markdown_images", False)
+        ),
+    )
 
 
-def _scan_value(value: Any, *, url_key: bool = False) -> str | None:
+def _scan_value(
+    value: Any,
+    *,
+    url_key: bool = False,
+    allow_markdown_response_images: bool = False,
+    in_markdown_content: bool = False,
+) -> str | None:
     if value is None or isinstance(value, (bool, int, float)):
         return None
     if isinstance(value, str):
-        return _scan_string(value, url_key=url_key)
+        return _scan_string(
+            value,
+            url_key=url_key,
+            allow_response_images=(
+                allow_markdown_response_images and in_markdown_content and not url_key
+            ),
+        )
     if isinstance(value, list):
         for item in value:
-            found = _scan_value(item)
+            found = _scan_value(
+                item,
+                allow_markdown_response_images=allow_markdown_response_images,
+                in_markdown_content=False,
+            )
             if found:
                 return found
         return None
     if isinstance(value, Mapping):
+        is_md_node = value.get("tag") == "markdown"
         for key, item in value.items():
             if not isinstance(key, str) or key.casefold() in _FORBIDDEN_KEYS:
                 return "invalid_card"
-            found = _scan_value(item, url_key=key.casefold() in _URL_KEYS)
+            found = _scan_value(
+                item,
+                url_key=key.casefold() in _URL_KEYS,
+                allow_markdown_response_images=allow_markdown_response_images,
+                in_markdown_content=is_md_node and key == "content",
+            )
             if found:
                 return found
         return None
     return "invalid_card"
 
 
-def _scan_string(value: str, *, url_key: bool) -> str | None:
+def _scan_string(
+    value: str,
+    *,
+    url_key: bool,
+    allow_response_images: bool = False,
+) -> str | None:
     folded = value.casefold()
     if "__img__" in folded or "IMG:" in value:
         return "invalid_card"
     for match in _MD_IMAGE_RE.finditer(value):
         dest = match.group(1).strip()
-        if not dest.lower().startswith(("https://", "http://")):
-            return "invalid_card"
+        if dest.lower().startswith(("https://", "http://")):
+            continue
+        if allow_response_images:
+            from src.dalton.storage_refs import extract_response_image_object_key
+
+            if extract_response_image_object_key(dest) is not None:
+                continue
+        return "invalid_card"
     if _LOCAL_REF_RE.search(value):
         return "invalid_card"
     if url_key and not value.lower().startswith(("https://", "http://")):

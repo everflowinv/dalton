@@ -77,9 +77,10 @@ export interface SendTextChunkOptions {
   allowDirectFallback?: boolean;
   /** Existing platform topic/thread ID (`omt_xxx` on Feishu, thread channel ID on Discord). */
   externalTopicId?: string | null;
-  /** Optional public web base URL & thread ID for fallback notices when original message was deleted. */
+  /** Optional public web base URL & thread/workspace IDs for deep links and card media validation. */
   webBaseUrl?: string | null;
   threadId?: string | null;
+  workspaceId?: string | null;
   newThread?: boolean;
   threadScopeKey?: string | null;
   /**
@@ -189,6 +190,10 @@ export interface SendCardOptions {
   fallbackSourceCard?: Record<string, unknown>;
   /** Optional DM recipient re-verification called after image upload and before card dispatch. */
   verifyRecipientBeforeSend?: () => Promise<void>;
+  /** Active delivery claim key (when present, authorizes backend card-media downloads). */
+  deliveryKey?: string | null;
+  /** Claim attempt generation from I-6 paired with `deliveryKey`. */
+  deliveryAttempt?: number;
 }
 
 export interface SendCardResult {
@@ -457,6 +462,13 @@ export interface ChannelAdapter {
 
   /** Maximum characters per text message chunk on this platform. */
   readonly maxChunkChars: number;
+
+  /**
+   * When true (Feishu only), outbound link rewriting preserves `!` image syntax
+   * and `private-media/response-images/...` references so the adapter can upload
+   * them as native card images.
+   */
+  readonly preservesOutboundImageSyntax?: boolean;
 
   /** Whether credentials/config for this channel are present. */
   isConfigured(): boolean;

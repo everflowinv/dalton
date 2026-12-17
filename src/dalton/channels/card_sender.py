@@ -57,6 +57,7 @@ class ChannelCardSender(Protocol):
     group_label_en: str  # English group/channel kind label for cards
     card_target_formats: tuple[str, ...]  # card target forms, named in error messages
     unbound_status: str  # listing status when the member has no account here
+    preserves_card_markdown_images: bool  # keep image syntax & response-images in markdown nodes
 
     def supports_cards(self, target: ChannelTarget) -> bool: ...
 

@@ -17120,58 +17120,57 @@ async def _update_inbound_progress_once(
                                 if clean_cap:
                                     item_entry["captured_images"] = clean_cap
                                 unresolved_current_agent_sends.append(item_entry)
-                    if has_unresolved_current_agent_send_images:
-                        norm_img_rid = normalize_uuid(effective_run_id)
-                        if norm_img_rid:
-                            await cur.execute(
-                                """
-                                SELECT
-                                    replay_facts -> 'images' AS images,
-                                    replay_facts -> 'images_by_message' AS images_by_message
-                                FROM conversation_responses
-                                WHERE conversation_response_id = %s::uuid
-                                """,
-                                (norm_img_rid,),
-                            )
-                            img_row = await cur.fetchone()
-                            raw_imgs = img_row.get("images") if isinstance(img_row, dict) else None
-                            if isinstance(raw_imgs, dict):
-                                resolved_run_images = {
+                    norm_img_rid = normalize_uuid(effective_run_id)
+                    if norm_img_rid:
+                        await cur.execute(
+                            """
+                            SELECT
+                                replay_facts -> 'images' AS images,
+                                replay_facts -> 'images_by_message' AS images_by_message
+                            FROM conversation_responses
+                            WHERE conversation_response_id = %s::uuid
+                            """,
+                            (norm_img_rid,),
+                        )
+                        img_row = await cur.fetchone()
+                        raw_imgs = img_row.get("images") if isinstance(img_row, dict) else None
+                        if isinstance(raw_imgs, dict):
+                            resolved_run_images = {
+                                str(k): str(v)
+                                for k, v in raw_imgs.items()
+                                if isinstance(k, str) and k and isinstance(v, str) and v
+                            }
+                        raw_by_msg = (
+                            img_row.get("images_by_message")
+                            if isinstance(img_row, dict)
+                            else None
+                        )
+                        if isinstance(raw_by_msg, dict):
+                            for mid_key, per_map in raw_by_msg.items():
+                                if (
+                                    not isinstance(mid_key, str)
+                                    or not mid_key
+                                    or not isinstance(per_map, dict)
+                                ):
+                                    continue
+                                cleaned_per = {
                                     str(k): str(v)
-                                    for k, v in raw_imgs.items()
+                                    for k, v in per_map.items()
                                     if isinstance(k, str) and k and isinstance(v, str) and v
                                 }
-                            raw_by_msg = (
-                                img_row.get("images_by_message")
-                                if isinstance(img_row, dict)
-                                else None
-                            )
-                            if isinstance(raw_by_msg, dict):
-                                for mid_key, per_map in raw_by_msg.items():
-                                    if (
-                                        not isinstance(mid_key, str)
-                                        or not mid_key
-                                        or not isinstance(per_map, dict)
-                                    ):
-                                        continue
-                                    cleaned_per = {
-                                        str(k): str(v)
-                                        for k, v in per_map.items()
-                                        if isinstance(k, str) and k and isinstance(v, str) and v
+                                if cleaned_per:
+                                    resolved_run_images_by_message[mid_key] = cleaned_per
+                        # Bind each unresolved delivery to its own message's capture (never global last-write-wins).
+                        if has_unresolved_current_agent_send_images and resolved_run_images_by_message:
+                            for item_entry in unresolved_current_agent_sends:
+                                src_mid = item_entry.get("source_message_id")
+                                if isinstance(src_mid, str) and src_mid in resolved_run_images_by_message:
+                                    merged_entry_imgs = {
+                                        **resolved_run_images_by_message[src_mid],
+                                        **(item_entry.get("captured_images") or {}),
                                     }
-                                    if cleaned_per:
-                                        resolved_run_images_by_message[mid_key] = cleaned_per
-                            # Bind each unresolved delivery to its own message's capture (never global last-write-wins).
-                            if resolved_run_images_by_message:
-                                for item_entry in unresolved_current_agent_sends:
-                                    src_mid = item_entry.get("source_message_id")
-                                    if isinstance(src_mid, str) and src_mid in resolved_run_images_by_message:
-                                        merged_entry_imgs = {
-                                            **resolved_run_images_by_message[src_mid],
-                                            **(item_entry.get("captured_images") or {}),
-                                        }
-                                        if merged_entry_imgs:
-                                            item_entry["captured_images"] = merged_entry_imgs
+                                    if merged_entry_imgs:
+                                        item_entry["captured_images"] = merged_entry_imgs
 
                 channel_fallback_notice: str | None = None
                 channel_fallback_model: str | None = None

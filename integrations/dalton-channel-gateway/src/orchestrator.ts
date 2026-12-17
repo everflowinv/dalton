@@ -6669,8 +6669,21 @@ export class ChannelGatewayOrchestrator {
       prog.channel_fallback_notice ?? runEndChannelFallbackNotice;
     const turnChannelFallbackModel =
       prog.channel_fallback_model ?? runEndChannelFallbackModel;
+    const preferTicketlessRunImages =
+      this.adapters.get(event.platform)?.preservesOutboundImageSyntax === true;
+    const liveSseImageUrls = deliverableAcc.getGlobalImageUrlMap();
+    const liveSseImagesByMessage = deliverableAcc.getImagesByMessage();
+    let effectiveAssistantText = assistantText;
+    if (
+      preferTicketlessRunImages &&
+      (prog.resolved_run_images || prog.resolved_run_images_by_message)
+    ) {
+      deliverableAcc.setImageUrlMap(prog.resolved_run_images);
+      deliverableAcc.setImagesByMessage(prog.resolved_run_images_by_message);
+      effectiveAssistantText = deliverableAcc.result().text;
+    }
     const trimmedAssistant = resolveChannelFallbackText({
-      extractedText: assistantText,
+      extractedText: effectiveAssistantText,
       sawBusinessToolCall: extractedDeliverable.sawBusinessToolCall,
       sentToCurrentCount: prog.sent_to_current_count,
       hasDeliveredCurrentAgentSend: prog.has_delivered_current_agent_send,
@@ -6680,14 +6693,28 @@ export class ChannelGatewayOrchestrator {
     });
     const hasUnresolvedAgentSendImages =
       prog.has_unresolved_current_agent_send_images === true;
-    const liveResolvedImageUrls: Record<string, string> = {
-      ...(prog.resolved_run_images ?? {}),
-      ...deliverableAcc.getGlobalImageUrlMap(),
-    };
-    const liveResolvedImagesByMessage = mergeImagesByMessage(
-      prog.resolved_run_images_by_message,
-      deliverableAcc.getImagesByMessage(),
-    );
+    const liveResolvedImageUrls: Record<string, string> = preferTicketlessRunImages
+      ? {
+          ...liveSseImageUrls,
+          ...(prog.resolved_run_images ?? {}),
+        }
+      : hasUnresolvedAgentSendImages
+        ? {
+            ...(prog.resolved_run_images ?? {}),
+            ...liveSseImageUrls,
+          }
+        : liveSseImageUrls;
+    const liveResolvedImagesByMessage = preferTicketlessRunImages
+      ? mergeImagesByMessage(
+          liveSseImagesByMessage,
+          prog.resolved_run_images_by_message,
+        )
+      : hasUnresolvedAgentSendImages
+        ? mergeImagesByMessage(
+            prog.resolved_run_images_by_message,
+            liveSseImagesByMessage,
+          )
+        : liveSseImagesByMessage;
     const liveToolCallMessageIds = deliverableAcc.getToolCallMessageIds();
     let skipTargetArtifacts = deliverableAcc.postedNothing;
     let permanentFallbackFailure = false;
@@ -8525,6 +8552,11 @@ export class ChannelGatewayOrchestrator {
       return false;
     }
 
+    const preferTicketlessReplayImages =
+      this.adapters.get(platform)?.preservesOutboundImageSyntax === true;
+    const hasUnresolvedReplayTextImages =
+      containsUnresolvedSandboxImagePath(foundText);
+
     // Check `sent_to_current_count` and `in_flight` / `unknown` guard via `I-7 inbound/progress`
     const prog = await this.backend.updateInboundProgress({
       ...(inboundMessageId ? { platform, message_id: inboundMessageId } : {}),
@@ -8539,12 +8571,29 @@ export class ChannelGatewayOrchestrator {
       return false;
     }
 
+    const hasUnresolvedReplayImages =
+      hasUnresolvedReplayTextImages ||
+      prog.has_unresolved_current_agent_send_images === true;
     if (
       matchedAcc &&
+      (preferTicketlessReplayImages || hasUnresolvedReplayImages) &&
       (prog.resolved_run_images || prog.resolved_run_images_by_message)
     ) {
-      matchedAcc.setImageUrlMap(prog.resolved_run_images);
-      matchedAcc.setImagesByMessage(prog.resolved_run_images_by_message);
+      if (preferTicketlessReplayImages) {
+        matchedAcc.setImageUrlMap(prog.resolved_run_images);
+        matchedAcc.setImagesByMessage(prog.resolved_run_images_by_message);
+      } else {
+        matchedAcc.setImageUrlMap({
+          ...(prog.resolved_run_images ?? {}),
+          ...foundImageUrls,
+        });
+        matchedAcc.setImagesByMessage(
+          mergeImagesByMessage(
+            prog.resolved_run_images_by_message,
+            foundImagesByMessage,
+          ),
+        );
+      }
       foundText = matchedAcc.result().text;
       foundLegacyText = matchedAcc.legacyResult();
     }
@@ -8725,14 +8774,29 @@ export class ChannelGatewayOrchestrator {
       resolvedRunId ?? `${threadId}:turn:${turnIndex ?? "latest"}`;
     const hasUnresolvedAgentSendImages =
       prog.has_unresolved_current_agent_send_images === true;
-    const replayResolvedImageUrls: Record<string, string> = {
-      ...(prog.resolved_run_images ?? {}),
-      ...foundImageUrls,
-    };
-    const replayResolvedImagesByMessage = mergeImagesByMessage(
-      prog.resolved_run_images_by_message,
-      foundImagesByMessage,
-    );
+    const replayResolvedImageUrls: Record<string, string> =
+      preferTicketlessReplayImages
+        ? {
+            ...foundImageUrls,
+            ...(prog.resolved_run_images ?? {}),
+          }
+        : hasUnresolvedReplayImages
+          ? {
+              ...(prog.resolved_run_images ?? {}),
+              ...foundImageUrls,
+            }
+          : foundImageUrls;
+    const replayResolvedImagesByMessage = preferTicketlessReplayImages
+      ? mergeImagesByMessage(
+          foundImagesByMessage,
+          prog.resolved_run_images_by_message,
+        )
+      : hasUnresolvedReplayImages
+        ? mergeImagesByMessage(
+            prog.resolved_run_images_by_message,
+            foundImagesByMessage,
+          )
+        : foundImagesByMessage;
     const canSettleFallback =
       foundTargetTurn &&
       (effectiveFallbackText.length > 0 || hasUnresolvedAgentSendImages) &&
@@ -11295,8 +11359,24 @@ export class ChannelGatewayOrchestrator {
         } else {
           const bgChannelFallbackNotice = prog.channel_fallback_notice ?? null;
           const bgChannelFallbackModel = prog.channel_fallback_model ?? null;
+          const bgPreferTicketlessImages =
+            this.adapters.get(handle.platform)?.preservesOutboundImageSyntax ===
+            true;
+          const bgSseImageUrls = deliverableAcc.getGlobalImageUrlMap();
+          const bgSseImagesByMessage = deliverableAcc.getImagesByMessage();
+          let effectiveBgAssistantText = assistantText;
+          if (
+            bgPreferTicketlessImages &&
+            (prog.resolved_run_images || prog.resolved_run_images_by_message)
+          ) {
+            deliverableAcc.setImageUrlMap(prog.resolved_run_images);
+            deliverableAcc.setImagesByMessage(
+              prog.resolved_run_images_by_message,
+            );
+            effectiveBgAssistantText = deliverableAcc.result().text;
+          }
           const trimmed = resolveChannelFallbackText({
-            extractedText: assistantText,
+            extractedText: effectiveBgAssistantText,
             sawBusinessToolCall: bgExtracted.sawBusinessToolCall,
             sentToCurrentCount: prog.sent_to_current_count,
             hasDeliveredCurrentAgentSend: prog.has_delivered_current_agent_send,
@@ -11307,14 +11387,29 @@ export class ChannelGatewayOrchestrator {
           const bgFallbackDeliveryKey = `fallback:${runId}`;
           const bgHasUnresolvedAgentSendImages =
             prog.has_unresolved_current_agent_send_images === true;
-          const bgResolvedImageUrls: Record<string, string> = {
-            ...(prog.resolved_run_images ?? {}),
-            ...deliverableAcc.getGlobalImageUrlMap(),
-          };
-          const bgResolvedImagesByMessage = mergeImagesByMessage(
-            prog.resolved_run_images_by_message,
-            deliverableAcc.getImagesByMessage(),
-          );
+          const bgResolvedImageUrls: Record<string, string> =
+            bgPreferTicketlessImages
+              ? {
+                  ...bgSseImageUrls,
+                  ...(prog.resolved_run_images ?? {}),
+                }
+              : bgHasUnresolvedAgentSendImages
+                ? {
+                    ...(prog.resolved_run_images ?? {}),
+                    ...bgSseImageUrls,
+                  }
+                : bgSseImageUrls;
+          const bgResolvedImagesByMessage = bgPreferTicketlessImages
+            ? mergeImagesByMessage(
+                bgSseImagesByMessage,
+                prog.resolved_run_images_by_message,
+              )
+            : bgHasUnresolvedAgentSendImages
+              ? mergeImagesByMessage(
+                  prog.resolved_run_images_by_message,
+                  bgSseImagesByMessage,
+                )
+              : bgSseImagesByMessage;
           const bgToolCallMessageIds = deliverableAcc.getToolCallMessageIds();
           let skipBgTargetArtifacts = deliverableAcc.postedNothing;
           if (

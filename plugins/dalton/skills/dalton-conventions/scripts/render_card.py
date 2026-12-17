@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 import copy
 import hashlib
+import html
 import json
 import re
 from typing import Any
@@ -521,6 +522,190 @@ def auto_infer_tag(title: str) -> tuple[str, str] | None:
     return None
 
 
+_HTML_IMG_TAG_RE = re.compile(r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE)
+_HTML_ALT_ATTR_RE = re.compile(
+    r"""(?<![A-Za-z0-9_-])alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+    re.IGNORECASE,
+)
+
+
+def _consume_balanced_md_parens(text: str, open_paren_idx: int) -> int | None:
+    """Return index right after matching ``)`` for a markdown ``(dest [title])`` or ``None``."""
+    n = len(text)
+    i = open_paren_idx + 1
+    while i < n and text[i] in " \t\r\n":
+        i += 1
+    if i >= n:
+        return None
+    if text[i] == "<":
+        i += 1
+        while i < n and text[i] not in ">\n":
+            if text[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            i += 1
+        if i >= n or text[i] != ">":
+            return None
+        i += 1
+        while i < n and text[i] != ")":
+            if text[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if text[i] in ('"', "'"):
+                q = text[i]
+                i += 1
+                while i < n and text[i] != q:
+                    if text[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    i += 1
+                if i < n:
+                    i += 1
+                continue
+            i += 1
+        return i + 1 if i < n and text[i] == ")" else None
+    depth = 0
+    in_title = False
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                return i + 1
+            depth -= 1
+        elif ch in " \t\r\n" and depth == 0:
+            in_title = True
+        elif ch in ('"', "'") and depth == 0 and in_title:
+            q = ch
+            i += 1
+            while i < n and text[i] != q:
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+        i += 1
+    return None
+
+
+def _replace_markdown_images_in_segment(segment: str) -> str:
+    """Replace inline markdown and HTML images outside inline code spans with the 64B probe."""
+    out: list[str] = []
+    n = len(segment)
+    i = 0
+
+    def _replace_html_imgs(chunk: str) -> str:
+        if "<img" not in chunk.lower():
+            return chunk
+
+        def _sub_tag(m: re.Match[str]) -> str:
+            alt_m = _HTML_ALT_ATTR_RE.search(m.group(0))
+            raw_alt = (
+                (alt_m.group(1) or alt_m.group(2) or alt_m.group(3) or "")
+                if alt_m
+                else ""
+            )
+            alt_clean = html.unescape(raw_alt).replace("]", "")
+            return f"![{alt_clean}]({_GATEWAY_IMG_KEY_PROBE})"
+
+        return _HTML_IMG_TAG_RE.sub(_sub_tag, chunk)
+
+    prose_start = 0
+
+    def _flush(until: int) -> None:
+        if until > prose_start:
+            out.append(_replace_html_imgs(segment[prose_start:until]))
+
+    while i < n:
+        ch = segment[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "`":
+            tick_start = i
+            while i < n and segment[i] == "`":
+                i += 1
+            tick_len = i - tick_start
+            j = i
+            found = -1
+            while j < n:
+                if segment[j] == "`":
+                    close_start = j
+                    while j < n and segment[j] == "`":
+                        j += 1
+                    if j - close_start == tick_len:
+                        found = j
+                        break
+                else:
+                    j += 1
+            if found != -1:
+                _flush(tick_start)
+                out.append(segment[tick_start:found])
+                i = found
+                prose_start = i
+                continue
+            continue
+        if ch == "!" and i + 1 < n and segment[i + 1] == "[":
+            alt_start = i + 2
+            j = alt_start
+            bracket_depth = 1
+            while j < n and bracket_depth > 0:
+                if segment[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if segment[j] == "[":
+                    bracket_depth += 1
+                elif segment[j] == "]":
+                    bracket_depth -= 1
+                j += 1
+            if bracket_depth == 0:
+                alt_text = segment[alt_start : j - 1]
+                if j < n and segment[j] == "(":
+                    end_idx = _consume_balanced_md_parens(segment, j)
+                    if end_idx is not None:
+                        _flush(i)
+                        out.append(f"![{alt_text}]({_GATEWAY_IMG_KEY_PROBE})")
+                        i = end_idx
+                        prose_start = i
+                        continue
+        i += 1
+    _flush(n)
+    return "".join(out)
+
+
+def _replace_markdown_images_for_size(markdown: str) -> str:
+    """Replace inline markdown/HTML image destinations with the 64-byte ``_GATEWAY_IMG_KEY_PROBE``."""
+    if not markdown or ("![" not in markdown and "<img" not in markdown.lower()):
+        return markdown
+
+    out_lines: list[str] = []
+    in_fence_char: str | None = None
+    in_fence_len = 0
+    for line in markdown.splitlines(keepends=True):
+        m = _FENCE_OPEN_RE.match(line)
+        if m:
+            marker = m.group(1)
+            ch = marker[0]
+            if in_fence_char is None:
+                in_fence_char = ch
+                in_fence_len = len(marker)
+                out_lines.append(line)
+                continue
+            if ch == in_fence_char and len(marker) >= in_fence_len and not line[m.end() :].strip():
+                in_fence_char = None
+                in_fence_len = 0
+                out_lines.append(line)
+                continue
+        if in_fence_char is not None:
+            out_lines.append(line)
+            continue
+        out_lines.append(_replace_markdown_images_in_segment(line))
+    return "".join(out_lines)
+
+
 def _replace_card_img_placeholders_for_size(node: Any) -> Any:
     if isinstance(node, list):
         return [_replace_card_img_placeholders_for_size(item) for item in node]
@@ -541,8 +726,13 @@ def _replace_card_img_placeholders_for_size(node: Any) -> Any:
                 "mode": "fit_horizontal",
                 "preview": True,
             }
+        is_markdown = node.get("tag") == "markdown"
         return {
-            key: _replace_card_img_placeholders_for_size(val)
+            key: (
+                _replace_markdown_images_for_size(val)
+                if is_markdown and key == "content" and isinstance(val, str)
+                else _replace_card_img_placeholders_for_size(val)
+            )
             for key, val in node.items()
         }
     return node
@@ -554,6 +744,47 @@ def feishu_card_serialized_utf8_bytes(card: Mapping[str, Any]) -> int:
 
 def feishu_card_gateway_utf8_bytes(card: Mapping[str, Any]) -> int:
     return feishu_card_serialized_utf8_bytes(_replace_card_img_placeholders_for_size(card))
+
+
+def fit_feishu_card_to_gateway_budget(
+    card: Mapping[str, Any],
+    *,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Trim trailing markdown lines in a single Feishu card so it fits the 64B probe budget."""
+    budget = FEISHU_CARD_MAX_BYTES if max_bytes is None else int(max_bytes)
+    candidate = copy.deepcopy(dict(card))
+    if feishu_card_gateway_utf8_bytes(candidate) <= budget:
+        return candidate
+
+    body = candidate.get("body")
+    elements = body.get("elements") if isinstance(body, dict) else None
+    if not isinstance(elements, list):
+        return candidate
+
+    for idx in range(len(elements) - 1, -1, -1):
+        if feishu_card_gateway_utf8_bytes(candidate) <= budget:
+            break
+        el = elements[idx]
+        if not isinstance(el, dict) or el.get("tag") != "markdown":
+            continue
+        content = el.get("content")
+        if not isinstance(content, str) or not content:
+            continue
+        lines = content.splitlines()
+        while lines and feishu_card_gateway_utf8_bytes(candidate) > budget:
+            lines.pop()
+            el["content"] = ("\n".join(lines).rstrip() + "\n…").strip() if lines else ""
+        if not el["content"]:
+            elements.pop(idx)
+            if (
+                idx > 0
+                and idx - 1 < len(elements)
+                and isinstance(elements[idx - 1], dict)
+                and elements[idx - 1].get("tag") == "hr"
+            ):
+                elements.pop(idx - 1)
+    return candidate
 
 
 def is_feishu_card_within_envelope(
@@ -1413,6 +1644,7 @@ __all__ = [
     "feishu_card_gateway_utf8_bytes",
     "feishu_card_serialized_utf8_bytes",
     "feishu_card_within_table_limit",
+    "fit_feishu_card_to_gateway_budget",
     "is_feishu_card_within_envelope",
     "markdown_to_card_chunks",
     "markdown_to_card_elements",

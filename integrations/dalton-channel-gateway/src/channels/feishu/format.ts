@@ -25,9 +25,13 @@ import {
   type ApprovalTerminalStatus,
   splitTextByLimit,
 } from "../adapter.js";
+import {
+  applyFeishuCardImageSizeProbeToMarkdown,
+  FEISHU_CARD_MAX_BYTES,
+} from "./card-images.js";
 
 export const FEISHU_POST_MAX_BYTES = 30_720;
-export const FEISHU_CARD_MAX_BYTES = 30_720;
+export { FEISHU_CARD_MAX_BYTES };
 /**
  * One Feishu `msg_type: "text"` body, in characters.
  * `@larksuiteoapi/node-sdk` 1.74.0 types `im.message.create` `content` as
@@ -678,7 +682,12 @@ export function chunkFeishuCardMarkdown(
 
   const tableSegments = splitMarkdownByTableLimit(text, maxTables);
   const measureCardBytes = (chunk: string): number =>
-    Buffer.byteLength(JSON.stringify(buildStructuredCard(chunk)), "utf8");
+    Buffer.byteLength(
+      JSON.stringify(
+        buildStructuredCard(applyFeishuCardImageSizeProbeToMarkdown(chunk)),
+      ),
+      "utf8",
+    );
   return tableSegments.flatMap((segment) =>
     chunkFeishuMarkdownByEnvelope(segment, {
       chunkMode: options?.chunkMode,
@@ -686,7 +695,9 @@ export function chunkFeishuCardMarkdown(
       payloadBytes: measureCardBytes,
       maxBytes,
       fits: (chunk) => {
-        const card = buildStructuredCard(chunk);
+        const card = buildStructuredCard(
+          applyFeishuCardImageSizeProbeToMarkdown(chunk),
+        );
         return (
           isFeishuCardWithinEnvelope(card, { maxBytes, maxElements }) &&
           feishuCardWithinTableLimit(card, maxTables)
@@ -729,7 +740,9 @@ export function chunkFeishuOutboundText(
       return [];
     }
     if (shouldUseFeishuCard(chunk)) {
-      const card = buildStructuredCard(chunk);
+      const card = buildStructuredCard(
+        applyFeishuCardImageSizeProbeToMarkdown(chunk),
+      );
       if (
         isFeishuCardWithinEnvelope(card, {
           maxBytes: cardMaxBytes,

@@ -60,6 +60,14 @@ import {
   type FeishuCardActionResponse,
 } from "./card_action.js";
 import {
+  convertPreservedImagesToLinksForPost,
+  degradeAllFeishuCardImagesToShortText,
+  FeishuCardImageUploader,
+  feishuCardHasImageComponents,
+  stripFeishuTicketsFromCard,
+  stripFeishuTicketsFromText,
+} from "./card-images.js";
+import {
   createEventDispatcher,
   createFeishuClient,
   createFeishuWSClient,
@@ -76,6 +84,7 @@ import {
 import {
   assertFeishuCardWithinEnvelope,
   buildFeishuApprovalCard,
+  buildStructuredCard,
   chunkFeishuOutboundText,
   chunkFeishuPostMarkdown,
   chunkFeishuTextMessage,
@@ -91,7 +100,6 @@ import {
   downloadMessageResourceStreamFeishu,
   FEISHU_MAX_INBOUND_BYTES,
   sendMediaFeishu,
-  uploadImageFeishu,
 } from "./media.js";
 import { probeFeishu } from "./probe.js";
 import {
@@ -100,10 +108,10 @@ import {
   FEISHU_PROCESSING_EMOJI_FALLBACK_TYPE,
   FEISHU_PROCESSING_EMOJI_TYPE,
   getMessageFeishu,
+  isFeishuCardImageRejectionError,
   removeFeishuReaction,
   sendCardFeishu,
   sendMessageFeishu,
-  sendStructuredCardFeishu,
   sendTextMessageFeishu,
 } from "./send.js";
 import {
@@ -564,56 +572,12 @@ function collectFeishuCardPlaceholderPaths(node: unknown, out: string[]): void {
   }
 }
 
-function replaceFeishuCardPlaceholdersInPlace(
-  node: unknown,
-  uploadedKeys: ReadonlyMap<string, string>,
-): unknown {
-  if (!node || typeof node !== "object") {
-    return node;
-  }
-  if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i += 1) {
-      node[i] = replaceFeishuCardPlaceholdersInPlace(node[i], uploadedKeys);
-    }
-    return node;
-  }
-  const rec = node as Record<string, unknown>;
-  if (rec.tag === "__img__") {
-    const ph = typeof rec.path === "string" ? rec.path.trim() : "";
-    const imageKey = uploadedKeys.get(ph);
-    if (!ph || !imageKey) {
-      throw new ChannelDeliveryError(
-        `Unresolved __img__ placeholder in Feishu Card 2.0: "${ph}"`,
-        { outcome: "failed", code: "not_allowed" },
-      );
-    }
-    const rawAlt = rec.alt;
-    const altObj =
-      rawAlt && typeof rawAlt === "object" && !Array.isArray(rawAlt)
-        ? structuredClone(rawAlt as Record<string, unknown>)
-        : {
-            tag: "plain_text",
-            content: typeof rawAlt === "string" ? rawAlt : "",
-          };
-    return {
-      tag: "img",
-      img_key: imageKey,
-      alt: altObj,
-      mode: "fit_horizontal",
-      preview: true,
-    };
-  }
-  for (const [k, v] of Object.entries(rec)) {
-    if (v && typeof v === "object") {
-      rec[k] = replaceFeishuCardPlaceholdersInPlace(v, uploadedKeys);
-    }
-  }
-  return rec;
-}
-
 export class FeishuChannelAdapter implements ChannelAdapter {
   readonly platform = "feishu" as const;
   readonly maxChunkChars: number;
+  readonly preservesOutboundImageSyntax = true;
+
+  private readonly cardImageUploader = new FeishuCardImageUploader();
 
   private readonly appId: string;
   private readonly appSecret: string;
@@ -1383,10 +1347,35 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       );
     }
 
-    const res = shouldUseFeishuCard(options.text)
-      ? await sendStructuredCardFeishu(client, {
+    let res;
+    if (shouldUseFeishuCard(options.text)) {
+      const { markdown: resolvedMd, usedCacheKeys } =
+        await this.cardImageUploader.resolveMarkdownInlineImages(options.text, {
+          client,
+          backendClient: this.backendClient,
+          appId: this.getActiveAppId(),
+          deliveryKey: options.deliveryKey,
+          deliveryAttempt: options.deliveryAttempt,
+          webBaseUrl: options.webBaseUrl,
+          threadId: options.threadId,
+          workspaceId: options.workspaceId,
+          logger: this.logger,
+        });
+      let cardToSend = stripFeishuTicketsFromCard(
+        buildStructuredCard(resolvedMd) as unknown as Record<string, unknown>,
+      );
+      try {
+        assertFeishuCardWithinEnvelope(cardToSend, "Feishu outbound card");
+      } catch {
+        if (feishuCardHasImageComponents(cardToSend)) {
+          cardToSend = degradeAllFeishuCardImagesToShortText(cardToSend);
+        }
+      }
+      try {
+        res = await sendCardFeishu(client, {
           to: target,
-          text: options.text,
+          card: cardToSend,
+          fallbackSourceCard: cardToSend,
           replyToMessageId: options.replyToMessageId,
           fallbackReplyToMessageIds: options.fallbackReplyToMessageIds,
           replyInThread: options.replyInThread,
@@ -1394,15 +1383,48 @@ export class FeishuChannelAdapter implements ChannelAdapter {
           webBaseUrl: options.webBaseUrl,
           threadId: options.threadId,
           logger: this.logger,
-        })
-      : await sendMessageFeishu(client, {
-          to: target,
-          text: options.text,
-          replyToMessageId: options.replyToMessageId,
-          fallbackReplyToMessageIds: options.fallbackReplyToMessageIds,
-          replyInThread: options.replyInThread,
-          allowDirectFallback: options.allowDirectFallback,
+          rethrowImageRejectionForAdapter: true,
         });
+      } catch (err) {
+        if (
+          isFeishuCardImageRejectionError(err) &&
+          feishuCardHasImageComponents(cardToSend)
+        ) {
+          if (usedCacheKeys.size > 0) {
+            this.cardImageUploader.invalidateCacheKeys(usedCacheKeys);
+          }
+          const degradedCard =
+            degradeAllFeishuCardImagesToShortText(cardToSend);
+          this.logger.warn("feishu_card_200570_image_degraded_retry", {
+            had_cache_keys: usedCacheKeys.size > 0,
+          });
+          res = await sendCardFeishu(client, {
+            to: target,
+            card: degradedCard,
+            fallbackSourceCard: degradedCard,
+            replyToMessageId: options.replyToMessageId,
+            fallbackReplyToMessageIds: options.fallbackReplyToMessageIds,
+            replyInThread: options.replyInThread,
+            allowDirectFallback: options.allowDirectFallback,
+            webBaseUrl: options.webBaseUrl,
+            threadId: options.threadId,
+            logger: this.logger,
+            rethrowImageRejectionForAdapter: false,
+          });
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      res = await sendMessageFeishu(client, {
+        to: target,
+        text: convertPreservedImagesToLinksForPost(options.text),
+        replyToMessageId: options.replyToMessageId,
+        fallbackReplyToMessageIds: options.fallbackReplyToMessageIds,
+        replyInThread: options.replyInThread,
+        allowDirectFallback: options.allowDirectFallback,
+      });
+    }
 
     let externalTopicId: string | null =
       res.threadId ?? options.externalTopicId ?? null;
@@ -1460,7 +1482,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     }
     const res = await sendMessageFeishu(client, {
       to: target,
-      text: options.text,
+      text: stripFeishuTicketsFromText(options.text),
     });
     return { messageId: res.messageId };
   }
@@ -1486,7 +1508,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     }
     const res = await sendTextMessageFeishu(client, {
       to: target,
-      text: options.text,
+      text: stripFeishuTicketsFromText(options.text),
     });
     return { messageId: res.messageId };
   }
@@ -1571,20 +1593,27 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       );
     }
 
-    const uploadedKeys = new Map<string, string>();
+    const placeholderBuffers = new Map<string, Buffer>();
     for (const ph of uniquePlaceholders) {
-      const imgInput = imagesByPlaceholder.get(ph)!;
-      const uploaded = await uploadImageFeishu(client, {
-        image: imgInput.content,
-        imageType: "message",
-      });
-      uploadedKeys.set(ph, uploaded.imageKey);
+      placeholderBuffers.set(ph, imagesByPlaceholder.get(ph)!.content);
     }
 
-    replaceFeishuCardPlaceholdersInPlace(resolvedCard, uploadedKeys);
+    const { card: resolvedInlineCard, usedCacheKeys } =
+      await this.cardImageUploader.resolveCardInlineImages(resolvedCard, {
+        client,
+        backendClient: this.backendClient,
+        appId: this.getActiveAppId(),
+        deliveryKey: options.deliveryKey,
+        deliveryAttempt: options.deliveryAttempt,
+        webBaseUrl: options.webBaseUrl,
+        threadId: options.threadId,
+        workspaceId: options.workspaceId,
+        logger: this.logger,
+        placeholderImages: placeholderBuffers,
+      });
 
     const remainingPlaceholders: string[] = [];
-    collectFeishuCardPlaceholderPaths(resolvedCard, remainingPlaceholders);
+    collectFeishuCardPlaceholderPaths(resolvedInlineCard, remainingPlaceholders);
     if (remainingPlaceholders.length > 0) {
       throw new ChannelDeliveryError(
         "Unresolved __img__ placeholder remained after image upload",
@@ -1593,37 +1622,88 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     }
 
     const { card: normalizedCard, normalizedPaths } =
-      normalizeFeishuCard(resolvedCard);
+      normalizeFeishuCard(resolvedInlineCard);
     if (normalizedPaths.length > 0) {
       this.logger.info("feishu_card_normalized", {
         normalized_paths: normalizedPaths,
       });
     }
 
+    let cardToSend = stripFeishuTicketsFromCard(normalizedCard);
+    const safeFallbackSource = stripFeishuTicketsFromCard(
+      options.fallbackSourceCard ?? resolvedInlineCard,
+    );
+
     try {
-      assertFeishuCardWithinEnvelope(normalizedCard, "Feishu outbound card");
+      assertFeishuCardWithinEnvelope(cardToSend, "Feishu outbound card");
     } catch (err) {
-      throw new ChannelDeliveryError(
-        err instanceof Error ? err.message : String(err),
-        { outcome: "failed", code: "not_allowed" },
-      );
+      if (feishuCardHasImageComponents(cardToSend)) {
+        const degradedCard = degradeAllFeishuCardImagesToShortText(cardToSend);
+        try {
+          assertFeishuCardWithinEnvelope(degradedCard, "Feishu outbound card");
+          cardToSend = degradedCard;
+        } catch (degradedErr) {
+          throw new ChannelDeliveryError(
+            degradedErr instanceof Error
+              ? degradedErr.message
+              : String(degradedErr),
+            { outcome: "failed", code: "not_allowed" },
+          );
+        }
+      } else {
+        throw new ChannelDeliveryError(
+          err instanceof Error ? err.message : String(err),
+          { outcome: "failed", code: "not_allowed" },
+        );
+      }
     }
 
     if (options.verifyRecipientBeforeSend) {
       await options.verifyRecipientBeforeSend();
     }
 
-    const res = await sendCardFeishu(client, {
-      to: target,
-      card: normalizedCard,
-      fallbackSourceCard: options.fallbackSourceCard ?? resolvedCard,
-      replyToMessageId: options.replyToMessageId,
-      replyInThread: options.replyInThread,
-      webBaseUrl: options.webBaseUrl,
-      threadId: options.threadId,
-      workspaceId: options.workspaceId,
-      logger: this.logger,
-    });
+    let res;
+    try {
+      res = await sendCardFeishu(client, {
+        to: target,
+        card: cardToSend,
+        fallbackSourceCard: safeFallbackSource,
+        replyToMessageId: options.replyToMessageId,
+        replyInThread: options.replyInThread,
+        webBaseUrl: options.webBaseUrl,
+        threadId: options.threadId,
+        workspaceId: options.workspaceId,
+        logger: this.logger,
+        rethrowImageRejectionForAdapter: true,
+      });
+    } catch (err) {
+      if (
+        isFeishuCardImageRejectionError(err) &&
+        feishuCardHasImageComponents(cardToSend)
+      ) {
+        if (usedCacheKeys.size > 0) {
+          this.cardImageUploader.invalidateCacheKeys(usedCacheKeys);
+        }
+        const degradedCard = degradeAllFeishuCardImagesToShortText(cardToSend);
+        this.logger.warn("feishu_card_200570_image_degraded_retry", {
+          had_cache_keys: usedCacheKeys.size > 0,
+        });
+        res = await sendCardFeishu(client, {
+          to: target,
+          card: degradedCard,
+          fallbackSourceCard: safeFallbackSource,
+          replyToMessageId: options.replyToMessageId,
+          replyInThread: options.replyInThread,
+          webBaseUrl: options.webBaseUrl,
+          threadId: options.threadId,
+          workspaceId: options.workspaceId,
+          logger: this.logger,
+          rethrowImageRejectionForAdapter: false,
+        });
+      } else {
+        throw err;
+      }
+    }
     return {
       messageId: res.messageId,
       resolvedAddress: options.targetAddress,

@@ -7,7 +7,7 @@
  * License: MIT, © OpenClaw contributors.
  *
  * Design §4.2 row 6 (`src/channels/feishu/send.ts`):
- * - Retains `sendMessageFeishu`, `sendCardFeishu`, `sendStructuredCardFeishu`,
+ * - Retains `sendMessageFeishu`, `sendCardFeishu`,
  *   `sendReplyOrFallbackDirect`, `isWithdrawnReplyError`, `shouldFallbackFromReplyTarget`,
  *   `getMessageFeishu`.
  * - Excludes `withFeishuSendContext` and `withFeishuMessageDispatch` authority fencing.
@@ -20,13 +20,17 @@ import {
 } from "../../shared/logger.js";
 import { ChannelDeliveryError } from "../adapter.js";
 import {
+  feishuCardHasImageComponents,
+  stripFeishuTicketsFromCard,
+  stripFeishuTicketsFromText,
+} from "./card-images.js";
+import {
   buildMinimalMarkdownFallbackCardWithMeta,
   normalizeFeishuCard,
 } from "./card-normalize.js";
 import {
   assertFeishuCardWithinEnvelope,
   buildFeishuPostMessageContent,
-  buildStructuredCard,
   type FeishuSchema2Card,
   parseMergeForwardContent,
 } from "./format.js";
@@ -285,6 +289,8 @@ function getFeishuCardFallbackErrorCode(err: unknown): number | undefined {
   return undefined;
 }
 
+export const FEISHU_CARD_IMAGE_REJECTION_CODE = 200570;
+
 export function getFeishuCardContentRejectionCode(
   err: unknown,
 ): number | undefined {
@@ -292,6 +298,10 @@ export function getFeishuCardContentRejectionCode(
   return code !== undefined && FEISHU_CARD_CONTENT_REJECTED_CODES.has(code)
     ? code
     : undefined;
+}
+
+export function isFeishuCardImageRejectionError(err: unknown): boolean {
+  return getFeishuCardFallbackErrorCode(err) === FEISHU_CARD_IMAGE_REJECTION_CODE;
 }
 
 export function shouldFallbackFromReplyTarget(err: unknown): boolean {
@@ -891,7 +901,7 @@ export async function sendMessageFeishu(
     });
 
   const contentPayload = buildFeishuPostMessageContent({
-    messageText: params.text,
+    messageText: stripFeishuTicketsFromText(params.text),
   });
 
   const response = await sendReplyOrFallbackDirect(client, {
@@ -931,7 +941,7 @@ export async function sendTextMessageFeishu(
     fallbackReplyToMessageIds: params.fallbackReplyToMessageIds,
     replyInThread,
     allowDirectFallback: params.allowDirectFallback,
-    content: JSON.stringify({ text: params.text }),
+    content: JSON.stringify({ text: stripFeishuTicketsFromText(params.text) }),
     msgType: "text",
     target,
     receiveIdType,
@@ -955,6 +965,12 @@ export async function sendCardFeishu(
     threadId?: string | null;
     workspaceId?: string | null;
     logger?: SubsystemLogger;
+    /**
+     * When true (set by `FeishuChannelAdapter`), 200570 errors on cards that
+     * actually contain image components are rethrown to the adapter layer for
+     * cache invalidation + full-card short-text image degradation.
+     */
+    rethrowImageRejectionForAdapter?: boolean;
   },
 ): Promise<FeishuMessageSendResult> {
   const { target, receiveIdType, replyToMessageId, replyInThread } =
@@ -973,8 +989,9 @@ export async function sendCardFeishu(
       normalized_paths: normalizedPaths,
     });
   }
+  const ticketlessCard = stripFeishuTicketsFromCard(normalizedCard);
 
-  assertFeishuCardWithinEnvelope(normalizedCard, "Feishu outbound card");
+  assertFeishuCardWithinEnvelope(ticketlessCard, "Feishu outbound card");
 
   let failedRoute: FeishuResolvedSendRoute | undefined;
 
@@ -984,7 +1001,7 @@ export async function sendCardFeishu(
       fallbackReplyToMessageIds: params.fallbackReplyToMessageIds,
       replyInThread,
       allowDirectFallback: params.allowDirectFallback,
-      content: JSON.stringify(normalizedCard),
+      content: JSON.stringify(ticketlessCard),
       msgType: "interactive",
       target,
       receiveIdType,
@@ -999,15 +1016,23 @@ export async function sendCardFeishu(
     if (rejectionCode === undefined) {
       throw err;
     }
+    if (
+      rejectionCode === FEISHU_CARD_IMAGE_REJECTION_CODE &&
+      params.rethrowImageRejectionForAdapter === true &&
+      feishuCardHasImageComponents(ticketlessCard)
+    ) {
+      throw err;
+    }
+    const safeFallbackSource = stripFeishuTicketsFromCard(
+      (params.fallbackSourceCard ?? params.card) as Record<string, unknown>,
+    );
     const { card: fallbackCard, retainedLinkCount } =
-      buildMinimalMarkdownFallbackCardWithMeta(
-        (params.fallbackSourceCard ?? params.card) as Record<string, unknown>,
-        {
-          webBaseUrl: params.webBaseUrl,
-          threadId: params.threadId,
-          workspaceId: params.workspaceId,
-        },
-      );
+      buildMinimalMarkdownFallbackCardWithMeta(safeFallbackSource, {
+        webBaseUrl: params.webBaseUrl,
+        threadId: params.threadId,
+        workspaceId: params.workspaceId,
+      });
+    const safeFallbackCard = stripFeishuTicketsFromCard(fallbackCard);
     log.warn(
       rejectionCode === FEISHU_CARD_PARSE_ERROR_CODE
         ? "feishu_card_200621_fallback"
@@ -1024,7 +1049,7 @@ export async function sendCardFeishu(
             fallbackReplyToMessageIds: [],
             replyInThread: failedRoute.replyInThread,
             allowDirectFallback: false,
-            content: JSON.stringify(fallbackCard),
+            content: JSON.stringify(safeFallbackCard),
             msgType: "interactive",
             target,
             receiveIdType,
@@ -1034,7 +1059,7 @@ export async function sendCardFeishu(
             fallbackReplyToMessageIds: [],
             replyInThread: false,
             allowDirectFallback: true,
-            content: JSON.stringify(fallbackCard),
+            content: JSON.stringify(safeFallbackCard),
             msgType: "interactive",
             target,
             receiveIdType,
@@ -1045,37 +1070,6 @@ export async function sendCardFeishu(
       markdownFallbackLinkCount: retainedLinkCount,
     };
   }
-}
-
-export async function sendStructuredCardFeishu(
-  client: Lark.Client,
-  params: {
-    to: string;
-    text: string;
-    replyToMessageId?: string | null;
-    fallbackReplyToMessageIds?: string[];
-    replyInThread?: boolean;
-    allowDirectFallback?: boolean;
-    title?: string;
-    webBaseUrl?: string | null;
-    threadId?: string | null;
-    workspaceId?: string | null;
-    logger?: SubsystemLogger;
-  },
-): Promise<FeishuMessageSendResult> {
-  const card = buildStructuredCard(params.text, { title: params.title });
-  return sendCardFeishu(client, {
-    to: params.to,
-    card,
-    replyToMessageId: params.replyToMessageId,
-    fallbackReplyToMessageIds: params.fallbackReplyToMessageIds,
-    replyInThread: params.replyInThread,
-    allowDirectFallback: params.allowDirectFallback,
-    webBaseUrl: params.webBaseUrl,
-    threadId: params.threadId,
-    workspaceId: params.workspaceId,
-    logger: params.logger,
-  });
 }
 
 const UNEDITABLE_CARD_PATCH_ERROR_CODES = new Set<number>([

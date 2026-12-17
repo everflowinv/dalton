@@ -933,13 +933,11 @@ def validate_feishu_card(
                     errors=errors,
                 )
 
-    # Size & element count ceilings
+    # Size & element count ceilings (measured with the unified 64-byte image probe)
+    from src.dalton.channels.feishu.cards import feishu_card_gateway_utf8_bytes
+
     try:
-        serialized_bytes = len(
-            json.dumps(
-                target_card, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8")
-        )
+        serialized_bytes = feishu_card_gateway_utf8_bytes(target_card)
     except (TypeError, ValueError, UnicodeEncodeError):
         errors.append(
             CardValidationError(

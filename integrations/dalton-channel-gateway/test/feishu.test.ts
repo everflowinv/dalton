@@ -6920,8 +6920,11 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
   });
 
   it("sendCardFeishu does not trigger 200621 fallback on non-200621 errors and handles thrown 200621 HTTP errors", async () => {
-    const { sendCardFeishu, sendStructuredCardFeishu } = await import(
+    const { sendCardFeishu } = await import(
       "../src/channels/feishu/send.js"
+    );
+    const { buildStructuredCard } = await import(
+      "../src/channels/feishu/format.js"
     );
 
     // Non-200621 error -> no fallback (only 1 call)
@@ -6942,7 +6945,7 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
     ).rejects.toThrow(ChannelDeliveryError);
     expect(non200621.calls.messageCreate).toHaveLength(1);
 
-    // Thrown Axios-like 200621 error via sendStructuredCardFeishu -> falls back once
+    // Thrown Axios-like 200621 error via buildStructuredCard + sendCardFeishu -> falls back once
     let structuredAttempt = 0;
     const thrown200621 = createFakeLarkClient({
       onMessageCreate: async () => {
@@ -6958,10 +6961,11 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
         return { code: 0, data: { message_id: "om_structured_fb" } };
       },
     });
-    const res = await sendStructuredCardFeishu(thrown200621.client, {
+    const res = await sendCardFeishu(thrown200621.client, {
       to: "chat:oc_structured_fb",
-      title: "结构化卡片",
-      text: "```ts\nconst x = 1;\n```",
+      card: buildStructuredCard("```ts\nconst x = 1;\n```", {
+        title: "结构化卡片",
+      }),
     });
     expect(res.messageId).toBe("om_structured_fb");
     expect(thrown200621.calls.messageCreate).toHaveLength(2);
@@ -7193,7 +7197,7 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
     expect(md).not.toContain("`&lt;ANT&gt;`");
   });
 
-  it("buildMinimalMarkdownFallbackCardWithMeta strips inline images, reference images + definitions, and HTML <img> with no URL or ticket retained", async () => {
+  it("buildMinimalMarkdownFallbackCardWithMeta strips inline images, reference images and HTML <img>; keeps ticket-free reference definitions", async () => {
     const { buildMinimalMarkdownFallbackCardWithMeta } = await import(
       "../src/channels/feishu/card-normalize.js"
     );
@@ -7218,7 +7222,7 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
       { webBaseUrl: "https://app.example.com", threadId: "t-1" },
     );
     const serialized = JSON.stringify(card);
-    for (const leaked of ["sec-1", "sec-2", "sec-3", "sec-4", "sec-5", "/api/v1/", "cdn.example.com", "<img", "[chart-ref]:", "[empty-ref]:"]) {
+    for (const leaked of ["sec-1", "sec-2", "sec-3", "sec-4", "sec-5", "/api/v1/", "<img"]) {
       expect(serialized).not.toContain(leaked);
     }
     const md = card.body.elements[0]!.content;
@@ -7226,6 +7230,8 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
     expect(md).toContain("空替代：（图片）");
     expect(md).toContain("引用：趋势图 与 （图片）");
     expect(md).toContain("标签：保留正文");
+    // Reference definitions stay (ordinary links may share them); tickets are stripped.
+    expect(md).toContain("[empty-ref]: https://cdn.example.com/pic.png");
   });
 
   it("sendCardFeishu reads structured inner 200570/200861 under outer 230099, reads an ErrCode: N stated in msg, falls back once, and preserves 200621 semantics", async () => {

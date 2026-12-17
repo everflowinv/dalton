@@ -13,7 +13,7 @@ import {
   type SendCardImageInput,
 } from "./channels/adapter.js";
 import { normalizeFeishuCard } from "./channels/feishu/card-normalize.js";
-import { FEISHU_CARD_MAX_BYTES } from "./channels/feishu/format.js";
+import { rewriteFeishuCardLinksWithinBudget } from "./channels/feishu/card-images.js";
 import {
   abortableRetrySleep,
   DELIVERY_CLAIM_503_INITIAL_DELAY_MS,
@@ -97,96 +97,6 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
 
 function isSupportedChannelPlatform(val: unknown): val is ChannelPlatform {
   return typeof val === "string" && SUPPORTED_PLATFORMS.has(val);
-}
-
-function rewriteFeishuCardMarkdownValue(
-  value: unknown,
-  webBaseUrl: string,
-  threadId: string | null,
-  workspaceId: string | null = null,
-): { value: unknown; changed: boolean } {
-  if (Array.isArray(value)) {
-    let changed = false;
-    const next = value.map((item) => {
-      const res = rewriteFeishuCardMarkdownValue(
-        item,
-        webBaseUrl,
-        threadId,
-        workspaceId,
-      );
-      if (res.changed) changed = true;
-      return res.value;
-    });
-    return { value: changed ? next : value, changed };
-  }
-  if (!isPlainRecord(value)) {
-    return { value, changed: false };
-  }
-  const tag = typeof value.tag === "string" ? value.tag.toLowerCase() : "";
-  let changed = false;
-  const out: Record<string, unknown> = { ...value };
-  if (
-    (tag === "markdown" || tag === "lark_md") &&
-    typeof out.content === "string" &&
-    out.content.length > 0
-  ) {
-    const rewritten = rewriteSandboxLinks(
-      out.content,
-      webBaseUrl,
-      threadId,
-      workspaceId,
-    );
-    if (rewritten !== out.content) {
-      out.content = rewritten;
-      changed = true;
-    }
-  }
-  for (const key of ["body", "elements", "columns", "text", "extra", "fields"]) {
-    if (key in out) {
-      const res = rewriteFeishuCardMarkdownValue(
-        out[key],
-        webBaseUrl,
-        threadId,
-        workspaceId,
-      );
-      if (res.changed) {
-        out[key] = res.value;
-        changed = true;
-      }
-    }
-  }
-  return { value: changed ? out : value, changed };
-}
-
-function rewriteFeishuCardLinksWithinBudget(
-  card: Record<string, unknown>,
-  webBaseUrl: string,
-  threadId: string | null,
-  workspaceId: string | null = null,
-): Record<string, unknown> {
-  const withLinks = rewriteFeishuCardMarkdownValue(
-    card,
-    webBaseUrl,
-    threadId,
-    workspaceId,
-  );
-  if (!withLinks.changed) {
-    return card;
-  }
-  const candidate = withLinks.value as Record<string, unknown>;
-  if (Buffer.byteLength(JSON.stringify(candidate), "utf8") <= FEISHU_CARD_MAX_BYTES) {
-    return candidate;
-  }
-  if (threadId || workspaceId) {
-    const degraded = rewriteFeishuCardMarkdownValue(card, webBaseUrl, null, null);
-    if (degraded.changed) {
-      const fallback = degraded.value as Record<string, unknown>;
-      if (Buffer.byteLength(JSON.stringify(fallback), "utf8") <= FEISHU_CARD_MAX_BYTES) {
-        return fallback;
-      }
-    }
-  }
-  return card;
 }
 
 function computeSha256Hex(buf: Buffer): string {
@@ -1890,6 +1800,8 @@ export class DataTaskNotificationService {
             webBaseUrl: this.webBaseUrl,
             threadId: plan.thread_id ?? null,
             workspaceId: plan.workspace_id ?? null,
+            deliveryKey: item.delivery_key,
+            deliveryAttempt: validatedClaim.deliveryAttempt,
           });
           const usedMarkdownFallback = sendRes.usedMarkdownFallback === true;
           const droppedCardImages =
@@ -1984,6 +1896,14 @@ export class DataTaskNotificationService {
           });
           continue;
         } catch (sendErr) {
+          if (isStaleGatewayEpochError(sendErr) || this.leaseLost) {
+            throw isStaleGatewayEpochError(sendErr)
+              ? sendErr
+              : new StaleGatewayEpochError(
+                  "Gateway lease lost during data-task card delivery",
+                  { cause: sendErr },
+                );
+          }
           const classified = classifyAdapterError(sendErr);
           const itemStatus =
             classified.outcome === "unknown" ? "unknown" : "failed";
