@@ -12,7 +12,7 @@
 `.agents/skills/dalton-model/scripts/model_style.py` 提供两类工具：
 - 命令行工具：
   - 提取格式画像：`python3 .agents/skills/dalton-model/scripts/model_style.py profile <原模型.xlsx> --out style_profile.json`，输出全表默认摘要与各工作表观察到的 `fonts_observed`、`fills_observed`、`section_fills`、`header_fill`、`blocks`（各分节标题行号与底色）与按 `pane.xSplit`（横向冻结列数）/ `pane.ySplit`（纵向冻结行数）换算的 `freeze_panes`（冻结窗格位置）。维护原模型时，先用 `profile` 输出的 `blocks` 找到当前工作表同类分节标题行，再用 `clone_period_column_style` 或直接复制参照单元格的完整样式；画像中的 `section_styles` 映射基金默认的三种分节底色，原工作表使用其他自定义分节颜色时，直接复制 `blocks` 中同类标题格的样式，并将底色填充至该表最右侧非空列。
-  - 修复视图与分节底色：`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <原文件.xlsx> --out <新版本.xlsx>`，按本手册规则修正冻结窗格、视图滚动位置（打开工作表时滚动区左上角显示的单元格）与分节标题行底色，原样保留全部公式、数值、缓存与其他样式。
+  - 修复视图与分节底色：`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <原文件.xlsx> --ticker <TICKER> --out <新版本.xlsx>`（`--ticker` 指定目标公司，只修该公司的工作表；同行表与共享表原样保留），按本手册规则修正冻结窗格、视图滚动位置（打开工作表时滚动区左上角显示的单元格）与分节标题行底色，原样保留全部公式、数值、缓存与其他样式。
 - Python 写入辅助：
   - `clone_period_column_style(ws, src_col, dst_col)`：维护原模型时，把同类期间列的完整样式（含字体、填充、边框、对齐、数字格式、保护属性与列宽）复制到新增列。
   - `apply_cell_style`（参数 `cell`、`role`，可选 `profile`、`sheet_name`）：按 `role` 写格式（传入 `profile` 时采用画像中的字体、字号、表头色与假设样式，以及按已知默认色映射的 `section_styles`；未传画像时用基金默认格式；`sec_report` / `sec_segment` / `sec_submodel` 默认从 A 列填充底色至该表最右侧非空列）。
@@ -50,11 +50,11 @@
 | 来源和说明 | 红 `FF0000` | 无 | 正常 | 无 | 文本 | 最右备注列以 `<` 或 `<<` 开头指向左侧数据，如 `<Yipit`（第三方数据机构）、`<<GS 1117`（高盛 11 月 17 日报告）、`<<主要是腾讯` |
 | 目标价结果 | 深红 `C00000` | 无 | 加粗 | 无 | 两位小数 | Valuation 页目标价 |
 
-来源和说明统一写在数据区最右侧的备注列（不加 Excel 单元格批注）。
+来源和说明统一写在数据区最右侧的备注列（不加 Excel 单元格批注）；工作簿里的来源写对外名称（如 Yahoo Finance、SEC 10-Q）。
 
 维护原模型时，存量单元格保留原有样式，只给新增或修改的单元格设格式：
 - 原模型历史年度汇总公式（`=SUM(季度)`）常为蓝字：存量列保留原色，新增年度汇总列用黑字 `000000`。
-- 跨表引用字色（绿字或黑字）及驱动假设格是否带边框：沿用当前工作表已有同类单元格的写法。
+- 新增或新建的工作表，跨表引用用绿字；维护原模型时驱动假设格是否带边框沿用当前工作表已有同类单元格的写法。
 - 工作表成片的灰色主题底色（例如 Key Metrics 页）属于版面背景色，原样保留。
 
 ## 数字格式
@@ -85,8 +85,8 @@
 
 - 列顺序同 `.agents/skills/dalton-model/references/forecast-rules.md` 版面样板；CAGR（复合年增长率）列仅在原模型已有或新建需要时保留。
 - 列宽（字符宽度）：A–C 缩进列约 2，D 主标签列约 22–37，期间列约 7–9，窄空隔列约 1。
-- 冻结窗格：读取冻结窗格时依据 `pane.xSplit` 与 `pane.ySplit`（`state == "frozen"` 时换算为单元格，如 `xSplit=4, ySplit=1` 对应 `E2`）；新建模型冻结标签列和表头行，维护原模型时沿用原表冻结窗格，视图滚动位置（`topLeftCell`）与活动单元格统一设在冻结行下方第 1 行、列靠近最近一个季度。
-- 较早年份的年度列和季度列做列分组并折叠；增速、比率小节做行分组。
+- 冻结窗格：读取冻结窗格时依据 `pane.xSplit` 与 `pane.ySplit`（`state == "frozen"` 时换算为单元格，如 `xSplit=4, ySplit=1` 对应 `E2`）；新建模型冻结标签列和表头行，维护原模型时沿用原表冻结窗格（多冻 1–2 列/行予以保留，超出标签列或表头行 2 列/行以上时由 `fix-view` 自动收回），视图滚动位置（`topLeftCell`）与活动单元格统一设在冻结行下方第 1 行、列靠近最近一个季度。
+- 有内容的行和列保持可见，早年历史可放在左侧折叠组里；增速、比率小节做行分组。
 - 分节之间空一行。
 - 主模型页关闭网格线。
 - 多公司模型：同一家公司的工作表使用同一种页签颜色（`tabColor`），颜色沿用原工作簿已有分组；每家公司前放一个空白分隔页（例如 `PDD>>`）。维护原模型时保留各公司原有的工作表组合（有的含 Valuation、Key Metrics、Model、Subs〔子业务表〕，有的仅含 Model）。

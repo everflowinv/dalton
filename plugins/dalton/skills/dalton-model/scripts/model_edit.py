@@ -25,7 +25,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 import copy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import errno
 import hashlib
 import importlib.util
@@ -2348,32 +2348,52 @@ def _apply_edit_plan_core(
     used_gridcraft = False
     gridcraft_warnings: list[str] = []
     gc_changelog_written: tuple[str, list[str]] | None = None
+    gc_readme_b2_sheet: str | None = None
+
+    def _resolve_changelog_date(cl: Any) -> str:
+        raw = str(cl.get("date") or "").strip() if isinstance(cl, dict) else ""
+        return raw or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def _needs_readme_date(b1_val: Any, b2_val: Any) -> bool:
+        if str(b1_val or "").strip().lower() != "date":
+            return False
+        b2_s = str(b2_val).strip() if b2_val is not None else ""
+        return (not b2_s) or ("<YYYY" in b2_s.upper())
 
     if want_gridcraft and gridcraft_bin is not None:
         gc_cell_writes: list[tuple[str, str, Any]] = []
+        gc_explicit_targets: set[tuple[str, str]] = set()
         for edit in plan.get("cell_edits") or []:
             sh = str(edit["sheet"])
             coord = str(edit["cell"]).upper()
             gc_cell_writes.append((sh, coord, edit.get("value")))
+            gc_explicit_targets.add((sh, coord))
             if edit.get("note") is not None:
                 _, row_i = coordinate_from_string(coord)
                 nc_i = _resolve_note_col_idx(sh, edit.get("note_col"))
                 if nc_i is not None:
                     gc_cell_writes.append((sh, f"{get_column_letter(nc_i)}{row_i}", str(edit["note"])))
         changelog = plan.get("changelog_entry")
-        if isinstance(changelog, dict):
-            base_sheet_names = [str(s["name"]) for s in (fp.get("sheet_order") or []) if s.get("name")]
-            rm_name_existing = model_fingerprint.find_changelog_sheet(base_sheet_names)
-            if rm_name_existing is not None:
-                wb_rm_probe = openpyxl.load_workbook(donor_path, read_only=True, data_only=False)
-                try:
-                    next_r_gc = (wb_rm_probe[rm_name_existing].max_row or 0) + 1
-                finally:
-                    wb_rm_probe.close()
-                entry_date_gc = (
-                    str(changelog.get("date") or "").strip()
-                    or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                )
+        base_sheet_names = [str(s["name"]) for s in (fp.get("sheet_order") or []) if s.get("name")]
+        rm_name_existing = model_fingerprint.find_changelog_sheet(base_sheet_names)
+        if rm_name_existing is not None:
+            wb_rm_probe = openpyxl.load_workbook(donor_path, read_only=True, data_only=False)
+            try:
+                ws_rm_probe = wb_rm_probe[rm_name_existing]
+                next_r_gc = (ws_rm_probe.max_row or 0) + 1
+                probe_b1 = ws_rm_probe["B1"].value
+                probe_b2 = ws_rm_probe["B2"].value
+            finally:
+                wb_rm_probe.close()
+            entry_date_gc = _resolve_changelog_date(changelog)
+            if (
+                (rm_name_existing, "B2") not in gc_explicit_targets
+                and not (isinstance(changelog, dict) and next_r_gc == 2)
+                and _needs_readme_date(probe_b1, probe_b2)
+            ):
+                gc_cell_writes.append((rm_name_existing, "B2", date.today().isoformat()))
+                gc_readme_b2_sheet = rm_name_existing
+            if isinstance(changelog, dict):
                 vals_row_gc = [
                     changelog.get("version", cand.stem),
                     entry_date_gc,
@@ -2411,11 +2431,14 @@ def _apply_edit_plan_core(
                 else:
                     editing_tmp.unlink(missing_ok=True)
                     gc_changelog_written = None
+                    gc_readme_b2_sheet = None
             except (OSError, subprocess.SubprocessError):
                 editing_tmp.unlink(missing_ok=True)
                 gc_changelog_written = None
+                gc_readme_b2_sheet = None
         else:
             gc_changelog_written = None
+            gc_readme_b2_sheet = None
 
     if not used_gridcraft:
         shutil.copyfile(donor_path, editing_tmp)
@@ -2565,9 +2588,23 @@ def _apply_edit_plan_core(
             ):
                 recast_actual_cells.setdefault(sh, set()).add(coord)
 
+        # Fill blank/placeholder README!B2 with today's date in both build and update modes
+        changelog = plan.get("changelog_entry")
+        rm_name_b2 = model_fingerprint.find_changelog_sheet(wb.sheetnames)
+        if rm_name_b2 is not None:
+            if used_gridcraft and gc_readme_b2_sheet == rm_name_b2:
+                touched_cells.setdefault(rm_name_b2, set()).add("B2")
+            elif "B2" not in touched_cells.get(rm_name_b2, set()):
+                ws_rm_b2 = wb[rm_name_b2]
+                if not (isinstance(changelog, dict) and (ws_rm_b2.max_row or 0) < 2) and _needs_readme_date(
+                    ws_rm_b2["B1"].value, ws_rm_b2["B2"].value
+                ):
+                    ws_rm_b2["B2"] = date.today().isoformat()
+                    touched_cells.setdefault(rm_name_b2, set()).add("B2")
+                    needs_openpyxl_save = True
+
         # Changelog row append on README & Changelog / Change Log (auto-create at END if missing
         # so existing 0-based worksheet indices like localSheetId / activeTab never shift)
-        changelog = plan.get("changelog_entry")
         if isinstance(changelog, dict):
             if used_gridcraft and gc_changelog_written is not None:
                 rm_name_gc, cl_coords_gc = gc_changelog_written
@@ -2598,10 +2635,7 @@ def _apply_edit_plan_core(
                 else:
                     ws_rm = wb[rm_name]
                     next_r = ws_rm.max_row + 1
-                entry_date = (
-                    str(changelog.get("date") or "").strip()
-                    or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                )
+                entry_date = _resolve_changelog_date(changelog)
                 vals_row = [
                     changelog.get("version", cand.stem),
                     entry_date,

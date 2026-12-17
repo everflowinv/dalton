@@ -6,11 +6,14 @@ All tests use small synthetic workbooks constructed in-memory.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import openpyxl
+import pytest
 from lxml import etree
 from openpyxl.styles import Font, PatternFill
 from openpyxl.worksheet.views import Pane, Selection
@@ -47,17 +50,21 @@ def _build_small_model_sheet(
 ) -> int:
     """Populate a small synthetic model sheet with configurable label column count."""
     ws.views.sheetView[0].showGridLines = False
+    base_font = Font(name="Arial", size=8)
     ws["A1"] = "($ MM)"
+    ws["A1"].font = base_font
     periods_ann = ["2025", "2026E"]
-    periods_q = ["1Q25", "2Q25", "3Q25", "4Q25", "1Q26E", "2Q26E"]
+    periods_q = ["1Q25", "2Q25", "3Q25", "4Q25", "1Q26E", "2Q26E", "3Q26E", "4Q26E"]
     c_start = label_cols + 1
     for offset, label in enumerate(periods_ann):
-        ws.cell(1, c_start + offset, label)
+        c = ws.cell(1, c_start + offset, label)
+        c.font = base_font
     q_start = c_start + len(periods_ann) + 1  # 1 spacer col
     for offset, label in enumerate(periods_q):
-        ws.cell(1, q_start + offset, label)
+        c = ws.cell(1, q_start + offset, label)
+        c.font = base_font
     note_col = q_start + len(periods_q)
-    ws.cell(1, note_col, "Notes")
+    ws.cell(1, note_col, "Notes").font = base_font
 
     data_cols = (*range(c_start, c_start + len(periods_ann)), *range(q_start, note_col))
     fc_q_start = q_start + 4  # 1Q26E
@@ -67,22 +74,24 @@ def _build_small_model_sheet(
     ws.cell(3, 1).font = Font(name="Arial", size=8, bold=True, color="000000")
     ws.cell(3, 1).fill = PatternFill(fill_type="solid", fgColor=ms.SEC_REPORT_FILL)
 
-    ws.cell(4, label_cols, "Total Revenue")
+    ws.cell(4, label_cols, "Total Revenue").font = base_font
     for c in data_cols:
         if c < fc_q_start:
-            ws.cell(4, c, 100 + c)
+            cell = ws.cell(4, c, 100 + c)
         else:
             prev_l = openpyxl.utils.get_column_letter(c - 1)
-            ws.cell(4, c, f"={prev_l}4*1.05")
+            cell = ws.cell(4, c, f"={prev_l}4*1.05")
+        cell.font = base_font
 
     # Section B (row 6)
     ws.cell(6, 1, "Segment A")
     ws.cell(6, 1).font = Font(name="Arial", size=8, bold=True, color="FFFFFF")
     ws.cell(6, 1).fill = PatternFill(fill_type="solid", fgColor=ms.SEC_SEGMENT_FILL)
 
-    ws.cell(7, label_cols, "Segment A Revenue")
+    ws.cell(7, label_cols, "Segment A Revenue").font = base_font
     for c in data_cols:
-        ws.cell(7, c, 50 + c)
+        cell = ws.cell(7, c, 50 + c)
+        cell.font = base_font
 
     partial = partial_cols_by_row or {}
     for sec_row, sec_fill in ((3, ms.SEC_REPORT_FILL), (6, ms.SEC_SEGMENT_FILL)):
@@ -1194,3 +1203,581 @@ def test_fix_view_preserves_frozen_splits_when_no_period_header_found(tmp_path: 
         assert ws_out.views.sheetView[0].pane.topLeftCell == "D3"
     finally:
         wb_out.close()
+
+
+def test_fix_view_unhides_content_keeps_early_collapse_and_normalizes_fonts(tmp_path: Path) -> None:
+    """Step 1 Item 1: fix-view retracts freeze pane, unhides non-empty rows & non-early cols,
+    preserves left-side early-year collapsed outline cols, and normalizes non-Arial/等线 fonts
+    to Arial 8 (keeping 等线 8, fixing 等线 11 to 等线 8) without altering formulas/caches."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Model"
+    ws["A1"] = "($ MM)"
+    # Annual cols: C=2018, D=2019 (early collapsed), E=2020 (mid hidden), F=2025, G=2026E
+    # Quarterly cols: I=1Q22 (early collapsed), J=2Q22 (visible), K=3Q22 (mid hidden), L=4Q25, M=1Q26E..P=4Q26E
+    headers = {
+        3: "2018", 4: "2019", 5: "2020", 6: "2025", 7: "2026E",
+        9: "1Q22", 10: "2Q22", 11: "3Q22", 12: "4Q25", 13: "1Q26E", 14: "2Q26E", 15: "3Q26E", 16: "4Q26E",
+    }
+    for ci, lbl in headers.items():
+        ws.cell(1, ci, lbl).font = Font(name="Calibri", size=11)
+
+    ws["B2"] = "Total Revenue"
+    ws["B2"].font = Font(name="Noto Sans CJK SC", size=10, bold=True, color="0000FF")
+    ws["B3"] = "营业收入"
+    ws["B3"].font = Font(name="等线", size=8, color="008000")
+    ws["B4"] = "净利润"
+    ws["B4"].font = Font(name="等线", size=11, bold=True)
+    ws["B5"] = "Hidden Cash Flow"
+    ws["B5"].font = Font(name="Calibri", size=11)
+    for ci in headers:
+        ws.cell(2, ci, 100 + ci).font = Font(name="Calibri", size=11, color="0000FF")
+        ws.cell(5, ci, 50 + ci).font = Font(name="Arial", size=8)
+    ws["M2"] = "=L2*1.1"
+    ws["M2"].font = Font(name="Calibri", size=11)
+
+    # Row 5 (has content, outlineLevel=0) hidden -> must be unhidden
+    # Row 6 (has content, outlineLevel=1) hidden -> MUST stay hidden (outline group preserved)
+    # Row 8 (empty, outlineLevel=0) hidden -> stays hidden
+    ws["B6"] = "Ratio Detail"
+    ws["B6"].font = Font(name="Calibri", size=11)
+    ws.row_dimensions[5].hidden = True
+    ws.row_dimensions[6].hidden = True
+    ws.row_dimensions[6].outlineLevel = 1
+    ws.row_dimensions[8].hidden = True
+
+    # Chinese cell with Calibri 11 -> must normalize to 等线 8
+    ws["B7"] = "毛利率"
+    ws["B7"].font = Font(name="Calibri", size=11)
+
+    # All outlineLevel > 0 hidden cols (C, D, I, K) MUST stay hidden; only outlineLevel == 0 col E unhides
+    for col_l in ("C", "D", "I", "K"):
+        ws.column_dimensions[col_l].hidden = True
+        ws.column_dimensions[col_l].outlineLevel = 1
+    ws.column_dimensions["E"].hidden = True
+
+    ws.views.sheetView[0].pane = Pane(xSplit=10, ySplit=4, topLeftCell="K5", activePane="bottomRight", state="frozen")
+    ws.views.sheetView[0].selection = [Selection(pane="bottomRight", activeCell="K5", sqref="K5")]
+
+    in_p = tmp_path / "view_in.xlsx"
+    out_p = tmp_path / "view_out.xlsx"
+    wb.save(in_p)
+    _inject_cached_v(in_p, "xl/worksheets/sheet1.xml", {"M2": "123.2"})
+
+    rep = ms.fix_workbook_view(in_p, out_p)
+    sh_rep = rep["sheets"]["Model"]
+    assert sh_rep["view"]["new_splits"] == [2, 1]
+    assert sh_rep["unhidden_rows"] == {"count": 1, "sample": [5]}
+    assert sh_rep["unhidden_cols"] == {"count": 1, "sample": ["E"]}
+    assert sh_rep["fonts_fixed"] > 0
+
+    wb_out = openpyxl.load_workbook(out_p, data_only=False)
+    try:
+        w = wb_out["Model"]
+        assert ms.read_freeze_splits(w) == (2, 1)
+        assert not w.row_dimensions[5].hidden
+        assert w.row_dimensions[6].hidden is True
+        assert w.row_dimensions[8].hidden is True
+        # All outlineLevel > 0 cols remain hidden; non-outline col E unhidden
+        for col_l in ("C", "D", "I", "K"):
+            assert w.column_dimensions[col_l].hidden is True
+        assert not w.column_dimensions["E"].hidden
+        # Font normalization: Chinese -> 等线 8, non-Chinese -> Arial 8, preserving bold/color
+        assert w["B2"].font.name == "Arial" and w["B2"].font.size == 8 and w["B2"].font.bold is True
+        assert ms.get_cell_font_rgb(w["B2"]) == "0000FF"
+        assert w["B3"].font.name == "等线" and w["B3"].font.size == 8
+        assert ms.get_cell_font_rgb(w["B3"]) == "008000"
+        assert w["B4"].font.name == "等线" and w["B4"].font.size == 8 and w["B4"].font.bold is True
+        assert w["B7"].font.name == "等线" and w["B7"].font.size == 8
+        assert w["M2"].value == "=L2*1.1"
+        assert w["M2"].font.name == "Arial" and w["M2"].font.size == 8
+    finally:
+        wb_out.close()
+
+    wb_val = openpyxl.load_workbook(out_p, data_only=True)
+    try:
+        assert abs(float(wb_val["Model"]["M2"].value) - 123.2) < 1e-6
+    finally:
+        wb_val.close()
+
+
+def test_internal_refs_placeholders_notice_only_and_remaining_issues_summary(tmp_path: Path) -> None:
+    """Step 1 Items 2 & 5: internal tool/path refs & <YYYY placeholders are notice-only per sheet
+    (never actionable), and remaining-issues.md starts with a per-code summary (3 examples each)
+    plus fixed notices."""
+    ws_dir = tmp_path / "ws"
+    rdir = ws_dir / "research" / "2026-12-17-model-ACME"
+    (ws_dir / "model").mkdir(parents=True)
+    cand = ws_dir / "model" / "ACME-model-v01.xlsx"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Model"
+    ws["A1"] = "($ MM)"
+    for idx, p in enumerate(("2018", "2025", "2026E", "2027E", "2028E"), start=4):
+        ws.cell(1, idx, p)
+    for idx, p in enumerate(("1Q24", "4Q25", "1Q26E", "2Q26E", "3Q26E", "4Q26E"), start=10):
+        ws.cell(1, idx, p)
+    ws["C3"] = "Revenue"
+    ws["D3"] = 100.0
+    ws["E3"] = 200.0
+    ws["F3"] = "=E3*1.1"
+    ws["G3"] = "=F3*1.1"
+    ws["H3"] = "=G3*1.1"
+
+    ws_cons = wb.create_sheet("vs Consensus")
+    ws_cons["A1"] = "Period"
+    ws_cons["F1"] = "Source"
+    ws_cons["F2"] = "Yahoo Finance (dalton_estimates)"
+    ws_cons["F3"] = ".agents/skills/dalton-model"
+    ws_cons["F4"] = "research/2026-12-17-model-ACME/model_dump/consensus.json"
+
+    ws_rm = wb.create_sheet("README & Changelog")
+    ws_rm["A1"] = "Version"
+    ws_rm["B1"] = "Date"
+    ws_rm["A2"] = "v01"
+    ws_rm["B2"] = "<YYYY-MM-DD>"
+
+    wb.save(cand)
+    wb.close()
+    _inject_cached_v(cand, "xl/worksheets/sheet1.xml", {"F3": "220", "G3": "242", "H3": "266.2"})
+
+    res = mchk.write_check_and_ledger(
+        workspace_dir=ws_dir,
+        ticker="ACME",
+        research_dir=rdir,
+        candidate_path=cand,
+        mode="update",
+        manual=True,
+    )
+    # Also verify remaining-issues.md on disk starts with the summary section
+    rem_disk = (rdir / "model_dump" / "remaining-issues.md").read_text(encoding="utf-8")
+    assert rem_disk.startswith("## 摘要\n")
+    assert "`vs Consensus`" in rem_disk and "`README & Changelog`" in rem_disk
+    # Internal refs / placeholders produce 0 actionable findings of their own
+    assert not any(
+        "dalton_" in f["message"] or "<YYYY" in f["message"]
+        for f in res["findings"]
+    )
+    notices = res["summary_notices"]
+    assert any("`vs Consensus`" in n and "3 格" in n and "F2, F3, F4" in n for n in notices), notices
+    assert any("`README & Changelog`" in n and "1 格" in n and "B2" in n for n in notices), notices
+
+    # Summary block rendered directly at top of remaining-issues.md with 3 examples per code + notices
+    sample_actionable = [
+        {"check_id": "C03", "severity_class": "actionable", "sheet": "Model", "cell": f"E{r}", "message": f"Const {r}"}
+        for r in range(1, 6)
+    ] + [
+        {"check_id": "C10", "severity_class": "actionable", "sheet": "Model", "cell": "F10", "message": "Sum mismatch"}
+    ]
+    rem_md = mchk._render_remaining_issues_md(
+        sample_actionable,
+        ["consensus"],
+        "a" * 64,
+        summary_notices=notices,
+    )
+    assert rem_md.startswith("## 摘要\n")
+    summary_part, detail_part = rem_md.split("## 明细", 1)
+    assert "本轮可修合计**：6 条（`C03`: 5、`C10`: 1）" in summary_part
+    assert "`C03`（5 条）" in summary_part
+    assert "Model!E1" in summary_part and "Model!E3" in summary_part
+    assert "Model!E4" not in summary_part  # capped at 3 examples in summary
+    assert "其余 2 条见明细" in summary_part
+    assert "固定提示（不进修改回路）" in summary_part
+    assert "`vs Consensus`" in summary_part and "`README & Changelog`" in summary_part
+    assert "Model!E5" in detail_part
+
+
+def test_default_template_has_clean_fonts_blank_date_and_build_mode_fills_date(tmp_path: Path) -> None:
+    """Step 1 Item 6: default_model_template.xlsx has blank README!B2 & zero non-Arial-8 cells,
+    and model_edit.py build mode writes today's date to README!B2."""
+    tpl_path = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-model" / "assets" / "default_model_template.xlsx"
+    wb = openpyxl.load_workbook(tpl_path, data_only=False)
+    try:
+        assert wb["README & Changelog"]["B2"].value is None
+        bad_fonts = []
+        for ws in wb.worksheets:
+            for _, _, cell in ms._iter_stored_cells(ws):
+                if ms._cell_has_value(cell):
+                    f = cell.font
+                    if f is None or f.name not in ("Arial", "等线") or f.size != 8:
+                        bad_fonts.append((ws.title, cell.coordinate, f.name if f else None, f.size if f else None))
+        assert bad_fonts == [], bad_fonts
+    finally:
+        wb.close()
+
+    ws_dir = tmp_path / "ws"
+    dump_dir = ws_dir / "research" / "2026-12-17-model-ACME" / "model_dump"
+    dump_dir.mkdir(parents=True)
+    out_p = dump_dir / "ACME-model-v01-staged.xlsx"
+    fp = mfp.build_fingerprint(tpl_path, ticker="ACME")
+    medit.apply_edit_plan(
+        baseline_path=tpl_path,
+        plan={"cell_edits": [{"sheet": "Model", "cell": "K4", "value": 100.0}]},
+        output_path=out_p,
+        ticker="ACME",
+        workspace_dir=ws_dir,
+        fingerprint=fp,
+        skip_recalc=True,
+        staging=True,
+        mode="build",
+    )
+    wb_built = openpyxl.load_workbook(out_p, data_only=False)
+    try:
+        date_val = str(wb_built["README & Changelog"]["B2"].value or "")
+        assert len(date_val) == 10 and date_val[4] == "-" and date_val[7] == "-", date_val
+    finally:
+        wb_built.close()
+
+
+def test_remaining_issues_summary_and_check_md_enforce_strict_length_caps() -> None:
+    """Round 2 Items 1 & 3: summary caps notices at 8 (160 chars each), check codes at 12,
+    keeping summary under 40 lines / 6 KB; model-check.md caps optional_notices at 30."""
+    # 15 distinct check codes (thousands of items) + 25 overly long notices
+    actionable = [
+        {
+            "check_id": f"C{idx:02d}",
+            "severity_class": "actionable",
+            "sheet": "Model",
+            "cell": f"E{r}",
+            "message": f"Violation {idx}-{r} " + ("x" * 120),
+        }
+        for idx in range(1, 16)
+        for r in range(1, 201)
+    ]
+    notices = [f"`Sheet{i}`：含内部工具名/内部路径（{i} 格，如 " + ("A1, " * 60) + ")" for i in range(1, 26)]
+
+    rem_md = mchk._render_remaining_issues_md(
+        actionable,
+        ["consensus"],
+        "b" * 64,
+        summary_notices=notices,
+    )
+    summary_part, _ = rem_md.split("## 明细", 1)
+    summary_lines = summary_part.splitlines()
+    assert len(summary_lines) <= 40, len(summary_lines)
+    assert len(summary_part.encode("utf-8")) <= 6144, len(summary_part.encode("utf-8"))
+    assert "其他 3 类共 600 条" in summary_part
+    assert "另有 17 条提示，见 model-check.md" in summary_part
+    notice_bullet_lines = [ln for ln in summary_lines if ln.startswith("  - `Sheet")]
+    assert len(notice_bullet_lines) == 8
+    assert all(len(ln) <= 165 for ln in notice_bullet_lines)
+
+    fake_res = {
+        "candidate_path": "/tmp/cand.xlsx",
+        "candidate_sha256": "b" * 64,
+        "baseline_path": None,
+        "baseline_sha256": None,
+        "counts": {"actionable": 0, "baseline_legacy": 0, "missing_evidence": 0, "not_applicable": 0},
+        "findings": [],
+        "optional_notices": [f"Notice {i}: " + ("y" * 300) for i in range(45)],
+    }
+    chk_md = mchk._render_check_md(fake_res, "ACME", [])
+    assert "另有 15 条提示已省略" in chk_md
+    opt_section = chk_md.split("## 可选提示（不产生 actionable）", 1)[1]
+    opt_bullets = [ln for ln in opt_section.splitlines() if ln.startswith("- Notice ")]
+    assert len(opt_bullets) == 30
+    assert all(len(ln) <= 245 for ln in opt_bullets)
+
+
+def test_fix_view_round4_precision_scope_tolerance_inplace_and_c06_compliance(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Round 4 & Round 5 Items 1–2:
+    - Entirely hidden outline group stays hidden;
+    - Intentional +1/+2 freeze col/row stays untouched; >2 retracted;
+    - --ticker limits repair strictly to target-company sheets (company_tag == ticker);
+      shared sheets (Comps / README) and peer sheets stay byte-for-byte untouched;
+    - --in-place updates coord_map candidate_sha256, and subsequent C06 check has 0 actionable;
+    - CLI output reports compact counts, fixed_sections as integer count, and workbook-wide sample_coords[:10].
+    """
+    ws_dir = tmp_path / "ws"
+    rdir = ws_dir / "research" / "2026-12-17-model-ACME"
+    dump_dir = rdir / "model_dump"
+    dump_dir.mkdir(parents=True)
+    (ws_dir / "model").mkdir(parents=True)
+    base_p = ws_dir / "model" / "ACME-model-v01.xlsx"
+    cand_p = ws_dir / "model" / "ACME-model-v02.xlsx"
+
+    def _build_wb(p: Path, *, include_v2: bool) -> None:
+        wb = openpyxl.Workbook()
+        # Target sheet 1: excessive freeze (9, 5) vs label_cols=3, hdr=1; entire annual block hidden in outlineLevel=1;
+        # plus 12 hidden non-outline content rows to verify sample[:10] cap.
+        ws_a = wb.active
+        ws_a.title = "Model - ACME"
+        _build_small_model_sheet(ws_a, label_cols=3, section_full=True)
+        for col_l in ("D", "E", "F", "G"):  # ENTIRE annual group hidden in outlineLevel=1
+            ws_a.column_dimensions[col_l].hidden = True
+            ws_a.column_dimensions[col_l].outlineLevel = 1
+        for r_i in range(10, 22):
+            ws_a.cell(r_i, 3, f"Hidden row {r_i}").font = Font(name="Calibri", size=11)
+            ws_a.row_dimensions[r_i].hidden = True
+        ws_a.views.sheetView[0].pane = Pane(
+            xSplit=9, ySplit=5, topLeftCell="J6", activePane="bottomRight", state="frozen"
+        )
+        ws_a.views.sheetView[0].selection = [Selection(pane="bottomRight", activeCell="J6", sqref="J6")]
+
+        # Target sheet 2: intentional +1 col freeze (xSplit=4 vs label_cols=3, ySplit=1) -> MUST stay (4, 1)
+        ws_b = wb.create_sheet("Drivers - ACME")
+        _build_small_model_sheet(ws_b, label_cols=3, section_full=True)
+        ws_b.views.sheetView[0].pane = Pane(
+            xSplit=4, ySplit=1, topLeftCell="E2", activePane="bottomRight", state="frozen"
+        )
+        ws_b.views.sheetView[0].selection = [Selection(pane="bottomRight", activeCell="E2", sqref="E2")]
+
+        # Peer sheet: non-Arial font + excessive freeze -> MUST stay byte-for-byte untouched under --ticker ACME
+        ws_peer = wb.create_sheet("Model - PEER")
+        _build_small_model_sheet(ws_peer, label_cols=3, section_full=True)
+        ws_peer["C4"].font = Font(name="Calibri", size=11)
+        ws_peer.views.sheetView[0].pane = Pane(
+            xSplit=9, ySplit=5, topLeftCell="J6", activePane="bottomRight", state="frozen"
+        )
+        ws_peer.views.sheetView[0].selection = [Selection(pane="bottomRight", activeCell="J6", sqref="J6")]
+
+        # Shared sheet (company_tag is None): non-Arial font + hidden row -> MUST stay byte-for-byte untouched
+        ws_comps = wb.create_sheet("Comps")
+        ws_comps["A1"] = "Peer Comparison"
+        ws_comps["A1"].font = Font(name="Calibri", size=11)
+        ws_comps["A2"] = "Hidden Comp"
+        ws_comps["A2"].font = Font(name="Calibri", size=11)
+        ws_comps.row_dimensions[2].hidden = True
+
+        ws_rm = wb.create_sheet("README & Changelog")
+        ws_rm["A1"] = "Version"
+        ws_rm["B1"] = "Date"
+        ws_rm["A2"] = "v01"
+        ws_rm["B2"] = "2026-12-01"
+        ws_rm["A2"].font = Font(name="Calibri", size=11)
+        if include_v2:
+            ws_rm["A3"] = "v02"
+            ws_rm["B3"] = "2026-12-17"
+        wb.save(p)
+        wb.close()
+
+    _build_wb(base_p, include_v2=False)
+    _build_wb(cand_p, include_v2=True)
+    for p in (base_p, cand_p):
+        _inject_cached_v(p, "xl/worksheets/sheet1.xml", {"K4": "115.5", "L4": "121.275"})
+        _inject_cached_v(p, "xl/worksheets/sheet2.xml", {"K4": "115.5", "L4": "121.275"})
+        _inject_cached_v(p, "xl/worksheets/sheet3.xml", {"K4": "115.5", "L4": "121.275"})
+
+    with zipfile.ZipFile(cand_p, "r") as zf:
+        peer_xml_before = zf.read("xl/worksheets/sheet3.xml")
+        comps_xml_before = zf.read("xl/worksheets/sheet4.xml")
+        readme_xml_before = zf.read("xl/worksheets/sheet5.xml")
+
+    cm_path = dump_dir / "coord_map.json"
+    cm_path.write_text(
+        json.dumps({"candidate_sha256": mfp.file_sha256(cand_p), "touched_cells": {}}),
+        encoding="utf-8",
+    )
+
+    rc = ms.main([
+        "fix-view",
+        str(cand_p),
+        "--ticker", "ACME",
+        "--coord-map", str(cm_path),
+        "--in-place",
+    ])
+    assert rc == 0
+    cli_rep = json.loads(capsys.readouterr().out)
+    assert cli_rep["in_place"] is True
+    assert cli_rep["sha256"] == mfp.file_sha256(cand_p)
+    assert json.loads(cm_path.read_text(encoding="utf-8"))["candidate_sha256"] == cli_rep["sha256"]
+    assert isinstance(cli_rep["fixed_sections"], int)
+    assert "sheets" not in cli_rep
+    assert cli_rep["rows_unhidden"] == 12
+    assert len(cli_rep["sample_coords"]) == 10
+
+    with zipfile.ZipFile(cand_p, "r") as zf:
+        assert zf.read("xl/worksheets/sheet3.xml") == peer_xml_before
+        assert zf.read("xl/worksheets/sheet4.xml") == comps_xml_before
+        assert zf.read("xl/worksheets/sheet5.xml") == readme_xml_before
+
+    wb_after = openpyxl.load_workbook(cand_p, data_only=False)
+    try:
+        assert ms.read_freeze_splits(wb_after["Model - ACME"]) == (3, 1)
+        assert ms.read_freeze_splits(wb_after["Drivers - ACME"]) == (4, 1)  # +1 col preserved!
+        assert ms.read_freeze_splits(wb_after["Model - PEER"]) == (9, 5)    # peer untouched!
+        assert wb_after["Comps"]["A1"].font.name == "Calibri"               # shared untouched!
+        assert wb_after["Comps"].row_dimensions[2].hidden is True           # shared untouched!
+        assert wb_after["README & Changelog"]["A2"].font.name == "Calibri"  # shared untouched!
+        for col_l in ("D", "E", "F", "G"):
+            assert wb_after["Model - ACME"].column_dimensions[col_l].hidden is True
+    finally:
+        wb_after.close()
+
+    # Subsequent check: retracted freeze pane is compliant (0 C06 actionable) and peer sheet untouched (0 C14)
+    chk = mchk.run_checks(
+        candidate_path=cand_p,
+        baseline_path=base_p,
+        ticker="ACME",
+        coord_map=json.loads(cm_path.read_text(encoding="utf-8")),
+        mode="update",
+    )
+    assert chk["candidate_sha256"] == cli_rep["sha256"]
+    c06_c14_act = [
+        f for f in chk["findings"]
+        if f["check_id"] in ("C06", "C14") and f["severity_class"] == "actionable"
+    ]
+    assert c06_c14_act == [], c06_c14_act
+
+
+def test_round4_detail_caps_cli_stdout_and_fallback_ledger_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Round 4 Items 5 & 6:
+    - model-check.md & remaining-issues.md cap details at 30 per check code;
+    - write_check_and_ledger writes full findings to model-findings.json;
+    - CLI `check` stdout JSON truncates findings per code with findings_total/findings_truncated;
+    - write_fallback_ledger merges prior check actionable items & notices BEFORE rendering summary.
+    """
+    ws_dir = tmp_path / "ws"
+    rdir = ws_dir / "research" / "2026-12-17-model-ACME"
+    (ws_dir / "model").mkdir(parents=True)
+    cand = ws_dir / "model" / "ACME-model-v01.xlsx"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Model"
+    ws["A1"] = "($ MM)"
+    for idx, p in enumerate(("2018", "2025", "2026E", "2027E", "2028E"), start=4):
+        ws.cell(1, idx, p)
+    # Missing next-FY 4 quarters (1Q27E..4Q27E) -> triggers C02 actionable
+    for idx, p in enumerate(("1Q24", "3Q26", "4Q26E"), start=10):
+        ws.cell(1, idx, p)
+    ws["A2"] = "Income Statement"
+    ws["C3"] = "Total Revenue"
+    ws["D3"] = 100.0
+    # Add 40 hardcoded black-font forecast output rows in 2026E -> triggers 40 C03 actionable findings (> 30 cap!)
+    # Plus 35 OFFSET dynamic refs in 2027E to verify dynamic_refs stdout truncation + total count
+    for r_i in range(4, 44):
+        ws.cell(r_i, 3, f"Operating Profit {r_i}")
+        ws.cell(r_i, 5, 10.0)
+        c_fc = ws.cell(r_i, 6, 12.0)  # hardcoded forecast amount (black font, non-driver)
+        c_fc.font = Font(name="Arial", size=8, color="000000")
+        if r_i < 39:
+            ws.cell(r_i, 7, f"=OFFSET(F{r_i},0,0)")
+    ws_rm = wb.create_sheet("README & Changelog")
+    ws_rm["A1"] = "Version"
+    ws_rm["B1"] = "Date"
+    ws_rm["A2"] = "v01"
+    ws_rm["B2"] = "<YYYY-MM-DD>"
+    wb.save(cand)
+    wb.close()
+
+    rc = mchk.main([
+        "check",
+        "--workspace", str(ws_dir),
+        "--ticker", "ACME",
+        "--research-dir", str(rdir),
+        "--candidate", str(cand),
+        "--mode", "build",
+        "--manual",
+    ])
+    assert rc == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    assert len(cli_out["findings"]) == 30
+    assert cli_out["findings_total"] > 30
+    assert cli_out["findings_truncated"] is True
+    assert len(cli_out["dynamic_refs"]) == 30
+    assert cli_out["dynamic_refs_total"] == 35
+    assert "optional_notices_total" in cli_out
+    assert "summary_notices_total" in cli_out
+    if isinstance(cli_out.get("gridcraft_check"), dict):
+        assert "mismatches" not in cli_out["gridcraft_check"]
+        assert "mismatches_count" in cli_out["gridcraft_check"]
+
+    dump_dir = rdir / "model_dump"
+    full_json = json.loads((dump_dir / "model-findings.json").read_text(encoding="utf-8"))
+    assert len(full_json["findings"]) == cli_out["findings_total"]
+    assert len(full_json["dynamic_refs"]) == 35
+    chk_md = (dump_dir / "model-check.md").read_text(encoding="utf-8")
+    rem_md = (dump_dir / "remaining-issues.md").read_text(encoding="utf-8")
+    assert "`[C03]` 另有 " in chk_md and "model-findings.json" in chk_md
+    assert "`[C03 | 本轮可修未消]` 另有 " in rem_md and "model-findings.json" in rem_md
+
+    # Fallback ledger for SAME SHA merges prior check actionable items (C02 & C03) + notices into summary
+    fb = mchk.write_fallback_ledger(
+        workspace_dir=ws_dir,
+        ticker="ACME",
+        research_dir=rdir,
+        candidate_path=cand,
+        failed_stages=["consensus"],
+        manual=True,
+        reason="consensus stage timed out",
+    )
+    assert fb["final_status"] == "delivered_with_open_issues"
+    rem_fb = (dump_dir / "remaining-issues.md").read_text(encoding="utf-8")
+    summary_fb, detail_fb = rem_fb.split("## 明细", 1)
+    assert "本轮可修合计**：0 条" not in summary_fb
+    assert "`C02`: 1" in summary_fb
+    assert "`C03`: " in summary_fb
+    assert "`README & Changelog`" in summary_fb
+    assert "[C02 | 本轮可修未消]" in detail_fb
+
+    # Round 5 Item 6: Fallback ledger for a DIFFERENT candidate SHA must NOT carry stale notices/findings!
+    cand_new = ws_dir / "model" / "ACME-model-v02.xlsx"
+    wb_new = openpyxl.load_workbook(cand, data_only=False)
+    wb_new["README & Changelog"]["B2"] = "2026-12-17"
+    wb_new.save(cand_new)
+    wb_new.close()
+    fb_new = mchk.write_fallback_ledger(
+        workspace_dir=ws_dir,
+        ticker="ACME",
+        research_dir=rdir,
+        candidate_path=cand_new,
+        failed_stages=["check"],
+        manual=True,
+        reason="check timed out on v02",
+    )
+    assert fb_new["final_status"] == "delivered_with_open_issues"
+    rem_new = (dump_dir / "remaining-issues.md").read_text(encoding="utf-8")
+    assert "`README & Changelog`" not in rem_new
+    assert "`C02`" not in rem_new and "`C03`" not in rem_new
+
+
+def test_model_edit_fills_blank_or_placeholder_readme_b2_in_update_mode(tmp_path: Path) -> None:
+    """Round 4 Item 8: model_edit.py fills blank or <YYYY README!B2 with today's date in update mode too."""
+    for label, b2_init in (("blank", None), ("placeholder", "<YYYY-MM-DD>")):
+        ws_dir = tmp_path / label
+        (ws_dir / "model").mkdir(parents=True)
+        base_p = ws_dir / "model" / "ACME-model-v01.xlsx"
+        out_p = ws_dir / "model" / "ACME-model-v02.xlsx"
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Model"
+        ws["A1"] = "($ MM)"
+        ws["C1"] = "2025"
+        ws["D1"] = "2026E"
+        ws["B2"] = "Revenue"
+        ws["C2"] = 100.0
+        ws["D2"] = 110.0
+        ws_rm = wb.create_sheet("README & Changelog")
+        ws_rm["A1"] = "Version"
+        ws_rm["B1"] = "Date"
+        ws_rm["A2"] = "v01"
+        ws_rm["B2"] = b2_init
+        wb.save(base_p)
+        wb.close()
+
+        fp = mfp.build_fingerprint(base_p, ticker="ACME")
+        medit.apply_edit_plan(
+            baseline_path=base_p,
+            plan={
+                "cell_edits": [{"sheet": "Model", "cell": "D2", "value": 120.0}],
+                "changelog_entry": {"version": "v02", "date": "2020-01-01", "summary": "test"},
+            },
+            output_path=out_p,
+            ticker="ACME",
+            workspace_dir=ws_dir,
+            fingerprint=fp,
+            skip_recalc=True,
+            mode="update",
+        )
+        wb_out = openpyxl.load_workbook(out_p, data_only=False)
+        try:
+            got = str(wb_out["README & Changelog"]["B2"].value or "")
+            assert got == date.today().isoformat(), (label, got)
+        finally:
+            wb_out.close()

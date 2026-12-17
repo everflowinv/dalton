@@ -17,7 +17,7 @@ Provides only mechanical utilities (no rigid cell-role or business-rule judgment
 CLI usage:
     python model_style.py profile <workbook.xlsx> [--out style_profile.json]
     python model_style.py parts-diff <orig.xlsx> <new.xlsx> [--out parts_diff.json]
-    python model_style.py fix-view <in.xlsx> --out <out.xlsx> [--sheets SHEET1,SHEET2]
+    python model_style.py fix-view <in.xlsx> (--out <out.xlsx> | --in-place) [--ticker TICKER] [--sheets SHEET1,SHEET2] [--coord-map coord_map.json]
     python model_style.py lineage --file <model_lineage.json> --output <out.xlsx> [--baseline <base.xlsx>] [--profile <profile.json>]
 """
 
@@ -97,6 +97,7 @@ DEFAULT_PERIOD_COL_WIDTH = 8.5
 DEFAULT_SPACER_COL_WIDTH = 1.2
 
 ALLOWED_DEFAULT_FONTS: tuple[str, ...] = (FONT_EN, FONT_ZH)
+FREEZE_EXCESS_TOLERANCE = 2
 
 # OOXML namespaces & parsing constants
 _SML_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -309,30 +310,18 @@ def read_freeze_panes(ws: Any) -> str | None:
 
 
 def _parse_period_header_kind(raw_label: Any) -> tuple[str, bool] | None:
-    """Return ``(kind, is_forecast)`` where ``kind`` is ``"quarter"`` or ``"annual"``, or ``None``."""
-    if raw_label is None or isinstance(raw_label, bool):
+    """Return ``(kind, is_forecast)`` by reusing ``model_fingerprint.parse_period_header``."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import model_fingerprint  # noqa: PLC0415
+
+    parsed = model_fingerprint.parse_period_header(raw_label)
+    if not parsed:
         return None
-    if isinstance(raw_label, (int, float)):
-        if float(raw_label).is_integer() and 1990 <= int(raw_label) <= 2100:
-            return ("annual", False)
-        return None
-    text = " ".join(str(raw_label).strip().split())
-    if not text or _CAGR_DELTA_RE.search(text):
-        return None
-    for rx in (_Q_FIRST_RE, _Q_PREFIX_RE, _Y_FIRST_Q_RE):
-        m = rx.match(text)
-        if m:
-            suf = (m.group(3) or "").upper()
-            return ("quarter", suf in ("E", "F", "P"))
-    m = _ANNUAL_RE.match(text)
-    if m:
-        yr_str = m.group(1)
-        suf = (m.group(2) or "").upper()
-        if len(yr_str) == 2 and not (text.upper().startswith(("FY", "CY")) or suf):
-            return None
-        yr = _expand_year(yr_str)
-        if 1990 <= yr <= 2100:
-            return ("annual", suf in ("E", "F", "P"))
+    kind = parsed.get("kind")
+    if kind in ("annual", "quarter"):
+        return (str(kind), bool(parsed.get("is_forecast")))
     return None
 
 
@@ -352,6 +341,37 @@ def _collect_hidden_cols(ws: Any) -> set[int]:
             except Exception:
                 pass
     return hidden
+
+
+def evaluate_freeze_splits(
+    cur_x: int,
+    cur_y: int,
+    label_col_count: int | None,
+    header_row: int | None,
+    *,
+    tolerance: int = FREEZE_EXCESS_TOLERANCE,
+) -> tuple[int, int, bool]:
+    """Evaluate a frozen pane against label-column / header-row bounds.
+
+    Shared by ``fix_workbook_view`` and ``model_check.py`` C06. Intentional
+    extra freezes within ``tolerance`` (default 2) columns/rows beyond the
+    label/header boundary are kept untouched; only panes exceeding the boundary
+    by more than ``tolerance`` are considered excessive and retracted.
+
+    Returns ``(target_x, target_y, is_excessive)``.
+    """
+    xs = max(0, int(cur_x or 0))
+    ys = max(0, int(cur_y or 0))
+    if label_col_count is None or header_row is None:
+        return xs, ys, False
+    tol = max(0, int(tolerance))
+    x_excess = xs > int(label_col_count) + tol
+    y_excess = ys > int(header_row) + tol
+    return (
+        int(label_col_count) if x_excess else xs,
+        int(header_row) if y_excess else ys,
+        x_excess or y_excess,
+    )
 
 
 def _detect_sheet_period_structure(ws: Any) -> dict[str, Any]:
@@ -2524,27 +2544,358 @@ def _patch_section_row_xml(
     return cells_changed
 
 
+def _xml_outline_level(el: etree._Element) -> int:
+    raw = (el.get("outlineLevel") or "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
+def _unhide_content_rows_xml(
+    sheet_root: etree._Element,
+    non_empty_rows: set[int],
+) -> list[int]:
+    """Unhide ``<row>`` elements with content and ``outlineLevel == 0`` (preserve outline groups)."""
+    if not non_empty_rows:
+        return []
+    sheet_data = sheet_root.find(f"{{{_SML_NS}}}sheetData")
+    if sheet_data is None:
+        return []
+    unhidden: list[int] = []
+    for row_el in sheet_data.findall(f"{{{_SML_NS}}}row"):
+        if (row_el.get("hidden") or "").strip().lower() not in ("1", "true"):
+            continue
+        if _xml_outline_level(row_el) > 0:
+            continue
+        r_raw = row_el.get("r")
+        if r_raw and r_raw.isdigit() and int(r_raw) in non_empty_rows:
+            row_el.attrib.pop("hidden", None)
+            unhidden.append(int(r_raw))
+    return unhidden
+
+
+def _unhide_content_cols_xml(
+    sheet_root: etree._Element,
+    non_empty_cols: set[int],
+) -> list[int]:
+    """Unhide ``<col>`` ranges covering non-empty columns with ``outlineLevel == 0``."""
+    if not non_empty_cols:
+        return []
+    cols_el = sheet_root.find(f"{{{_SML_NS}}}cols")
+    if cols_el is None:
+        return []
+
+    unhidden: list[int] = []
+    new_children: list[etree._Element] = []
+    changed = False
+
+    for col_el in list(cols_el):
+        if col_el.tag != f"{{{_SML_NS}}}col":
+            new_children.append(col_el)
+            continue
+        if (col_el.get("hidden") or "").strip().lower() not in ("1", "true"):
+            new_children.append(col_el)
+            continue
+        if _xml_outline_level(col_el) > 0:
+            new_children.append(col_el)
+            continue
+        c_min = int(col_el.get("min") or 1)
+        c_max = max(c_min, int(col_el.get("max") or c_min))
+        hits = sorted(c for c in non_empty_cols if c_min <= c <= c_max)
+        if not hits:
+            new_children.append(col_el)
+            continue
+        changed = True
+        unhidden.extend(hits)
+        hit_runs: list[tuple[int, int]] = []
+        run_s = hits[0]
+        run_e = hits[0]
+        for c in hits[1:]:
+            if c == run_e + 1:
+                run_e = c
+            else:
+                hit_runs.append((run_s, run_e))
+                run_s = c
+                run_e = c
+        hit_runs.append((run_s, run_e))
+
+        cursor = c_min
+        for rs, re_c in hit_runs:
+            if cursor < rs:
+                seg_h = copy.deepcopy(col_el)
+                seg_h.set("min", str(cursor))
+                seg_h.set("max", str(rs - 1))
+                new_children.append(seg_h)
+            seg_u = copy.deepcopy(col_el)
+            seg_u.set("min", str(rs))
+            seg_u.set("max", str(re_c))
+            seg_u.attrib.pop("hidden", None)
+            new_children.append(seg_u)
+            cursor = re_c + 1
+        if cursor <= c_max:
+            seg_tail = copy.deepcopy(col_el)
+            seg_tail.set("min", str(cursor))
+            seg_tail.set("max", str(c_max))
+            new_children.append(seg_tail)
+
+    if changed:
+        for child in list(cols_el):
+            cols_el.remove(child)
+        for child in new_children:
+            cols_el.append(child)
+    return sorted(set(unhidden))
+
+
+def _normalize_cell_fonts_xml(
+    sheet_root: etree._Element,
+    styles_root: etree._Element,
+    non_empty_coords: set[tuple[int, int]],
+    *,
+    desired_fonts: dict[tuple[int, int], str] | None = None,
+    col_style_map: list[tuple[int, int, int]] | dict[int, int] | None = None,
+    font_cache: dict[tuple[int, str, str], int],
+    xf_font_cache: dict[tuple[int, int], int],
+) -> int:
+    """Normalize non-empty cell fonts using ``_pick_font_name`` targets at ``FONT_SIZE`` (8pt).
+
+    Preserves bold, italic, color, fill, border, and number format.
+    """
+    if not non_empty_coords:
+        return 0
+    sheet_data = sheet_root.find(f"{{{_SML_NS}}}sheetData")
+    fonts_el = styles_root.find(f"{{{_SML_NS}}}fonts")
+    cell_xfs = styles_root.find(f"{{{_SML_NS}}}cellXfs")
+    if sheet_data is None or fonts_el is None or cell_xfs is None:
+        return 0
+    font_list = list(fonts_el.findall(f"{{{_SML_NS}}}font"))
+    xf_list = list(cell_xfs.findall(f"{{{_SML_NS}}}xf"))
+    if not font_list or not xf_list:
+        return 0
+
+    col_styles = col_style_map if col_style_map is not None else _col_style_ranges_from_sheet_xml(sheet_root)
+    target_sz_str = str(int(FONT_SIZE))
+    desired_map = desired_fonts or {}
+
+    def _font_target(font_idx: int, desired: str) -> tuple[str, str] | None:
+        if not (0 <= font_idx < len(font_list)):
+            return (desired, target_sz_str)
+        f_el = font_list[font_idx]
+        name_el = f_el.find(f"{{{_SML_NS}}}name")
+        fname = (name_el.get("val") or "").strip() if name_el is not None else ""
+        sz_el = f_el.find(f"{{{_SML_NS}}}sz")
+        fsz: float | None = None
+        if sz_el is not None and sz_el.get("val"):
+            try:
+                fsz = float(sz_el.get("val") or "")
+            except ValueError:
+                fsz = None
+        is_size_ok = fsz is not None and abs(fsz - float(FONT_SIZE)) < 1e-6
+        if desired == FONT_ZH:
+            is_name_ok = fname == FONT_ZH or fname.lower() == "dengxian"
+        else:
+            is_name_ok = fname.lower() == desired.lower()
+        if is_name_ok and is_size_ok:
+            return None
+        return (desired, target_sz_str)
+
+    def _get_or_create_font(orig_font_idx: int, target_name: str, target_sz: str) -> int:
+        key = (orig_font_idx, target_name, target_sz)
+        if key in font_cache:
+            return font_cache[key]
+        src_f = font_list[orig_font_idx] if 0 <= orig_font_idx < len(font_list) else font_list[0]
+        new_f = copy.deepcopy(src_f)
+        for sch in list(new_f.findall(f"{{{_SML_NS}}}scheme")):
+            new_f.remove(sch)
+        sz_el = new_f.find(f"{{{_SML_NS}}}sz")
+        if sz_el is None:
+            sz_el = etree.SubElement(new_f, f"{{{_SML_NS}}}sz")
+        sz_el.set("val", target_sz)
+        name_el = new_f.find(f"{{{_SML_NS}}}name")
+        if name_el is None:
+            name_el = etree.SubElement(new_f, f"{{{_SML_NS}}}name")
+        name_el.set("val", target_name)
+        fonts_el.append(new_f)
+        font_list.append(new_f)
+        new_idx = len(font_list) - 1
+        fonts_el.set("count", str(len(font_list)))
+        font_cache[key] = new_idx
+        return new_idx
+
+    def _get_or_create_xf_with_font(base_idx: int, new_font_idx: int) -> int:
+        key = (base_idx, new_font_idx)
+        if key in xf_font_cache:
+            return xf_font_cache[key]
+        src_xf = xf_list[base_idx] if 0 <= base_idx < len(xf_list) else xf_list[0]
+        new_xf = copy.deepcopy(src_xf)
+        new_xf.set("fontId", str(new_font_idx))
+        new_xf.set("applyFont", "1")
+        cell_xfs.append(new_xf)
+        xf_list.append(new_xf)
+        new_idx = len(xf_list) - 1
+        cell_xfs.set("count", str(len(xf_list)))
+        xf_font_cache[key] = new_idx
+        return new_idx
+
+    changed = 0
+    for row_el in sheet_data.findall(f"{{{_SML_NS}}}row"):
+        r_raw = row_el.get("r")
+        if not r_raw or not r_raw.isdigit():
+            continue
+        r_idx = int(r_raw)
+        row_cf = (row_el.get("customFormat") or "").lower() in ("1", "true")
+        row_s_raw = row_el.get("s")
+        row_default_s = int(row_s_raw) if (row_cf and row_s_raw and row_s_raw.isdigit()) else None
+
+        for c_el in row_el.findall(f"{{{_SML_NS}}}c"):
+            col_i = _col_index_from_cell_ref(c_el.get("r"))
+            if col_i is None or (r_idx, col_i) not in non_empty_coords:
+                continue
+            cs = c_el.get("s")
+            if cs and cs.isdigit():
+                base_s = int(cs)
+            elif row_default_s is not None:
+                base_s = row_default_s
+            else:
+                col_xf = _lookup_col_style_xf(col_styles, col_i)
+                base_s = col_xf if col_xf is not None else 0
+            if not (0 <= base_s < len(xf_list)):
+                base_s = 0
+            orig_font_id = int(xf_list[base_s].get("fontId") or 0)
+            target = _font_target(orig_font_id, desired_map.get((r_idx, col_i), FONT_EN))
+            if target is None:
+                continue
+            new_font_id = _get_or_create_font(orig_font_id, target[0], target[1])
+            new_s = _get_or_create_xf_with_font(base_s, new_font_id)
+            if c_el.get("s") != str(new_s):
+                c_el.set("s", str(new_s))
+                changed += 1
+    return changed
+
+
+def _select_target_sheets_by_ticker(wb: openpyxl.Workbook, ticker: str) -> set[str]:
+    """Select strictly target-company sheets (``company_tag == ticker``); shared/peer sheets untouched."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import model_fingerprint  # noqa: PLC0415
+
+    tk = ticker.strip().upper()
+    entries = model_fingerprint._detect_company_tags(wb, tk)
+    return {
+        str(e["name"])
+        for e in entries
+        if e.get("company_tag") is not None and str(e["company_tag"]).strip().upper() == tk
+    }
+
+
+def _sync_inplace_candidate_metadata(
+    dst: Path,
+    pre_sha: str,
+    new_sha: str,
+    coord_map_path: str | Path | None,
+) -> None:
+    """Keep coord_map.json, transition receipt, and .publish_receipt in sync after --in-place fix-view."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import model_edit  # noqa: PLC0415
+
+    cp_obj = Path(coord_map_path).expanduser().resolve() if coord_map_path else None
+    pre_cm_sha: str | None = None
+    post_cm_sha: str | None = None
+    if cp_obj is not None and cp_obj.is_file():
+        raw_cm = cp_obj.read_text(encoding="utf-8")
+        pre_cm_sha = model_edit._sha256_text(raw_cm)
+        cm = json.loads(raw_cm)
+        if isinstance(cm, dict):
+            cm_sha = str(cm.get("candidate_sha256") or "").strip().lower()
+            if not cm_sha or cm_sha == pre_sha.lower():
+                cm["candidate_sha256"] = new_sha.lower()
+                new_cm_text = json.dumps(cm, indent=2, ensure_ascii=False) + "\n"
+                post_cm_sha = model_edit._sha256_text(new_cm_text)
+                model_edit.record_candidate_transition(
+                    coord_map_path=cp_obj,
+                    model_path=dst,
+                    op="fix_view",
+                    pre_model_sha256=pre_sha.lower(),
+                    post_model_sha256=new_sha.lower(),
+                    pre_coord_map_sha256=pre_cm_sha,
+                    post_coord_map_sha256=post_cm_sha,
+                )
+                tmp_cm = cp_obj.with_name(f".{cp_obj.name}.{os.getpid()}.tmp")
+                tmp_cm.write_text(new_cm_text, encoding="utf-8")
+                os.replace(tmp_cm, cp_obj)
+
+    pub_rcpt = model_edit.publish_receipt_path(dst)
+    if pub_rcpt.is_file():
+        try:
+            rcpt_doc = json.loads(pub_rcpt.read_text(encoding="utf-8"))
+        except Exception:
+            rcpt_doc = None
+        if isinstance(rcpt_doc, dict):
+            rcpt_sha = str(rcpt_doc.get("candidate_sha256") or "").strip().lower()
+            if rcpt_sha == pre_sha.lower():
+                rcpt_doc["candidate_sha256"] = new_sha.lower()
+                if post_cm_sha:
+                    rcpt_doc["coord_map_sha256"] = post_cm_sha.lower()
+                rcpt_doc.pop("pending_transition", None)
+                prev_trs = rcpt_doc.get("transitions")
+                rcpt_trs = list(prev_trs) if isinstance(prev_trs, list) else []
+                tr_item = {
+                    "op": "fix_view",
+                    "pre_model_sha256": pre_sha.lower(),
+                    "post_model_sha256": new_sha.lower(),
+                }
+                if not rcpt_trs or rcpt_trs[-1] != tr_item:
+                    rcpt_trs.append(tr_item)
+                rcpt_doc["transitions"] = rcpt_trs
+                tmp_rcpt = pub_rcpt.with_name(f".{pub_rcpt.name}.{os.getpid()}.tmp")
+                tmp_rcpt.write_text(
+                    json.dumps(rcpt_doc, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                os.replace(tmp_rcpt, pub_rcpt)
+
+
 def fix_workbook_view(
     in_path: str | Path,
-    out_path: str | Path,
+    out_path: str | Path | None = None,
     *,
     sheets: list[str] | None = None,
+    ticker: str | None = None,
+    in_place: bool = False,
+    coord_map_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Repair freeze panes, viewport scroll positions, and partial section-row fills.
+    """Repair freeze panes, viewport scroll, hidden non-outline content, fonts, and section-row fills.
 
     Only sheets that already have a frozen pane (``state`` in ``"frozen"`` / ``"frozenSplit"``)
-    have their freeze line and scroll view adjusted; split-window and unfrozen sheets keep
-    their existing views untouched. Surgically patches only ``<sheetViews>`` and section-row
-    fill styles in OOXML so all formulas, cached values, drawings, and untouched sheets remain
-    verbatim. Input file stays read-only.
+    have their freeze line and scroll view adjusted, and freeze panes exceeding label/header
+    bounds by at most ``FREEZE_EXCESS_TOLERANCE`` (2) cols/rows are kept untouched.
+    Non-empty hidden rows/cols with ``outlineLevel == 0`` are unhidden while all outline groups
+    (``outlineLevel > 0``) remain intact. Non-empty cells with Chinese characters normalize to
+    等线 8; all other non-empty cells normalize to Arial 8. When ``ticker`` is given, only the target
+    company's own sheets are touched; peer and shared sheets remain verbatim.
     """
     src = Path(in_path).expanduser().resolve()
-    dst = Path(out_path).expanduser().resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Input workbook not found: {src}")
-    if _paths_refer_to_same_file(src, dst):
-        raise ValueError(f"Output path ({dst}) must differ from input path ({src})")
+    if in_place:
+        if out_path is not None:
+            cand_dst = Path(out_path).expanduser().resolve()
+            if not _paths_refer_to_same_file(src, cand_dst):
+                raise ValueError(f"--in-place cannot be combined with a different --out ({cand_dst})")
+        dst = src
+    else:
+        if out_path is None:
+            raise ValueError("out_path is required unless in_place=True")
+        dst = Path(out_path).expanduser().resolve()
+        if _paths_refer_to_same_file(src, dst):
+            raise ValueError(f"Output path ({dst}) must differ from input path ({src})")
 
+    pre_sha = hashlib.sha256(src.read_bytes()).hexdigest()
     palette = extract_theme_palette(src)
     with zipfile.ZipFile(src, "r") as zf:
         infos = zf.infolist()
@@ -2555,12 +2906,19 @@ def fix_workbook_view(
     styles_root = etree.fromstring(styles_raw, _XML_PARSER) if styles_raw else None
     styles_changed = False
     xf_fill_cache: dict[tuple[int, str], int] = {}
+    font_cache: dict[tuple[int, str, str], int] = {}
+    xf_font_cache: dict[tuple[int, int], int] = {}
 
     target_filter = set(sheets) if sheets else None
     sheet_reports: dict[str, Any] = {}
+    sample_coords: list[str] = []
 
     wb = openpyxl.load_workbook(src, data_only=False)
     try:
+        if ticker and ticker.strip():
+            tk_targets = _select_target_sheets_by_ticker(wb, ticker)
+            target_filter = (target_filter & tk_targets) if target_filter is not None else tk_targets
+
         for ws in wb.worksheets:
             sname = ws.title
             if target_filter is not None and sname not in target_filter:
@@ -2581,27 +2939,64 @@ def fix_workbook_view(
             sh_root = etree.fromstring(payload[part], _XML_PARSER)
             sh_changed = False
 
+            non_empty_coords: set[tuple[int, int]] = set()
+            non_empty_rows: set[int] = set()
+            non_empty_cols: set[int] = set()
+            desired_fonts: dict[tuple[int, int], str] = {}
+            for r_i, c_i, cell in _iter_stored_cells(ws):
+                if _cell_has_value(cell):
+                    non_empty_coords.add((r_i, c_i))
+                    non_empty_rows.add(r_i)
+                    non_empty_cols.add(c_i)
+                    desired_fonts[(r_i, c_i)] = _pick_font_name(cell.value)
+
+            # Unhide hidden rows/cols with content only when outside outline groups (outlineLevel == 0)
+            unhidden_rows = _unhide_content_rows_xml(sh_root, non_empty_rows)
+            unhidden_cols = _unhide_content_cols_xml(sh_root, non_empty_cols)
+            if unhidden_rows or unhidden_cols:
+                sh_changed = True
+                if unhidden_cols and struct.get("hidden_cols"):
+                    struct = dict(struct)
+                    struct["hidden_cols"] = set(struct["hidden_cols"]) - set(unhidden_cols)
+
             # Only repair freeze line & viewport scroll on sheets that are already frozen
             view_info: dict[str, Any] | None = None
             if _has_frozen_pane(ws):
                 cur_x, cur_y = read_freeze_splits(ws)
-                new_x, new_y = cur_x, cur_y
-                if hdr_row is not None and lbl_cols is not None:
-                    if cur_x > lbl_cols:
-                        new_x = lbl_cols
-                    if cur_y > hdr_row:
-                        new_y = hdr_row
+                new_x, new_y, _ = evaluate_freeze_splits(cur_x, cur_y, lbl_cols, hdr_row)
                 if new_x > 0 or new_y > 0:
                     tl_cell, act_cell = compute_view_scroll_cells(ws, new_x, new_y, structure=struct)
-                    patch_sheet_view_xml(sh_root, new_x, new_y, tl_cell, act_cell)
+                    cur_sv = ws.views.sheetView[0] if (ws.views and ws.views.sheetView) else None
+                    cur_pane = cur_sv.pane if cur_sv is not None else None
+                    cur_tl = str(getattr(cur_pane, "topLeftCell", None) or "").upper()
+                    cur_sels = (cur_sv.selection or []) if cur_sv is not None else []
+                    cur_act = str(getattr(cur_sels[-1], "activeCell", None) or "").upper() if cur_sels else ""
+                    if (new_x, new_y) != (cur_x, cur_y) or cur_tl != tl_cell.upper() or cur_act != act_cell.upper():
+                        patch_sheet_view_xml(sh_root, new_x, new_y, tl_cell, act_cell)
+                        sh_changed = True
+                        view_info = {
+                            "old_splits": [cur_x, cur_y],
+                            "new_splits": [new_x, new_y],
+                            "freeze_cell": splits_to_freeze_cell(new_x, new_y),
+                            "top_left_cell": tl_cell,
+                            "active_cell": act_cell,
+                        }
+
+            col_style_map = _col_style_ranges_from_sheet_xml(sh_root)
+            fonts_fixed = 0
+            if styles_root is not None:
+                fonts_fixed = _normalize_cell_fonts_xml(
+                    sh_root,
+                    styles_root,
+                    non_empty_coords,
+                    desired_fonts=desired_fonts,
+                    col_style_map=col_style_map,
+                    font_cache=font_cache,
+                    xf_font_cache=xf_font_cache,
+                )
+                if fonts_fixed > 0:
                     sh_changed = True
-                    view_info = {
-                        "old_splits": [cur_x, cur_y],
-                        "new_splits": [new_x, new_y],
-                        "freeze_cell": splits_to_freeze_cell(new_x, new_y),
-                        "top_left_cell": tl_cell,
-                        "active_cell": act_cell,
-                    }
+                    styles_changed = True
 
             # Fix partial section header row fills across A..section_end_col
             sec_rows = detect_section_header_rows(
@@ -2611,7 +3006,6 @@ def fix_workbook_view(
                 structure=struct,
             )
             merge_masters = _build_merge_master_map(ws)
-            col_style_map = _col_style_ranges_from_sheet_xml(sh_root)
             fixed_sections: list[dict[str, Any]] = []
             if styles_root is not None:
                 for sec in sec_rows:
@@ -2643,9 +3037,29 @@ def fix_workbook_view(
                 payload[part] = etree.tostring(
                     sh_root, xml_declaration=True, encoding="UTF-8", standalone=True
                 )
+                if len(sample_coords) < 10:
+                    if view_info and view_info.get("freeze_cell"):
+                        sample_coords.append(f"{sname}!{view_info['freeze_cell']}")
+                    for r_u in unhidden_rows:
+                        if len(sample_coords) >= 10:
+                            break
+                        sample_coords.append(f"{sname}!row {r_u}")
+                    for c_u in unhidden_cols:
+                        if len(sample_coords) >= 10:
+                            break
+                        sample_coords.append(f"{sname}!{get_column_letter(c_u)}:{get_column_letter(c_u)}")
                 sheet_reports[sname] = {
                     "view": view_info,
                     "fixed_sections": fixed_sections,
+                    "unhidden_rows": {
+                        "count": len(unhidden_rows),
+                        "sample": unhidden_rows[:10],
+                    },
+                    "unhidden_cols": {
+                        "count": len(unhidden_cols),
+                        "sample": [get_column_letter(c) for c in unhidden_cols[:10]],
+                    },
+                    "fonts_fixed": fonts_fixed,
                 }
     finally:
         wb.close()
@@ -2655,25 +3069,43 @@ def fix_workbook_view(
             styles_root, xml_declaration=True, encoding="UTF-8", standalone=True
         )
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.fixview.tmp")
-    try:
-        with zipfile.ZipFile(tmp, "w") as zout:
-            for zi in infos:
-                zi_copy = copy.copy(zi)
-                zout.writestr(zi_copy, payload[zi.filename])
-        os.replace(tmp, dst)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    should_write = (not in_place) or bool(sheet_reports)
+    if should_write:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f".{dst.name}.fixview.tmp")
+        try:
+            with zipfile.ZipFile(tmp, "w") as zout:
+                for zi in infos:
+                    zi_copy = copy.copy(zi)
+                    zout.writestr(zi_copy, payload[zi.filename])
+            os.replace(tmp, dst)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        new_sha = hashlib.sha256(dst.read_bytes()).hexdigest()
+        if in_place and new_sha != pre_sha:
+            _sync_inplace_candidate_metadata(dst, pre_sha, new_sha, coord_map_path)
+    else:
+        new_sha = pre_sha
 
+    total_views_fixed = sum(1 for v in sheet_reports.values() if v.get("view"))
     total_sec_fixed = sum(len(v.get("fixed_sections") or []) for v in sheet_reports.values())
+    total_rows_unhidden = sum(int((v.get("unhidden_rows") or {}).get("count") or 0) for v in sheet_reports.values())
+    total_cols_unhidden = sum(int((v.get("unhidden_cols") or {}).get("count") or 0) for v in sheet_reports.values())
+    total_fonts_fixed = sum(int(v.get("fonts_fixed") or 0) for v in sheet_reports.values())
     return {
         "status": "ok",
         "input": str(src),
         "output": str(dst),
+        "in_place": in_place,
+        "sha256": new_sha,
         "sheets_updated": len(sheet_reports),
+        "views_fixed": total_views_fixed,
         "sections_fixed": total_sec_fixed,
+        "rows_unhidden": total_rows_unhidden,
+        "cols_unhidden": total_cols_unhidden,
+        "fonts_fixed": total_fonts_fixed,
+        "sample_coords": sample_coords[:10],
         "sheets": sheet_reports,
     }
 
@@ -2703,10 +3135,25 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_fix = sub.add_parser(
         "fix-view",
-        help="Fix freeze panes, viewport scroll position, and full-row section header fills without altering other content",
+        help="Fix freeze panes, viewport scroll position, hidden non-outline content, fonts, and full-row section fills",
     )
-    p_fix.add_argument("workbook", help="Source .xlsx workbook (read-only)")
-    p_fix.add_argument("--out", required=True, help="Output .xlsx path (must differ from input)")
+    p_fix.add_argument("workbook", help="Source .xlsx workbook")
+    p_fix.add_argument("--out", default=None, help="Output .xlsx path (must differ from input unless --in-place)")
+    p_fix.add_argument(
+        "--in-place",
+        action="store_true",
+        help="Update workbook in place (and sync coord_map/publish receipt hashes when applicable)",
+    )
+    p_fix.add_argument(
+        "--ticker",
+        default=None,
+        help="Target ticker; limits repair to the target company's own sheets (peer and shared sheets untouched)",
+    )
+    p_fix.add_argument(
+        "--coord-map",
+        default=None,
+        help="Optional coord_map.json path to sync candidate_sha256 when using --in-place",
+    )
     p_fix.add_argument(
         "--sheets",
         default=None,
@@ -2790,20 +3237,56 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "fix-view":
         in_p = Path(args.workbook)
-        out_p = Path(args.out)
-        if _paths_refer_to_same_file(out_p, in_p):
-            print(json.dumps({
-                "status": "error",
-                "message": f"拒绝写入：--out 目标路径（{out_p}）与输入工作簿相同，请指定新的版本路径。",
-            }, ensure_ascii=False))
-            return 1
+        if args.in_place:
+            if args.out and not _paths_refer_to_same_file(Path(args.out), in_p):
+                print(json.dumps({
+                    "status": "error",
+                    "message": f"拒绝写入：--in-place 不能与不同的 --out（{args.out}）同时使用。",
+                }, ensure_ascii=False))
+                return 1
+            out_p = None
+        else:
+            if not args.out:
+                print(json.dumps({
+                    "status": "error",
+                    "message": "请指定 --out <目标路径> 或使用 --in-place 原地覆盖候选文件。",
+                }, ensure_ascii=False))
+                return 1
+            out_p = Path(args.out)
+            if _paths_refer_to_same_file(out_p, in_p):
+                print(json.dumps({
+                    "status": "error",
+                    "message": f"拒绝写入：--out 目标路径（{out_p}）与输入工作簿相同，请指定新的版本路径或加 --in-place。",
+                }, ensure_ascii=False))
+                return 1
         sheet_list = (
             [s.strip() for s in args.sheets.split(",") if s.strip()]
             if args.sheets
             else None
         )
-        res = fix_workbook_view(in_p, out_p, sheets=sheet_list)
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        res = fix_workbook_view(
+            in_p,
+            out_p,
+            sheets=sheet_list,
+            ticker=args.ticker,
+            in_place=bool(args.in_place),
+            coord_map_path=args.coord_map,
+        )
+        cli_out = {
+            "status": res["status"],
+            "input": res["input"],
+            "output": res["output"],
+            "in_place": res["in_place"],
+            "sha256": res["sha256"],
+            "sheets_updated": res["sheets_updated"],
+            "views_fixed": res["views_fixed"],
+            "fixed_sections": res["sections_fixed"],
+            "rows_unhidden": res["rows_unhidden"],
+            "cols_unhidden": res["cols_unhidden"],
+            "fonts_fixed": res["fonts_fixed"],
+            "sample_coords": res["sample_coords"],
+        }
+        print(json.dumps(cli_out, indent=2, ensure_ascii=False))
         return 0
 
     if args.cmd == "lineage":

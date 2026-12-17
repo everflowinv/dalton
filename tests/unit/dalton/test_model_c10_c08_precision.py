@@ -881,3 +881,111 @@ def test_skill_docs_cover_transitional_year_reconciliation_and_outer_zero_note()
         assert "=SUM(Q1:Q4)" not in text
     assert "显式预测为 `0`" in fc_text and "最右备注列" in fc_text
     assert "Reconciliation" in roll_text and "留空" in roll_text
+
+
+def test_extract_single_noise_reduction_c01_c14_c06_and_c10_shares_average(tmp_path: Path) -> None:
+    """Step 1 Item 4:
+    - --extract-single summarizes dropped baseline sheets (C01) and non-target diffs (C14) as not_applicable,
+      and C06 no longer requires preserving baseline row/col outline levels.
+    - C10 evaluates shares rows (label containing 'shares' or '股数') via the average branch instead of 4Q sum.
+    """
+    base = tmp_path / "Sector_v01.xlsx"
+    cand = tmp_path / "ACME-model-v02.xlsx"
+
+    def _build_base(p: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.title = "Model - ACME"
+        ws["A1"] = "($ MM)"
+        for col, hdr in (
+            ("E", "2026E"), ("F", "2027E"), ("G", "2028E"),
+            ("I", "1Q26"), ("J", "2Q26"), ("K", "3Q26"), ("L", "4Q26E"),
+            ("M", "1Q27E"), ("N", "2Q27E"), ("O", "3Q27E"), ("P", "4Q27E"),
+        ):
+            ws[f"{col}1"] = hdr
+        ws["A2"] = "Income Statement"
+        ws["B3"] = "Diluted shares"
+        ws["E3"] = 247.5  # 4Q average -> passes
+        for col, v in (("I", 245.0), ("J", 247.0), ("K", 248.0), ("L", 250.0)):
+            ws[f"{col}3"] = v
+        ws["B4"] = "稀释股数"
+        ws["E4"] = 105.0  # Q4 ending -> also passes
+        for col, v in (("I", 100.0), ("J", 102.0), ("K", 103.0), ("L", 105.0)):
+            ws[f"{col}4"] = v
+        # Baseline row/col outline levels: unhiding allowed, dropping outlineLevel caught by C06
+        ws.row_dimensions[3].outlineLevel = 1
+        ws.row_dimensions[3].hidden = True
+        ws.column_dimensions["I"].outlineLevel = 1
+
+        ws_peer = wb.create_sheet("Model - PEER")
+        ws_peer["A1"] = "Peer"
+        ws_peer["B2"] = 100.0
+
+        ws_peer_val = wb.create_sheet("Valuation - PEER")
+        ws_peer_val["A1"] = "Peer Val"
+
+        ws_rm = wb.create_sheet("README & Changelog")
+        ws_rm["A1"] = "Version"
+        ws_rm["A2"] = "v01"
+        wb.save(p)
+        wb.close()
+
+    _build_base(base)
+
+    # Candidate: extracted single company — drops non-target Valuation - PEER, keeps Model - PEER untouched,
+    # unhides row 3 while preserving outlineLevel=1, and touches shares rows (avg & Q4 ending).
+    wb_c = openpyxl.load_workbook(base, data_only=False)
+    del wb_c["Valuation - PEER"]
+    ws_m = wb_c["Model - ACME"]
+    ws_m.row_dimensions[3].hidden = False  # unhiding allowed while outlineLevel=1 stays intact
+    wb_c["README & Changelog"]["A3"] = "v02"
+    wb_c.save(cand)
+    wb_c.close()
+
+    res_ext = mchk.run_checks(
+        candidate_path=cand,
+        baseline_path=base,
+        ticker="ACME",
+        coord_map={"touched_cells": {"Model - ACME": ["E3", "E4"]}},
+        mode="update",
+        extract_single=True,
+    )
+    act_ids = {f["check_id"] for f in res_ext["findings"] if f["severity_class"] == "actionable"}
+    assert not (act_ids & {"C01", "C06", "C10", "C14"}), res_ext["findings"]
+    assert not any("股数口径" in n for n in res_ext["summary_notices"]), res_ext["summary_notices"]
+
+    c01_na = [f for f in res_ext["findings"] if f["check_id"] == "C01" and f["severity_class"] == "not_applicable"]
+    c14_na = [f for f in res_ext["findings"] if f["check_id"] == "C14" and f["severity_class"] == "not_applicable"]
+    assert len(c01_na) == 1 and "Valuation - PEER" in c01_na[0]["message"]
+    assert len(c14_na) == 1 and "Valuation - PEER" in c14_na[0]["message"]
+
+    # Round 5 Items 4 & 7:
+    # - Editing a RETAINED non-target sheet (Model - PEER) under --extract-single IS caught by C14;
+    # - Dropping outlineLevel on target sheet under --extract-single IS caught by C06;
+    # - A shares row matching neither Q4 nor 4Q average (even with semantic conflict formula =SUM(I3:L3))
+    #   runs share check BEFORE missing_evidence skip and emits advisory notice ONLY (0 C10 actionable/missing_evidence).
+    cand_bad = tmp_path / "ACME-model-v03.xlsx"
+    wb_b = openpyxl.load_workbook(cand, data_only=False)
+    wb_b["Model - PEER"]["B2"] = 999.0  # retained non-target sheet edited -> C14 actionable!
+    wb_b["Model - ACME"]["E3"] = "=SUM(I3:L3)"  # semantic conflict with ending_balance, value 990 != Q4/avg
+    wb_b["Model - ACME"].row_dimensions[3].outlineLevel = 0
+    wb_b.save(cand_bad)
+    wb_b.close()
+    _inject_cached_values(cand_bad, {"E3": "990.0"})
+
+    res_bad = mchk.run_checks(
+        candidate_path=cand_bad,
+        baseline_path=base,
+        ticker="ACME",
+        coord_map={"touched_cells": {"Model - ACME": ["E3"]}},
+        mode="update",
+        extract_single=True,
+    )
+    c14_act = [f for f in res_bad["findings"] if f["check_id"] == "C14" and f["severity_class"] == "actionable"]
+    assert any(f["sheet"] == "Model - PEER" for f in c14_act), c14_act
+    c06_act = [f for f in res_bad["findings"] if f["check_id"] == "C06" and f["severity_class"] == "actionable"]
+    assert len(c06_act) == 1 and "outlineLevel=1" in c06_act[0]["message"], c06_act
+    c10_bad = [f for f in res_bad["findings"] if f["check_id"] == "C10" and f["severity_class"] in ("actionable", "missing_evidence")]
+    assert c10_bad == [], c10_bad
+    assert any("Model - ACME!E3" in n and "股数口径" in n for n in res_bad["summary_notices"]), res_bad["summary_notices"]

@@ -802,3 +802,172 @@ def test_row_declaration_beats_literal_percent_format(
         encoding="utf-8"
     )
     assert "| Operating margin | Model!F12 | 0.8% | — | 0.7% | -0.1pp |" in md
+
+
+def test_c02_checks_all_period_sheets_flags_missing_next_fy_quarters_and_notices_short_history(
+    tmp_path: Path,
+) -> None:
+    """Step 1 Item 3: C02 covers non-Model period sheets (e.g. IS, BS & Cash Flow), marks
+    missing next-FY 4 quarters as actionable even if baseline lacked them, and emits
+    short-history start (>FY2018A / >24Q1) only as a summary notice."""
+    spec = importlib.util.spec_from_file_location("model_check_c02_test", SCRIPTS_DIR / "model_check.py")
+    assert spec is not None and spec.loader is not None
+    mchk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mchk)
+
+    def _make_wb(path: Path, *, include_changelog_v2: bool) -> None:
+        wb = openpyxl.Workbook()
+        # Non-'Model*' main forecast sheet 'IS': actuals to 3Q26, forecast stops at 4Q26E (missing 1Q27E..4Q27E!)
+        ws_is = wb.active
+        assert ws_is is not None
+        ws_is.title = "IS"
+        ws_is["A1"] = "(RMB MM)"
+        for idx, p in enumerate(("2018", "2024", "2025", "2026E", "2027E", "2028E"), start=4):
+            ws_is.cell(1, idx, p)
+        for idx, p in enumerate(("1Q24", "2Q24", "3Q26", "4Q26E"), start=11):
+            ws_is.cell(1, idx, p)
+        ws_is["C3"] = "Total Revenue"
+        ws_is["D3"] = 100.0
+
+        # Non-'Model*' statement 'BS & Cash Flow': complete next-FY quarters, but short history (2023A, 4Q24)
+        ws_bs = wb.create_sheet("BS & Cash Flow")
+        ws_bs["A1"] = "(RMB MM)"
+        for idx, p in enumerate(("2023", "2024", "2025", "2026E", "2027E", "2028E"), start=4):
+            ws_bs.cell(1, idx, p)
+        for idx, p in enumerate(("4Q24", "3Q26", "4Q26E", "1Q27E", "2Q27E", "3Q27E", "4Q27E"), start=11):
+            ws_bs.cell(1, idx, p)
+        ws_bs["C3"] = "Cash"
+        ws_bs["D3"] = 50.0
+
+        ws_rm = wb.create_sheet("README & Changelog")
+        ws_rm["A1"] = "Version"
+        ws_rm["A2"] = "v01"
+        if include_changelog_v2:
+            ws_rm["A3"] = "v02"
+        wb.save(path)
+        wb.close()
+
+    base = tmp_path / "base.xlsx"
+    cand = tmp_path / "cand.xlsx"
+    _make_wb(base, include_changelog_v2=False)
+    _make_wb(cand, include_changelog_v2=True)
+
+    res = mchk.run_checks(
+        candidate_path=cand,
+        baseline_path=base,
+        ticker="TENC",
+        mode="update",
+    )
+    c02_act = [f for f in res["findings"] if f["check_id"] == "C02" and f["severity_class"] == "actionable"]
+    # 'IS' missing 1Q27E..4Q27E is actionable even though baseline also missed them & headers did not change
+    assert len(c02_act) == 1, c02_act
+    assert c02_act[0]["sheet"] == "IS"
+    for q_lbl in ("1Q27E", "2Q27E", "3Q27E", "4Q27E"):
+        assert q_lbl in c02_act[0]["message"]
+
+    # Workbook-level history start notice: IS already starts at FY2018A / 1Q24, so 0 workbook-level notice
+    assert not any("历史起点不足" in n for n in res["summary_notices"]), res["summary_notices"]
+
+
+def test_c02_primary_only_hard_check_non_dec_fy_notice_and_single_history_notice(
+    tmp_path: Path,
+) -> None:
+    """Round 4 Item 3:
+    - Missing next-FY 4 quarters is actionable ONLY on primary forecast sheet with Dec FY;
+    - Secondary period sheets (Drivers / Valuation) missing quarters -> summary notice only;
+    - Non-December FY primary sheet missing quarters -> summary notice only;
+    - Short history across multiple sheets emits at most ONE workbook-level notice.
+    """
+    spec = importlib.util.spec_from_file_location("model_check_c02_r4", SCRIPTS_DIR / "model_check.py")
+    assert spec is not None and spec.loader is not None
+    mchk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mchk)
+
+    # Case 1: Model has full next-FY quarters, Drivers & Valuation miss them, all sheets have short history
+    wb = openpyxl.Workbook()
+    ws_m = wb.active
+    assert ws_m is not None
+    ws_m.title = "Model"
+    ws_m["A1"] = "($ MM)"
+    for idx, p in enumerate(("2021", "2025", "2026E", "2027E", "2028E"), start=4):
+        ws_m.cell(1, idx, p)
+    for idx, p in enumerate(("3Q24", "3Q26", "4Q26E", "1Q27E", "2Q27E", "3Q27E", "4Q27E"), start=10):
+        ws_m.cell(1, idx, p)
+    ws_m["C3"] = "Total Revenue"
+    ws_m["D3"] = 100.0
+
+    for sec_name in ("Drivers", "Valuation"):
+        ws_s = wb.create_sheet(sec_name)
+        ws_s["A1"] = "($ MM)"
+        for idx, p in enumerate(("2022", "2025", "2026E", "2027E", "2028E"), start=4):
+            ws_s.cell(1, idx, p)
+        for idx, p in enumerate(("1Q25", "3Q26", "4Q26E"), start=10):
+            ws_s.cell(1, idx, p)
+        ws_s["C3"] = "Metric"
+        ws_s["D3"] = 10.0
+
+    ws_rm = wb.create_sheet("README & Changelog")
+    ws_rm["A1"] = "Version"
+    ws_rm["A2"] = "v01"
+    p_dec = tmp_path / "dec_secondary.xlsx"
+    wb.save(p_dec)
+    wb.close()
+
+    res_dec = mchk.run_checks(candidate_path=p_dec, ticker="ACME", mode="update")
+    c02_act = [f for f in res_dec["findings"] if f["check_id"] == "C02" and f["severity_class"] == "actionable"]
+    assert c02_act == [], c02_act
+    assert any("`Drivers`" in n and "非主预测表" in n for n in res_dec["summary_notices"]), res_dec["summary_notices"]
+    assert any("`Valuation`" in n and "非主预测表" in n for n in res_dec["summary_notices"]), res_dec["summary_notices"]
+    hist_notices = [n for n in res_dec["summary_notices"] if "历史起点不足" in n]
+    assert len(hist_notices) == 1 and "FY2021A" in hist_notices[0] and "3Q24" in hist_notices[0], hist_notices
+
+    # Case 2: Non-December FY (FY ends March) primary Model sheet missing quarters -> notice only, NOT actionable
+    wb_nd = openpyxl.Workbook()
+    ws_nd = wb_nd.active
+    assert ws_nd is not None
+    ws_nd.title = "Model"
+    ws_nd["A1"] = "($ MM)"
+    ws_nd["A2"] = "FY ends March"
+    for idx, p in enumerate(("FY18", "FY25", "FY26E", "FY27E", "FY28E"), start=4):
+        ws_nd.cell(1, idx, p)
+    for idx, p in enumerate(("1Q24", "3Q26", "4Q26E"), start=10):
+        ws_nd.cell(1, idx, p)
+    ws_nd["C3"] = "Total Revenue"
+    ws_nd["D3"] = 100.0
+    ws_rm2 = wb_nd.create_sheet("README & Changelog")
+    ws_rm2["A1"] = "Version"
+    ws_rm2["A2"] = "v01"
+    p_non_dec = tmp_path / "non_dec.xlsx"
+    wb_nd.save(p_non_dec)
+    wb_nd.close()
+
+    res_nd = mchk.run_checks(candidate_path=p_non_dec, ticker="NONDEC", mode="update")
+    c02_nd_act = [f for f in res_nd["findings"] if f["check_id"] == "C02" and f["severity_class"] == "actionable"]
+    assert c02_nd_act == [], c02_nd_act
+    assert any("非 12 月财年" in n for n in res_nd["summary_notices"]), res_nd["summary_notices"]
+
+    # Case 3 (Round 5 Item 3): Primary forecast sheet with ZERO forecast quarters (only actuals 1Q24..4Q25)
+    # MUST still produce C02 actionable, while annual span short is notice-only!
+    wb_zq = openpyxl.Workbook()
+    ws_zq = wb_zq.active
+    assert ws_zq is not None
+    ws_zq.title = "Model"
+    ws_zq["A1"] = "($ MM)"
+    for idx, p in enumerate(("2018", "2025", "2026E"), start=4):  # short annual span -> notice only
+        ws_zq.cell(1, idx, p)
+    for idx, p in enumerate(("1Q24", "4Q25"), start=10):  # quarterly cols with ZERO forecast quarters -> actionable!
+        ws_zq.cell(1, idx, p)
+    ws_zq["C3"] = "Total Revenue"
+    ws_zq["D3"] = 100.0
+    ws_rm3 = wb_zq.create_sheet("README & Changelog")
+    ws_rm3["A1"] = "Version"
+    ws_rm3["A2"] = "v01"
+    p_zero_q = tmp_path / "zero_fc_q.xlsx"
+    wb_zq.save(p_zero_q)
+    wb_zq.close()
+
+    res_zq = mchk.run_checks(candidate_path=p_zero_q, ticker="ACME", mode="build")
+    c02_zq_act = [f for f in res_zq["findings"] if f["check_id"] == "C02" and f["severity_class"] == "actionable"]
+    assert len(c02_zq_act) == 1 and c02_zq_act[0]["sheet"] == "Model", c02_zq_act
+    assert "1Q26E" in c02_zq_act[0]["message"] and "4Q26E" in c02_zq_act[0]["message"]
+    assert any("年度预测跨度不足" in n for n in res_zq["summary_notices"]), res_zq["summary_notices"]

@@ -408,7 +408,7 @@ def extract_default_template(
         _style_header(c, f_en, f_sz, h_fill, align="left")
         ws_readme.column_dimensions[get_column_letter(idx)].width = 24.0 if idx >= 4 else 14.0
     ws_readme.cell(2, 1, "v01")
-    ws_readme.cell(2, 2, "<YYYY-MM-DD>")
+    ws_readme.cell(2, 2, None)
     ws_readme.cell(2, 3, "default_model_template.xlsx")
     ws_readme.cell(2, 4, "Initial single-company standard template (desensitized)")
     for col in range(1, 7):
@@ -435,9 +435,11 @@ def extract_default_template(
     ws_val.cell(5, 4, "=Model!H16")
     ws_val.cell(5, 5, "=Model!I16")
     ws_val.cell(6, 2, "Target P/E (x)")
+    _style_cell(ws_val.cell(6, 2), font_en=f_en, font_size=f_sz)
     ws_val.cell(6, 4, None)
     _style_cell(ws_val.cell(6, 4), font_en=f_en, font_size=f_sz, color=model_style.ASSUMP_FONT, fill_rgb=model_style.ASSUMP_FILL, hair=True, num_fmt=model_style.FMT_MULT)
     ws_val.cell(7, 2, "Implied Target Price")
+    _style_cell(ws_val.cell(7, 2), font_en=f_en, font_size=f_sz, bold=True)
     ws_val.cell(7, 4, "=D5*D6")
     _style_cell(ws_val.cell(7, 4), font_en=f_en, font_size=f_sz, color=model_style.TARGET_PRICE_FONT, bold=True, num_fmt=model_style.FMT_DEC2)
     for r in (3, 4, 5):
@@ -588,7 +590,9 @@ def extract_default_template(
         prev_l = get_column_letter(q_col - 1)
         col_l = get_column_letter(q_col)
         ws_m.cell(27, q_col, f"={prev_l}29")
+        _style_cell(ws_m.cell(27, q_col), font_en=f_en, font_size=f_sz, num_fmt=model_style.FMT_INT)
         ws_m.cell(29, q_col, f"={col_l}27+{col_l}28")
+        _style_cell(ws_m.cell(29, q_col), font_en=f_en, font_size=f_sz, bold=True, num_fmt=model_style.FMT_INT)
 
     _style_section(ws_m.cell(31, 1, "Balance Sheet"), f_en, f_sz, prof["sec_report_fill"], end_col=note_col)
     _style_cell(ws_m.cell(32, 4, "Total Assets"), font_en=f_en, font_size=f_sz, bold=True)
@@ -598,6 +602,7 @@ def extract_default_template(
     for col_i in (*range(5, 10), *range(11, 11 + len(periods_q))):
         col_l = get_column_letter(col_i)
         ws_m.cell(35, col_i, f"={col_l}33+{col_l}34")
+        _style_cell(ws_m.cell(35, col_i), font_en=f_en, font_size=f_sz, bold=True, num_fmt=model_style.FMT_INT)
 
     for c_i, w in ((1, 2.0), (2, 2.0), (3, 2.0), (4, prof["label_col_width"])):
         ws_m.column_dimensions[get_column_letter(c_i)].width = w

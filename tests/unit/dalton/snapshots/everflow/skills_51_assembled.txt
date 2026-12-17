@@ -18756,7 +18756,7 @@ Workflow 结束后（或独立模式完成后），由当前主智能体读取 `
    - `doc="management"`：补填 `guidance_history[].actual` 与 `outcome`；若连续两季同类指标同向偏差，更新 `guidance_style` / `credibility_notes`；
    - `doc="lessons"`：将前瞻对账中“错/部分”条目的错因与适用边界追加为经验教训；
    - `doc="models"`：按启动时的 `model_path` 分两种情况。
-     - 启动时 `model_path` 非空：读终态账本 `research/<D>-deep-<quarter>/model_dump/model-verification.json`。它指向的新模型文件可读（`pass` 或 `delivered_with_open_issues`）时，按 `.agents/skills/dalton-model/SKILL.md` 先调用 `knowledge_read(doc="models")` 取 `latest_version_no`，再调用 `knowledge_update(doc="models", ...)` 登记最终模型路径、`created_at`、`reason`、`recalculated` 与关键输出单元格（`key_outputs`），并将 `current` 指向新版本。若 `model_dump/forecast-vs-actual.json` 存在，其 `period`、`prior_path`、`new_model` 分别对应本季、起点模型和本次登记的模型路径，且 `prior_sha256`、`new_model_sha256` 分别等于终态账本中的 `baseline_sha256`、`final_model_sha256`，则把文件中的 `prior_forecast_check`（上一版预测对账记录）原样写入新版本记录；未全部匹配时省略该字段。若模型终态为「带问题交付」，在回复顶部原样附上 `model_dump/remaining-issues.md` 的内容。未产出可读的新模型文件时，在修订说明中写明“模型未更新”，并在 `agenda_ops` 中排入人工跟进待办。
+     - 启动时 `model_path` 非空：读终态账本 `research/<D>-deep-<quarter>/model_dump/model-verification.json`。它指向的新模型文件可读（`pass` 或 `delivered_with_open_issues`）时，按 `.agents/skills/dalton-model/SKILL.md` 先调用 `knowledge_read(doc="models")` 取 `latest_version_no`，再调用 `knowledge_update(doc="models", ...)` 登记最终模型路径、`created_at`、`reason`、`recalculated` 与关键输出单元格（`key_outputs`），并将 `current` 指向新版本。若 `model_dump/forecast-vs-actual.json` 存在，其 `period`、`prior_path`、`new_model` 分别对应本季、起点模型和本次登记的模型路径，且 `prior_sha256`、`new_model_sha256` 分别等于终态账本中的 `baseline_sha256`、`final_model_sha256`，则把文件中的 `prior_forecast_check`（上一版预测对账记录）原样写入新版本记录；未全部匹配时省略该字段。若模型终态为「带问题交付」，在回复顶部原样附上 `model_dump/remaining-issues.md` 的摘要段。未产出可读的新模型文件时，在修订说明中写明“模型未更新”，并在 `agenda_ops` 中排入人工跟进待办。
      - 启动时 `model_path` 为 `null`：跳过终态账本读取（目录里留有旧账本也跳过）与 `models` 登记，直接按 `knowledge-revision.json` 的 `agenda_ops` 落库：没有模型时其中有一条「【模型】补建模型，含 <quarter> 实际值」（议程已有同一季度的这条待办时沿用那一条）；传了 `current_model_path` 时没有模型待办。
 2. **调用 `knowledge_append_verdict` 写入事件五词终判与议程**：
    - 写入财报终判（`NO_CHANGE` / `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `NEW_THESIS`，`trigger.kind="earnings"`，`trigger.ref` 填 `tp1` 信号 id 或 `"manual"`）；
@@ -20913,7 +20913,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
   - **`drivers`**：更新核心业务驱动树变量、模型敏感度与高频跟踪指标；
   - **`management`**：写入 C4 支线整理的 12 季指引兑现历史（`guidance_history`）与指引风格定性结论（`guidance_style`：保守/中性/激进、收入还是利润更保守、全年修正节奏）；
   - **`lessons`**：若完整覆盖推翻了初次覆盖中的某项早期判断，记录一条经验教训（错误类型、适用条件、反例与证据）；
-  - **`models`**：按 `.agents/skills/dalton-model/SKILL.md`「三、收尾登记、完成核对与回复格式」第 1 条先调用 `knowledge_read(doc="models")` 取 `latest_version_no`，再调用 `knowledge_update(doc="models", ...)` 登记本次最终模型路径（取 workflow 返回的 `model` 字段，与 `research/<D>-fc/model_dump/model-verification.json` 终态一致）、`created_at`、`reason`、`recalculated`、`actuals_through` 与关键输出单元格 `key_outputs`（按 `dalton-model/SKILL.md` 的推荐清单填写，供 `model_status.py` 统一读取本方模型数字，并按需补填拥有方 `shared_id` 与引用方 `shared_inputs`，字段写法见 `.agents/skills/dalton-knowledge/SKILL.md`「模型登记的可选字段」），并将 `current` 指向最新版本号；若模型终态为「带问题交付」，在向 PM 汇报的回复最顶部原样列出 `model_dump/remaining-issues.md` 内容；
+  - **`models`**：按 `.agents/skills/dalton-model/SKILL.md`「三、收尾登记、完成核对与回复格式」第 1 条先调用 `knowledge_read(doc="models")` 取 `latest_version_no`，再调用 `knowledge_update(doc="models", ...)` 登记本次最终模型路径（取 workflow 返回的 `model` 字段，与 `research/<D>-fc/model_dump/model-verification.json` 终态一致）、`created_at`、`reason`、`recalculated`、`actuals_through` 与关键输出单元格 `key_outputs`（按 `dalton-model/SKILL.md` 的推荐清单填写，供 `model_status.py` 统一读取本方模型数字，并按需补填拥有方 `shared_id` 与引用方 `shared_inputs`，字段写法见 `.agents/skills/dalton-knowledge/SKILL.md`「模型登记的可选字段」），并将 `current` 指向最新版本号；若模型终态为「带问题交付」，在向 PM 汇报的回复最顶部原样列出 `model_dump/remaining-issues.md` 的摘要段；
   - **`company`**：将 `coverage_stage` 更新为 `"full"`。
 - 调用 **`knowledge_append_verdict`**：
   - 对照初次覆盖的 thesis 给出正式五词结论（通常为 `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `NEW_THESIS` / `THESIS_BROKEN` / `NO_CHANGE`）；
@@ -27748,7 +27748,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
   - 优先用 `RunWorkflow(..., resume="<run_id>")` 续跑至 `completed`；续跑会生成新的已完成运行，收尾传入该已完成运行的 `run_id` 调用 `dalton_check_done`（不加 `"manual": true`）。
   - 若该工作流运行已在本线程终止（`failed` / `cancelled` / `timed_out`）且无法续跑、改由主智能体手动补跑脚本与账本：执行 `model_check.py check` 或 `write-ledger` 时以该已终止运行的 `run_id` 为准（可显式传 `--run-id`，脚本亦优先读取当前 `<R>/.progress.json`），收尾调用 `dalton_check_done` 时**同时传 `run_id="<该已终止运行的 run_id>"` 与 `params` 中的 `"manual": true`**，由核对器核实该 `run_id` 属本线程已终止的同名工作流并核验全部产物。
 - 若 `workflow.enabled` 开启但工具列表暂未出现 `RunWorkflow`，先用 Read 工具读取 `.agents/skills/run-workflow/SKILL.md` 后重试。
-- 用户反馈冻结窗格或分节标题行底色问题时，可运行 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <当前模型路径> --out <下一版本路径>` 生成下一版本。
+- 生成候选文件后，先对候选运行一次 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <候选文件> --ticker <TICKER> --coord-map <R>/model_dump/coord_map.json --in-place`（或用 `--out <新候选路径>` 输出后以它继续），再执行首次检查。
 
 ### 运行开头看模型是否落后
 
@@ -27821,8 +27821,8 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **纯手动路径（工作流关闭且本线程未启动过工作流运行）**：不传 `run_id`，在 `params` 中加 `"manual": true`。
    - `<R>/model_dump/` 下的机器报告免语言审查，核对器直接按终态账本核验模型可读性、哈希与阶段证据。
 3. **回复用户的固定顺序**：
-   - **当终态为「带问题交付」（`delivered_with_open_issues`）时，在回复最顶部原样列出 `<R>/model_dump/remaining-issues.md` 的全部条目**（未消的本轮可修项，或降级阶段名称与候选模型哈希前 12 位）。
-   - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并原样列出待定清单（待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
+   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」。**
+   - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并列出待定清单（最多列 20 条，其余给出总条数与填充报告路径，覆盖待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
    - **折叠附于回复末尾的检查报告摘要**：四类问题统计表、复算引擎说明（注明单引擎复算）与扩展条件格式变动提示（如有）。
 
 ## 四、常见错误与正确做法
@@ -28110,7 +28110,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 `.agents/skills/dalton-model/scripts/model_style.py` 提供两类工具：
 - 命令行工具：
   - 提取格式画像：`python3 .agents/skills/dalton-model/scripts/model_style.py profile <原模型.xlsx> --out style_profile.json`，输出全表默认摘要与各工作表观察到的 `fonts_observed`、`fills_observed`、`section_fills`、`header_fill`、`blocks`（各分节标题行号与底色）与按 `pane.xSplit`（横向冻结列数）/ `pane.ySplit`（纵向冻结行数）换算的 `freeze_panes`（冻结窗格位置）。维护原模型时，先用 `profile` 输出的 `blocks` 找到当前工作表同类分节标题行，再用 `clone_period_column_style` 或直接复制参照单元格的完整样式；画像中的 `section_styles` 映射基金默认的三种分节底色，原工作表使用其他自定义分节颜色时，直接复制 `blocks` 中同类标题格的样式，并将底色填充至该表最右侧非空列。
-  - 修复视图与分节底色：`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <原文件.xlsx> --out <新版本.xlsx>`，按本手册规则修正冻结窗格、视图滚动位置（打开工作表时滚动区左上角显示的单元格）与分节标题行底色，原样保留全部公式、数值、缓存与其他样式。
+  - 修复视图与分节底色：`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <原文件.xlsx> --ticker <TICKER> --out <新版本.xlsx>`（`--ticker` 指定目标公司，只修该公司的工作表；同行表与共享表原样保留），按本手册规则修正冻结窗格、视图滚动位置（打开工作表时滚动区左上角显示的单元格）与分节标题行底色，原样保留全部公式、数值、缓存与其他样式。
 - Python 写入辅助：
   - `clone_period_column_style(ws, src_col, dst_col)`：维护原模型时，把同类期间列的完整样式（含字体、填充、边框、对齐、数字格式、保护属性与列宽）复制到新增列。
   - `apply_cell_style`（参数 `cell`、`role`，可选 `profile`、`sheet_name`）：按 `role` 写格式（传入 `profile` 时采用画像中的字体、字号、表头色与假设样式，以及按已知默认色映射的 `section_styles`；未传画像时用基金默认格式；`sec_report` / `sec_segment` / `sec_submodel` 默认从 A 列填充底色至该表最右侧非空列）。
@@ -28148,11 +28148,11 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 | 来源和说明 | 红 `FF0000` | 无 | 正常 | 无 | 文本 | 最右备注列以 `<` 或 `<<` 开头指向左侧数据，如 `<Yipit`（第三方数据机构）、`<<GS 1117`（高盛 11 月 17 日报告）、`<<主要是腾讯` |
 | 目标价结果 | 深红 `C00000` | 无 | 加粗 | 无 | 两位小数 | Valuation 页目标价 |
 
-来源和说明统一写在数据区最右侧的备注列（不加 Excel 单元格批注）。
+来源和说明统一写在数据区最右侧的备注列（不加 Excel 单元格批注）；工作簿里的来源写对外名称（如 Yahoo Finance、SEC 10-Q）。
 
 维护原模型时，存量单元格保留原有样式，只给新增或修改的单元格设格式：
 - 原模型历史年度汇总公式（`=SUM(季度)`）常为蓝字：存量列保留原色，新增年度汇总列用黑字 `000000`。
-- 跨表引用字色（绿字或黑字）及驱动假设格是否带边框：沿用当前工作表已有同类单元格的写法。
+- 新增或新建的工作表，跨表引用用绿字；维护原模型时驱动假设格是否带边框沿用当前工作表已有同类单元格的写法。
 - 工作表成片的灰色主题底色（例如 Key Metrics 页）属于版面背景色，原样保留。
 
 ## 数字格式
@@ -28183,8 +28183,8 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - 列顺序同 `.agents/skills/dalton-model/references/forecast-rules.md` 版面样板；CAGR（复合年增长率）列仅在原模型已有或新建需要时保留。
 - 列宽（字符宽度）：A–C 缩进列约 2，D 主标签列约 22–37，期间列约 7–9，窄空隔列约 1。
-- 冻结窗格：读取冻结窗格时依据 `pane.xSplit` 与 `pane.ySplit`（`state == "frozen"` 时换算为单元格，如 `xSplit=4, ySplit=1` 对应 `E2`）；新建模型冻结标签列和表头行，维护原模型时沿用原表冻结窗格，视图滚动位置（`topLeftCell`）与活动单元格统一设在冻结行下方第 1 行、列靠近最近一个季度。
-- 较早年份的年度列和季度列做列分组并折叠；增速、比率小节做行分组。
+- 冻结窗格：读取冻结窗格时依据 `pane.xSplit` 与 `pane.ySplit`（`state == "frozen"` 时换算为单元格，如 `xSplit=4, ySplit=1` 对应 `E2`）；新建模型冻结标签列和表头行，维护原模型时沿用原表冻结窗格（多冻 1–2 列/行予以保留，超出标签列或表头行 2 列/行以上时由 `fix-view` 自动收回），视图滚动位置（`topLeftCell`）与活动单元格统一设在冻结行下方第 1 行、列靠近最近一个季度。
+- 有内容的行和列保持可见，早年历史可放在左侧折叠组里；增速、比率小节做行分组。
 - 分节之间空一行。
 - 主模型页关闭网格线。
 - 多公司模型：同一家公司的工作表使用同一种页签颜色（`tabColor`），颜色沿用原工作簿已有分组；每家公司前放一个空白分隔页（例如 `PDD>>`）。维护原模型时保留各公司原有的工作表组合（有的含 Valuation、Key Metrics、Model、Subs〔子业务表〕，有的仅含 Model）。
