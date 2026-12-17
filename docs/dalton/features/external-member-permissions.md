@@ -273,7 +273,7 @@ export function useCallerIdentity(options?: {
 
 | `detail.code` | 适用场景 |
 |---|---|
-| `external_member_forbidden` | 外部成员执行仅限内部/管理员的写操作（开启会话分享、修改文件受众、新建/追加/编辑评论、绑定/解绑线程、私有或已分享文件 `kept=True`、修改研究总监共享或团队记忆、未先降级直接发布/重发非 `own` 监控面板、通过阶段一成员校验后属主 `owner_tier == "unknown"` 时提交工作区设置/共享、创建/撤销邀请等） |
+| `external_member_forbidden` | 外部成员执行仅限内部/管理员的写操作（开启组织受众的会话分享、修改文件受众、新建/追加/编辑评论、绑定/解绑线程、私有或已分享文件 `kept=True`、修改研究总监共享或团队记忆、未先降级直接发布/重发非 `own` 监控面板、通过阶段一成员校验后属主 `owner_tier == "unknown"` 时提交工作区设置/共享、创建/撤销邀请等） |
 | `admin_required` | 内部成员（非管理员）执行仅限管理员的写操作（开启含工作区文件的会话分享、将文件受众或监控面板设为 `public`、直接调用文件裸发布、已分享文件 `kept=True`、管理 Discord 频道或微信机器人、在 `local` 模式创建 `internal`/`admin` 邀请等） |
 | `artifact_publishing_disabled` | 沿用 `records.py:238` 既有错误码（发布总开关关闭） |
 | `invites_disabled_in_oss` | 单人 `oss` 模式下调用团队邀请写接口 |

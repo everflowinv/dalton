@@ -1425,20 +1425,33 @@ async def test_five_thread_routes_and_external_stop_sharing_legacy_payload(
     assert "share_permissions" not in saved_kwargs
     assert resp_stop.permissions.allow_files is False
 
-    # Enabling sharing (is_shared=True) as an external member is rejected with 403 external_member_forbidden
-    # regardless of audience (Decision 7).
-    for forbidden_aud in ("public", "organization"):
-        with pytest.raises(HTTPException) as exc_enable:
-            await threads_sharing.update_thread_share(
-                THREAD_ID,
-                ThreadShareRequest(
-                    is_shared=True,
-                    permissions=SharePermissions(audience=forbidden_aud, allow_files=True, allow_download=True),
-                ),
-                x_user_id="ext-1",
-            )
-        assert exc_enable.value.status_code == 403
-        assert exc_enable.value.detail["code"] == "external_member_forbidden"
+    # Enabling public sharing (is_shared=True) as external member succeeds without files,
+    # while selecting organization audience returns 403 external_member_forbidden.
+    resp_pub = await threads_sharing.update_thread_share(
+        THREAD_ID,
+        ThreadShareRequest(
+            is_shared=True,
+            permissions=SharePermissions(audience="public", allow_files=True, allow_download=True),
+        ),
+        x_user_id="ext-1",
+    )
+    assert resp_pub.is_shared is True
+    assert resp_pub.permissions.audience == "public"
+    assert resp_pub.permissions.allow_files is False
+    assert resp_pub.permissions.allow_download is False
+    assert resp_pub.audiences == ["public"]
+
+    with pytest.raises(HTTPException) as exc_org_share:
+        await threads_sharing.update_thread_share(
+            THREAD_ID,
+            ThreadShareRequest(
+                is_shared=True,
+                permissions=SharePermissions(audience="organization"),
+            ),
+            x_user_id="ext-1",
+        )
+    assert exc_org_share.value.status_code == 403
+    assert exc_org_share.value.detail["code"] == "external_member_forbidden"
 
 
 # ---------------------------------------------------------------------------
@@ -2621,26 +2634,7 @@ async def test_demoted_external_member_stops_old_org_thread_share_and_cannot_reo
     assert exc_reopen.value.status_code == 403
     assert exc_reopen.value.detail["code"] == "external_member_forbidden"
 
-    # 4) Trying to widen or open a public share on a personal workspace where public links are allowed -> 403,
-    #    and original share_token stays untouched (Decision 7).
-    monkeypatch.setattr(
-        share_audience_mod,
-        "refuse_public_link_of",
-        create_autospec(share_audience_mod.refuse_public_link_of, return_value=None),
-    )
-    with pytest.raises(HTTPException) as exc_pub_widen:
-        await threads_sharing.update_thread_share(
-            THREAD_ID,
-            ThreadShareRequest(
-                is_shared=True,
-                permissions=SharePermissions(audience="public"),
-            ),
-            x_user_id="ext-demoted",
-        )
-    assert exc_pub_widen.value.status_code == 403
-    assert exc_pub_widen.value.detail["code"] == "external_member_forbidden"
-
-    # 5) Trying to open a new organization-audience share explicitly -> 403
+    # 4) Trying to open a new organization-audience share explicitly -> 403
     with pytest.raises(HTTPException) as exc_new_org:
         await threads_sharing.update_thread_share(
             THREAD_ID,
@@ -2654,6 +2648,25 @@ async def test_demoted_external_member_stops_old_org_thread_share_and_cannot_reo
     assert exc_new_org.value.detail["code"] == "external_member_forbidden"
     assert len(saved_calls) == calls_before_reject
     assert existing_org_thread["share_token"] == "tok-old-org"
+
+    # 5) Switching to a public share where public links are allowed -> 200, text only (lane 191)
+    monkeypatch.setattr(
+        share_audience_mod,
+        "refuse_public_link_of",
+        create_autospec(share_audience_mod.refuse_public_link_of, return_value=None),
+    )
+    resp_pub = await threads_sharing.update_thread_share(
+        THREAD_ID,
+        ThreadShareRequest(
+            is_shared=True,
+            permissions=SharePermissions(audience="public", allow_files=True, allow_download=True),
+        ),
+        x_user_id="ext-demoted",
+    )
+    assert resp_pub.is_shared is True
+    assert resp_pub.permissions.audience == "public"
+    assert resp_pub.permissions.allow_files is False
+    assert resp_pub.permissions.allow_download is False
 
 
 @pytest.mark.asyncio
