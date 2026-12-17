@@ -2438,7 +2438,7 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
     )
     assert closed_resp.shared is False
 
-    # 5. Thread sharing: external member blocked from enabling is_shared=True (403),
+    # 5. Thread sharing: external member may enable a public text-only share, organization is 403,
     #    allowed to close is_shared=False and read get_thread_share; internal member allowed to enable
     threads_by_id = {
         thread_ext_id: {
