@@ -565,7 +565,9 @@ class _SharedStringsMutator:
         if self._root is not None:
             self._ensure_registration()
             return
-        self._root = etree.Element(f"{{{_SML}}}sst", count="0", uniqueCount="0")
+        # Default namespace: an imported openpyxl registers "s" for SpreadsheetML, and a
+        # prefixed <s:sst> is valid OOXML that the web Excel viewer (ExcelJS) cannot read.
+        self._root = etree.Element(f"{{{_SML}}}sst", nsmap={None: _SML}, count="0", uniqueCount="0")
         self._ensure_registration()
         self.dirty = True
 
