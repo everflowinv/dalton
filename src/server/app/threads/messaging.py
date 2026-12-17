@@ -125,6 +125,7 @@ async def _authorize_foreign_thread_write(
                 owner_id=str(owner_id),
                 workspace_owner_id=workspace_owner_id_meta,
                 workspace_id=thread_meta.get("workspace_id"),
+                meta=thread_meta,
             )
             raise HTTPException(status_code=403, detail="该功能尚未开放")
         await require_thread_access(
@@ -135,6 +136,7 @@ async def _authorize_foreign_thread_write(
             owner_id=str(owner_id),
             workspace_owner_id=workspace_owner_id_meta,
             workspace_id=thread_meta.get("workspace_id"),
+            meta=thread_meta,
         )
         return Access(str(workspace_owner_id_meta or owner_id))
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
@@ -498,6 +500,7 @@ async def _reject_duplicate_request(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
             run_status=existing["status"],
+            turn_index=existing.get("turn_index"),
             retryable=can_retry(existing),
         )
         # DALTON-HOOK(antigravity-series): expose adopted run's effective llm_model on 409 duplicate_request
@@ -757,6 +760,9 @@ async def _handle_send_message(
         )
         if owner_id is not None and owner_id != user_id:
             await _authorize_foreign_thread_write(thread_id, user_id, thread_meta)
+
+        if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
+            raise HTTPException(status_code=404, detail="Side chat no longer available.")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -2572,6 +2578,8 @@ async def retry_thread(
 
     if checked is not None:
         request = request.model_copy(update={"checked_computer_id": checked})
+    if body and body.require_side_chat:
+        request = request.model_copy(update={"require_side_chat": True})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     # DALTON-HOOK(team-model-catalog): forward retried DB row & explicit retry checkpoint so _handle_send_message runs verify_resume_route on the right run before client build

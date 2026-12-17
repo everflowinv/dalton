@@ -7,7 +7,9 @@ preserving exact upstream wording whenever ``computer_cli_tokens`` is enabled.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from typing import Any
 from urllib.parse import quote
 
@@ -202,6 +204,41 @@ def forked_from_line(kept: int, source: str, upstream_line: str) -> str:
         f"turns after them; any turns of {source} after its first {kept} are not "
         "part of this one.]"
     )
+
+
+def should_quote_side_chat_attachment(is_shared_access: bool) -> bool:
+    """Return True when side-chat incremental sharing must inline Quote text instead of a CLI Reference."""
+    from src.dalton.settings import is_computer_cli_tokens_enabled
+
+    return is_shared_access or not is_computer_cli_tokens_enabled()
+
+
+async def resolve_transcript_file_namespaces(files: list[Any]) -> list[Any]:
+    """Resolve each ``ListedFile.user_id`` from ``thread_transcript_files`` rows.
+
+    Transcripts are written under the workspace owner's blob namespace, whereas
+    a colleague's thread in a personal workspace has ``access.owner_id != workspace_owner``.
+    Reading the stored namespace from ``thread_transcript_files`` avoids reconstructing
+    object keys from the thread owner.
+    """
+    if not files:
+        return files
+    from src.server.database import thread_transcripts as transcript_db
+
+    thread_ids = list(dict.fromkeys(f.thread_id for f in files))
+    stored_lists = await asyncio.gather(*(transcript_db.own_agent_files(tid) for tid in thread_ids))
+    namespaces: dict[tuple[str, str], str] = {
+        (row.thread_id, row.path): row.user_id
+        for rows in stored_lists
+        for row in rows
+        if row.user_id
+    }
+    return [
+        replace(f, user_id=ns)
+        if (ns := namespaces.get((f.thread_id, f.path))) and ns != f.user_id
+        else f
+        for f in files
+    ]
 
 
 def chief_of_staff_tools(tools: Sequence[BaseTool]) -> tuple[BaseTool, ...]:

@@ -105,6 +105,12 @@ def _pg_to_sqlite(sql: str, params: dict[str, Any]) -> tuple[str, dict[str, Any]
 
     translated = _ANY_SHARED_RE.sub(_replace_any, sql)
     translated = translated.replace("::text", "")
+    translated = re.sub(
+        r"(\w+)\.metadata->'fork'->>'(\w+)'",
+        r"json_extract(\1.metadata, '$.fork.\2')",
+        translated,
+    )
+    translated = translated.replace("IS DISTINCT FROM", "IS NOT")
     translated = _NAMED_PARAM_RE.sub(r":\1", translated)
     return translated, bound
 
@@ -130,7 +136,11 @@ def _make_sqlite_fixture() -> sqlite3.Connection:
             user_id TEXT,
             created_by TEXT,
             workspace_shared_at TEXT,
-            title TEXT
+            title TEXT,
+            metadata TEXT DEFAULT '{}'
+        );
+        CREATE TABLE conversation_queries (
+            conversation_thread_id TEXT NOT NULL
         );
         CREATE TABLE thread_handles (
             user_id TEXT NOT NULL,
@@ -273,6 +283,7 @@ def _configure_colleague_sharing(
         owner_id: str | None = None,
         workspace_owner_id: str | None = None,
         workspace_id: str | dict[str, Any] | None = None,
+        meta: Any = None,
         is_tail_turn: bool = False,
     ) -> str:
         uid = str(user_id or "").strip()

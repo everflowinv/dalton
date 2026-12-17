@@ -92,6 +92,7 @@ describe('useMessageActionBundles: the Publish entry follows the caller', () => 
               getModelOptions,
               getRetryModelOptions,
               addContext: noop,
+              removeSideReference: noop,
               addWidgetSnapshot: () => false,
               setValue: noop,
               giveBack: noop,

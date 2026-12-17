@@ -304,10 +304,11 @@ describe("ChatView: the welcome flow's opening turn, as it went out before", () 
       ],
       [
         // Was 20 and 26, the data URLs' lengths.
-        { name: 'positions.jpg', type: 'image/jpeg', size: 3, file: positions.file },
-        { name: 'watchlist.png', type: 'image/png', size: 8, file: watchlist.file },
-        { name: 'chart.png', type: 'image/png', size: 4, file: chart.file },
-        { name: 'report.pdf', type: 'application/pdf', size: 3, file: report.file },
+        // DALTON-HOOK(chat-large-upload): attachmentSendParts keeps attachment_id on staged meta for id-based removal
+        { name: 'positions.jpg', type: 'image/jpeg', size: 3, file: positions.file, attachment_id: 'att-s1' },
+        { name: 'watchlist.png', type: 'image/png', size: 8, file: watchlist.file, attachment_id: 'att-s2' },
+        { name: 'chart.png', type: 'image/png', size: 4, file: chart.file, attachment_id: 'att-chart' },
+        { name: 'report.pdf', type: 'application/pdf', size: 3, file: report.file, attachment_id: 'att-report' },
       ],
       // The preferences are unread, so the send names what the toggle shows.
       { model: 'model-x', reasoningEffort: 'high', subagentsAllowed: true },

@@ -141,6 +141,7 @@ async def read_thread_first_personal_segment(
     earliest ``turn_index`` in ``dalton_thread_integration_touches`` so later turns
     and task transcripts never leak personal calendar/mail content.
     """
+    from src.server.database.conversation import _sql
     from src.server.database.pool import get_db_connection
     from src.server.utils.pg_sanitize import normalize_uuid
 
@@ -151,17 +152,21 @@ async def read_thread_first_personal_segment(
         async with get_db_connection(conn) as db_conn:
             async with db_conn.cursor() as cur:
                 await cur.execute(
-                    """
-                    SELECT COALESCE(has_personal_integration_data, FALSE)
+                    f"""
+                    SELECT COALESCE(has_personal_integration_data, FALSE),
+                           NOT ({_sql.shareable_thread("conversation_threads")})
                     FROM conversation_threads
                     WHERE conversation_thread_id = %s::uuid
                     """,
                     (tid,),
                 )
                 row = await cur.fetchone()
-                if not row or not bool(row[0]):
+                if not row:
                     return None
-                if is_task:
+                has_personal, is_private_side = bool(row[0]), bool(row[1])
+                if not has_personal:
+                    return None
+                if is_task or is_private_side:
                     return 1
                 await cur.execute(
                     """

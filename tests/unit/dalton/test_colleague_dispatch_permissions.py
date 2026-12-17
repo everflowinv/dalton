@@ -541,6 +541,7 @@ async def test_verify_server_tail_turn_and_lock_run_workspace_revocation(
                 "thread_metadata": {
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"}
                 },
+                "side_parent": None,
             }
         if "AS moving" in sql:
             return {"moving": False}
@@ -1025,6 +1026,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
             "is_home": False,
             "thread_user_id": "u-internal-a",
             "thread_metadata": {},
+            "side_parent": None,
         }
 
     cursor.fetchone.side_effect = _fake_fetchone
@@ -1089,6 +1091,7 @@ async def test_start_task_run_skips_colleague_access_recheck_while_new_main_turn
                 "thread_metadata": {
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
+                "side_parent": None,
             }
         if "INSERT INTO subagent_runs" in sql:
             return {
@@ -1552,6 +1555,7 @@ async def test_merged_wakeups_rechecked_under_start_run_lock_after_entry(
                 "thread_metadata": {
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
+                "side_parent": None,
             }
         wid = params[0] if params else None
         if wid == w_web_id:
@@ -1913,6 +1917,7 @@ async def test_revocation_between_entry_and_start_lock_rechecks_tail_turn_and_tr
                 "is_home": False,
                 "thread_user_id": "u-internal-a",
                 "thread_metadata": thread_meta,
+                "side_parent": None,
             }
         if "FROM subagent_runs sr" in sql and params and params[1] == "task-valid":
             return {"ok": 1}
@@ -2211,6 +2216,7 @@ async def test_start_lock_skips_per_notice_check_only_for_a_resumable_retry(
                 "thread_metadata": {
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
+                "side_parent": None,
             }
         if "AS moving" in sql:
             return {"moving": False}
@@ -2340,6 +2346,7 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
             "user_id": "u-internal-a",
             "thread_user_id": "u-internal-a",
             "workspace_owner_id": "u-internal-b",
+            "is_shareable_thread": True,
         },
     )
     monkeypatch.setattr(

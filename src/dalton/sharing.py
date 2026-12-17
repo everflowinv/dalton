@@ -1447,6 +1447,7 @@ async def check_borrowed_thread_readable(
             owner_id=owner_id or None,
             workspace_owner_id=ws_owner_id,
             workspace_id=meta.get("workspace_id"),
+            meta=meta,
         )
     except HTTPException:
         return False
@@ -1463,6 +1464,7 @@ async def require_thread_access(
     owner_id: str | None = None,
     workspace_owner_id: str | None = None,
     workspace_id: str | dict[str, Any] | None = None,
+    meta: Mapping[str, Any] | None = None,
     is_tail_turn: bool = False,
 ) -> str:
     """Verify caller has ``need`` ('read' | 'write') access to ``thread_id`` on ``channel`` ('web' | 'cos').
@@ -1507,18 +1509,17 @@ async def require_thread_access(
         )
         return uid
 
-    meta: dict[str, Any] | None = None
     resolved_workspace_id = workspace_id
-    if resolved_workspace_id is None or owner_id is None or workspace_owner_id is None:
+    if meta is None and (resolved_workspace_id is None or owner_id is None or workspace_owner_id is None):
         meta = (
             await conv_db.get_thread_auth_meta(thread_id, conn=conn)
             if conn is not None
             else await conv_db.get_thread_auth_meta(thread_id)
         )
-        if resolved_workspace_id is None:
-            if not meta or not meta.get("workspace_id"):
-                raise HTTPException(status_code=404, detail="Thread not found")
-            resolved_workspace_id = meta["workspace_id"]
+    if resolved_workspace_id is None:
+        if not meta or not meta.get("workspace_id"):
+            raise HTTPException(status_code=404, detail="Thread not found")
+        resolved_workspace_id = meta["workspace_id"]
 
     thread_owner = str(
         owner_id
@@ -1551,9 +1552,22 @@ async def require_thread_access(
         if not ws_owner:
             ws_owner = str(meta.get("workspace_owner_id") or "").strip()
 
-    # Personal integration private thread gate (§4.4 item 3): non-owners always get 404
-    # across both web and cos channels (read and write), even if workspace was later shared.
+    # Personal integration & side-chat private thread gate (§4.4 item 3): non-owners always
+    # get 404 across both web and cos channels (read and write). Reuses the authoritative
+    # ``get_thread_auth_meta`` query (``is_shareable_thread`` from upstream ``_sql.shareable_thread``)
+    # and fails closed (treated as private) when DB is unavailable or metadata is unreadable.
     if uid != thread_owner:
+        if meta is None:
+            try:
+                meta = (
+                    await conv_db.get_thread_auth_meta(thread_id, conn=conn)
+                    if conn is not None
+                    else await conv_db.get_thread_auth_meta(thread_id)
+                )
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=404, detail="Thread not found") from None
         from src.dalton.services.personal_integration_guard import (
             enforce_personal_thread_owner_only,
         )
@@ -1565,6 +1579,8 @@ async def require_thread_access(
             meta=meta,
             conn=conn,
         )
+        if not isinstance(meta, Mapping) or meta.get("is_shareable_thread") is not True:
+            raise HTTPException(status_code=404, detail="Thread not found")
 
     if _multiuser_auth_enabled():
         if uid != thread_owner or (ws_owner and ws_owner != uid):

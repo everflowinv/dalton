@@ -1363,5 +1363,6 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
             owner_id=colleague_a,
             workspace_owner_id=ws_owner_b,
             workspace_id=ws_obj,
+            meta={"is_shareable_thread": True, "has_personal_integration_data": False},
         )
     assert owner_exc.value.status_code == 403

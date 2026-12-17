@@ -316,14 +316,23 @@ def fork_max_inclusive_turn(
     - No copied or borrowed turns -> ``None`` (ranges become ``[]``).
     - ``ThroughTurn(k)`` -> ``k`` (includes turn ``k``).
     - ``BeforeTurn(k)`` -> ``k - 1`` (excludes turn ``k``).
+    - ``LatestStep()`` -> ``lineage.turn_index`` when checkpoint context is inherited.
     """
+    from src.server.services.forks.model import BeforeTurn, LatestStep
+
+    if isinstance(cut, LatestStep):
+        if lineage is None:
+            return None
+        if hasattr(lineage, "checkpoint_id") and lineage.checkpoint_id is None:
+            return None
+        turn_index = getattr(lineage, "turn_index", None)
+        return int(turn_index) if turn_index is not None else None
     borrow = getattr(lineage, "borrow", None) if lineage is not None else None
     ancestors = getattr(borrow, "ancestors", None) if borrow is not None else None
     if not kept_turn_indexes and not ancestors:
         return None
-    cut_name = getattr(cut, "name", None)
     turn_index = int(getattr(cut, "turn_index", 0))
-    if cut_name == "before_turn":
+    if isinstance(cut, BeforeTurn):
         return turn_index - 1
     return turn_index
 
@@ -359,6 +368,9 @@ async def copy_personal_integration_state_for_fork_tx(
         if src_row is None:
             return
 
+        from src.server.services.forks.model import LatestStep
+
+        is_side_chat = isinstance(cut, LatestStep)
         max_turn = fork_max_inclusive_turn(cut, kept_turn_indexes, lineage=lineage)
         if max_turn is None or max_turn < 0:
             clipped_ranges: list[list[int]] = []
@@ -380,7 +392,19 @@ async def copy_personal_integration_state_for_fork_tx(
             )
             touches = [dict(r) for r in await cur.fetchall()]
 
-        has_personal = bool(touches or clipped_ranges)
+        # Side chats start their own turn numbering at 0, so parent purged ranges
+        # do not map onto the side chat's turns and inherited touches start at 0
+        # (ensuring disconnect purge clears the whole side chat from its root).
+        dst_purged_ranges = [] if is_side_chat else clipped_ranges
+        has_personal = bool(
+            touches
+            or clipped_ranges
+            or (
+                max_turn is not None
+                and is_side_chat
+                and bool(src_row.get("has_personal_integration_data"))
+            )
+        )
         if has_personal:
             await cur.execute(
                 """
@@ -391,16 +415,16 @@ async def copy_personal_integration_state_for_fork_tx(
                     workspace_shared_at = NULL
                 WHERE conversation_thread_id = %s::uuid
                 """,
-                (Jsonb(clipped_ranges), dst_id),
+                (Jsonb(dst_purged_ranges), dst_id),
             )
-        elif clipped_ranges:
+        elif dst_purged_ranges:
             await cur.execute(
                 """
                 UPDATE conversation_threads
                 SET personal_purged_turn_ranges = %s
                 WHERE conversation_thread_id = %s::uuid
                 """,
-                (Jsonb(clipped_ranges), dst_id),
+                (Jsonb(dst_purged_ranges), dst_id),
             )
 
         for touch in touches:
@@ -409,6 +433,7 @@ async def copy_personal_integration_state_for_fork_tx(
             # so ``run_map`` only remaps copied subagent task runs. Preserve ``old_rid`` for
             # borrowed main-turn touches so disconnect/purge and fork-of-fork still cover dst_id.
             target_rid = run_map.get(old_rid) or old_rid
+            target_turn_index = 0 if is_side_chat else int(touch["turn_index"])
             await cur.execute(
                 """
                 INSERT INTO dalton_thread_integration_touches (
@@ -428,7 +453,7 @@ async def copy_personal_integration_state_for_fork_tx(
                     touch["provider"],
                     touch["service"],
                     int(touch["auth_epoch"]),
-                    int(touch["turn_index"]),
+                    target_turn_index,
                     touch["user_id"],
                     touch["provider_account_id"],
                     touch["touched_at"],

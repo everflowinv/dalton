@@ -111,6 +111,7 @@ export function attachmentSendParts(files: readonly ReadyAttachment[]): { contex
         type: a.type,
         size: a.file.size,
         file: a.file,
+        attachment_id: a.attachmentId, // DALTON-HOOK(chat-large-upload)
         ...(a.readyAt !== undefined ? { readyAt: a.readyAt } : {}),
       });
     } else if (a.dataUrl != null) {

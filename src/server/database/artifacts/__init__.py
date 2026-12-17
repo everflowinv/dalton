@@ -107,6 +107,7 @@ from src.server.database.artifacts.records import (
     set_audience,
     set_keep_updated,
     set_left_out,
+    shared_on_other_auto_link,
     stop_keeping,
     unshare,
     unshare_artifact_and_downgrade_public_monitor,  # DALTON-HOOK(monitors)
@@ -216,6 +217,7 @@ __all__ = [
     "set_audience",
     "set_keep_updated",
     "set_left_out",
+    "shared_on_other_auto_link",
     "stop_keeping",
     "unbind",
     "unshare",

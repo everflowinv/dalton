@@ -1,3 +1,4 @@
+import type { SideChatSession } from './sideChat';
 import type { RectAnchor, SelectionAnchor } from '../selectionQuote/quoteAnchor';
 import type { FileLocation } from '../../utils/fileLocation';
 import type { MemoryTier } from '../../utils/agentPaths';
@@ -157,6 +158,7 @@ export interface ToolTabSpec {
 export interface ChatTabSpec {
   chatId: string;
   title: string;
+  sideChat?: SideChatSession;
 }
 
 /**

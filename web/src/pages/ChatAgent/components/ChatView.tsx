@@ -76,6 +76,8 @@ import './FilePanel.css';
 import ChatInput, { type ChatInputHandle } from '../../../components/ui/chat-input';
 import { MAX_FILES } from '../../../components/ui/chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import type { ComposerSend, ContextPayload } from '../../../components/ui/chat-input.types';
+import { SideChats } from './filePanel/SideChats';
+import { createSideChat, liveSideContext, rememberSideDraft, SideChatParent } from './filePanel/sideChat';
 import { attachmentSendParts, countContextAttachments } from '../utils/fileUpload'; // DALTON-HOOK(chat-attachment-count)
 import { snapshotSendParts } from '../utils/widgetPrompt';
 import { newThreadCarry } from './chatView/newThreadCarry';
@@ -131,6 +133,7 @@ import { DockableComposer } from './chatView/composerDock';
 import { ComposerDockContext } from './chatView/useComposerDock';
 import { useChatCover, useChatCoverReads } from './chatView/useChatCover';
 import { useComposerGiveBack } from './chatView/useComposerGiveBack';
+import { ThreadMessageContext, useThreadMessageAction } from '../contexts/ThreadMessageContext';
 import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
@@ -393,7 +396,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // queries so the Memory tab reflects the new content
   // without a manual refresh. classifyAgentPath is the single source of
   // truth — same logic the chat row click routing uses.
-  const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }) => {
+  const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }, profileWritten = profileWrittenRef) => {
     refreshOwnFiles();
     const filePath = fileArtifactPath(event?.payload as FileOperationArtifactPayload | undefined);
     if (!filePath) return;
@@ -410,7 +413,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     } else if (info.kind === 'user-data' && info.entity !== 'automations') {
       // Re-read at turn end rather than now: the profile files are rows the
       // server writes on save, and the turn may write several.
-      profileWrittenRef.current = true;
+      profileWritten.current = true;
     }
     // The Subagents pane is a page away, so this only marks its list stale
     // for the way back.
@@ -647,15 +650,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // to the panel would give every unsent chat in a workspace one shared strip.
   const liveThreadId = currentThreadId || threadId;
   const panelThreadId = liveThreadId && liveThreadId !== '__default__' ? liveThreadId : undefined;
-  // Where the composer's unsent words are kept (`lib/composerDrafts`). Out of
-  // sight, nowhere: the draft is the visible composer's. A new chat holds the
-  // workspace's new-thread draft only until a first message leaves, its own or
-  // one another page brought, which that draft has nothing to do with.
+  // A standalone opener leaves the visible draft in place. Keep its key
+  // through the optimistic message so useComposerDraft can move it to the
+  // thread when the ID arrives. A different page's opener owns no draft here.
+  const [standaloneOpener, setStandaloneOpener] = useState(false);
   const composerDraftKey = !isActive
     ? null
     : panelThreadId
       ? draftKeys.thread(panelThreadId)
-      : messages.length === 0 && !landingNav && !kickoffSending
+      : (messages.length === 0 || standaloneOpener) && !landingNav && !kickoffSending
         ? draftKeys.newThread(workspaceId)
         : null;
   // The host keys this view by chat instance, so this lives as long as the
@@ -708,6 +711,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const showWatchChip = (marketWatch?.symbols?.length ?? 0) > 0;
 
   useComposerGiveBack(chatInputRef, chat, isActive);
+  const sideChatParent = useMemo(() => ({
+    composer: chatInputRef, readShare: chat.readShare,
+  }), [chat.readShare]);
 
   // Read by the unmount cleanup, whose own closure holds a stale thread id
   const readCurrentThreadId = useEffectEvent(() => currentThreadId);
@@ -892,7 +898,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     showMainTranscript,
     handleOpenSubagentTask,
     handleSubagentInstruction,
-    resolveSubagentTelemetry,
+    subagentTelemetry,
     resolveWorkflowRun,
   } = useSubagentTabs({
     threadId,
@@ -915,10 +921,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     resolvedThreadIdRef,
     openChat: isMobile ? undefined : handleOpenChat,
   });
-  const subagentTelemetry = useMemo(
-    () => ({ resolve: resolveSubagentTelemetry, followsRuns: true }),
-    [resolveSubagentTelemetry],
-  );
 
   // A navigation naming a turn (the command palette's "In conversations" hit)
   // opens the thread there, once its entry has landed.
@@ -1084,8 +1086,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
 
   // Wrapper: converts ChatInput's send into handleSendMessage(message,
   // additionalContext, attachmentMeta), the send itself the draft it gives back.
-  const handleSendWithAttachments = useCallback((send: ComposerSend) => {
-    const { message, files, commands: slashCommands, modelOptions } = send;
+  const prepareSend = useStableHandler((send: ComposerSend) => {
+    const { files, commands: slashCommands, modelOptions } = send;
     // DALTON-HOOK(chat-large-upload): attachmentSendParts carries both upstream staged attachment_id and Dalton chat_upload upload_id
     const attached = attachmentSendParts(files);
     const contexts: Record<string, unknown>[] = [...attached.contexts];
@@ -1117,21 +1119,52 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
         variant: 'destructive',
       });
-      return false;
+      return null;
     }
 
-    const additionalContext = contexts.length > 0 ? contexts : null;
-    const attachmentMeta = meta.length > 0 ? meta : null;
+    return {
+      additionalContext: contexts.length ? contexts : null,
+      attachmentMeta: meta.length ? meta : null,
+      options: { ...modelOptions, ...host.options },
+    };
+  });
+
+  const openSideChat = useStableHandler((take: () => ComposerSend | null) => {
+    if (!panelThreadId) return;
+    handleOpenChat(() => {
+      const send = take();
+      if (!send) return null;
+      // A blank pane inherits tuning and the live step. Page context
+      // belongs to an explicit question in the parent composer.
+      const prepared = send.message
+        ? prepareSend(send)
+        : { options: send.modelOptions, additionalContext: null, attachmentMeta: null };
+      if (!prepared) return null;
+      const { options, ...attachments } = prepared;
+      const tab = createSideChat({
+        parentId: panelThreadId, workspaceId, message: send.message, ...attachments,
+        liveContext: isLoading ? liveSideContext(liveMessages.get()) : null,
+        options: { ...options, subagentsAllowed: subagentsToSend, ...tuningToSend },
+      }, t('chat.sideChat.title'));
+      rememberSideDraft(queryClient, panelThreadId, tab);
+      return tab;
+    });
+  });
+
+  const handleSendWithAttachments = useStableHandler((send: ComposerSend) => {
+    const { message } = send;
+    const prepared = prepareSend(send);
+    if (!prepared) return false;
+    const { additionalContext, attachmentMeta, options } = prepared;
     // The queued comments, on files and charts, go with every send, the text as their note.
     const artifactComments = takeQueuedComments(message);
     // DALTON-HOOK(composer-drafts): forward send result so ChatInput preserves the draft when sending fails
     return stableSendMessage(message, additionalContext, attachmentMeta, composerSendOptions({
-      ...modelOptions,
+      ...options,
       ...(artifactComments ? { artifactComments } : {}),
-      ...host.options,
       draft: send,
     }));
-  }, [pageSendParts, stableSendMessage, takeQueuedComments, composerSendOptions, t]);
+  });
 
   // A widget's send goes out as the box's would; its new thread opens in this
   // workspace (Home's, in the Chief of Staff) as a new chat's composer opens one.
@@ -1595,6 +1628,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The file cards' Publish, one dialog for the chat.
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
+  const threadMessage = useThreadMessageAction({
+    workspaceId: isActive && activeAgentId === 'main' && !othersTurn && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)
+    chat,
+    handleSendMessage: (...args) => {
+      if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
+      return handleSendMessage(...args);
+    },
+    readOptions: () => composerSendOptions({ ...readComposerOptions() }),
+    leave: isMobile && rightPanelType === 'file' ? leaveFiles : undefined,
+    reveal: panelExpanded ? handleTogglePanelExpanded : jumpToLatest,
+  });
+
   // Identity-stable action bundles for the memoized message tree
   // (chatView/useMessageActionBundles).
   const savedThreadId = currentThreadId && currentThreadId !== '__default__' ? currentThreadId : undefined;
@@ -1678,9 +1723,21 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
-  const handleAddContext = useCallback((ctx: ContextPayload) => {
+  const handleAddContext = useStableHandler((ctx: ContextPayload) => {
+    if (ctx.kind === 'chip' && ctx.source === 'side-chat') {
+      if (ctx.parentId !== panelThreadId || activeAgentId !== 'main') return;
+      // Reveal the draft when the workspace covers it.
+      if (isMobile) {
+        leaveFiles(() => {
+          setRightPanelType(null);
+          popPanelHistory();
+        });
+      } else if (panelExpanded) {
+        handleTogglePanelExpanded();
+      }
+    }
     chatInputRef.current?.addContext(ctx);
-  }, []);
+  });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
   // Collapse avatars when the messages column is too narrow to comfortably
@@ -1974,11 +2031,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     <RouteLeaveGuardContext value={leaveFiles}>
     <LinkActionsContext value={links}>
     <ThreadCommandsContext value={panelThreadId ?? null}>
+    <ThreadMessageContext value={threadMessage}>
     <ChatCommentSendsProvider value={commentSends}>
     {/* Both transcripts share display preferences and live task telemetry. */}
     <SubagentTelemetryContext value={subagentTelemetry}>
     <WorkflowRunContext value={resolveWorkflowRun}>
     <SharedThreadContext value={sharedThreadView}>
+    <SideChatParent value={sideChatParent}>
     <TranscriptDisplayContext value={transcriptDisplay}>
     <ComposerDockContext value={composerDock.context}>
     {/* `h-full`, never `h-screen`: this fills the shell's content column, which
@@ -2107,8 +2166,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             {/* A phone has no sidebar search row and, mostly, no ⌘K. */}
             {isMobile && <PaletteSearchButton />}
             {/* DALTON-HOOK(workspace-sharing-settings): hide ShareButton for colleagues */}
-            {/* DALTON-HOOK(colleague-dispatch): hide ShareButton on read-only foreign threads */}
+            {/* DALTON-HOOK(colleague-dispatch): hide ShareButton and SideChats on read-only foreign threads */}
             {/* DALTON-HOOK(external-share-guard): ShareButton reads unified caller identity directly */}
+            {isActive && panelThreadId && activeAgentId === 'main' && !isThreadReadOnly && (
+              <SideChats key={panelThreadId} parentId={panelThreadId} workspaceId={workspaceId} openChat={handleOpenChat} />
+            )}
             {botChat && isMobile ? (
               <BotHeaderMenu
                 botId={botChat.botId}
@@ -2303,7 +2365,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                         key={activeAgent.id}
                         agent={activeAgent}
                         onOpenChild={handleOpenSubagentTask}
-                        resolveChildTelemetry={resolveSubagentTelemetry}
+                        resolveChildTelemetry={subagentTelemetry.resolve}
                         onStop={
                           // DALTON-HOOK(workspace-sharing-settings): disable workflow/subagent stop for colleagues
                           // DALTON-HOOK(colleague-dispatch): also disable stop on foreign-owned threads
@@ -2440,6 +2502,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}
                           threadId={panelThreadId}
+                          onSideChat={panelThreadId && !isThreadReadOnly ? openSideChat : undefined} // DALTON-HOOK(colleague-dispatch)
                           onAction={handleAction}
                           model={threadModel.model}
                           sendModel={threadModel.sendModel}
@@ -2580,6 +2643,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesLoading={filesLoading}
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
+                  onFileArtifact={handleFileArtifact}
                   onAddContext={!isThreadReadOnly && activeAgentId === 'main' ? handleAddContext : null} // DALTON-HOOK(workspace-sharing-settings)
                   // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
                   threadReadOnly={isThreadReadOnly}
@@ -2658,6 +2722,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesLoading={filesLoading}
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
+                      onFileArtifact={handleFileArtifact}
                       onAddContext={!isThreadReadOnly && activeAgentId === 'main' ? handleAddContext : null} // DALTON-HOOK(workspace-sharing-settings)
                       // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
                       threadReadOnly={isThreadReadOnly}
@@ -2686,10 +2751,12 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </div>
     </ComposerDockContext>
     </TranscriptDisplayContext>
+    </SideChatParent>
     </SharedThreadContext>
     </WorkflowRunContext>
     </SubagentTelemetryContext>
     </ChatCommentSendsProvider>
+    </ThreadMessageContext>
     </ThreadCommandsContext>
     </LinkActionsContext>
     </RouteLeaveGuardContext>

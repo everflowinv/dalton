@@ -319,6 +319,8 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     resolveSubagentIdToAgentId: STABLE_CHAT_HELPERS.resolveSubagentIdToAgentId,
     hydrateTaskTranscript: STABLE_CHAT_HELPERS.hydrateTaskTranscript,
     sendSubagentInstruction: STABLE_CHAT_HELPERS.sendSubagentInstruction,
+    retryHistory: vi.fn(),
+    readShare: async <T,>(_sideId: string, _signal: AbortSignal, read: () => Promise<T>) => read(),
   }),
 }));
 

@@ -307,6 +307,7 @@ class TestPermissionPrimitives:
                 "user_id": "u-richard",
                 "workspace_id": home_ws["workspace_id"],
                 "is_shared": False,
+                "is_shareable_thread": True,
                 "msg_type": "ptc",
                 "llm_model": None,
             },
@@ -335,6 +336,7 @@ class TestPermissionPrimitives:
             "user_id": "u-outsider",
             "workspace_id": outsider_ws["workspace_id"],
             "is_shared": False,
+            "is_shareable_thread": True,
             "msg_type": "ptc",
             "llm_model": None,
         }
@@ -579,6 +581,7 @@ class TestReadEndpointsAllowColleagues:
                     "user_id": "u-richard",
                     "workspace_id": ws["workspace_id"],
                     "is_shared": False,
+                    "is_shareable_thread": True,
                     "msg_type": "ptc",
                     "llm_model": None,
                 },
@@ -618,6 +621,19 @@ class TestReadEndpointsAllowColleagues:
             "get_workspace",
             create_autospec(ws_db.get_workspace, return_value=ws),
         )
+        auth_meta_mock = create_autospec(
+            conv_db.get_thread_auth_meta,
+            return_value={
+                "user_id": "u-richard",
+                "workspace_owner_id": "u-richard",
+                "is_shared": False,
+                "is_shareable_thread": True,
+                "msg_type": "ptc",
+                "workspace_id": ws["workspace_id"],
+                "llm_model": None,
+            },
+        )
+        monkeypatch.setattr(conv_db, "get_thread_auth_meta", auth_meta_mock)
         from langchain_core.messages import AIMessage, HumanMessage
         from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
         from src.server.database.conversation import turn_slices as slices_db
@@ -736,20 +752,14 @@ class TestReadEndpointsAllowColleagues:
         upsert_turns_spy.assert_not_called()
         update_turns_spy.assert_not_called()
 
-        monkeypatch.setattr(
-            conv_db,
-            "get_thread_auth_meta",
-            create_autospec(
-                conv_db.get_thread_auth_meta,
-                return_value={
-                    "user_id": "u-richard",
-                    "is_shared": True,
-                    "msg_type": "ptc",
-                    "workspace_id": ws["workspace_id"],
-                    "llm_model": None,
-                },
-            ),
-        )
+        auth_meta_mock.return_value = {
+            "user_id": "u-richard",
+            "is_shared": True,
+            "is_shareable_thread": True,
+            "msg_type": "ptc",
+            "workspace_id": ws["workspace_id"],
+            "llm_model": None,
+        }
         from src.server.database.runs import lifecycle as tl_db
         from src.server.database.runs import steers as steers_db
         from src.server.services import thread_status as ts_mod
@@ -818,6 +828,7 @@ class TestReadEndpointsAllowColleagues:
                     "user_id": "u-richard",
                     "workspace_id": ws["workspace_id"],
                     "is_shared": False,
+                    "is_shareable_thread": True,
                     "msg_type": "ptc",
                     "llm_model": None,
                 },
@@ -1226,6 +1237,7 @@ class TestWriteEndpointsRejectColleagues:
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
             "is_shared": False,
+            "is_shareable_thread": True,
             "msg_type": "ptc",
             "workspace_id": ws["workspace_id"],
             "llm_model": None,

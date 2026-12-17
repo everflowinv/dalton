@@ -101,8 +101,9 @@ describe('kickoffSend with what the user said instead of connecting', () => {
     const { attachmentMeta } = kickoffSend(kickoff({ task: 'Go', attachments: shots, screenshots: 2 }), 'en-US', TITLE);
     // The prepared image's own type and size, and the file itself for the thumbnail.
     expect(attachmentMeta).toEqual([
-      { name: 'positions.png', type: 'image/png', size: 9, file: positions },
-      { name: 'watchlist.jpg', type: 'image/jpeg', size: 2, file: watchlist },
+      // DALTON-HOOK(chat-large-upload): bubble metadata keeps the staged id so a handed-back send can re-stage it
+      { name: 'positions.png', type: 'image/png', size: 9, file: positions, attachment_id: 'att-s1' },
+      { name: 'watchlist.jpg', type: 'image/jpeg', size: 2, file: watchlist, attachment_id: 'att-s2' },
     ]);
   });
 });
@@ -161,8 +162,9 @@ describe("kickoffSend with the composer's files", () => {
       { type: 'pdf', attachment_id: 'att-report', description: 'report.pdf' },
     ]);
     expect(send.attachmentMeta).toEqual([
-      { name: 'chart.png', type: 'image/png', size: 4, file: chart.file },
-      { name: 'report.pdf', type: 'application/pdf', size: 3, file: report.file },
+      // DALTON-HOOK(chat-large-upload): bubble metadata keeps the staged id so a handed-back send can re-stage it
+      { name: 'chart.png', type: 'image/png', size: 4, file: chart.file, attachment_id: 'att-chart' },
+      { name: 'report.pdf', type: 'application/pdf', size: 3, file: report.file, attachment_id: 'att-report' },
     ]);
   });
 });

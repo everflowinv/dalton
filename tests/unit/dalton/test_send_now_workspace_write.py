@@ -181,6 +181,7 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
         owner_id=None,
         workspace_owner_id=None,
         workspace_id=None,
+        meta=None,
         conn=None,
     ):
         assert thread_id == "t-bob"

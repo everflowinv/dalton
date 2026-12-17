@@ -24,7 +24,7 @@ import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 // DALTON-HOOK(composer-drafts): QuoteMention and sameMention restore a draft's quotes beside the given-back text
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, QuoteMention, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
-import { isLargePaste, MAX_FILES, sameMention } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
+import { isLargePaste, MAX_FILES, sameMention, sideChatPrompt, withGivenBack } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
 import { isCodexModel, resolveEffort } from '@/lib/modelTuning';
 // DALTON-HOOK(antigravity-series): series display name, effort switching, collapsed picker wiring, and modelPickSeq forwarding
@@ -53,9 +53,9 @@ import { useComposerDraft } from './chat-input.useDraft';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
-import { formatContextBlock } from './chat-input.wire';
+import { formatContextBlock, sideChatReferencePrefix } from './chat-input.wire';
 // DALTON-HOOK(composer-drafts): a send's words are kept until the server takes it (upstream's store keeps the draft)
-import { useComposerDraft as useSendsInFlight, type DraftParts } from '@/lib/dalton/chatDrafts';
+import { dispatchSendWithDraft, useComposerDraft as useSendsInFlight, type DraftParts } from '@/lib/dalton/chatDrafts';
 // DALTON-HOOK(automation-effort): draft-content & retry-intent helpers for effort picks and standalone actions
 import { hasComposerDraftContent, invalidateRetryIntent, recordEffortPickRetryIntent } from '@/lib/dalton/composerRetryGuard';
 // DALTON-HOOK(mobile-web)
@@ -70,23 +70,12 @@ const MIN_TEXTAREA_HEIGHT_OVER_KEYBOARD = 52;
 /** A thread that follows Settings for both. */
 const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
 
-/** The box with `text` put back: into it when empty, else after what is
- *  typed, a blank line between, and never twice. */
-function withGivenBack(typed: string, text: string): string {
-  const kept = typed.trimEnd();
-  if (!kept) return text;
-  // DALTON-HOOK(composer-drafts): a refused send's draft settlement may
-  // already have put the text back ahead of what was typed since
-  // (`chatDrafts.ts`), so it counts as given back at either end.
-  if (kept === text || kept.endsWith(`\n\n${text}`) || kept.startsWith(`${text}\n\n`)) return typed;
-  return `${kept}\n\n${text}`;
-}
-
 export interface ChatInputHandle {
   getModelOptions: () => ModelOptions;
   // DALTON-HOOK(automation-effort): retry reads composer options without auto-sending saved effort unless explicitly picked for this retry
   getRetryModelOptions?: () => ModelOptions;
   addContext: (ctx: ContextPayload) => void;
+  removeSideReference: (sideId: string) => void;
   /**
    * Imperatively add a widget context snapshot to the deck. Local-only —
    * this does NOT publish to ContextBus. Use this when re-seeding the deck
@@ -185,6 +174,8 @@ export interface ChatInputProps {
   /** The thread the context panel breaks down; absent for a chat with no
    *  thread yet. */
   threadId?: string | null;
+  /** Ask the panel to accept the draft. Taking it commits the send. */
+  onSideChat?: (take: () => ComposerSend | null) => void;
   onAction?: ((cmd: SlashCommand) => void) | null;
   /**
    * The model the pill shows and a send names, owned by the host's thread
@@ -298,6 +289,7 @@ function ChatInput({
   tokenUsagePending = false,
   threadId,
   // Action commands (e.g. /compact) — dispatched on send, not on selection
+  onSideChat,
   onAction = null,
   // Model selector
   model: hostModel,
@@ -577,7 +569,7 @@ function ChatInput({
   useEffect(() => {
     targetWorkspaceRef.current = slashWorkspaceId ?? null;
   }, [slashWorkspaceId]);
-  const slash = useSlashCommands({ textareaRef, message, setMessage, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
+  const slash = useSlashCommands({ textareaRef, message, setMessage, sideChatAvailable: !!onSideChat, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
   const {
     mentionedFiles, setMentionedFiles, pruneRemoved: pruneMentions, detectTrigger: detectMention,
     close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention,
@@ -751,6 +743,11 @@ function ChatInput({
         subagentsAllowed: draftSubagents,
         ...retryOwnOverrides,
       }, { sendModel: sentModel, sendModelSeq: hostSendModelSeq })!;
+    },
+    removeSideReference(sideId) {
+      // A quoted exchange remains usable after its source is deleted.
+      setMentionedFiles((held) => held.filter((m) => !(m.kind === 'chip' && m.source === 'side-chat'
+        && m.sideId === sideId && m.snippet.startsWith(sideChatReferencePrefix(sideId)))));
     },
     addContext(ctx) {
       // Dictation rewrites the draft from what it held when it started.
@@ -1068,6 +1065,8 @@ function ChatInput({
   }, [closeMentions, closeSlash]);
 
   // --- Send ---
+  const aside = onSideChat ? sideChatPrompt(message) : null;
+  const startsSideChat = aside !== null;
   const hasContent = message.trim() || attachedFiles.length > 0 || !!chartImage || chips.length > 0 || widgetSnapshots.length > 0 || hasExternalContext;
   // A file still uploading has nothing to send yet, and a failed one is never
   // dropped unseen: either holds the send until it is ready or removed, and
@@ -1075,11 +1074,108 @@ function ChatInput({
   // moment that takes.
   // DALTON-HOOK(chat-large-upload): hold send until all selected attachments finish uploading
   const uploadsHold = uploadingCount > 0 || failedCount > 0;
-  const filesHold = uploadsHold || restoringFiles;
+  const filesHold = aside !== '' && (uploadsHold || restoringFiles);
+  const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
+
+  const takeSend = useCallback((dispatch?: (send: ComposerSend, totalBeforeTake: number) => void): ComposerSend | null => {
+    if (!textareaRef.current || !canSend) return null;
+    // A bare /btw opens an empty composer. Keep chips, files and widget
+    // snapshots visible in the parent until a question actually takes them.
+    const bareSideChat = aside === '';
+    // DALTON-HOOK(chat-attachment-count): refuse before taking/clearing files if screenshots + files exceed MAX_FILES
+    if (!bareSideChat && attachedFiles.length + reservedAttachmentSlots > MAX_FILES) {
+      toast({
+        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+        variant: 'destructive',
+      });
+      return null;
+    }
+    const totalBeforeTake = attachedFiles.length;
+    const readyAttachments = bareSideChat ? [] : takeFiles();
+    // A file too old to name uploads again, and the send waits for it as for
+    // any upload; the hold shows before the render that counts it.
+    if (!readyAttachments) {
+      holdsRef.current = true;
+      return null;
+    }
+    // Quotes go where they sit among the typed words. Chips' blocks trail.
+    let finalMessage = spellOutQuotes(aside ?? message, quotes);
+    if (!bareSideChat && chips.length > 0) {
+      const blocks = chips.map((f) => formatContextBlock(f, t));
+      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
+    }
+    const send: ComposerSend = {
+      text: message,
+      files: readyAttachments,
+      mentions: bareSideChat ? [] : heldMentions,
+      commands: slashCommands,
+      message: finalMessage,
+      modelOptions: withDaltonComposerMeta({
+        model: sentModel,
+        reasoningEffort: sentEffort,
+        fastMode: resolvedFastMode,
+        marketWatch: effectiveMarketWatch,
+        subagentsAllowed: draftSubagents,
+        ...ownOverrides,
+        widgetSnapshots: !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined,
+      }, {
+        displayModel: pillModel,
+        antigravitySeriesId: pillSeriesMatch?.series.series_id ?? null,
+      }),
+    };
+    if (!bareSideChat) {
+      // DALTON-HOOK(composer-drafts): clear the chips before the send settles,
+      // not after — a send refused at once is put back (its quote chips
+      // included) inside submitWithDraft, and a later reset would drop them.
+      resetMentions();
+      setLostDraftFiles(null);
+    }
+    if (dispatch) {
+      dispatch(send, totalBeforeTake);
+    } else {
+      if (!bareSideChat) dropDraft();
+      setMessage('');
+    }
+    if (!bareSideChat) {
+      // DALTON-HOOK(automation-effort): a send consumes any pending retry effort pick
+      explicitRetryEffortRef.current = undefined;
+      seriesEffortModelRef.current = undefined;
+      // DALTON-HOOK(chat-large-upload): mark sent uploadIds so unmount cleanup keeps them intact
+      consumeSentFiles();
+    }
+    resetSlash();
+    // Clear widget deck on send. Other mounted chat inputs hear the same
+    // clear via ContextBus so the deck empties everywhere — single source
+    // of truth.
+    if (!bareSideChat && widgetSnapshots.length > 0) {
+      ContextBus.clear();
+    }
+    setDeckFanned(false);
+    settleAfterSend(textareaRef.current);
+    return send;
+  }, [canSend, aside, message, attachedFiles.length, reservedAttachmentSlots, effectiveMarketWatch, draftSubagents, takeFiles, consumeSentFiles,
+    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
+    sentModel, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, setMessage, t, toast]);
+  const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
+    [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
+  const latestSend = useLatestRef({ takeSend, draft });
 
   /** Whether it sent. */
   const handleSend = useCallback((): boolean => {
-    if (!hasContent || disabled || sendHeld || filesHold) return false;
+    if (!canSend) return false;
+
+    if (startsSideChat && onSideChat) {
+      // A leave dialog may outlive this draft. Never consume a replacement.
+      let taken = false;
+      onSideChat(() => {
+        const current = latestSend.current;
+        if (taken || current.draft !== draft) return null;
+        const send = current.takeSend();
+        taken = !!send;
+        return send;
+      });
+      return taken;
+    }
 
     // System action commands (/compact, /offload) are standalone: they run on
     // send rather than starting a chat turn. If any are present, fire them and
@@ -1105,98 +1201,15 @@ function ChatInput({
       return true;
     }
 
-    // DALTON-HOOK(chat-attachment-count): refuse before taking/clearing files if screenshots + files exceed MAX_FILES
-    if (attachedFiles.length + reservedAttachmentSlots > MAX_FILES) {
-      toast({
-        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
-        variant: 'destructive',
-      });
-      return false;
-    }
-
-    const totalBeforeTake = attachedFiles.length;
-    const readyAttachments = takeFiles();
-    // A file too old to name uploads again, and the send waits for it as for
-    // any upload; the hold shows before the render that counts it.
-    if (!readyAttachments) {
-      holdsRef.current = true;
-      return false;
-    }
-    // Quotes go where they sit among the typed words. Chips' blocks trail.
-    let finalMessage = spellOutQuotes(message, quotes);
-    if (chips.length > 0) {
-      const blocks = chips.map((f) => formatContextBlock(f, t));
-      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
-    }
-    // DALTON-HOOK(composer-drafts): the input clears immediately; the upstream
-    // draft drops once the send's in-flight copy is verified in storage (or
-    // stays held until settle if storage refuses the copy). The copy clears on
-    // acceptance (onAccepted or truthy resolve; handed-off sends wait for the
-    // resend or cross-page target), or on definite refusal once the words are
-    // saved back to the draft.
-    // DALTON-HOOK(composer-drafts): clear the chips before the send settles,
-    // not after — a send refused at once is put back (its quote chips
-    // included) inside submitWithDraft, and a later reset would drop them.
-    resetMentions();
-    // The draft goes as the box is taken, once the send's own copy is stored;
-    // that copy stays until the server takes it (`submitWithDraft`), and a
-    // refusal puts it back in the box.
-    setLostDraftFiles(null);
-    submitWithDraft((onAccepted, onHandedOff, onRestore, onHostReturned) =>
-      onSend({
-        text: message,
-        files: readyAttachments,
-        mentions: heldMentions,
-        commands: slashCommands,
-        message: finalMessage,
-        modelOptions: withDaltonComposerMeta({
-          model: sentModel,
-          reasoningEffort: sentEffort,
-          fastMode: resolvedFastMode,
-          marketWatch: effectiveMarketWatch,
-          subagentsAllowed: draftSubagents,
-          ...ownOverrides,
-          widgetSnapshots: widgetSnapshots.length ? widgetSnapshots : undefined,
-          onAccepted,
-          onHandedOff,
-          onNotTaken: onRestore,
-          onReturnedUnsent: onHostReturned,
-        }, {
-          displayModel: pillModel,
-          antigravitySeriesId: pillSeriesMatch?.series.series_id ?? null,
-        }),
-      }),
-      // DALTON-HOOK(composer-drafts): files still being read go unsent and leave the box; drop draft once copy is stored
-      { filesWithheld: readyAttachments.length < totalBeforeTake, onCopyKept: (kept) => { if (kept) dropDraft(); } },
-    );
-    // DALTON-HOOK(automation-effort): a normal send consumes any pending retry effort pick
-    explicitRetryEffortRef.current = undefined;
-    seriesEffortModelRef.current = undefined;
-    // DALTON-HOOK(chat-large-upload): mark sent uploadIds so unmount cleanup keeps them intact
-    consumeSentFiles();
-    resetSlash();
-    // Clear widget deck on send. Other mounted chat inputs hear the same
-    // clear via ContextBus so the deck empties everywhere — single source
-    // of truth.
-    if (widgetSnapshots.length > 0) {
-      ContextBus.clear();
-    }
-    setDeckFanned(false);
-    settleAfterSend(textareaRef.current);
-    return true;
-    // DALTON-HOOK(composer-drafts): include draft helpers in handleSend deps
-  }, [hasContent, disabled, sendHeld, filesHold, message, effectiveMarketWatch, draftSubagents, attachedFiles.length, reservedAttachmentSlots, discardFiles, takeFiles, consumeSentFiles, onSend, onAction,
-    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, t, toast, clearCurrentDraft, submitWithDraft, dropDraft]);
+    // DALTON-HOOK(composer-drafts): keep an in-flight copy of the draft until the server takes it
+    const send = takeSend(dispatchSendWithDraft(submitWithDraft, onSend, dropDraft));
+    return !!send;
+  }, [canSend, startsSideChat, onSideChat, latestSend, draft, takeSend,
+    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, onSend, clearCurrentDraft, submitWithDraft, dropDraft]);
   useEffect(() => {
     holdsRef.current = filesHold;
-    sendRef.current = () => {
-      // Held by its files, the draft is still there to send, and the hint
-      // beside Send says what it waits on; nothing went.
-      if (!hasContent || disabled || sendHeld || filesHold) return false;
-      return handleSend();
-    };
-  }, [hasContent, disabled, sendHeld, filesHold, handleSend]);
+    sendRef.current = handleSend;
+  }, [filesHold, handleSend]);
 
   // --- Keyboard & Language Detection ---
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1661,11 +1674,11 @@ function ChatInput({
                 />
               )}
               {/* Also beside Stop: Enter steering a running turn waits on the files too. */}
-              {uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
               {/* DALTON-HOOK(chat-large-upload): disable send button while uploads are in flight or failed */}
+              {filesHold && uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
               <SendStopButton
-                running={isLoading || isCompacting}
-                canSend={!!hasContent && !disabled && !sendHeld && !filesHold}
+                running={(isLoading || isCompacting) && !(startsSideChat && canSend)}
+                canSend={canSend}
                 onSend={handleSend}
                 onStop={onStop}
               />
