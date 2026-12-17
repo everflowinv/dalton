@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from unittest.mock import create_autospec
+
 import pytest
+import src.server.database.api_keys as api_keys_db  # DALTON-HOOK(personal-credentials)
 
 from src.llms.llm import LLM
 from src.server.services.mcp_audience import Withheld
@@ -139,11 +142,14 @@ async def test_a_catalog_pin_runs_on_the_servers_key_or_the_users(
     async def byok(_user_id):
         return own_key
 
-    async def configs(_user_id, slugs):
+    async def configs(_user_id, slugs, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         return {provider: {"api_key": "placeholder"}} if own_key and provider in slugs else {}
 
     monkeypatch.setattr("src.server.database.api_keys.is_byok_active", byok)
-    monkeypatch.setattr("src.server.database.api_keys.get_byok_configs_for_providers", configs)
+    monkeypatch.setattr(
+        "src.server.database.api_keys.get_byok_configs_for_providers",
+        create_autospec(api_keys_db.get_byok_configs_for_providers, side_effect=configs),
+    )
     assert await _flagged(model) is not runs
 
 
@@ -164,16 +170,22 @@ async def test_a_custom_provider_pin_runs_only_on_its_own_key(
     async def byok_active(_user_id):
         return byok
 
-    async def config(_user_id, provider):
+    async def config(_user_id, provider, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         return {"api_key": "placeholder"} if own_key and provider == slug else None
 
-    async def configs(_user_id, _slugs):
+    async def configs(_user_id, _slugs, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
         return {}
 
     monkeypatch.setattr("src.server.services.llm.user_models.get_model_preference", settings)
     monkeypatch.setattr("src.server.database.api_keys.is_byok_active", byok_active)
-    monkeypatch.setattr("src.server.database.api_keys.get_byok_config_for_provider", config)
-    monkeypatch.setattr("src.server.database.api_keys.get_byok_configs_for_providers", configs)
+    monkeypatch.setattr(
+        "src.server.database.api_keys.get_byok_config_for_provider",
+        create_autospec(api_keys_db.get_byok_config_for_provider, side_effect=config),
+    )
+    monkeypatch.setattr(
+        "src.server.database.api_keys.get_byok_configs_for_providers",
+        create_autospec(api_keys_db.get_byok_configs_for_providers, side_effect=configs),
+    )
     assert await _flagged(slug) is not runs
 
 

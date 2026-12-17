@@ -772,7 +772,7 @@ class TestCustomModelFallback:
         mc.get_child_variants.return_value = ["moonshot-coding"]
         mc.get_provider_info.return_value = {"base_url": "https://api.kimi.com/coding"}
 
-        async def _batch_lookup(user_id, providers):
+        async def _batch_lookup(user_id, providers, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
             # Key is stored under the variant, not the parent.
             return {
                 p: {"api_key": "user-kimi-key", "base_url": None}
@@ -827,7 +827,7 @@ class TestCustomModelFallback:
 
         mc.get_provider_info.side_effect = _provider_info
 
-        async def _batch_lookup(user_id, providers):
+        async def _batch_lookup(user_id, providers, *, owner_user_id=None, conn=None):  # DALTON-HOOK(personal-credentials)
             return {
                 p: {"api_key": "user-kimi-coding-key", "base_url": None}
                 for p in providers

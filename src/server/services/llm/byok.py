@@ -83,7 +83,14 @@ def call_endpoint(provider: str, holding: str, mc, *, custom: bool) -> str:
     return holding if custom else provider
 
 
-async def stored_key(user_id: str, slug: str, *, _byok_cache: dict | None = None) -> dict | None:
+async def stored_key(
+    user_id: str,
+    slug: str,
+    *,
+    _byok_cache: dict | None = None,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+    conn=None,  # DALTON-HOOK(personal-credentials)
+) -> dict | None:
     """The key stored under ``slug`` alone, read through a request's
     ``_byok_cache`` when it holds the slug, with the tri-state contract
     ``walk_byok_candidates`` documents: a direct read fills a miss."""
@@ -91,7 +98,7 @@ async def stored_key(user_id: str, slug: str, *, _byok_cache: dict | None = None
         return _byok_cache[slug]
     from src.server.database.api_keys import get_byok_config_for_provider
 
-    found = await get_byok_config_for_provider(user_id, slug)
+    found = await get_byok_config_for_provider(user_id, slug, owner_user_id=owner_user_id, conn=conn)  # DALTON-HOOK(personal-credentials)
     if _byok_cache is not None:
         _byok_cache[slug] = found
     return found
@@ -104,6 +111,8 @@ async def walk_byok_candidates(
     *,
     _byok_cache=None,
     any_credential: bool = False,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+    conn=None,  # DALTON-HOOK(personal-credentials)
 ):
     """Walk [provider → parent → sibling variants] for a stored BYOK key.
 
@@ -120,17 +129,16 @@ async def walk_byok_candidates(
     from src.server.database.api_keys import get_byok_configs_for_providers
 
     candidates = byok_candidates(provider, mc)
-
     if _byok_cache is None:
         # Back-compat path: no request-scoped cache, batch-fetch all candidates.
-        configs = await get_byok_configs_for_providers(user_id, candidates)
+        configs = await get_byok_configs_for_providers(user_id, candidates, owner_user_id=owner_user_id, conn=conn)  # DALTON-HOOK(personal-credentials)
     else:
         # Tri-state cache: a slug absent from the cache was never prefetched, so
         # it must be fetched directly — only a recorded ``None`` counts as a
         # confirmed absence.
         missing = [c for c in candidates if c not in _byok_cache]
         if missing:
-            fetched = await get_byok_configs_for_providers(user_id, missing)
+            fetched = await get_byok_configs_for_providers(user_id, missing, owner_user_id=owner_user_id, conn=conn)  # DALTON-HOOK(personal-credentials)
             for slug in missing:
                 _byok_cache[slug] = fetched.get(slug)
         configs = {c: _byok_cache.get(c) for c in candidates}

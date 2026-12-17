@@ -1261,7 +1261,7 @@ async def test_antigravity_403_marks_shared_holder_row_and_next_automation_switc
     }
 
     @asynccontextmanager
-    async def _shared_db_conn():
+    async def _shared_db_conn(external_conn: Any = None):
         conn = create_autospec(AsyncConnection, instance=True)
 
         @asynccontextmanager

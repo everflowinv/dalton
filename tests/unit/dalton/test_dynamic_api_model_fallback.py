@@ -116,7 +116,11 @@ def _mock_resolve_llm_env(
         return bool(stored_by_user.get(eff_uid))
 
     async def _fake_get_byok_configs(
-        user_id: str, providers: list[str]
+        user_id: str,
+        providers: list[str],
+        *,
+        owner_user_id: str | None = None,
+        conn: object = None,
     ) -> dict[str, dict[str, str | None]]:
         eff_uid = cred_mod.credential_user_id(user_id)
         user_keys = stored_by_user.get(eff_uid, {})

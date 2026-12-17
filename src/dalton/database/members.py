@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Mapping
 
@@ -131,6 +132,81 @@ async def get_member_with_role(
             await cur.execute(sql, (uid,))
             row = await cur.fetchone()
             return _format_member_role_row(row) if isinstance(row, Mapping) else None
+
+
+async def list_member_personal_credentials_summary(
+    user_ids: Sequence[str] | None = None,
+    *,
+    conn: Any = None,
+) -> dict[str, list[dict[str, str]]]:
+    """Return masked per-member personal credential summaries ``{user_id: [{provider, kind}]}``.
+
+    Strictly zero-decryption SQL aggregation over ``user_api_keys`` and
+    ``user_oauth_tokens`` (never reads keys, tokens, masks, emails, or URLs).
+    Excludes ``COMPANY_SYSTEM_USER_ID`` and ``claude-code`` setup tokens.
+    """
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID, is_company_system_user
+    from src.server.database.oauth_tokens import CLAUDE_CODE_PROVIDER
+
+    target_ids: list[str] | None = None
+    if user_ids is not None:
+        cleaned = [
+            uid
+            for uid in dict.fromkeys(str(u or "").strip() for u in user_ids)
+            if uid and not is_company_system_user(uid)
+        ]
+        if not cleaned:
+            return {}
+        target_ids = cleaned
+
+    sql = """
+        SELECT user_id, provider, kind
+        FROM (
+            SELECT user_id, provider, 'api_key'::text AS kind
+            FROM user_api_keys
+            WHERE user_id <> %s
+              AND (%s::text[] IS NULL OR user_id = ANY(%s))
+            UNION ALL
+            SELECT user_id, provider, 'oauth'::text AS kind
+            FROM user_oauth_tokens
+            WHERE user_id <> %s
+              AND provider <> %s
+              AND (%s::text[] IS NULL OR user_id = ANY(%s))
+        ) AS creds
+        ORDER BY user_id ASC, provider ASC, kind ASC
+    """
+    async with get_db_connection(conn) as c:
+        async with c.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                sql,
+                (
+                    COMPANY_SYSTEM_USER_ID,
+                    target_ids,
+                    target_ids,
+                    COMPANY_SYSTEM_USER_ID,
+                    CLAUDE_CODE_PROVIDER,
+                    target_ids,
+                    target_ids,
+                ),
+            )
+            rows = await cur.fetchall()
+
+    summary: dict[str, list[dict[str, str]]] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        uid = str(row.get("user_id") or "").strip()
+        prov = str(row.get("provider") or "").strip()
+        kind = str(row.get("kind") or "").strip()
+        if not uid or not prov or kind not in ("api_key", "oauth"):
+            continue
+        key = (uid, prov, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        summary.setdefault(uid, []).append({"provider": prov, "kind": kind})
+    return summary
 
 
 async def disable_user_cos_sharing(

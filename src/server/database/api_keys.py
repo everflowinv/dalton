@@ -29,17 +29,22 @@ from src.dalton.credentials import (  # DALTON-HOOK(team-credentials): resolve s
 logger = logging.getLogger(__name__)
 
 
-async def get_user_api_keys(user_id: str) -> Dict[str, Any]:
+async def get_user_api_keys(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+    conn: Any = None,  # DALTON-HOOK(personal-credentials)
+) -> Dict[str, Any]:
     """
     Get user's BYOK configuration: toggle + all provider keys (decrypted).
 
     Returns:
         { byok_enabled: bool, keys: { provider: api_key_plaintext, ... } }
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read BYOK keys from team credential holder
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read BYOK keys from explicit owner or team credential holder
     enc_key = _get_encryption_key()
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    async with get_db_connection(conn) as db_conn:
+        async with db_conn.cursor(row_factory=dict_row) as cur:
             # Fetch byok toggle from users table
             await cur.execute(
                 "SELECT byok_enabled FROM users WHERE user_id = %s",
@@ -62,7 +67,11 @@ async def get_user_api_keys(user_id: str) -> Dict[str, Any]:
 
 
 @asynccontextmanager
-async def key_writes(user_id: str) -> AsyncIterator[Any]:
+async def key_writes(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> AsyncIterator[Any]:
     """One transaction for a request's key writes: pass the connection it
     yields as ``conn``. A save that replaces one region's key with another's
     must not leave both stored when a later write fails, and the user's saves
@@ -73,13 +82,19 @@ async def key_writes(user_id: str) -> AsyncIterator[Any]:
     # credential holder — so the lock is taken on the holder, not the actor,
     # or two team admins saving the shared credentials at once would not
     # take turns.
-    lock_user_id = credential_user_id(user_id)
+    lock_user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(personal-credentials)
     async with get_db_connection() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(%s)", (advisory_key("API_KEYS", lock_user_id),))
         yield conn
 
 
-async def set_byok_enabled(user_id: str, enabled: bool, conn=None) -> bool:
+async def set_byok_enabled(
+    user_id: str,
+    enabled: bool,
+    conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> bool:
     """
     Set the global BYOK toggle on the users table.
 
@@ -87,8 +102,8 @@ async def set_byok_enabled(user_id: str, enabled: bool, conn=None) -> bool:
         The new byok_enabled value.
     """
     actor_user_id = user_id
-    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and write
-        user_id = await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(standalone-core): pin team holder and admin role inside write transaction
+    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and write
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(personal-credentials): direct owner write or pin team holder/admin role
         async with db.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 "UPDATE users SET byok_enabled = %s, updated_at = NOW() WHERE user_id = %s RETURNING byok_enabled",
@@ -100,23 +115,25 @@ async def set_byok_enabled(user_id: str, enabled: bool, conn=None) -> bool:
 
 
 async def upsert_api_key(
-    user_id: str, provider: str, api_key: str, base_url: str | None = None, conn=None
+    user_id: str,
+    provider: str,
+    api_key: str,
+    base_url: str | None = None,
+    conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> None:
     """
     Insert or update a single provider key (encrypted) and optional base_url.
     """
     actor_user_id = user_id
     enc_key = _get_encryption_key()
-    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and write
+    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and write
         # DALTON-HOOK(team-credentials): modifying an existing shared key's base_url
         # (including empty-key base_url writes) is restricted to the credential holder
         # inside the write transaction.
-        user_id = await resolve_credential_write_holder(
-            actor_user_id,
-            conn=db,
-            require_holder=not (api_key or "").strip(),
-        )  # DALTON-HOOK(standalone-core): pin team holder and admin role inside write transaction
-        if user_id != actor_user_id:
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db, require_holder=not (api_key or "").strip())  # DALTON-HOOK(personal-credentials)
+        if owner_user_id is None and user_id != actor_user_id:  # DALTON-HOOK(team-credentials)
             async with db.cursor(row_factory=dict_row) as check_cur:
                 await check_cur.execute(
                     "SELECT base_url FROM user_api_keys "
@@ -144,13 +161,19 @@ async def upsert_api_key(
             logger.info(f"[api_keys_db] upsert_key user_id={actor_user_id} credential_user_id={user_id} provider={provider}")  # DALTON-HOOK(team-credentials)
 
 
-async def delete_api_key(user_id: str, provider: str, conn=None) -> None:
+async def delete_api_key(
+    user_id: str,
+    provider: str,
+    conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> None:
     """
     Remove one provider key.
     """
     actor_user_id = user_id
-    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and delete
-        user_id = await resolve_credential_write_holder(actor_user_id, conn=db, for_disconnect=True)  # DALTON-HOOK(standalone-core): pin team holder and admin role inside delete transaction
+    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and delete
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db, for_disconnect=True)  # DALTON-HOOK(personal-credentials): direct owner delete or pin team holder/admin role
         async with db.cursor() as cur:
             await cur.execute(
                 "DELETE FROM user_api_keys WHERE user_id = %s AND provider = %s",
@@ -257,9 +280,13 @@ async def is_byok_active(user_id: str) -> bool:
     return result
 
 
-async def invalidate_byok_cache(user_id: str) -> None:
+async def invalidate_byok_cache(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> None:
     """Delete the cached ``is_byok_active`` result so the next call hits the DB."""
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): invalidate BYOK cache for team credential holder
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): invalidate BYOK cache for explicit owner or team credential holder
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -270,15 +297,22 @@ async def invalidate_byok_cache(user_id: str) -> None:
             pass
 
 
-async def update_base_url(user_id: str, provider: str, base_url: str | None, conn=None) -> bool:
+async def update_base_url(
+    user_id: str,
+    provider: str,
+    base_url: str | None,
+    conn=None,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> bool:
     """Update base_url on an existing API key row; False, and nothing
     written, when there is none."""
     actor_user_id = user_id
-    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and update
+    async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and update
         # DALTON-HOOK(team-credentials): only the credential holder may change an existing shared key's base_url
-        user_id = await resolve_credential_write_holder(
+        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(
             actor_user_id, conn=db, require_holder=True
-        )  # DALTON-HOOK(standalone-core): pin team holder and admin role inside base_url write transaction
+        )  # DALTON-HOOK(personal-credentials): direct owner update or pin team holder/admin role
         async with db.cursor() as cur:
             await cur.execute(
                 "UPDATE user_api_keys SET base_url = %s, updated_at = NOW() "
@@ -339,7 +373,11 @@ async def get_base_url_for_provider(user_id: str, provider: str) -> str | None:
 
 
 async def get_byok_config_for_provider(
-    user_id: str, provider: str
+    user_id: str,
+    provider: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+    conn: Any = None,  # DALTON-HOOK(personal-credentials)
 ) -> Optional[Dict[str, Any]]:
     """
     Combined query: return the decrypted API key and base_url only if BYOK is enabled.
@@ -348,10 +386,10 @@ async def get_byok_config_for_provider(
     Returns {"api_key": str, "base_url": str | None} otherwise.
     Saves a round-trip vs calling is_byok_active() + get_key_for_provider() separately.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read BYOK config from team credential holder
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read BYOK config from explicit owner or team credential holder
     enc_key = _get_encryption_key()
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    async with get_db_connection(conn) as db_conn:
+        async with db_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT pgp_sym_decrypt(k.api_key, %s) AS api_key, k.base_url
@@ -368,7 +406,11 @@ async def get_byok_config_for_provider(
 
 
 async def get_byok_configs_for_providers(
-    user_id: str, providers: list[str]
+    user_id: str,
+    providers: list[str],
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+    conn: Any = None,  # DALTON-HOOK(personal-credentials)
 ) -> Dict[str, Dict[str, Any]]:
     """Batch form of ``get_byok_config_for_provider``.
 
@@ -382,10 +424,10 @@ async def get_byok_configs_for_providers(
     """
     if not providers:
         return {}
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read batch BYOK configs from team credential holder
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read batch BYOK configs from explicit owner or team credential holder
     enc_key = _get_encryption_key()
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    async with get_db_connection(conn) as db_conn:
+        async with db_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT k.provider,
