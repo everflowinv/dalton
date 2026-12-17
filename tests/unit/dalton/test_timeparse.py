@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from src.dalton.timeparse import parse_iso_utc
+from src.dalton.timeparse import ensure_utc, parse_iso_utc
 
 
 def test_parse_iso_utc_aware_datetime_converts_to_utc() -> None:
@@ -70,3 +70,16 @@ def test_parse_iso_utc_invalid_strings_return_none(raw: str) -> None:
 )
 def test_parse_iso_utc_non_strings_return_none(raw: object) -> None:
     assert parse_iso_utc(raw) is None
+
+
+def test_ensure_utc_normalizes_aware_naive_and_none() -> None:
+    tz_plus8 = timezone(timedelta(hours=8))
+    aware = datetime(2026, 12, 15, 20, 30, 45, tzinfo=tz_plus8)
+    assert ensure_utc(aware) == datetime(2026, 12, 15, 12, 30, 45, tzinfo=timezone.utc)
+    assert ensure_utc(aware).tzinfo == timezone.utc
+
+    naive = datetime(2026, 12, 15, 12, 30, 45)
+    assert ensure_utc(naive) == datetime(2026, 12, 15, 12, 30, 45, tzinfo=timezone.utc)
+    assert ensure_utc(naive).tzinfo == timezone.utc
+
+    assert ensure_utc(None) is None

@@ -34,6 +34,7 @@ from src.dalton.settings import (
     get_supabase_url,
     is_dalton_local_auth_enabled,
 )
+from src.dalton.timeparse import ensure_utc
 from src.server.database.pool import get_db_connection
 from src.utils.cache.redis_cache import get_cache_client
 
@@ -391,19 +392,11 @@ def _resolve_invite_frontend_base_url() -> str:
     return "http://localhost:5173"
 
 
-def _ensure_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
 def _iso(dt: Any) -> str | None:
     if dt is None:
         return None
     if isinstance(dt, datetime):
-        return _ensure_utc(dt).isoformat()  # type: ignore[union-attr]
+        return ensure_utc(dt).isoformat()
     return str(dt)
 
 
@@ -413,12 +406,12 @@ def compute_invite_status(
     now: datetime | None = None,
 ) -> tuple[str, str]:
     """Compute `(status_code, status_label_zh)` for an invite row."""
-    ref_now = _ensure_utc(now) or datetime.now(timezone.utc)
+    ref_now = ensure_utc(now) or datetime.now(timezone.utc)
     if row.get("used_at") is not None:
         return "used", _STATUS_LABELS["used"]
     if row.get("revoked_at") is not None:
         return "revoked", _STATUS_LABELS["revoked"]
-    expires_at = _ensure_utc(row.get("expires_at"))
+    expires_at = ensure_utc(row.get("expires_at"))
     if expires_at is not None and expires_at <= ref_now:
         return "expired", _STATUS_LABELS["expired"]
     return "pending", _STATUS_LABELS["pending"]
@@ -1024,7 +1017,7 @@ async def _redeem_invite_token_local(
                     await cur.execute("SELECT clock_timestamp() AS db_now")
                     clock_row = await cur.fetchone()
                     db_now = (
-                        _ensure_utc(clock_row["db_now"])
+                        ensure_utc(clock_row["db_now"])
                         if clock_row and clock_row.get("db_now") is not None
                         else datetime.now(timezone.utc)
                     )

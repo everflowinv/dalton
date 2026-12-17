@@ -374,3 +374,79 @@ async def test_native_structured_raw_parse_failure_retains_usage_and_no_response
     cash_e, notional_e = compute_call_costs("muse-ember-1.0-oauth", "oauth", usage_err)
     assert cash_e == Decimal("0")
     assert notional_e == Decimal("0.015500")
+
+
+# DALTON-HOOK(structured-output-method): P19 regression for ChatAnthropic json_schema selection
+@pytest.mark.asyncio
+async def test_anthropic_structured_output_uses_json_schema_only_for_claude_with_thinking() -> None:
+    """Only official claude-* ChatAnthropic models with enabled/adaptive thinking pass
+    method='json_schema'; DeepSeek on ChatAnthropic, non-thinking Claude, and non-Anthropic
+    models omit method."""
+    from unittest.mock import create_autospec
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.runnables import Runnable
+    from langchain_openai import ChatOpenAI
+    from src.dalton.llm.structured_output import structured_output_kwargs
+    from src.llms.api_call import parse_structured_output
+
+    parsed = _Schema(description="ok", summary="done")
+
+    def _make_anthropic_double(*, model: str, thinking: dict[str, Any] | None) -> Any:
+        llm = create_autospec(ChatAnthropic, instance=True)
+        llm.model = model
+        llm.thinking = thinking
+        llm.metadata = {}
+        runnable = create_autospec(Runnable, instance=True)
+        runnable.ainvoke.return_value = {"parsed": parsed, "raw": _ai_msg("ok", input_tokens=10, output_tokens=5)}
+        llm.with_structured_output.return_value = runnable
+        return llm, runnable
+
+    # 1. claude-opus-5-5 with adaptive thinking -> method="json_schema"
+    opus_llm, _ = _make_anthropic_double(model="claude-opus-5-5", thinking={"type": "adaptive"})
+    assert structured_output_kwargs(opus_llm) == {"method": "json_schema"}
+    res_opus = await make_api_call(
+        opus_llm,
+        system_prompt="sys",
+        user_prompt="user",
+        response_schema=_Schema,
+        disable_tracing=True,
+    )
+    assert res_opus == parsed
+    opus_llm.with_structured_output.assert_called_once_with(
+        _Schema, include_raw=True, method="json_schema"
+    )
+
+    # 2. claude-sonnet-4-5 with enabled thinking -> method="json_schema"
+    thinking_llm, thinking_runnable = _make_anthropic_double(
+        model="claude-sonnet-4-5",
+        thinking={"type": "enabled", "budget_tokens": 1024},
+    )
+    thinking_runnable.ainvoke.return_value = parsed
+    res_thinking = await parse_structured_output(thinking_llm, "raw text", _Schema)
+    assert res_thinking == parsed
+    thinking_llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
+
+    # 3. DeepSeek on ChatAnthropic with thinking enabled -> {} (no method override)
+    deepseek_llm, _ = _make_anthropic_double(
+        model="deepseek-reasoner",
+        thinking={"type": "enabled", "budget_tokens": 1024},
+    )
+    assert structured_output_kwargs(deepseek_llm) == {}
+    res_ds = await make_api_call(
+        deepseek_llm,
+        system_prompt="sys",
+        user_prompt="user",
+        response_schema=_Schema,
+        disable_tracing=True,
+    )
+    assert res_ds == parsed
+    deepseek_llm.with_structured_output.assert_called_once_with(_Schema, include_raw=True)
+
+    # 4. Non-thinking Claude -> {} (no method override)
+    plain_llm, _ = _make_anthropic_double(model="claude-sonnet-4-5", thinking=None)
+    assert structured_output_kwargs(plain_llm) == {}
+
+    # 5. Non-Anthropic model -> {} (no method override)
+    openai_llm = create_autospec(ChatOpenAI, instance=True)
+    openai_llm.model_name = "gpt-5"
+    assert structured_output_kwargs(openai_llm) == {}

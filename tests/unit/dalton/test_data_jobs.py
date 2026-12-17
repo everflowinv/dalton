@@ -7296,3 +7296,25 @@ def test_prune_old_freeze_slots_keeps_newest_and_current(tmp_path: Path) -> None
     # The slot just written survives even when it is not among the newest.
     removed_again = prune_old_freeze_slots(job_dir, keep=1, current_slot="2026-11-12T09:32:00Z")
     assert removed_again == []
+
+
+def test_runner_wrapper_module_exec_emits_no_runpy_runtime_warning() -> None:
+    """P21 regression: `python -m src.dalton.data_jobs.runner_wrapper` must not trigger
+    runpy's RuntimeWarning from eager package imports."""
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, "-W", "error::RuntimeWarning", "-m", "src.dalton.data_jobs.runner_wrapper", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr!r}"
+    assert "found in sys.modules" not in proc.stderr
+
+    # Verify submodule imports from the package still resolve cleanly.
+    from src.dalton.data_jobs import manifest, runner_wrapper, task_config
+
+    assert hasattr(manifest, "DataTaskManifest")
+    assert hasattr(runner_wrapper, "run_wrapped_command")
+    assert task_config.__name__ == "src.dalton.data_jobs.task_config"

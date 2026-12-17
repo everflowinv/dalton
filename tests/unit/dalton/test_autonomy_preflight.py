@@ -8375,8 +8375,10 @@ async def test_preflight_cnhk_incomplete_pagination_claim_skip_branches_preserve
     assert {"degraded_sources": ["cnhk"]} in doubles_b["logs"][-1]["signals"]
 
 
-def test_cnhk_zero_page_local_deadline_is_resumable_not_source_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Budget gone before the first page: incomplete with next_page, no page_error (no source backoff)."""
+def test_cnhk_zero_page_local_deadline_sets_deadline_exceeded_page_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Budget gone before any page is fetched: marks page_error='deadline_exceeded' so probe retries/backs off."""
     import requests as real_requests
 
     fa_mod, _dg_mod = _load_cnhk_runtime_modules(monkeypatch)
@@ -8394,9 +8396,79 @@ def test_cnhk_zero_page_local_deadline_is_resumable_not_source_error(monkeypatch
         deadline_at=1000.0 + 1.0,
         clock=lambda: 1000.0,
     )
+    assert out.get("ok") is False
     assert out.get("pagination_complete") is False
+    assert out.get("truncated") is True
     assert out.get("next_page") == 2
-    assert not out.get("page_error")
+    assert out.get("deadline_reached") is True
+    assert out.get("page_error") == "deadline_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_cnhk_probe_zero_page_deadline_enters_backoff_instead_of_silent_truncation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P15 regression: 0-row deadline exhaustion carries page_error so single-day probe enters error/backoff."""
+    import requests as real_requests
+    from scripts.dalton.research_runtime import legacy_shared
+    from src.dalton.autonomy.probes import cnhk as cnhk_mod
+
+    fa_mod, _dg_mod = _load_cnhk_runtime_modules(monkeypatch)
+    monkeypatch.setattr(
+        fa_mod.requests,
+        "post",
+        create_autospec(real_requests.post, side_effect=AssertionError("no request once the budget is gone")),
+    )
+
+    async def _bridge_zero_page_deadline(**kwargs: Any) -> dict[str, Any]:
+        script_out = fa_mod.fetch_announcements(
+            kwargs["ticker"],
+            limit=kwargs["limit"],
+            date_from=kwargs["start"],
+            date_to=kwargs["end"],
+            start_page=kwargs.get("start_page", 1),
+            deadline_at=1000.0 + 1.0,
+            clock=lambda: 1000.0,
+        )
+        return legacy_shared.normalize_financial_script_output(
+            0,
+            json.dumps(script_out, ensure_ascii=False),
+            route="cn-hk",
+            operation="filings",
+            ticker=kwargs["ticker"],
+        )
+
+    monkeypatch.setattr(
+        cnhk_mod,
+        "_query_bridge_cnhk_filings",
+        create_autospec(cnhk_mod._query_bridge_cnhk_filings, side_effect=_bridge_zero_page_deadline),
+    )
+
+    now_et = datetime(2026, 10, 19, 10, 0, tzinfo=ZoneInfo("America/New_York"))
+    # Case 1: start_page=1 zero-page deadline -> degraded (error retry), not silently recorded as truncated.
+    sigs1, st1 = await probe_cnhk_filings(
+        ticker="02698.HK",
+        watch_state={"last_cnhk_check_date": "2026-10-19"},
+        allow_network=True,
+        today=date(2026, 10, 19),
+        now=now_et,
+    )
+    assert sigs1 == []
+    assert st1.get("cnhk_probe_degraded") is True
+    assert "cnhk_probe_truncated_dates" not in st1
+
+    # Case 2: start_page=2 zero-page deadline -> per-page backoff recorded, no source degradation.
+    sigs2, st2 = await probe_cnhk_filings(
+        ticker="02698.HK",
+        watch_state={"last_cnhk_check_date": "2026-10-19", "cnhk_probe_resume_pages": {"2026-10-19": 2}},
+        allow_network=True,
+        today=date(2026, 10, 19),
+        now=now_et,
+    )
+    assert sigs2 == []
+    assert st2.get("cnhk_probe_degraded") is False
+    assert "2026-10-19" in (st2.get("cnhk_probe_page_backoff") or {})
+    assert st2["cnhk_probe_page_backoff"]["2026-10-19"]["page"] == 2
 
 
 @pytest.mark.asyncio
