@@ -922,10 +922,30 @@ export interface DaltonChannelChatBindingEntry {
 }
 
 export interface DaltonDiscordChannelEntryRequest {
-  action: 'add' | 'rename';
+  action: 'add' | 'rename' | 'remove';
   channel_id: string;
   version: string;
   name?: string | null;
+}
+
+export interface DaltonDiscordChannelReference {
+  kind:
+    | 'company_automation'
+    | 'personal_automation'
+    | 'data_task'
+    | 'personal_notify_route'
+    | 'personal_preferred'
+    | 'workspace_output'
+    | 'agent_messages_allowed'
+    | 'ops_notify_target'
+    | 'ops_notify_unverified'
+    | string;
+  name?: string;
+  owner?: string;
+  automation_id?: string;
+  job_key?: string;
+  route?: string;
+  workspace?: string;
 }
 
 export async function mutateDaltonDiscordChannel(

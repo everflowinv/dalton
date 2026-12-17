@@ -21,7 +21,6 @@ import socket
 import sys
 from typing import Any
 from unittest.mock import create_autospec
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from alembic import command
@@ -11258,6 +11257,342 @@ async def test_personal_unbind_preserves_team_chats_and_pops_empty_real_pg(
                 await cur.execute(
                     "DELETE FROM dalton_channel_user_settings WHERE user_id = %s",
                     (user_a,),
+                )
+
+
+@pytest.mark.asyncio
+async def test_discord_team_channel_remove_concurrency_and_lock_order_real_pg(
+    db_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 2 Test Point 3 (real PostgreSQL concurrency across two connections):
+    1. Cross-platform lock ordering: report save (`sync_owner_group_chat_settings` with [discord, feishu])
+       concurrent with full-settings save (`update_user_channel_settings` with [feishu, discord]) -> zero deadlocks.
+    2. `remove` wins shared binding lock -> concurrent `sync_owner_group_chat_settings` raises
+       `ReportDeliveryError(code='conflict')`, rolls back, and leaves ZERO personal copy behind.
+    3. New unlocked holder added between Step 2 and Step 3 -> Step 4 holder re-read returns
+       409 `channel_concurrent_update` ('频道刚被更新，请重试').
+    4. Existing locked holder commits a new active reference before `remove` finishes ->
+       Step 5 unlocked SELECT re-check returns 409 `channel_in_use`.
+    5. Admin B (no settings row, version 'v1') can rename (without touching Admin A's row)
+       and remove (clearing shared row + Admin A's personal copy).
+    """
+    from src.dalton import ops_notify_targets as ops_mod
+    from src.dalton.channels.discord import team_channels as discord_tc
+    from src.dalton.services import report_delivery as rd_svc
+
+    pool: AsyncConnectionPool = db_env["pool"]
+    prefix = db_env["prefix"]
+    user_a = db_env["user_a"]
+    user_b = db_env["user_b"]
+
+    discord_id_1 = "1481256083589697581"
+    discord_addr_1 = f"discord:{discord_id_1}"
+    discord_id_2 = "1481256083589697582"
+    discord_addr_2 = f"discord:{discord_id_2}"
+    feishu_addr = f"feishu:{prefix}_oc_conc_1"
+    created_bindings = [
+        ("discord", discord_addr_1),
+        ("discord", discord_addr_2),
+        ("feishu", feishu_addr),
+    ]
+    created_pref_users: list[str] = [user_a, user_b]
+
+    monkeypatch.setattr(
+        cg_db,
+        "get_user_tier",
+        create_autospec(cg_db.get_user_tier, return_value="admin"),
+    )
+    monkeypatch.setattr(
+        discord_tc,
+        "read_ops_notify_targets",
+        create_autospec(
+            ops_mod.read_ops_notify_targets,
+            return_value=ops_mod.OpsNotifyTargetsSnapshot(
+                revision=1, configured=False, targets=(), updated_at=None
+            ),
+        ),
+    )
+
+    # report_delivery imports get_db_connection directly; route it to the same
+    # test pool db_env already wired into cg_db (else it hits a closed global pool).
+    monkeypatch.setattr(rd_svc, "get_db_connection", cg_db.get_db_connection)
+
+    try:
+        # Seed shared bindings for cross-platform test and remove tests
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                for plat, addr, cname in (
+                    ("feishu", feishu_addr, "Feishu Conc"),
+                    ("discord", discord_addr_1, "Discord Conc 1"),
+                    ("discord", discord_addr_2, "Discord Conc 2"),
+                ):
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_chat_bindings (
+                            platform, chat_address, chat_name, workspace_id,
+                            bound_by_user_id, updated_at
+                        )
+                        VALUES (%s, %s, %s, NULL, %s, NOW())
+                        ON CONFLICT (platform, chat_address) DO UPDATE
+                        SET chat_name = EXCLUDED.chat_name, updated_at = NOW()
+                        """,
+                        (plat, addr, cname, user_a),
+                    )
+
+        # 1. Cross-platform concurrency: report save ([discord, feishu]) vs full-settings save ([feishu, discord])
+        for round_idx in range(3):
+            async def _run_report_sync() -> None:
+                async with pool.connection() as c1:
+                    await rd_svc.sync_owner_group_chat_settings(
+                        user_b,
+                        [
+                            {"platform": "discord", "chat_address": discord_addr_1, "chat_name": "Discord Conc 1"},
+                            {"platform": "feishu", "chat_address": feishu_addr, "chat_name": "Feishu Conc"},
+                        ],
+                        conn=c1,
+                    )
+
+            async def _run_full_settings_save(idx: int = round_idx) -> dict[str, Any]:
+                async with pool.connection() as c2:
+                    return await cg_db.update_user_channel_settings(
+                        user_id=user_a,
+                        settings={
+                            "feishu": {
+                                "preferred": "feishu:@me",
+                                "chats": {feishu_addr: {"workspace_id": None, "name": f"Feishu R{idx}"}},
+                                "automation_output": {},
+                                "agent_messages": {"enabled": True, "allowed": ["feishu:@me"]},
+                            },
+                            "discord": {
+                                "preferred": "discord:@me",
+                                "chats": {discord_addr_1: {"workspace_id": None, "name": f"Discord R{idx}"}},
+                                "automation_output": {},
+                                "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
+                            },
+                        },
+                        conn=c2,
+                    )
+
+            _, save_res = await asyncio.gather(_run_report_sync(), _run_full_settings_save())
+            assert "version" in save_res
+
+        # 2. Remove wins shared row lock -> concurrent sync_owner_group_chat_settings launched while
+        #    remove holds the group & shared-binding locks blocks until remove commits, then fails
+        #    with 409 conflict and leaves zero personal copy restored.
+        async with pool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT version FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_a,),
+                )
+                ver_a = str((await cur.fetchone())["version"])
+                await cur.execute(
+                    "DELETE FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_b,),
+                )
+
+        orig_find_refs = discord_tc.find_discord_team_channel_references
+        remove_holds_lock = asyncio.Event()
+        sync_started = asyncio.Event()
+        find_refs_calls = 0
+
+        async def _gated_find_refs(
+            cur: Any, *, channel_id: str, conn: Any = None
+        ) -> list[dict[str, Any]]:
+            nonlocal find_refs_calls
+            find_refs_calls += 1
+            res = await orig_find_refs(cur, channel_id=channel_id, conn=conn)
+            # Call #2 is Step 5 inside the clean write transaction, while Level 1/2/6 locks are held.
+            if find_refs_calls == 2 and channel_id == discord_id_1:
+                remove_holds_lock.set()
+                await asyncio.wait_for(sync_started.wait(), timeout=5.0)
+                await asyncio.sleep(0.05)
+            return res
+
+        monkeypatch.setattr(
+            discord_tc,
+            "find_discord_team_channel_references",
+            create_autospec(orig_find_refs, side_effect=_gated_find_refs),
+        )
+
+        async def _run_remove_winner() -> dict[str, Any]:
+            return await discord_tc.mutate_discord_team_channel(
+                user_id=user_a,
+                action="remove",
+                channel_id=discord_id_1,
+                version=ver_a,
+            )
+
+        async def _run_concurrent_sync_loser() -> rd_svc.ReportDeliveryError | None:
+            await asyncio.wait_for(remove_holds_lock.wait(), timeout=5.0)
+            sync_started.set()
+            try:
+                await rd_svc.sync_owner_group_chat_settings(
+                    user_b,
+                    [
+                        {
+                            "platform": "discord",
+                            "chat_address": discord_addr_1,
+                            "chat_name": "Discord Conc 1",
+                        }
+                    ],
+                )
+            except rd_svc.ReportDeliveryError as exc:
+                return exc
+            return None
+
+        remove_res, sync_conflict = await asyncio.gather(
+            _run_remove_winner(),
+            _run_concurrent_sync_loser(),
+        )
+        monkeypatch.setattr(
+            discord_tc, "find_discord_team_channel_references", orig_find_refs
+        )
+        assert remove_res["changes"] == [f"discord.chats.{discord_addr_1}"]
+        assert sync_conflict is not None
+        assert sync_conflict.code == "conflict"
+
+        async with pool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT 1 FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_b,),
+                )
+                assert await cur.fetchone() is None
+
+        # 3. Step 4 concurrent holder detection: user_b acquires a personal copy AFTER remove's Step 2
+        #    locks {user_a} and BEFORE Step 3 acquires the group lock -> 409 channel_concurrent_update!
+        orig_acquire = cg_db._acquire_group_chat_lock
+        injected = False
+
+        async def _gated_acquire(cur: Any, plat: str, addr: str) -> None:
+            nonlocal injected
+            if not injected and plat == "discord" and addr == discord_addr_2:
+                injected = True
+                # Commit a new holder on a separate real connection before remove takes the group lock
+                await rd_svc.sync_owner_group_chat_settings(
+                    user_b,
+                    [{"platform": "discord", "chat_address": discord_addr_2, "chat_name": "Discord Conc 2"}],
+                )
+            await orig_acquire(cur, plat, addr)
+
+        monkeypatch.setattr(
+            cg_db,
+            "_acquire_group_chat_lock",
+            create_autospec(orig_acquire, side_effect=_gated_acquire),
+        )
+        with pytest.raises(HTTPException) as conc_exc:
+            await discord_tc.mutate_discord_team_channel(
+                user_id=user_a,
+                action="remove",
+                channel_id=discord_id_2,
+                version=remove_res["version"],
+            )
+        assert conc_exc.value.status_code == 409
+        assert conc_exc.value.detail["code"] == "channel_concurrent_update"
+        monkeypatch.setattr(cg_db, "_acquire_group_chat_lock", orig_acquire)
+
+        # 4. Step 5 unlocked SELECT re-check: user_b (now already a holder) gets a new active preference
+        #    committed right after Step 1 pre-check -> Step 5 catches it and aborts with 409 channel_in_use!
+        injected_ref = False
+
+        async def _gated_ref_acquire(cur: Any, plat: str, addr: str) -> None:
+            nonlocal injected_ref
+            if not injected_ref and plat == "discord" and addr == discord_addr_2:
+                injected_ref = True
+                async with pool.connection() as c_ref:
+                    async with c_ref.transaction():
+                        async with c_ref.cursor() as cur_ref:
+                            await cur_ref.execute(
+                                """
+                                INSERT INTO user_preferences (user_id, model_preference, updated_at)
+                                VALUES (%s, %s::jsonb, NOW())
+                                ON CONFLICT (user_id) DO UPDATE
+                                SET model_preference = EXCLUDED.model_preference, updated_at = NOW()
+                                """,
+                                (
+                                    user_b,
+                                    json.dumps(
+                                        {"dalton_notify_routes": {"earnings": [f"discord:channel:{discord_id_2}"]}}
+                                    ),
+                                ),
+                            )
+            await orig_acquire(cur, plat, addr)
+
+        monkeypatch.setattr(
+            cg_db,
+            "_acquire_group_chat_lock",
+            create_autospec(orig_acquire, side_effect=_gated_ref_acquire),
+        )
+        with pytest.raises(HTTPException) as in_use_exc:
+            await discord_tc.mutate_discord_team_channel(
+                user_id=user_a,
+                action="remove",
+                channel_id=discord_id_2,
+                version=remove_res["version"],
+            )
+        assert in_use_exc.value.status_code == 409
+        assert in_use_exc.value.detail["code"] == "channel_in_use"
+        monkeypatch.setattr(cg_db, "_acquire_group_chat_lock", orig_acquire)
+
+        # Clear reference, remove user_a's settings row so user_a acts as Admin B (no row, version "v1"),
+        # rename then remove discord_id_2 cleanly!
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("DELETE FROM user_preferences WHERE user_id = %s", (user_b,))
+                await cur.execute("DELETE FROM dalton_channel_user_settings WHERE user_id = %s", (user_a,))
+
+        ren_b = await discord_tc.mutate_discord_team_channel(
+            user_id=user_a,
+            action="rename",
+            channel_id=discord_id_2,
+            version="v1",
+            name="Admin B Real PG Name",
+        )
+        assert ren_b["version"] == "v1"
+
+        rem_b = await discord_tc.mutate_discord_team_channel(
+            user_id=user_a,
+            action="remove",
+            channel_id=discord_id_2,
+            version="v1",
+        )
+        assert rem_b["version"] == "v1"
+
+        async with pool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT 1 FROM dalton_channel_chat_bindings WHERE platform = 'discord' AND chat_address = %s",
+                    (discord_addr_2,),
+                )
+                assert await cur.fetchone() is None
+                await cur.execute(
+                    "SELECT apps FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_b,),
+                )
+                row_b = await cur.fetchone()
+                assert row_b is not None
+                assert discord_addr_2 not in ((row_b.get("apps") or {}).get("discord") or {}).get("chats", {})
+                await cur.execute(
+                    "SELECT 1 FROM dalton_channel_user_settings WHERE user_id = %s",
+                    (user_a,),
+                )
+                assert await cur.fetchone() is None
+    finally:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                for plat, addr in created_bindings:
+                    await cur.execute(
+                        "DELETE FROM dalton_channel_chat_bindings WHERE platform = %s AND chat_address = %s",
+                        (plat, addr),
+                    )
+                await cur.execute(
+                    "DELETE FROM user_preferences WHERE user_id = ANY(%s)",
+                    (created_pref_users,),
+                )
+                await cur.execute(
+                    "DELETE FROM dalton_channel_user_settings WHERE user_id = ANY(%s)",
+                    ([user_a, user_b],),
                 )
 
 

@@ -16,7 +16,7 @@ import {
   DaltonSettingsCard,
   DaltonStatusBadge,
 } from '@/components/dalton/primitives';
-import { isDaltonAuth } from '@/config/daltonAuth';
+import { isAdminLoginUnavailable } from '@/lib/dalton/adminLoginMode';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { parseDeploymentSettingsError } from '@/lib/dalton/deploymentCredentials';
@@ -245,10 +245,7 @@ export function DaltonOpsNotifyTargetsCard() {
     [canFeishu, canDiscord, canWeixin],
   );
 
-  const isOssMode =
-    identity.isSingleUserOss ||
-    identity.authMode === 'oss' ||
-    (!isDaltonAuth && identity.status === 'ready' && !identity.isMultiUserAuth);
+  const isOssMode = isAdminLoginUnavailable(identity);
 
   const canFetch =
     !capsLoading &&

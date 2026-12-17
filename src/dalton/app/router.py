@@ -4121,16 +4121,19 @@ async def dalton_notify_discord_channel_verify_endpoint(
 ) -> dict[str, Any]:
     require_capability(CapabilityId.CHANNEL_DISCORD)
     await _require_notify_tier_admin(user_id)
-    from src.dalton.database import data_task_notifications as dtn_db
+    from src.dalton.channels.discord import (
+        is_valid_discord_channel_snowflake,
+        lookup_discord_guild_text_channel,
+    )
 
     cleaned_id = body.channel_id.strip()
-    if not dtn_db.is_valid_discord_channel_snowflake(cleaned_id):
+    if not is_valid_discord_channel_snowflake(cleaned_id):
         raise HTTPException(
             status_code=422,
             detail="Discord channel ID must be a 17-20 digit snowflake below 2^64.",
         )
 
-    ok, err, channel_name = await dtn_db.lookup_discord_guild_text_channel(cleaned_id)
+    ok, err, channel_name = await lookup_discord_guild_text_channel(cleaned_id)
     if not ok:
         return {
             "ok": False,

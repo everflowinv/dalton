@@ -1866,13 +1866,15 @@ async def test_etf_discord_mirror_is_sent_only_after_feishu_confirm(tmp_path: Pa
 async def test_discord_channel_target_must_be_guild_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert dtn_db.discord_channel_is_guild_text({"type": 0, "guild_id": "700000001"}) is True
-    assert dtn_db.discord_channel_is_guild_text({"type": 5, "guild_id": "700000001"}) is True
-    assert dtn_db.discord_channel_is_guild_text({"type": 1, "guild_id": "700000001"}) is False
-    assert dtn_db.discord_channel_is_guild_text({"type": 3, "guild_id": "700000001"}) is False
-    assert dtn_db.discord_channel_is_guild_text({"type": 0, "guild_id": "  "}) is False
-    assert dtn_db.discord_channel_is_guild_text({"type": True, "guild_id": "700000001"}) is False
-    assert dtn_db.discord_channel_is_guild_text(None) is False
+    from src.dalton.channels.discord import team_channels as discord_tc
+
+    assert discord_tc.discord_channel_is_guild_text({"type": 0, "guild_id": "700000001"}) is True
+    assert discord_tc.discord_channel_is_guild_text({"type": 5, "guild_id": "700000001"}) is True
+    assert discord_tc.discord_channel_is_guild_text({"type": 1, "guild_id": "700000001"}) is False
+    assert discord_tc.discord_channel_is_guild_text({"type": 3, "guild_id": "700000001"}) is False
+    assert discord_tc.discord_channel_is_guild_text({"type": 0, "guild_id": "  "}) is False
+    assert discord_tc.discord_channel_is_guild_text({"type": True, "guild_id": "700000001"}) is False
+    assert discord_tc.discord_channel_is_guild_text(None) is False
 
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-batch3")
@@ -1885,10 +1887,10 @@ async def test_discord_channel_target_must_be_guild_text(
         patch_members_db=False,
     )
     monkeypatch.delenv("DALTON_DISCORD_BOT_TOKEN", raising=False)
-    unchecked, unchecked_message = await dtn_db.verify_discord_channel_is_guild_text("1481256083589697566")
+    unchecked, unchecked_message = await discord_tc.verify_discord_channel_is_guild_text("1481256083589697566")
     assert unchecked is True
     assert unchecked_message is None
-    assert await dtn_db.lookup_discord_guild_text_channel("1481256083589697566") == (True, None, None)
+    assert await discord_tc.lookup_discord_guild_text_channel("1481256083589697566") == (True, None, None)
 
     monkeypatch.setattr(dtn_db, "_authorize_saved_report_in_tx", create_autospec(dtn_db._authorize_saved_report_in_tx, return_value=None))
     group_verify = create_autospec(dtn_db._verify_group_target_deliverable, return_value=(False, "not bound", None))
@@ -1915,7 +1917,7 @@ async def test_discord_channel_target_must_be_guild_text(
         return payloads.pop(0)
 
     monkeypatch.setenv("DALTON_DISCORD_BOT_TOKEN", "bot-token")
-    monkeypatch.setattr(dtn_db, "_fetch_discord_channel_sync", _fetch)
+    monkeypatch.setattr(discord_tc, "_fetch_discord_channel_sync", _fetch)
     cursor = create_autospec(psycopg.AsyncCursor, instance=True)
     rows = {
         "run": {

@@ -6070,7 +6070,6 @@ async def test_discord_channel_lookup_reads_from_discord_bot_credential_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Discord channel lookup reads DALTON_DISCORD_BOT_TOKEN via get_credential_group('discord_bot')."""
-    from src.dalton.database import data_task_notifications as dtn_db
     from src.dalton.deployment_credentials.snapshot import (
         build_snapshot,
         reset_active_snapshot_for_test,
@@ -6088,15 +6087,17 @@ async def test_discord_channel_lookup_reads_from_discord_bot_credential_group(
         seen_tokens.append(token)
         return {"id": channel_id, "type": 0, "guild_id": "111222333444555666", "name": "general"}
 
+    from src.dalton.channels.discord import team_channels as discord_tc
+
     monkeypatch.setattr(
-        dtn_db,
+        discord_tc,
         "_fetch_discord_channel_sync",
-        create_autospec(dtn_db._fetch_discord_channel_sync, side_effect=_fake_fetch),
+        create_autospec(discord_tc._fetch_discord_channel_sync, side_effect=_fake_fetch),
     )
 
     try:
         # 1. Unset -> skips live lookup (returns ok=True, name=None)
-        ok_none, err_none, name_none = await dtn_db.lookup_discord_guild_text_channel(
+        ok_none, err_none, name_none = await discord_tc.lookup_discord_guild_text_channel(
             "123456789012345678"
         )
         assert (ok_none, err_none, name_none) == (True, None, None)
@@ -6106,7 +6107,7 @@ async def test_discord_channel_lookup_reads_from_discord_bot_credential_group(
         set_active_snapshot(
             build_snapshot(1, {"DALTON_DISCORD_BOT_TOKEN": "saved-discord-token-001"})
         )
-        ok_saved, err_saved, name_saved = await dtn_db.lookup_discord_guild_text_channel(
+        ok_saved, err_saved, name_saved = await discord_tc.lookup_discord_guild_text_channel(
             "123456789012345678"
         )
         assert (ok_saved, err_saved, name_saved) == (True, None, "general")
@@ -6116,7 +6117,7 @@ async def test_discord_channel_lookup_reads_from_discord_bot_credential_group(
         monkeypatch.setattr(
             setup_env, "_at_start", {"DALTON_DISCORD_BOT_TOKEN": "env-discord-token-002"}
         )
-        ok_env, err_env, name_env = await dtn_db.lookup_discord_guild_text_channel(
+        ok_env, err_env, name_env = await discord_tc.lookup_discord_guild_text_channel(
             "123456789012345678"
         )
         assert (ok_env, err_env, name_env) == (True, None, "general")
