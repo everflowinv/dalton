@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Send } from 'lucide-react';
+import { Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorDetail, apiErrorReason, apiErrorStatus, formatApiErrorDetail, isForbiddenError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { isAdminLoginUnavailable } from '@/lib/dalton/adminLoginMode';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { isChannelDmAddress } from '@/lib/dalton/channelAddress';
 import { queryKeys } from '@/lib/queryKeys';
@@ -14,8 +15,10 @@ import {
   sendDaltonNotifyTest,
   verifyDaltonDiscordChannel,
   type DaltonChannelChatBindingEntry,
+  type DaltonDiscordChannelReference,
 } from '@/pages/Settings/utils/daltonApi';
 import {
+  DaltonActionConfirmButton,
   DaltonInlineNotice,
   DaltonItemRow,
   DaltonKeyValueList,
@@ -159,6 +162,66 @@ function formatChannelSettingsError(err: unknown, fallback: string): string {
   return apiErrorReason(err) || fallback;
 }
 
+function extractChannelReferences(err: unknown): DaltonDiscordChannelReference[] {
+  const responseData = (err as { response?: { data?: unknown } })?.response?.data;
+  const dataObj = isPlainObject(responseData) ? responseData : null;
+  const detail = apiErrorDetail(err);
+  const detailObj = isPlainObject(detail) ? detail : null;
+  const rawRefs = detailObj?.references ?? dataObj?.references;
+  if (!Array.isArray(rawRefs)) return [];
+  const out: DaltonDiscordChannelReference[] = [];
+  for (const item of rawRefs) {
+    if (!isPlainObject(item) || typeof item.kind !== 'string' || !item.kind.trim()) continue;
+    out.push(item as unknown as DaltonDiscordChannelReference);
+  }
+  return out;
+}
+
+function formatDiscordChannelReference(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  ref: DaltonDiscordChannelReference,
+): string {
+  switch (ref.kind) {
+    case 'company_automation':
+      return t('settings:dalton.discordChannelsRefCompanyAutomation', {
+        name: ref.name || ref.automation_id || '',
+      });
+    case 'personal_automation':
+      return t('settings:dalton.discordChannelsRefPersonalAutomation', {
+        name: ref.name || ref.automation_id || '',
+        owner: ref.owner || '',
+      });
+    case 'data_task':
+      return t('settings:dalton.discordChannelsRefDataTask', {
+        name: ref.name || ref.job_key || '',
+      });
+    case 'personal_notify_route':
+      return t('settings:dalton.discordChannelsRefPersonalNotifyRoute', {
+        owner: ref.owner || '',
+        route: ref.route || '',
+      });
+    case 'personal_preferred':
+      return t('settings:dalton.discordChannelsRefPersonalPreferred', {
+        owner: ref.owner || '',
+      });
+    case 'workspace_output':
+      return t('settings:dalton.discordChannelsRefWorkspaceOutput', {
+        workspace: ref.workspace || '',
+        owner: ref.owner || '',
+      });
+    case 'agent_messages_allowed':
+      return t('settings:dalton.discordChannelsRefAgentMessagesAllowed', {
+        owner: ref.owner || '',
+      });
+    case 'ops_notify_target':
+      return t('settings:dalton.discordChannelsRefOpsNotifyTarget');
+    case 'ops_notify_unverified':
+      return t('settings:dalton.discordChannelsRefOpsNotifyUnverified');
+    default:
+      return ref.name || ref.kind;
+  }
+}
+
 function isVersionConflictError(err: unknown, code: string | null): boolean {
   if (code === 'version_conflict') return true;
   if (code !== null) return false;
@@ -240,7 +303,11 @@ export function DaltonDiscordChannelsCard() {
   const [editingAddr, setEditingAddr] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [removingChannelId, setRemovingChannelId] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [inUseByChannelId, setInUseByChannelId] = useState<
+    Record<string, DaltonDiscordChannelReference[]>
+  >({});
   const [testStates, setTestStates] = useState<Record<string, ChannelTestState>>({});
 
   const bindingsQuery = useQuery({
@@ -274,6 +341,7 @@ export function DaltonDiscordChannelsCard() {
   }
 
   const channels: DiscordChannelListItem[] = [];
+  const seenChatAddresses = new Set<string>();
   const registeredChannelIds = new Set<string>();
   let legacyBindingCount = 0;
 
@@ -292,13 +360,32 @@ export function DaltonDiscordChannelsCard() {
     }
     const cfgName = isPlainObject(cfg) && typeof cfg.name === 'string' ? cfg.name.trim() : '';
     const bindingName = typeof binding?.chat_name === 'string' ? binding.chat_name.trim() : '';
+    seenChatAddresses.add(addr);
     channels.push({
       chatAddress: addr,
       channelId,
-      name: cfgName || bindingName,
+      name: bindingName || cfgName,
       hasSharedBinding,
     });
   }
+
+  for (const [addr, binding] of bindingByAddr.entries()) {
+    if (seenChatAddresses.has(addr)) continue;
+    const match = DISCORD_CANONICAL_CHAT_KEY_RE.exec(addr);
+    if (!match || !isValidDiscordSnowflake(match[1])) continue;
+    const channelId = match[1];
+    registeredChannelIds.add(channelId);
+    const bindingName = typeof binding.chat_name === 'string' ? binding.chat_name.trim() : '';
+    seenChatAddresses.add(addr);
+    channels.push({
+      chatAddress: addr,
+      channelId,
+      name: bindingName,
+      hasSharedBinding: true,
+    });
+  }
+
+  const isOssMode = isAdminLoginUnavailable(identity);
 
   const canWriteChannels =
     identity.status === 'ready' && !identity.isConfirming && identity.isAdmin;
@@ -479,6 +566,95 @@ export function DaltonDiscordChannelsCard() {
     }
   };
 
+  const handleRemoveConfirm = async (item: DiscordChannelListItem) => {
+    const latest = identity.getLatestIdentity();
+    if (
+      latest.isConfirming ||
+      latest.status !== 'ready' ||
+      !latest.isAdmin ||
+      isAdminLoginUnavailable(latest)
+    ) {
+      return;
+    }
+    if (submitting || removingChannelId !== null || !bindingsQuery.data) return;
+
+    const displayTitle = item.name || t('dalton.discordChannels.unnamedChannel');
+    setNotice(null);
+    setInUseByChannelId((prev) => {
+      if (!(item.channelId in prev)) return prev;
+      const next = { ...prev };
+      delete next[item.channelId];
+      return next;
+    });
+    setRemovingChannelId(item.channelId);
+    try {
+      await mutateDaltonDiscordChannel({
+        action: 'remove',
+        channel_id: item.channelId,
+        version: currentVersion,
+      });
+      if (editingAddr === item.chatAddress) {
+        setEditingAddr(null);
+        setEditingName('');
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dalton.channelBindings() });
+      setNotice({
+        tone: 'success',
+        message: t('settings:dalton.discordChannelsRemoveSuccess', { name: displayTitle }),
+        testId: 'dalton-discord-channels-remove-success',
+      });
+    } catch (err: unknown) {
+      if (isForbiddenError(err)) {
+        void identity.revalidate();
+      }
+      const code = extractErrorCode(err);
+      const status = apiErrorStatus(err);
+      if (code === 'channel_in_use') {
+        const refs = extractChannelReferences(err);
+        if (refs.length > 0) {
+          setInUseByChannelId((prev) => ({ ...prev, [item.channelId]: refs }));
+        } else {
+          setNotice({
+            tone: 'warning',
+            message: formatChannelSettingsError(
+              err,
+              t('settings:dalton.discordChannelsInUseIntro'),
+            ),
+            testId: 'dalton-discord-channels-error',
+          });
+        }
+      } else if (code === 'channel_concurrent_update') {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.dalton.channelBindings() });
+        setNotice({
+          tone: 'warning',
+          message: t('settings:dalton.discordChannelsConcurrentUpdate'),
+          testId: 'dalton-discord-channels-concurrent-update',
+        });
+      } else if (code === 'not_found' || status === 404) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.dalton.channelBindings() });
+        setNotice({
+          tone: 'info',
+          message: t('settings:dalton.discordChannelsNotFound'),
+          testId: 'dalton-discord-channels-not-found',
+        });
+      } else if (isVersionConflictError(err, code)) {
+        setNotice({
+          tone: 'warning',
+          message: t('dalton.discordChannels.versionConflict'),
+          testId: 'dalton-discord-channels-version-conflict',
+        });
+      } else {
+        setNotice({
+          tone: 'error',
+          message: formatChannelSettingsError(err, t('dalton.discordChannels.saveFailed')),
+          testId: 'dalton-discord-channels-error',
+        });
+      }
+    } finally {
+      setRemovingChannelId(null);
+    }
+  };
+
   const handleSendTest = async (channelId: string) => {
     setTestStates((prev) => ({
       ...prev,
@@ -568,6 +744,15 @@ export function DaltonDiscordChannelsCard() {
             </Button>
           </form>
 
+          {isOssMode && (
+            <DaltonInlineNotice
+              tone="info"
+              testId="dalton-discord-channels-remove-login-required"
+            >
+              {t('settings:dalton.discordChannelsRemoveLoginRequired')}
+            </DaltonInlineNotice>
+          )}
+
           {notice && (
             <DaltonInlineNotice tone={notice.tone} testId={notice.testId}>
               {notice.message}
@@ -580,6 +765,8 @@ export function DaltonDiscordChannelsCard() {
           >
             {channels.map((item) => {
               const isEditing = editingAddr === item.chatAddress;
+              const isRemoving = removingChannelId === item.channelId;
+              const inUseRefs = inUseByChannelId[item.channelId];
               const displayTitle = item.name || t('dalton.discordChannels.unnamedChannel');
               const test = testStates[item.channelId];
               const target = `discord:channel:${item.channelId}`;
@@ -618,7 +805,7 @@ export function DaltonDiscordChannelsCard() {
                         variant="ghost"
                         size="sm"
                         className="h-8 gap-1 text-xs tap-target"
-                        disabled={submitting || !canWriteChannels}
+                        disabled={submitting || removingChannelId !== null || !canWriteChannels}
                         onClick={() => {
                           setEditingAddr(item.chatAddress);
                           setEditingName(item.name);
@@ -629,6 +816,33 @@ export function DaltonDiscordChannelsCard() {
                         <Pencil className="h-3.5 w-3.5" />
                         <span>{t('dalton.discordChannels.renameButton')}</span>
                       </Button>
+                      {!isOssMode && (
+                        <DaltonActionConfirmButton
+                          label={
+                            isRemoving
+                              ? t('settings:dalton.discordChannelsRemoving')
+                              : t('settings:dalton.discordChannelsRemoveButton')
+                          }
+                          ariaLabel={t('settings:dalton.discordChannelsRemoveAria', {
+                            name: displayTitle,
+                          })}
+                          confirmTitle={t('settings:dalton.discordChannelsRemoveTitle')}
+                          confirmMessage={t('settings:dalton.discordChannelsRemoveConfirm', {
+                            name: displayTitle,
+                            channelId: item.channelId,
+                          })}
+                          confirmLabel={t('settings:dalton.discordChannelsRemoveButton')}
+                          variant="ghost"
+                          tone="danger"
+                          size="sm"
+                          icon={<Trash2 className="h-3.5 w-3.5" />}
+                          className="h-8 gap-1 text-xs tap-target"
+                          busy={isRemoving}
+                          disabled={submitting || removingChannelId !== null || !canWriteChannels}
+                          onConfirm={() => handleRemoveConfirm(item)}
+                          testId={`dalton-discord-channel-remove-${item.channelId}`}
+                        />
+                      )}
                       {item.hasSharedBinding ? (
                         <DaltonStatusBadge
                           dot
@@ -691,6 +905,25 @@ export function DaltonDiscordChannelsCard() {
                         {t('dalton.common.cancel')}
                       </Button>
                     </div>
+                  )}
+                  {inUseRefs && inUseRefs.length > 0 && (
+                    <DaltonInlineNotice
+                      tone="warning"
+                      testId={`dalton-discord-channel-in-use-${item.channelId}`}
+                    >
+                      <div className="space-y-1">
+                        <p>{t('settings:dalton.discordChannelsInUseIntro')}</p>
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {inUseRefs.map((ref, idx) => (
+                            <li
+                              key={`${ref.kind}-${ref.automation_id ?? ref.job_key ?? ref.workspace ?? ref.route ?? ref.owner ?? idx}`}
+                            >
+                              {formatDiscordChannelReference(t, ref)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </DaltonInlineNotice>
                   )}
                   {test?.ok === true && (
                     <DaltonInlineNotice

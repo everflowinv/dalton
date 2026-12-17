@@ -1373,9 +1373,9 @@ settings:
     capability: channel_feishu
 
   - key: channels.discord.channels
-    stored_in: dalton_channel_user_settings.apps.discord.chats（团队 Discord 频道绑定）
+    stored_in: dalton_channel_chat_bindings（共享登记）与 dalton_channel_user_settings.apps.discord.chats（个人副本），通过 POST /api/v1/dalton/channels/discord-channels 单条 add / rename / remove 维护
     web_entry: 设置 → 团队管理 → 团队渠道与运维 → Discord 频道
-    cos: excluded:管理员专用团队 Discord 频道绑定配置
+    cos: excluded:管理员专用团队 Discord 频道登记管理（单条 add / rename / remove，其中 remove 要求管理员网页会话）
     profiles: [everflow]
     capability: channel_discord
 

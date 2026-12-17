@@ -45,9 +45,11 @@ from src.dalton.database.automation_reports import (
     resolve_report_card_targets,
 )
 from src.dalton.database.channel_gateway import (
+    _acquire_group_chat_lock,
     _verify_workspace_write_permission,
     bump_version_str,
     default_app_settings,
+    sort_group_chat_lock_keys,
 )
 from src.dalton.llm.model_prefs import (
     DALTON_NOTIFY_OVERRIDES_KEY,
@@ -700,14 +702,59 @@ async def sync_owner_group_chat_settings(
                     current_version = "v0"
                     apps = {}
 
-                changed = False
+                # Acquire Level 2 group locks and Level 6 shared binding row locks in unified
+                # sort_group_chat_lock_keys order, verifying every shared binding still exists.
+                normalized_bindings: list[tuple[str, str, str, Any]] = []
+                lock_pairs: list[tuple[str, str]] = []
                 for binding in bindings:
                     plat = str(binding.get("platform") or "").strip().lower()
                     chat_addr = str(binding.get("chat_address") or "").strip()
-                    chat_name = str(binding.get("chat_name") or "").strip() or chat_addr
-                    ws_id = binding.get("workspace_id")
                     if not plat or not chat_addr:
                         continue
+                    if not chat_addr.startswith(f"{plat}:"):
+                        chat_addr = f"{plat}:{chat_addr}"
+                    chat_name = str(binding.get("chat_name") or "").strip() or chat_addr
+                    ws_id = binding.get("workspace_id")
+                    normalized_bindings.append((plat, chat_addr, chat_name, ws_id))
+                    lock_pairs.append((plat, chat_addr))
+
+                ordered_lock_keys = sort_group_chat_lock_keys(lock_pairs)
+                for lock_plat, lock_addr in ordered_lock_keys:
+                    await _acquire_group_chat_lock(cur, lock_plat, lock_addr)
+
+                verified_bindings: dict[tuple[str, str], Mapping[str, Any]] = {}
+                for lock_plat, lock_addr in ordered_lock_keys:
+                    await cur.execute(
+                        """
+                        SELECT workspace_id, chat_name
+                        FROM dalton_channel_chat_bindings
+                        WHERE platform = %s AND chat_address = %s
+                        FOR UPDATE
+                        """,
+                        (lock_plat, lock_addr),
+                    )
+                    binding_row = await cur.fetchone()
+                    if binding_row is None:
+                        raise ReportDeliveryError(
+                            "该频道或群已移除，请刷新目标列表后重新选择。",
+                            code="conflict",
+                        )
+                    verified_bindings[(lock_plat, lock_addr)] = binding_row
+
+                changed = False
+                for plat, chat_addr, chat_name, ws_id in normalized_bindings:
+                    live_binding = verified_bindings.get((plat, chat_addr))
+                    live_name = (
+                        str(live_binding.get("chat_name") or "").strip()
+                        if isinstance(live_binding, Mapping)
+                        else ""
+                    )
+                    live_ws = (
+                        live_binding.get("workspace_id")
+                        if isinstance(live_binding, Mapping)
+                        and live_binding.get("workspace_id") is not None
+                        else ws_id
+                    )
                     plat_cfg = apps.get(plat)
                     if not isinstance(plat_cfg, dict):
                         plat_cfg = default_app_settings(plat)
@@ -719,9 +766,9 @@ async def sync_owner_group_chat_settings(
                         plat_cfg["chats"] = chats
                         changed = True
                     if chat_addr not in chats:
-                        norm_ws = str(ws_id).strip() if ws_id is not None else ""
+                        norm_ws = str(live_ws).strip() if live_ws is not None else ""
                         chats[chat_addr] = {
-                            "name": chat_name,
+                            "name": live_name or chat_name,
                             "workspace_id": norm_ws or None,
                         }
                         changed = True

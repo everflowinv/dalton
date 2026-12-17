@@ -3782,11 +3782,19 @@ async def test_sync_owner_group_chat_settings_always_includes_workspace_id() -> 
     from src.server.services.channel_settings import _App
 
     cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    cursor.fetchone.return_value = None
     executed: list[tuple[str, Any]] = []
+    live_bindings = {
+        ("discord", "discord:1481256083589697566"): {"workspace_id": None, "chat_name": "Reports"},
+        ("feishu", "feishu:oc_g1"): {"workspace_id": _WS_UUID, "chat_name": "Team"},
+    }
 
     async def _execute(sql: object, params: object = None) -> None:
-        executed.append((" ".join(str(sql).split()), params))
+        norm = " ".join(str(sql).split())
+        executed.append((norm, params))
+        if "FROM dalton_channel_chat_bindings" in norm and isinstance(params, tuple) and len(params) >= 2:
+            cursor.fetchone.return_value = live_bindings.get((str(params[0]), str(params[1])))
+        else:
+            cursor.fetchone.return_value = None
 
     cursor.execute.side_effect = _execute
 
@@ -3810,6 +3818,19 @@ async def test_sync_owner_group_chat_settings_always_includes_workspace_id() -> 
         ],
         conn=conn,
     )
+
+    # Verify unified GROUP_PLATFORMS lock order: feishu locked BEFORE discord even when discord passed first
+    group_locks = [
+        p[0]
+        for sql, p in executed
+        if "pg_advisory_xact_lock" in sql
+        and isinstance(p, tuple)
+        and str(p[0]).startswith("dalton_group_chat:")
+    ]
+    assert group_locks == [
+        "dalton_group_chat:feishu:feishu:oc_g1",
+        "dalton_group_chat:discord:discord:1481256083589697566",
+    ]
 
     inserts = [p for sql, p in executed if "INSERT INTO dalton_channel_user_settings" in sql]
     assert len(inserts) == 1

@@ -329,7 +329,7 @@ describe('DaltonDiscordChannelsCard', () => {
     h.isPm = true;
   });
 
-  it('renders registered Discord channels with name and ID only (no last-used or remove button)', async () => {
+  it('renders registered Discord channels with name, ID, test, rename, and remove controls (no last-used metadata)', async () => {
     h.fetchBindings.mockResolvedValueOnce(makeBindings());
 
     renderCard();
@@ -340,8 +340,8 @@ describe('DaltonDiscordChannelsCard', () => {
     expect(row).not.toHaveTextContent('lastUsedLabel');
     expect(row).not.toHaveTextContent('neverUsed');
     expect(
-      screen.queryByTestId('dalton-discord-channel-remove-1528743490555740230'),
-    ).not.toBeInTheDocument();
+      screen.getByTestId('dalton-discord-channel-remove-1528743490555740230'),
+    ).toBeInTheDocument();
     expect(
       screen.getByTestId('dalton-discord-channel-test-1528743490555740230'),
     ).toBeInTheDocument();
@@ -1103,5 +1103,267 @@ describe('DaltonDiscordChannelsCard', () => {
     expect(
       screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
     ).not.toHaveTextContent('后端中文总开关关闭原文');
+  });
+
+  it('merges shared chat_bindings with personal chats, prefers bindingName, preserves missingBindingBadge, and removes with confirmation', async () => {
+    const sharedOnlyId = '1528743490555740301';
+    const residualPersonalId = '1528743490555740302';
+    const bothId = '1528743490555740303';
+
+    h.fetchBindings.mockResolvedValue({
+      ...makeBindings(),
+      bindings: {
+        feishu: { platform: 'feishu', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+        discord: { platform: 'discord', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+        weixin: { platform: 'weixin', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+      },
+      settings: {
+        version: 'v1',
+        apps: {
+          discord: {
+            chats: {
+              [`discord:${residualPersonalId}`]: { workspace_id: null, name: 'Residual Only' },
+              [`discord:${bothId}`]: { workspace_id: null, name: 'Stale Local Name' },
+            },
+          },
+        },
+      },
+      chat_bindings: [
+        {
+          platform: 'discord',
+          chat_address: `discord:${sharedOnlyId}`,
+          chat_name: 'Admin A Shared Desk',
+          workspace_id: null,
+          bound_by_user_id: 'u-admin-a',
+          last_used_at: null,
+        },
+        {
+          platform: 'discord',
+          chat_address: `discord:${bothId}`,
+          chat_name: 'Authoritative Shared Name',
+          workspace_id: null,
+          bound_by_user_id: 'u-admin-a',
+          last_used_at: null,
+        },
+      ],
+    });
+    h.mutateDiscordChannel.mockResolvedValueOnce({
+      version: 'v1',
+      settings: {},
+      changes: [`discord.chats.discord:${sharedOnlyId}`],
+    });
+
+    renderCard();
+
+    // Shared-only channel is visible to Admin B with registeredBadge & enabled test button
+    const sharedRow = await screen.findByTestId(`dalton-discord-channel-row-${sharedOnlyId}`);
+    expect(sharedRow).toHaveTextContent('Admin A Shared Desk');
+    expect(screen.getByTestId(`dalton-discord-channel-test-${sharedOnlyId}`)).not.toBeDisabled();
+
+    // Authoritative shared bindingName takes precedence over stale personal cfgName
+    const bothRow = screen.getByTestId(`dalton-discord-channel-row-${bothId}`);
+    expect(bothRow).toHaveTextContent('Authoritative Shared Name');
+    expect(bothRow).not.toHaveTextContent('Stale Local Name');
+
+    // Residual personal-only channel preserves missingBindingBadge & disabled test button
+    const residualRow = screen.getByTestId(`dalton-discord-channel-row-${residualPersonalId}`);
+    expect(residualRow).toHaveTextContent('dalton.discordChannels.missingBindingBadge');
+    expect(screen.getByTestId(`dalton-discord-channel-test-${residualPersonalId}`)).toBeDisabled();
+
+    // Click Remove -> confirm dialog -> calls action='remove' with version='v1'
+    fireEvent.click(screen.getByTestId(`dalton-discord-channel-remove-${sharedOnlyId}`));
+    expect(h.mutateDiscordChannel).not.toHaveBeenCalled();
+
+    const confirmBtn = await screen.findByRole('button', {
+      name: 'settings:dalton.discordChannelsRemoveButton',
+    });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() =>
+      expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
+        action: 'remove',
+        channel_id: sharedOnlyId,
+        version: 'v1',
+      }),
+    );
+    expect(
+      await screen.findByTestId('dalton-discord-channels-remove-success'),
+    ).toBeInTheDocument();
+  });
+
+  it('renders inline 409 channel_in_use references (including ops_notify_unverified), channel_concurrent_update, and 404 not_found notices', async () => {
+    const channelId = '1528743490555740399';
+    h.fetchBindings.mockResolvedValue({
+      ...makeBindings(),
+      bindings: {
+        feishu: { platform: 'feishu', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+        discord: { platform: 'discord', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+        weixin: { platform: 'weixin', linked: false, platform_user_id: null, platform_username: null, updated_at: null },
+      },
+      settings: { version: 'v4', apps: {} },
+      chat_bindings: [
+        {
+          platform: 'discord',
+          chat_address: `discord:${channelId}`,
+          chat_name: 'Desk Alerts',
+          workspace_id: null,
+          bound_by_user_id: 'u-admin',
+          last_used_at: null,
+        },
+      ],
+    });
+
+    h.mutateDiscordChannel
+      .mockRejectedValueOnce(
+        new ApiError('Conflict', 'ERR_BAD_REQUEST', {
+          status: 409,
+          statusText: 'Conflict',
+          headers: {},
+          data: {
+            code: 'channel_in_use',
+            message: '运维通知目标未能核对',
+            references: [
+              { kind: 'company_automation', name: 'Sector Brief', automation_id: 'a-1' },
+              { kind: 'personal_automation', name: 'My Digest', owner: 'Alice', automation_id: 'a-2' },
+              { kind: 'data_task', name: 'Daily Macro', job_key: 'macro' },
+              { kind: 'personal_notify_route', owner: 'Alice', route: 'earnings' },
+              { kind: 'personal_preferred', owner: 'Alice' },
+              { kind: 'workspace_output', owner: 'Alice', workspace: 'Semi WS' },
+              { kind: 'agent_messages_allowed', owner: 'Alice' },
+              { kind: 'ops_notify_target' },
+              { kind: 'ops_notify_unverified' },
+            ],
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('Conflict', 'ERR_BAD_REQUEST', {
+          status: 409,
+          statusText: 'Conflict',
+          headers: {},
+          data: {
+            code: 'channel_concurrent_update',
+            message: '频道刚被更新，请重试。',
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('Not Found', 'ERR_BAD_REQUEST', {
+          status: 404,
+          statusText: 'Not Found',
+          headers: {},
+          data: {
+            code: 'not_found',
+            message: 'Discord channel is not registered.',
+          },
+        }),
+      );
+
+    renderCard();
+
+    // 1. 409 channel_in_use renders inline notice with all 9 reference kinds
+    fireEvent.click(await screen.findByTestId(`dalton-discord-channel-remove-${channelId}`));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'settings:dalton.discordChannelsRemoveButton' }),
+    );
+    const inUseNotice = await screen.findByTestId(`dalton-discord-channel-in-use-${channelId}`);
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsInUseIntro');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefCompanyAutomation');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefPersonalAutomation');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefDataTask');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefPersonalNotifyRoute');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefPersonalPreferred');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefWorkspaceOutput');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefAgentMessagesAllowed');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefOpsNotifyTarget');
+    expect(inUseNotice).toHaveTextContent('settings:dalton.discordChannelsRefOpsNotifyUnverified');
+
+    // 2. 409 channel_concurrent_update renders retry notice and clears stale inline notice
+    fireEvent.click(screen.getByTestId(`dalton-discord-channel-remove-${channelId}`));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'settings:dalton.discordChannelsRemoveButton' }),
+    );
+    const concNotice = await screen.findByTestId('dalton-discord-channels-concurrent-update');
+    expect(concNotice).toHaveTextContent('settings:dalton.discordChannelsConcurrentUpdate');
+    expect(
+      screen.queryByTestId(`dalton-discord-channel-in-use-${channelId}`),
+    ).not.toBeInTheDocument();
+
+    // 3. 404 not_found renders already-removed notice
+    fireEvent.click(screen.getByTestId(`dalton-discord-channel-remove-${channelId}`));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'settings:dalton.discordChannelsRemoveButton' }),
+    );
+    const notFoundNotice = await screen.findByTestId('dalton-discord-channels-not-found');
+    expect(notFoundNotice).toHaveTextContent('settings:dalton.discordChannelsNotFound');
+  });
+
+  it('ships all 19 Step 2 Discord channel removal locale keys in both zh-CN and en-US', async () => {
+    const [zhMod, enMod] = await Promise.all([
+      import('@/locales/settings/zh-CN.json'),
+      import('@/locales/settings/en-US.json'),
+    ]);
+    const zhDalton = zhMod.default.dalton as Record<string, unknown>;
+    const enDalton = enMod.default.dalton as Record<string, unknown>;
+    const requiredKeys = [
+      'discordChannelsRemoveButton',
+      'discordChannelsRemoving',
+      'discordChannelsRemoveAria',
+      'discordChannelsRemoveTitle',
+      'discordChannelsRemoveConfirm',
+      'discordChannelsRemoveSuccess',
+      'discordChannelsRemoveLoginRequired',
+      'discordChannelsNotFound',
+      'discordChannelsConcurrentUpdate',
+      'discordChannelsInUseIntro',
+      'discordChannelsRefCompanyAutomation',
+      'discordChannelsRefPersonalAutomation',
+      'discordChannelsRefDataTask',
+      'discordChannelsRefPersonalNotifyRoute',
+      'discordChannelsRefPersonalPreferred',
+      'discordChannelsRefWorkspaceOutput',
+      'discordChannelsRefAgentMessagesAllowed',
+      'discordChannelsRefOpsNotifyTarget',
+      'discordChannelsRefOpsNotifyUnverified',
+    ];
+    for (const key of requiredKeys) {
+      expect(typeof zhDalton[key]).toBe('string');
+      expect((zhDalton[key] as string).trim().length).toBeGreaterThan(0);
+      expect(typeof enDalton[key]).toBe('string');
+      expect((enDalton[key] as string).trim().length).toBeGreaterThan(0);
+      expect(enDalton[key] as string).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+
+  it('hides remove button and shows login notice in single-user oss mode while keeping remove for logged-in admin', async () => {
+    h.fetchBindings.mockResolvedValue(makeBindings());
+
+    // 1. Single-user oss mode: no remove button, login-required notice shown
+    h.isDaltonAuth = false;
+    h.isPm = true;
+    const { unmount } = renderCard();
+
+    expect(
+      await screen.findByTestId('dalton-discord-channel-row-1528743490555740230'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('dalton-discord-channel-remove-1528743490555740230'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('dalton-discord-channels-remove-login-required'),
+    ).toHaveTextContent('settings:dalton.discordChannelsRemoveLoginRequired');
+    unmount();
+
+    // 2. Login-mode admin: remove button shown, login-required notice absent
+    h.isDaltonAuth = true;
+    h.callerTier = 'admin';
+    renderCard();
+
+    expect(
+      await screen.findByTestId('dalton-discord-channel-remove-1528743490555740230'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('dalton-discord-channels-remove-login-required'),
+    ).not.toBeInTheDocument();
   });
 });

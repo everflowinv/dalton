@@ -19,6 +19,7 @@ export interface DaltonActionConfirmButtonProps {
   size?: 'sm' | 'default';
   icon?: ReactNode;
   className?: string;
+  ariaLabel?: string;
   testId?: string;
 }
 
@@ -41,6 +42,7 @@ export function DaltonActionConfirmButton({
   size = 'sm',
   icon,
   className,
+  ariaLabel,
   testId,
 }: DaltonActionConfirmButtonProps) {
   const { t } = useTranslation();
@@ -76,6 +78,7 @@ export function DaltonActionConfirmButton({
         size={size}
         disabled={disabled || busy}
         onClick={() => setConfirming(true)}
+        aria-label={ariaLabel}
         data-testid={testId}
         className={className ?? 'h-8 text-xs gap-1'}
       >

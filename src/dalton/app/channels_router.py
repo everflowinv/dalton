@@ -15,6 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -2306,6 +2307,9 @@ async def web_put_channel_settings_endpoint(
         return _handle_structured_http_error(exc)
 
 
+_discord_channel_optional_bearer = HTTPBearer(auto_error=False)
+
+
 @channels_router.post(
     "/discord-channels",
     dependencies=[Depends(require_capability_dep(CapabilityId.CHANNEL_DISCORD))],
@@ -2313,31 +2317,29 @@ async def web_put_channel_settings_endpoint(
 async def web_mutate_discord_channel_endpoint(
     body: DiscordChannelEntryRequest,
     user_id: CurrentUserId,
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        _discord_channel_optional_bearer
+    ),
 ) -> Any:
-    """Admin-only single-entry mutation (add/rename) for `apps.discord.chats`."""
+    """Admin-only single-entry mutation (add/rename/remove) for team Discord channels."""
     from src.dalton.auth_guards import raise_admin_required
+    from src.dalton.channels.discord import mutate_discord_team_channel
+    from src.dalton.deployment_credentials.auth import require_deployment_admin_session
 
+    cleaned_action = str(body.action or "").strip().lower()
+    if cleaned_action == "remove":
+        user_id = await require_deployment_admin_session(request, credentials)
     tier = await get_user_tier(user_id)
     if tier != "admin":
         raise_admin_required("Only admin users can manage Discord channels.")
-    cleaned_action = str(body.action or "").strip().lower()
-    if cleaned_action == "remove":
-        return JSONResponse(
-            status_code=400,
-            content={
-                "code": "unsupported_action",
-                "message": "本版不支持在此移除 Discord 频道",
-            },
-        )
     try:
-        return await update_user_channel_settings(
+        return await mutate_discord_team_channel(
             user_id=user_id,
+            action=cleaned_action,
+            channel_id=body.channel_id,
             version=body.version,
-            discord_channel_entry={
-                "action": cleaned_action,
-                "channel_id": body.channel_id,
-                "name": body.name,
-            },
+            name=body.name,
         )
     except HTTPException as exc:
         return _handle_structured_http_error(exc)

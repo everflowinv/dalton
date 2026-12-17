@@ -963,10 +963,12 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
         "_authorize_saved_report_in_tx",
         create_autospec(dtn_db._authorize_saved_report_in_tx, return_value=None),
     )
+    from src.dalton.channels import discord as discord_pkg
+
     group_ok = create_autospec(dtn_db._verify_group_target_deliverable, return_value=(True, None, None))
     monkeypatch.setattr(dtn_db, "_verify_group_target_deliverable", group_ok)
-    channel_ok = create_autospec(dtn_db.verify_discord_channel_is_guild_text, return_value=(True, None))
-    monkeypatch.setattr(dtn_db, "verify_discord_channel_is_guild_text", channel_ok)
+    channel_ok = create_autospec(discord_pkg.verify_discord_channel_is_guild_text, return_value=(True, None))
+    monkeypatch.setattr(discord_pkg, "verify_discord_channel_is_guild_text", channel_ok)
     monkeypatch.setattr(
         dtn_db,
         "evaluate_user_notify_eligibility",
@@ -1049,3 +1051,100 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
         delivery_target=extra_channel,
     )
     assert "副本正文" not in [item.text for item in extra_plan.items]
+
+
+@pytest.mark.asyncio
+async def test_discord_mirror_continues_after_team_channel_removed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Step 2 Test Point 5: Removing a Discord channel from team channel registration does not
+    block an independent ``discord_mirror`` data task (e.g. ``us-etf-monthly-flows``)."""
+    from src.dalton.channels import discord as discord_pkg
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.data_jobs.manifest import discord_mirror_snapshot
+    from tests.unit.dalton.conftest import wire_db_roster_doubles
+
+    snapshot_rel = discord_mirror_snapshot("us-etf-monthly-flows")
+    assert snapshot_rel
+    channel_id = "1481256083589697566"
+    discord_target = f"discord:channel:{channel_id}"
+
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
+    monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-batch4")
+    wire_db_roster_doubles(
+        monkeypatch,
+        roles_by_id={"pm-batch4": "admin"},
+        holder_user_id="pm-batch4",
+        patch_members_db=False,
+    )
+    monkeypatch.setattr(
+        dtn_db,
+        "_authorize_saved_report_in_tx",
+        create_autospec(dtn_db._authorize_saved_report_in_tx, return_value=None),
+    )
+    # Simulate channel removed from both dalton_channel_chat_bindings and apps.discord.chats
+    group_denied = create_autospec(
+        dtn_db._verify_group_target_deliverable,
+        return_value=(False, "Group chat is not bound in channel settings.", None),
+    )
+    monkeypatch.setattr(dtn_db, "_verify_group_target_deliverable", group_denied)
+    channel_ok = create_autospec(
+        discord_pkg.verify_discord_channel_is_guild_text,
+        return_value=(True, None),
+    )
+    monkeypatch.setattr(discord_pkg, "verify_discord_channel_is_guild_text", channel_ok)
+    monkeypatch.setattr(
+        dtn_db,
+        "evaluate_user_notify_eligibility",
+        create_autospec(dtn_db.evaluate_user_notify_eligibility, return_value=(True, None, [])),
+    )
+
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
+    snapshot = path_map.backend_run_artifacts_dir(RUN_ID) / snapshot_rel
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(
+        json.dumps(
+            {
+                "skipped": False,
+                "messages": ["ETF 独立镜像正文"],
+                "targets": [discord_target],
+                "images": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
+    run_row = {
+        "run_id": RUN_ID,
+        "job_key": "us-etf-monthly-flows",
+        "status": "succeeded",
+        "notify_status": "pending_dispatch",
+        "outbox_payload": {"text": "主消息"},
+        "log_tail": None,
+        "def_job_key": "us-etf-monthly-flows",
+        "task_enabled": True,
+        "task_notify_enabled": True,
+    }
+
+    async def _execute(sql: object, _params: object = None) -> None:
+        norm = " ".join(str(sql).split())
+        cursor.fetchone.return_value = run_row if "FROM dalton_data_task_runs" in norm else None
+
+    cursor.execute.side_effect = _execute
+
+    auth = await dtn_db._authorize_run_and_target_in_tx(
+        cursor,
+        object(),
+        run_id=RUN_ID,
+        target=discord_target,
+        path_map=path_map,
+    )
+    assert auth.allowed is True
+    assert auth.platform == "discord"
+    assert auth.recipient_id == channel_id
+    assert auth.plan is not None
+    assert [item.text for item in auth.plan.items] == ["ETF 独立镜像正文"]
+    channel_ok.assert_awaited_once_with(channel_id)
+    group_denied.assert_not_awaited()

@@ -12,7 +12,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 import json
 import logging
-import re
 import time
 from typing import Any, Literal
 from uuid import uuid4
@@ -62,18 +61,6 @@ from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
 
-DISCORD_SNOWFLAKE_RE = re.compile(r"^[0-9]{5,32}$")
-DISCORD_CHANNEL_SNOWFLAKE_RE = re.compile(r"^[0-9]{17,20}$")
-DISCORD_MAX_SNOWFLAKE_INT = (1 << 64) - 1
-
-
-def is_valid_discord_channel_snowflake(raw: str | None) -> bool:
-    """True when ``raw`` is a 17-20 digit Discord snowflake strictly below 2^64."""
-    cleaned = str(raw or "").strip()
-    if not DISCORD_CHANNEL_SNOWFLAKE_RE.fullmatch(cleaned):
-        return False
-    return int(cleaned) <= DISCORD_MAX_SNOWFLAKE_INT
-
 
 @dataclass(frozen=True)
 class AuthorizedDataTaskTarget:
@@ -120,73 +107,6 @@ def build_data_task_item_delivery_key(
             f":{cleaned_scope}:item:{int(item_index)}"
         )
     return f"data_task:{norm_run_id}:{cleaned_platform}:{cleaned_recipient}:item:{int(item_index)}"
-
-
-def discord_channel_is_guild_text(channel: Mapping[str, Any] | None) -> bool:
-    """True only for a guild text channel (type 0) or announcement channel (type 5).
-
-    DM (type 1), group DM (type 3), threads, and a missing ``guild_id`` are rejected.
-    """
-    if not isinstance(channel, Mapping):
-        return False
-    raw_type = channel.get("type")
-    if isinstance(raw_type, bool) or not isinstance(raw_type, int):
-        return False
-    guild_id = str(channel.get("guild_id") or "").strip()
-    return raw_type in (0, 5) and bool(guild_id)
-
-
-def _fetch_discord_channel_sync(channel_id: str, token: str) -> dict[str, Any]:
-    import urllib.request
-
-    url = f"https://discord.com/api/v10/channels/{channel_id}"
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": f"Bot {token}",
-            "User-Agent": "DaltonDataTasks",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("discord channel payload is not an object")
-    return payload
-
-
-async def lookup_discord_guild_text_channel(
-    channel_id: str,
-) -> tuple[bool, str | None, str | None]:
-    """Check a ``discord:channel:`` id and return ``(ok, err, channel_name)`` in one lookup.
-
-    The gateway holds ``DALTON_DISCORD_BOT_TOKEN`` and checks the same rule in
-    ``checkTargetLive`` before every send. When the backend has no token, this
-    returns ``(True, None, None)`` so authorization is not failed closed ahead of that check.
-    """
-    from src.dalton.deployment_credentials import get_credential_group
-
-    discord_group = get_credential_group("discord_bot")
-    token = discord_group.values.get("DALTON_DISCORD_BOT_TOKEN", "").strip()
-    if not token:
-        return True, None, None
-    cleaned_id = str(channel_id or "").strip()
-    if not DISCORD_SNOWFLAKE_RE.match(cleaned_id):
-        return False, "Discord channel id is not a snowflake.", None
-    try:
-        payload = await asyncio.to_thread(_fetch_discord_channel_sync, cleaned_id, token)
-    except Exception as exc:
-        logger.warning("Discord channel lookup failed for %s: %s", cleaned_id, exc)
-        return False, "Discord channel lookup failed.", None
-    if discord_channel_is_guild_text(payload):
-        raw_name = str(payload.get("name") or "").strip()
-        return True, None, raw_name or None
-    return False, "Discord channel target must be a guild text channel.", None
-
-
-async def verify_discord_channel_is_guild_text(channel_id: str) -> tuple[bool, str | None]:
-    """Check a ``discord:channel:`` id when this process has the bot token."""
-    ok, err, _name = await lookup_discord_guild_text_channel(channel_id)
-    return ok, err
 
 
 def _requested_target_is_snapshotted_discord_mirror(
@@ -795,6 +715,8 @@ async def _authorize_run_and_target_in_tx(
         # Discord channel targets are guild text channels, not Feishu group bindings.
         # Personal Discord targets stay on the DM branch above.
         if platform == "discord":
+            from src.dalton.channels.discord import verify_discord_channel_is_guild_text
+
             ok_channel, channel_err = await verify_discord_channel_is_guild_text(raw_ident)
             if not ok_channel:
                 return AuthorizedDataTaskTarget(

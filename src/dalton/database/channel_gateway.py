@@ -8,7 +8,7 @@ Global lock order across transactions (strictly ascending, zero exceptions, §2.
 - Level 0a: `dalton_user_roles` (sorted `user_id` `FOR UPDATE`) -> `dalton_credential_holder` (`FOR SHARE`)
 - Level 0b: `dalton_channel_gateway_lease` (`FOR UPDATE` for acquire/heartbeat/release; `FOR SHARE` for all gateway writes + `recover`) -> per-message / per-delivery advisory lock (`dalton_inbound:<platform>:<message_id>`, `dalton_delivery:<delivery_key>`); per updated §2.1 (8), `record_channel_inbound_progress` (`update_inbound_progress`) acquires the single-message `dalton_inbound` / `dalton_thread_platform` advisory lock(s) before calling `verify_gateway_epoch_in_tx` (lease `FOR SHARE`).
 - Level 1: Personal settings advisory + row locks (`dalton_user_settings:<user_id>`, `dalton_channel_user_settings` `FOR UPDATE`; sorted by `user_id` when locking multiple users)
-- Level 2: Group chat advisory locks (`_acquire_group_chat_lock`; sorted by `platform`, `chat_address`) -> bot topic advisory lock (`_acquire_bot_topic_lock`, Level 2b; always acquired BEFORE Level 6 `dalton_channel_session_generations` in I-1, I-6, and I-7)
+- Level 2: Group chat advisory locks (`_acquire_group_chat_lock`; ordered via `sort_group_chat_lock_keys`: `GROUP_PLATFORMS` position first, then `chat_address` ascending) -> bot topic advisory lock (`_acquire_bot_topic_lock`, Level 2b; always acquired BEFORE Level 6 `dalton_channel_session_generations` in I-1, I-6, and I-7)
 - Level 3: Weixin accounts & occupation locks:
   - 3a: `dalton_channel_weixin_accounts` (sorted `account_id`: `FOR UPDATE` on mutations, `FOR NO KEY UPDATE` on active fast paths)
   - 3b: `dalton_weixin_bot:<bot_id>` -> sorted `dalton_weixin_ilink_user:<wx_uid>` advisory locks
@@ -22,7 +22,7 @@ Global lock order across transactions (strictly ascending, zero exceptions, §2.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -1038,6 +1038,36 @@ async def _verify_workspace_write_permission(
     return True, None, ws_row
 
 
+def sort_group_chat_lock_keys(
+    keys: Iterable[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Return deduplicated ``(platform, chat_address)`` pairs sorted in unified Level-2/6 lock order.
+
+    Order: platform position in ``GROUP_PLATFORMS`` first (unknown platforms last by name),
+    then ``chat_address`` ascending. Shared across report save, full-settings save, and
+    Discord team channel mutations so cross-platform locks never invert.
+    """
+    normalized: set[tuple[str, str]] = set()
+    for raw_plat, raw_addr in keys:
+        plat = str(raw_plat or "").strip().lower()
+        addr = str(raw_addr or "").strip()
+        if not plat or not addr:
+            continue
+        if not addr.startswith(f"{plat}:"):
+            addr = f"{plat}:{addr}"
+        normalized.add((plat, addr))
+    return sorted(
+        normalized,
+        key=lambda pair: (
+            GROUP_PLATFORMS.index(pair[0])
+            if pair[0] in GROUP_PLATFORMS
+            else len(GROUP_PLATFORMS),
+            pair[0],
+            pair[1],
+        ),
+    )
+
+
 async def _acquire_group_chat_lock(
     cur: Any, platform: str, chat_address: str
 ) -> None:
@@ -1050,6 +1080,56 @@ async def _acquire_group_chat_lock(
         "SELECT pg_advisory_xact_lock(hashtext(%s))",
         (f"dalton_group_chat:{cleaned_plat}:{cleaned_addr}",),
     )
+
+
+async def upsert_group_chat_binding_in_tx(
+    cur: Any,
+    *,
+    platform: str,
+    chat_address: str,
+    chat_name: str | None,
+    workspace_id: str | None,
+    bound_by_user_id: str,
+    existing_binding: Mapping[str, Any] | None = None,
+) -> bool:
+    """Insert or update one ``dalton_channel_chat_bindings`` row inside an active transaction.
+
+    Single source of truth for empty-name preservation (``COALESCE``), workspace updates,
+    and ``bound_by_user_id`` ownership transfer (only when ``workspace_id`` changes).
+    Returns ``False`` when ``existing_binding`` already matches and no write is needed.
+    """
+    if existing_binding is not None:
+        prev_ws_id = (
+            normalize_uuid(existing_binding["workspace_id"])
+            if existing_binding.get("workspace_id")
+            else None
+        )
+        prev_chat_name = str(existing_binding.get("chat_name") or "").strip() or None
+        if workspace_id == prev_ws_id and (
+            chat_name is None or chat_name == prev_chat_name
+        ):
+            return False
+
+    await cur.execute(
+        """
+        INSERT INTO dalton_channel_chat_bindings (
+            platform, chat_address, chat_name, workspace_id,
+            bound_by_user_id, updated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, NOW())
+        ON CONFLICT (platform, chat_address) DO UPDATE SET
+            workspace_id = EXCLUDED.workspace_id,
+            chat_name = COALESCE(EXCLUDED.chat_name, dalton_channel_chat_bindings.chat_name),
+            bound_by_user_id = CASE
+                WHEN dalton_channel_chat_bindings.workspace_id IS DISTINCT FROM EXCLUDED.workspace_id
+                THEN EXCLUDED.bound_by_user_id
+                ELSE dalton_channel_chat_bindings.bound_by_user_id
+            END,
+            updated_at = NOW()
+        """,
+        (platform, chat_address, chat_name, workspace_id, bound_by_user_id),
+    )
+    return True
 
 
 async def _user_can_manage_or_view_group_chat(
@@ -8578,184 +8658,39 @@ def _normalize_dm_target_address(platform: str, address: str | None) -> str:
     return cleaned
 
 
-_DISCORD_CHANNEL_ID_ENTRY_RE = re.compile(r"^[0-9]{17,20}$")
-_DISCORD_MAX_SNOWFLAKE_INT = (1 << 64) - 1
-_DISCORD_CANONICAL_CHAT_ADDR_RE = re.compile(r"^discord:([0-9]+)$")
-
-
-def _is_valid_discord_channel_id(raw: str | None) -> bool:
-    cleaned = str(raw or "").strip()
-    if not _DISCORD_CHANNEL_ID_ENTRY_RE.fullmatch(cleaned):
-        return False
-    return int(cleaned) <= _DISCORD_MAX_SNOWFLAKE_INT
-
-
-async def _find_discord_channel_references(
-    cur: Any,
+def resolve_automation_delivery_entry(
+    entry_str: str,
     *,
-    channel_id: str,
-    discord_cfg: dict[str, Any] | None,
-    user_id: str | None = None,
-) -> list[dict[str, str]]:
-    """Return active report/routing references to Discord ``channel_id`` (excluding data tasks)."""
-    cleaned_id = str(channel_id or "").strip()
-    chat_addr = f"discord:{cleaned_id}"
-    channel_target = f"discord:channel:{cleaned_id}"
-    match_targets = {chat_addr, channel_target}
-    refs: list[dict[str, str]] = []
+    apps_cfg: Mapping[str, Any] | None,
+    delivery_workspace_id: str | None = None,
+) -> tuple[str, str]:
+    """Resolve one ``delivery_config.methods`` entry to ``(platform, address)``.
 
-    await cur.execute(
-        """
-        SELECT automation_id::text AS automation_id, name, metadata
-        FROM automations
-        WHERE deleted_at IS NULL
-          AND metadata ? 'report_profile'
-        ORDER BY name ASC, automation_id ASC
-        """
-    )
-    for auto_row in await cur.fetchall():
-        meta = auto_row.get("metadata")
-        rp = meta.get("report_profile") if isinstance(meta, dict) else None
-        if not isinstance(rp, dict):
-            continue
-        auto_id = str(auto_row.get("automation_id") or "")
-        auto_name = str(auto_row.get("name") or auto_id).strip() or auto_id
-        for rp_key, rp_val in rp.items():
-            if not isinstance(rp_val, list):
-                continue
-            if any(str(item or "").strip() in match_targets for item in rp_val):
-                refs.append(
-                    {
-                        "kind": "automation_report_profile",
-                        "name": auto_name,
-                        "field": f"report_profile.{rp_key}",
-                        "automation_id": auto_id,
-                    }
-                )
-
-    auto_out = (
-        discord_cfg.get("automation_output")
-        if isinstance(discord_cfg, dict)
-        else None
-    )
-    preferred_addr = (
-        str(discord_cfg.get("preferred") or "").strip()
-        if isinstance(discord_cfg, dict)
-        else ""
-    )
-    preferred_matches = preferred_addr in match_targets
-
-    await cur.execute(
-        """
-        SELECT automation_id::text AS automation_id, user_id, workspace_id::text AS workspace_id, name, delivery_config
-        FROM automations
-        WHERE deleted_at IS NULL
-          AND delivery_config ? 'methods'
-        ORDER BY name ASC, automation_id ASC
-        """
-    )
-    for auto_row in await cur.fetchall():
-        raw_dc = auto_row.get("delivery_config")
-        methods = raw_dc.get("methods") if isinstance(raw_dc, dict) else None
-        if not isinstance(methods, list):
-            continue
-        cleaned_methods = [
-            str(item or "").strip() for item in methods if str(item or "").strip()
-        ]
-        if not cleaned_methods:
-            continue
-        auto_id = str(auto_row.get("automation_id") or "")
-        auto_name = str(auto_row.get("name") or auto_id).strip() or auto_id
-        if any(item in match_targets for item in cleaned_methods):
-            refs.append(
-                {
-                    "kind": "automation_delivery_config",
-                    "name": auto_name,
-                    "field": "delivery_config.methods",
-                    "automation_id": auto_id,
-                }
-            )
-        elif (
-            preferred_matches
-            and user_id is not None
-            and str(auto_row.get("user_id") or "").strip() == str(user_id).strip()
-            and any(item.lower() == "discord" for item in cleaned_methods)
-        ):
-            from src.server.database.home_workspace import is_home_id
-
-            auto_ws = (
-                normalize_uuid(auto_row.get("workspace_id"))
-                or str(auto_row.get("workspace_id") or "").strip()
-            )
-            is_home_auto = not auto_ws or is_home_id(user_id, auto_ws)
-            ws_override = (
-                str(auto_out.get(auto_ws) or "").strip()
-                if not is_home_auto and isinstance(auto_out, dict)
-                else ""
-            )
-            if not ws_override or ws_override in match_targets:
-                refs.append(
-                    {
-                        "kind": "automation_delivery_config",
-                        "name": auto_name,
-                        "field": "delivery_config.methods",
-                        "automation_id": auto_id,
-                    }
-                )
-    if isinstance(auto_out, dict):
-        matched_ws_keys = [
-            str(ws_key).strip()
-            for ws_key, target_val in auto_out.items()
-            if str(target_val or "").strip() in match_targets
-        ]
-        if matched_ws_keys:
-            ws_name_by_id: dict[str, str] = {}
-            valid_uuids = [
-                norm for k in matched_ws_keys if (norm := normalize_uuid(k))
-            ]
-            if valid_uuids:
-                await cur.execute(
-                    """
-                    SELECT workspace_id::text AS workspace_id, name
-                    FROM workspaces
-                    WHERE workspace_id = ANY(%s::uuid[])
-                    """,
-                    (valid_uuids,),
-                )
-                for ws_row in await cur.fetchall():
-                    wid = normalize_uuid(ws_row.get("workspace_id")) or str(
-                        ws_row.get("workspace_id") or ""
-                    )
-                    wname = str(ws_row.get("name") or "").strip()
-                    if wid and wname:
-                        ws_name_by_id[wid] = wname
-            for ws_key in matched_ws_keys:
-                norm_ws = normalize_uuid(ws_key) or ws_key
-                refs.append(
-                    {
-                        "kind": "automation_output",
-                        "name": ws_name_by_id.get(norm_ws, norm_ws),
-                        "field": "automation_output",
-                        "workspace_id": norm_ws,
-                    }
-                )
-
-    agent_msgs = (
-        discord_cfg.get("agent_messages") if isinstance(discord_cfg, dict) else None
-    )
-    allowed_list = agent_msgs.get("allowed") if isinstance(agent_msgs, dict) else None
-    if isinstance(allowed_list, list) and any(
-        str(item or "").strip() in match_targets for item in allowed_list
-    ):
-        refs.append(
-            {
-                "kind": "agent_messages_allowed",
-                "name": "Discord",
-                "field": "agent_messages.allowed",
-            }
+    Shared between ``I-8`` (``register_automation_run``) and Discord team-channel
+    reference scanning so bare platform entries (e.g. ``"discord"``) resolve via
+    ``automation_output[delivery_workspace_id] -> preferred -> <platform>:@me``.
+    """
+    cleaned = str(entry_str or "").strip()
+    if ":" not in cleaned:
+        plat = cleaned.lower()
+        app_obj = apps_cfg.get(plat) if isinstance(apps_cfg, Mapping) else None
+        auto_out = (
+            app_obj.get("automation_output")
+            if isinstance(app_obj, Mapping)
+            else None
         )
-
-    return refs
+        resolved_addr = (
+            auto_out.get(delivery_workspace_id)
+            if delivery_workspace_id and isinstance(auto_out, Mapping)
+            else None
+        )
+        if not resolved_addr and isinstance(app_obj, Mapping):
+            resolved_addr = app_obj.get("preferred")
+        if not resolved_addr:
+            resolved_addr = f"{plat}:@me"
+        return plat, str(resolved_addr).strip()
+    plat = cleaned.split(":", 1)[0].strip().lower()
+    return plat, cleaned
 
 
 async def update_user_channel_settings(
@@ -8764,7 +8699,6 @@ async def update_user_channel_settings(
     version: str | None = None,
     settings: dict[str, Any] | None = None,
     automation_output_update: dict[str, Any] | None = None,
-    discord_channel_entry: dict[str, Any] | None = None,
     conn: Any = None,
 ) -> dict[str, Any]:
     """I-5: Validate and save `dalton_channel_user_settings`, syncing `dalton_channel_chat_bindings` and group generations."""
@@ -8776,7 +8710,6 @@ async def update_user_channel_settings(
             version=version,
             settings=settings,
             automation_output_update=automation_output_update,
-            discord_channel_entry=discord_channel_entry,
             conn=attempt_conn,
         ),
     )
@@ -8788,7 +8721,6 @@ async def _update_user_channel_settings_once(
     version: str | None = None,
     settings: dict[str, Any] | None = None,
     automation_output_update: dict[str, Any] | None = None,
-    discord_channel_entry: dict[str, Any] | None = None,
     conn: Any = None,
 ) -> dict[str, Any]:
     cleaned_uid = str(user_id or "").strip()
@@ -8840,182 +8772,12 @@ async def _update_user_channel_settings_once(
                         p: default_app_settings(p) for p in sorted(linked)
                     }
 
-                skip_full_app_validation = False
-                force_sync_discord_addrs: set[str] = set()
                 validated_apps: dict[str, Any] = {}
                 preserved_hidden_weixin: Any = None
                 has_preserved_hidden_weixin = False
 
-                if discord_channel_entry is not None and settings is None:
-                    entry_action = (
-                        str(discord_channel_entry.get("action") or "").strip().lower()
-                    )
-                    if entry_action == "remove":
-                        raise HTTPException(
-                            status_code=400,
-                            detail={
-                                "code": "unsupported_action",
-                                "message": "本版不支持在此移除 Discord 频道",
-                            },
-                        )
-                    if entry_action not in ("add", "rename"):
-                        raise HTTPException(
-                            status_code=400,
-                            detail={
-                                "code": "invalid",
-                                "message": f"Unsupported Discord channel action: {entry_action!r}",
-                            },
-                        )
-                    if not isinstance(version, str) or not version.strip():
-                        raise HTTPException(
-                            status_code=422,
-                            detail="version is required.",
-                        )
-                    entry_channel_id = str(
-                        discord_channel_entry.get("channel_id") or ""
-                    ).strip()
-                    if not _is_valid_discord_channel_id(entry_channel_id):
-                        raise HTTPException(
-                            status_code=422,
-                            detail="Discord channel ID must be a 17-20 digit snowflake below 2^64.",
-                        )
-                    raw_name = discord_channel_entry.get("name")
-                    cleaned_name = (
-                        str(raw_name).strip() if isinstance(raw_name, str) else ""
-                    )
-                    if len(cleaned_name) > 255:
-                        raise HTTPException(
-                            status_code=422,
-                            detail="Channel display name must be 255 characters or fewer.",
-                        )
-                    if str(version) != current_version:
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "code": "version_conflict",
-                                "message": f"Channel settings version conflict: expected {current_version}, got {version}.",
-                            },
-                        )
-                    candidate_apps = json.loads(json.dumps(current_apps))
-                    discord_cfg = candidate_apps.get("discord")
-                    if not isinstance(discord_cfg, dict):
-                        discord_cfg = default_app_settings("discord")
-                        candidate_apps["discord"] = discord_cfg
-                    chats_map = discord_cfg.get("chats")
-                    if not isinstance(chats_map, dict):
-                        chats_map = {}
-                        discord_cfg["chats"] = chats_map
-                    chat_addr = f"discord:{entry_channel_id}"
-                    if entry_action == "add":
-                        if chat_addr in chats_map:
-                            await cur.execute(
-                                """
-                                SELECT 1 FROM dalton_channel_chat_bindings
-                                WHERE platform = %s AND chat_address = %s
-                                """,
-                                ("discord", chat_addr),
-                            )
-                            has_shared_binding = (await cur.fetchone()) is not None
-                            if has_shared_binding:
-                                raise HTTPException(
-                                    status_code=400,
-                                    detail={
-                                        "code": "invalid",
-                                        "message": "This Discord channel is already registered.",
-                                        "problems": [
-                                            {
-                                                "field": _field("discord", "chats", chat_addr),
-                                                "message": "This Discord channel is already registered.",
-                                            }
-                                        ],
-                                    },
-                                )
-                            existing_entry = chats_map.get(chat_addr)
-                            restored_entry = (
-                                dict(existing_entry)
-                                if isinstance(existing_entry, dict)
-                                else {}
-                            )
-                            raw_existing_ws = restored_entry.get("workspace_id")
-                            existing_ws = (
-                                (
-                                    normalize_uuid(raw_existing_ws)
-                                    or str(raw_existing_ws).strip()
-                                )
-                                if raw_existing_ws is not None
-                                and str(raw_existing_ws).strip()
-                                else None
-                            )
-                            if existing_ws is not None:
-                                ws_ok, ws_err, ws_row = await _verify_workspace_write_permission(
-                                    cur,
-                                    existing_ws,
-                                    cleaned_uid,
-                                    conn=owned_conn,
-                                )
-                                if ws_row is None:
-                                    # The workspace is gone: the restored entry binds nothing.
-                                    existing_ws = None
-                                elif not ws_ok:
-                                    # Refuse rather than drop a live workspace binding: clearing
-                                    # it would lift that workspace's write check on delivery, and
-                                    # a transient permission-lookup failure must not do that.
-                                    raise HTTPException(
-                                        status_code=403,
-                                        detail={
-                                            "code": ws_err or "workspace_write_denied",
-                                            "message": "This channel is bound to a workspace you cannot write to.",
-                                        },
-                                    )
-                            restored_entry["workspace_id"] = existing_ws
-                            if cleaned_name:
-                                restored_entry["name"] = cleaned_name
-                            chats_map[chat_addr] = restored_entry
-                            force_sync_discord_addrs.add(chat_addr)
-                        else:
-                            new_entry: dict[str, Any] = {"workspace_id": None}
-                            if cleaned_name:
-                                new_entry["name"] = cleaned_name
-                            chats_map[chat_addr] = new_entry
-                    else:  # rename
-                        if chat_addr not in chats_map:
-                            raise HTTPException(
-                                status_code=404,
-                                detail={
-                                    "code": "not_found",
-                                    "message": "Discord channel is not registered.",
-                                },
-                            )
-                        if not cleaned_name:
-                            raise HTTPException(
-                                status_code=400,
-                                detail={
-                                    "code": "invalid",
-                                    "message": "Channel name is required.",
-                                    "problems": [
-                                        {
-                                            "field": _field(
-                                                "discord", "chats", chat_addr, "name"
-                                            ),
-                                            "message": "Channel name is required.",
-                                        }
-                                    ],
-                                },
-                            )
-                        existing_entry = chats_map.get(chat_addr)
-                        existing_dict = (
-                            dict(existing_entry)
-                            if isinstance(existing_entry, dict)
-                            else {}
-                        )
-                        if "workspace_id" not in existing_dict:
-                            existing_dict["workspace_id"] = None
-                        existing_dict["name"] = cleaned_name
-                        chats_map[chat_addr] = existing_dict
-                    validated_apps = candidate_apps
-                    skip_full_app_validation = True
                 # Handle single-workspace automation_output update (`PUT /agent/automation-output`)
-                elif automation_output_update is not None and settings is None:
+                if automation_output_update is not None and settings is None:
                     upd_ws = str(
                         automation_output_update.get("workspace_id") or ""
                     ).strip()
@@ -9073,52 +8835,39 @@ async def _update_user_channel_settings_once(
                             has_preserved_hidden_weixin = True
                     expected_version = version
 
-                if not skip_full_app_validation:
-                    if (
-                        expected_version is not None
-                        and str(expected_version) != current_version
-                    ):
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "code": "version_conflict",
-                                "message": f"Channel settings version conflict: expected {current_version}, got {expected_version}.",
-                            },
-                        )
+                if (
+                    expected_version is not None
+                    and str(expected_version) != current_version
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "version_conflict",
+                            "message": f"Channel settings version conflict: expected {current_version}, got {expected_version}.",
+                        },
+                    )
 
-                    # Validate schema and collect all problems with {"field": ..., "message": ...}
-                    problems: list[dict[str, str]] = []
-                    referenced_ws_ids: list[tuple[str, str]] = []
+                # Validate schema and collect all problems with {"field": ..., "message": ...}
+                problems: list[dict[str, str]] = []
+                referenced_ws_ids: list[tuple[str, str]] = []
 
-                    for key, raw_app in target_settings.items():
-                        if key == "default":
-                            try:
-                                b_model = _Binding.model_validate(raw_app)
-                                validated_apps[key] = {
-                                    "workspace_id": (
-                                        normalize_uuid(b_model.workspace_id)
-                                        or b_model.workspace_id
-                                        if b_model.workspace_id is not None
-                                        else None
-                                    ),
-                                    **(b_model.model_extra or {}),
-                                }
-                                if b_model.workspace_id is not None:
-                                    referenced_ws_ids.append(
-                                        (_field(key, "workspace_id"), b_model.workspace_id)
-                                    )
-                            except ValidationError as exc:
-                                for err in exc.errors():
-                                    problems.append(
-                                        {
-                                            "field": _field(key, *err["loc"]),
-                                            "message": _problem_message(err),
-                                        }
-                                    )
-                            continue
-
+                for key, raw_app in target_settings.items():
+                    if key == "default":
                         try:
-                            app_model = _App.model_validate(raw_app)
+                            b_model = _Binding.model_validate(raw_app)
+                            validated_apps[key] = {
+                                "workspace_id": (
+                                    normalize_uuid(b_model.workspace_id)
+                                    or b_model.workspace_id
+                                    if b_model.workspace_id is not None
+                                    else None
+                                ),
+                                **(b_model.model_extra or {}),
+                            }
+                            if b_model.workspace_id is not None:
+                                referenced_ws_ids.append(
+                                    (_field(key, "workspace_id"), b_model.workspace_id)
+                                )
                         except ValidationError as exc:
                             for err in exc.errors():
                                 problems.append(
@@ -9127,152 +8876,164 @@ async def _update_user_channel_settings_once(
                                         "message": _problem_message(err),
                                     }
                                 )
-                            continue
+                        continue
 
-                        # Rule ① (external tier group chat prohibition) & Rule ② (weixin group chat prohibition)
-                        if app_model.preferred is not None and not _is_dm_address(
-                            key, app_model.preferred
-                        ):
+                    try:
+                        app_model = _App.model_validate(raw_app)
+                    except ValidationError as exc:
+                        for err in exc.errors():
+                            problems.append(
+                                {
+                                    "field": _field(key, *err["loc"]),
+                                    "message": _problem_message(err),
+                                }
+                            )
+                        continue
+
+                    # Rule ① (external tier group chat prohibition) & Rule ② (weixin group chat prohibition)
+                    if app_model.preferred is not None and not _is_dm_address(
+                        key, app_model.preferred
+                    ):
+                        if key == "weixin":
+                            problems.append(
+                                {
+                                    "field": _field(key, "preferred"),
+                                    "message": "Weixin only supports direct messages (weixin:@me).",
+                                }
+                            )
+                        elif user_tier == "external":
+                            problems.append(
+                                {
+                                    "field": _field(key, "preferred"),
+                                    "message": "External members cannot configure group chats.",
+                                }
+                            )
+
+                    chats_dict: dict[str, Any] = {}
+                    for addr, b_model in app_model.chats.items():
+                        if not _is_dm_address(key, addr):
                             if key == "weixin":
                                 problems.append(
                                     {
-                                        "field": _field(key, "preferred"),
+                                        "field": _field(key, "chats", addr),
                                         "message": "Weixin only supports direct messages (weixin:@me).",
                                     }
                                 )
                             elif user_tier == "external":
                                 problems.append(
                                     {
-                                        "field": _field(key, "preferred"),
+                                        "field": _field(key, "chats", addr),
+                                        "message": "External members cannot configure group chats.",
+                                    }
+                                )
+                        ws_val = (
+                            normalize_uuid(b_model.workspace_id) or b_model.workspace_id
+                            if b_model.workspace_id is not None
+                            else None
+                        )
+                        if ws_val is not None:
+                            referenced_ws_ids.append(
+                                (_field(key, "chats", addr, "workspace_id"), ws_val)
+                            )
+                        chats_dict[addr] = {
+                            "workspace_id": ws_val,
+                            **(
+                                {"name": b_model.name}
+                                if b_model.name is not None
+                                else {}
+                            ),
+                            **(b_model.model_extra or {}),
+                        }
+
+                    auto_dict: dict[str, str] = {}
+                    for ws_key, addr in app_model.automation_output.items():
+                        norm_ws_key = normalize_uuid(ws_key) or ws_key
+                        referenced_ws_ids.append(
+                            (_field(key, "automation_output", ws_key), norm_ws_key)
+                        )
+                        if not _is_dm_address(key, addr):
+                            if key == "weixin":
+                                problems.append(
+                                    {
+                                        "field": _field(
+                                            key, "automation_output", ws_key
+                                        ),
+                                        "message": "Weixin only supports direct messages (weixin:@me).",
+                                    }
+                                )
+                            elif user_tier == "external":
+                                problems.append(
+                                    {
+                                        "field": _field(
+                                            key, "automation_output", ws_key
+                                        ),
+                                        "message": "External members cannot configure group chats.",
+                                    }
+                                )
+                        auto_dict[norm_ws_key] = addr
+
+                    for idx, allowed_addr in enumerate(
+                        app_model.agent_messages.allowed
+                    ):
+                        if not _is_dm_address(key, allowed_addr):
+                            if key == "weixin":
+                                problems.append(
+                                    {
+                                        "field": _field(
+                                            key, "agent_messages", "allowed", idx
+                                        ),
+                                        "message": "Weixin only supports direct messages (weixin:@me).",
+                                    }
+                                )
+                            elif user_tier == "external":
+                                problems.append(
+                                    {
+                                        "field": _field(
+                                            key, "agent_messages", "allowed", idx
+                                        ),
                                         "message": "External members cannot configure group chats.",
                                     }
                                 )
 
-                        chats_dict: dict[str, Any] = {}
-                        for addr, b_model in app_model.chats.items():
-                            if not _is_dm_address(key, addr):
-                                if key == "weixin":
-                                    problems.append(
-                                        {
-                                            "field": _field(key, "chats", addr),
-                                            "message": "Weixin only supports direct messages (weixin:@me).",
-                                        }
-                                    )
-                                elif user_tier == "external":
-                                    problems.append(
-                                        {
-                                            "field": _field(key, "chats", addr),
-                                            "message": "External members cannot configure group chats.",
-                                        }
-                                    )
-                            ws_val = (
-                                normalize_uuid(b_model.workspace_id) or b_model.workspace_id
-                                if b_model.workspace_id is not None
-                                else None
+                    validated_apps[key] = {
+                        "preferred": app_model.preferred,
+                        "chats": chats_dict,
+                        "automation_output": auto_dict,
+                        "agent_messages": {
+                            "enabled": app_model.agent_messages.enabled,
+                            "allowed": list(app_model.agent_messages.allowed),
+                            **(app_model.agent_messages.model_extra or {}),
+                        },
+                        **(app_model.model_extra or {}),
+                    }
+
+                # Rule ③: Check workspace write permissions for all referenced workspace_ids
+                if referenced_ws_ids:
+                    writable_names = await _get_writable_workspace_names(
+                        cleaned_uid, [ws for _, ws in referenced_ws_ids]
+                    )
+                    for field_path, ws_val in referenced_ws_ids:
+                        norm_ws = normalize_uuid(ws_val)
+                        if not norm_ws or norm_ws not in writable_names:
+                            problems.append(
+                                {
+                                    "field": field_path,
+                                    "message": f"{ws_val!r} is not a writable workspace for your account.",
+                                }
                             )
-                            if ws_val is not None:
-                                referenced_ws_ids.append(
-                                    (_field(key, "chats", addr, "workspace_id"), ws_val)
-                                )
-                            chats_dict[addr] = {
-                                "workspace_id": ws_val,
-                                **(
-                                    {"name": b_model.name}
-                                    if b_model.name is not None
-                                    else {}
-                                ),
-                                **(b_model.model_extra or {}),
-                            }
 
-                        auto_dict: dict[str, str] = {}
-                        for ws_key, addr in app_model.automation_output.items():
-                            norm_ws_key = normalize_uuid(ws_key) or ws_key
-                            referenced_ws_ids.append(
-                                (_field(key, "automation_output", ws_key), norm_ws_key)
-                            )
-                            if not _is_dm_address(key, addr):
-                                if key == "weixin":
-                                    problems.append(
-                                        {
-                                            "field": _field(
-                                                key, "automation_output", ws_key
-                                            ),
-                                            "message": "Weixin only supports direct messages (weixin:@me).",
-                                        }
-                                    )
-                                elif user_tier == "external":
-                                    problems.append(
-                                        {
-                                            "field": _field(
-                                                key, "automation_output", ws_key
-                                            ),
-                                            "message": "External members cannot configure group chats.",
-                                        }
-                                    )
-                            auto_dict[norm_ws_key] = addr
+                if problems:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "code": "invalid",
+                            "message": problems[0]["message"],
+                            "problems": problems,
+                        },
+                    )
 
-                        for idx, allowed_addr in enumerate(
-                            app_model.agent_messages.allowed
-                        ):
-                            if not _is_dm_address(key, allowed_addr):
-                                if key == "weixin":
-                                    problems.append(
-                                        {
-                                            "field": _field(
-                                                key, "agent_messages", "allowed", idx
-                                            ),
-                                            "message": "Weixin only supports direct messages (weixin:@me).",
-                                        }
-                                    )
-                                elif user_tier == "external":
-                                    problems.append(
-                                        {
-                                            "field": _field(
-                                                key, "agent_messages", "allowed", idx
-                                            ),
-                                            "message": "External members cannot configure group chats.",
-                                        }
-                                    )
-
-                        validated_apps[key] = {
-                            "preferred": app_model.preferred,
-                            "chats": chats_dict,
-                            "automation_output": auto_dict,
-                            "agent_messages": {
-                                "enabled": app_model.agent_messages.enabled,
-                                "allowed": list(app_model.agent_messages.allowed),
-                                **(app_model.agent_messages.model_extra or {}),
-                            },
-                            **(app_model.model_extra or {}),
-                        }
-
-                    # Rule ③: Check workspace write permissions for all referenced workspace_ids
-                    if referenced_ws_ids:
-                        writable_names = await _get_writable_workspace_names(
-                            cleaned_uid, [ws for _, ws in referenced_ws_ids]
-                        )
-                        for field_path, ws_val in referenced_ws_ids:
-                            norm_ws = normalize_uuid(ws_val)
-                            if not norm_ws or norm_ws not in writable_names:
-                                problems.append(
-                                    {
-                                        "field": field_path,
-                                        "message": f"{ws_val!r} is not a writable workspace for your account.",
-                                    }
-                                )
-
-                    if problems:
-                        raise HTTPException(
-                            status_code=400,
-                            detail={
-                                "code": "invalid",
-                                "message": problems[0]["message"],
-                                "problems": problems,
-                            },
-                        )
-
-                    if not skip_full_app_validation and has_preserved_hidden_weixin:
-                        validated_apps["weixin"] = preserved_hidden_weixin
+                if has_preserved_hidden_weixin:
+                    validated_apps["weixin"] = preserved_hidden_weixin
 
                 # Compute changes
                 changes: list[str] = []
@@ -9283,9 +9044,6 @@ async def _update_user_channel_settings_once(
                             changes.append(f"Updated {app_key} channel settings")
                     if not changes:
                         changes.append("Updated channels.json")
-                    new_version = bump_version_str(current_version)
-                elif force_sync_discord_addrs:
-                    changes.append("Restored discord shared binding")
                     new_version = bump_version_str(current_version)
                 else:
                     new_version = current_version
@@ -9315,7 +9073,13 @@ async def _update_user_channel_settings_once(
                     cleaned = str(raw_name).strip()
                     return cleaned or None
 
-                # Sync dalton_channel_chat_bindings for group notification settings (independent of personal session generations)
+                # Sync dalton_channel_chat_bindings for group notification settings (independent of personal session generations).
+                # Full-settings save never removes Discord shared bindings (Discord deletions only touch
+                # the caller's own apps.discord.chats, skipping shared sync/permission/lock checks).
+                # All Level 2 group locks across GROUP_PLATFORMS are acquired in unified sort_group_chat_lock_keys
+                # order BEFORE any Level 6 dalton_channel_chat_bindings FOR UPDATE lock.
+                group_sync_meta: dict[str, dict[str, Any]] = {}
+                pending_group_keys: list[tuple[str, str]] = []
                 for app_key in GROUP_PLATFORMS:
                     old_app_cfg = (
                         current_apps.get(app_key)
@@ -9354,9 +9118,11 @@ async def _update_user_channel_settings_once(
                         addr: _group_chat_name(cfg)
                         for addr, cfg in new_raw_chats.items()
                     }
-                    deleted_group_set = {
-                        addr for addr in old_routing if addr not in new_routing
-                    }
+                    deleted_group_set = (
+                        set()
+                        if app_key == "discord"
+                        else {addr for addr in old_routing if addr not in new_routing}
+                    )
                     routing_changed_set = {
                         addr
                         for addr, r_cfg in new_routing.items()
@@ -9369,182 +9135,105 @@ async def _update_user_channel_settings_once(
                         and n_name is not None
                         and n_name != old_names[addr]
                     }
-                    changed_group_addrs = sorted(
-                        deleted_group_set
-                        | routing_changed_set
-                        | name_changed_set
-                        | (force_sync_discord_addrs if app_key == "discord" else set())
+                    changed_group_addrs = (
+                        deleted_group_set | routing_changed_set | name_changed_set
                     )
-
-                    # 1. Verify permission and acquire per-group advisory locks in unified sorted order
+                    group_sync_meta[app_key] = {
+                        "old_routing": old_routing,
+                        "new_routing": new_routing,
+                        "new_raw_chats": new_raw_chats,
+                        "deleted_group_set": deleted_group_set,
+                        "routing_changed_set": routing_changed_set,
+                    }
                     for chat_addr in changed_group_addrs:
-                        if not await _user_can_manage_or_view_group_chat(
-                            cur,
-                            user_id=cleaned_uid,
-                            user_tier=user_tier,
-                            platform=app_key,
-                            chat_address=chat_addr,
-                        ):
-                            raise HTTPException(
-                                status_code=403,
-                                detail=f"You do not have permission to manage group chat {chat_addr!r}.",
-                            )
-                        await _acquire_group_chat_lock(cur, app_key, chat_addr)
+                        pending_group_keys.append((app_key, chat_addr))
 
-                    # 2. After all locks are held, process deletions and additions/modifications
-                    for chat_addr in changed_group_addrs:
-                        await cur.execute(
-                            """
-                            SELECT workspace_id, chat_name FROM dalton_channel_chat_bindings
-                            WHERE platform = %s AND chat_address = %s
-                            FOR UPDATE
-                            """,
-                            (app_key, chat_addr),
+                ordered_group_keys = sort_group_chat_lock_keys(pending_group_keys)
+
+                # 1. Verify permission and acquire ALL Level 2 group advisory locks in unified order
+                for app_key, chat_addr in ordered_group_keys:
+                    if not await _user_can_manage_or_view_group_chat(
+                        cur,
+                        user_id=cleaned_uid,
+                        user_tier=user_tier,
+                        platform=app_key,
+                        chat_address=chat_addr,
+                    ):
+                        raise HTTPException(
+                            status_code=403,
+                            detail=f"You do not have permission to manage group chat {chat_addr!r}.",
                         )
-                        existing_binding = await cur.fetchone()
-                        prev_ws_id = (
-                            normalize_uuid(existing_binding["workspace_id"])
-                            if existing_binding and existing_binding.get("workspace_id")
-                            else None
-                        )
-                        prev_chat_name = (
-                            str(existing_binding.get("chat_name") or "").strip() or None
-                            if existing_binding
-                            else None
-                        )
-                        if chat_addr in deleted_group_set:
-                            if (
-                                app_key == "discord"
-                                and not skip_full_app_validation
-                                and (m := _DISCORD_CANONICAL_CHAT_ADDR_RE.fullmatch(chat_addr))
-                            ):
-                                refs = await _find_discord_channel_references(
-                                    cur,
-                                    channel_id=m.group(1),
-                                    discord_cfg=app_cfg if isinstance(app_cfg, dict) else None,
-                                    user_id=cleaned_uid,
-                                )
-                                if refs:
-                                    if user_tier == "admin":
-                                        raise HTTPException(
-                                            status_code=409,
-                                            detail={
-                                                "code": "channel_in_use",
-                                                "message": "Cannot remove Discord channel while it is still referenced.",
-                                                "references": refs,
-                                            },
-                                        )
-                                    auto_count = len(
-                                        {
-                                            r["automation_id"]
-                                            for r in refs
-                                            if r.get("kind")
-                                            in (
-                                                "automation_report_profile",
-                                                "automation_delivery_config",
-                                            )
-                                            and r.get("automation_id")
-                                        }
-                                    )
-                                    ws_count = len(
-                                        {
-                                            r["workspace_id"]
-                                            for r in refs
-                                            if r.get("kind") == "automation_output"
-                                            and r.get("workspace_id")
-                                        }
-                                    )
-                                    other_count = sum(
-                                        1
-                                        for r in refs
-                                        if r.get("kind")
-                                        not in (
-                                            "automation_report_profile",
-                                            "automation_output",
-                                        )
-                                    )
-                                    ref_count = auto_count + ws_count + other_count
-                                    raise HTTPException(
-                                        status_code=409,
-                                        detail={
-                                            "code": "channel_in_use",
-                                            "message": f"该频道仍被 {ref_count} 个自动化或工作区引用，无法移除。",
-                                            "reference_count": ref_count,
-                                        },
-                                    )
-                            if existing_binding is not None:
-                                await cur.execute(
-                                    """
-                                    SELECT EXISTS (
-                                        SELECT 1 FROM dalton_channel_user_settings
-                                        WHERE user_id <> %s
-                                          AND jsonb_typeof(apps -> %s -> 'chats') = 'object'
-                                          AND jsonb_exists(apps -> %s -> 'chats', %s)
-                                    ) AS has_other_ref
-                                    """,
-                                    (cleaned_uid, app_key, app_key, chat_addr),
-                                )
-                                other_ref_row = await cur.fetchone()
-                                if not (other_ref_row and other_ref_row.get("has_other_ref")):
-                                    await cur.execute(
-                                        """
-                                        DELETE FROM dalton_channel_chat_bindings
-                                        WHERE platform = %s AND chat_address = %s
-                                        """,
-                                        (app_key, chat_addr),
-                                    )
-                        else:
-                            binding_cfg = new_raw_chats[chat_addr]
-                            is_added = chat_addr not in old_routing
-                            routing_changed = chat_addr in routing_changed_set
-                            new_ws_id = new_routing[chat_addr].get("workspace_id")
-                            chat_name_val = _group_chat_name(binding_cfg)
+                    await _acquire_group_chat_lock(cur, app_key, chat_addr)
 
-                            if existing_binding is None:
-                                effective_ws_id = new_ws_id
-                            elif (is_added and new_ws_id is None) or not routing_changed:
-                                # Preserve existing shared workspace_id when adding with null
-                                # workspace or when only renaming the chat.
-                                effective_ws_id = prev_ws_id
-                            else:
-                                effective_ws_id = new_ws_id
-
-                            ws_unchanged = (
-                                existing_binding is not None
-                                and effective_ws_id == prev_ws_id
-                            )
-                            name_unchanged = (
-                                existing_binding is not None
-                                and (chat_name_val is None or chat_name_val == prev_chat_name)
-                            )
-                            if ws_unchanged and name_unchanged:
-                                continue
-
+                # 2. After all Level 2 locks are held, acquire Level 6 shared row locks and sync
+                for app_key, chat_addr in ordered_group_keys:
+                    meta = group_sync_meta[app_key]
+                    old_routing = meta["old_routing"]
+                    new_routing = meta["new_routing"]
+                    new_raw_chats = meta["new_raw_chats"]
+                    deleted_group_set = meta["deleted_group_set"]
+                    routing_changed_set = meta["routing_changed_set"]
+                    await cur.execute(
+                        """
+                        SELECT workspace_id, chat_name FROM dalton_channel_chat_bindings
+                        WHERE platform = %s AND chat_address = %s
+                        FOR UPDATE
+                        """,
+                        (app_key, chat_addr),
+                    )
+                    existing_binding = await cur.fetchone()
+                    prev_ws_id = (
+                        normalize_uuid(existing_binding["workspace_id"])
+                        if existing_binding and existing_binding.get("workspace_id")
+                        else None
+                    )
+                    if chat_addr in deleted_group_set:
+                        if existing_binding is not None:
                             await cur.execute(
                                 """
-                                INSERT INTO dalton_channel_chat_bindings (
-                                    platform, chat_address, chat_name, workspace_id,
-                                    bound_by_user_id, updated_at
-                                )
-                                VALUES (%s, %s, %s, %s, %s, NOW())
-                                ON CONFLICT (platform, chat_address) DO UPDATE SET
-                                    workspace_id = EXCLUDED.workspace_id,
-                                    chat_name = COALESCE(EXCLUDED.chat_name, dalton_channel_chat_bindings.chat_name),
-                                    bound_by_user_id = CASE
-                                        WHEN dalton_channel_chat_bindings.workspace_id IS DISTINCT FROM EXCLUDED.workspace_id
-                                        THEN EXCLUDED.bound_by_user_id
-                                        ELSE dalton_channel_chat_bindings.bound_by_user_id
-                                    END,
-                                    updated_at = NOW()
+                                SELECT EXISTS (
+                                    SELECT 1 FROM dalton_channel_user_settings
+                                    WHERE user_id <> %s
+                                      AND jsonb_typeof(apps -> %s -> 'chats') = 'object'
+                                      AND jsonb_exists(apps -> %s -> 'chats', %s)
+                                ) AS has_other_ref
                                 """,
-                                (
-                                    app_key,
-                                    chat_addr,
-                                    chat_name_val,
-                                    effective_ws_id,
-                                    cleaned_uid,
-                                ),
+                                (cleaned_uid, app_key, app_key, chat_addr),
                             )
+                            other_ref_row = await cur.fetchone()
+                            if not (other_ref_row and other_ref_row.get("has_other_ref")):
+                                await cur.execute(
+                                    """
+                                    DELETE FROM dalton_channel_chat_bindings
+                                    WHERE platform = %s AND chat_address = %s
+                                    """,
+                                    (app_key, chat_addr),
+                                )
+                    else:
+                        binding_cfg = new_raw_chats[chat_addr]
+                        is_added = chat_addr not in old_routing
+                        routing_changed = chat_addr in routing_changed_set
+                        new_ws_id = new_routing[chat_addr].get("workspace_id")
+                        chat_name_val = _group_chat_name(binding_cfg)
+
+                        if existing_binding is None:
+                            effective_ws_id = new_ws_id
+                        elif (is_added and new_ws_id is None) or not routing_changed:
+                            # Preserve existing shared workspace_id when adding with null
+                            # workspace or when only renaming the chat.
+                            effective_ws_id = prev_ws_id
+                        else:
+                            effective_ws_id = new_ws_id
+
+                        await upsert_group_chat_binding_in_tx(
+                            cur,
+                            platform=app_key,
+                            chat_address=chat_addr,
+                            chat_name=chat_name_val,
+                            workspace_id=effective_ws_id,
+                            bound_by_user_id=cleaned_uid,
+                            existing_binding=existing_binding,
+                        )
 
                 if row:
                     if changes:
@@ -19301,25 +18990,11 @@ async def register_automation_run(
                     entry_str = str(raw_entry or "").strip()
                     if not entry_str:
                         continue
-                    if ":" not in entry_str:
-                        plat = entry_str.lower()
-                        app_obj = apps_cfg.get(plat) or {}
-                        auto_out = (
-                            app_obj.get("automation_output")
-                            if isinstance(app_obj, dict)
-                            else {}
-                        ) or {}
-                        resolved_addr = (
-                            auto_out.get(norm_ws_id) if norm_ws_id else None
-                        )
-                        if not resolved_addr and isinstance(app_obj, dict):
-                            resolved_addr = app_obj.get("preferred")
-                        if not resolved_addr:
-                            resolved_addr = f"{plat}:@me"
-                        address = str(resolved_addr)
-                    else:
-                        plat = entry_str.split(":", 1)[0].strip().lower()
-                        address = entry_str
+                    plat, address = resolve_automation_delivery_entry(
+                        entry_str,
+                        apps_cfg=apps_cfg,
+                        delivery_workspace_id=norm_ws_id,
+                    )
 
                     id_info = identities.get(plat)
                     if not id_info:

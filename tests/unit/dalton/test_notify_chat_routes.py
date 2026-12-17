@@ -849,10 +849,11 @@ async def test_discord_channel_verify_endpoint(
         DaltonDiscordChannelVerifyRequest,
         dalton_notify_discord_channel_verify_endpoint,
     )
-    from src.dalton.database import data_task_notifications as dtn_db
+    from src.dalton.channels import discord as discord_pkg
+    from src.dalton.channels.discord import team_channels as discord_tc
 
-    orig_lookup = dtn_db.lookup_discord_guild_text_channel
-    orig_fetch = dtn_db._fetch_discord_channel_sync
+    orig_lookup = discord_tc.lookup_discord_guild_text_channel
+    orig_fetch = discord_tc._fetch_discord_channel_sync
 
     # 1. External and internal users are both rejected with 403 (admin-only)
     for tier, uid in (("external", "u-ext"), ("internal", "u-internal")):
@@ -891,7 +892,7 @@ async def test_discord_channel_verify_endpoint(
     # 3. Missing DALTON_DISCORD_BOT_TOKEN -> verified=False, reason="no_token"
     monkeypatch.delenv("DALTON_DISCORD_BOT_TOKEN", raising=False)
     lookup_no_tok = create_autospec(orig_lookup, return_value=(True, None, None))
-    monkeypatch.setattr(dtn_db, "lookup_discord_guild_text_channel", lookup_no_tok)
+    monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", lookup_no_tok)
     no_tok_res = await dalton_notify_discord_channel_verify_endpoint(
         DaltonDiscordChannelVerifyRequest(channel_id="1481256083589697566"),
         user_id="u-admin",
@@ -912,7 +913,7 @@ async def test_discord_channel_verify_endpoint(
         orig_lookup,
         return_value=(False, "Discord channel target must be a guild text channel.", None),
     )
-    monkeypatch.setattr(dtn_db, "lookup_discord_guild_text_channel", fail_spy)
+    monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", fail_spy)
     fail_res = await dalton_notify_discord_channel_verify_endpoint(
         DaltonDiscordChannelVerifyRequest(channel_id="1481256083589697566"),
         user_id="u-admin",
@@ -928,7 +929,7 @@ async def test_discord_channel_verify_endpoint(
     fail_spy.assert_awaited_once_with("1481256083589697566")
 
     # 5. Verification success with token -> single lookup returns verified=True and channel_name
-    monkeypatch.setattr(dtn_db, "lookup_discord_guild_text_channel", orig_lookup)
+    monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", orig_lookup)
     fetch_spy = create_autospec(
         orig_fetch,
         return_value={
@@ -938,7 +939,7 @@ async def test_discord_channel_verify_endpoint(
             "name": "research-reports",
         },
     )
-    monkeypatch.setattr(dtn_db, "_fetch_discord_channel_sync", fetch_spy)
+    monkeypatch.setattr(discord_tc, "_fetch_discord_channel_sync", fetch_spy)
     ok_res = await dalton_notify_discord_channel_verify_endpoint(
         DaltonDiscordChannelVerifyRequest(channel_id=" 1481256083589697566 "),
         user_id="u-admin",

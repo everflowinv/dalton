@@ -121,6 +121,9 @@ class InMemoryChannelStore:
         self.automation_runs: dict[str, dict[str, Any]] = {}
         self.workspaces: dict[str, dict[str, Any]] = {}
         self.automations: dict[str, dict[str, Any]] = {}
+        self.data_task_defs: dict[str, dict[str, Any]] = {}
+        self.user_preferences: dict[str, dict[str, Any]] = {}
+        self.users: dict[str, dict[str, Any]] = {}
         self.conversation_threads: dict[str, dict[str, Any]] = {}
         self.hook_outbox: dict[str, dict[str, Any]] = {}
         self.conversation_responses: dict[str, dict[str, Any]] = {}
@@ -263,7 +266,14 @@ class InMemoryChannelStore:
             rows = []
             for wid, ws in self.workspaces.items():
                 if wid in wanted and ws.get("status") != "deleted":
-                    rows.append({"workspace_id": wid, "name": ws.get("name")})
+                    rows.append(
+                        {
+                            "workspace_id": wid,
+                            "user_id": ws.get("user_id"),
+                            "name": ws.get("name"),
+                            "status": ws.get("status"),
+                        }
+                    )
             return rows
 
         if "FROM workspaces WHERE workspace_id = %s" in norm:
@@ -273,40 +283,68 @@ class InMemoryChannelStore:
                 return [dict(ws)]
             return []
 
-        if "FROM automations WHERE deleted_at IS NULL AND metadata ? 'report_profile'" in norm:
+        if "FROM automations WHERE deleted_at IS NULL ORDER BY name ASC, automation_id ASC" in norm:
             rows = []
-            for aid, row in sorted(self.automations.items(), key=lambda kv: (str(kv[1].get("name") or ""), kv[0])):
+            for aid, row in sorted(
+                self.automations.items(),
+                key=lambda kv: (str(kv[1].get("name") or ""), kv[0]),
+            ):
                 if row.get("deleted_at") is not None:
-                    continue
-                meta = row.get("metadata")
-                if not isinstance(meta, dict) or "report_profile" not in meta:
-                    continue
-                rows.append(
-                    {
-                        "automation_id": aid,
-                        "name": row.get("name"),
-                        "metadata": meta,
-                    }
-                )
-            return rows
-
-        if "FROM automations WHERE deleted_at IS NULL AND delivery_config ? 'methods'" in norm:
-            rows = []
-            for aid, row in sorted(self.automations.items(), key=lambda kv: (str(kv[1].get("name") or ""), kv[0])):
-                if row.get("deleted_at") is not None:
-                    continue
-                dc = row.get("delivery_config")
-                if not isinstance(dc, dict) or "methods" not in dc:
                     continue
                 rows.append(
                     {
                         "automation_id": aid,
                         "user_id": row.get("user_id"),
+                        "scope": row.get("scope"),
                         "workspace_id": row.get("workspace_id"),
                         "name": row.get("name"),
-                        "delivery_config": dc,
+                        "notify_storage_mode": row.get("notify_storage_mode"),
+                        "notify_routes": row.get("notify_routes"),
+                        "metadata": row.get("metadata"),
+                        "delivery_config": row.get("delivery_config"),
                     }
                 )
+            return rows
+
+        if "FROM dalton_data_task_defs WHERE deleted_at IS NULL" in norm:
+            rows = []
+            for jk, row in sorted(
+                self.data_task_defs.items(),
+                key=lambda kv: (str(kv[1].get("title") or kv[0]), kv[0]),
+            ):
+                if row.get("deleted_at") is not None:
+                    continue
+                rows.append(
+                    {
+                        "job_key": jk,
+                        "title": row.get("title"),
+                        "notify_storage_mode": row.get("notify_storage_mode"),
+                        "notify_routes": row.get("notify_routes"),
+                    }
+                )
+            return rows
+
+        if "FROM user_preferences WHERE model_preference ? 'dalton_notify_routes'" in norm:
+            rows = []
+            for uid, pref in sorted(self.user_preferences.items()):
+                mp = pref.get("model_preference") if isinstance(pref, dict) else None
+                if isinstance(mp, dict) and "dalton_notify_routes" in mp:
+                    rows.append({"user_id": uid, "model_preference": mp})
+            return rows
+
+        if "FROM users WHERE user_id = ANY(%s)" in norm:
+            wanted = {str(u) for u in (params[0] or [])}
+            rows = []
+            for uid in sorted(wanted):
+                u = self.users.get(uid)
+                if u:
+                    rows.append(
+                        {
+                            "user_id": uid,
+                            "name": u.get("name"),
+                            "email": u.get("email"),
+                        }
+                    )
             return rows
 
         if "FROM conversation_threads WHERE conversation_thread_id = %s" in norm:
@@ -1099,6 +1137,36 @@ class InMemoryChannelStore:
             row = self.user_settings.get(uid)
             return [dict(row)] if row else []
 
+        if "FROM dalton_channel_user_settings WHERE user_id = ANY(%s)" in norm:
+            wanted = {str(u) for u in (params[0] or [])}
+            return [
+                dict(self.user_settings[uid])
+                for uid in sorted(wanted)
+                if uid in self.user_settings
+            ]
+
+        if "FROM dalton_channel_user_settings WHERE apps ? 'discord'" in norm:
+            rows = []
+            for uid, row in sorted(self.user_settings.items()):
+                apps_obj = row.get("apps")
+                if isinstance(apps_obj, dict) and "discord" in apps_obj:
+                    rows.append({"user_id": uid, "apps": apps_obj})
+            return rows
+
+        if (
+            "FROM dalton_channel_user_settings WHERE jsonb_typeof(apps -> 'discord' -> 'chats') = 'object'"
+            in norm
+        ):
+            target_addr = str(params[0])
+            rows = []
+            for uid, row in sorted(self.user_settings.items()):
+                apps_obj = row.get("apps") or {}
+                d_obj = apps_obj.get("discord") if isinstance(apps_obj, dict) else None
+                chats_obj = d_obj.get("chats") if isinstance(d_obj, dict) else None
+                if isinstance(chats_obj, dict) and target_addr in chats_obj:
+                    rows.append({"user_id": uid})
+            return rows
+
         if "INSERT INTO dalton_channel_user_settings" in norm:
             if "'v1'" in norm:
                 uid = str(params[0])
@@ -1145,9 +1213,25 @@ class InMemoryChannelStore:
                     break
             return [{"has_other_ref": found}]
 
+        if "DELETE FROM dalton_channel_chat_bindings WHERE platform = 'discord' AND chat_address = %s" in norm:
+            self.chat_bindings.pop(("discord", str(params[0])), None)
+            return []
+
         if "DELETE FROM dalton_channel_chat_bindings WHERE platform = %s AND chat_address = %s" in norm:
             self.chat_bindings.pop((str(params[0]), str(params[1])), None)
             return []
+
+        if "UPDATE dalton_channel_chat_bindings SET chat_name = %s" in norm and "platform = 'discord'" in norm:
+            key = ("discord", str(params[1]))
+            if key in self.chat_bindings:
+                self.chat_bindings[key]["chat_name"] = params[0]
+                self.chat_bindings[key]["updated_at"] = now
+            return []
+
+        if "FROM dalton_channel_chat_bindings WHERE platform = 'discord' AND chat_address = %s" in norm:
+            key = ("discord", str(params[0]))
+            row = self.chat_bindings.get(key)
+            return [dict(row)] if row else []
 
         if "FROM dalton_channel_chat_bindings WHERE platform = %s AND chat_address = %s" in norm:
             key = (str(params[0]), str(params[1]))
@@ -8311,7 +8395,11 @@ async def test_shared_group_binding_preserves_workspace_on_add_and_keeps_row_on_
         upd_a4 = await cg_db.update_user_channel_settings(
             user_id="u-admin", version=upd_a3["version"], settings=apps_a4
         )
-        assert (platform, chat_addr) not in store.chat_bindings
+        if platform == "discord":
+            # Step 2: full-settings save never deletes Discord shared bindings
+            assert (platform, chat_addr) in store.chat_bindings
+        else:
+            assert (platform, chat_addr) not in store.chat_bindings
 
         # 7. Codex #3 order: A registers with ws_shared, B registers with workspace_id=None;
         # A removes first -> shared row stays (ws_shared); B (with null workspace) removes second -> shared row IS deleted!
@@ -8361,26 +8449,46 @@ async def test_shared_group_binding_preserves_workspace_on_add_and_keeps_row_on_
         await cg_db.update_user_channel_settings(
             user_id="u-admin-2", version=upd_b4["version"], settings=apps_b5
         )
-        assert (platform, chat_addr) not in store.chat_bindings
+        if platform == "discord":
+            assert (platform, chat_addr) in store.chat_bindings
+        else:
+            assert (platform, chat_addr) not in store.chat_bindings
 
 
 @pytest.mark.asyncio
 async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     channel_test_env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Covers POST /api/v1/dalton/channels/discord-channels & PUT /settings reference guard:
-
+    """Covers Step 2:
     1. Non-admin (internal/external) is rejected with 403 on POST /discord-channels.
     2. Missing/null/empty `version`, invalid snowflake, and >255-char display name return 422.
-    3. `action="remove"` on POST /discord-channels returns 400 (unsupported in this version).
-    4. Adding/renaming succeeds even when Feishu has a deleted/unwritable workspace reference.
-    5. Removing via legacy PUT /settings while referenced returns 409 `channel_in_use`:
-       - admin gets detailed `references` (automation name/ID/field);
-       - non-admin (internal) gets only aggregate `reference_count` with NO names/IDs/fields (Codex #1).
+    3. `action="remove"` requires interactive admin web session (`X-Service-Token` + `X-User-Id`
+       returns 403 `session_auth_required`, while `add` / `rename` keep existing auth).
+    4. Full-settings save (`PUT /settings` & `PUT /internal/settings`) deleting a Discord key
+       only removes the caller's personal copy and keeps `dalton_channel_chat_bindings` intact
+       (including after personal Discord unbind when the caller has no identity row, and even
+       when deleting the last personal copy).
+    5. Single-entry `action="remove"` enforces all 4 active reference classes (automations,
+       data tasks, personal routes + proactive enabled check, ops notify targets & decrypt error
+       `ops_notify_unverified`), ignoring inactive/migrated residuals.
+    6. Admin B with no `dalton_channel_user_settings` row (version `v1`) can rename (without
+       locking Admin A) and remove (clearing shared row + Admin A copy).
+    7. Re-add restores missing shared binding while respecting workspace write permissions.
     """
+    from src.dalton import ops_notify_targets as ops_mod
+    from src.dalton.channels.discord import team_channels as discord_tc
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+    from src.dalton.deployment_credentials import auth as dep_auth
+    from src.server.database.home_workspace import get_home_workspace_id
+
     client: TestClient = channel_test_env["client"]
+    headers = channel_test_env["headers"]
     store: InMemoryChannelStore = channel_test_env["store"]
     writable_by_user = channel_test_env["writable_by_user"]
+    channel_test_env["tiers"]["u-admin-b"] = "admin"
+    store.users["u-admin"] = {"user_id": "u-admin", "name": "Admin A", "email": "admin-a@example.com"}
+    store.users["u-alice"] = {"user_id": "u-alice", "name": "Alice", "email": "alice@example.com"}
 
     ws_live = str(uuid4())
     ws_stale = str(uuid4())
@@ -8415,7 +8523,28 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
         "updated_at": datetime.now(timezone.utc),
     }
 
-    # 1. Non-admin -> 403
+    # Default empty ops notify snapshot for reference scanner
+    ops_snapshot_holder: dict[str, Any] = {
+        "snapshot": ops_mod.OpsNotifyTargetsSnapshot(
+            revision=1, configured=False, targets=(), updated_at=None
+        ),
+        "error": None,
+    }
+
+    async def _fake_read_ops_targets(
+        *, conn: Any = None, raise_on_decrypt_error: bool = False, filter_enabled: bool = False
+    ) -> ops_mod.OpsNotifyTargetsSnapshot:
+        if ops_snapshot_holder["error"] is not None:
+            raise ops_snapshot_holder["error"]
+        return ops_snapshot_holder["snapshot"]
+
+    monkeypatch.setattr(
+        discord_tc,
+        "read_ops_notify_targets",
+        create_autospec(ops_mod.read_ops_notify_targets, side_effect=_fake_read_ops_targets),
+    )
+
+    # 1. Non-admin -> 403 on add
     for uid in ("u-alice", "u-ext"):
         channel_test_env["current_web_user"]["user_id"] = uid
         r_403 = client.post(
@@ -8437,16 +8566,16 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
         )
         assert r_ver_422.status_code == 422
 
-    # 2b. action="remove" -> 400
-    r_remove_400 = client.post(
+    # 2b. Service token + X-User-Id (even admin) calling action="remove" -> 403 session_auth_required
+    r_svc_remove = client.post(
         "/api/v1/dalton/channels/discord-channels",
+        headers={**headers, "X-User-Id": "u-admin"},
         json={"action": "remove", "channel_id": channel_id, "version": "v5"},
     )
-    assert r_remove_400.status_code == 400
-    assert r_remove_400.json()["code"] == "unsupported_action"
-    assert "本版不支持在此移除" in r_remove_400.json()["message"]
+    assert r_svc_remove.status_code == 403
+    assert r_svc_remove.json()["detail"]["code"] == "session_auth_required"
 
-    # 2c. Snowflake bounds -> 422
+    # 2c. Snowflake bounds & >255 name -> 422
     for bad_id in ("12345", "1234567890123456", "9" * 32, "18446744073709551616"):
         r_bad = client.post(
             "/api/v1/dalton/channels/discord-channels",
@@ -8454,7 +8583,6 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
         )
         assert r_bad.status_code == 422
 
-    # 2d. Name > 255 chars -> 422 on add
     r_long_add = client.post(
         "/api/v1/dalton/channels/discord-channels",
         json={"action": "add", "channel_id": channel_id, "version": "v5", "name": "a" * 256},
@@ -8498,81 +8626,48 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     assert r_ren.json()["version"] == "v8"
     assert store.chat_bindings[("discord", chat_addr)]["chat_name"] == "Renamed Reports"
 
-    # 4. Seed automation owned by u-admin referencing discord:channel:<id>
-    auto_id = str(uuid4())
-    store.automations[auto_id] = {
-        "automation_id": auto_id,
-        "user_id": "u-admin",
-        "name": "AI Daily Digest",
-        "deleted_at": None,
-        "metadata": {
-            "report_profile": {
-                "profile": "ai-finance-daily",
-                "report_targets": [f"discord:channel:{channel_id}"],
-                "text_targets": [f"discord:channel:{channel_id}"],
-                "failure_targets": [],
-            }
-        },
-    }
-
-    # 5a. Non-admin (internal u-alice) who spoke in the channel & added it to personal settings
-    # removes it via PUT /settings -> 409 contains ONLY count, NEVER other user's automation name/ID/field!
-    store.identities[("u-alice", "discord")] = {
-        "id": str(uuid4()),
-        "user_id": "u-alice",
-        "platform": "discord",
-        "platform_user_id": "999888777666555444",
-    }
-    store.inbound_events[("discord", "msg_alice_dc_1")] = {
-        "platform": "discord",
-        "message_id": "msg_alice_dc_1",
-        "chat_address": chat_addr,
-        "raw_payload": {"platform_user_id": "999888777666555444"},
-    }
+    # 4. Full-settings save narrowing:
+    # (a) Member unbinds Discord (keeps personal copy & shared row), then removes personal copy via
+    #     PUT /settings -> 200 (NOT 403 for missing identity!), personal copy removed, shared row intact.
     store.user_settings["u-alice"] = {
         "user_id": "u-alice",
-        "version": "v1",
+        "version": "v2",
         "apps": {
             "discord": {
-                "preferred": "discord:@me",
-                "chats": {chat_addr: {"workspace_id": None, "name": "Reports"}},
+                "preferred": None,
+                "chats": {chat_addr: {"workspace_id": None, "name": "Renamed Reports"}},
                 "automation_output": {},
-                "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
+                "agent_messages": {"enabled": False, "allowed": []},
             }
         },
         "updated_at": datetime.now(timezone.utc),
     }
-
+    assert ("u-alice", "discord") not in store.identities
     channel_test_env["current_web_user"]["user_id"] = "u-alice"
-    r_internal_blocked = client.put(
+    r_unbound_put = client.put(
         "/api/v1/dalton/channels/settings",
         json={
-            "version": "v1",
+            "version": "v2",
             "settings": {
                 "discord": {
-                    "preferred": "discord:@me",
+                    "preferred": None,
                     "chats": {},
                     "automation_output": {},
-                    "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
+                    "agent_messages": {"enabled": False, "allowed": []},
                 }
             },
         },
     )
-    assert r_internal_blocked.status_code == 409
-    internal_body = r_internal_blocked.json()
-    assert internal_body["code"] == "channel_in_use"
-    assert internal_body["reference_count"] == 1
-    assert "references" not in internal_body
-    raw_internal_text = r_internal_blocked.text
-    assert "AI Daily Digest" not in raw_internal_text
-    assert auto_id not in raw_internal_text
-    assert "report_profile" not in raw_internal_text
+    assert r_unbound_put.status_code == 200
+    assert chat_addr not in store.user_settings["u-alice"]["apps"]["discord"]["chats"]
+    assert ("discord", chat_addr) in store.chat_bindings
 
-    # 5b. Admin removing via PUT /settings gets full references list (automation name/ID/field + workspace/allowlist)
-    channel_test_env["current_web_user"]["user_id"] = "u-admin"
-    r_admin_blocked = client.put(
-        "/api/v1/dalton/channels/settings",
+    # (b) Even deleting the LAST personal copy via PUT /internal/settings keeps dalton_channel_chat_bindings!
+    r_int_put = client.put(
+        "/api/v1/dalton/channels/internal/settings",
+        headers=headers,
         json={
+            "user_id": "u-admin",
             "version": "v8",
             "settings": {
                 "discord": {
@@ -8584,76 +8679,34 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
             },
         },
     )
-    assert r_admin_blocked.status_code == 409
-    admin_body = r_admin_blocked.json()
-    assert admin_body["code"] == "channel_in_use"
-    refs = admin_body["references"]
-    assert {"kind": "automation_report_profile", "name": "AI Daily Digest", "field": "report_profile.report_targets", "automation_id": auto_id} in refs
-    assert {"kind": "automation_report_profile", "name": "AI Daily Digest", "field": "report_profile.text_targets", "automation_id": auto_id} in refs
-    assert {"kind": "automation_output", "name": "Semi Research WS", "field": "automation_output", "workspace_id": ws_live} in refs
-    assert {"kind": "agent_messages_allowed", "name": "Discord", "field": "agent_messages.allowed"} in refs
+    assert r_int_put.status_code == 200
+    assert r_int_put.json()["version"] == "v9"
+    assert chat_addr not in store.user_settings["u-admin"]["apps"]["discord"]["chats"]
     assert ("discord", chat_addr) in store.chat_bindings
 
-    # 5c. Clear report_profile ref, but leave delivery_config.methods ref -> still blocked
-    store.automations[auto_id]["deleted_at"] = datetime.now(timezone.utc)
-    dc_auto_id = str(uuid4())
-    store.automations[dc_auto_id] = {
-        "automation_id": dc_auto_id,
-        "user_id": "u-admin",
+    # Re-add chat_addr to u-admin's personal settings for removal tests below
+    store.user_settings["u-admin"]["apps"]["discord"]["chats"][chat_addr] = {
         "workspace_id": None,
-        "name": "Macro Brief Delivery",
-        "deleted_at": None,
-        "delivery_config": {"methods": [chat_addr]},
+        "name": "Renamed Reports",
     }
-    r_dc_direct = client.put(
-        "/api/v1/dalton/channels/settings",
-        json={
-            "version": "v8",
-            "settings": {
-                "discord": {
-                    "preferred": "discord:@me",
-                    "chats": {"discord:18446744073709551615": {"workspace_id": None, "name": "Max"}},
-                    "automation_output": {},
-                    "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
-                }
-            },
-        },
+
+    # 5. Simulate interactive admin web session for action="remove" business-logic tests
+    async def _fake_admin_session(request: Any, credentials: Any = None) -> str:
+        return channel_test_env["current_web_user"]["user_id"]
+
+    monkeypatch.setattr(
+        dep_auth,
+        "require_deployment_admin_session",
+        create_autospec(dep_auth.require_deployment_admin_session, side_effect=_fake_admin_session),
     )
-    assert r_dc_direct.status_code == 409
-    assert {
-        "kind": "automation_delivery_config",
-        "name": "Macro Brief Delivery",
-        "field": "delivery_config.methods",
-        "automation_id": dc_auto_id,
-    } in r_dc_direct.json()["references"]
 
-    # Switch automation to bare "discord" method while u-admin's preferred == chat_addr -> still blocked
-    store.automations[dc_auto_id]["delivery_config"] = {"methods": ["discord"]}
-    r_dc_pref = client.put(
-        "/api/v1/dalton/channels/settings",
-        json={
-            "version": "v8",
-            "settings": {
-                "discord": {
-                    "preferred": chat_addr,
-                    "chats": {"discord:18446744073709551615": {"workspace_id": None, "name": "Max"}},
-                    "automation_output": {},
-                    "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
-                }
-            },
-        },
-    )
-    assert r_dc_pref.status_code == 409
-    assert {
-        "kind": "automation_delivery_config",
-        "name": "Macro Brief Delivery",
-        "field": "delivery_config.methods",
-        "automation_id": dc_auto_id,
-    } in r_dc_pref.json()["references"]
-
-    # Home automation ignores automation_output[home_ws_id] and uses preferred -> still blocked
-    from src.server.database.home_workspace import get_home_workspace_id
-
+    # Seed all 4 active reference classes + inactive/migrated residuals
+    personal_auto_id = str(uuid4())
+    company_auto_id = str(uuid4())
+    company_residual_id = str(uuid4())
+    dc_home_auto_id = str(uuid4())
+    legacy_pref_auto_id = str(uuid4())
+    migrated_pref_auto_id = str(uuid4())
     home_ws_id = get_home_workspace_id("u-admin")
     store.workspaces[home_ws_id] = {
         "workspace_id": UUID(home_ws_id),
@@ -8662,51 +8715,227 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
         "status": "unbound",
         "is_home": True,
     }
-    writable_by_user["u-admin"][home_ws_id] = "Home"
-    store.automations[dc_auto_id]["workspace_id"] = home_ws_id
-    r_dc_home_pref = client.put(
-        "/api/v1/dalton/channels/settings",
+    store.automations[personal_auto_id] = {
+        "automation_id": personal_auto_id,
+        "user_id": "u-admin",
+        "scope": "personal",
+        "name": "AI Daily Digest",
+        "deleted_at": None,
+        "notify_storage_mode": "legacy",
+        "metadata": {
+            "report_profile": {
+                "profile": "ai-finance-daily",
+                "report_targets": [f"discord:channel:{channel_id}"],
+                "text_targets": [f"discord:channel:{channel_id}"],
+                "failure_targets": [],
+            }
+        },
+    }
+    store.automations[company_auto_id] = {
+        "automation_id": company_auto_id,
+        "user_id": COMPANY_SYSTEM_USER_ID,
+        "scope": "company",
+        "name": "Company Sector Brief",
+        "deleted_at": None,
+        "notify_storage_mode": "task_row",
+        "notify_routes": [f"discord:channel:{channel_id}"],
+        "metadata": {},
+    }
+    # Company task with ONLY stale report_profile.report_targets (ignored at runtime) -> MUST NOT block!
+    store.automations[company_residual_id] = {
+        "automation_id": company_residual_id,
+        "user_id": COMPANY_SYSTEM_USER_ID,
+        "scope": "company",
+        "name": "Stale Company Card Residual",
+        "deleted_at": None,
+        "notify_storage_mode": "task_row",
+        "notify_routes": [],
+        "metadata": {
+            "report_profile": {
+                "profile": "ai-finance-daily",
+                "report_targets": [f"discord:channel:{channel_id}"],
+                "text_targets": [],
+                "failure_targets": [],
+            }
+        },
+    }
+    # Home automation with bare "discord" resolves via preferred (ignoring automation_output[home_ws_id])
+    store.user_settings["u-admin"]["apps"]["discord"]["preferred"] = chat_addr
+    store.user_settings["u-admin"]["apps"]["discord"]["automation_output"][home_ws_id] = "discord:18446744073709551615"
+    store.automations[dc_home_auto_id] = {
+        "automation_id": dc_home_auto_id,
+        "user_id": "u-admin",
+        "scope": "personal",
+        "workspace_id": home_ws_id,
+        "name": "Home Bare Discord Delivery",
+        "deleted_at": None,
+        "delivery_config": {"methods": ["discord"]},
+    }
+    store.automations[legacy_pref_auto_id] = {
+        "automation_id": legacy_pref_auto_id,
+        "user_id": "u-alice",
+        "scope": "personal",
+        "name": "Legacy Pref Auto",
+        "deleted_at": None,
+        "notify_storage_mode": "legacy",
+    }
+    store.automations[migrated_pref_auto_id] = {
+        "automation_id": migrated_pref_auto_id,
+        "user_id": "u-alice",
+        "scope": "personal",
+        "name": "Migrated TaskRow Auto",
+        "deleted_at": None,
+        "notify_storage_mode": "task_row",
+        "notify_routes": [],
+    }
+    # Data tasks: one task_row active hit, one legacy hit via primary admin pref, one migrated task_row ignoring stale pref
+    store.data_task_defs["job_task_row"] = {
+        "job_key": "job_task_row",
+        "title": "Daily Macro Data",
+        "deleted_at": None,
+        "notify_storage_mode": "task_row",
+        "notify_routes": [f"discord:channel:{channel_id}"],
+    }
+    store.data_task_defs["job_legacy"] = {
+        "job_key": "job_legacy",
+        "title": "Legacy Earnings Sync",
+        "deleted_at": None,
+        "notify_storage_mode": "legacy",
+        "notify_routes": [],
+    }
+    store.data_task_defs["job_migrated_clean"] = {
+        "job_key": "job_migrated_clean",
+        "title": "Migrated Clean Data",
+        "deleted_at": None,
+        "notify_storage_mode": "task_row",
+        "notify_routes": [],
+    }
+    store.user_preferences["u-admin"] = {
+        "model_preference": {
+            "dalton_notify_routes": {
+                "data:job_legacy": [f"discord:channel:{channel_id}"],
+                "data:job_migrated_clean": [f"discord:channel:{channel_id}"],
+                "earnings": [f"discord:channel:{channel_id}"],
+            }
+        }
+    }
+    store.user_preferences["u-alice"] = {
+        "model_preference": {
+            "dalton_notify_routes": {
+                f"automation:{legacy_pref_auto_id}": [f"discord:channel:{channel_id}"],
+                f"automation:{migrated_pref_auto_id}": [f"discord:channel:{channel_id}"],
+            }
+        }
+    }
+    from src.dalton import access_tiers as access_tiers_mod
+
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "get_primary_admin_user_id",
+        create_autospec(access_tiers_mod.get_primary_admin_user_id, return_value="u-admin"),
+    )
+    ops_snapshot_holder["snapshot"] = ops_mod.OpsNotifyTargetsSnapshot(
+        revision=2,
+        configured=True,
+        targets=(f"discord:channel:{channel_id}",),
+        updated_at=datetime.now(timezone.utc),
+    )
+
+    channel_test_env["current_web_user"]["user_id"] = "u-admin"
+    r_blocked = client.post(
+        "/api/v1/dalton/channels/discord-channels",
+        json={"action": "remove", "channel_id": channel_id, "version": "v9"},
+    )
+    assert r_blocked.status_code == 409
+    blocked_body = r_blocked.json()
+    assert blocked_body["code"] == "channel_in_use"
+    refs = blocked_body["references"]
+    assert {"kind": "personal_automation", "name": "AI Daily Digest", "owner": "Admin A", "automation_id": personal_auto_id} in refs
+    assert {"kind": "company_automation", "name": "Company Sector Brief", "automation_id": company_auto_id} in refs
+    assert {"kind": "personal_automation", "name": "Home Bare Discord Delivery", "owner": "Admin A", "automation_id": dc_home_auto_id} in refs
+    assert not any(r.get("automation_id") == company_residual_id for r in refs)
+    assert {"kind": "data_task", "name": "Daily Macro Data", "job_key": "job_task_row"} in refs
+    assert {"kind": "data_task", "name": "Legacy Earnings Sync", "job_key": "job_legacy"} in refs
+    assert not any(r.get("job_key") == "job_migrated_clean" for r in refs)
+    assert {"kind": "personal_notify_route", "owner": "Admin A", "route": "earnings"} in refs
+    assert {"kind": "personal_notify_route", "owner": "Alice", "route": "Legacy Pref Auto"} in refs
+    assert not any(r.get("route") == "Migrated TaskRow Auto" for r in refs)
+    assert {"kind": "personal_preferred", "owner": "Admin A"} in refs
+    assert {"kind": "workspace_output", "owner": "Admin A", "workspace": "Semi Research WS"} in refs
+    assert {"kind": "agent_messages_allowed", "owner": "Admin A"} in refs
+    assert {"kind": "ops_notify_target"} in refs
+
+    # Clear all references EXCEPT agent_messages.allowed with enabled=False -> must NOT block!
+    # Also test OpsNotifyTargetsReadError -> HTTP 409 with ops_notify_unverified & message!
+    store.automations.clear()
+    store.data_task_defs.clear()
+    store.user_preferences.clear()
+    store.user_settings["u-admin"]["apps"]["discord"]["preferred"] = "discord:@me"
+    store.user_settings["u-admin"]["apps"]["discord"]["automation_output"] = {}
+    store.user_settings["u-admin"]["apps"]["discord"]["agent_messages"] = {
+        "enabled": False,
+        "allowed": ["discord:@me", chat_addr],
+    }
+    ops_snapshot_holder["error"] = ops_mod.OpsNotifyTargetsReadError("missing key")
+    r_unverified = client.post(
+        "/api/v1/dalton/channels/discord-channels",
+        json={"action": "remove", "channel_id": channel_id, "version": "v9"},
+    )
+    assert r_unverified.status_code == 409
+    unverified_body = r_unverified.json()
+    assert unverified_body["code"] == "channel_in_use"
+    assert "运维通知目标未能核对" in unverified_body["message"]
+    assert unverified_body["references"] == [{"kind": "ops_notify_unverified"}]
+    assert ("discord", chat_addr) in store.chat_bindings
+
+    # 6. Admin B (NO dalton_channel_user_settings row, version="v1") renames then removes!
+    ops_snapshot_holder["error"] = None
+    ops_snapshot_holder["snapshot"] = ops_mod.OpsNotifyTargetsSnapshot(
+        revision=3, configured=False, targets=(), updated_at=None
+    )
+    assert "u-admin-b" not in store.user_settings
+    channel_test_env["current_web_user"]["user_id"] = "u-admin-b"
+    store.advisory_locks.clear()
+
+    r_b_rename = client.post(
+        "/api/v1/dalton/channels/discord-channels",
         json={
-            "version": "v8",
-            "settings": {
-                "discord": {
-                    "preferred": chat_addr,
-                    "chats": {"discord:18446744073709551615": {"workspace_id": None, "name": "Max"}},
-                    "automation_output": {home_ws_id: "discord:18446744073709551615"},
-                    "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
-                }
-            },
+            "action": "rename",
+            "channel_id": channel_id,
+            "version": "v1",
+            "name": "Admin B Renamed",
         },
     )
-    assert r_dc_home_pref.status_code == 409
-    assert {
-        "kind": "automation_delivery_config",
-        "name": "Macro Brief Delivery",
-        "field": "delivery_config.methods",
-        "automation_id": dc_auto_id,
-    } in r_dc_home_pref.json()["references"]
+    assert r_b_rename.status_code == 200
+    assert r_b_rename.json()["version"] == "v1"
+    assert store.chat_bindings[("discord", chat_addr)]["chat_name"] == "Admin B Renamed"
+    assert "u-admin-b" not in store.user_settings
+    # Rename MUST NOT lock Admin A's settings row
+    assert "dalton_user_settings:u-admin" not in store.advisory_locks
 
-    # Clearing preferred to discord:@me in the same PUT unblocks removal
-    r_rem = client.put(
-        "/api/v1/dalton/channels/settings",
-        json={
-            "version": "v8",
-            "settings": {
-                "discord": {
-                    "preferred": "discord:@me",
-                    "chats": {"discord:18446744073709551615": {"workspace_id": None, "name": "Max"}},
-                    "automation_output": {},
-                    "agent_messages": {"enabled": True, "allowed": ["discord:@me"]},
-                }
-            },
-        },
+    r_b_remove = client.post(
+        "/api/v1/dalton/channels/discord-channels",
+        json={"action": "remove", "channel_id": channel_id, "version": "v1"},
     )
-    assert r_rem.status_code == 200
-    assert r_rem.json()["version"] == "v9"
+    assert r_b_remove.status_code == 200
+    assert r_b_remove.json()["version"] == "v1"
+    assert ("discord", chat_addr) not in store.chat_bindings
+    assert chat_addr not in store.user_settings["u-admin"]["apps"]["discord"]["chats"]
+    assert store.user_settings["u-admin"]["version"] == "v10"
+    assert "u-admin-b" not in store.user_settings
 
-    # 6. Shared binding missing while channel still exists in user's apps.discord.chats:
+    # Removing again returns 404 not_found
+    r_b_remove_404 = client.post(
+        "/api/v1/dalton/channels/discord-channels",
+        json={"action": "remove", "channel_id": channel_id, "version": "v1"},
+    )
+    assert r_b_remove_404.status_code == 404
+    assert r_b_remove_404.json()["code"] == "not_found"
+
+    # 7. Shared binding missing while channel still exists in user's apps.discord.chats:
     # - re-add without name preserves existing custom display name
     # - stale/deleted workspace_id on the old entry is cleared to None instead of restoring a broken binding
+    channel_test_env["current_web_user"]["user_id"] = "u-admin"
     max_addr = "discord:18446744073709551615"
     dead_ws_id = str(uuid4())
     store.user_settings["u-admin"]["apps"]["discord"]["chats"][max_addr] = {
@@ -8717,10 +8946,10 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     assert max_addr in store.user_settings["u-admin"]["apps"]["discord"]["chats"]
     r_readd = client.post(
         "/api/v1/dalton/channels/discord-channels",
-        json={"action": "add", "channel_id": "18446744073709551615", "version": "v9"},
+        json={"action": "add", "channel_id": "18446744073709551615", "version": "v10"},
     )
     assert r_readd.status_code == 200
-    assert r_readd.json()["version"] == "v10"
+    assert r_readd.json()["version"] == "v11"
     restored_cfg = r_readd.json()["settings"]["discord"]["chats"][max_addr]
     assert restored_cfg["workspace_id"] is None
     assert restored_cfg["name"] == "Custom Max Name"
@@ -8731,13 +8960,12 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     # Once shared binding exists again, adding the same channel returns 400
     r_dup_after_restore = client.post(
         "/api/v1/dalton/channels/discord-channels",
-        json={"action": "add", "channel_id": "18446744073709551615", "version": "v10", "name": "Max Dup"},
+        json={"action": "add", "channel_id": "18446744073709551615", "version": "v11", "name": "Max Dup"},
     )
     assert r_dup_after_restore.status_code == 400
 
-    # 7. Shared binding missing and the old entry names a live workspace the caller cannot
-    # write: the re-add is refused and nothing changes, rather than dropping that binding
-    # (which would lift the workspace's write check on delivery).
+    # 8. Shared binding missing and the old entry names a live workspace the caller cannot
+    # write: the re-add is refused and nothing changes, rather than dropping that binding.
     locked_addr = "discord:123456789012345678"
     locked_ws = str(uuid4())
     store.workspaces[locked_ws] = {
@@ -8754,7 +8982,7 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     store.chat_bindings.pop(("discord", locked_addr), None)
     r_locked = client.post(
         "/api/v1/dalton/channels/discord-channels",
-        json={"action": "add", "channel_id": "123456789012345678", "version": "v10"},
+        json={"action": "add", "channel_id": "123456789012345678", "version": "v11"},
     )
     assert r_locked.status_code == 403
     assert ("discord", locked_addr) not in store.chat_bindings
