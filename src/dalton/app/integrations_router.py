@@ -68,6 +68,7 @@ from src.dalton.integrations.constants import (
 )
 from src.dalton.integrations.google_calendar import (
     GoogleCalendarAPIError,
+    filter_google_owner_calendars,
     get_google_calendar_client,
 )
 from src.dalton.integrations.oauth_clients import (
@@ -795,8 +796,9 @@ def _require_google_calendar_capability() -> None:
 )
 async def list_personal_google_calendars_endpoint(
     session: CurrentIntegrationSession,
+    owner_only: bool = Query(default=False),
 ) -> JSONResponse:
-    """List the caller's own Google calendars that accept events (owner / writer), read-only."""
+    """List the caller's own Google calendars (owner only when ``owner_only=true``, else owner/writer)."""
     try:
         token = await ensure_fresh_access_token(
             session.user_id,
@@ -813,6 +815,15 @@ async def list_personal_google_calendars_endpoint(
             code="calendar_list_failed",
             status_code=502,
         ) from None
+    candidates = (
+        filter_google_owner_calendars(calendars)
+        if owner_only
+        else [
+            c
+            for c in calendars
+            if c.get("calendar_id") and c.get("access_role") in ("owner", "writer")
+        ]
+    )
     return JSONResponse(
         status_code=200,
         content={
@@ -823,8 +834,8 @@ async def list_personal_google_calendars_endpoint(
                     "primary": c["primary"],
                     "access_role": c.get("access_role"),
                 }
-                for c in calendars
-                if c.get("calendar_id") and c.get("access_role") in ("owner", "writer")
+                for c in candidates
+                if c.get("calendar_id")
             ]
         },
         headers=_NO_STORE_HEADERS,

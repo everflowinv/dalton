@@ -41,6 +41,7 @@ _FORMER_EXACT_SKILL_TO_PROFILE = {
     "dalton-tmeet-weekly-minutes": "tmeet-weekly-minutes",
     "dalton-ai-app-weekly-monitor": "ai-app-weekly",
     "dalton-ai-chain-daily": "ai-chain-daily",
+    "dalton-earnings-calendar-sync": "earnings-calendar-sync",
     "dalton-richard-earnings": "richard-earnings",
     "dalton-richard-coverage-weekly": "richard-coverage-weekly",
     "dalton-wiki-auto-ingest": "wiki-auto-ingest",
@@ -53,8 +54,16 @@ _FORMER_STATIC_REPORT_PROFILES = {
     "market-digest-pm",
     "market-alert-ta-screen",
 }
-_FORMER_OWNER_WATCHLIST_REPORT_PROFILES = {"richard-coverage-weekly", "richard-earnings"}
-_FORMER_OWNER_WATCHLIST_SKILLS = {"dalton-richard-coverage-weekly", "dalton-richard-earnings"}
+_FORMER_OWNER_WATCHLIST_REPORT_PROFILES = {
+    "earnings-calendar-sync",
+    "richard-coverage-weekly",
+    "richard-earnings",
+}
+_FORMER_OWNER_WATCHLIST_SKILLS = {
+    "dalton-earnings-calendar-sync",
+    "dalton-richard-coverage-weekly",
+    "dalton-richard-earnings",
+}
 
 _AUTO_UUID = "11111111-2222-3333-4444-555555555555"
 _STRIPPED = "dalton-ai-app-weekly-monitor"
@@ -325,6 +334,7 @@ _FORMER_APP_LABELS = {
     "tmeet-weekly-minutes": ("周会纪要", "Weekly Meeting Minutes"),
     "ai-app-weekly": ("AI 应用周报", "AI Apps Weekly"),
     "ai-chain-daily": ("AI 产业链日报", "AI Supply Chain Daily"),
+    "earnings-calendar-sync": ("个人财报日历同步", "Personal Earnings Calendar Sync"),
     "richard-earnings": ("财报日程周报", "Earnings Calendar Weekly"),
     "richard-coverage-weekly": ("重点覆盖周报", "Core Coverage Weekly"),
     "wiki-auto-ingest": ("知识库入库日报", "Wiki Auto-Ingest Daily"),

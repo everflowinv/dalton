@@ -353,6 +353,16 @@
         "dalton-conventions"
       ]
     },
+    "dalton-earnings-calendar-sync": {
+      "command": null,
+      "enabled_in_registry": true,
+      "hidden": false,
+      "in_list_skills": true,
+      "in_sandbox": true,
+      "requires": [
+        "dalton-conventions"
+      ]
+    },
     "dalton-earnings-deep": {
       "command": "dalton-earnings-deep",
       "enabled_in_registry": true,

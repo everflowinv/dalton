@@ -32,7 +32,6 @@ _OVERSIZE_NOTE = "文档超过单次读取上限，需要人工处理"
 _EXPIRED_HTTP = frozenset({403, 404, 410})
 HONG_KONG = ZoneInfo("Asia/Hong_Kong")
 _CDN_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
-_PATH_LEAKS = ("/Users/", "/private/", "/home/")
 _MARK_STATUSES = {"ingested", "skipped", "pending"}
 
 
@@ -50,22 +49,8 @@ def write_bytes_exclusive(path: Path, payload: bytes) -> None:
     card_io.write_bytes_exclusive(path, payload)
 
 
-def require_workspace(value: str | None) -> Path:
-    if not value:
-        raise ValueError("missing --workspace-dir")
-    path = Path(value)
-    if path.is_symlink():
-        raise ValueError("path must stay inside the workspace")
-    if not path.is_dir():
-        raise ValueError("workspace not found")
-    return path
-
-
 def _public_error(exc: BaseException) -> str:
-    text = str(exc)
-    if any(marker in text for marker in _PATH_LEAKS):
-        return exc.__class__.__name__
-    return text
+    return card_io.public_error(exc)
 
 
 def now_hk() -> datetime:
@@ -408,7 +393,7 @@ def _bridge_error(body: Any) -> str:
     if not isinstance(body, dict):
         return "读取失败"
     hint = str(body.get("hint") or body.get("error") or body.get("status") or "读取失败").strip()
-    if any(marker in hint for marker in _PATH_LEAKS):
+    if card_io.looks_like_path_leak(hint):
         return "读取失败"
     return hint[:500] or "读取失败"
 
@@ -436,7 +421,7 @@ def _pending_map(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = require_workspace(args.workspace_dir)
+    workspace = card_io.require_workspace(args.workspace_dir)
     channel_id = _require_channel(args.channel_id)
     state, _err = _load_state(workspace, channel_id)
     if state is None:
@@ -450,7 +435,7 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_fetch(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = require_workspace(args.workspace_dir)
+    workspace = card_io.require_workspace(args.workspace_dir)
     channel_id = _require_channel(args.channel_id)
     sender_raw = getattr(args, "sender_id", None)
     all_non_bot = bool(getattr(args, "all_non_bot", False))
@@ -790,7 +775,7 @@ def _save_download(workspace: Path, file_rel: str, payload: bytes) -> None:
 
 
 def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = require_workspace(args.workspace_dir)
+    workspace = card_io.require_workspace(args.workspace_dir)
     channel_id = _require_channel(args.channel_id)
     message_id = _string_id(getattr(args, "message_id", None))
     if not _snowflake_ok(message_id):
@@ -886,13 +871,13 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
 
 def _clip(value: Any) -> str:
     text = value if isinstance(value, str) else ""
-    if any(marker in text for marker in _PATH_LEAKS):
+    if card_io.looks_like_path_leak(text):
         return ""
     return text.strip()[:500]
 
 
 def cmd_mark(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = require_workspace(args.workspace_dir)
+    workspace = card_io.require_workspace(args.workspace_dir)
     channel_id = _require_channel(args.channel_id)
     message_id = _string_id(getattr(args, "message_id", None))
     status = str(getattr(args, "status", "") or "").strip()
@@ -967,7 +952,7 @@ def _read_snapshot(workspace: Path, channel_id: str, message_id: str) -> dict[st
 
 
 def cmd_summary(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = require_workspace(args.workspace_dir)
+    workspace = card_io.require_workspace(args.workspace_dir)
     channel_id = _require_channel(args.channel_id)
     state, _err = _load_state(workspace, channel_id)
     now = now_hk()

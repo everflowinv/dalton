@@ -18636,6 +18636,220 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 3. **如实汇总未落库项**：修复后再次运行 `diff` 与读回核验；仍未通过的公司逐一写入 Step 7 总结的第 2 项“**未落库**”，附上具体失败原因。
 
 
+===== SKILL: dalton-earnings-calendar-sync =====
+--- FILE: dalton-earnings-calendar-sync/SKILL.md ---
+---
+name: dalton-earnings-calendar-sync
+description: "按个人指定代码或覆盖列表，每周核查官方财报披露日并同步至本人拥有的 Google 或飞书日历；支持对话按需创建、修改与停用。"
+report_profiles: [earnings-calendar-sync]
+report_profile_labels: {earnings-calendar-sync: {zh-CN: "个人财报日历同步", en-US: "Personal Earnings Calendar Sync"}}
+reads_owner_watchlist: true
+writes_tracker_calendar: true
+depends_on_skills: [dalton-conventions]
+---
+
+# 个人财报日历同步
+
+按个人指定的股票代码列表或本人覆盖列表，每周核查官方财报披露日并同步至本人拥有的 Google 日历或飞书日历。每位成员最多维护一条同步任务，账本与日程按任务隔离。
+
+## 1. 对话配置（新建 / 改绑 / 改名单 / 启停）
+
+在本人私密对话（如 Home 工作区对话）中执行：
+
+1. **查询可用日历**：调用 `dalton_calendar(action="list_calendars", owner_only=True)`，获取本人已连接且拥有 `owner` 权限的 Google / 飞书日历候选列表。如尚未连接或未授予日历写入权限，按 `references/setup-and-troubleshoot.md` 指引前往「设置 → 外部集成」完成授权。
+2. **确认未明确选项**：仅向用户确认尚未给出的选项——目标日历（已连接两个渠道时二选一）、同步名单（明确代码列表或传 `tickers=[]` 动态跟随本人 `dalton_coverage` 覆盖列表）以及运行时间（默认每周六 07:00）。
+3. **保存或启停任务**：调用 `dalton_schedule_automation`：
+   - 新建、改绑或改名单：`action="upsert"`，传入 `calendar_provider`（`"google"` 或 `"feishu"`，取 `list_calendars` 返回的渠道）、`calendar_id`、`tickers`（更新时省略某项即保留原值），可选 `cron_expression`。
+   - 仅改运行时间：`action="upsert", name="dalton-my-earnings-calendar", cron_expression="..."`。
+   - 暂停或恢复：`action="pause", name="dalton-my-earnings-calendar"` 或 `action="resume", name="dalton-my-earnings-calendar"`。
+   - 服务端固定任务名为 `dalton-my-earnings-calendar`、固定执行本技能指令、设置 `scope="personal"` 并落在本人 Home 工作区；跨日历平台或换子日历改绑会在同一条 `automation_id` 上更新绑定。
+
+## 2. 定时周扫执行
+
+脚本位于 `.agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py`。所有命令均使用 `--workspace-dir <workspace>`、`--automation-id <automation_id>` 与 `--json`，状态统一保存在工作区相对路径 `state/earnings-calendar-sync/<automation_id>/`。本轮输入名单路径取自唤醒说明 `<watchlist_input>` 的 `coverage_file`。
+
+### 步骤 1：日历连通检查与本地自检
+
+先调用一次只读连通检查（省略 `plan`）：
+
+```python
+dalton_calendar(action="earnings_sync")
+```
+
+从返回结果取得 `automation_id`、`provider`、`calendar_id` 与 `provider_account_id`。连通失败时直接向用户说明返回的原因（例如需要重新授权或权限缺失）并结束本轮。
+
+接着运行本地自检：
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json self-test --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --coverage-file <coverage_file>
+```
+
+收到 `<watchlist_owner_notice>` 且无输入文件时，改为传 `--owner-status <status>`。
+
+### 步骤 2：账本滚动与队列读取
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json roll --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --provider <provider> --calendar-id <calendar_id> \
+  --provider-account-id <provider_account_id>
+```
+
+- 首轮运行时自动初始化空账本并写入当前绑定头。
+- 检测到 `(provider, calendar_id)` 与原账本不同时，按新目标初始化空账本（旧目标历史日程原样保留并在汇总中告知用户）。
+- 已有过期 `confirmed` 条目会自动滚入 `reported` 并在 `pending` 登记下一期标签。
+- 若本轮跳过个人名单（`skipped_personal_watchlist` 为 true），直接跳到步骤 5 输出跳过汇总。
+
+运行 `list` 获取按优先级（`pending` → 未来 `confirmed` → 其余，按 A→D 分组）排好的待核查队列：
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json list --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --coverage-file <coverage_file>
+```
+
+### 步骤 3：逐家核查与记录
+
+按 `references/source-rules.md` 的市场口径逐家核查官方财报发布日与盘前/盘后时段。每家查完立即将 JSON 写入 `state/earnings-calendar-sync/<automation_id>/scans/<美东日期>/inbox/<ticker>.json` 并调用 `record`：
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json record --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --coverage-file <coverage_file> \
+  --input state/earnings-calendar-sync/<automation_id>/scans/<美东日期>/inbox/<ticker>.json
+```
+
+必填字段：`ticker`、`name`、`status`、`earnings_date`、`timing`、`quarter_label`、`confidence`、`source_url`、`evidence`、`notes`、`group`。
+
+### 步骤 4：生成计划、单次同步日历与落盘
+
+运行 `plan` 生成带绑定信息的同步计划（事件标题、起止时间、时区、受管标记与去重均由后端统一生成）：
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json plan --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --coverage-file <coverage_file> \
+  --provider <provider> --calendar-id <calendar_id>
+```
+
+- 若返回 `has_changes` 为 true，调用 1 次 `dalton_calendar(action="earnings_sync", plan=<plan>)`，将返回的 JSON 写入 `state/earnings-calendar-sync/<automation_id>/scans/<美东日期>/sync_result.json`，再运行 `commit`：
+  ```bash
+  python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+    --json commit --workspace-dir <workspace> \
+    --automation-id <automation_id> \
+    --coverage-file <coverage_file> \
+    --sync-result state/earnings-calendar-sync/<automation_id>/scans/<美东日期>/sync_result.json
+  ```
+- 若 `has_changes` 为 false，直接运行 `commit --no-changes` 记录本轮完成状态。
+
+### 步骤 5：输出汇总
+
+```bash
+python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
+  --json summary --workspace-dir <workspace> \
+  --automation-id <automation_id> \
+  --coverage-file <coverage_file>
+```
+
+（跳过个人名单时改为传 `--owner-status <status> --owner-reason <reason>`。）
+
+将返回的 `text` 直接作为本轮最终回复输出。若任务同时配置了 `report_profile` 且会话挂载了 `automation_report`，再以脚本返回的 `report_run_id` 提交 `automation_report(action="submit", report_run_id=..., material="yes", text=...)`。
+
+## 按需参考
+
+- 接入配置、授权排错与改绑说明：`references/setup-and-troubleshoot.md`
+- 美/港/A 股官方来源判定口径与字段规范：`references/source-rules.md`
+
+--- FILE: dalton-earnings-calendar-sync/references/setup-and-troubleshoot.md ---
+# 接入配置、授权排错与改绑说明
+
+## 1. 私密会话与渠道二选一
+
+- 个人财报日历任务在本人私密对话（例如本人 Home 工作区对话）中创建和改绑；在共享工作区或群聊中发起时，请提示用户切回本人私密对话继续。
+- 仅支持写入本人拥有 `owner` 权限的日历：
+  - **Google 日历**：`calendarList.list` 返回 `accessRole == "owner"` 的日历。
+  - **飞书日历**：Calendar v4 返回 `role == "owner"` 的日历。
+- 同时连接 Google 日历和飞书日历时，请让用户明确二选一作为同步目标。
+- 如当前部署同时关闭了 Google 日历与飞书日历能力，入口会直接提示能力未开启，需联系管理员在部署设置中启用至少一项日历能力。
+
+## 2. 连接与写入权限授权
+
+1. 打开「设置 → 外部集成」（`/settings?tab=integrations`）。
+2. 连接 Google 日历或飞书日历，并开启该日历的**日程写入权限**（`allow_calendar_write`）。
+3. 回到私密对话重新让研究总监读取可用日历并保存任务。
+
+### 飞书常见权限错误
+
+- **错误码 `99991672`**：部署所用飞书自建应用尚未开通或发布日历事件写入权限（`calendar:calendar.event:create`、`calendar:calendar.event:update`、`calendar:calendar.event:delete`）。请联系管理员在飞书开放平台开通对应权限并发布新版本后，再重新授权。
+- **错误码 `99991679`**：当前成员的飞书授权缺少所需日历读写权限。请前往「设置 → 外部集成」重新授权飞书日历并勾选日历写入权限。
+
+## 3. 改绑、改名单与断开重连
+
+- **修改名单**：在私密对话中调用 `dalton_schedule_automation(action="upsert", tickers=[...])`；传 `tickers=[]` 表示改为动态跟随本人 `dalton_coverage` 覆盖列表，省略 `calendar_provider` / `calendar_id` 会保留现有日历绑定。
+- **改绑新日历或跨平台切换（Google ↔ 飞书）**：调用 `dalton_schedule_automation(action="upsert", calendar_provider=..., calendar_id=...)` 会在同一条 `automation_id` 上更新目标。下次周扫时脚本会自动按新目标初始化空账本开始写入；旧日历中已创建的历史日程保持原样，可按需手动清理。
+- **运行中改绑保护**：如果任务执行途中绑定被修改，后端在写入前比对计划绑定与当前绑定，发现不一致时拒绝当轮写入，下一轮按新绑定自动重跑。
+- **断开连接与重连**：在「设置 → 外部集成」断开对应日历后，后端记录断开状态，远端已建日程保持原样；周扫在未连接状态下会提示重新连接。重新连接并开启日历写入权限后，下一次定时运行即可恢复同步。
+
+--- FILE: dalton-earnings-calendar-sync/references/source-rules.md ---
+# 财报发布日来源判定口径与字段规范
+
+## 1. 检索范围
+
+- 每家公司通过 `WebSearch` 核查最近 180 天内的官方公告与新闻稿：`start_date` 为美东今天减 180 天，`end_date` 为美东今天，每次查询聚焦一家公司。
+- 官方文件核实可结合市场对应通道（`start` 为今天减 180 天，`end` 为今天）：
+  - **美股**：`dalton_sec.list_filings(ticker="<US_TICKER>", forms="8-K")`
+  - **港股与 A 股**：调用 `dalton_cnhk.filings(ticker="<CODE_5_OR_6>", start="<START>", end="<END>")`，其中港股代码去掉 `.HK` 并补足 5 位数字（如 `<XXXX>.HK` → `"0XXXX"`），A 股去掉 `.SH` / `.SZ` 写 6 位数字；查不到或需要英文公告时，再用 `WebSearch` 检索港交所披露易（`site:hkexnews.hk`）、上交所/深交所或巨潮资讯官网正式公告。写入 `inbox/<ticker>.json` 与调用 `record` 时保持 `list` 返回的原始代码。
+
+## 2. 状态与置信度判定
+
+- **`announced` + `confidence="high"`**：官方 IR 新闻稿、SEC 文件、HKEX 董事会会议通告/公司公告，或上交所/深交所预约披露与正式公告明确写明一个不早于美东今天的业绩发布日。
+- **`announced` + `confidence="medium"`**：至少 2 家独立权威聚合站给出一致的具体未来业绩发布日。仅有单家聚合站或彼此日期冲突时记为 `not_announced`。
+- **`already_reported`**：本季业绩已正式发布。
+- **`not_announced`**：尚未确定具体未来业绩发布日。
+- **`scan_failed`**：检索接口报错或被拒绝时使用，并在 `notes` 记录失败原因。
+
+## 3. 日期、时段与财季标签
+
+- **`earnings_date`**：记录业绩发布日（earnings release date），格式 `YYYY-MM-DD`，且不早于美东今天；电话会日期仅作参考。无明确日期时写 `null`。
+- **`timing`**：
+  - `BMO`：美东盘前（Before Market Open）。
+  - `AMC`：美东盘后（After Market Close）。
+  - `unknown`：已公布日期但未说明盘前/盘后，或 A 股仅公布预约披露日；同步计划传给后端时会自动映射为 `TBD`（全天日程）。
+  - `status` 为 `announced` 时 `timing` 取 `BMO` / `AMC` / `unknown`；其他状态无时段时填 `null`。
+- **`quarter_label`**：对照 `list` 返回的 `note`（财年结账月）以及账本 `pending` 中的下一期提示填写：
+  - 日历季度用 `Q1 2027`、`Q2 2027`；非日历财年用 `FQ1 FY2027`、`Q4 FY2027`。
+  - 港股以董事会会议通告或公司公告原文为准，常见为 `2026 中期`、`2026 全年业绩`；季度经营数据或业务更新按普通经营公告处理，待正式业绩通告后再记为财报日。
+  - A 股以公司公告及交易所预约披露为准（如 `2026 年报`、`2027 一季报`、`2027 中报`、`2027 三季报`）。
+
+## 4. `record` 输入 JSON 字段
+
+```json
+{
+  "ticker": "<TICKER>",
+  "name": "<COMPANY_NAME>",
+  "status": "announced",
+  "earnings_date": "2027-01-28",
+  "timing": "AMC",
+  "quarter_label": "Q4 2026",
+  "confidence": "high",
+  "source_url": "https://investor.example.com/press-release",
+  "evidence": "Official IR press release announcing earnings release date",
+  "notes": null,
+  "group": "<与 list 返回一致的分组，例如 A/B/C/D>"
+}
+```
+
+- `ticker` 与 `group` 必须与 `list` 返回的对应条目完全一致。
+- 所有 11 个键均须存在；无值字段写 `null`。
+
+
 ===== SKILL: dalton-earnings-deep =====
 --- FILE: dalton-earnings-deep/SKILL.md ---
 ---

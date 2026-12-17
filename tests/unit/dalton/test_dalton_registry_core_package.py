@@ -48,6 +48,7 @@ _PINNED_SPECS: frozenset[tuple[str, str | None, tuple[str, ...]]] = frozenset({
     ('dalton-ct-semi-sentiment', None, ()),
     ('dalton-daily-filing-alert', None, ('dalton-conventions',)),
     ('dalton-earnings-calendar', 'dalton-earnings-calendar', ('dalton-conventions',)),
+    ('dalton-earnings-calendar-sync', None, ('dalton-conventions',)),
     ('dalton-earnings-deep', 'dalton-earnings-deep', ('dalton-conventions', 'dalton-model', 'run-workflow')),
     ('dalton-earnings-flash', 'dalton-earnings-flash', ('dalton-conventions', 'dalton-model')),
     ('dalton-earnings-preview', 'dalton-earnings-preview', ('dalton-conventions', 'dalton-model')),
@@ -114,6 +115,7 @@ _PINNED_CAPABILITIES: dict[str, tuple[str, ...]] = {
     'dalton-ct-semi-sentiment': ('fund_automations',),
     'dalton-daily-filing-alert': ('fund_automations',),
     'dalton-earnings-calendar': (),
+    'dalton-earnings-calendar-sync': (),
     'dalton-earnings-deep': (),
     'dalton-earnings-flash': (),
     'dalton-earnings-preview': (),
@@ -422,3 +424,34 @@ def test_a_skill_directory_without_skill_md_fails_loud(tmp_path: Path):
     (skills_dir / "dalton-conventions").mkdir()
     with pytest.raises(FileNotFoundError, match="dalton-conventions"):
         build_dalton_skill_definitions(skills_dir)
+
+
+@pytest.mark.parametrize("profile", ["core", "everflow"])
+@pytest.mark.parametrize(
+    ("google_on", "feishu_on", "expected_hidden"),
+    [
+        (False, False, True),
+        (True, False, False),
+        (False, True, False),
+        (True, True, False),
+    ],
+)
+def test_earnings_calendar_sync_visibility_follows_calendar_capabilities(
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    google_on: bool,
+    feishu_on: bool,
+    expected_hidden: bool,
+):
+    from harness.agent.middleware.skills import dalton_registry
+
+    _set_profile(monkeypatch, profile)
+    monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "1" if google_on else "0")
+    monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "1" if feishu_on else "0")
+
+    assert is_dalton_skill_hidden("dalton-earnings-calendar-sync") is expected_hidden
+    meta = dalton_registry.read_skill_frontmatter("dalton-earnings-calendar-sync")
+    assert meta.get("writes_tracker_calendar") is True
+    assert meta.get("reads_owner_watchlist") is True
+    assert meta.get("report_profiles") == ["earnings-calendar-sync"]
+    assert "release" not in meta

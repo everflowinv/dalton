@@ -37,6 +37,7 @@ from harness.agent.middleware.compaction.utils import (
 )
 from src.dalton.database import user_integrations as db
 from src.dalton.database.user_integrations import (
+    TRACKER_CONTEXT_LEDGER_KEY,
     LocalPurgeStatus,
     PurgeLedgerRow,
     RemoteRevokeStatus,
@@ -2498,13 +2499,26 @@ async def _run_local_purge_body(
         else:
             from src.dalton.settings import get_tracker_calendar_owner_id
 
+            ctx_raw = (ledger.purged_max_turn_by_thread or {}).get(TRACKER_CONTEXT_LEDGER_KEY)
+            ctx_provider = (
+                str(ctx_raw.get("provider") or "").strip().lower()
+                if isinstance(ctx_raw, Mapping)
+                else ""
+            )
+            has_bound_tracker_ctx = bool(
+                ledger.tracker_calendar_id
+                and ledger.provider in ("google", "feishu")
+                and ledger.service in ("calendar", None)
+                and (not ctx_provider or ctx_provider == ledger.provider)
+            )
             configured_owner = get_tracker_calendar_owner_id() or ""
-            if (
+            is_legacy_owner_google = bool(
                 configured_owner
                 and ledger.user_id == configured_owner
                 and ledger.provider == "google"
                 and ledger.service in ("calendar", None)
-            ):
+            )
+            if has_bound_tracker_ctx or is_legacy_owner_google:
                 tracker_reconcile_needed = True
         report.tracker_reconcile_needed = tracker_reconcile_needed
 
