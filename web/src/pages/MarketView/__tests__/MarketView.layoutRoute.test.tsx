@@ -185,16 +185,16 @@ describe('MarketView layout selection with persisted Dalton tf param', () => {
     expect(pickerTrigger).not.toBeNull();
     fireEvent.click(pickerTrigger!);
 
-    const layoutChoice = await screen.findByRole('button', { name: /trend/i });
+    const layoutChoice = await screen.findByRole('button', { name: /three timeframes/i });
     fireEvent.click(layoutChoice);
 
     // Selecting a layout clears single-chart `tf` in the same URL update, so
     // MarketView does not drop `layout` on the next route effect.
     await waitFor(() => {
-      expect(screen.getByTestId('layout-surface')).toHaveAttribute('data-layout-key', 'trend-vs-market');
+      expect(screen.getByTestId('layout-surface')).toHaveAttribute('data-layout-key', 'three-timeframes');
     });
     const finalParams = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '');
-    expect(finalParams.get('layout')).toBe('trend-vs-market');
+    expect(finalParams.get('layout')).toBe('three-timeframes');
     expect(finalParams.get('symbol')).toBe('NVDA');
     expect(finalParams.has('tf')).toBe(false);
     expect(screen.queryByTestId('market-chart')).toBeNull();

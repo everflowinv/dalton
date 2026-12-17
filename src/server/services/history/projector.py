@@ -32,7 +32,6 @@ from harness.agent.middleware.compaction.utils import (
     parse_summary_message,
 )
 from harness.agent.middleware.compaction.usage_event import token_usage_fields
-from harness.agent.middleware.plan_close_out import is_close_out_reply  # DALTON-HOOK(deliverable-text)
 from harness.agent.middleware.tool.argument_parsing import parse_tool_args
 from harness.agent.tools.computer_reach import ran_elsewhere
 from harness.agent.tools.plan import (
@@ -45,6 +44,7 @@ from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
+from src.server.utils.assistant_content import is_close_out_reply  # DALTON-HOOK(deliverable-text)
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta

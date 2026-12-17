@@ -53,7 +53,7 @@ from src.dalton.app import transcriptions as asr_router_mod
 from src.dalton.services import transcriptions as asr_svc
 from src.dalton.share_redaction import DEFAULT_SHARED_TITLE
 from src.server.app import activity as activity_app
-from src.server.app import org_library as org_library_app
+from src.server.app import org_catalog as org_catalog_app
 from src.server.app import public as public_app
 from src.server.app import share_access
 from src.server.app.threads import router as threads_router
@@ -725,7 +725,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
 ) -> None:
     """B6: Real DB migrations (upstream + Dalton d059), real thread insert & delete, and real SQL multi-page cursor pagination."""
     from datetime import timedelta
-    from src.server.database import org_library as org_library_db
+    from src.server.database import org_catalog as org_catalog_db
 
     async with patched_get_db_connection() as conn:
         async with conn.cursor() as cur:
@@ -779,18 +779,24 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                 )
 
     for idx, skill_name in enumerate(skill_names):
-        item_id, _created, _superseded = await org_library_db.publish_skill(
-            org_id=org_id,
-            publisher_id=user_id,
-            skill_name=skill_name,
-            title=f"Skill {idx}",
-            summary=f"Summary {idx}",
-            content_hash=f"sha256:b6-{idx}",
-            archive_key=None,
-            archive_blob=b"skill-archive",
-            archive_bytes=len(b"skill-archive"),
-        )
-        published_skill_ids[skill_name] = item_id
+        async with org_catalog_db.write_item_by_name(
+            org_id, skill_name, user_id, create=True
+        ) as writer:
+            assert writer is not None
+            version = await writer.add_version(
+                note=f"Skill {idx}",
+                publisher_id=user_id,
+                description=f"Summary {idx}",
+                content_hash=f"sha256:b6-{idx}",
+                archive_key=None,
+                archive_blob=b"skill-archive",
+                archive_bytes=len(b"skill-archive"),
+                file_count=1,
+                source_kind="upload",
+                source_workspace_id=None,
+            )
+            await writer.set_pointers(live=version)
+            published_skill_ids[skill_name] = writer.item_id
 
     # Spread published_at timestamps deterministically and insert settled (>60s old) activity_events rows.
     async with patched_get_db_connection() as conn:
@@ -798,9 +804,9 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
             for idx, skill_name in enumerate(skill_names):
                 await cur.execute(
                     """
-                    UPDATE org_library_items
+                    UPDATE org_catalog_versions
                     SET published_at = %s
-                    WHERE item_id = %s::uuid
+                    WHERE item_id = %s::uuid AND version = 1
                     """,
                     (now - timedelta(minutes=10 - idx), published_skill_ids[skill_name]),
                 )
@@ -865,7 +871,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
     monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", "s" * 40)
 
     app = FastAPI()
-    app.include_router(org_library_app.router)
+    app.include_router(org_catalog_app.console_router)
     app.include_router(activity_app.router)
     svc_headers = {"X-Service-Token": "s" * 40}
 
