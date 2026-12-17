@@ -1134,7 +1134,6 @@
     "channelBindingsUnbindConfirm": "After unbinding, {{platform}} DMs will no longer reach this account until you link it again. Continue?",
     "channelBindingsUnbindSuccess": "{{platform}} account unbound.",
     "channelBindingsUnbindFailed": "Could not unbind {{platform}}. Please try again.",
-    "channelBindingsUnbindBlockedByGroups": "This account has team groups or channels registered on {{platform}}. Contact another admin to unbind.",
     "channelPlatformFeishu": "Feishu",
     "channelPlatformDiscord": "Discord",
     "systemJobsLabel": "Automated checks & team tasks",

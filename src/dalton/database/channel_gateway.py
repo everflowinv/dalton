@@ -4627,7 +4627,10 @@ async def _ensure_platform_default_settings(
         # workspace access), not on the platform account. Personal routing
         # (preferred target, agent-message allowlist) is reset when the bound
         # account changes, so no address of the old account survives.
-        # Only an explicit unbind clears the platform's settings.
+        # An explicit unbind resets personal routing and DM entries while
+        # retaining registered non-DM group/channel chats (dropping the platform
+        # key only when none remain), so a later rebind merges default personal
+        # routing back alongside the kept team chats.
         if isinstance(existing, dict):
             kept = existing if same_account else {
                 k: v for k, v in existing.items() if k in ("chats", "automation_output")
@@ -5422,11 +5425,41 @@ async def _consume_bind_code_or_unbind_once(
                             (cleaned_platform, dm_scope, target_uid),
                         )
 
-                    # Clean up dalton_channel_user_settings.apps[platform]
+                    # Clean up dalton_channel_user_settings.apps[platform]:
+                    # Keep non-DM group/channel chats and reset personal routing;
+                    # remove the platform key only when no non-DM chats remain.
                     if s_row:
                         apps = dict(s_row.get("apps") or {})
                         if cleaned_platform in apps:
-                            apps.pop(cleaned_platform, None)
+                            existing_app = apps.get(cleaned_platform)
+                            raw_chats = (
+                                existing_app.get("chats")
+                                if isinstance(existing_app, dict)
+                                else None
+                            )
+                            kept_group_chats = (
+                                {
+                                    addr: cfg
+                                    for addr, cfg in raw_chats.items()
+                                    if isinstance(addr, str)
+                                    and addr.strip()
+                                    and not _is_dm_address(cleaned_platform, addr)
+                                }
+                                if isinstance(raw_chats, dict)
+                                else {}
+                            )
+                            if kept_group_chats:
+                                apps[cleaned_platform] = {
+                                    "preferred": None,
+                                    "chats": kept_group_chats,
+                                    "automation_output": {},
+                                    "agent_messages": {
+                                        "enabled": False,
+                                        "allowed": [],
+                                    },
+                                }
+                            else:
+                                apps.pop(cleaned_platform, None)
                             await cur.execute(
                                 """
                                 UPDATE dalton_channel_user_settings

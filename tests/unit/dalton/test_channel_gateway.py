@@ -11649,3 +11649,298 @@ def test_channel_deliver_content_rejected_stops_reclaim_while_unavailable_retrie
     reclaimed = _claim(retry_key, run_id_retry, "replay", "dm:ou_alice_rej", 1)
     assert reclaimed["claim_status"] == "claimed" and reclaimed["delivery_attempt"] == 2
 
+
+@pytest.mark.parametrize(
+    ("platform", "group_addr", "group_name", "puid", "entry"),
+    [
+        ("feishu", "feishu:oc_team_unbind_1", "投研飞书群", "ou_alice_unbind_web", "web"),
+        ("feishu", "feishu:oc_team_unbind_2", "宏观飞书群", "ou_alice_unbind_bot", "bot"),
+        ("discord", "discord:123456789012345678", "research-desk", "dc_alice_unbind_web", "web"),
+        ("discord", "discord:123456789012345679", "macro-desk", "dc_alice_unbind_bot", "bot"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_personal_unbind_preserves_team_group_chats_across_platforms_and_entries(
+    channel_test_env: dict[str, Any],
+    platform: str,
+    group_addr: str,
+    group_name: str,
+    puid: str,
+    entry: str,
+) -> None:
+    """Step 1: Web DELETE /bindings/{platform} and bot /unbind preserve non-DM team chats,
+    keep dalton_channel_chat_bindings, reset personal routing, bump version, delete identity,
+    advance generations, deactivate watches, and preserve group-report deliverability."""
+    client: TestClient = channel_test_env["client"]
+    headers = channel_test_env["headers"]
+    store: InMemoryChannelStore = channel_test_env["store"]
+    other_platform = "discord" if platform == "feishu" else "feishu"
+    ws_id = str(uuid4())
+    thread_id = str(uuid4())
+    channel_test_env["writable_by_user"]["u-alice"] = {ws_id: "Research WS"}
+    store.workspaces[ws_id] = {
+        "workspace_id": UUID(ws_id),
+        "user_id": "u-alice",
+        "name": "Research WS",
+        "status": "running",
+        "is_home": False,
+    }
+
+    # 1. Bind platform account
+    code = client.post(
+        "/api/v1/dalton/channels/bind-codes", json={"platform": platform}
+    ).json()["code"]
+    r_bind = client.post(
+        "/api/v1/dalton/channels/internal/bind-code/consume",
+        headers=headers,
+        json={
+            "action": "bind",
+            "platform": platform,
+            "platform_user_id": puid,
+            "platform_username": "Alice",
+            "code": code,
+            "is_group": False,
+        },
+    )
+    assert r_bind.status_code == 200
+    assert r_bind.json()["ok"] is True
+
+    # 2. Seed shared group binding, personal settings (mixed DM + team group + personal routing),
+    #    an untouched sibling platform entry, and an active thread watch.
+    store.chat_bindings[(platform, group_addr)] = {
+        "platform": platform,
+        "chat_address": group_addr,
+        "chat_name": group_name,
+        "workspace_id": ws_id,
+        "bound_by_user_id": "u-alice",
+        "updated_at": datetime.now(timezone.utc),
+    }
+    other_app_snapshot = {
+        "preferred": f"{other_platform}:@me",
+        "chats": {f"{other_platform}:keep_me": {"workspace_id": None, "name": "Other"}},
+        "automation_output": {},
+        "agent_messages": {"enabled": True, "allowed": [f"{other_platform}:@me"]},
+    }
+    store.user_settings["u-alice"] = {
+        "user_id": "u-alice",
+        "version": "v2",
+        "apps": {
+            platform: {
+                "preferred": f"{platform}:@me",
+                "chats": {
+                    f"{platform}:@me": {"workspace_id": ws_id, "name": "DM"},
+                    group_addr: {"workspace_id": ws_id, "name": group_name},
+                },
+                "automation_output": {ws_id: group_addr},
+                "agent_messages": {
+                    "enabled": True,
+                    "allowed": [f"{platform}:@me", group_addr],
+                },
+            },
+            other_platform: dict(other_app_snapshot),
+        },
+        "updated_at": datetime.now(timezone.utc),
+    }
+    store.thread_watches[thread_id] = {
+        "thread_id": thread_id,
+        "dalton_user_id": "u-alice",
+        "platform": platform,
+        "chat_address": f"{platform}:@me",
+        "scope_key": f"dm:{puid}",
+        "generation": 1,
+        "last_seen_turn_index": 0,
+        "watch_active": True,
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+    # 3. Unbind via Web DELETE or Bot /unbind
+    if entry == "web":
+        r_unbind = client.delete(f"/api/v1/dalton/channels/bindings/{platform}")
+    else:
+        r_unbind = client.post(
+            "/api/v1/dalton/channels/internal/bind-code/consume",
+            headers=headers,
+            json={
+                "action": "unbind",
+                "platform": platform,
+                "platform_user_id": puid,
+                "is_group": False,
+            },
+        )
+    assert r_unbind.status_code == 200
+    body = r_unbind.json()
+    assert body["ok"] is True
+    assert body["generations"][f"dm:{puid}"] == 2
+
+    # 4. Verify state after unbind
+    assert ("u-alice", platform) not in store.identities
+    assert store.thread_watches[thread_id]["watch_active"] is False
+    assert (platform, group_addr) in store.chat_bindings
+    assert store.chat_bindings[(platform, group_addr)]["chat_name"] == group_name
+
+    settings_row = store.user_settings["u-alice"]
+    assert settings_row["version"] == "v3"
+    assert settings_row["apps"][platform] == {
+        "preferred": None,
+        "chats": {group_addr: {"workspace_id": ws_id, "name": group_name}},
+        "automation_output": {},
+        "agent_messages": {"enabled": False, "allowed": []},
+    }
+    assert settings_row["apps"][other_platform] == other_app_snapshot
+
+    # 5. Post-unbind delivery paths:
+    # (a) I-8 delivery_config.methods rejects because personal identity is gone
+    r_i8 = client.post(
+        "/api/v1/dalton/channels/internal/automation-runs",
+        headers=headers,
+        json={
+            "execution_id": str(uuid4()),
+            "user_id": "u-alice",
+            "workspace_id": ws_id,
+            "automation_name": "Daily Digest",
+            "entries": [platform, group_addr],
+        },
+    )
+    assert r_i8.status_code == 200
+    i8_targets = r_i8.json()["targets"]
+    assert len(i8_targets) == 2
+    assert all(t["ok"] is False for t in i8_targets)
+
+    # (b) I-6 explicit agent_send to group target denies with not_linked
+    r_i6 = client.post(
+        "/api/v1/dalton/channels/internal/deliveries/authorize-and-claim",
+        headers=headers,
+        json={
+            "delivery_key": f"agent_send:{uuid4()}",
+            "kind": "agent_send",
+            "user_id": "u-alice",
+            "platform": platform,
+            "target": group_addr,
+            "has_non_empty_text": True,
+            "total_chunks": 1,
+        },
+    )
+    assert r_i6.status_code == 200
+    assert r_i6.json()["claim_status"] == "denied"
+    assert r_i6.json()["code"] == "not_linked"
+
+    # (c) Group report deliverability (_verify_group_target_deliverable) still passes
+    async with cg_db.get_db_connection(None) as conn:
+        async with conn.cursor() as cur:
+            ok, err, chat_name = await cg_db._verify_group_target_deliverable(
+                cur,
+                user_id="u-alice",
+                user_tier="internal",
+                platform=platform,
+                chat_address=group_addr,
+                conn=conn,
+            )
+    assert ok is True
+    assert err is None
+    assert chat_name == group_name
+
+    # 6. Rebind restores personal default routing while retaining kept team chats
+    code2 = client.post(
+        "/api/v1/dalton/channels/bind-codes", json={"platform": platform}
+    ).json()["code"]
+    r_rebind = client.post(
+        "/api/v1/dalton/channels/internal/bind-code/consume",
+        headers=headers,
+        json={
+            "action": "bind",
+            "platform": platform,
+            "platform_user_id": f"{puid}_rebound",
+            "platform_username": "Alice Rebound",
+            "code": code2,
+            "is_group": False,
+        },
+    )
+    assert r_rebind.status_code == 200
+    assert r_rebind.json()["ok"] is True
+    rebound_app = store.user_settings["u-alice"]["apps"][platform]
+    assert rebound_app["preferred"] == f"{platform}:@me"
+    assert rebound_app["chats"] == {group_addr: {"workspace_id": ws_id, "name": group_name}}
+    assert rebound_app["agent_messages"] == cg_db.default_app_settings(platform)["agent_messages"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "entry", "only_dm_chat"),
+    [
+        ("feishu", "web", False),
+        ("feishu", "bot", True),
+        ("discord", "web", True),
+        ("discord", "bot", False),
+    ],
+)
+def test_personal_unbind_pops_platform_when_no_team_chats_remain(
+    channel_test_env: dict[str, Any],
+    platform: str,
+    entry: str,
+    only_dm_chat: bool,
+) -> None:
+    """When apps[platform].chats has no non-DM entries (empty or DM-only), unbind pops apps[platform] and bumps version."""
+    client: TestClient = channel_test_env["client"]
+    headers = channel_test_env["headers"]
+    store: InMemoryChannelStore = channel_test_env["store"]
+    other_platform = "discord" if platform == "feishu" else "feishu"
+    puid = f"{platform}_puid_{entry}_{int(only_dm_chat)}"
+
+    code = client.post(
+        "/api/v1/dalton/channels/bind-codes", json={"platform": platform}
+    ).json()["code"]
+    assert client.post(
+        "/api/v1/dalton/channels/internal/bind-code/consume",
+        headers=headers,
+        json={
+            "action": "bind",
+            "platform": platform,
+            "platform_user_id": puid,
+            "platform_username": "Alice",
+            "code": code,
+            "is_group": False,
+        },
+    ).json()["ok"] is True
+
+    initial_chats = (
+        {f"{platform}:@me": {"workspace_id": None, "name": "DM"}} if only_dm_chat else {}
+    )
+    store.user_settings["u-alice"] = {
+        "user_id": "u-alice",
+        "version": "v4",
+        "apps": {
+            platform: {
+                "preferred": f"{platform}:@me",
+                "chats": initial_chats,
+                "automation_output": {},
+                "agent_messages": {"enabled": True, "allowed": [f"{platform}:@me"]},
+            },
+            other_platform: {
+                "preferred": f"{other_platform}:@me",
+                "chats": {},
+                "automation_output": {},
+                "agent_messages": {"enabled": True, "allowed": [f"{other_platform}:@me"]},
+            },
+        },
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+    if entry == "web":
+        r_unbind = client.delete(f"/api/v1/dalton/channels/bindings/{platform}")
+    else:
+        r_unbind = client.post(
+            "/api/v1/dalton/channels/internal/bind-code/consume",
+            headers=headers,
+            json={
+                "action": "unbind",
+                "platform": platform,
+                "platform_user_id": puid,
+                "is_group": False,
+            },
+        )
+    assert r_unbind.status_code == 200
+    assert r_unbind.json()["ok"] is True
+    assert ("u-alice", platform) not in store.identities
+    assert store.user_settings["u-alice"]["version"] == "v5"
+    assert platform not in store.user_settings["u-alice"]["apps"]
+    assert other_platform in store.user_settings["u-alice"]["apps"]
+
