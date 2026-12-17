@@ -628,3 +628,98 @@ def test_load_skill_module_evicts_failed_module_from_sys_modules(tmp_path: Path)
     with pytest.raises(RuntimeError, match="import boom"):
         load_skill_module("scripts/boom.py", skill_dir=skill_dir)
     assert mod_name not in sys.modules
+
+
+def test_writes_tracker_calendar_declaration_and_automation_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.dalton.report_skills import (
+        automation_writes_tracker_calendar,
+        tracker_calendar_write_skills,
+    )
+
+    skills_dir = tmp_path / "skills"
+    (skills_dir / "dalton-earnings-calendar-sync").mkdir(parents=True)
+    (skills_dir / "dalton-earnings-calendar-sync" / "SKILL.md").write_text(
+        "---\n"
+        "name: dalton-earnings-calendar-sync\n"
+        "description: personal earnings sync\n"
+        "report_profiles: [earnings-calendar-sync]\n"
+        "writes_tracker_calendar: true\n"
+        "---\n",
+        encoding="utf-8",
+    )
+    (skills_dir / "dalton-earnings-calendar").mkdir(parents=True)
+    (skills_dir / "dalton-earnings-calendar" / "SKILL.md").write_text(
+        "---\n"
+        "name: dalton-earnings-calendar\n"
+        "description: internal coverage calendar\n"
+        "---\n",
+        encoding="utf-8",
+    )
+
+    real_disabled = dalton_registry.disabled_dalton_skills
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(real_disabled, return_value=frozenset()),
+    )
+    clear_report_skills_cache()
+
+    declared = tracker_calendar_write_skills()
+    assert set(declared) == {"dalton-earnings-calendar-sync"}
+    assert declared["dalton-earnings-calendar-sync"].writes_tracker_calendar is True
+
+    # Matches by declared skill token in instruction
+    assert (
+        automation_writes_tracker_calendar(
+            {
+                "name": "dalton-my-earnings-calendar",
+                "instruction": "读取并执行 dalton-earnings-calendar-sync 技能",
+                "metadata": {},
+            }
+        )
+        is True
+    )
+    # Matches by declared report_profile
+    assert (
+        automation_writes_tracker_calendar(
+            {
+                "name": "any",
+                "instruction": "run",
+                "metadata": {"report_profile": {"profile": "earnings-calendar-sync"}},
+            }
+        )
+        is True
+    )
+    # Prefix-only skill name does NOT match
+    assert (
+        automation_writes_tracker_calendar(
+            {
+                "name": "dalton-earnings-calendar-sync",
+                "instruction": "读取并执行 dalton-earnings-calendar 技能",
+                "metadata": {},
+            }
+        )
+        is False
+    )
+    # Disabled skill is refused
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(
+            real_disabled,
+            return_value=frozenset({"dalton-earnings-calendar-sync"}),
+        ),
+    )
+    assert tracker_calendar_write_skills() == {}
+    assert (
+        automation_writes_tracker_calendar(
+            {
+                "instruction": "读取并执行 dalton-earnings-calendar-sync 技能",
+                "metadata": {"report_profile": "earnings-calendar-sync"},
+            }
+        )
+        is False
+    )

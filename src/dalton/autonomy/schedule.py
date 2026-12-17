@@ -8,7 +8,7 @@ import contextvars
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -555,9 +555,13 @@ def home_job_owner_manageable(
 
     Reads ``dalton_kind`` from the stored row metadata; rows written before the
     field existed fall back to the Home template of the same name (via
-    :func:`infer_dalton_kind_from_name`). Only the per-user ``calendar`` kind is
-    owner-manageable.
+    :func:`infer_dalton_kind_from_name`). Only the per-user ``calendar`` kind
+    and personal ``metadata.earnings_calendar`` tasks are owner-manageable.
     """
+    from src.dalton.integrations.tracker_calendar import has_earnings_calendar_binding
+
+    if has_earnings_calendar_binding(metadata):
+        return True
     kind = (
         str(metadata.get("dalton_kind") or "").strip()
         if isinstance(metadata, Mapping)
@@ -1074,6 +1078,361 @@ async def _recheck_operator_authorization_in_tx(
                 ) from None
 
 
+async def _schedule_personal_earnings_calendar_automation(
+    *,
+    user_id: str,
+    effective_actor_id: str,
+    resolved_action: str,
+    merged_spec: Mapping[str, Any],
+    calendar_provider: str | None,
+    calendar_id: str | None,
+    tickers: Sequence[str] | str | None,
+    interactive_turn: bool,
+    via_rest: bool,
+    run_config: Mapping[str, Any] | None = None,
+    conn: Any = None,
+) -> dict[str, Any]:
+    """Server-fixed single-task assembly and rebind path for personal earnings-calendar sync."""
+    from src.dalton.integrations.tracker_calendar import (
+        EARNINGS_CALENDAR_AUTOMATION_NAME,
+        EARNINGS_CALENDAR_DEFAULT_CRON,
+        EARNINGS_CALENDAR_FIXED_INSTRUCTION,
+        EARNINGS_CALENDAR_METADATA_KEY,
+        EARNINGS_CALENDAR_PROVIDERS,
+        enabled_earnings_calendar_providers,
+        extract_earnings_calendar_binding,
+        has_earnings_calendar_binding,
+        verify_user_calendar_binding_target,
+    )
+    from src.dalton.report_skills import automation_writes_tracker_calendar
+    from src.dalton.services.company_automations import automation_history_context
+    from src.dalton.services.personal_integration_guard import (
+        PersonalSurfaceDeniedError,
+        verify_personal_integration_surface,
+    )
+    from src.dalton.watchlist.service import normalize_tickers_input
+    from src.server.database import automation as auto_db
+    from src.server.services.automation_scheduler import AutomationScheduler
+    from src.server.services.automations.lifecycle import (
+        AutomationRefusal,
+        pause_update_fields,
+        resume_update_fields,
+    )
+
+    if via_rest or not interactive_turn:
+        return {
+            "ok": False,
+            "error": "interactive_turn_required",
+            "message": "个人财报日历任务仅支持在本人交互对话中创建或改绑，自动任务和直调接口不能修改。",
+        }
+    if effective_actor_id != user_id:
+        return {
+            "ok": False,
+            "error": "forbidden_owner_override",
+            "message": "只能配置或修改本人名下的财报日历任务。",
+        }
+    enabled_providers = enabled_earnings_calendar_providers()
+    if not enabled_providers:
+        return {
+            "ok": False,
+            "error": "capability_disabled",
+            "message": "当前部署未开启 Google 日历或飞书日历能力。",
+        }
+
+    # Reuse personal calendar's private surface guard before reading or mutating bindings.
+    if run_config is None:
+        return {
+            "ok": False,
+            "error": "non_private_surface",
+            "message": "请在个人对话里设置个人财报日历任务（不支持在共享工作区或群聊中创建或改绑）。",
+        }
+    req_prov_clean = str(calendar_provider or "").strip().lower()
+    surface_provider = (
+        req_prov_clean if req_prov_clean in EARNINGS_CALENDAR_PROVIDERS else enabled_providers[0]
+    )
+    try:
+        await verify_personal_integration_surface(
+            run_config,
+            provider=surface_provider,
+            service="calendar",
+            record_touch_now=False,
+        )
+    except PersonalSurfaceDeniedError as exc:
+        return {
+            "ok": False,
+            "error": exc.code,
+            "message": "请在个人对话里设置个人财报日历任务（不支持在共享工作区或群聊中创建或改绑）。",
+        }
+
+    home_ws_id = await resolve_caller_home_workspace_id(user_id)
+
+    if resolved_action in ("pause", "resume"):
+        async with _user_automations_lock_for_write(user_id, conn=conn) as active_conn:
+            conn_kw = {"conn": active_conn} if active_conn is not None else {}
+            rows = await list_all_user_automations(user_id, conn=active_conn)
+            existing = next((r for r in rows if has_earnings_calendar_binding(r)), None)
+            if existing is None:
+                return {
+                    "ok": False,
+                    "error": "not_found",
+                    "message": "未找到本人已绑定的财报日历任务。",
+                }
+            candidate_row = dict(existing)
+            if not candidate_row.get("trigger_type"):
+                candidate_row["trigger_type"] = "cron"
+            try:
+                if resolved_action == "pause":
+                    new_status = "paused"
+                    update_fields = pause_update_fields(candidate_row)
+                    update_fields.pop("metadata", None)
+                else:
+                    new_status = "active"
+                    update_fields = resume_update_fields(candidate_row)
+                    update_fields.pop("metadata", None)
+            except AutomationRefusal as exc:
+                return {"ok": False, "error": str(exc), "message": str(exc)}
+            with automation_history_context(
+                actor_user_id=effective_actor_id,
+                action=resolved_action,
+                skip_if_unchanged=True,
+            ):
+                updated = await auto_db.update_automation(
+                    str(existing["automation_id"]),
+                    user_id,
+                    **update_fields,
+                    **conn_kw,
+                )
+            return {
+                "ok": True,
+                "action": resolved_action,
+                "automation_id": str((updated or existing).get("automation_id")),
+                "name": str((updated or existing).get("name") or EARNINGS_CALENDAR_AUTOMATION_NAME),
+                "status": new_status,
+            }
+
+    if resolved_action != "upsert":
+        return {"ok": False, "error": f"不支持的 action: {resolved_action}"}
+
+    if not automation_writes_tracker_calendar(
+        {"instruction": EARNINGS_CALENDAR_FIXED_INSTRUCTION, "metadata": {}}
+    ):
+        return {
+            "ok": False,
+            "error": "skill_not_authorized",
+            "message": "当前部署未启用声明 writes_tracker_calendar 的财报日历同步技能，无法创建或更新个人财报日历任务。",
+        }
+
+    req_trigger = str(merged_spec.get("trigger_type") or "cron").strip().lower()
+    if req_trigger != "cron":
+        return {
+            "ok": False,
+            "error": "invalid_trigger_type",
+            "message": "个人财报日历任务仅支持 cron 定时触发。",
+        }
+
+    # Unlocked peek to resolve omitted parameters before verifying calendar owner outside DB locks.
+    peek_rows = await list_all_user_automations(user_id, conn=conn)
+    peek_existing = next((r for r in peek_rows if has_earnings_calendar_binding(r)), None)
+    peek_binding = (
+        extract_earnings_calendar_binding(peek_existing.get("metadata"))
+        if peek_existing is not None
+        else None
+    )
+
+    if calendar_provider is not None:
+        target_provider = str(calendar_provider).strip().lower()
+        if target_provider not in EARNINGS_CALENDAR_PROVIDERS:
+            return {
+                "ok": False,
+                "error": "invalid_calendar_provider",
+                "message": "calendar_provider 仅支持 'google' 或 'feishu'。",
+            }
+    elif peek_binding is not None:
+        target_provider = peek_binding["provider"]
+    else:
+        return {
+            "ok": False,
+            "error": "missing_calendar_provider",
+            "message": "新建个人财报日历任务必须指定 calendar_provider（'google' 或 'feishu'）。",
+        }
+
+    if calendar_id is not None:
+        target_calendar_id = str(calendar_id).strip()
+        if not target_calendar_id:
+            return {
+                "ok": False,
+                "error": "missing_calendar_id",
+                "message": "calendar_id 不能为空。",
+            }
+    elif peek_binding is not None and target_provider == peek_binding["provider"]:
+        target_calendar_id = peek_binding["calendar_id"]
+    else:
+        return {
+            "ok": False,
+            "error": "missing_calendar_id",
+            "message": "新建或跨日历平台改绑必须指定目标日历 calendar_id。",
+        }
+
+    if tickers is not None:
+        target_tickers = normalize_tickers_input(tickers)
+    elif peek_binding is not None:
+        target_tickers = list(peek_binding.get("tickers") or [])
+    else:
+        target_tickers = []
+
+    verified, verify_err = await verify_user_calendar_binding_target(
+        user_id=user_id,
+        provider=target_provider,
+        calendar_id=target_calendar_id,
+    )
+    if verify_err is not None or verified is None:
+        return verify_err or {
+            "ok": False,
+            "error": "calendar_verification_failed",
+            "message": "日历绑定校验失败。",
+        }
+
+    # Record personal integration touch before returning calendar_id/tickers so the
+    # thread cannot be shared afterward (same two-step pattern as calendar_tools.py).
+    try:
+        await verify_personal_integration_surface(
+            run_config,
+            provider=target_provider,
+            service="calendar",
+            auth_epoch=verified["auth_epoch"],
+            provider_account_id=verified["provider_account_id"],
+            expected_auth_epoch=verified["auth_epoch"],
+            expected_provider_account_id=verified["provider_account_id"],
+            record_touch_now=True,
+        )
+    except PersonalSurfaceDeniedError as exc:
+        return {
+            "ok": False,
+            "error": exc.code,
+            "message": "请在个人对话里设置个人财报日历任务（不支持在共享工作区或群聊中创建或改绑）。",
+        }
+
+    verified_cal_id = str(verified["calendar_id"])
+    new_binding: dict[str, Any] = {
+        "provider": target_provider,
+        "calendar_id": verified_cal_id,
+        "tickers": target_tickers,
+    }
+    tz_given = (
+        str(merged_spec.get("timezone") or merged_spec.get("timezone_name") or "").strip()
+        or None
+    )
+    req_cron = str(
+        merged_spec.get("cron_expression") or merged_spec.get("cron") or ""
+    ).strip() or None
+    req_desc = merged_spec.get("description")
+
+    async with _user_automations_lock_for_write(user_id, conn=conn) as active_conn:
+        conn_kw = {"conn": active_conn} if active_conn is not None else {}
+        rows = await list_all_user_automations(user_id, conn=active_conn)
+        existing = next((r for r in rows if has_earnings_calendar_binding(r)), None)
+
+        run_tz = (
+            tz_given
+            or str((existing or {}).get("timezone") or "").strip()
+            or str(get_dalton_settings().timezone)
+        )
+        cron_expression = (
+            req_cron
+            or str((existing or {}).get("cron_expression") or "").strip()
+            or EARNINGS_CALENDAR_DEFAULT_CRON
+        )
+        try:
+            next_dt = AutomationScheduler.calculate_first_run(cron_expression, run_tz or "UTC")
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": "invalid_cron_expression",
+                "message": f"定时表达式无效：{exc}",
+            }
+
+        if existing is not None:
+            existing_meta = (
+                dict(existing.get("metadata") or {})
+                if isinstance(existing.get("metadata"), Mapping)
+                else {}
+            )
+            existing_meta.pop("dalton_kind", None)
+            new_meta = {
+                **existing_meta,
+                "dalton_managed": True,
+                EARNINGS_CALENDAR_METADATA_KEY: new_binding,
+            }
+            patch: dict[str, Any] = {
+                "name": EARNINGS_CALENDAR_AUTOMATION_NAME,
+                "instruction": EARNINGS_CALENDAR_FIXED_INSTRUCTION,
+                "workspace_id": home_ws_id,
+                "scope": "personal",
+                "metadata": new_meta,
+                "cron_expression": cron_expression,
+                "timezone": run_tz,
+            }
+            if req_desc is not None:
+                patch["description"] = req_desc
+            if str(existing.get("status") or "").strip().lower() != "paused":
+                patch["next_run_at"] = next_dt
+            with automation_history_context(
+                actor_user_id=effective_actor_id,
+                action="update",
+                skip_if_unchanged=True,
+            ):
+                updated = await auto_db.update_automation(
+                    str(existing["automation_id"]),
+                    user_id,
+                    **conn_kw,
+                    **patch,
+                )
+            updated_row = updated or existing
+            return {
+                "ok": True,
+                "action": "updated",
+                "automation_id": str(updated_row.get("automation_id")),
+                "name": EARNINGS_CALENDAR_AUTOMATION_NAME,
+                "scope": "personal",
+                "workspace_id": home_ws_id,
+                "earnings_calendar": new_binding,
+            }
+
+        create_meta: dict[str, Any] = {
+            "dalton_managed": True,
+            EARNINGS_CALENDAR_METADATA_KEY: new_binding,
+        }
+        with automation_history_context(
+            actor_user_id=effective_actor_id,
+            action="create",
+        ):
+            created = await auto_db.create_automation(
+                user_id=user_id,
+                name=EARNINGS_CALENDAR_AUTOMATION_NAME,
+                description=req_desc or "个人财报日历自动同步",
+                trigger_type="cron",
+                cron_expression=cron_expression,
+                timezone=run_tz,
+                next_run_at=next_dt,
+                instruction=EARNINGS_CALENDAR_FIXED_INSTRUCTION,
+                workspace_id=home_ws_id,
+                thread_strategy="new",
+                metadata=create_meta,
+                scope="personal",
+                created_by=effective_actor_id,
+                **conn_kw,
+            )
+        return {
+            "ok": True,
+            "action": "created",
+            "automation_id": str(created.get("automation_id")),
+            "name": EARNINGS_CALENDAR_AUTOMATION_NAME,
+            "scope": "personal",
+            "workspace_id": home_ws_id,
+            "earnings_calendar": new_binding,
+        }
+
+
 async def schedule_dalton_automation_helper(
     name: str | None = None,
     spec: dict[str, Any] | None = None,
@@ -1088,6 +1447,11 @@ async def schedule_dalton_automation_helper(
     actor_user_id: str | None = None,
     conn: Any = None,
     via_rest: bool = False,
+    calendar_provider: str | None = None,
+    calendar_id: str | None = None,
+    tickers: Sequence[str] | str | None = None,
+    interactive_turn: bool = False,
+    run_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Idempotently create, update, pause, resume, or list Dalton (`dalton-*`) automations (G4.5).
 
@@ -1107,6 +1471,10 @@ async def schedule_dalton_automation_helper(
         raise ValueError("Company system identity cannot schedule automations via personal scheduler")
 
     merged_spec: dict[str, Any] = dict(spec or entry or {})
+    raw_scope_in_spec = merged_spec.get("scope") if "scope" in merged_spec else None
+    spec_has_calendar_params = any(
+        merged_spec.get(k) is not None for k in ("calendar_provider", "calendar_id", "tickers")
+    )
     if str(merged_spec.get("scope") or "").strip().lower() == "company" or is_company_system_user(
         merged_spec.get("user_id")
     ):
@@ -1159,7 +1527,57 @@ async def schedule_dalton_automation_helper(
     )
     resolved_action = str(action or merged_spec.get("action") or "upsert").strip().lower()
     resolved_name = str(name or merged_spec.get("name") or "").strip()
+
+    from src.dalton.integrations.tracker_calendar import (
+        guard_earnings_calendar_binding_write,
+        has_earnings_calendar_binding,
+    )
+
     target_auto_id = str(merged_spec.get("automation_id") or "").strip()
+    has_explicit_calendar_args = (
+        calendar_provider is not None
+        or calendar_id is not None
+        or tickers is not None
+        or spec_has_calendar_params
+    )
+    matches_existing_calendar_binding = False
+    if (
+        not has_explicit_calendar_args
+        and not via_rest
+        and interactive_turn
+        and resolved_action in ("upsert", "pause", "resume")
+        and (resolved_name or target_auto_id)
+    ):
+        existing_user_rows = await list_all_user_automations(user_id, conn=conn)
+        matches_existing_calendar_binding = any(
+            has_earnings_calendar_binding(r)
+            and (
+                (target_auto_id and str(r.get("automation_id") or "").strip() == target_auto_id)
+                or (resolved_name and r.get("name") == resolved_name)
+            )
+            for r in existing_user_rows
+        )
+    if has_explicit_calendar_args or matches_existing_calendar_binding:
+        return await _schedule_personal_earnings_calendar_automation(
+            user_id=user_id,
+            effective_actor_id=effective_actor_id,
+            resolved_action=resolved_action,
+            merged_spec=merged_spec,
+            calendar_provider=(
+                calendar_provider
+                if calendar_provider is not None
+                else merged_spec.get("calendar_provider")
+            ),
+            calendar_id=(
+                calendar_id if calendar_id is not None else merged_spec.get("calendar_id")
+            ),
+            tickers=tickers if tickers is not None else merged_spec.get("tickers"),
+            interactive_turn=interactive_turn,
+            via_rest=via_rest,
+            run_config=run_config,
+            conn=conn,
+        )
+
     raw_ws = workspace_id if workspace_id is not None else merged_spec.get("workspace_id")
     ws_id_str = str(raw_ws or "").strip()
     home_job_names = {str(s["name"]) for s in build_global_director_specs()}
@@ -1970,6 +2388,28 @@ async def schedule_dalton_automation_helper(
             for mk, mv in list(merged_meta.items()):
                 if mv is None:
                     merged_meta.pop(mk, None)
+            try:
+                binding_guard_candidate: dict[str, Any] = {
+                    "name": resolved_name,
+                    "metadata": merged_meta,
+                }
+                if instruction is not None:
+                    binding_guard_candidate["instruction"] = instruction
+                if raw_ws is not None:
+                    binding_guard_candidate["workspace_id"] = ws_id
+                if raw_scope_in_spec is not None:
+                    binding_guard_candidate["scope"] = raw_scope_in_spec
+                guard_earnings_calendar_binding_write(
+                    existing=existing,
+                    candidate=binding_guard_candidate,
+                    mode="write",
+                )
+            except AutomationRefusal as exc:
+                return _handle_schedule_refusal(
+                    exc,
+                    model_name=existing.get("llm_model"),
+                    system_only=bool(existing_meta.get(_LLM_MODEL_SYSTEM_ONLY_KEY)),
+                )
 
             target_model_for_effort = (
                 spec_llm_model if model_in_spec else existing.get("llm_model")
@@ -2150,13 +2590,16 @@ async def schedule_dalton_automation_helper(
                     system_only=target_system_only,
                 )
 
-            patch["scope"] = await resolve_automation_scope_for_write(
-                task_owner,
-                name=saved_name,
-                workspace_id=str(saved_workspace_id) if saved_workspace_id else None,
-                metadata=saved_metadata if isinstance(saved_metadata, dict) else None,
-                conn=active_conn,
-            )
+            if has_earnings_calendar_binding(existing):
+                patch["scope"] = str(existing.get("scope") or "personal").strip() or "personal"
+            else:
+                patch["scope"] = await resolve_automation_scope_for_write(
+                    task_owner,
+                    name=saved_name,
+                    workspace_id=str(saved_workspace_id) if saved_workspace_id else None,
+                    metadata=saved_metadata if isinstance(saved_metadata, dict) else None,
+                    conn=active_conn,
+                )
             effective_update_action = (
                 str(outer_hist_ctx.action)
                 if outer_hist_ctx is not None and outer_hist_ctx.has_explicit_action
@@ -2259,6 +2702,18 @@ async def schedule_dalton_automation_helper(
                     effective_kwargs["metadata"] = final_meta
                 else:
                     effective_kwargs.pop("metadata", None)
+                locked_guard_candidate = dict(effective_kwargs)
+                if raw_scope_in_spec is not None:
+                    locked_guard_candidate["scope"] = raw_scope_in_spec
+                guard_earnings_calendar_binding_write(
+                    existing=locked_row,
+                    candidate=locked_guard_candidate,
+                    mode="write",
+                )
+                if has_earnings_calendar_binding(locked_row):
+                    effective_kwargs["scope"] = (
+                        str(locked_row.get("scope") or "personal").strip() or "personal"
+                    )
                 final_system_only = bool(final_meta.get(_LLM_MODEL_SYSTEM_ONLY_KEY))
                 locked_failure_ctx["model"] = final_model
                 locked_failure_ctx["system_only"] = final_system_only
@@ -2524,6 +2979,24 @@ async def schedule_dalton_automation_helper(
                 else clean_meta
             )
             create_system_only = bool(create_meta.get(_LLM_MODEL_SYSTEM_ONLY_KEY))
+            try:
+                guard_earnings_calendar_binding_write(
+                    existing=None,
+                    candidate={
+                        "name": resolved_name,
+                        "instruction": instruction or "",
+                        "workspace_id": ws_id,
+                        "metadata": create_meta,
+                        **({"scope": raw_scope_in_spec} if raw_scope_in_spec is not None else {}),
+                    },
+                    mode="write",
+                )
+            except AutomationRefusal as exc:
+                return _handle_schedule_refusal(
+                    exc,
+                    model_name=create_llm_model,
+                    system_only=create_system_only,
+                )
             resolved_scope = await resolve_automation_scope_for_write(
                 task_owner,
                 name=resolved_name,

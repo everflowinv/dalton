@@ -26,6 +26,9 @@ A report skill declares, in its frontmatter:
 - ``journal_cross_workspace: true`` (optional) — automations running this skill
   may append verdicts into the task owner's other workspaces through the
   director proxy path.
+- ``writes_tracker_calendar: true`` (optional) — automations running this skill
+  may sync earnings dates into the task owner's bound personal calendar via
+  ``dalton_calendar(action="earnings_sync")``.
 
 Core code only reads these fields; it never lists report skills by name. Only
 skills the registry currently exposes count: a skill stripped from the core
@@ -115,6 +118,7 @@ class ReportSkill:
     profile_labels: Mapping[str, Mapping[str, str]] = MappingProxyType({})
     radar: str | None = None
     journal_cross_workspace: bool = False
+    writes_tracker_calendar: bool = False
     skill_dir: Path | None = None
 
     @property
@@ -173,6 +177,7 @@ def _build(skills_dir: Path) -> Mapping[str, ReportSkill]:
             radar=str(meta.get("report_radar") or "").strip()
             or ("owner_watchlist" if meta.get("reads_owner_watchlist") is True else None),
             journal_cross_workspace=meta.get("journal_cross_workspace") is True,
+            writes_tracker_calendar=meta.get("writes_tracker_calendar") is True,
             skill_dir=skills_dir / name,
         )
         if (
@@ -181,6 +186,7 @@ def _build(skills_dir: Path) -> Mapping[str, ReportSkill]:
             or skill.shared_helper_scripts
             or skill.radar
             or skill.journal_cross_workspace
+            or skill.writes_tracker_calendar
         ):
             skills[name] = skill
     return MappingProxyType(skills)
@@ -348,6 +354,58 @@ def automation_allows_cross_workspace_journal(
     except (ReportDeliveryError, ReportProfilesUnavailable):
         return False
     return bool(skill is not None and skill.journal_cross_workspace)
+
+
+def tracker_calendar_write_skills() -> Mapping[str, ReportSkill]:
+    """Return ``{skill name: ReportSkill}`` for exposed skills declaring ``writes_tracker_calendar: true``."""
+    return {s.name: s for s in _enabled_declarations() if s.writes_tracker_calendar}
+
+
+def automation_writes_tracker_calendar(
+    automation: Mapping[str, object] | None,
+) -> bool:
+    """Whether *automation* runs an exposed skill declaring ``writes_tracker_calendar: true``.
+
+    Matches by ``metadata.report_profile`` (when present) or by skill directory
+    token in ``instruction``, never by task display ``name``.
+    """
+    if not isinstance(automation, Mapping):
+        return False
+    write_skills = tuple(tracker_calendar_write_skills().values())
+    if not write_skills:
+        return False
+
+    metadata = automation.get("metadata")
+    profile = ""
+    if isinstance(metadata, Mapping):
+        rp = metadata.get("report_profile")
+        if isinstance(rp, Mapping):
+            profile = str(rp.get("profile") or "").strip().lower()
+        elif isinstance(rp, str):
+            profile = rp.strip().lower()
+    if profile:
+        for skill in write_skills:
+            if profile in skill.helper_report_profiles:
+                return True
+            if skill.declares_profiles:
+                try:
+                    if profile in skill.profiles():
+                        return True
+                except ReportProfilesUnavailable:
+                    continue
+
+    raw_instruction = automation.get("instruction")
+    instruction = str(raw_instruction or "")
+    if not instruction:
+        return False
+    from src.dalton.services.report_delivery import (
+        _compile_skill_token_patterns,
+        _strip_shared_helper_scripts,
+    )
+
+    scrubbed = _strip_shared_helper_scripts(instruction)
+    skill_names = tuple(sorted(skill.name for skill in write_skills))
+    return any(pat.search(scrubbed) for _, pat in _compile_skill_token_patterns(skill_names))
 
 
 def clear_report_skills_cache() -> None:

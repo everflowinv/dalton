@@ -780,6 +780,10 @@ async def create_automation(
         create_metadata = {
             k: v for k, v in create_metadata.items() if k != _LLM_MODEL_SYSTEM_ONLY_KEY
         }
+    # DALTON-HOOK(earnings-calendar-binding)
+    from src.dalton.integrations.tracker_calendar import guard_earnings_calendar_create
+
+    guard_earnings_calendar_create(data, workspace_id, create_metadata)
     # DALTON-HOOK(coverage-units): serialize managed writes FOR SHARE
     from src.dalton.coverage.units import lock_and_assert_managed_unit_write_allowed
     from src.dalton.settings import is_coverage_units_enabled
@@ -1620,6 +1624,10 @@ async def update_automation(
                     effective_kwargs["scope"] = resolved_scope_locked
                 else:
                     effective_kwargs.pop("scope", None)
+        # DALTON-HOOK(earnings-calendar-binding)
+        from src.dalton.integrations.tracker_calendar import guard_earnings_calendar_locked_update
+
+        guard_earnings_calendar_locked_update(locked_row, effective_kwargs, fields)
 
         from src.dalton.coverage.units import lock_and_assert_managed_unit_write_allowed
         from src.dalton.settings import is_coverage_units_enabled

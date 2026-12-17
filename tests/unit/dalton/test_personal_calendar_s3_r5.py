@@ -150,6 +150,7 @@ def test_r5_calendar_tool_description_and_schema_offer_reads_and_confirmed_write
         "create_event",
         "update_event",
         "delete_event",
+        "earnings_sync",
     ]
     for write_param in (
         "summary",
