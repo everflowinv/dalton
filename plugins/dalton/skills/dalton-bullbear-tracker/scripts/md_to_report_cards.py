@@ -24,9 +24,6 @@ from typing import Any
 
 MAX_CARDS = 20
 MAX_CARD_JSON_BYTES = 262_144
-FEISHU_HARD_MAX_BYTES = 30_720
-FEISHU_HARD_MAX_ELEMENTS = 200
-FEISHU_HARD_MAX_TABLES = 5
 CHARTS_IN_DALTON_NOTE = "图表见 Dalton"
 
 _FORBIDDEN_KEYS = frozenset(
@@ -318,27 +315,38 @@ def _scan_card_node(node: Any, *, url_key: bool = False) -> None:
     raise TypeError("card contains non-JSON value")
 
 
+def _hard_limits(renderer: Any | None = None) -> tuple[int, int, int]:
+    mod = load_renderer_module() if renderer is None else renderer
+    return (
+        int(mod.FEISHU_CARD_MAX_BYTES),
+        int(mod.FEISHU_CARD_MAX_ELEMENTS),
+        int(mod.FEISHU_CARD_TABLE_LIMIT),
+    )
+
+
 def _resolve_effective_limits(
     *,
     max_bytes: int | None,
     max_elements: int | None,
     max_tables: int | None,
+    renderer: Any | None = None,
 ) -> tuple[int, int, int]:
-    eff_bytes = FEISHU_HARD_MAX_BYTES if max_bytes is None else int(max_bytes)
-    eff_elements = FEISHU_HARD_MAX_ELEMENTS if max_elements is None else int(max_elements)
-    eff_tables = FEISHU_HARD_MAX_TABLES if max_tables is None else int(max_tables)
+    hard_max_bytes, hard_max_elements, hard_max_tables = _hard_limits(renderer)
+    eff_bytes = hard_max_bytes if max_bytes is None else int(max_bytes)
+    eff_elements = hard_max_elements if max_elements is None else int(max_elements)
+    eff_tables = hard_max_tables if max_tables is None else int(max_tables)
 
-    if eff_bytes <= 0 or eff_bytes > FEISHU_HARD_MAX_BYTES:
+    if eff_bytes <= 0 or eff_bytes > hard_max_bytes:
         raise ValueError(
-            f"--max-bytes must be between 1 and {FEISHU_HARD_MAX_BYTES} (got {eff_bytes})"
+            f"--max-bytes must be between 1 and {hard_max_bytes} (got {eff_bytes})"
         )
-    if eff_elements <= 0 or eff_elements > FEISHU_HARD_MAX_ELEMENTS:
+    if eff_elements <= 0 or eff_elements > hard_max_elements:
         raise ValueError(
-            f"--max-elements must be between 1 and {FEISHU_HARD_MAX_ELEMENTS} (got {eff_elements})"
+            f"--max-elements must be between 1 and {hard_max_elements} (got {eff_elements})"
         )
-    if eff_tables <= 0 or eff_tables > FEISHU_HARD_MAX_TABLES:
+    if eff_tables <= 0 or eff_tables > hard_max_tables:
         raise ValueError(
-            f"--max-tables must be between 1 and {FEISHU_HARD_MAX_TABLES} (got {eff_tables})"
+            f"--max-tables must be between 1 and {hard_max_tables} (got {eff_tables})"
         )
     return eff_bytes, eff_elements, eff_tables
 
@@ -355,6 +363,7 @@ def _validate_cards(
         raise ValueError("card list is empty")
     if len(cards) > MAX_CARDS:
         raise ValueError(f"card count {len(cards)} exceeds MAX_CARDS ({MAX_CARDS})")
+    hard_max_bytes, hard_max_elements, hard_max_tables = _hard_limits(renderer)
     for idx, card in enumerate(cards, start=1):
         if not isinstance(card, dict) or card.get("schema") != "2.0":
             raise ValueError(f"card {idx} is not Feishu Card Schema 2.0")
@@ -372,9 +381,9 @@ def _validate_cards(
             raise ValueError(f"card {idx} exceeds requested card limits")
         if not renderer.is_feishu_card_within_envelope(
             card,
-            max_bytes=FEISHU_HARD_MAX_BYTES,
-            max_elements=FEISHU_HARD_MAX_ELEMENTS,
-            max_tables=FEISHU_HARD_MAX_TABLES,
+            max_bytes=hard_max_bytes,
+            max_elements=hard_max_elements,
+            max_tables=hard_max_tables,
         ):
             raise ValueError(f"card {idx} exceeds Feishu hard card limits")
     total_bytes = len(
@@ -406,12 +415,13 @@ def markdown_to_report_cards(
     if not eff_title:
         raise ValueError("title is empty")
 
+    renderer = load_renderer_module()
     eff_max_bytes, eff_max_elements, eff_max_tables = _resolve_effective_limits(
         max_bytes=max_bytes,
         max_elements=max_elements,
         max_tables=max_tables,
+        renderer=renderer,
     )
-    renderer = load_renderer_module()
 
     cleaned_md, had_local_images = sanitize_markdown_for_report(markdown)
     if hasattr(renderer, "card_markdown") and cleaned_md:
@@ -558,19 +568,19 @@ def main(argv: list[str] | None = None) -> int:
         "--max-bytes",
         type=int,
         default=None,
-        help=f"单卡 UTF-8 字节上限（仅允许调低，最大 {FEISHU_HARD_MAX_BYTES}）",
+        help="单卡 UTF-8 字节上限（仅允许调低）",
     )
     parser.add_argument(
         "--max-elements",
         type=int,
         default=None,
-        help=f"单卡元素上限（仅允许调低，最大 {FEISHU_HARD_MAX_ELEMENTS}）",
+        help="单卡元素上限（仅允许调低）",
     )
     parser.add_argument(
         "--max-tables",
         type=int,
         default=None,
-        help=f"单卡表格上限（仅允许调低，最大 {FEISHU_HARD_MAX_TABLES}）",
+        help="单卡表格上限（仅允许调低）",
     )
     parser.add_argument(
         "--out",

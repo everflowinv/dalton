@@ -521,7 +521,35 @@ def test_render_card_preserves_preamble_and_splits_oversized_table_row_with_head
     )
     with pytest.raises(renderer.RenderError) as exc_info:
         renderer.markdown_to_card_chunks(tiny_table_md, title="极小上限测试", max_bytes=500)
+    assert isinstance(exc_info.value, renderer.FeishuCardError)
     assert exc_info.value.status == "table_unfit"
+    assert exc_info.value.code == "card_limit_exceeded"
+
+    script_mod = _load_script_module()
+    assert not hasattr(script_mod, "FEISHU_HARD_MAX_BYTES")
+    assert not hasattr(script_mod, "FEISHU_HARD_MAX_ELEMENTS")
+    assert not hasattr(script_mod, "FEISHU_HARD_MAX_TABLES")
+    assert script_mod._resolve_effective_limits(
+        max_bytes=None,
+        max_elements=None,
+        max_tables=None,
+    ) == (
+        renderer.FEISHU_CARD_MAX_BYTES,
+        renderer.FEISHU_CARD_MAX_ELEMENTS,
+        renderer.FEISHU_CARD_TABLE_LIMIT,
+    )
+
+    # --help must not load the shared renderer and must retain "仅允许调低"
+    isolated_script = tmp_path / "md_to_report_cards_isolated.py"
+    isolated_script.write_text(SCRIPT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    help_proc = subprocess.run(
+        [sys.executable, str(isolated_script), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert help_proc.returncode == 0
+    assert help_proc.stdout.count("仅允许调低") >= 3
 
     md_path = tmp_path / "tiny_limit.md"
     md_path.write_text(tiny_table_md, encoding="utf-8")
