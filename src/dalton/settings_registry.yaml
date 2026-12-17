@@ -77,6 +77,12 @@ settings:
     cos: excluded:设备本地链接打开方式偏好，仅保存在当前设备
     profiles: [everflow, core]
 
+  - key: user.restore_page_tabs
+    stored_in: 浏览器 localStorage（user:<user_id>:dalton-restore-page-tabs，仅限当前设备）
+    web_entry: 设置 → 通用与外观 → 显示 → 重新打开时恢复上次的标签页
+    cos: excluded:设备本地标签页恢复偏好，仅保存在当前设备
+    profiles: [everflow, core]
+
   # ===========================================================================
   # 2. 用户偏好 — 投资画像与助手风格（risk / investment / agent_preference）
   # ===========================================================================

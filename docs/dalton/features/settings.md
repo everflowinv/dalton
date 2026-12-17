@@ -11,6 +11,7 @@
 | **个人设置（Personal）** | `account` | **个人资料**：头像、姓名、邮箱、本地密码修改（`LocalPasswordChangeSection`，`local` 认证下）、退出登录 | 所有登录用户 |
 | | `preferences` | **投资画像**：投资偏好问答与重置 | 所有登录用户 |
 | | `general` | **通用与外观**：语言、时区、主题、字号、顶部页面标签、卡片样式、使用引导（及桌面端专属选项） | 所有登录用户 |
+| | `general`（`#restore-page-tabs`） | **重新打开时恢复上次的标签页**（`DaltonRestorePageTabsToggle`）：位于「设置 → 通用与外观 → 显示」，开启时重新打开网页恢复上次的标签页，关闭后重新打开 Dalton 从单个新标签开始（刷新保持该单标签），待用户新开或关闭标签后再更新保存的标签页；仅当前设备生效，研究总监仅指引设置路径，由用户在网页端自行切换 | 开启顶部页面标签（`page_tabs`）的桌面端用户 |
 | | `chat` | **对话与助手**：对话展示/滚动/工具布局、输出格式、自动交接审批、研究总监协同共享（`DaltonCosSharingCard`，受 `colleague_sharing` 能力控制）与 Home 团队记忆个人开关（`DaltonHomeTeamMemoryCard`，受 `conversation_archive` 能力控制） | 所有登录用户（部分卡片按能力与权限显隐） |
 | | `model` | **模型**：个人默认模型、常用模型、备用列表，以及折叠块「高级：账户默认值与按模型设置」（`ModelAccessSection`）；数据核验、文字审校等后台任务使用系统默认模型 | 所有登录用户（团队共享模式下凭据读写受限） |
 | | `budget` | **用量与预算**：每日美元预算限额与当前消费水位（`DaltonBudgetPanel` / `DaltonBudgetCard`） | 所有登录用户 |

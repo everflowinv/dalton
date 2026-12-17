@@ -884,6 +884,8 @@
     "wakeupsGroup": "Follow-ups",
     "wakeupsLabel": "Let the research assistant follow up automatically (wakeups)",
     "wakeupsDesc": "When on, the research assistant automatically starts a new turn when a timed or price-level reminder triggers while the conversation is idle. Each wakeup is billed as one conversation turn. Turning it off cancels every pending reminder.",
+    "restorePageTabs": "Reopen tabs from last time",
+    "restorePageTabsDesc": "When off, reopening the app on this device starts on the default home page instead of restoring previous tabs.",
     "membersLabel": "Members & access tiers",
     "membersDesc": "View team members and update admin, internal, or external access tiers.",
     "members": {

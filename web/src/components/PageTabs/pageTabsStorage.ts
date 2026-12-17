@@ -2,6 +2,7 @@ import * as z from 'zod/mini';
 import { isDaltonLocalAuth } from '@/config/daltonAuth'; // DALTON-HOOK(dalton-auth): discard legacy shared local-dev-user tabs under local auth
 import { LOCAL_USER_ID } from '@/config/localUser';
 import { inAppPath } from '@/lib/inAppPath'; // DALTON-HOOK(channel-links): validate persisted tab paths with inAppPath
+import { markFreshReopenTabIfSkipped, shouldSkipInitialReopenSave, shouldSkipRestoringPageTabs } from '@/lib/dalton/pageTabRestoreRead'; // DALTON-HOOK(restore-page-tabs)
 import { getUserLocalItem, removeUserLocalItem, userLocalStorage, userSessionStorage } from '@/lib/userStorage';
 import type { PageTab } from './pageTabsContext';
 
@@ -140,6 +141,8 @@ export function tabsRecord(tabs: Tabs): string {
 }
 
 export function saveTabs(record: string): void {
+  // DALTON-HOOK(restore-page-tabs): keep shared tabs intact on an untouched fresh reopen
+  if (shouldSkipInitialReopenSave(record)) return;
   userLocalStorage.setItem(STORAGE_KEY, record);
 }
 
@@ -151,6 +154,8 @@ export const newId = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.rando
 function readSaved(user: string | null): Tabs | null {
   discardSharedLocalDevTabs();
   if (!user || (isDaltonLocalAuth && user === LOCAL_USER_ID)) return null;
+  // DALTON-HOOK(restore-page-tabs): skip restoring saved tabs on reopen when disabled
+  if (shouldSkipRestoringPageTabs(user, [HISTORY_KEY, OWNERS_KEY])) return null;
   try {
     const raw = getUserLocalItem(user, STORAGE_KEY);
     const parsed = raw ? stateSchema.safeParse(JSON.parse(raw)) : null;
@@ -176,6 +181,8 @@ export function loadTabs(path: string, user: string | null): Tabs {
   const saved = readSaved(user);
   if (saved) return saved;
   const id = newId();
+  // DALTON-HOOK(restore-page-tabs): defer overwriting shared tabs on an untouched fresh reopen
+  markFreshReopenTabIfSkipped(user, id, [HISTORY_KEY, OWNERS_KEY]);
   return { tabs: [{ id, path }], activeId: id };
 }
 

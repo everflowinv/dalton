@@ -13,6 +13,7 @@ import { SegmentedRow, SettingsCardBody, SettingsGroup, ToggleRow } from '../com
 import { useSettingCopy } from '../components/useSettingCopy';
 import { useSaveFailureToast } from './usePreferenceWrite';
 import { SETTINGS } from '../sections';
+import { DaltonRestorePageTabsToggle } from './dalton/DaltonRestorePageTabsToggle'; // DALTON-HOOK(restore-page-tabs)
 
 /** A card as each style draws it, small enough for a choice: Soft leaves it open
  *  with its title cut into the edge, Balanced fills it, Terminal dashes
@@ -119,6 +120,8 @@ export function AppearancePanel() {
             }}
           />
         )}
+        {/* DALTON-HOOK(restore-page-tabs): per-user toggle for restoring previous tabs on reopen */}
+        <DaltonRestorePageTabsToggle />
       </SettingsGroup>
     </>
   );

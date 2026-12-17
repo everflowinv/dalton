@@ -24,6 +24,7 @@ vi.mock('@/hooks/useAppearance', () => ({
 }));
 vi.mock('@/hooks/useFeatures', () => ({
   useFeatures: () => ({ data: [], isLoading: false }),
+  useFeatureEnabled: () => false, // DALTON-HOOK(restore-page-tabs)
   useSetFeatureOverride: () => ({ mutateAsync: vi.fn(async () => []) }),
 }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: { timezone: 'America/New_York' } }) }));

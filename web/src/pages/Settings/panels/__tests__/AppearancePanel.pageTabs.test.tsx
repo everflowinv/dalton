@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/hooks/useFeatures', () => ({
   useFeatures: () => ({ data: h.features, isLoading: false }),
+  useFeatureEnabled: (key: string) => h.features.some((f) => f.key === key && f.enabled), // DALTON-HOOK(restore-page-tabs)
   useSetFeatureOverride: () => ({ mutateAsync: h.mutateAsync }),
 }));
 
