@@ -4800,7 +4800,7 @@ async def test_core_profile_empty_whitelist_naturally_skips_unattended_fallback(
 async def test_dalton_yaml_assist_fallback_model_passes_whitelist_role_and_oauth_route(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Lock-in: ``dalton.yaml`` ``models.assist_fallback_model`` passes whitelist, L20/L21, and real $0 OAuth route checks."""
+    """Lock-in: an admin-chosen assist fallback (Muse subscription) passes whitelist, L20/L21, and real $0 OAuth route checks."""
     from src.dalton.llm import model_resilience_dalton as mr_dalton
     from src.dalton.llm import role_policy as rp_mod
     from src.dalton.llm import subagent_quota_fallback as sub_fb_mod
@@ -4808,7 +4808,7 @@ async def test_dalton_yaml_assist_fallback_model_passes_whitelist_role_and_oauth
 
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.delenv("DALTON_PROFILE", raising=False)
-    monkeypatch.delenv("DALTON_ASSIST_FALLBACK_MODEL", raising=False)
+    monkeypatch.setenv("DALTON_ASSIST_FALLBACK_MODEL", "muse-spark-1.3-oauth")
     dalton_settings_mod.get_dalton_config.cache_clear()
     try:
         fb_models = dalton_settings_mod.get_assist_fallback_models()
