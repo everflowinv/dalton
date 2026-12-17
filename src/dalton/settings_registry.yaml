@@ -843,9 +843,17 @@ settings:
 
   - key: automation.metadata
     stored_in: automations.metadata（服务端审计、覆盖单元与扩展元数据容器）
-    web_entry: 侧栏「自动化」→ 受管任务元数据（报告投递子键见 automation.metadata.report_profile）
-    cos: excluded:通用服务端与受管任务元数据容器，由服务端维护；定时报告发送对象见 automation.metadata.report_profile
+    web_entry: 侧栏「自动化」→ 受管任务元数据（报告投递子键见 automation.metadata.report_profile，个人财报日历绑定见 automation.metadata.earnings_calendar）
+    cos: excluded:通用服务端与受管任务元数据容器，由服务端维护；定时报告发送对象见 automation.metadata.report_profile，个人财报日历绑定见 automation.metadata.earnings_calendar
     profiles: [everflow, core]
+
+  - key: automation.metadata.earnings_calendar
+    stored_in: automations.metadata.earnings_calendar（个人每周财报日历同步任务绑定：provider / calendar_id / tickers；任务名固定为 dalton-my-earnings-calendar、scope="personal"、位于本人 Home）
+    web_entry: 设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（授予日历写入权限或断开连接）；侧栏「自动化」→「我的任务」（查看、暂停、恢复或删除任务）
+    cos: tool:dalton_schedule_automation
+    profiles: [everflow, core]
+    capability: [google_calendar, feishu_calendar]
+    note: 全体在职成员可用；先在个人日历连接卡片授予 Google 或飞书日历写入权限，再在本人私密对话经 dalton_schedule_automation（传 calendar_provider、calendar_id、tickers）新建、改名单、改绑或启停本人财报日历同步任务；在个人日历连接卡片断开连接即撤销日历写入授权并停止后续同步
 
   - key: automation.metadata.report_profile
     stored_in: automations.metadata.report_profile
@@ -1549,8 +1557,8 @@ settings:
 
   - key: integration.preferences
     stored_in: dalton_user_integrations（primary_calendar_id / tracker_calendar_id / allow_create_draft / allow_send_mail）
-    web_entry: 设置 → 个人连接 → Google 日历 / 邮箱 → 偏好
-    cos: excluded:个人连接授权范围与日历选择，由本人在设置页管理
+    web_entry: 设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（授权连接、授予日历写入权限、换账号或断开连接）
+    cos: excluded:个人连接授权范围、日历写入授权与断开连接，由本人在设置页管理
     profiles: [everflow, core]
     routes:
       - PATCH /api/v1/dalton/integrations/{provider}/{service}
@@ -1559,6 +1567,7 @@ settings:
       - tracker_calendar_id
       - allow_create_draft
       - allow_send_mail
+    note: 授予 Google 或飞书日历写入权限后，可在本人私密对话经 dalton_schedule_automation 建立个人每周财报日历同步任务（见 automation.metadata.earnings_calendar）；断开连接即销毁本地令牌并撤销日历写入权限
 
   - key: deployment_env.DALTON_CAP_MCP_GATEWAY
     stored_in: 环境变量 DALTON_CAP_MCP_GATEWAY（默认 false；修改 .env 后重启 backend 生效）

@@ -1,6 +1,7 @@
 {
   "personalCalendarWrite": {
-    "appPermissionMissingBanner": "飞书应用尚未开通或发布日历写入权限（calendar:calendar.event:create / update / delete）。请勿重试，请联系管理员在飞书开放平台开通并发布这 3 项权限后再试。"
+    "appPermissionMissingBanner": "飞书应用尚未开通或发布日历写入权限（calendar:calendar.event:create / update / delete）。请勿重试，请联系管理员在飞书开放平台开通并发布这 3 项权限后再试。",
+    "earningsSyncHint": "授予写入权限后，可让研究总监建立每周财报日历同步任务。"
   },
   "card": {
     "refreshLabel": "刷新连接状态",
@@ -29,7 +30,6 @@
   },
   "badges": {
     "historical": "历史连接",
-    "trackerWriteGranted": "已授财报写入权限",
     "readOnlyGrant": "只读授权"
   },
   "meta": {
@@ -45,20 +45,9 @@
     "credentialsNotReady": "管理员在「{{path}}」完成配置后即可连接。",
     "envNotReady": "管理员完成公开回调地址与服务端加密配置后即可连接。"
   },
-  "trackerWrite": {
-    "optionTitle": "额外授予财报日历写入权限",
-    "optionDesc": "供财报同步任务维护跟踪日程，连接时一并申请 Google 日历事件写入权限。",
-    "readOnlyHint": "当前为只读连接，点击「额外授予财报日历写入权限」可为财报同步任务补充写入权限。",
-    "grantedHint": "已包含财报日历写入权限，供财报同步任务维护跟踪日程；断开连接即可同步撤销该权限。"
-  },
-  "trackerCalendar": {
-    "saved": "已更新专用财报子日历绑定配置。",
-    "saveError": "保存财报子日历 ID 失败，请稍后重试。"
-  },
   "actions": {
     "connect": "连接",
     "reauthorize": "重新授权",
-    "grantTrackerWrite": "额外授予财报日历写入权限",
     "switchAccount": "换账号",
     "disconnect": "断开连接"
   },
@@ -110,7 +99,6 @@
     "disconnectCleanupInProgress": "上一次断开清理仍在进行中，请稍候再试。",
     "googleAccountAlreadyConnected": "该 Google 账号已绑定到其他成员。",
     "feishuMailSendNotEnabled": "当前阶段飞书邮箱仅支持只读授权，暂不开放发信权限。",
-    "trackerCalendarOwnerOnly": "仅账号本人可配置专用财报子日历。",
     "missingRequiredScopes": "缺少必要权限，请重新授权并勾选所需权限。"
   },
   "purge": {

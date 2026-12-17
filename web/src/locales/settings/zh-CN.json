@@ -1179,16 +1179,6 @@
     },
     "personalIntegrations": {
       "cancel": "取消",
-      "trackerCalendar": {
-        "label": "专用财报子日历：",
-        "placeholder": "选择一个日历",
-        "loading": "正在读取日历列表…",
-        "loadError": "读取日历列表失败，请稍后刷新页面重试。",
-        "primarySuffix": "（主日历）",
-        "currentNotListed": "{{id}}（当前值）",
-        "save": "保存子日历",
-        "saving": "保存中..."
-      },
       "preSwitch": {
         "title": "确认更换 Google 账号",
         "body": "换账号会清除旧账号在对话中留下的个人数据，随后跳转到 Google 选择并授权新账号。",

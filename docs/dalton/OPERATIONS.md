@@ -631,171 +631,39 @@ python3 scripts/dalton/alphaengine_usage_report.py
 - 同事自己创建的同名或同代码任务属于他们的个人任务，不挡住解绑或归档。
 - 解绑或归档后，原工作区里剩下的任务按普通个人任务处理。
 
-## 8. 财报日历切换到 Google 官方接口
+## 8. 个人财报日历同步与旧任务切换
 
-本节用于 Everflow 生产环境将 `richard-earnings` 财报日历周扫从宿主机 `gws`（`DALTON_GCAL_BACKEND=legacy_gws`）切换到 Google 官方 Calendar MCP（`DALTON_GCAL_BACKEND=official_mcp`）。逐步照做的清单（预演、确认周扫结案、切流、撤权两条路径、按授权代次清理旧日程、回退）见 [EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md)。关键时间节点：
+> 磁盘上现有的 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` 是旧版清单，其中引用的旧 §8.2 阶段 A / B2 / B3、旧 §8.3 第 1 步、旧 §8.4 已经不在本文。旧任务切换按第 4 步发布的切换命令与新手册执行；在那之前旧周扫照常运行，无需任何操作。
 
-| 日期 | 里程碑与决策条件 |
-|---|---|
-| **2027-01-08（最晚）** | 探针①最晚决策日。全项通过则推进 `official_mcp` 切流；任一项受阻（如无人值守写操作触发 `elicitation_required`）则立即启动预案 A 开发与验证。 |
-| **2027-01-15（最晚）** | 常规 `official_mcp`（或预案 A 首选 `official_gwscli`）最晚切流日。 |
-| **2027-01-24（最晚）** | 预案 A 触发后 `legacy_gws` 最长保留截止日；兜底飞书专用财报子日历须于该日前完成切换。 |
-| **2027-01-31（最晚）** | 财报 `legacy_gws` 分支停用截止日（Google 直连 REST 自 **2027-02-01** 起受限）。 |
+财报日历同步以通用技能插件 `dalton-earnings-calendar-sync` 提供，每位在职成员（管理员、内部成员、外部成员）都可在本人私密对话中让研究总监创建属于自己的每周财报日历同步任务（固定任务名 `dalton-my-earnings-calendar`、`scope="personal"`、落在本人 Home 工作区），将指定代码列表或个人覆盖列表的官方财报披露日写入本人拥有（`owner`）的外部日历（开启 `google_calendar` 能力时支持 Google 日历；开启 `feishu_calendar` 能力时支持飞书日历）。完整设计与旧任务切换步骤见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1，实际切换命令与简短手册随第 4 步发布。
 
-### 8.1 前置检查
+- **双形态自包含**：能力由 `src.dalton.capabilities`（`google_calendar`、`feishu_calendar`）统一门控；Everflow 部署与独立核心安装均在主后端与用户沙箱内完成建任务、名单准备与日历同步。
+- **合规与 `gws` 退役节点**：旧 `legacy_gws` 路径按 **2027-01-31** 节点下线（Google 直连 REST 自 **2027-02-01** 起受限）。
 
-1. **Google Cloud 项目与 OAuth 客户端**：
-   - 在项目 `dalton-workspace` 中确认已启用 `Google Calendar API` 与 `Google Calendar MCP API`（`calendarmcp.googleapis.com`），项目保持免费标准档（Standard Tier），同意屏幕为外部正式发布态（`External` + `In production`）。
-   - 确认 Web OAuth 客户端已勾选 `is_agentic`（AI 智能体客户端），已获授权的重定向 URI 包含 `https://<部署域名>/api/v1/dalton/integrations/google/callback`。
-2. **部署凭据与环境变量**：
-   - 确认「设置 → 团队管理 → 集成凭据」或 `.env` 中已就绪 Google OAuth `Client ID` / `Client Secret`，并核对以下变量已配置正确：
-     - 后端 `.env`：`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_GCAL_CALENDAR_ID`、`DALTON_RESEARCH_HOST_URL`、`DALTON_RESEARCH_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
-     - 宿主机 `~/.config/dalton/research-host.env`：`DALTON_GCAL_CALENDAR_ID`、`DALTON_BACKEND_INTERNAL_URL`、`DALTON_RESEARCH_ADMIN_TOKEN`、`DALTON_GCAL_BACKEND=legacy_gws`（§8.1–§8.2 切流前保持 `legacy_gws`，至 §8.3 第 3 步统一切换）。
-3. **属主增量写权限授权与目标子日历绑定**：
-   - 财报日历属主（`DALTON_TRACKER_CALENDAR_OWNER_ID` 对应成员）登录生产站点，进入「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」。
-   - 首次连接时勾选 **「额外授予财报日历写入权限」** 后点击 **「连接」**；若已处于只读连接状态，点击 **「额外授予财报日历写入权限」** 完成增量授权。授权成功后状态栏显示 **「已授财报写入权限」**。
-   - **绑定专用财报子日历（两种方式任选其一）**：
-     - **方式一（推荐，网页设置页）**：在「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」连接行的 **「专用财报子日历 ID」** 输入框中填入与生产 `DALTON_GCAL_CALENDAR_ID` 一致的子日历 ID，点击 **「保存子日历」**。
-     - **方式二（属主已认证会话 API）**：通过无回显输入读取属主会话令牌并经标准输入 `curl -K -` 传递，避免写入临时文件或进入终端历史：
+### 8.1 部署前置检查
 
-     ```bash
-     # 先加载部署 .env 获取目标子日历 ID
-     set -a && source .env && set +a
-     # 无回显读取属主会话令牌并经 curl -K - 传递，随后清理变量
-     printf '请输入属主会话令牌（输入过程隐藏）：'
-     IFS= read -r -s OWNER_JWT && printf '\n'
-     printf 'header = "Authorization: Bearer %s"\n' "${OWNER_JWT}" \
-       | curl -fsS -K - -X PATCH \
-           -H "Content-Type: application/json" \
-           "http://127.0.0.1:8000/api/v1/dalton/integrations/google/calendar" \
-           -d "{\"tracker_calendar_id\":\"${DALTON_GCAL_CALENDAR_ID}\"}"
-     unset OWNER_JWT
-     ```
+1. **Google Cloud 项目与 OAuth 客户端**（开启 `google_calendar` 能力时）：
+   - 确认项目启用 `Google Calendar API` 与 `Google Calendar MCP API`（`calendarmcp.googleapis.com`），Web OAuth 客户端已勾选 `is_agentic` 且回调地址包含 `https://<部署域名>/api/v1/dalton/integrations/google/callback`。
+   - Everflow 生产项目保持免费标准档（Standard Tier，5,000 次/天）与外部发布态（累计授权上限 100 人，使用人数接近 80 人时提前提交 Google OAuth 审核）。
+2. **飞书应用权限**（仅开启 `feishu_calendar` 能力时适用）：
+   - 在飞书开放平台为自建应用开通并发布只读权限（`calendar:calendar:readonly`、`calendar:calendar.event:read`）及三项写权限（`calendar:calendar.event:create`、`calendar:calendar.event:update`、`calendar:calendar.event:delete`）。
+3. **部署凭据与能力开关**：
+   - 在「设置 → 团队管理 → 集成凭据」完成对应凭据配置，按需开启 `DALTON_CAP_GOOGLE_CALENDAR`（Google 日历）或 `DALTON_CAP_FEISHU_CALENDAR`（开启飞书日历能力时）。
 
-### 8.2 执行探针①
+### 8.2 成员开启、管理与断开处理
 
-所有宿主机探针命令先加载对应环境的 `.env`（确保 `DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_RESEARCH_HOST_URL`、`DALTON_RESEARCH_ADMIN_TOKEN` 等变量在 Python 读取 CLI 默认值前就绪）。本节在生产保持 `DALTON_GCAL_BACKEND=legacy_gws` 的前提下完成切流前验收：阶段 A 与阶段 B3 在隔离测试栈（配置为 `official_mcp`）验证断开清理闭环与官方通道全链路技能调用，阶段 B1 与阶段 B2 直接核验生产财报子日历的官方 MCP 读写能力。本节全部子项通过且命令退出码为 `0` 后进入 §8.3 切流；生产环境的 B3 通道核验在切换后按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行，恢复周扫后按同一手册 §3 第 5 步核对第一次周六正常运行。
+1. **成员开启**：成员在「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接」连接已开启能力的个人日历（开启 `google_calendar` 时连接 Google 日历；开启 `feishu_calendar` 时连接飞书日历），并点击 **「允许新建 / 修改 / 删除日程」** 授予写权限；随后在本人私密对话（如 Home）中让研究总监创建每周财报日历同步任务，选择本人拥有的目标日历、指定股票代码或跟随个人覆盖列表。
+2. **日常管理**：在私密对话中可随时改名单、换日历（同时开启 `google_calendar` 与 `feishu_calendar` 能力时支持跨渠道改绑，保留同一任务并在新日历从空账本写入）或启停；也可在侧栏「自动化 → 我的任务」查看运行记录、暂停、恢复或删除任务。
+3. **断开与重连**：
+   - **在网页断开连接**：系统销毁本地令牌、清理关联私密对话数据，并在 `dalton_integration_purge_ledger` 按 `(user_id, provider)` 写入 `_tracker_context`（含 `tracker_calendar_id` 与 `provider`）及 `tracker_reconcile_needed = TRUE`。远端已建日程保持原状，由成员按需自行清理；成员重新连接并授予写权限后即可恢复同步。
+   - **仅在外部账号侧撤权（`needs_reauth`）**：成员在同一设置页点击「重新授权」并授予写权限即可恢复。
 
-1. **阶段 A（隔离测试栈断开与人工清理演练）**：
-   - 阶段 A 由运维负责人（lead）在本机独立隔离测试栈上使用专用测试 Google 账号与专用测试子日历人工执行；个人连接令牌与受影响对话记录清除逻辑的自动化回归由单元测试与真实 PostgreSQL 集成测试（`tests/integration/dalton/test_user_integrations_purge_db.py`）覆盖。
-   - **步骤 A1——准备前置条件与隔离核对**：
-     1. 启动独立隔离测试栈，确认其数据库为隔离测试库（库名以 `_test` 结尾或独立测试实例，与生产库、生产属主 Google `sub` 及生产 `DALTON_GCAL_CALENDAR_ID` 均完全分离）。
-     2. 在隔离测试栈配置专用测试属主账号 `DALTON_TRACKER_CALENDAR_OWNER_ID` 与专用测试子日历 `DALTON_GCAL_CALENDAR_ID`，登录隔离栈网页「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」用专用测试 Google 账号授予财报写入权限并绑定该测试子日历。
-     3. 准备演练样本：在测试私密线程中触发至少 1 轮个人日历调用；在测试子日历中创建至少 1 条带 Dalton 财报标记（`Created by Dalton earnings tracker`）的受管测试日程与 1 条普通个人日程；在测试财报工作区确认 `state/richard-earnings/watchlist.json`（含 `calendar_event_id` 与 `pending_delete_event_ids`）及 `state/richard-earnings/scans/<日期>/apply.json`（含 `event_id` 与 `old_event_id`）均已落盘。
-     - **判定标准**：上述测试库、测试账号、测试子日历与生产完全隔离，私密线程、工作区文件与测试子日历样本均准备齐全。
-   - **步骤 A2——区分断开/确认撤权与 `needs_reauth`，核验个人令牌清除与待清理记录**：
-     1. **路径一（已在 Dalton 断开或收到官方确认撤权）**：在隔离测试栈网页「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」点击 **「断开」**（或收到官方确认的用户撤权事件），先在 `dalton_integration_purge_ledger` 登记清理账本（含断开时连接绑定的 `tracker_calendar_id`）并锁定受影响线程，随后清除个人连接令牌与受影响对话记录，待本地清理完成更新为 `local_purge_status = 'completed'` 时写入 `tracker_reconcile_needed = TRUE`（验收须等待 `local_purge_status = 'completed'`）。
-     2. **路径二（仅在 Google 第三方应用权限页撤权，后续刷新返回 `invalid_grant`）**：该路径下令牌刷新收到 `invalid_grant` 时，系统清除令牌并将连接置为 `needs_reauth`（提示重新连接并暂保留对话，此时尚未进入断开清理流程）。验收待清理记录前，先在隔离测试栈 Dalton 网页「设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（Google 日历）」对该 `needs_reauth` 连接点击 **「断开」** 完成显式断开，再进入下方清除与账本核查。
-     3. 断开执行期间验证门禁：向受影响私密线程发送消息、启动运行或发起分支复制（Fork），均返回 `409 personal_data_purge_in_progress`。
-     4. 待断开完成后，逐项核查结果：
-        - **个人连接令牌与对话存储**：`dalton_user_integrations` 中该连接行已清除；检查点与压缩摘要三处副本（摘要消息正文、`response_metadata.context_summary.summary_text`、`ui` 记录 `metadata.replaced_summary.summary_text`）、`conversation_queries`、`conversation_responses`（含 `steering_inputs` 与 `replay_facts`）、`turn_slices`、`provenance_records`、`hook_outbox`、Redis 对应 `run_id` 事件流键、`thread_transcripts` / `thread_transcript_files`、`thread_search_turns`、`dalton_integration_action_approvals` 均已按清除规范清理完毕。
-        - **待清理记录与保留现场**：`dalton_integration_purge_ledger` 中对应记录满足 `local_purge_status = 'completed'`、`tracker_reconcile_needed = TRUE` 且 `purged_max_turn_by_thread->'_tracker_context'->>'tracker_calendar_id'` 与断开前测试连接绑定的子日历 ID 一致；测试子日历上的日程与工作区 `watchlist.json` / `apply.json` 保持原样等待人工核对。
-     - **判定标准**：个人连接令牌与受影响对话存储清理完毕、线程解封后可正常发送新轮次并搜索命中新内容、账本准确生成一条含历史 `tracker_calendar_id` 的 `tracker_reconcile_needed = TRUE` 待清理记录，且测试子日历日程与工作区文件均保持完好。
-   - **步骤 A3——演练人工清理并结案**：
-     1. 先暂停并排空测试栈周扫。隔离测试子日历只存放演练样本，测试日程按写入标记直接清理（不走生产的候选规则）：在 Google 日历网页上打开专用测试子日历，删除描述含 `Created by Dalton earnings tracker` 的受管测试日程，保留普通个人测试日程；从测试工作区的 watchlist.json 与 apply.json 中移除这些事件 ID；再用 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §4.3 第 5 步的结案 SQL 在事务内将该笔账本的 `tracker_reconcile_needed` 更新为 `FALSE`（影响行数不是 1 时回滚）。
-     2. 用测试 Google 账号重新连接、授予写权限并绑定测试子日历后，在隔离测试栈运行 `richard_earnings.py --workspace-dir <测试工作区根目录> --json self-test --expect-backend official_mcp` 确认恢复正常。
-     - **判定标准**：受管测试日程已手工清理、普通个人日程保留、该笔已核对的工作区事件 ID 引用已移除、待清理账本已结案且重新连接后只读自检通过。
-2. **阶段 B1（生产核验——不增删日程）**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §1 第 1 步执行 `prod-readonly-check --require-write --check-legacy-health`，通过标准以手册为准。探针不增删日程；OAuth 刷新可能更新令牌与连接状态。
-3. **阶段 B2（生产限定 `[PROBE-<uuid>]` 写入往返——独立显式子命令；本节是该签核步骤的唯一说明，手册引用这里）**：
-   - 运维确认执行切流签核时，显式运行写入往返子命令。探针先固定预检通过的连接身份、授权代次与目标子日历并显式传入执行器（当前连接或子日历变更时立即拒绝执行）；新标记样本与 `"Scanned "`、`"扫描日期："` 两种历史标记样本均走同一个执行器创建与删除；三种样本在删除前均执行完整翻页找回并逐条经 `get_event` 核对完整标记；跨通道读回通过运行中的研究宿主受限 `gws` 子进程（`POST /internal/tracker-calendar/legacy-gws` 的 `get_event`）完成；删除后仅将 `get_event` 返回的明确 HTTP `404` / `410` 搭配完整翻页 `list_events` 零命中视作已彻底删除（返回不同事件 ID 或其他状态均判异常）：
+### 8.3 Everflow 生产旧任务切换与 `legacy_gws` 退役
 
-   ```bash
-   set -a && source .env && set +a
-   .venv/bin/python scripts/dalton/ops/gws_migration_probe.py prod-write-roundtrip
-   ```
-
-   - 若任一步结果不确定或清理未确认彻底消失，命令以非零退出码终止并输出脱敏 `recovery_info`（仅含 `marker`、`event_ids` 与 `calendar_hint`）；按提示手工核对清理后再重试。
-4. **阶段 B3（切流前隔离测试栈官方通道技能自检与受控干跑）**：
-   - 切流前生产后端与研究宿主仍运行 `DALTON_GCAL_BACKEND=legacy_gws`；先在**隔离测试栈**（后端与测试研究宿主均配置为 `DALTON_GCAL_BACKEND=official_mcp`，绑定专用测试属主与测试子日历）验证沙箱技能全链路走通 `official_mcp`：
-   - 在隔离测试栈的财报周扫测试工作区运行只读自检 `self-test`（验证沙箱→研究宿主→后端门控→`official_mcp`→`_gcal_finish` 的 `health_check` 链路；不传名单路径时只核日历通道，输出 `calendar_only: true`、`calendar_ok: true`、`backend: "official_mcp"`、`backend_matched: true`）：
-
-   ```bash
-   python3 .agents/skills/dalton-richard-earnings/scripts/richard_earnings.py \
-     --workspace-dir <隔离测试栈工作区根目录> --json self-test --expect-backend official_mcp
-   ```
-
-   - 在隔离测试栈处于 `running` 状态的受控自动化运行上下文中执行只读干跑（验证非健康操作 `list_events`、沙箱 6 元组签名透传与自动化执行门控；不增删日程、保持本地 `watchlist.json` 原状，OAuth 刷新可能更新令牌与连接状态）：
-
-   ```bash
-   python3 .agents/skills/dalton-richard-earnings/scripts/richard_earnings.py \
-     --workspace-dir <隔离测试栈工作区根目录> --coverage-file <本轮名单路径（运行唤醒说明中给出）> --json dry-run
-   ```
-
-   - 核对输出满足 `ok: true`、`calendar_ok: true`、`list_events_ok: true`、`declared_sources_present: true`、`universe_ok: true` 且 `backend: "official_mcp"`。
-   - **生产环境 B3 通道核验**：切换后按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行；生产不另做受控干跑，恢复周扫后按同一手册 §3 第 5 步核对第一次周六正常运行。
-
-5. **探针未通过时的预案 A 决策步骤与时间点**：
-   - 当前预案 A 的替代执行器（`official_gwscli` 与飞书专用财报子日历）处于**未就绪、按需开发**状态，仅在探针①受阻时启动开发：
-     1. **2027-01-08 前（最晚决策日）**：若探针①任一子项未通过（如官方 MCP 无人值守写操作返回 `elicitation_required`），保持 `DALTON_GCAL_BACKEND=legacy_gws` 运行周六周扫，立即拍板启动预案 A；
-     2. **首选路径（2027-01-15 前切流）**：开发并上线 `/api/v1/dalton/mcp/tracker-calendar` 的 `official_gwscli` 执行器分支，复用同一 `dalton-workspace` `is_agentic` OAuth 凭据，在 **2027-01-15** 前完成探针与切流；
-     3. **兜底路径（2027-01-24 前切流）**：若 `official_gwscli` 同样受阻，将周扫写入切至属主本人的飞书专用财报子日历（或属主私密线程单张合并确认卡），于 **2027-01-24** 前完成切换；预案 A 触发后 `legacy_gws` 最长保留至 **2027-01-24**；
-     4. **2027-01-31 前停用条件**：新通道（`official_mcp`、`official_gwscli` 或飞书财报子日历）稳定完成实跑对账且确认周扫零报错后，在 **2027-01-31** 前停用并下线财报 `legacy_gws` 分支。
-
-### 8.3 五步切换流程（`legacy_gws` → `official_mcp`）
-
-1. **第 1 步——暂停财报周扫自动化**：
-   - **推荐方式（网页操作）**：管理员登录 `https://<部署域名>`，进入「自动化」面板找到 `richard-earnings` 并点击 **「暂停」**；以接口返回的 `status: "paused"` 为准（仍有执行在途时面板先显示「运行中」，排空后才显示「已暂停」，见手册 §2 第 1 步）。
-   - **备选方式（无回显读取 + `mktemp` 私有配置文件，兼容公司级自动化配置版本校验）**：使用 `umask 077 && mktemp` 创建随机私有配置文件并绑定 `trap` 清理，无回显读入管理员令牌后先后查询 `config_version` 并调用 `/pause`：
-
-   ```bash
-   set -a && source .env && set +a
-   AUTH_CFG="$(umask 077 && mktemp)"
-   trap 'rm -f "${AUTH_CFG}"' EXIT INT TERM
-   printf '请输入管理员会话令牌（输入过程隐藏）：'
-   IFS= read -r -s ADMIN_JWT && printf '\n'
-   printf 'header = "Authorization: Bearer %s"\n' "${ADMIN_JWT}" > "${AUTH_CFG}"
-   unset ADMIN_JWT
-   # 1) 读取当前 config_version（公司级自动化暂停/恢复需附带 expected_config_version）
-   CONFIG_VER=$(curl -fsS -K "${AUTH_CFG}" \
-     "http://127.0.0.1:8000/api/v1/automations/${DALTON_TRACKER_CALENDAR_AUTOMATION_ID}" \
-     | .venv/bin/python -c "import json,sys; print(json.load(sys.stdin)['config_version'])")
-   # 2) 附带 expected_config_version 暂停并核对返回状态为 paused
-   curl -fsS -K "${AUTH_CFG}" -X POST \
-     -H "Content-Type: application/json" \
-     "http://127.0.0.1:8000/api/v1/automations/${DALTON_TRACKER_CALENDAR_AUTOMATION_ID}/pause" \
-     -d "{\"expected_config_version\": ${CONFIG_VER}}"
-   rm -f "${AUTH_CFG}"
-   trap - EXIT INT TERM
-   ```
-
-2. **第 2 步——排空并复查**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §2 第 2–4 步执行：排空后回到 §2 第 2、3 步复查那一轮周六执行的最终状态与对应 apply.json。手册 §2 全部通过才进入第 3 步。
-3. **第 3 步——按「先后端、后研究宿主」顺序更新变量并重启生效**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 1、2 步执行。
-4. **第 4 步——暂停窗口内执行生产 B3 通道冒烟核验**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 3、4 步执行；任一项未通过，保持自动化暂停并按第 8.5 节回退。
-5. **第 5 步——恢复财报周扫自动化并核对第一次周六正常运行**：按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §3 第 5 步执行，不手动触发运行。
-
-### 8.4 14 天观察期核查项
-
-切换生效次日起进入 **14 天生产观察期**（至少覆盖 2 次周六 07:00 ET 实跑，最晚窗口为 `2027-01-16` 至 `2027-01-30`），重点核查以下五项：
-
-1. **周六实跑与产出**：每周六 `richard-earnings` 自动化状态为 `completed`，推送卡片与工作区 `state/richard-earnings/watchlist.json`、`scans/*/apply.json` 正常落盘。
-2. **后端与研究宿主日志**：确认 `POST /api/v1/dalton/mcp/tracker-calendar` 均走 `official_mcp` 成功返回，日志中无 `elicitation_required`、`tracker_calendar_write_scope_missing`、`needs_reauth` 或 `not_authorized` 报错。
-3. **日历增删一致性**：抽查 Google 财报子日历当周新增与改期删除的日程，确认事件标题、时间（EST/EDT）与 `Created by Dalton earnings tracker` 标记与 `apply.json` 一致。
-4. **属主令牌自动续期**：确认属主 Google 日历连接状态持续保持 `connected`，12 小时健康巡检与自动续期正常。
-5. **Google Cloud 配额水位**：在 `dalton-workspace` 控制台确认 Calendar MCP 每日请求量处于免费标准档低水位（5,000 次/天上限内）。
-
-### 8.5 回退步骤（`official_mcp` → `legacy_gws`）
-
-观察期内如需切回 `legacy_gws`，按 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §5 执行：先暂停并排空，按手册 §5 的顺序（先研究宿主、后后端）切回变量并重启，再用 `prod-readonly-check --legacy-only` 与技能 `self-test --expect-backend legacy_gws` 做独立回退自检，最后恢复自动化。若在 **2027-01-08** 后因预案 A 回退，`legacy_gws` 最长保留至 **2027-01-24**。
-
-### 8.6 财报属主断开后的人工清理
-
-财报日历属主在 Dalton 断开或触发官方确认撤权后，清理账本 `dalton_integration_purge_ledger` 新增一笔 `tracker_reconcile_needed = TRUE` 的待清理记录（含断开时绑定的 `tracker_calendar_id`，路径为 `purged_max_turn_by_thread->'_tracker_context'->>'tracker_calendar_id'`）。属主仅在 Google 账号里撤权、连接处于 `needs_reauth`（刷新返回 `invalid_grant`）时不新增账本，按手册 §4.1 处理（先暂停并排空，属主重新授权后重跑探针与技能自检，通过后再恢复周扫）。完整步骤以 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` §4 为准，顺序是先暂停并排空、再清理、后重新连接：
-
-1. **先暂停并排空财报周扫**：按手册 §2 第 1、4 步。
-2. **按待清理账本确定授权代次时间窗与子日历**：按手册 §4.3 第 1 步。
-3. **按候选规则列出并删除旧代次日程**：按手册 §4.3 第 2、3 步（唯一的候选规则）。
-4. **仅移除该笔已核对的工作区事件引用**：按手册 §4.3 第 4 步，包括同步更新 `workspace_files` 快照。
-5. **按单笔 `purge_id` 事务内结案并复核恢复**：按手册 §4.3 第 5、6 步。
-
-### 8.7 下线财报 `legacy_gws` 分支步骤（2027-01-31 前）
-
-1. **确认停用前置条件达标**：确认 `official_mcp` 已稳定观察满 14 天且至少 2 次周六实跑全部正常（若走预案 A，则确认替代执行器或飞书财报子日历已完成切换并通过实跑对账，且 `legacy_gws` 保留期限在 2027-01-24 前结束）。
-2. **清理财报 `legacy_gws` 代码分支**：
-   - 在 `src/dalton/integrations/tracker_calendar.py` 与 `src/dalton/app/tracker_calendar_router.py` 中移除 `execute_tracker_calendar_legacy_gws` 及 `legacy_gws` 分支，将 `src/dalton/settings.py` 的 `get_dalton_gcal_backend()` 收敛为默认并仅接受目标通道。
-   - 在 `scripts/dalton/research_runtime/host_connectors/office.py` 中移除 `gcal` 的本地 `legacy_gws` 调用与 `/internal/tracker-calendar/legacy-gws` 路由，保留薄转发层。
-   - 更新 `tests/unit/dalton/test_tracker_calendar_s4.py` 与相关单测，执行 `scripts/dalton/pr_baseline.sh` 通过后合并并按第 1.4 节发布（含 `--bridge`）。
-3. **宿主机 `~/.config/gws/` 归档条件**：
-   - 宿主机 `~/.config/gws/` 由财报日历通道与晨晚报邮件通道共用。待财报日历通道与晨晚报飞书双邮箱通道均完成观察期并退出全部 `legacy_gws*` 模式，且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，再统一归档并移除宿主机 `~/.config/gws/`。
+1. **旧任务一次切换（第 4 步）**：切换步骤见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1，实际切换命令与简短手册随第 4 步发布：暂停排空旧任务 → 核对连接、写权限与远端事件 → 持久化更新为个人任务 `dalton-my-earnings-calendar`（`scope="personal"`、落在本人 Home）→ 对未来 `confirmed` 与待删远端事件原地补写 `automation_id` 受管标记（完整保留原事件 ID）→ 拷贝账本、恢复前核对远端事件 ID 完全一致并恢复任务 → 首跑验收零重复、零误删后清理旧单属主环境变量（`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`）。
+2. **下线财报 `legacy_gws` 与归档 `~/.config/gws/`（2027-01-31 前）**：
+   - 确认个人财报同步稳定运行后，在 **2027-01-31** 前移除残余的财报 `legacy_gws` 转发分支与宿主机 `DALTON_GCAL_CALENDAR_ID`。
+   - 宿主机 `~/.config/gws/` 由财报日历旧通道与晨晚报旧邮件通道共用；待两条通道全部退出 `legacy_gws*` 且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，统一归档并移除 `~/.config/gws/`。
 
 ## 9. 飞书邮件切流
 

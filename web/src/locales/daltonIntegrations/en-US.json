@@ -1,6 +1,7 @@
 {
   "personalCalendarWrite": {
-    "appPermissionMissingBanner": "The Feishu app does not have calendar write permissions (calendar:calendar.event:create / update / delete) enabled and published yet. Do not retry; ask an administrator to enable and publish these 3 permissions in the Feishu Open Platform before trying again."
+    "appPermissionMissingBanner": "The Feishu app does not have calendar write permissions (calendar:calendar.event:create / update / delete) enabled and published yet. Do not retry; ask an administrator to enable and publish these 3 permissions in the Feishu Open Platform before trying again.",
+    "earningsSyncHint": "Once write access is granted, you can ask the Chief of Staff to create a weekly earnings calendar sync task."
   },
   "card": {
     "refreshLabel": "Refresh connection status",
@@ -29,7 +30,6 @@
   },
   "badges": {
     "historical": "Historical connection",
-    "trackerWriteGranted": "Earnings write granted",
     "readOnlyGrant": "Read-only access"
   },
   "meta": {
@@ -45,20 +45,9 @@
     "credentialsNotReady": "An admin needs to finish configuration in {{path}} before you can connect.",
     "envNotReady": "An admin needs to finish configuring the public callback URL and server encryption before you can connect."
   },
-  "trackerWrite": {
-    "optionTitle": "Also grant earnings calendar write access",
-    "optionDesc": "Allows the earnings sync job to maintain tracking events by requesting Google Calendar event write access when connecting.",
-    "readOnlyHint": "This connection is read-only. Click \"Also grant earnings calendar write access\" to add write permissions for the earnings sync job.",
-    "grantedHint": "Includes earnings calendar write access for the earnings sync job to maintain tracking events; disconnecting also revokes this permission."
-  },
-  "trackerCalendar": {
-    "saved": "Updated the earnings sub-calendar binding.",
-    "saveError": "Failed to save the earnings sub-calendar ID. Please try again later."
-  },
   "actions": {
     "connect": "Connect",
     "reauthorize": "Re-authorize",
-    "grantTrackerWrite": "Also grant earnings calendar write access",
     "switchAccount": "Switch account",
     "disconnect": "Disconnect"
   },
@@ -110,7 +99,6 @@
     "disconnectCleanupInProgress": "Previous disconnect cleanup is still in progress. Please wait a moment and try again.",
     "googleAccountAlreadyConnected": "This Google account is already connected to another member.",
     "feishuMailSendNotEnabled": "Feishu Mail currently supports read-only authorization only.",
-    "trackerCalendarOwnerOnly": "Only the account owner can configure the earnings sub-calendar.",
     "missingRequiredScopes": "Required permissions were not granted. Please re-authorize and select all required permissions."
   },
   "purge": {

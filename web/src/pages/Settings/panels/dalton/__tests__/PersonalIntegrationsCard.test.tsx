@@ -1588,108 +1588,21 @@ describe('PersonalIntegrationsCard', () => {
     );
   });
 
-  it('shows tracker calendar write option for owner (unconnected checkbox & connected incremental grant) and hides for non-owner or without fund_automations', async () => {
+  it('omits legacy owner-only tracker controls and shows the per-user earnings calendar sync hint on active calendar rows', async () => {
     h.profile = 'everflow';
-    h.capabilities = new Set<CapabilityId>(['google_calendar', 'fund_automations']);
+    h.capabilities = new Set<CapabilityId>(['google_calendar', 'feishu_calendar', 'fund_automations']);
     h.apiGet.mockResolvedValue({
       data: {
         connectors: [
-          makeConnector('google', 'calendar', { tracker_calendar_write_eligible: true }),
-        ],
-        connections: [],
-        active_purges: [],
-        has_personal_integrations: false,
-      },
-    });
-    h.apiPost.mockResolvedValue({
-      data: {
-        authorize_url: '',
-        provider: 'google',
-        service: 'calendar',
-        intent: 'connect',
-        expires_in: 600,
-      },
-    });
-
-    const first = renderCard();
-    const option = await screen.findByTestId('tracker-calendar-write-option');
-    expect(option).toHaveTextContent(i18n.t('daltonIntegrations:trackerWrite.optionTitle'));
-    expect(option.querySelector('[data-slot="checkbox"]')).toBeInTheDocument();
-    const checkbox = within(option).getByRole('checkbox') as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(true);
-    fireEvent.click(
-      screen.getByRole('button', { name: i18n.t('daltonIntegrations:actions.connect') }),
-    );
-
-    await waitFor(() =>
-      expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
-        switch_account: false,
-        allow_tracker_calendar_write: true,
-        return_to: '/settings?tab=integrations',
-      }),
-    );
-    first.unmount();
-
-    // Connected read-only owner sees incremental grant button
-    vi.clearAllMocks();
-    h.apiGet.mockResolvedValue({
-      data: {
-        connectors: [
-          makeConnector('google', 'calendar', { tracker_calendar_write_eligible: true }),
+          makeConnector('google', 'calendar'),
+          makeConnector('feishu', 'calendar'),
         ],
         connections: [
           makeConnection('google', 'calendar', {
-            granted_scopes: [
-              'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-              'https://www.googleapis.com/auth/calendar.events.readonly',
-            ],
-            has_tracker_write_scope: false,
+            has_calendar_write_scope: true,
           }),
-        ],
-        active_purges: [],
-        has_personal_integrations: true,
-      },
-    });
-    h.apiPost.mockResolvedValue({
-      data: {
-        authorize_url: '',
-        provider: 'google',
-        service: 'calendar',
-        intent: 'connect',
-        expires_in: 600,
-      },
-    });
-
-    const second = renderCard();
-    const grantBtn = await screen.findByRole('button', {
-      name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
-    });
-    fireEvent.click(grantBtn);
-    await waitFor(() =>
-      expect(h.apiPost).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar/authorize', {
-        switch_account: false,
-        allow_tracker_calendar_write: true,
-        return_to: '/settings?tab=integrations',
-      }),
-    );
-    second.unmount();
-
-    // Owner with write scope already granted sees status badge and no extra grant button
-    vi.clearAllMocks();
-    h.apiGet.mockResolvedValue({
-      data: {
-        connectors: [
-          makeConnector('google', 'calendar', { tracker_calendar_write_eligible: true }),
-        ],
-        connections: [
-          makeConnection('google', 'calendar', {
-            granted_scopes: [
-              'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-              'https://www.googleapis.com/auth/calendar.events',
-            ],
-            has_tracker_write_scope: true,
+          makeConnection('feishu', 'calendar', {
+            has_calendar_write_scope: false,
           }),
         ],
         active_purges: [],
@@ -1697,162 +1610,29 @@ describe('PersonalIntegrationsCard', () => {
       },
     });
 
-    const third = renderCard();
-    expect(
-      await screen.findByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', {
-        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
-      }),
-    ).not.toBeInTheDocument();
-    third.unmount();
+    const view = renderCard();
+    const googleRow = await screen.findByTestId('personal-integration-row-google-calendar');
+    const feishuRow = screen.getByTestId('personal-integration-row-feishu-calendar');
 
-    // Non-owner sees neither checkbox, grant button, nor write badge
-    vi.clearAllMocks();
-    h.apiGet.mockResolvedValue({
-      data: {
-        connectors: [
-          makeConnector('google', 'calendar', { tracker_calendar_write_eligible: false }),
-        ],
-        connections: [
-          makeConnection('google', 'calendar', {
-            granted_scopes: [
-              'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-              'https://www.googleapis.com/auth/calendar.events.readonly',
-            ],
-            has_tracker_write_scope: false,
-          }),
-        ],
-        active_purges: [],
-        has_personal_integrations: true,
-      },
-    });
-
-    const fourth = renderCard();
-    expect(
-      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId('tracker-calendar-write-option')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', {
-        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
-      }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId('tracker-calendar-id-binding')).not.toBeInTheDocument();
-    fourth.unmount();
-
-    // The tracker settings follow the fund_automations capability only: off hides them in any profile
-    vi.clearAllMocks();
-    h.profile = 'core';
-    h.capabilities = new Set<CapabilityId>(['google_calendar']);
-    h.apiGet.mockResolvedValue({
-      data: {
-        connectors: [
-          makeConnector('google', 'calendar', { tracker_calendar_write_eligible: true }),
-        ],
-        connections: [
-          makeConnection('google', 'calendar', {
-            granted_scopes: [
-              'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-              'https://www.googleapis.com/auth/calendar.events',
-            ],
-            has_tracker_write_scope: false,
-          }),
-        ],
-        active_purges: [],
-        has_personal_integrations: true,
-      },
-    });
-    const fifth = renderCard();
-    expect(
-      await screen.findByText(i18n.t('settings:dalton.personalIntegrations.services.googleCalendar')),
-    ).toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-write-option')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tracker-calendar-id-binding')).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
-    ).not.toBeInTheDocument();
-    fifth.unmount();
-  });
+    expect(screen.queryByTestId('tracker-calendar-write-hint')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tracker-calendar-write-granted')).not.toBeInTheDocument();
 
-  it('allows owner to pick tracker_calendar_id from the connected calendars and trusts server has_tracker_write_scope=false even with historical write scope', async () => {
-    h.profile = 'everflow';
-    h.capabilities = new Set<CapabilityId>(['google_calendar', 'fund_automations']);
-    const integrations = {
-      connectors: [
-        makeConnector('google', 'calendar', { tracker_calendar_write_eligible: true }),
-      ],
-      connections: [
-        makeConnection('google', 'calendar', {
-          granted_scopes: [
-            'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-            'https://www.googleapis.com/auth/calendar.events',
-          ],
-          has_tracker_write_scope: false,
-          preferences: { tracker_calendar_id: 'old-cal@group.calendar.google.com' },
-        }),
-      ],
-      active_purges: [],
-      has_personal_integrations: true,
-    };
-    h.apiGet.mockImplementation((url: string) =>
-      Promise.resolve({
-        data:
-          url === '/api/v1/dalton/integrations/google/calendar/calendars'
-            ? {
-                calendars: [
-                  { calendar_id: 'alice@gmail.com', summary: 'Alice', primary: true },
-                  {
-                    calendar_id: 'new-cal@group.calendar.google.com',
-                    summary: 'Earnings',
-                    primary: false,
-                  },
-                ],
-              }
-            : integrations,
-      }),
+    expect(within(googleRow).getByTestId('calendar-earnings-sync-hint')).toHaveTextContent(
+      i18n.t('daltonIntegrations:personalCalendarWrite.earningsSyncHint'),
     );
-    h.apiPatch.mockResolvedValue({
-      data: {
-        connection: makeConnection('google', 'calendar', {
-          has_tracker_write_scope: false,
-          preferences: { tracker_calendar_id: 'new-cal@group.calendar.google.com' },
-        }),
-      },
+    expect(within(feishuRow).getByTestId('calendar-earnings-sync-hint')).toHaveTextContent(
+      i18n.t('daltonIntegrations:personalCalendarWrite.earningsSyncHint'),
+    );
+
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN');
     });
-
-    const rendered = renderCard();
-    // Server says has_tracker_write_scope=false despite historical calendar.events scope -> still shows incremental grant button
-    expect(
-      await screen.findByRole('button', {
-        name: i18n.t('daltonIntegrations:actions.grantTrackerWrite'),
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(i18n.t('daltonIntegrations:badges.trackerWriteGranted')),
-    ).not.toBeInTheDocument();
-
-    expect(await screen.findByRole('option', { name: 'Earnings' })).toBeInTheDocument();
-    const select = screen.getByTestId('tracker-calendar-id-select') as HTMLSelectElement;
-    // A saved id missing from the list still shows as the current value
-    expect(select.value).toBe('old-cal@group.calendar.google.com');
-    expect(
-      screen.getByRole('option', { name: 'old-cal@group.calendar.google.com (current)' }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Alice (primary)' })).toBeInTheDocument();
-    fireEvent.change(select, { target: { value: 'new-cal@group.calendar.google.com' } });
-    fireEvent.click(screen.getByTestId('tracker-calendar-id-save'));
-
-    await waitFor(() =>
-      expect(h.apiPatch).toHaveBeenCalledWith('/api/v1/dalton/integrations/google/calendar', {
-        tracker_calendar_id: 'new-cal@group.calendar.google.com',
-      }),
+    expect(within(googleRow).getByTestId('calendar-earnings-sync-hint')).toHaveTextContent(
+      i18n.t('daltonIntegrations:personalCalendarWrite.earningsSyncHint'),
     );
-    rendered.unmount();
+    view.unmount();
   });
   it('shows read-only / writable calendar status and requests write access from the grant button', async () => {
     h.apiGet.mockResolvedValue({
@@ -2032,10 +1812,12 @@ describe('PersonalIntegrationsCard', () => {
     const writeDesc = 'create, edit, or delete events after you confirm';
     if (on) {
       expect(within(row).getByTestId('calendar-write-grant')).toBeInTheDocument();
+      expect(within(row).getByTestId('calendar-earnings-sync-hint')).toBeInTheDocument();
       expect(within(row).getByText(new RegExp(writeDesc))).toBeInTheDocument();
       expect(document.body.textContent).toContain(writeDesc);
     } else {
       expect(within(row).queryByTestId('calendar-write-grant')).not.toBeInTheDocument();
+      expect(within(row).queryByTestId('calendar-earnings-sync-hint')).not.toBeInTheDocument();
       expect(within(row).queryByText(new RegExp(writeDesc))).not.toBeInTheDocument();
       expect(within(row).getByText('View events in private chats.')).toBeInTheDocument();
       expect(document.body.textContent).not.toContain(writeDesc);

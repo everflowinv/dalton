@@ -21,7 +21,6 @@ export interface PersonalIntegrationConnectorInfo {
   ready: boolean;
   credentials_ready: boolean;
   langsmith_tracing_enabled?: boolean;
-  tracker_calendar_write_eligible?: boolean;
   callback_url: string;
   events_url: string | null;
 }
@@ -40,11 +39,9 @@ export interface PersonalIntegrationConnection {
   needs_reauth_at: string | null;
   last_error_code: string | null;
   client_rotated: boolean;
-  has_tracker_write_scope?: boolean;
   has_calendar_write_scope?: boolean;
   preferences: {
     primary_calendar_id?: string | null;
-    tracker_calendar_id?: string | null;
     allow_create_draft?: boolean;
     allow_send_mail?: boolean;
     [key: string]: unknown;
@@ -85,7 +82,6 @@ export interface AuthorizePersonalIntegrationRequest {
   switch_account?: boolean;
   allow_create_draft?: boolean;
   allow_send_mail?: boolean;
-  allow_tracker_calendar_write?: boolean;
   allow_calendar_write?: boolean;
   return_to?: string;
 }
@@ -157,49 +153,6 @@ export async function confirmPersonalIntegration(
     body,
   );
   return data;
-}
-
-export async function updatePersonalIntegrationPreferences(
-  provider: PersonalIntegrationProvider,
-  service: PersonalIntegrationService,
-  body: {
-    primary_calendar_id?: string;
-    tracker_calendar_id?: string;
-    allow_create_draft?: boolean;
-    allow_send_mail?: boolean;
-  },
-): Promise<{ connection: PersonalIntegrationConnection }> {
-  const { data } = await api.patch<{ connection: PersonalIntegrationConnection }>(
-    `/api/v1/dalton/integrations/${provider}/${service}`,
-    body,
-  );
-  return data;
-}
-
-export interface PersonalGoogleCalendar {
-  calendar_id: string;
-  summary: string;
-  primary: boolean;
-  access_role?: string | null;
-}
-
-/** The caller's own Google calendars that accept events (owner / writer), read-only. */
-export async function fetchPersonalGoogleCalendars(): Promise<PersonalGoogleCalendar[]> {
-  const { data } = await api.get<{ calendars: PersonalGoogleCalendar[] }>(
-    '/api/v1/dalton/integrations/google/calendar/calendars',
-  );
-  return data.calendars ?? [];
-}
-
-/** `accountKey` names the connected account, so a switched account never shows the old list. */
-export function usePersonalGoogleCalendarsQuery(enabled: boolean, accountKey: string) {
-  return useQuery<PersonalGoogleCalendar[]>({
-    queryKey: queryKeys.dalton.personalGoogleCalendars(accountKey),
-    queryFn: fetchPersonalGoogleCalendars,
-    enabled,
-    retry: false,
-    staleTime: 5 * 60_000,
-  });
 }
 
 export async function disconnectPersonalIntegrationService(
