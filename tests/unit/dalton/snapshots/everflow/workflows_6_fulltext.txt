@@ -3067,6 +3067,7 @@ async function runModelingPipeline(ctx) {
       `执行独立建模与受控原地编辑（先落盘并确认可读候选模型，暂不写一致预期快照）：`,
       `- 完整遵守既有建模约定：预测期金额全部用公式算出、由季度汇总的年度列按行项类型写公式、季度预测覆盖至下一财年 Q4、年度预测覆盖至少 3 个完整财年（下一财年各季度加之后两个完整财年），原模型保持只读；多公司行业整本只改 ${T} 所属工作表与变更记录，保留其他公司工作表原状。`,
       ...editStepLines,
+      `- 候选落盘后，立即运行 \`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view "${plannedCandPath}" --ticker "${T}" --coord-map "${coordMapPath}" --in-place\` 修复目标表视图与字体并同步哈希。`,
       `返回 JSON：files（含落盘后的候选模型路径与 ${coordMapPath}）、summary、candidate_path、model_sha256（64 位）、recalc_status${withPrefill ? '、actuals_applied、actuals_skipped_reason' : ''}。`,
     ].join('\n')
   }
@@ -3704,9 +3705,13 @@ async function runModelingPipeline(ctx) {
       }
     }
 
+    const chkActionableTotal = Number.isFinite(Number(chk.actionable_count))
+      ? Number(chk.actionable_count)
+      : actionableIssues.length
+    const reviewAddedCount = Math.max(0, mergedActionable.length - actionableIssues.length)
     actionableIssues = mergedActionable
     openByClass.actionable = mergedActionable
-    const actionableCount = mergedActionable.length
+    const actionableCount = Math.max(mergedActionable.length, chkActionableTotal + reviewAddedCount)
     const chkRoundClean = Boolean(
       chk.readable &&
       chk.final_status !== 'failed_unusable' &&
@@ -3737,9 +3742,42 @@ async function runModelingPipeline(ctx) {
       const fixShaArg = modelSha ? ` --expected-baseline-sha256 "${modelSha}"` : ''
       const fixRefSources = [checkMdPath]
       const fixReviewPhrase = reviewEnabled ? '与独立审查意见' : ''
+      const fixGroups = new Map()
+      for (const rawIt of actionableIssues) {
+        const s = String(rawIt || '').trim()
+        const mCode = s.match(/^`?\[?([A-Za-z]+\d*|REVIEW)\b/i)
+        const code = mCode ? mCode[1].toUpperCase() : 'OTHER'
+        if (!fixGroups.has(code)) fixGroups.set(code, [])
+        fixGroups.get(code).push(s)
+      }
+      const fixSelected = new Map()
+      let fixTaken = 0
+      let fixCursor = 0
+      while (fixTaken < 60) {
+        let progressed = false
+        for (const [code, items] of fixGroups.entries()) {
+          if (fixCursor < items.length && fixTaken < 60) {
+            if (!fixSelected.has(code)) fixSelected.set(code, [])
+            fixSelected.get(code).push(items[fixCursor])
+            fixTaken += 1
+            progressed = true
+          }
+        }
+        if (!progressed) break
+        fixCursor += 1
+      }
+      const fixIssueLines = []
+      for (const [code, items] of fixSelected.entries()) {
+        const totalForCode = fixGroups.get(code).length
+        fixIssueLines.push(`- [${code}]（展示 ${items.length}/${totalForCode} 条）：`)
+        for (const it of items) fixIssueLines.push(`  - ${it}`)
+      }
+      if (actionableCount > fixTaken) {
+        fixIssueLines.push(`- 另有 ${actionableCount - fixTaken} 条可修项，见 ${checkMdPath}`)
+      }
       const fixPrompt = [
         `根据本轮范围检查报告 ${fixRefSources.join('、')}${fixReviewPhrase}，仅修复以下「本轮可修（actionable）」问题（第 ${fixRounds}/2 轮；不改动基线遗留、缺证据与不适用项）：`,
-        actionableIssues.map((it) => `- ${it}`).join('\n'),
+        fixIssueLines.join('\n'),
         `操作要求（必须以当前候选 ${candidatePath} 为基础应用增量，保留前序写入的实际值、扩列与预测）：`,
         `1) 先对当前候选重新提取指纹：\`python3 .agents/skills/dalton-model/scripts/model_fingerprint.py "${candidatePath}" --ticker "${T}" --out "${fixFpPath}"\`；`,
         `2) 通过 \`python3 .agents/skills/dalton-model/scripts/model_edit.py apply --baseline "${candidatePath}" --ticker "${T}" --plan "<fix_plan_${fixRounds}.json>" ${editInPlaceArgs} --workspace-dir "${W}" --fingerprint "${fixFpPath}"${fixShaArg} --mode "${effMode}"${editRunIdArg}\` 在当前候选模型上定点应用增量并合并坐标映射，完成母本缓存恢复与复算写回；`,
@@ -7140,6 +7178,7 @@ async function runModelingPipeline(ctx) {
       `执行独立建模与受控原地编辑（先落盘并确认可读候选模型，暂不写一致预期快照）：`,
       `- 完整遵守既有建模约定：预测期金额全部用公式算出、由季度汇总的年度列按行项类型写公式、季度预测覆盖至下一财年 Q4、年度预测覆盖至少 3 个完整财年（下一财年各季度加之后两个完整财年），原模型保持只读；多公司行业整本只改 ${T} 所属工作表与变更记录，保留其他公司工作表原状。`,
       ...editStepLines,
+      `- 候选落盘后，立即运行 \`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view "${plannedCandPath}" --ticker "${T}" --coord-map "${coordMapPath}" --in-place\` 修复目标表视图与字体并同步哈希。`,
       `返回 JSON：files（含落盘后的候选模型路径与 ${coordMapPath}）、summary、candidate_path、model_sha256（64 位）、recalc_status${withPrefill ? '、actuals_applied、actuals_skipped_reason' : ''}。`,
     ].join('\n')
   }
@@ -7777,9 +7816,13 @@ async function runModelingPipeline(ctx) {
       }
     }
 
+    const chkActionableTotal = Number.isFinite(Number(chk.actionable_count))
+      ? Number(chk.actionable_count)
+      : actionableIssues.length
+    const reviewAddedCount = Math.max(0, mergedActionable.length - actionableIssues.length)
     actionableIssues = mergedActionable
     openByClass.actionable = mergedActionable
-    const actionableCount = mergedActionable.length
+    const actionableCount = Math.max(mergedActionable.length, chkActionableTotal + reviewAddedCount)
     const chkRoundClean = Boolean(
       chk.readable &&
       chk.final_status !== 'failed_unusable' &&
@@ -7810,9 +7853,42 @@ async function runModelingPipeline(ctx) {
       const fixShaArg = modelSha ? ` --expected-baseline-sha256 "${modelSha}"` : ''
       const fixRefSources = [checkMdPath]
       const fixReviewPhrase = reviewEnabled ? '与独立审查意见' : ''
+      const fixGroups = new Map()
+      for (const rawIt of actionableIssues) {
+        const s = String(rawIt || '').trim()
+        const mCode = s.match(/^`?\[?([A-Za-z]+\d*|REVIEW)\b/i)
+        const code = mCode ? mCode[1].toUpperCase() : 'OTHER'
+        if (!fixGroups.has(code)) fixGroups.set(code, [])
+        fixGroups.get(code).push(s)
+      }
+      const fixSelected = new Map()
+      let fixTaken = 0
+      let fixCursor = 0
+      while (fixTaken < 60) {
+        let progressed = false
+        for (const [code, items] of fixGroups.entries()) {
+          if (fixCursor < items.length && fixTaken < 60) {
+            if (!fixSelected.has(code)) fixSelected.set(code, [])
+            fixSelected.get(code).push(items[fixCursor])
+            fixTaken += 1
+            progressed = true
+          }
+        }
+        if (!progressed) break
+        fixCursor += 1
+      }
+      const fixIssueLines = []
+      for (const [code, items] of fixSelected.entries()) {
+        const totalForCode = fixGroups.get(code).length
+        fixIssueLines.push(`- [${code}]（展示 ${items.length}/${totalForCode} 条）：`)
+        for (const it of items) fixIssueLines.push(`  - ${it}`)
+      }
+      if (actionableCount > fixTaken) {
+        fixIssueLines.push(`- 另有 ${actionableCount - fixTaken} 条可修项，见 ${checkMdPath}`)
+      }
       const fixPrompt = [
         `根据本轮范围检查报告 ${fixRefSources.join('、')}${fixReviewPhrase}，仅修复以下「本轮可修（actionable）」问题（第 ${fixRounds}/2 轮；不改动基线遗留、缺证据与不适用项）：`,
-        actionableIssues.map((it) => `- ${it}`).join('\n'),
+        fixIssueLines.join('\n'),
         `操作要求（必须以当前候选 ${candidatePath} 为基础应用增量，保留前序写入的实际值、扩列与预测）：`,
         `1) 先对当前候选重新提取指纹：\`python3 .agents/skills/dalton-model/scripts/model_fingerprint.py "${candidatePath}" --ticker "${T}" --out "${fixFpPath}"\`；`,
         `2) 通过 \`python3 .agents/skills/dalton-model/scripts/model_edit.py apply --baseline "${candidatePath}" --ticker "${T}" --plan "<fix_plan_${fixRounds}.json>" ${editInPlaceArgs} --workspace-dir "${W}" --fingerprint "${fixFpPath}"${fixShaArg} --mode "${effMode}"${editRunIdArg}\` 在当前候选模型上定点应用增量并合并坐标映射，完成母本缓存恢复与复算写回；`,
@@ -12062,6 +12138,7 @@ async function runModelingPipeline(ctx) {
       `执行独立建模与受控原地编辑（先落盘并确认可读候选模型，暂不写一致预期快照）：`,
       `- 完整遵守既有建模约定：预测期金额全部用公式算出、由季度汇总的年度列按行项类型写公式、季度预测覆盖至下一财年 Q4、年度预测覆盖至少 3 个完整财年（下一财年各季度加之后两个完整财年），原模型保持只读；多公司行业整本只改 ${T} 所属工作表与变更记录，保留其他公司工作表原状。`,
       ...editStepLines,
+      `- 候选落盘后，立即运行 \`python3 .agents/skills/dalton-model/scripts/model_style.py fix-view "${plannedCandPath}" --ticker "${T}" --coord-map "${coordMapPath}" --in-place\` 修复目标表视图与字体并同步哈希。`,
       `返回 JSON：files（含落盘后的候选模型路径与 ${coordMapPath}）、summary、candidate_path、model_sha256（64 位）、recalc_status${withPrefill ? '、actuals_applied、actuals_skipped_reason' : ''}。`,
     ].join('\n')
   }
@@ -12699,9 +12776,13 @@ async function runModelingPipeline(ctx) {
       }
     }
 
+    const chkActionableTotal = Number.isFinite(Number(chk.actionable_count))
+      ? Number(chk.actionable_count)
+      : actionableIssues.length
+    const reviewAddedCount = Math.max(0, mergedActionable.length - actionableIssues.length)
     actionableIssues = mergedActionable
     openByClass.actionable = mergedActionable
-    const actionableCount = mergedActionable.length
+    const actionableCount = Math.max(mergedActionable.length, chkActionableTotal + reviewAddedCount)
     const chkRoundClean = Boolean(
       chk.readable &&
       chk.final_status !== 'failed_unusable' &&
@@ -12732,9 +12813,42 @@ async function runModelingPipeline(ctx) {
       const fixShaArg = modelSha ? ` --expected-baseline-sha256 "${modelSha}"` : ''
       const fixRefSources = [checkMdPath]
       const fixReviewPhrase = reviewEnabled ? '与独立审查意见' : ''
+      const fixGroups = new Map()
+      for (const rawIt of actionableIssues) {
+        const s = String(rawIt || '').trim()
+        const mCode = s.match(/^`?\[?([A-Za-z]+\d*|REVIEW)\b/i)
+        const code = mCode ? mCode[1].toUpperCase() : 'OTHER'
+        if (!fixGroups.has(code)) fixGroups.set(code, [])
+        fixGroups.get(code).push(s)
+      }
+      const fixSelected = new Map()
+      let fixTaken = 0
+      let fixCursor = 0
+      while (fixTaken < 60) {
+        let progressed = false
+        for (const [code, items] of fixGroups.entries()) {
+          if (fixCursor < items.length && fixTaken < 60) {
+            if (!fixSelected.has(code)) fixSelected.set(code, [])
+            fixSelected.get(code).push(items[fixCursor])
+            fixTaken += 1
+            progressed = true
+          }
+        }
+        if (!progressed) break
+        fixCursor += 1
+      }
+      const fixIssueLines = []
+      for (const [code, items] of fixSelected.entries()) {
+        const totalForCode = fixGroups.get(code).length
+        fixIssueLines.push(`- [${code}]（展示 ${items.length}/${totalForCode} 条）：`)
+        for (const it of items) fixIssueLines.push(`  - ${it}`)
+      }
+      if (actionableCount > fixTaken) {
+        fixIssueLines.push(`- 另有 ${actionableCount - fixTaken} 条可修项，见 ${checkMdPath}`)
+      }
       const fixPrompt = [
         `根据本轮范围检查报告 ${fixRefSources.join('、')}${fixReviewPhrase}，仅修复以下「本轮可修（actionable）」问题（第 ${fixRounds}/2 轮；不改动基线遗留、缺证据与不适用项）：`,
-        actionableIssues.map((it) => `- ${it}`).join('\n'),
+        fixIssueLines.join('\n'),
         `操作要求（必须以当前候选 ${candidatePath} 为基础应用增量，保留前序写入的实际值、扩列与预测）：`,
         `1) 先对当前候选重新提取指纹：\`python3 .agents/skills/dalton-model/scripts/model_fingerprint.py "${candidatePath}" --ticker "${T}" --out "${fixFpPath}"\`；`,
         `2) 通过 \`python3 .agents/skills/dalton-model/scripts/model_edit.py apply --baseline "${candidatePath}" --ticker "${T}" --plan "<fix_plan_${fixRounds}.json>" ${editInPlaceArgs} --workspace-dir "${W}" --fingerprint "${fixFpPath}"${fixShaArg} --mode "${effMode}"${editRunIdArg}\` 在当前候选模型上定点应用增量并合并坐标映射，完成母本缓存恢复与复算写回；`,

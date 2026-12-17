@@ -751,8 +751,9 @@ def test_extract_single_requires_explicit_flag_and_flags_dropped_target_or_share
     assert "Model - BETA" in c14_summary[0]["message"]
     assert "Model - GAMMA" in c14_summary[0]["message"]
 
-    # 4b. With --extract-single, deleting a TARGET sheet (Valuation - ALPHA), a SHARED sheet (Comps),
-    #     or a period-suffixed sheet with no Model - FY26 peer (Comps - FY26) MUST report C01 actionable!
+    # 4b. With --extract-single, non-target dropped sheets are summarized as not_applicable,
+    #     while dropped target-company sheets and shared sheets (Valuation - ALPHA / Comps /
+    #     Comps - FY26) MUST still be reported as C01 actionable (matching SKILL.md:88).
     cand_missing_shared = tmp_path / "model" / "ALPHA-model-v03.xlsx"
     wb2 = openpyxl.load_workbook(cand_clean, data_only=False)
     del wb2["Valuation - ALPHA"]
@@ -771,9 +772,12 @@ def test_extract_single_requires_explicit_flag_and_flags_dropped_target_or_share
     )
     c01_act = [f for f in res_missing["findings"] if f["check_id"] == "C01" and f["severity_class"] == "actionable"]
     assert len(c01_act) == 1, c01_act
-    assert "Valuation - ALPHA" in c01_act[0]["message"]
-    assert "Comps" in c01_act[0]["message"]
-    assert "Comps - FY26" in c01_act[0]["message"]
+    for sh_exp in ("Valuation - ALPHA", "Comps", "Comps - FY26"):
+        assert sh_exp in c01_act[0]["message"], c01_act[0]["message"]
+    c01_na = [f for f in res_missing["findings"] if f["check_id"] == "C01" and f["severity_class"] == "not_applicable"]
+    assert len(c01_na) == 1, c01_na
+    assert "Model - BETA" in c01_na[0]["message"] and "Model - GAMMA" in c01_na[0]["message"]
+    assert "Comps" not in c01_na[0]["message"]
     c14_act = [f for f in res_missing["findings"] if f["check_id"] == "C14" and f["severity_class"] == "actionable"]
     assert c14_act == [], c14_act
 

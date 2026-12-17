@@ -102,7 +102,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
   - 优先用 `RunWorkflow(..., resume="<run_id>")` 续跑至 `completed`；续跑会生成新的已完成运行，收尾传入该已完成运行的 `run_id` 调用 `dalton_check_done`（不加 `"manual": true`）。
   - 若该工作流运行已在本线程终止（`failed` / `cancelled` / `timed_out`）且无法续跑、改由主智能体手动补跑脚本与账本：执行 `model_check.py check` 或 `write-ledger` 时以该已终止运行的 `run_id` 为准（可显式传 `--run-id`，脚本亦优先读取当前 `<R>/.progress.json`），收尾调用 `dalton_check_done` 时**同时传 `run_id="<该已终止运行的 run_id>"` 与 `params` 中的 `"manual": true`**，由核对器核实该 `run_id` 属本线程已终止的同名工作流并核验全部产物。
 - 若 `workflow.enabled` 开启但工具列表暂未出现 `RunWorkflow`，先用 Read 工具读取 `.agents/skills/run-workflow/SKILL.md` 后重试。
-- 用户反馈冻结窗格或分节标题行底色问题时，可运行 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <当前模型路径> --out <下一版本路径>` 生成下一版本。
+- 生成候选文件后，先对候选运行一次 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <候选文件> --ticker <TICKER> --coord-map <R>/model_dump/coord_map.json --in-place`（或用 `--out <新候选路径>` 输出后以它继续），再执行首次检查。
 
 ### 运行开头看模型是否落后
 
@@ -175,8 +175,8 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **纯手动路径（工作流关闭且本线程未启动过工作流运行）**：不传 `run_id`，在 `params` 中加 `"manual": true`。
    - `<R>/model_dump/` 下的机器报告免语言审查，核对器直接按终态账本核验模型可读性、哈希与阶段证据。
 3. **回复用户的固定顺序**：
-   - **当终态为「带问题交付」（`delivered_with_open_issues`）时，在回复最顶部原样列出 `<R>/model_dump/remaining-issues.md` 的全部条目**（未消的本轮可修项，或降级阶段名称与候选模型哈希前 12 位）。
-   - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并原样列出待定清单（待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
+   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」。**
+   - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并列出待定清单（最多列 20 条，其余给出总条数与填充报告路径，覆盖待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
    - **折叠附于回复末尾的检查报告摘要**：四类问题统计表、复算引擎说明（注明单引擎复算）与扩展条件格式变动提示（如有）。
 
 ## 四、常见错误与正确做法

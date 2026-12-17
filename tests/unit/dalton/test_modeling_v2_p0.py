@@ -911,7 +911,12 @@ def test_fault_detection_c03_c04_c06_c11_c13_and_c10_semantic_conflict(tmp_path:
     c04_cells = {f["cell"] for f in chk["findings"] if f["check_id"] == "C04" and f["severity_class"] == "actionable"}
     assert "G6" in c04_cells  # constant == consensus
     assert "G14" in c04_cells  # defined_names -> consensus snapshot
-    assert any(f["check_id"] == "C06" and f["severity_class"] == "actionable" and f["sheet"] == "Model - JD" for f in chk["findings"])
+    # Round 5 Item 2: C06 freeze pane drift (AY102) is advisory-only (notice, NOT actionable)
+    assert not any(
+        f["check_id"] == "C06" and f["severity_class"] == "actionable" and "Freeze pane" in f["message"]
+        for f in chk["findings"]
+    ), chk["findings"]
+    assert any("Model - JD" in n and "冻结线" in n for n in chk["optional_notices"]), chk["optional_notices"]
     assert any(f["check_id"] == "C11" and f["severity_class"] == "actionable" and f["cell"] == "Q12" for f in chk["findings"])
     assert any(f["check_id"] == "C13" and f["severity_class"] == "actionable" and "fullCalcOnLoad" in f["message"] for f in chk["findings"])
     # C10 semantic-vs-formula conflict -> missing_evidence (NOT actionable!)
@@ -1073,7 +1078,7 @@ def test_c02_c05_c06_c07_c08_c09_c10_c11_c12_extended_rules(tmp_path: Path) -> N
     act = [f for f in chk["findings"] if f["severity_class"] == "actionable"]
     act_ids = {f["check_id"] for f in act}
     assert "C02" in act_ids and any("changed to forecast" in f["message"] for f in act if f["check_id"] == "C02"), act
-    assert any("Non-consecutive annual" in f["message"] for f in act if f["check_id"] == "C02"), act
+    assert any("年度预测年份不连续" in n for n in chk["summary_notices"]), chk["summary_notices"]
     assert any(f["check_id"] == "C05" and f["cell"] == "P25" for f in act), act
     assert any(f["check_id"] == "C06" and "Existing column width" in f["message"] for f in act), act
     assert any(f["check_id"] == "C06" and "Row outline group" in f["message"] for f in act), act

@@ -92,7 +92,7 @@ def _inject_cached_values(xlsx_path: Path, values: dict[str, dict[str, str]]) ->
             zout.writestr(info, payload[info.filename], compress_type=info.compress_type)
 
 
-def _create_small_model(path: Path) -> str:
+def _create_small_model(path: Path, *, include_next_fy_quarters: bool = False) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -101,7 +101,6 @@ def _create_small_model(path: Path) -> str:
     ws["E1"] = "2Q26"
     ws["F1"] = "3Q26"
     ws["G1"] = "4Q26E"
-    ws["H1"] = "Notes"
 
     ws["A2"] = "Product Revenue"
     ws["E2"] = 100.0
@@ -112,6 +111,25 @@ def _create_small_model(path: Path) -> str:
     ws["E3"] = 25.0
     ws["F3"] = "=F2*0.25"
     ws["G3"] = "=G2*0.25"
+
+    cached = {"F2": "110.0", "G2": "115.5", "F3": "27.5", "G3": "28.875"}
+    if include_next_fy_quarters:
+        prev_rev = 115.5
+        for col_l, prev_l, q_lbl in (
+            ("H", "G", "1Q27E"),
+            ("I", "H", "2Q27E"),
+            ("J", "I", "3Q27E"),
+            ("K", "J", "4Q27E"),
+        ):
+            ws[f"{col_l}1"] = q_lbl
+            ws[f"{col_l}2"] = f"={prev_l}2*1.05"
+            ws[f"{col_l}3"] = f"={col_l}2*0.25"
+            prev_rev *= 1.05
+            cached[f"{col_l}2"] = f"{prev_rev:.6f}"
+            cached[f"{col_l}3"] = f"{prev_rev * 0.25:.6f}"
+        ws["L1"] = "Notes"
+    else:
+        ws["H1"] = "Notes"
 
     cl = wb.create_sheet("README & Changelog")
     cl["A1"] = "Version"
@@ -124,10 +142,7 @@ def _create_small_model(path: Path) -> str:
     cl["D2"] = "Initial baseline"
 
     wb.save(path)
-    _inject_cached_values(
-        path,
-        {"Model - TEST": {"F2": "110.0", "G2": "115.5", "F3": "27.5", "G3": "28.875"}},
-    )
+    _inject_cached_values(path, {"Model - TEST": cached})
     return model_fingerprint.file_sha256(path)
 
 
@@ -595,7 +610,7 @@ def test_model_check_independent_verify_true_and_reports_dropped_cf_warnings_non
     ws = tmp_path / "ws_with_gc"
     rdir = ws / "research" / "2026-12-06-model-TEST"
     cand = ws / "model" / "TEST-model-v01.xlsx"
-    sha = _create_small_model(cand)
+    sha = _create_small_model(cand, include_next_fy_quarters=True)
     _write_matching_consensus(rdir, cand, sha)
 
     cm_path = rdir / "model_dump" / "coord_map.json"

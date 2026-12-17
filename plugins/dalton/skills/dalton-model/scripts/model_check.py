@@ -39,6 +39,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import model_basis  # noqa: E402
 import model_consensus  # noqa: E402
 import model_edit  # noqa: E402
 import model_fingerprint  # noqa: E402
@@ -698,6 +699,7 @@ def _check_period_sequence(
 
     return {
         "has_any_q": has_any_q,
+        "act_ann_years": act_ann_years,
         "act_q": act_q,
         "fc_ann_years": fc_ann_years,
         "fc_q": fc_q,
@@ -717,6 +719,13 @@ _C08_RATIO_LABEL_RE = re.compile(
     r"\b(?:margin|growth|yoy|qoq|rate|ratio)\b",
     re.IGNORECASE,
 )
+_INTERNAL_REF_RE = re.compile(
+    r"(?:dalton_|\.agents/|model_dump|research/20)",
+    re.IGNORECASE,
+)
+_TEMPLATE_PLACEHOLDER_RE = re.compile(r"<YYYY", re.IGNORECASE)
+_MIN_HISTORY_ANNUAL_YEAR = 2018
+_MIN_HISTORY_QUARTER = (2024, 1)
 
 
 def _fmt_category(num_fmt: str | None) -> str:
@@ -1769,6 +1778,7 @@ def run_checks(
     tk = ticker.strip().upper()
     findings: list[dict[str, Any]] = []
     optional_notices: list[str] = []
+    summary_notices: list[str] = []
 
     # C01.1 Readability
     ok_read, read_msg = model_readable.check_workbook_readable(cand)
@@ -1780,6 +1790,7 @@ def run_checks(
             "readable": False,
             "findings": findings,
             "optional_notices": optional_notices,
+            "summary_notices": summary_notices,
             "dynamic_refs": [],
             "missing_required_sheets": [],
             "counts": {"actionable": 1, "baseline_legacy": 0, "missing_evidence": 0, "not_applicable": 0},
@@ -1874,6 +1885,22 @@ def run_checks(
 
     if missing_sheets:
         if is_single_company_extract:
+            if dropped_non_target_sheets:
+                dropped_preview = ", ".join(dropped_non_target_sheets[:8])
+                if len(dropped_non_target_sheets) > 8:
+                    dropped_preview += f" 等共 {len(dropped_non_target_sheets)} 张"
+                _add_finding(
+                    findings,
+                    "C01",
+                    "not_applicable",
+                    f"从多公司基线拆出单家模型（目标 {tk}）：已移除 {len(dropped_non_target_sheets)} 张非目标公司工作表（{dropped_preview}），保留的 {len(retained_base_sheets)} 张工作表照常检查",
+                    details={
+                        "extract_single": True,
+                        "target": tk,
+                        "dropped_sheets": list(dropped_non_target_sheets),
+                        "retained_sheets": list(retained_base_sheets),
+                    },
+                )
             if dropped_unexpected_sheets:
                 _add_finding(
                     findings,
@@ -1931,7 +1958,12 @@ def run_checks(
                 )
 
     # C02 Period coverage, historical actual preservation & forecast sequence continuity
-    for sh_name in target_sheets:
+    ordered_target_sheets = [s for s in cand_order if s in target_sheets]
+    # Primary forecast sheet: single sheet via model_basis._select_target_model_sheet
+    primary_forecast_sheet = model_basis._select_target_model_sheet(cand_fp, tk)
+    wb_earliest_act_ann: int | None = None
+    wb_earliest_act_q: tuple[int, int] | None = None
+    for sh_name in ordered_target_sheets:
         b_sh = (base_fp.get("sheets") or {}).get(sh_name)
         c_sh = (cand_fp.get("sheets") or {}).get(sh_name)
         if not c_sh:
@@ -1998,60 +2030,123 @@ def run_checks(
                 sheet=sh_name,
             )
 
-        # Forecast span & continuity check (compare vs baseline so untouched legacy gaps stay baseline_legacy)
-        if sh_name.lower().startswith("model") and (
-            mode == "build" or cm["added_period_cols"].get(sh_name) or period_headers_changed
-        ):
-            c_fy_mo = int(c_axis.get("fiscal_year_end_month") or 12)
-            b_axis_seq = (b_sh.get("period_axis") or {}) if b_sh else {}
-            b_fy_mo = int(b_axis_seq.get("fiscal_year_end_month") or c_fy_mo)
+        # Period coverage on ALL target sheets with a period axis
+        period_col_metas = [m for m in c_cols.values() if m.get("kind") in ("annual", "quarter")]
+        has_period_axis = (
+            len(period_col_metas) >= 2
+            and not _is_meta_sheet(sh_name)
+            and "consensus" not in sh_name.lower()
+        )
+        if has_period_axis:
+            raw_fy_mo = c_axis.get("fiscal_year_end_month")
+            is_dec_fy = isinstance(raw_fy_mo, int) and not isinstance(raw_fy_mo, bool) and raw_fy_mo == 12
+            c_fy_mo = int(raw_fy_mo) if (isinstance(raw_fy_mo, int) and not isinstance(raw_fy_mo, bool)) else 12
             c_seq = _check_period_sequence(c_cols, fy_end_month=c_fy_mo)
-            b_seq = _check_period_sequence(b_axis_seq.get("columns") or {}, fy_end_month=b_fy_mo)
 
-            if c_seq["ann_span_short"]:
-                b_same_ann = bool(
-                    b_sh
-                    and b_seq["ann_span_short"]
-                    and b_seq["missing_fc_ann"] == c_seq["missing_fc_ann"]
-                    and mode != "build"
-                )
-                sev = "baseline_legacy" if b_same_ann else "actionable"
-                _add_finding(
-                    findings, "C02", sev,
-                    f"Annual forecast span incomplete ({c_seq['fc_ann_years']}; missing {c_seq['missing_fc_ann']}); require 3 full forecast years {c_seq['expected_fc_ann']}",
-                    sheet=sh_name,
-                )
-            if c_seq["non_consec_ann"]:
-                sev = "baseline_legacy" if (b_sh and b_seq["non_consec_ann"] == c_seq["non_consec_ann"] and mode != "build") else "actionable"
-                _add_finding(
-                    findings, "C02", sev,
-                    f"Non-consecutive annual forecast years detected: {c_seq['fc_ann_years']}",
-                    sheet=sh_name,
-                )
-            if c_seq["zero_fc_q"]:
-                sev = "baseline_legacy" if (b_sh and b_seq["zero_fc_q"] and mode != "build") else "actionable"
-                _add_finding(
-                    findings, "C02", sev,
-                    "Model sheet has quarterly columns but zero forecast quarters",
-                    sheet=sh_name,
-                )
-            elif c_seq["missing_fc_q"]:
-                b_miss_set = set(b_seq["missing_fc_q"]) if b_sh else set()
-                new_missing_q = [q for q in c_seq["missing_fc_q"] if q not in b_miss_set]
-                sev = "baseline_legacy" if (b_sh and not new_missing_q and mode != "build") else "actionable"
-                miss_fmt = [f"{q}Q{y % 100:02d}E" for y, q in (new_missing_q or c_seq["missing_fc_q"])]
-                _add_finding(
-                    findings, "C02", sev,
-                    f"Missing required forecast quarter(s) after latest actual quarter: {miss_fmt}",
-                    sheet=sh_name,
-                )
-            if c_seq["skipped_q"]:
-                sev = "baseline_legacy" if (b_sh and b_seq["skipped_q"] == c_seq["skipped_q"] and mode != "build") else "actionable"
-                _add_finding(
-                    findings, "C02", sev,
-                    f"Skipped quarter(s) in quarterly forecast sequence: {c_seq['skipped_q']}",
-                    sheet=sh_name,
-                )
+            if c_seq["act_ann_years"]:
+                earliest_sh_ann = c_seq["act_ann_years"][0]
+                if wb_earliest_act_ann is None or earliest_sh_ann < wb_earliest_act_ann:
+                    wb_earliest_act_ann = earliest_sh_ann
+            if c_seq["act_q"]:
+                earliest_sh_q = c_seq["act_q"][0]
+                if wb_earliest_act_q is None or earliest_sh_q < wb_earliest_act_q:
+                    wb_earliest_act_q = earliest_sh_q
+
+            has_forecast_cols = bool(c_seq["fc_ann_years"] or c_seq["fc_q"])
+            check_full_span = bool(
+                mode == "build" or cm["added_period_cols"].get(sh_name) or period_headers_changed
+            )
+            # Only ONE actionable span check in C02:
+            # Primary forecast sheet (with explicit Dec FY end) missing next-FY 4 quarters (incl. zero forecast quarters).
+            if c_seq["missing_fc_q"] or c_seq["zero_fc_q"]:
+                miss_fmt = [f"{q}Q{y % 100:02d}E" for y, q in c_seq["missing_fc_q"]]
+                if sh_name == primary_forecast_sheet and is_dec_fy:
+                    msg = (
+                        f"Missing required forecast quarter(s) after latest actual quarter: {miss_fmt}"
+                        if miss_fmt
+                        else "Primary forecast sheet has quarterly columns but zero forecast quarters"
+                    )
+                    _add_finding(findings, "C02", "actionable", msg, sheet=sh_name)
+                else:
+                    if not is_dec_fy:
+                        reason_s = "财年截止月缺失" if raw_fy_mo is None else f"非 12 月财年（截止 {raw_fy_mo} 月）"
+                    else:
+                        reason_s = "非主预测表"
+                    detail_s = ", ".join(miss_fmt) if miss_fmt else "缺少预测季度（零预测季度）"
+                    q_notice = f"`{sh_name}`：缺少下财年预测季度（{detail_s}；{reason_s}，仅提示）"
+                    summary_notices.append(q_notice)
+                    optional_notices.append(q_notice)
+
+            # All other span issues (annual span short, non-consecutive annual, skipped quarters) are notice-only
+            if has_forecast_cols and check_full_span:
+                if c_seq["ann_span_short"]:
+                    n_ann = f"`{sh_name}`：年度预测跨度不足（{c_seq['fc_ann_years']}；缺少 {c_seq['missing_fc_ann']}，仅提示）"
+                    summary_notices.append(n_ann)
+                    optional_notices.append(n_ann)
+                if c_seq["non_consec_ann"]:
+                    n_nc = f"`{sh_name}`：年度预测年份不连续（{c_seq['fc_ann_years']}，仅提示）"
+                    summary_notices.append(n_nc)
+                    optional_notices.append(n_nc)
+                if c_seq["skipped_q"]:
+                    n_sk = f"`{sh_name}`：季度预测存在跳季（{c_seq['skipped_q']}，仅提示）"
+                    summary_notices.append(n_sk)
+                    optional_notices.append(n_sk)
+
+    # Workbook-level history start check: at most ONE notice across the entire workbook (never actionable)
+    wb_hist_gaps: list[str] = []
+    if wb_earliest_act_ann is not None and wb_earliest_act_ann > _MIN_HISTORY_ANNUAL_YEAR:
+        wb_hist_gaps.append(f"年度起于 FY{wb_earliest_act_ann}A，晚于 FY{_MIN_HISTORY_ANNUAL_YEAR}A")
+    if wb_earliest_act_q is not None and wb_earliest_act_q > _MIN_HISTORY_QUARTER:
+        q_y, q_n = wb_earliest_act_q
+        wb_hist_gaps.append(f"季度起于 {q_n}Q{q_y % 100:02d}，晚于 24Q1")
+    if wb_hist_gaps:
+        hist_notice = f"历史起点不足（{'；'.join(wb_hist_gaps)}）"
+        summary_notices.append(hist_notice)
+        optional_notices.append(hist_notice)
+
+    # Advisory notice only (never actionable): internal tool/path names and template placeholders
+    for sh_name in ordered_target_sheets:
+        c_sh = (cand_fp.get("sheets") or {}).get(sh_name)
+        if not c_sh:
+            continue
+        hit_coords: list[tuple[int, int, str]] = []
+        has_internal = False
+        has_placeholder = False
+        for coord, c_cell in (c_sh.get("cells") or {}).items():
+            texts: list[str] = []
+            cv = c_cell.get("cached_value")
+            if isinstance(cv, str) and cv:
+                texts.append(cv)
+            f_txt = c_cell.get("formula")
+            if isinstance(f_txt, str) and f_txt:
+                texts.append(f_txt)
+            if not texts:
+                continue
+            joined = " ".join(texts)
+            m_int = bool(_INTERNAL_REF_RE.search(joined))
+            m_ph = bool(_TEMPLATE_PLACEHOLDER_RE.search(joined))
+            if m_int or m_ph:
+                if m_int:
+                    has_internal = True
+                if m_ph:
+                    has_placeholder = True
+                col_s, row_i = coordinate_from_string(coord.upper())
+                hit_coords.append((row_i, column_index_from_string(col_s), coord.upper()))
+        if hit_coords:
+            hit_coords.sort()
+            coords_sorted = [c for _, _, c in hit_coords]
+            preview = ", ".join(coords_sorted[:5])
+            if len(coords_sorted) > 5:
+                preview += " 等"
+            if has_internal and has_placeholder:
+                kind_desc = "内部工具名/路径与模板占位符"
+            elif has_placeholder:
+                kind_desc = "模板占位符"
+            else:
+                kind_desc = "内部工具名/内部路径"
+            notice = f"`{sh_name}`：含{kind_desc}（{len(coords_sorted)} 格，如 {preview}）"
+            summary_notices.append(notice)
+            optional_notices.append(notice)
 
     # C03 Round-scoped formula protection & rollover actual auto-exemption
     for sh_name in target_sheets:
@@ -2661,13 +2756,21 @@ def run_checks(
             for cm_i in c_cols.values()
             if cm_i.get("kind") in ("annual", "quarter") and cm_i.get("col_index")
         ]
-        # Advisory notice (non-blocking): freeze line extending beyond detected label columns / header row
-        if len(period_col_indices) >= 2 and min(period_col_indices) >= 2 and isinstance(c_hdr_r, int) and c_hdr_r >= 1:
-            label_col_count = min(period_col_indices) - 1
-            if cur_x > label_col_count or cur_y > c_hdr_r:
-                optional_notices.append(
-                    f"`{sh_name}`：冻结线 ({cur_x}, {cur_y}) 超出标签列与表头行区域（标签列 {label_col_count}、表头第 {c_hdr_r} 行）"
-                )
+        # Freeze pane check is advisory-only (never actionable); shares evaluate_freeze_splits with fix-view
+        # and reuses fingerprint period_axis header detection.
+        label_col_count = (
+            min(period_col_indices) - 1
+            if (len(period_col_indices) >= 2 and min(period_col_indices) >= 2)
+            else None
+        )
+        hdr_r_valid = c_hdr_r if (isinstance(c_hdr_r, int) and c_hdr_r >= 1) else None
+        _, _, freeze_excessive = model_style.evaluate_freeze_splits(
+            cur_x, cur_y, label_col_count, hdr_r_valid
+        )
+        if freeze_excessive and label_col_count is not None and hdr_r_valid is not None:
+            optional_notices.append(
+                f"`{sh_name}`：冻结线 ({cur_x}, {cur_y}) 超出标签列与表头行区域（标签列 {label_col_count}、表头第 {hdr_r_valid} 行）"
+            )
 
         if not b_sh:
             continue
@@ -2675,11 +2778,9 @@ def run_checks(
         exp_x, exp_y = model_edit.expected_pane_splits(
             cm, sh_name, b_pane.get("x_split", 0), b_pane.get("y_split", 0)
         )
-        if (cur_x, cur_y) != (exp_x, exp_y):
-            _add_finding(
-                findings, "C06", "actionable",
-                f"Freeze pane drifted on {sh_name!r}: expected ({exp_x}, {exp_y}), got ({cur_x}, {cur_y})",
-                sheet=sh_name,
+        if (cur_x, cur_y) != (exp_x, exp_y) and not freeze_excessive:
+            optional_notices.append(
+                f"`{sh_name}`：冻结线 ({cur_x}, {cur_y}) 与基线 ({exp_x}, {exp_y}) 不同（仅提示）"
             )
 
         b_layout = b_sh.get("column_layout") or {}
@@ -2687,6 +2788,7 @@ def run_checks(
         added_cols_c06 = {str(c).upper() for c in (cm["added_period_cols"].get(sh_name) or ())}
 
         # 1. Existing column widths & column outline groups preserved after shift
+        #    (outline hierarchy is always checked on target sheets; unhiding is permitted)
         for old_col_l, b_cinfo in b_layout.items():
             old_ci = column_index_from_string(old_col_l)
             mapped = model_edit.map_coord(cm, sh_name, 1, old_ci)
@@ -2713,7 +2815,7 @@ def run_checks(
                     sheet=sh_name, cell=f"{new_col_l}1",
                 )
 
-        # 2. Row outline groups preserved after shift
+        # 2. Row outline groups preserved after shift (unhiding is allowed; outlineLevel cannot be dropped)
         b_rgroups = b_sh.get("row_groups") or {}
         c_rgroups = c_sh.get("row_groups") or {}
         for old_r_s, b_rinfo in b_rgroups.items():
@@ -3178,10 +3280,43 @@ def run_checks(
         for row_s, rmeta in sorted(lim.items(), key=lambda kv: int(kv[0])):
             r_idx = int(row_s)
             rtype = rmeta.get("row_type")
+            lbl_c10 = str(rmeta.get("label") or "")
+            is_share_count_row = bool(
+                model_fingerprint._SHARE_COUNT_LABEL_RE.search(lbl_c10)
+                and not model_fingerprint._FLOW_ACTIVITY_LABEL_RE.search(lbl_c10)
+            )
             b_rmeta = base_lim_m.get(r_idx)
-            if b_rmeta and b_rmeta.get("row_type") == "flow" and rtype != "reconciliation":
+            if (
+                b_rmeta
+                and b_rmeta.get("row_type") == "flow"
+                and rtype != "reconciliation"
+                and not is_share_count_row
+            ):
                 if rmeta.get("semantic_type") is None or rtype in ("ending_balance", "average", "not_applicable"):
                     rtype = "flow"
+            # Share-count rows: verify annual == Q4 ending OR annual == 4Q average FIRST
+            # (before missing_evidence skip); mismatch emits advisory notice only.
+            if is_share_count_row and rtype not in ("ratio", "eps", "not_applicable", "dedup_kpi", "reconciliation"):
+                for ann_col, q_cols in ann_q_map.items():
+                    if ann_col not in sh_tcols and not any(q in sh_tcols for q in q_cols):
+                        continue
+                    ann_val = _val(ann_col, r_idx)
+                    q_vals = [_val(q, r_idx) for q in q_cols]
+                    if ann_val is None or any(v is None for v in q_vals):
+                        continue
+                    q_floats = [float(v) for v in q_vals if v is not None]
+                    q4_val = q_floats[-1]
+                    q_avg = sum(q_floats) / 4.0
+                    tol_q4 = _unit_tolerance(unit_scale, q4_val)
+                    tol_avg = _unit_tolerance(unit_scale, q_avg)
+                    if abs(ann_val - q4_val) > tol_q4 and abs(ann_val - q_avg) > tol_avg:
+                        sh_notice = (
+                            f"`{sh_name}!{ann_col}{r_idx}`（{lbl_c10}）：年度股数 {ann_val:.2f} 既不等于 Q4 期末"
+                            f"（{q4_val:.2f}）也不等于四季均值（{q_avg:.2f}），请核对股数口径"
+                        )
+                        summary_notices.append(sh_notice)
+                        optional_notices.append(sh_notice)
+                continue
             if rtype == "missing_evidence":
                 _add_finding(
                     findings, "C10", "missing_evidence",
@@ -3732,6 +3867,8 @@ def run_checks(
         cand_chart_map = model_xlsx_hooks.extract_sheet_chart_bindings(cand_pkg_payload)
 
         # Check broken drawing/chart refs and chart series formula preservation per sheet
+        # (under --extract-single, dropped non-target sheets are absent from cand_chart_map;
+        # retained non-target sheets are still verified as normal).
         for sh_name, c_bind in cand_chart_map.items():
             cid = "C14" if sh_name in non_target_set else "C01"
             for brk in c_bind.get("broken_refs") or ():
@@ -3793,10 +3930,22 @@ def run_checks(
                 cand_part_owners[dp].add(sh_name)
             for ch in c_bind.get("charts") or ():
                 cand_part_owners[ch["chart_part"]].add(sh_name)
+        strict_target_set = {
+            str(e["name"])
+            for e in (cand_fp.get("sheet_order") or [])
+            if e.get("company_tag") is not None and str(e["company_tag"]).strip().upper() == tk
+        }
         for part_p, owners in sorted(cand_part_owners.items()):
             if len(owners) > 1 and owners != exp_part_owners.get(part_p, set()):
                 ordered_owners = sorted(owners)
-                cid = "C14" if any(o in non_target_set for o in ordered_owners) else "C01"
+                if is_single_company_extract:
+                    cand_t_owners = owners & strict_target_set
+                    exp_t_owners = exp_part_owners.get(part_p, set()) & strict_target_set
+                    if not cand_t_owners or cand_t_owners == exp_t_owners:
+                        continue
+                    cid = "C01"
+                else:
+                    cid = "C14" if any(o in non_target_set for o in ordered_owners) else "C01"
                 _add_finding(
                     findings, cid, "actionable",
                     f"Chart/drawing part {part_p!r} is cross-shared across sheets {ordered_owners} (not shared in baseline)",
@@ -3804,17 +3953,20 @@ def run_checks(
                 )
 
     # C14 Multi-company non-target sheets preserved:
-    # Independently reject ANY structural op targeting a non-target sheet and compare candidate's
-    # FULL normalized worksheet XML directly against TRUE baseline replayed through legal target_ops!
+    # Under --extract-single, ONLY dropped non-target sheets are skipped & summarized as not_applicable;
+    # any non-target sheets still retained in candidate undergo full per-cell C14 verification.
     if is_single_company_extract and dropped_non_target_sheets:
-        dropped_preview = ", ".join(dropped_non_target_sheets[:8])
+        dropped_pv = ", ".join(dropped_non_target_sheets[:8])
         if len(dropped_non_target_sheets) > 8:
-            dropped_preview += f" 等共 {len(dropped_non_target_sheets)} 张"
+            dropped_pv += f" 等共 {len(dropped_non_target_sheets)} 张"
         _add_finding(
             findings,
             "C14",
             "not_applicable",
-            f"从多公司基线拆出单家模型（目标 {tk}）：已移除 {len(dropped_non_target_sheets)} 张非目标公司工作表（{dropped_preview}），保留的 {len(retained_base_sheets)} 张对应工作表照常检查",
+            (
+                f"从多公司基线拆出单家模型（目标 {tk}）：已移除 {len(dropped_non_target_sheets)} 张非目标公司工作表"
+                f"（{dropped_pv}），保留的 {len(retained_base_sheets)} 张对应工作表照常检查"
+            ),
             details={
                 "extract_single": True,
                 "target": tk,
@@ -4159,9 +4311,145 @@ def run_checks(
         "findings": findings,
         "counts": counts,
         "optional_notices": optional_notices,
+        "summary_notices": summary_notices,
         "dynamic_refs": dynamic_ref_list,
         "missing_required_sheets": missing_required_sheets,
     }
+
+
+_SUMMARY_MAX_CODES = 12
+_SUMMARY_MAX_NOTICES = 8
+_SUMMARY_NOTICE_MAX_CHARS = 160
+_SUMMARY_EXAMPLE_MAX_CHARS = 80
+_DETAIL_MAX_PER_CODE = 30
+_CHECK_MD_MAX_OPTIONAL_NOTICES = 30
+_CHECK_MD_NOTICE_MAX_CHARS = 240
+_SEVERITY_SORT_ORDER = {
+    "actionable": 0,
+    "missing_evidence": 1,
+    "baseline_legacy": 2,
+    "not_applicable": 3,
+}
+
+
+def _cap_findings_per_code(
+    items: list[dict[str, Any]],
+    max_per_code: int = _DETAIL_MAX_PER_CODE,
+) -> tuple[list[tuple[str, list[dict[str, Any]], int]], list[dict[str, Any]], dict[str, int]]:
+    """Group findings by ``check_id`` and cap each code at ``max_per_code`` entries.
+
+    Prioritizes ``actionable`` before non-actionable severities inside each code so
+    legacy or not_applicable rows never crowd out actionable findings.
+    Returns ``(grouped_rows, flat_kept, omitted_by_code)``.
+    """
+    by_code: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        cid = str(item.get("check_id") or "OTHER")
+        by_code.setdefault(cid, []).append(item)
+
+    grouped: list[tuple[str, list[dict[str, Any]], int]] = []
+    flat_kept: list[dict[str, Any]] = []
+    omitted_by_code: dict[str, int] = {}
+    cap = max(1, int(max_per_code))
+    for cid, group in by_code.items():
+        ordered = sorted(
+            group,
+            key=lambda it: _SEVERITY_SORT_ORDER.get(str(it.get("severity_class") or ""), 9),
+        )
+        kept = ordered[:cap]
+        omitted = max(0, len(ordered) - cap)
+        grouped.append((cid, kept, omitted))
+        flat_kept.extend(kept)
+        if omitted > 0:
+            omitted_by_code[cid] = omitted
+    return grouped, flat_kept, omitted_by_code
+
+
+def _load_same_sha_check_findings(
+    dump_dir: Path,
+    candidate_sha256: str | None,
+) -> tuple[list[dict[str, Any]], list[str]] | None:
+    """Load full untruncated actionable findings & summary notices from ``model-findings.json``."""
+    sha_u = str(candidate_sha256 or "").strip().lower()
+    if not sha_u:
+        return None
+    f_path = dump_dir / "model-findings.json"
+    if not f_path.is_file():
+        return None
+    try:
+        doc = json.loads(f_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if str(doc.get("candidate_sha256") or "").strip().lower() != sha_u:
+        return None
+    raw_findings = doc.get("findings")
+    if not isinstance(raw_findings, list):
+        return None
+    actionable = [
+        it for it in raw_findings
+        if isinstance(it, dict) and str(it.get("severity_class") or "") == "actionable"
+    ]
+    notices = [
+        str(n).strip() for n in (doc.get("summary_notices") or ()) if str(n or "").strip()
+    ]
+    return actionable, notices
+
+
+def _truncate_text(text: str, max_chars: int) -> str:
+    cleaned = " ".join(str(text or "").split())
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[: max(1, max_chars - 3)] + "..."
+
+
+def _format_summary_example(item: dict[str, Any]) -> str:
+    loc = f"`{item['sheet']}!{item['cell']}` " if (item.get("sheet") and item.get("cell")) else (
+        f"`{item['sheet']}` " if item.get("sheet") else ""
+    )
+    msg = _truncate_text(str(item.get("message") or ""), _SUMMARY_EXAMPLE_MAX_CHARS)
+    return _truncate_text(f"{loc}{msg}".strip(), _SUMMARY_EXAMPLE_MAX_CHARS + 32)
+
+
+def _parse_existing_actionable_lines(rem_text: str) -> list[dict[str, Any]]:
+    """Parse check actionable detail lines from an existing ``remaining-issues.md``."""
+    parsed: list[dict[str, Any]] = []
+    line_re = re.compile(r"^>\s*-\s*`\[([^|\]]+)\s*\|[^\]]*\]`\s*(?:`([^`]+)`\s*)?(.*)$")
+    for ln in rem_text.splitlines():
+        if (
+            not ln.startswith("> - ")
+            or "[阶段降级记录]" in ln
+            or "[补充说明]" in ln
+            or "[不可读错误]" in ln
+            or "[AUDIT" in ln
+            or "[历史数字核验" in ln
+            or "[REVIEW" in ln
+            or "[公式重算提示]" in ln
+            or ("另有 " in ln and "model-findings.json" in ln)
+        ):
+            continue
+        m = line_re.match(ln.strip())
+        if not m:
+            continue
+        cid = m.group(1).strip()
+        loc = (m.group(2) or "").strip()
+        msg = m.group(3).strip()
+        sheet_v: str | None = None
+        cell_v: str | None = None
+        if loc:
+            if "!" in loc:
+                sheet_v, cell_v = loc.rsplit("!", 1)
+            else:
+                sheet_v = loc
+        parsed.append({
+            "check_id": cid,
+            "severity_class": "actionable",
+            "message": msg,
+            "sheet": sheet_v,
+            "cell": cell_v,
+        })
+    return parsed
 
 
 def _render_remaining_issues_md(
@@ -4170,39 +4458,91 @@ def _render_remaining_issues_md(
     candidate_sha256: str | None,
     *,
     audit_possible_mismatches: list[str] | None = None,
+    summary_notices: list[str] | None = None,
     needs_excel_recalc_note: bool = False,
     full_calc_on_load: bool = False,
     recalc_skipped: bool = False,
 ) -> str:
-    lines = [
+    short_sha = (candidate_sha256 or "unknown")[:12]
+    audit_pms = [str(pm or "").strip() for pm in (audit_possible_mismatches or ()) if str(pm or "").strip()]
+    notices = [str(n or "").strip() for n in (summary_notices or ()) if str(n or "").strip()]
+
+    # Top summary section (grouped by check_id with up to 3 examples each + fixed notices)
+    summary_lines: list[str] = ["## 摘要", ""]
+    by_code: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in actionable:
+        by_code[str(item.get("check_id") or "OTHER")].append(item)
+
+    if by_code:
+        ordered_codes = sorted(by_code.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        shown_codes = ordered_codes[:_SUMMARY_MAX_CODES]
+        extra_codes = ordered_codes[_SUMMARY_MAX_CODES:]
+        breakdown_parts = [f"`{cid}`: {len(items)}" for cid, items in shown_codes]
+        extra_total = sum(len(items) for _, items in extra_codes)
+        if extra_codes:
+            breakdown_parts.append(f"其他 {len(extra_codes)} 类共 {extra_total} 条")
+        summary_lines.append(f"- **本轮可修合计**：{len(actionable)} 条（{'、'.join(breakdown_parts)}）")
+        for cid, items in shown_codes:
+            examples = "；".join(_format_summary_example(it) for it in items[:3])
+            suffix = f"（其余 {len(items) - 3} 条见明细）" if len(items) > 3 else ""
+            summary_lines.append(f"  - `{cid}`（{len(items)} 条）：{examples}{suffix}")
+        if extra_codes:
+            summary_lines.append(f"  - 其他 {len(extra_codes)} 类共 {extra_total} 条（见明细）")
+    else:
+        summary_lines.append("- **本轮可修合计**：0 条")
+
+    if failed_stages:
+        stages_s = "、".join(f"`{st}`" for st in failed_stages)
+        summary_lines.append(f"- **阶段降级**：{stages_s}（候选模型 SHA-256 前12位：`{short_sha}`）")
+    if audit_pms:
+        pm_ex = "；".join(_truncate_text(pm, _SUMMARY_EXAMPLE_MAX_CHARS) for pm in audit_pms[:3])
+        summary_lines.append(f"- **历史数字待核对（POSSIBLE_MISMATCH）**：{len(audit_pms)} 条（{pm_ex}）")
+    if notices:
+        summary_lines.append("- **固定提示（不进修改回路）**：")
+        for n in notices[:_SUMMARY_MAX_NOTICES]:
+            summary_lines.append(f"  - {_truncate_text(n, _SUMMARY_NOTICE_MAX_CHARS)}")
+        if len(notices) > _SUMMARY_MAX_NOTICES:
+            summary_lines.append(f"  - 另有 {len(notices) - _SUMMARY_MAX_NOTICES} 条提示，见 model-check.md")
+
+    has_detail = bool(actionable or audit_pms or failed_stages or needs_excel_recalc_note)
+    if not has_detail:
+        return "\n".join(summary_lines) + "\n"
+
+    detail_lines = [
+        "",
+        "## 明细",
+        "",
         "> ⚠️ **模型已按「带问题交付」完成版本登记，以下未决事项或降级阶段供审阅参考：**",
     ]
-    for item in actionable:
-        loc = f"`{item['sheet']}!{item['cell']}`" if (item.get("sheet") and item.get("cell")) else (
-            f"`{item['sheet']}`" if item.get("sheet") else ""
-        )
-        prefix = f"[{item['check_id']} | 本轮可修未消]"
-        lines.append(f"> - `{prefix}` {loc} {item['message']}".strip())
-    for pm in list(audit_possible_mismatches or ()):
-        pm_s = str(pm or "").strip()
-        if pm_s:
-            lines.append(f"> - `[历史数字核验 | 待核对 POSSIBLE_MISMATCH]` {pm_s}")
-    short_sha = (candidate_sha256 or "unknown")[:12]
+    grouped_act, _, _ = _cap_findings_per_code(actionable, _DETAIL_MAX_PER_CODE)
+    for cid, kept_items, omitted in grouped_act:
+        for item in kept_items:
+            loc = f"`{item['sheet']}!{item['cell']}`" if (item.get("sheet") and item.get("cell")) else (
+                f"`{item['sheet']}`" if item.get("sheet") else ""
+            )
+            prefix = f"[{item['check_id']} | 本轮可修未消]"
+            detail_lines.append(f"> - `{prefix}` {loc} {item['message']}".strip())
+        if omitted > 0:
+            detail_lines.append(
+                f"> - `[{cid} | 本轮可修未消]` 另有 {omitted} 条（完整清单见 model-findings.json）"
+            )
+    for pm_s in audit_pms:
+        detail_lines.append(f"> - `[历史数字核验 | 待核对 POSSIBLE_MISMATCH]` {pm_s}")
     for st in failed_stages:
-        lines.append(
+        detail_lines.append(
             f"> - `[阶段降级记录]` 阶段 `{st}` 执行失败或超时（对应候选模型 SHA-256: `{candidate_sha256 or 'unknown'}` / 前12位 `{short_sha}`）"
         )
     if needs_excel_recalc_note:
         if full_calc_on_load:
             prefix_txt = "本轮跳过复算（`--skip-recalc`）" if recalc_skipped else "复算未完成"
-            lines.append(
+            detail_lines.append(
                 f"> - `[公式重算提示]` {prefix_txt}，已开启 `fullCalcOnLoad=1`，公式结果需在 Excel 中打开后重算（对应候选模型 SHA-256: `{candidate_sha256 or 'unknown'}` / 前12位 `{short_sha}`）"
             )
         else:
-            lines.append(
+            detail_lines.append(
                 f"> - `[公式重算提示]` 复算未完成，且当前工作簿未开启 `fullCalcOnLoad=1`，公式缓存可能为空或过期，需完成复算或开启 `fullCalcOnLoad=1` 后再交付（对应候选模型 SHA-256: `{candidate_sha256 or 'unknown'}` / 前12位 `{short_sha}`）"
             )
-    return "\n".join(lines) + "\n"
+    return "\n".join(summary_lines + detail_lines) + "\n"
 
 
 def _render_check_md(
@@ -4276,15 +4616,22 @@ def _render_check_md(
     if result["findings"]:
         lines.append("## 检查明细")
         lines.append("")
-        for f in result["findings"]:
-            loc = f"{f['sheet']}!{f['cell']}" if (f.get("sheet") and f.get("cell")) else (f.get("sheet") or "-")
-            lines.append(f"- `[{f['check_id']} | {f['severity_class']}]` `{loc}`: {f['message']}")
+        grouped_f, _, _ = _cap_findings_per_code(result["findings"], _DETAIL_MAX_PER_CODE)
+        for cid, kept_items, omitted in grouped_f:
+            for f in kept_items:
+                loc = f"{f['sheet']}!{f['cell']}" if (f.get("sheet") and f.get("cell")) else (f.get("sheet") or "-")
+                lines.append(f"- `[{f['check_id']} | {f['severity_class']}]` `{loc}`: {f['message']}")
+            if omitted > 0:
+                lines.append(f"- `[{cid}]` 另有 {omitted} 条（完整清单见 model-findings.json）")
         lines.append("")
     if result.get("optional_notices"):
+        opt_notices = list(result["optional_notices"])
         lines.append("## 可选提示（不产生 actionable）")
         lines.append("")
-        for n in result["optional_notices"]:
-            lines.append(f"- {n}")
+        for n in opt_notices[:_CHECK_MD_MAX_OPTIONAL_NOTICES]:
+            lines.append(f"- {_truncate_text(str(n), _CHECK_MD_NOTICE_MAX_CHARS)}")
+        if len(opt_notices) > _CHECK_MD_MAX_OPTIONAL_NOTICES:
+            lines.append(f"- 另有 {len(opt_notices) - _CHECK_MD_MAX_OPTIONAL_NOTICES} 条提示已省略")
         lines.append("")
     return "\n".join(lines)
 
@@ -5597,6 +5944,7 @@ def write_check_and_ledger(
 
     actionable_list = [f for f in res["findings"] if f["severity_class"] == "actionable"]
     check_md_path = dump_dir / "model-check.md"
+    findings_json_path = dump_dir / "model-findings.json"
     review_pack_path = dump_dir / "model-review-pack.md"
     rem_path = dump_dir / "remaining-issues.md"
 
@@ -5606,6 +5954,24 @@ def write_check_and_ledger(
         run_id, existing, rdir, workflow=workflow, progress_path=progress_path, manual=manual
     )
 
+    summary_notices = list(res.get("summary_notices") or [])
+    findings_json_path.write_text(
+        json.dumps(
+            {
+                "candidate_sha256": res["candidate_sha256"],
+                "counts": res["counts"],
+                "findings": res["findings"],
+                "summary_notices": summary_notices,
+                "optional_notices": list(res.get("optional_notices") or []),
+                "dynamic_refs": list(res.get("dynamic_refs") or []),
+                "gridcraft_check": res.get("gridcraft_check"),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     check_md_path.write_text(_render_check_md(res, ticker, f_stages, run_id=eff_run_id), encoding="utf-8")
     summary_10 = _render_summary_10lines(res, ticker, cons_diff if cons_valid else None)
     eff_user_req = user_request
@@ -5629,6 +5995,7 @@ def write_check_and_ledger(
     )
 
     has_open = (len(actionable_list) > 0) or (len(f_stages) > 0)
+    has_rem = has_open or bool(summary_notices)
     cand_full_calc_actual = bool(res.get("full_calc_on_load"))
     needs_excel_recalc_note = ("recalc" in f_stages) and bool(
         res.get("is_template_build")
@@ -5638,22 +6005,23 @@ def write_check_and_ledger(
     )
     if not res["readable"]:
         final_status = "failed_unusable"
-    elif has_open:
-        final_status = "delivered_with_open_issues"
-        rem_path.write_text(
-            _render_remaining_issues_md(
-                actionable_list,
-                f_stages,
-                res["candidate_sha256"],
-                needs_excel_recalc_note=needs_excel_recalc_note,
-                full_calc_on_load=cand_full_calc_actual,
-                recalc_skipped=(recalc_st == "skipped"),
-            ),
-            encoding="utf-8",
-        )
+        has_rem = False
     else:
-        final_status = "pass"
-        if rem_path.exists():
+        final_status = "delivered_with_open_issues" if has_open else "pass"
+        if has_rem:
+            rem_path.write_text(
+                _render_remaining_issues_md(
+                    actionable_list,
+                    f_stages,
+                    res["candidate_sha256"],
+                    summary_notices=summary_notices,
+                    needs_excel_recalc_note=needs_excel_recalc_note,
+                    full_calc_on_load=cand_full_calc_actual,
+                    recalc_skipped=(recalc_st == "skipped"),
+                ),
+                encoding="utf-8",
+            )
+        elif rem_path.exists():
             rem_path.unlink()
 
     rounds = list((existing or {}).get("rounds") or [])
@@ -5665,10 +6033,12 @@ def write_check_and_ledger(
     evidence: dict[str, Any] = {
         "check": {
             "path": _rel_or_str(check_md_path, ws),
+            "findings_path": _rel_or_str(findings_json_path, ws),
             "evidence_model_sha256": res["candidate_sha256"],
             "counts": res["counts"],
             "calc_engine": cur_calc_engine,
             "independent_verify": cur_independent_verify,
+            "summary_notices": summary_notices,
         }
     }
     if cons_valid and cons_diff is not None:
@@ -5730,7 +6100,7 @@ def write_check_and_ledger(
         "final_status": final_status,
         "final_model_path": _rel_or_str(cand, ws) if res["readable"] else None,
         "final_model_sha256": res["candidate_sha256"] if res["readable"] else None,
-        "remaining_issues_path": _rel_or_str(rem_path, ws) if has_open else None,
+        "remaining_issues_path": _rel_or_str(rem_path, ws) if has_rem else None,
         "summary_10lines": summary_10,
     }
     ledger_path.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -5741,8 +6111,9 @@ def write_check_and_ledger(
         "failed_stages": f_stages,
         "ledger_path": str(ledger_path),
         "check_md_path": str(check_md_path),
+        "findings_path": str(findings_json_path),
         "review_pack_path": str(review_pack_path),
-        "remaining_issues_path": str(rem_path) if has_open else None,
+        "remaining_issues_path": str(rem_path) if has_rem else None,
         "summary_10lines": summary_10,
         "ledger": ledger,
     }
@@ -5949,40 +6320,41 @@ def update_p1_ledger(
     # or hint-only POSSIBLE_MISMATCH items need to be surfaced in remaining-issues.md.
     chk_counts = (evidence.get("check") or {}).get("counts") or last_round.get("counts") or {}
     chk_actionable = int(chk_counts.get("actionable", 0)) if isinstance(chk_counts, dict) else 0
+    summary_notices_p1 = list((evidence.get("check") or {}).get("summary_notices") or [])
     has_open = (
         (chk_actionable > 0)
         or (len(p1_open_findings) > 0)
         or (len(f_stages) > 0)
         or (len(audit_possible_mismatch_items) > 0)
     )
+    has_rem = has_open or bool(summary_notices_p1)
 
     if ledger.get("final_status") == "failed_unusable":
         final_status = "failed_unusable"
-    elif has_open:
-        final_status = "delivered_with_open_issues"
-        existing_rem_lines: list[str] = []
-        if rem_path.is_file():
-            for ln in rem_path.read_text(encoding="utf-8").splitlines():
-                if (
-                    ln.startswith("> - ")
-                    and "[阶段降级记录]" not in ln
-                    and "[AUDIT" not in ln
-                    and "[历史数字核验" not in ln
-                    and "[REVIEW" not in ln
-                ):
-                    existing_rem_lines.append(ln)
-        rem_text = _render_remaining_issues_md(
-            p1_open_findings,
-            f_stages,
-            cand_sha,
-            audit_possible_mismatches=audit_possible_mismatch_items,
-        )
-        if existing_rem_lines:
-            rem_text = rem_text.rstrip() + "\n" + "\n".join(existing_rem_lines) + "\n"
-        rem_path.write_text(rem_text, encoding="utf-8")
+        has_rem = False
     else:
-        final_status = "pass"
-        if rem_path.exists():
+        final_status = "delivered_with_open_issues" if has_open else "pass"
+        if has_rem:
+            loaded_chk = _load_same_sha_check_findings(dump_dir, cand_sha)
+            if loaded_chk is not None:
+                existing_actionable, loaded_notices = loaded_chk
+                if not summary_notices_p1 and loaded_notices:
+                    summary_notices_p1 = loaded_notices
+            elif rem_path.is_file():
+                existing_actionable = _parse_existing_actionable_lines(
+                    rem_path.read_text(encoding="utf-8")
+                )
+            else:
+                existing_actionable = []
+            rem_text = _render_remaining_issues_md(
+                [*p1_open_findings, *existing_actionable],
+                f_stages,
+                cand_sha,
+                audit_possible_mismatches=audit_possible_mismatch_items,
+                summary_notices=summary_notices_p1,
+            )
+            rem_path.write_text(rem_text, encoding="utf-8")
+        elif rem_path.exists():
             rem_path.unlink()
 
     last_round["failed_stages"] = f_stages
@@ -5995,7 +6367,7 @@ def update_p1_ledger(
     ledger["failed_stages"] = f_stages
     ledger["rounds"] = rounds
     ledger["final_status"] = final_status
-    ledger["remaining_issues_path"] = _rel_or_str(rem_path, ws) if has_open else None
+    ledger["remaining_issues_path"] = _rel_or_str(rem_path, ws) if has_rem else None
     if eff_review_mode:
         ledger["review_mode"] = eff_review_mode
     if eff_review_note:
@@ -6024,7 +6396,7 @@ def update_p1_ledger(
         "modeling_model": modeling_model or ledger.get("modeling_model"),
         "reviewer_model": reviewer_model or ledger.get("reviewer_model"),
         "ledger_path": str(ledger_path),
-        "remaining_issues_path": str(rem_path) if has_open else None,
+        "remaining_issues_path": str(rem_path) if has_rem else None,
         "ledger": ledger,
     }
 
@@ -6361,31 +6733,45 @@ def write_fallback_ledger(
             mf_s = str(mf or "").strip()
             if mf_s:
                 _add_finding(fallback_findings, "REVIEW", "actionable", mf_s)
-    existing_rem_lines: list[str] = []
-    if cand_sha and prior_round_sha == cand_sha.lower() and rem_path.is_file():
-        for ln in rem_path.read_text(encoding="utf-8").splitlines():
-            if (
-                ln.startswith("> - ")
-                and "[阶段降级记录]" not in ln
-                and "[补充说明]" not in ln
-                and "[不可读错误]" not in ln
-                and "[公式重算提示]" not in ln
-                and "[AUDIT" not in ln
-                and "[历史数字核验" not in ln
-                and "[REVIEW" not in ln
-                and (not missing_required_sheets or "[C01 " not in ln)
-            ):
-                existing_rem_lines.append(ln)
+    cur_sha_l = cand_sha.lower() if cand_sha else ""
+    fb_summary_notices: list[str] = []
+    ev_chk = evidence.get("check")
+    if (
+        cur_sha_l
+        and isinstance(ev_chk, dict)
+        and str(ev_chk.get("evidence_model_sha256") or "").strip().lower() == cur_sha_l
+    ):
+        fb_summary_notices = list(ev_chk.get("summary_notices") or [])
+    elif (
+        cur_sha_l
+        and prior_round_sha == cur_sha_l
+        and isinstance(prior_ev.get("check"), dict)
+        and str((prior_ev.get("check") or {}).get("evidence_model_sha256") or "").strip().lower() == cur_sha_l
+    ):
+        fb_summary_notices = list((prior_ev.get("check") or {}).get("summary_notices") or [])
+    loaded_fb_chk = _load_same_sha_check_findings(dump_dir, cand_sha)
+    if loaded_fb_chk is not None:
+        prior_chk_actionable, loaded_fb_notices = loaded_fb_chk
+        if not fb_summary_notices and loaded_fb_notices:
+            fb_summary_notices = loaded_fb_notices
+        for it in prior_chk_actionable:
+            if missing_required_sheets and str(it.get("check_id") or "") == "C01":
+                continue
+            fallback_findings.append(it)
+    elif cand_sha and prior_round_sha == cand_sha.lower() and rem_path.is_file():
+        for it in _parse_existing_actionable_lines(rem_path.read_text(encoding="utf-8")):
+            if missing_required_sheets and str(it.get("check_id") or "") == "C01":
+                continue
+            fallback_findings.append(it)
     rem_text = _render_remaining_issues_md(
         fallback_findings,
         f_stages,
         cand_sha,
         audit_possible_mismatches=audit_possible_mismatch_items,
+        summary_notices=fb_summary_notices,
         needs_excel_recalc_note=needs_excel_recalc_fb,
         full_calc_on_load=needs_excel_recalc_fb,
     )
-    if existing_rem_lines:
-        rem_text = rem_text.rstrip() + "\n" + "\n".join(existing_rem_lines) + "\n"
     if reason:
         rem_text += f"> - `[补充说明]` {reason}\n"
     if not ok_read:
@@ -7173,6 +7559,45 @@ def main(argv: list[str] | None = None) -> int:
             print(res["summary_10lines"])
         else:
             out = {k: v for k, v in res.items() if k not in ("ledger",)}
+            cap_n = _DETAIL_MAX_PER_CODE
+            raw_findings = list(res.get("findings") or [])
+            # Prioritize actionable items first, capped at cap_n (30) total
+            ordered_all = sorted(
+                raw_findings,
+                key=lambda it: _SEVERITY_SORT_ORDER.get(str(it.get("severity_class") or ""), 9),
+            )
+            capped_findings = ordered_all[:cap_n]
+            omitted_by_code: dict[str, int] = {}
+            kept_counts: dict[str, int] = defaultdict(int)
+            for it in capped_findings:
+                kept_counts[str(it.get("check_id") or "OTHER")] += 1
+            total_by_code: dict[str, int] = defaultdict(int)
+            for it in raw_findings:
+                total_by_code[str(it.get("check_id") or "OTHER")] += 1
+            for cid, tot in total_by_code.items():
+                if tot > kept_counts.get(cid, 0):
+                    omitted_by_code[cid] = tot - kept_counts.get(cid, 0)
+            out["findings"] = capped_findings
+            out["findings_total"] = len(raw_findings)
+            out["findings_truncated"] = len(capped_findings) < len(raw_findings)
+            if omitted_by_code:
+                out["findings_omitted_by_code"] = omitted_by_code
+
+            for list_key in ("optional_notices", "summary_notices", "dynamic_refs"):
+                raw_list = list(res.get(list_key) or [])
+                out[list_key] = raw_list[:cap_n]
+                out[f"{list_key}_total"] = len(raw_list)
+
+            gc_raw = out.get("gridcraft_check")
+            if isinstance(gc_raw, dict):
+                gc_slim = {k: v for k, v in gc_raw.items() if k != "mismatches"}
+                raw_mm = gc_raw.get("mismatches")
+                gc_slim["mismatches_count"] = len(raw_mm) if isinstance(raw_mm, list) else int(gc_raw.get("mismatched") or 0)
+                if isinstance(gc_raw.get("warnings"), list):
+                    gc_slim["warnings_total"] = len(gc_raw["warnings"])
+                    gc_slim["warnings"] = gc_raw["warnings"][:cap_n]
+                out["gridcraft_check"] = gc_slim
+
             print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0 if res["readable"] else 1
 
