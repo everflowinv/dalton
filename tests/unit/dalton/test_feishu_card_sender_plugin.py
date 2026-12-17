@@ -69,6 +69,35 @@ def test_feishu_sender_size_limits_split_and_fingerprint_wrap_the_card_modules()
     assert FEISHU_SENDER.body_fingerprint(chunks) == FEISHU_SENDER.body_fingerprint([_LONG_CARD])
     assert FEISHU_SENDER.card_target_formats == ("feishu:chat:oc_*", "feishu:user:ou_*")
 
+    unsplittable_div: dict[str, Any] = {
+        "schema": "2.0",
+        "header": {"title": {"tag": "plain_text", "content": "不可拆元素"}},
+        "body": {
+            "elements": [
+                {"tag": "div", "text": {"tag": "plain_text", "content": "X" * (feishu_cards.FEISHU_CARD_MAX_BYTES + 500)}}
+            ]
+        },
+    }
+    assert FEISHU_SENDER.split_card(unsplittable_div) == ([], "card_limit_exceeded")
+
+    unfit_table: dict[str, Any] = {
+        "schema": "2.0",
+        "header": {"title": {"tag": "plain_text", "content": "超宽表头"}},
+        "body": {
+            "elements": [
+                {
+                    "tag": "markdown",
+                    "content": f"| {'H' * (feishu_cards.FEISHU_CARD_MAX_BYTES + 100)} |\n| --- |\n| x |",
+                }
+            ]
+        },
+    }
+    with pytest.raises(feishu_cards.RenderError) as table_exc:
+        feishu_cards.split_feishu_card_to_chunks(unfit_table)
+    assert table_exc.value.status == "table_unfit"
+    assert table_exc.value.code == "card_limit_exceeded"
+    assert FEISHU_SENDER.split_card(unfit_table) == ([], "card_limit_exceeded")
+
 
 class _RecordingSender:
     """Accepts any card; ``max_elements`` decides what fits and how a card is split."""

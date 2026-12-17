@@ -5357,9 +5357,9 @@ async def test_scheduler_first_attempt_records_card_limit_exceeded(
     ), marked
 
 
-def test_blockquote_tables_counted_and_oversized_table_row_keeps_header_or_truncates() -> None:
+def test_blockquote_tables_counted_and_oversized_table_row_splits_with_headers() -> None:
     """Blockquoted tables count toward FEISHU_CARD_TABLE_LIMIT, >2000 char rows keep headers,
-    and >single-card-limit rows truncate with （本行过长已截断） rather than headerless text."""
+    and >single-card-limit rows split losslessly across continuation cards with repeated headers."""
     from src.dalton.channels.feishu.cards import (
         FEISHU_CARD_MAX_BYTES,
         count_markdown_tables,
@@ -5409,22 +5409,27 @@ def test_blockquote_tables_counted_and_oversized_table_row_keeps_header_or_trunc
         )
         assert hdr in card_md and sep in card_md
 
-    # 3. Single row exceeding single-card byte limit (> 30KB) -> truncated with marker & keeps header
-    huge_row = "| HUGE | " + ("单行超限数据" * 2500) + " |"
+    # 3. Single row exceeding single-card byte limit (> 30KB) -> splits losslessly across cards with repeated header
+    huge_row = "| HUGE | HEAD_MARKER_" + ("单行超限数据" * 2500) + "_TAIL_MARKER |"
     assert len(huge_row.encode("utf-8")) > FEISHU_CARD_MAX_BYTES
     huge_row_cards = markdown_to_card_chunks(
         f"## 单行超单卡上限\n\n{hdr}\n{sep}\n{huge_row}",
-        title="单行截断",
+        title="单行续表",
     )
-    assert len(huge_row_cards) == 1
-    card_md = "\n".join(
-        el["content"]
-        for el in huge_row_cards[0]["body"]["elements"]
-        if el.get("tag") == "markdown" and isinstance(el.get("content"), str)
-    )
-    assert feishu_card_serialized_utf8_bytes(huge_row_cards[0]) <= FEISHU_CARD_MAX_BYTES
-    assert hdr in card_md and sep in card_md
-    assert "（本行过长已截断）" in card_md
+    assert len(huge_row_cards) >= 2
+    combined_md_parts: list[str] = []
+    for c in huge_row_cards:
+        assert feishu_card_serialized_utf8_bytes(c) <= FEISHU_CARD_MAX_BYTES
+        card_md = "\n".join(
+            el["content"]
+            for el in c["body"]["elements"]
+            if el.get("tag") == "markdown" and isinstance(el.get("content"), str)
+        )
+        assert hdr in card_md and sep in card_md
+        combined_md_parts.append(card_md)
+    combined_md = "\n".join(combined_md_parts)
+    assert "（本行过长已截断）" not in combined_md
+    assert "HUGE" in combined_md and "HEAD_MARKER_" in combined_md and "_TAIL_MARKER" in combined_md
 
 
 def test_single_section_over_30kb_fingerprint_parity() -> None:

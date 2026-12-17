@@ -3,16 +3,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import copy
+import hashlib
 import json
 import re
-from typing import Any, Optional, Tuple
+from typing import Any
 
 
 CARD_MARKDOWN_MAX_CHARS = 2000
 # Keep synchronized with FEISHU_CARD_MAX_BYTES / FEISHU_CARD_MAX_ELEMENTS /
-# FEISHU_CARD_TABLE_LIMIT in src/dalton/channels/feishu/cards.py and format.ts
+# FEISHU_CARD_TABLE_LIMIT in integrations/dalton-channel-gateway/src/channels/feishu/format.ts
 FEISHU_CARD_MAX_BYTES = 30_720
 FEISHU_CARD_MAX_ELEMENTS = 200
 FEISHU_CARD_TABLE_LIMIT = 5
@@ -23,15 +24,57 @@ _BLOCKQUOTE_STEP_RE = re.compile(r"^\s{0,3}> ?")
 _LIST_MARKER_PREFIX_RE = re.compile(r"^(\s{0,3}(?:[-*+]|\d{1,9}[.)])\s+)")
 _ATX_HEADING_PREFIX_RE = re.compile(r"^#{1,6}(?:\s|$)")
 _SECTION_CONT_SUFFIX_RE = re.compile(r"（续）$")
-_TABLE_ROW_TRUNCATED_SUFFIX = "（本行过长已截断）"
+_LIMIT_ERROR_STATUSES = frozenset({"card_limit_exceeded", "table_unfit"})
 
 
-class RenderError(Exception):
+class FeishuCardError(ValueError):
+    """Raised when a Feishu card cannot be rendered or split within gateway limits."""
+
+    def __init__(self, message: str, *, code: str = "card_limit_exceeded") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class RenderError(FeishuCardError):
+    """Shared card rendering error carrying a machine-readable status and gateway error code."""
+
     def __init__(self, status: str, message: str, **extra: Any) -> None:
+        code = (
+            "card_limit_exceeded"
+            if status in _LIMIT_ERROR_STATUSES
+            else (status or "card_limit_exceeded")
+        )
+        super().__init__(message, code=code)
         self.status = status
         self.message = message
         self.extra = extra
-        super().__init__(message)
+
+
+def _upgrade_card_envelope_if_needed(raw_card: Mapping[str, Any]) -> dict[str, Any]:
+    card = copy.deepcopy(dict(raw_card))
+    if card.get("schema") != "2.0" and "elements" in card and "body" not in card:
+        return {
+            "schema": "2.0",
+            "config": {"wide_screen_mode": True, "update_multi": True},
+            "header": card.get("header", {}),
+            "body": {
+                "direction": "vertical",
+                "vertical_spacing": "8px",
+                "elements": card.get("elements", []),
+            },
+        }
+    return card
+
+
+def extract_markdown_h1_title(markdown: str, default_title: str) -> str:
+    """Extract the first top-level ``# ...`` heading from ``markdown`` or return ``default_title``."""
+    for raw_line in markdown.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("# ") and not stripped.startswith("## "):
+            extracted = stripped[2:].strip()
+            if extracted:
+                return extracted
+    return default_title
 
 
 def _strip_blockquote_prefix(line: str) -> tuple[int, str]:
@@ -186,6 +229,15 @@ def _count_card_tables(node: Any) -> int:
     return 0
 
 
+def feishu_card_within_table_limit(
+    card: Mapping[str, Any],
+    *,
+    max_tables: int = FEISHU_CARD_TABLE_LIMIT,
+) -> bool:
+    """Return True when ``card`` contains at most ``max_tables`` Markdown tables."""
+    return _count_card_tables(card) <= max(1, int(max_tables))
+
+
 def _split_plain_text_blocks(text: str, max_chars: int) -> list[str]:
     remaining = text.strip()
     blocks: list[str] = []
@@ -233,50 +285,21 @@ def _split_table_rows_with_header(
     return chunks
 
 
-def _truncate_table_row_to_fit(
-    header_line: str,
-    sep_line: str,
-    row_line: str,
-    *,
-    fits_text: Callable[[str], bool],
-) -> str:
-    prefix = f"{header_line}\n{sep_line}\n"
-    if fits_text(prefix + row_line):
-        return prefix + row_line
-    stripped = row_line.rstrip()
-    closing_pipe = " |" if stripped.endswith("|") and not stripped.endswith("\\|") else ""
-    marker = f"{_TABLE_ROW_TRUNCATED_SUFFIX}{closing_pipe}"
-    lo, hi = 0, len(stripped)
-    best = 0
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        candidate_row = stripped[:mid].rstrip() + marker
-        if fits_text(prefix + candidate_row):
-            best = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    truncated = stripped[:best].rstrip() + marker
-    if fits_text(prefix + truncated):
-        return prefix + truncated
-    return prefix + marker
-
-
 def _format_table_row(
     cells: list[str],
     *,
-    quote_prefix: str = "",
+    row_prefix: str = "",
     leading_pipe: bool = True,
     trailing_pipe: bool = True,
 ) -> str:
     inner = " | ".join(cells)
     if leading_pipe and trailing_pipe:
-        return f"{quote_prefix}| {inner} |"
+        return f"{row_prefix}| {inner} |"
     if leading_pipe:
-        return f"{quote_prefix}| {inner}"
+        return f"{row_prefix}| {inner}"
     if trailing_pipe:
-        return f"{quote_prefix}{inner} |"
-    return f"{quote_prefix}{inner}"
+        return f"{row_prefix}{inner} |"
+    return f"{row_prefix}{inner}"
 
 
 def _split_oversized_table_row_to_fit(
@@ -291,7 +314,8 @@ def _split_oversized_table_row_to_fit(
         return [prefix + row_line]
 
     row_depth, row_inner = _strip_blockquote_prefix(row_line)
-    quote_prefix = "> " * row_depth
+    leading_indent = row_inner[: len(row_inner) - len(row_inner.lstrip(" \t"))]
+    row_prefix = ("> " * row_depth) + leading_indent
     stripped = row_inner.strip()
     leading_pipe = stripped.startswith("|")
     trailing_pipe = stripped.endswith("|") and not stripped.endswith("\\|")
@@ -310,7 +334,7 @@ def _split_oversized_table_row_to_fit(
             row_cells[col_idx] = rem_cell
             cand_row = _format_table_row(
                 row_cells,
-                quote_prefix=quote_prefix,
+                row_prefix=row_prefix,
                 leading_pipe=leading_pipe,
                 trailing_pipe=trailing_pipe,
             )
@@ -326,7 +350,7 @@ def _split_oversized_table_row_to_fit(
                 row_cells[col_idx] = rem_cell[:mid]
                 cand_part = _format_table_row(
                     row_cells,
-                    quote_prefix=quote_prefix,
+                    row_prefix=row_prefix,
                     leading_pipe=leading_pipe,
                     trailing_pipe=trailing_pipe,
                 )
@@ -352,7 +376,7 @@ def _split_oversized_table_row_to_fit(
             prefix
             + _format_table_row(
                 row_cells,
-                quote_prefix=quote_prefix,
+                row_prefix=row_prefix,
                 leading_pipe=leading_pipe,
                 trailing_pipe=trailing_pipe,
             )
@@ -469,7 +493,7 @@ COLLAPSIBLE_SUFFIX_RE = re.compile(
 )
 
 
-def auto_infer_tag(title: str) -> Optional[Tuple[str, str]]:
+def auto_infer_tag(title: str) -> tuple[str, str] | None:
     """根据标题自动推断卡片顶部的业务标签与颜色."""
     t = title.lower()
     if "晨报" in title:
@@ -554,7 +578,7 @@ def is_feishu_card_within_envelope(
                 total_elements += len(element["actions"])
         if total_elements > max_elements:
             return False
-    return _count_card_tables(card) <= max(1, int(max_tables))
+    return feishu_card_within_table_limit(card, max_tables=max_tables)
 
 
 def _parse_markdown_sections_and_subtitle(
@@ -609,7 +633,6 @@ def _parse_markdown_sections_and_subtitle(
 
 
 def _build_feishu_card_header(
-    *,
     title: str,
     subtitle: str = "",
     header_template: str = "indigo",
@@ -975,7 +998,386 @@ def markdown_to_card_chunks(
         else:
             elems = _sections_to_card_elements(bucket)
         cards.append(_build_feishu_card(header, elems))
+    for idx, chunk_card in enumerate(cards, start=1):
+        if not is_feishu_card_within_envelope(
+            chunk_card,
+            max_bytes=max_bytes,
+            max_elements=max_elements,
+            max_tables=max_tables,
+        ):
+            raise RenderError(
+                "card_limit_exceeded",
+                f"Feishu card chunk {idx}/{len(cards)} cannot be split within gateway envelope "
+                f"({feishu_card_gateway_utf8_bytes(chunk_card)} bytes, max {max_bytes})",
+            )
     return cards
+
+
+def split_feishu_card_to_chunks(
+    card: Mapping[str, Any],
+    *,
+    max_bytes: int = FEISHU_CARD_MAX_BYTES,
+    max_elements: int = FEISHU_CARD_MAX_ELEMENTS,
+    max_tables: int = FEISHU_CARD_TABLE_LIMIT,
+) -> list[dict[str, Any]]:
+    """Split a pre-built Schema 2.0 (or 1.0) card into gateway-compliant chunks."""
+    normalized = _upgrade_card_envelope_if_needed(card)
+    if is_feishu_card_within_envelope(
+        normalized,
+        max_bytes=max_bytes,
+        max_elements=max_elements,
+        max_tables=max_tables,
+    ):
+        return [normalized]
+
+    header_base = copy.deepcopy(dict(normalized.get("header") or {}))
+    config_base = copy.deepcopy(
+        dict(normalized.get("config") or {"wide_screen_mode": True, "update_multi": True})
+    )
+    body_raw = normalized.get("body") if isinstance(normalized.get("body"), Mapping) else {}
+    body_meta = {
+        k: copy.deepcopy(v)
+        for k, v in body_raw.items()
+        if k != "elements"
+    }
+    raw_elements = list(body_raw.get("elements") or [])
+
+    def _numbered_header(title_suffix: str) -> dict[str, Any]:
+        hdr = copy.deepcopy(header_base)
+        title_obj = hdr.get("title")
+        if isinstance(title_obj, dict) and isinstance(title_obj.get("content"), str):
+            title_obj["content"] = f"{title_obj['content']}{title_suffix}"
+        elif title_suffix:
+            hdr["title"] = {"tag": "plain_text", "content": title_suffix.strip("（）")}
+        return hdr
+
+    probe_header = _numbered_header("（999/999）")
+
+    def _make_card(hdr: dict[str, Any], elems: list[dict[str, Any]]) -> dict[str, Any]:
+        cleaned = list(elems)
+        while cleaned and isinstance(cleaned[0], Mapping) and cleaned[0].get("tag") == "hr":
+            cleaned.pop(0)
+        while cleaned and isinstance(cleaned[-1], Mapping) and cleaned[-1].get("tag") == "hr":
+            cleaned.pop()
+        if not cleaned:
+            cleaned = list(elems)
+        return {
+            "schema": "2.0",
+            "config": copy.deepcopy(config_base),
+            "header": hdr,
+            "body": {**copy.deepcopy(body_meta), "elements": cleaned},
+        }
+
+    def _elems_fit(elems: list[dict[str, Any]]) -> bool:
+        return is_feishu_card_within_envelope(
+            _make_card(probe_header, elems),
+            max_bytes=max_bytes,
+            max_elements=max_elements,
+            max_tables=max_tables,
+        )
+
+    def _split_markdown_element(
+        el: dict[str, Any],
+        *,
+        fits_fn: Callable[[list[dict[str, Any]]], bool] | None = None,
+    ) -> list[dict[str, Any]]:
+        fit_check = fits_fn or _elems_fit
+        content = str(el.get("content") or "")
+        template = {k: v for k, v in el.items() if k != "content"}
+        if fit_check([{**template, "content": content}]):
+            return [el]
+
+        segments = _extract_markdown_segments(content)
+        units: list[str] = []
+        for seg in segments:
+            if seg[0] == "table":
+                _, hdr, sep, rows = seg
+                full_tbl = hdr + "\n" + sep + ("\n" + "\n".join(rows) if rows else "")
+                if fit_check([{**template, "content": full_tbl}]):
+                    units.append(full_tbl)
+                else:
+                    units.extend(
+                        _split_table_to_fitting_chunks(
+                            hdr,
+                            sep,
+                            rows,
+                            fits_text=lambda cand: fit_check([{**template, "content": cand}]),
+                        )
+                    )
+            else:
+                para_parts = [p for p in re.split(r"\n{2,}", seg[1].strip()) if p.strip()]
+                for part in para_parts or [seg[1]]:
+                    if fit_check([{**template, "content": part}]):
+                        units.append(part)
+                    else:
+                        for ln in part.splitlines() or [part]:
+                            if fit_check([{**template, "content": ln}]):
+                                units.append(ln)
+                            else:
+                                rem = ln
+                                while rem:
+                                    lo, hi = 1, len(rem)
+                                    best = 1
+                                    while lo <= hi:
+                                        mid = (lo + hi) // 2
+                                        if fit_check([{**template, "content": rem[:mid]}]):
+                                            best = mid
+                                            lo = mid + 1
+                                        else:
+                                            hi = mid - 1
+                                    units.append(rem[:best])
+                                    rem = rem[best:]
+
+        out: list[dict[str, Any]] = []
+        buf: list[str] = []
+        for u in units:
+            cand = "\n\n".join([*buf, u]) if buf else u
+            if buf and not fit_check([{**template, "content": cand}]):
+                out.append({**copy.deepcopy(template), "content": "\n\n".join(buf)})
+                buf = [u]
+            else:
+                buf.append(u)
+        if buf:
+            out.append({**copy.deepcopy(template), "content": "\n\n".join(buf)})
+        return out
+
+    atomic_elements: list[dict[str, Any]] = []
+    for el in raw_elements:
+        if not isinstance(el, dict):
+            continue
+        if _elems_fit([el]):
+            atomic_elements.append(el)
+            continue
+        if el.get("tag") == "markdown" and isinstance(el.get("content"), str):
+            atomic_elements.extend(_split_markdown_element(el))
+            continue
+        if el.get("tag") == "collapsible_panel" and isinstance(el.get("elements"), list):
+            def _panel_with(items: list[dict[str, Any]], idx: int, panel_el: dict[str, Any] = el) -> dict[str, Any]:
+                panel_copy = copy.deepcopy(panel_el)
+                panel_copy["elements"] = items
+                if idx > 0:
+                    p_title = ((panel_copy.get("header") or {}).get("title") or {})
+                    if isinstance(p_title, dict) and isinstance(p_title.get("content"), str):
+                        p_title["content"] = f"{p_title['content']}（续）"
+                return panel_copy
+
+            def _panel_elems_fit(items: list[dict[str, Any]]) -> bool:
+                return _elems_fit([_panel_with(items, 0)]) and _elems_fit([_panel_with(items, 1)])
+
+            inner_atomic: list[dict[str, Any]] = []
+            for inner_el in el["elements"]:
+                if isinstance(inner_el, dict) and inner_el.get("tag") == "markdown" and isinstance(inner_el.get("content"), str):
+                    inner_atomic.extend(_split_markdown_element(inner_el, fits_fn=_panel_elems_fit))
+                elif isinstance(inner_el, dict):
+                    inner_atomic.append(inner_el)
+            panel_buf: list[dict[str, Any]] = []
+            panel_idx = 0
+
+            for item in inner_atomic:
+                cand_panel = _panel_with([*panel_buf, item], panel_idx)
+                if panel_buf and not _elems_fit([cand_panel]):
+                    atomic_elements.append(_panel_with(panel_buf, panel_idx))
+                    panel_idx += 1
+                    panel_buf = [item]
+                else:
+                    panel_buf.append(item)
+            if panel_buf:
+                atomic_elements.append(_panel_with(panel_buf, panel_idx))
+            continue
+        atomic_elements.append(el)
+
+    buckets: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    for el in atomic_elements:
+        if el.get("tag") == "hr" and not current:
+            continue
+        cand = [*current, el]
+        if current and not _elems_fit(cand):
+            buckets.append(current)
+            current = [] if el.get("tag") == "hr" else [el]
+        else:
+            current = cand
+    if current:
+        buckets.append(current)
+
+    total = len(buckets)
+    result_cards = [
+        _make_card(_numbered_header(f"（{idx}/{total}）" if total > 1 else ""), bucket)
+        for idx, bucket in enumerate(buckets, start=1)
+    ]
+    for idx, chunk_card in enumerate(result_cards, start=1):
+        if not is_feishu_card_within_envelope(
+            chunk_card,
+            max_bytes=max_bytes,
+            max_elements=max_elements,
+            max_tables=max_tables,
+        ):
+            raise RenderError(
+                "card_limit_exceeded",
+                f"Feishu card chunk {idx}/{len(result_cards)} cannot be split within gateway envelope "
+                f"({feishu_card_gateway_utf8_bytes(chunk_card)} bytes, max {max_bytes})",
+            )
+    return result_cards
+
+
+_CARD_TITLE_SPLIT_SUFFIX_RE = re.compile(r"（\d+/\d+）$")
+_PANEL_CONT_SUFFIX_RE = re.compile(r"（续）(\*\*)?$")
+_BOLD_HEADING_LINE_RE = re.compile(r"^\*\*(.+?)\*\*\s*$")
+_FONT_TAG_RE = re.compile(r"</?font\b[^>]*>", re.IGNORECASE)
+
+
+def extract_feishu_cards_body_fingerprint(cards: Sequence[Mapping[str, Any]]) -> str:
+    """Return a canonical SHA-256 fingerprint of the logical body across cards.
+
+    Ignores split numbering (``（i/N）``), section/panel continuation markers
+    (``（续）``), boundary ``hr`` dividers, markdown element chunk boundaries,
+    and repeated GFM table headers introduced when a single oversized card is
+    split into multiple compliant cards.
+    """
+    tokens: list[str] = []
+    last_table_hdr: tuple[str, str] | None = None
+    last_panel_title: str | None = None
+    last_section_title: str | None = None
+    at_section_boundary = True
+    prev_was_notation = False
+
+    def _emit_text_token(norm_text: str) -> None:
+        if not norm_text:
+            return
+        if tokens and tokens[-1].startswith("txt:"):
+            tokens[-1] = f"{tokens[-1]} {norm_text}"
+        else:
+            tokens.append(f"txt:{norm_text}")
+
+    def _strip_section_continuation_heading(
+        raw_text: str,
+        *,
+        allow_section_title_update: bool,
+    ) -> str:
+        nonlocal last_section_title
+        lines = raw_text.splitlines()
+        if not lines:
+            return raw_text
+        unwrapped_first = _FONT_TAG_RE.sub("", lines[0]).strip()
+        m = _BOLD_HEADING_LINE_RE.match(unwrapped_first)
+        if not m:
+            return raw_text
+        heading = m.group(1).strip()
+        if _SECTION_CONT_SUFFIX_RE.search(heading):
+            base = _SECTION_CONT_SUFFIX_RE.sub("", heading).strip()
+            if base and base == last_section_title:
+                rest = "\n".join(lines[1:]).lstrip("\n")
+                return rest
+        if allow_section_title_update and heading:
+            last_section_title = _SECTION_CONT_SUFFIX_RE.sub("", heading).strip()
+        return raw_text
+
+    def _emit_markdown(text: str, *, is_section_start: bool) -> bool:
+        nonlocal last_table_hdr
+        first_text_seg = is_section_start
+        emitted_any = False
+        for seg in _extract_markdown_segments(text):
+            if seg[0] == "table":
+                first_text_seg = False
+                _, hdr, sep, rows = seg
+                hdr_norm = (re.sub(r"\s+", " ", hdr).strip(), re.sub(r"\s+", " ", sep).strip())
+                if hdr_norm != last_table_hdr:
+                    tokens.append(f"tbl:{hdr_norm[0]}|{hdr_norm[1]}")
+                    last_table_hdr = hdr_norm
+                    emitted_any = True
+                for row in rows:
+                    row_norm = re.sub(r"\s+", " ", row).strip()
+                    if row_norm:
+                        tokens.append(f"row:{row_norm}")
+                        emitted_any = True
+            else:
+                cleaned_seg = _strip_section_continuation_heading(
+                    seg[1],
+                    allow_section_title_update=first_text_seg,
+                )
+                first_text_seg = False
+                norm = re.sub(r"\s+", " ", cleaned_seg).strip()
+                if not norm:
+                    continue
+                last_table_hdr = None
+                _emit_text_token(norm)
+                emitted_any = True
+        return emitted_any
+
+    def _walk_elements(elements: Sequence[Any]) -> None:
+        nonlocal last_panel_title, last_table_hdr, at_section_boundary, prev_was_notation
+        for el in elements:
+            if not isinstance(el, Mapping):
+                continue
+            tag = el.get("tag")
+            if tag == "hr":
+                at_section_boundary = True
+                prev_was_notation = False
+                continue
+            if tag == "markdown" and isinstance(el.get("content"), str):
+                is_notation = el.get("text_size") == "notation"
+                boundary = at_section_boundary or (prev_was_notation and not is_notation)
+                emitted = _emit_markdown(el["content"], is_section_start=boundary)
+                if emitted or el["content"].strip():
+                    at_section_boundary = is_notation and not prev_was_notation
+                    prev_was_notation = is_notation
+            elif tag == "__img__":
+                last_table_hdr = None
+                at_section_boundary = False
+                prev_was_notation = False
+                tokens.append(f"img:{str(el.get('path') or '').strip()}")
+            elif tag == "img":
+                last_table_hdr = None
+                at_section_boundary = False
+                prev_was_notation = False
+                tokens.append(f"img_key:{str(el.get('img_key') or '').strip()}")
+            elif tag == "collapsible_panel":
+                p_header = el.get("header") if isinstance(el.get("header"), Mapping) else {}
+                p_title_obj = p_header.get("title") if isinstance(p_header.get("title"), Mapping) else {}
+                p_title = str(p_title_obj.get("content") or "").strip()
+                if p_title:
+                    p_title = _PANEL_CONT_SUFFIX_RE.sub(lambda m: m.group(1) or "", p_title).strip()
+                    if p_title != last_panel_title:
+                        tokens.append(f"panel:{re.sub(r'\s+', ' ', p_title)}")
+                        last_panel_title = p_title
+                inner = el.get("elements")
+                if isinstance(inner, list):
+                    _walk_elements(inner)
+                at_section_boundary = True
+                prev_was_notation = False
+            else:
+                text_val = el.get("content")
+                if isinstance(text_val, str) and text_val.strip():
+                    last_table_hdr = None
+                    at_section_boundary = False
+                    prev_was_notation = False
+                    tokens.append(f"{tag}:{re.sub(r'\s+', ' ', text_val).strip()}")
+
+    first_title: str | None = None
+    first_subtitle: str | None = None
+    for card in cards:
+        if not isinstance(card, Mapping):
+            continue
+        at_section_boundary = True
+        prev_was_notation = False
+        hdr = card.get("header") if isinstance(card.get("header"), Mapping) else {}
+        t_obj = hdr.get("title") if isinstance(hdr.get("title"), Mapping) else {}
+        t_str = _CARD_TITLE_SPLIT_SUFFIX_RE.sub("", str(t_obj.get("content") or "").strip()).strip()
+        if first_title is None and t_str:
+            first_title = t_str
+            tokens.append(f"title:{t_str}")
+        sub_obj = hdr.get("subtitle") if isinstance(hdr.get("subtitle"), Mapping) else {}
+        sub_str = str(sub_obj.get("content") or "").strip()
+        if first_subtitle is None and sub_str:
+            first_subtitle = sub_str
+            tokens.append(f"subtitle:{sub_str}")
+        body = card.get("body") if isinstance(card.get("body"), Mapping) else {}
+        elements = body.get("elements") if isinstance(body.get("elements"), list) else card.get("elements")
+        if isinstance(elements, list):
+            _walk_elements(elements)
+
+    encoded = "\n".join(tokens).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def card_markdown(md: str) -> str:
@@ -987,3 +1389,33 @@ def card_markdown(md: str) -> str:
 
 def dump_card(card: Any) -> str:
     return json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+
+
+__all__ = [
+    "CARD_MARKDOWN_MAX_CHARS",
+    "COLLAPSIBLE_SUFFIX_RE",
+    "FEISHU_CARD_MAX_BYTES",
+    "FEISHU_CARD_MAX_ELEMENTS",
+    "FEISHU_CARD_TABLE_LIMIT",
+    "IMG_LINE_RE",
+    "NOTATION_SECTION_RE",
+    "FeishuCardError",
+    "RenderError",
+    "_GATEWAY_IMG_KEY_PROBE",
+    "_upgrade_card_envelope_if_needed",
+    "auto_infer_tag",
+    "card_markdown",
+    "content_to_elements",
+    "count_markdown_tables",
+    "dump_card",
+    "extract_feishu_cards_body_fingerprint",
+    "extract_markdown_h1_title",
+    "feishu_card_gateway_utf8_bytes",
+    "feishu_card_serialized_utf8_bytes",
+    "feishu_card_within_table_limit",
+    "is_feishu_card_within_envelope",
+    "markdown_to_card_chunks",
+    "markdown_to_card_elements",
+    "split_feishu_card_to_chunks",
+    "split_markdown_blocks",
+]
