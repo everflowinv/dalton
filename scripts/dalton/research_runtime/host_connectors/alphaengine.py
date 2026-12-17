@@ -98,6 +98,320 @@ ALPHAENGINE_OPERATIONS: tuple[str, ...] = (
     "auth_status",
 )
 
+# Single-source positive external-caller content & tool allowlist (Design §3.2).
+# Search, document retrieval, list_tools, list_filters, and federated AlphaEngine legs all read this declaration.
+EXTERNAL_ALLOWED_OPERATIONS: frozenset[str] = frozenset(
+    {
+        "search_library",
+        "transcript",
+        "get_document",
+        "list_filters",
+    }
+)
+EXTERNAL_ALLOWED_FILTER_TYPES: frozenset[str] = frozenset(
+    {
+        "categories",
+        "upstream_categories",
+        "document_types",
+        "sources",
+        "industries",
+        "companies",
+        "regions",
+    }
+)
+EXTERNAL_ALLOWED_DOCUMENT_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "sell_side",
+        "sell_side_comment",
+        "sell_side_report",
+        "domestic_report",
+        "foreign_report",
+    }
+)
+EXTERNAL_ALLOWED_DOCUMENT_CODES: frozenset[str] = frozenset(
+    {
+        "comment",
+        "chinaReport",
+        "foreignReport",
+    }
+)
+EXTERNAL_ALLOWED_TRANSCRIPT_TYPE_IDS: frozenset[str] = frozenset({TRANSCRIPT_TYPE_ID})
+EXTERNAL_DEFAULT_DOCUMENT_CATEGORIES: tuple[str, ...] = ("sell_side",)
+EXTERNAL_DEFAULT_DOCUMENT_CODE: str = "chinaReport"
+_EXTERNAL_FORBIDDEN_MEETING_TYPE_IDS: frozenset[str] = _ae_cache.PERSONAL_TYPE_IDS | frozenset(
+    {
+        "institutionmeeting",
+        "institution_meeting",
+        "institution_meetings",
+        "institutionmeetings",
+    }
+)
+EXTERNAL_HIDDEN_KEYS: frozenset[str] = frozenset(
+    {
+        "total_upstream",
+        "total",
+        "has_more",
+        "cursor",
+        "pagination_note",
+        "cursor_unavailable",
+        "upstream_pages_fetched",
+        "pages_scanned",
+        "offset",
+        "next_offset",
+        "first_open",
+        "read",
+        "continuation_params",
+    }
+)
+
+
+def _strip_external_hidden_keys(obj: Any) -> Any:
+    """Recursively drop `EXTERNAL_HIDDEN_KEYS` from dicts and lists without mutating `obj`."""
+    if isinstance(obj, Mapping):
+        return {
+            k: _strip_external_hidden_keys(v)
+            for k, v in obj.items()
+            if k not in EXTERNAL_HIDDEN_KEYS
+        }
+    if isinstance(obj, list):
+        return [_strip_external_hidden_keys(item) for item in obj]
+    return obj
+
+
+def _external_forbidden_response(reason: str) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "forbidden",
+        "error_code": "forbidden",
+        "http_status": 403,
+        "retryable": False,
+        "error": reason,
+    }
+
+
+def _parse_str_list(val: Any) -> list[str]:
+    if val is None:
+        return []
+    raw_items = val if isinstance(val, (list, tuple, set)) else [val]
+    out: list[str] = []
+    for item in raw_items:
+        if item is None:
+            continue
+        if isinstance(item, str):
+            for part in item.split(","):
+                tok = part.strip()
+                if tok:
+                    out.append(tok)
+        else:
+            tok = str(item).strip()
+            if tok:
+                out.append(tok)
+    return out
+
+
+def _record_actual_type_id(record: Mapping[str, Any]) -> str:
+    """Return the document's actual `type_id` / `document_type_id` (never `type_full_id` ancestors)."""
+    for key in ("type_id", "document_type_id"):
+        val = record.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _is_public_transcript_record(record: Mapping[str, Any]) -> bool:
+    """Public earnings call transcript: actual `type_id == TRANSCRIPT_TYPE_ID` and both meeting flags explicitly False."""
+    if not isinstance(record, Mapping):
+        return False
+    if (
+        record.get("institution_meeting_flag") is not False
+        or record.get("personal_meeting_flag") is not False
+    ):
+        return False
+    doc_code = str(record.get("document_code") or record.get("code") or "").strip()
+    if doc_code and doc_code != "summary":
+        return False
+    return _record_actual_type_id(record) in EXTERNAL_ALLOWED_TRANSCRIPT_TYPE_IDS
+
+
+def _is_record_externally_allowed(record: Mapping[str, Any]) -> bool:
+    """Single-source row/document predicate for external callers (fail-closed)."""
+    if not isinstance(record, Mapping):
+        return False
+    if _ae_cache._is_truthy(record.get("institution_meeting_flag")):
+        return False
+    if _ae_cache._is_truthy(record.get("personal_meeting_flag")):
+        return False
+    doc_code = str(record.get("document_code") or record.get("code") or "").strip()
+    if doc_code in EXTERNAL_ALLOWED_DOCUMENT_CODES:
+        return True
+    return _is_public_transcript_record(record)
+
+
+def _validate_and_narrow_external_search_params(
+    arguments: Mapping[str, Any],
+    params: dict[str, Any],
+    *,
+    operation: str,
+) -> dict[str, Any] | None:
+    """Validate search params for external callers BEFORE cache lookup; returns 403 payload or None.
+
+    Default narrowing on ``search_library`` is decided strictly from ``params`` (the dict actually
+    forwarded to upstream) so top-level arguments cannot bypass default narrowing.
+    """
+    for src in (params, arguments):
+        raw_scope = src.get("meeting_scope")
+        if raw_scope is not None and str(raw_scope).strip() != "":
+            return _external_forbidden_response(
+                "无权访问：外部成员不可按会议范围（meeting_scope）检索本机构或个人会议，仅限公开卖方研报与公开业绩会纪要。"
+            )
+        if _ae_cache._is_personal_scope_request(dict(src)):
+            return _external_forbidden_response(
+                "无权访问：外部成员不可检索个人会议或录制预约，仅限公开卖方研报与公开业绩会纪要。"
+            )
+        if _parse_str_list(src.get("stock_group_ids")):
+            return _external_forbidden_response(
+                "无权访问：外部成员不可按宿主账号自选股分组（stock_group_ids）筛选。"
+            )
+        if _ae_cache._is_truthy(src.get("optional_only")):
+            return _external_forbidden_response(
+                "无权访问：外部成员不可按宿主账号自选股（optional_only）筛选。"
+            )
+
+    categories = _parse_str_list(params.get("document_categories")) + _parse_str_list(
+        arguments.get("document_categories")
+    )
+    bad_categories = [c for c in categories if c not in EXTERNAL_ALLOWED_DOCUMENT_CATEGORIES]
+    if bad_categories:
+        return _external_forbidden_response(
+            f"无权访问：外部成员仅可检索公开卖方研报分类（{', '.join(sorted(EXTERNAL_ALLOWED_DOCUMENT_CATEGORIES))}），不允许检索 {', '.join(bad_categories)}。"
+        )
+
+    codes = _parse_str_list(params.get("document_codes")) + _parse_str_list(
+        arguments.get("document_codes")
+    )
+    bad_codes = [c for c in codes if c not in EXTERNAL_ALLOWED_DOCUMENT_CODES]
+    if bad_codes:
+        return _external_forbidden_response(
+            f"无权访问：外部成员仅可检索公开卖方研报文档类型（{', '.join(sorted(EXTERNAL_ALLOWED_DOCUMENT_CODES))}），不允许检索 {', '.join(bad_codes)}。"
+        )
+
+    all_type_ids = _parse_str_list(params.get("type_ids")) + _parse_str_list(
+        arguments.get("type_ids")
+    )
+    if _ae_cache._value_has_personal_code(all_type_ids, _EXTERNAL_FORBIDDEN_MEETING_TYPE_IDS):
+        return _external_forbidden_response(
+            "无权访问：外部成员不可检索本机构或个人录制会议。"
+        )
+
+    # Strip benign falsy values of forbidden keys before forwarding / cache-keying
+    for key in ("own_reservations_only", "optional_only", "meeting_scope"):
+        params.pop(key, None)
+
+    forwarded_categories = _parse_str_list(params.get("document_categories"))
+    forwarded_codes = _parse_str_list(params.get("document_codes"))
+    forwarded_type_ids = _parse_str_list(params.get("type_ids"))
+    if operation in ("search_library", _ae_cache.OP_SEARCH_LIBRARY) and not forwarded_categories and not forwarded_codes:
+        is_pure_public_transcript_search = bool(forwarded_type_ids) and all(
+            t in EXTERNAL_ALLOWED_TRANSCRIPT_TYPE_IDS for t in forwarded_type_ids
+        )
+        if not is_pure_public_transcript_search:
+            params["document_categories"] = list(EXTERNAL_DEFAULT_DOCUMENT_CATEGORIES)
+    return None
+
+
+def _filter_external_search_response(res: dict[str, Any]) -> dict[str, Any]:
+    """Post-filter `search_library` rows and drop unauthorized-row stats without mutating cached dicts."""
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    out = dict(res)
+    data = out.get("data")
+    sc_copy: dict[str, Any] | None = None
+    if isinstance(data, Mapping) and isinstance(data.get("structuredContent"), Mapping):
+        data_copy = dict(data)
+        sc_copy = dict(data["structuredContent"])
+        data_copy["structuredContent"] = sc_copy
+        out["data"] = data_copy
+
+    raw_rows: list[Any] | None = None
+    if sc_copy is not None and isinstance(sc_copy.get("results"), list):
+        raw_rows = sc_copy["results"]
+    elif isinstance(out.get("results"), list):
+        raw_rows = out["results"]
+
+    if raw_rows is not None:
+        filtered = [
+            row
+            for row in raw_rows
+            if isinstance(row, Mapping) and _is_record_externally_allowed(row)
+        ]
+        if sc_copy is not None:
+            sc_copy["results"] = filtered
+            if "returned" in sc_copy:
+                sc_copy["returned"] = len(filtered)
+        if "results" in out:
+            out["results"] = filtered
+        if "returned" in out:
+            out["returned"] = len(filtered)
+        if "count" in out:
+            out["count"] = len(filtered)
+        if out.get("hint") == _ae_cache.STALE_CURSOR_NOTE:
+            out.pop("hint", None)
+        sources = _build_sources_from_alphaengine("search_library", {"results": filtered})
+        if sources:
+            out["_sources"] = sources
+        else:
+            out.pop("_sources", None)
+    return out
+
+
+def _filter_external_list_filters_response(
+    res: dict[str, Any],
+    *,
+    filter_type: str,
+) -> dict[str, Any]:
+    """Filter `categories` and `upstream_categories` via the external allowlist and strip `show`."""
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    if filter_type not in ("categories", "upstream_categories"):
+        return res
+    data = res.get("data")
+    if not isinstance(data, Mapping) or not isinstance(data.get("structuredContent"), Mapping):
+        return res
+    sc = data["structuredContent"]
+    raw_items = sc.get(filter_type)
+    if not isinstance(raw_items, list):
+        return res
+    out = dict(res)
+    data_copy = dict(data)
+    sc_copy = dict(sc)
+    data_copy["structuredContent"] = sc_copy
+    out["data"] = data_copy
+    if filter_type == "categories":
+        filtered: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, Mapping):
+                continue
+            cat_id = str(item.get("id") or "").strip()
+            if cat_id not in EXTERNAL_ALLOWED_DOCUMENT_CATEGORIES:
+                continue
+            doc_codes = _parse_str_list(item.get("document_codes"))
+            if doc_codes and any(c not in EXTERNAL_ALLOWED_DOCUMENT_CODES for c in doc_codes):
+                continue
+            filtered.append({k: v for k, v in item.items() if k != "show"})
+        sc_copy["categories"] = filtered
+        if "returned" in sc_copy:
+            sc_copy["returned"] = len(filtered)
+    else:
+        filtered = [
+            {k: v for k, v in item.items() if k != "show"}
+            for item in raw_items
+            if isinstance(item, Mapping)
+            and str(item.get("key") or "").strip() in EXTERNAL_ALLOWED_DOCUMENT_CODES
+        ]
+        sc_copy["upstream_categories"] = filtered
+        sc_copy["returned"] = len(filtered)
+    return out
+
 def _normalize_doc_id(raw: Any) -> str:
     text = str(raw or "").strip()
     if text.lower().startswith("alphaengine:"):
@@ -911,12 +1225,44 @@ class AlphaEngineConnector:
             "usage_today": usage_today,
         }
 
-    def list_tools(self) -> list[dict[str, Any]]:
+    @staticmethod
+    def _is_internal_caller() -> bool:
+        """Fail-closed: True only for HMAC-verified `admin` or `internal` callers."""
+        caller_id = CURRENT_CALLER_IDENTITY.get()
+        return bool(caller_id is not None and caller_id.is_internal_or_admin)
+
+    def list_tools(self, *, is_internal: bool = True) -> list[dict[str, Any]]:
         shared_params = {"type": "object", "description": "Operation-specific filter/paging params"}
-        return [
+        filter_types = (
+            list(VALID_FILTER_TYPES)
+            if is_internal
+            else [ft for ft in VALID_FILTER_TYPES if ft in EXTERNAL_ALLOWED_FILTER_TYPES]
+        )
+        filter_desc = (
+            (
+                "List AlphaEngine filter dictionaries across 9 filter_types: "
+                "categories, upstream_categories, document_types, sources, industries, "
+                "companies (requires params.query), regions, watchlist_groups, "
+                "watchlist_stocks (requires params.group_id)."
+            )
+            if is_internal
+            else (
+                "List AlphaEngine public filter dictionaries: "
+                + ", ".join(
+                    f"{ft} (requires params.query)" if ft == "companies" else ft
+                    for ft in filter_types
+                )
+                + "."
+            )
+        )
+        tools = [
             {
                 "name": "search_library",
-                "description": "Search AlphaEngine research library (sell-side reports, institution/personal meeting minutes, expert notes).",
+                "description": (
+                    "Search AlphaEngine research library (sell-side reports, institution/personal meeting minutes, expert notes)."
+                    if is_internal
+                    else "Search AlphaEngine public sell-side reports and public earnings call transcripts."
+                ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1033,16 +1379,11 @@ class AlphaEngineConnector:
             },
             {
                 "name": "list_filters",
-                "description": (
-                    "List AlphaEngine filter dictionaries across 9 filter_types: "
-                    "categories, upstream_categories, document_types, sources, industries, "
-                    "companies (requires params.query), regions, watchlist_groups, "
-                    "watchlist_stocks (requires params.group_id)."
-                ),
+                "description": filter_desc,
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "filter_type": {"type": "string", "enum": list(VALID_FILTER_TYPES)},
+                        "filter_type": {"type": "string", "enum": filter_types},
                         "params": shared_params,
                     },
                 },
@@ -1076,6 +1417,9 @@ class AlphaEngineConnector:
                 },
             },
         ]
+        if is_internal:
+            return tools
+        return [t for t in tools if t["name"] in EXTERNAL_ALLOWED_OPERATIONS]
 
     async def _call_upstream_mcp(
         self,
@@ -1331,8 +1675,13 @@ class AlphaEngineConnector:
         operation: str,
         arguments: dict[str, Any],
         caller_key: str,
+        is_internal: bool = False,
     ) -> dict[str, Any]:
         """Evaluate AlphaEngineCompanySearchTracker and attach session soft reminder (`advice` / `advice_previous_docs`)."""
+        if not is_internal:
+            res.pop("advice", None)
+            res.pop("advice_previous_docs", None)
+            return res
         params = arguments.get("params") if isinstance(arguments.get("params"), dict) else {}
         query_val = arguments.get("query") if arguments.get("query") not in (None, "") else params.get("query")
         keywords_val = params.get("keywords") if "keywords" in params else arguments.get("keywords")
@@ -1386,8 +1735,17 @@ class AlphaEngineConnector:
         *,
         caller_key: str,
         deadline_mono: float,
+        is_internal: bool = False,
     ) -> dict[str, Any]:
         params = dict(arguments.get("params") or {})
+        if not is_internal:
+            denied = _validate_and_narrow_external_search_params(
+                arguments,
+                params,
+                operation=_ae_cache.OP_SEARCH_LIBRARY,
+            )
+            if denied is not None:
+                return denied
         query_parts = [
             str(arguments.get("query") or params.get("query") or "").strip(),
             str(arguments.get("ticker") or "").strip(),
@@ -1417,8 +1775,19 @@ class AlphaEngineConnector:
             call_args,
             op=_ae_cache.OP_SEARCH_LIBRARY,
             caller_user=caller_key,
+            caller_tier="internal" if is_internal else "external",
         )
         upstream_params = {k: v for k, v in params.items() if k != "fresh"}
+
+        def _finalize(payload: dict[str, Any]) -> dict[str, Any]:
+            out_payload = payload if is_internal else _filter_external_search_response(payload)
+            return self._attach_session_soft_reminder(
+                out_payload,
+                operation=_ae_cache.OP_SEARCH_LIBRARY,
+                arguments=call_args,
+                caller_key=caller_key,
+                is_internal=is_internal,
+            )
 
         # 1. Cache lookup (unless fresh=True or non-cacheable)
         if plan.cacheable and not plan.fresh:
@@ -1438,12 +1807,7 @@ class AlphaEngineConnector:
                     "age_seconds": round(max(0.0, time.time() - hit.fetched_at), 1),
                     "expires_at": _ae_cache.iso_utc(hit.expires_at),
                 }
-                return self._attach_session_soft_reminder(
-                    res,
-                    operation=_ae_cache.OP_SEARCH_LIBRARY,
-                    arguments=call_args,
-                    caller_key=caller_key,
-                )
+                return _finalize(res)
 
         # 2. Circuit breaker check
         if self.breaker.is_open():
@@ -1457,12 +1821,7 @@ class AlphaEngineConnector:
                     res = self._build_stale_cache_response(
                         stale, "quota", op=_ae_cache.OP_SEARCH_LIBRARY
                     )
-                    return self._attach_session_soft_reminder(
-                        res,
-                        operation=_ae_cache.OP_SEARCH_LIBRARY,
-                        arguments=call_args,
-                        caller_key=caller_key,
-                    )
+                    return _finalize(res)
             return {
                 "ok": False,
                 "status": "breaker_open",
@@ -1477,12 +1836,7 @@ class AlphaEngineConnector:
             try:
                 rem_sf = _remaining_or_timeout(deadline_mono, label="AlphaEngine singleflight")
                 sf_res = dict(await asyncio.wait_for(asyncio.shield(existing_task), timeout=rem_sf))
-                return self._attach_session_soft_reminder(
-                    sf_res,
-                    operation=_ae_cache.OP_SEARCH_LIBRARY,
-                    arguments=call_args,
-                    caller_key=caller_key,
-                )
+                return _finalize(sf_res)
             except asyncio.TimeoutError:
                 if plan.cacheable:
                     stale = await self.cache.get_stale(
@@ -1494,12 +1848,7 @@ class AlphaEngineConnector:
                         res = self._build_stale_cache_response(
                             stale, "upstream_timeout", op=_ae_cache.OP_SEARCH_LIBRARY
                         )
-                        return self._attach_session_soft_reminder(
-                            res,
-                            operation=_ae_cache.OP_SEARCH_LIBRARY,
-                            arguments=call_args,
-                            caller_key=caller_key,
-                        )
+                        return _finalize(res)
                 return {"ok": False, "status": "timeout", "error_code": "upstream_timeout", "error": "AlphaEngine search timed out"}
 
         async def _execute_upstream() -> dict[str, Any]:
@@ -1528,6 +1877,8 @@ class AlphaEngineConnector:
                 }
             if res.get("ok"):
                 self.breaker.record_success()
+                if not is_internal:
+                    res = _filter_external_search_response(res)
                 if plan.cacheable and not self.cache.sealed and self.lock_held:
                     rows = res.get("results") if isinstance(res.get("results"), list) else []
                     saved = await self.cache.put(
@@ -1584,12 +1935,7 @@ class AlphaEngineConnector:
                     "cache": str((res.get("_bridge_cache") or {}).get("status") or ""),
                 }
             )
-        return self._attach_session_soft_reminder(
-            res,
-            operation=_ae_cache.OP_SEARCH_LIBRARY,
-            arguments=call_args,
-            caller_key=caller_key,
-        )
+        return _finalize(res)
 
     async def _run_transcript(
         self,
@@ -1597,7 +1943,17 @@ class AlphaEngineConnector:
         *,
         caller_key: str,
         deadline_mono: float,
+        is_internal: bool = False,
     ) -> dict[str, Any]:
+        raw_params = dict(arguments.get("params") or {}) if isinstance(arguments.get("params"), dict) else {}
+        if not is_internal:
+            denied = _validate_and_narrow_external_search_params(
+                arguments,
+                raw_params,
+                operation=_ae_cache.OP_TRANSCRIPT,
+            )
+            if denied is not None:
+                return denied
         ticker = str(arguments.get("ticker") or "").strip()
         if not ticker:
             return {"ok": False, "status": "invalid_arguments", "error": "transcript requires ticker"}
@@ -1624,13 +1980,26 @@ class AlphaEngineConnector:
             "start": start,
             "end": end,
             "limit": limit,
-            "params": dict(arguments.get("params") or {}) if isinstance(arguments.get("params"), dict) else {},
+            "params": raw_params,
         }
         plan = _ae_cache.prepare_alphaengine_search_request(
             tr_args,
             op=_ae_cache.OP_TRANSCRIPT,
             caller_user=caller_key,
+            caller_tier="internal" if is_internal else "external",
         )
+
+        def _finalize_tr(payload: dict[str, Any]) -> dict[str, Any]:
+            if not is_internal and "hint" in payload:
+                payload = dict(payload)
+                payload.pop("hint", None)
+            return self._attach_session_soft_reminder(
+                payload,
+                operation=_ae_cache.OP_TRANSCRIPT,
+                arguments=tr_args,
+                caller_key=caller_key,
+                is_internal=is_internal,
+            )
 
         # 1. Shared cache lookup (unless fresh=True)
         if plan.cacheable and not plan.fresh:
@@ -1650,12 +2019,7 @@ class AlphaEngineConnector:
                     "age_seconds": round(max(0.0, time.time() - hit.fetched_at), 1),
                     "expires_at": _ae_cache.iso_utc(hit.expires_at),
                 }
-                return self._attach_session_soft_reminder(
-                    res,
-                    operation=_ae_cache.OP_TRANSCRIPT,
-                    arguments=tr_args,
-                    caller_key=caller_key,
-                )
+                return _finalize_tr(res)
 
         # 2. Shared circuit breaker check
         if self.breaker.is_open():
@@ -1669,12 +2033,7 @@ class AlphaEngineConnector:
                     res = self._build_stale_cache_response(
                         stale, "quota", op=_ae_cache.OP_TRANSCRIPT
                     )
-                    return self._attach_session_soft_reminder(
-                        res,
-                        operation=_ae_cache.OP_TRANSCRIPT,
-                        arguments=tr_args,
-                        caller_key=caller_key,
-                    )
+                    return _finalize_tr(res)
             return {
                 "ok": False,
                 "status": "breaker_open",
@@ -1689,12 +2048,7 @@ class AlphaEngineConnector:
             try:
                 rem_sf = _remaining_or_timeout(deadline_mono, label="AlphaEngine transcript singleflight")
                 sf_res = dict(await asyncio.wait_for(asyncio.shield(existing_task), timeout=rem_sf))
-                return self._attach_session_soft_reminder(
-                    sf_res,
-                    operation=_ae_cache.OP_TRANSCRIPT,
-                    arguments=tr_args,
-                    caller_key=caller_key,
-                )
+                return _finalize_tr(sf_res)
             except asyncio.TimeoutError:
                 if plan.cacheable:
                     stale = await self.cache.get_stale(
@@ -1706,12 +2060,7 @@ class AlphaEngineConnector:
                         res = self._build_stale_cache_response(
                             stale, "upstream_timeout", op=_ae_cache.OP_TRANSCRIPT
                         )
-                        return self._attach_session_soft_reminder(
-                            res,
-                            operation=_ae_cache.OP_TRANSCRIPT,
-                            arguments=tr_args,
-                            caller_key=caller_key,
-                        )
+                        return _finalize_tr(res)
                 return {"ok": False, "status": "timeout", "error_code": "upstream_timeout", "error": "AlphaEngine transcript timed out"}
 
         async def _execute_transcript_pages() -> dict[str, Any]:
@@ -1808,13 +2157,24 @@ class AlphaEngineConnector:
                 pages_succeeded += 1
                 self.breaker.record_success()
                 sc = ((primary.get("data") or {}).get("structuredContent") or {}) if isinstance(primary.get("data"), dict) else {}
-                items.extend(sc.get("results") or [])
+                page_rows = sc.get("results") or []
+                if not is_internal:
+                    page_rows = [
+                        row
+                        for row in page_rows
+                        if isinstance(row, Mapping) and _is_public_transcript_record(row)
+                    ]
+                items.extend(page_rows)
                 nxt = sc.get("cursor")
                 last_page_cursor = str(nxt) if isinstance(nxt, str) and nxt else None
                 if not sc.get("has_more"):
                     break
                 if not nxt or nxt in cursors or page == 9:
-                    warnings.append("检索尚有后续页；请缩小日期窗口或通过 alphaengine cursor 继续检索")
+                    warnings.append(
+                        "检索尚有后续页；请缩小日期窗口或通过 alphaengine cursor 继续检索"
+                        if is_internal
+                        else "检索结果可能不完整；请缩小日期窗口"
+                    )
                     break
                 cursors.add(nxt)
                 cursor = nxt
@@ -1829,8 +2189,8 @@ class AlphaEngineConnector:
                 query=search_query,
                 date_from=start,
                 date_to=end,
-                cursor=cursor,
-                last_page_cursor=last_page_cursor,
+                cursor=cursor if is_internal else None,
+                last_page_cursor=last_page_cursor if is_internal else None,
                 type_id=TRANSCRIPT_TYPE_ID,
                 limit=50,
             )
@@ -2000,7 +2360,7 @@ class AlphaEngineConnector:
             }
             if page_errors:
                 fail_out["page_errors"] = page_errors
-            if pages_succeeded > 0 and coverage.get("continuation_params"):
+            if is_internal and pages_succeeded > 0 and coverage.get("continuation_params"):
                 fail_out["hint"] = (
                     "后续检索页失败，未能扫完全量；请将 coverage.continuation_params 交给 "
                     "research(route='alphaengine', operation='search_library', ...) 重试续查。"
@@ -2028,12 +2388,7 @@ class AlphaEngineConnector:
                     "cache": str((res.get("_bridge_cache") or {}).get("status") or ""),
                 }
             )
-        return self._attach_session_soft_reminder(
-            res,
-            operation=_ae_cache.OP_TRANSCRIPT,
-            arguments=tr_args,
-            caller_key=caller_key,
-        )
+        return _finalize_tr(res)
 
     def empty_result(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         _ = arguments
@@ -2120,14 +2475,51 @@ class AlphaEngineConnector:
             doc_first_open: bool | None = None
             meta_doc_id = ""
 
+            is_internal = self._is_internal_caller()
+            if not is_internal and op not in EXTERNAL_ALLOWED_OPERATIONS:
+                if op == "book_institution_meeting":
+                    return _external_forbidden_response(
+                        "无权预约：仅内部调用者（admin / internal）允许预约机构会议。"
+                    )
+                return _external_forbidden_response(
+                    f"无权访问：外部成员不可调用 AlphaEngine 的 {op} 接口，仅限公开卖方研报与公开业绩会纪要。"
+                )
+
             rate_bucket, is_auto = self._resolve_rate_limit_bucket(caller_key)
             if op == "search_library":
-                res = await self._run_search_library_cached(arguments, caller_key=caller_key, deadline_mono=deadline_mono)
+                res = await self._run_search_library_cached(
+                    arguments,
+                    caller_key=caller_key,
+                    deadline_mono=deadline_mono,
+                    is_internal=is_internal,
+                )
+                if res.get("error_code") == "forbidden":
+                    return res
             elif op == "transcript":
-                res = await self._run_transcript(arguments, caller_key=caller_key, deadline_mono=deadline_mono)
+                res = await self._run_transcript(
+                    arguments,
+                    caller_key=caller_key,
+                    deadline_mono=deadline_mono,
+                    is_internal=is_internal,
+                )
+                if res.get("error_code") == "forbidden":
+                    return res
             elif op == "list_filters":
                 params = dict(arguments.get("params") or {})
                 ftype = str(params.get("filter_type") or arguments.get("filter_type") or "categories").strip()
+                if not is_internal:
+                    if ftype not in EXTERNAL_ALLOWED_FILTER_TYPES:
+                        return _external_forbidden_response(
+                            f"无权访问：外部成员不可查询该词典（{ftype}）。"
+                        )
+                    for src in (params, arguments):
+                        raw_dc = str(src.get("document_code") or "").strip()
+                        if raw_dc and raw_dc not in EXTERNAL_ALLOWED_DOCUMENT_CODES:
+                            return _external_forbidden_response(
+                                f"无权访问：外部成员查询词典仅支持公开卖方研报文档类型（{', '.join(sorted(EXTERNAL_ALLOWED_DOCUMENT_CODES))}），不允许 {raw_dc}。"
+                            )
+                    if ftype == "document_types" and not str(params.get("document_code") or "").strip():
+                        params["document_code"] = EXTERNAL_DEFAULT_DOCUMENT_CODE
                 if ftype not in VALID_FILTER_TYPES:
                     return {
                         "ok": False,
@@ -2144,6 +2536,8 @@ class AlphaEngineConnector:
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_filters")
                     res = await self._call_upstream_mcp("list_filters", params, timeout_s=rem_up)
+                if not is_internal and res.get("ok"):
+                    res = _filter_external_list_filters_response(res, filter_type=ftype)
             elif op in ("get_document", "get_document_info", "list_attachments"):
                 params = dict(arguments.get("params") or {})
                 doc_id = _legacy_shared.normalize_alphaengine_doc_id(
@@ -2152,11 +2546,20 @@ class AlphaEngineConnector:
                 if not doc_id:
                     return {"ok": False, "status": "invalid_arguments", "error_code": "invalid_arguments", "error": f"{op} requires doc_id or document"}
                 params["doc_id"] = doc_id
+                if not is_internal:
+                    params["mode"] = "public"
                 meta_doc_id = doc_id
                 rem_q = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op} queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op}")
                     res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
+                if not is_internal and res.get("ok"):
+                    sc = ((res.get("data") or {}).get("structuredContent") or {}) if isinstance(res.get("data"), dict) else {}
+                    meta = sc.get("metadata") if isinstance(sc.get("metadata"), Mapping) else sc
+                    if not _is_record_externally_allowed(meta):
+                        return _external_forbidden_response(
+                            "无权访问：外部成员仅可查看公开卖方研报与公开业绩会纪要，本机构/个人会议及非白名单文档不可访问。"
+                        )
                 if op == "get_document" and res.get("ok"):
                     sc = ((res.get("data") or {}).get("structuredContent") or {}) if isinstance(res.get("data"), dict) else {}
                     chars = int(sc.get("returned_chars") or len(str(sc.get("text") or "")))
@@ -2178,15 +2581,6 @@ class AlphaEngineConnector:
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine get_recording_task")
                     res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
             elif op == "book_institution_meeting":
-                caller_id = CURRENT_CALLER_IDENTITY.get()
-                if caller_id is None or not caller_id.is_internal_or_admin:
-                    return {
-                        "ok": False,
-                        "status": "forbidden",
-                        "error_code": "forbidden",
-                        "http_status": 403,
-                        "error": "无权预约：仅内部调用者（admin / internal）允许预约机构会议。",
-                    }
                 params = dict(arguments.get("params") or {})
                 for key in ("start_time", "topic", "link", "note", "dry_run", "force"):
                     if key in arguments and arguments[key] is not None:
@@ -2260,6 +2654,8 @@ class AlphaEngineConnector:
                 doc_id_override=meta_doc_id or None,
             )
             await self._append_usage_jsonl(usage_entry)
+            if not is_internal:
+                res = _strip_external_hidden_keys(res)
             return res
         except (asyncio.TimeoutError, httpx.TimeoutException):
             return {"ok": False, "status": "timeout", "error_code": "upstream_timeout", "error": f"AlphaEngine {op} timed out"}
@@ -2295,6 +2691,14 @@ __all__ = [
     "AlphaEngineOwnerLock",
     "AlphaEngineStandbyError",
     "DEFAULT_ALPHAENGINE_UPSTREAM_URL",
+    "EXTERNAL_ALLOWED_DOCUMENT_CATEGORIES",
+    "EXTERNAL_ALLOWED_DOCUMENT_CODES",
+    "EXTERNAL_ALLOWED_FILTER_TYPES",
+    "EXTERNAL_ALLOWED_OPERATIONS",
+    "EXTERNAL_ALLOWED_TRANSCRIPT_TYPE_IDS",
+    "EXTERNAL_DEFAULT_DOCUMENT_CATEGORIES",
+    "EXTERNAL_DEFAULT_DOCUMENT_CODE",
+    "EXTERNAL_HIDDEN_KEYS",
     "FairConcurrencyLimiter",
     "VALID_FILTER_TYPES",
 ]

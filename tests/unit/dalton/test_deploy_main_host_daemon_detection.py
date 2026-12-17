@@ -1006,6 +1006,12 @@ async def test_research_host_alphaengine_call_tool_error_logging_rules(
         http_client_factory=lambda **kw: mock_client,
     )
     ae.initialize_from_ownership()
+    # Internal-member behaviour: unsigned calls are treated as external and refused earlier.
+    from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
+
+    identity_token = CURRENT_CALLER_IDENTITY.set(
+        CallerIdentity(verified=True, user="u_internal", tier="internal")
+    )
     try:
         # Case 1: FileNotFoundError -> logs errno + sanitized path (hash first 8 chars, email/query redacted)
         with caplog.at_level(logging.WARNING, logger="dalton-research-host.alphaengine"):
@@ -1045,6 +1051,7 @@ async def test_research_host_alphaengine_call_tool_error_logging_rules(
             ), msgs2
             assert all(user_query_in_exc not in m for m in msgs2)
     finally:
+        CURRENT_CALLER_IDENTITY.reset(identity_token)
         await ae.shutdown()
 
     # Case 3: alphaengine_search_cache._warn_degraded & AlphaEngineTeamQueryLogger.log_sync log sanitized paths

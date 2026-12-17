@@ -672,6 +672,11 @@ async def test_r3_item7_alphaengine_usage_report_sqlite_json_three_way_parity(
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_doc_post),
     )
     ae.initialize_from_ownership()
+    from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
+
+    caller_tok = CURRENT_CALLER_IDENTITY.set(
+        CallerIdentity(verified=True, user="u_internal", tier="internal")
+    )
     try:
         r1 = await ae.call_tool(
             "get_document",
@@ -710,4 +715,5 @@ async def test_r3_item7_alphaengine_usage_report_sqlite_json_three_way_parity(
         assert json_today["repeat_calls"] == 1
         assert json_today["total_calls"] == 2
     finally:
+        CURRENT_CALLER_IDENTITY.reset(caller_tok)
         ae.release_owner_lock()

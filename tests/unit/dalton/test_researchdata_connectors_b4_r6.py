@@ -45,6 +45,18 @@ from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
 from host_connectors.market_regime import MarketRegimeConnector  # noqa: E402
 
 
+
+@pytest.fixture(autouse=True)
+def _internal_caller_identity():
+    """These tests cover internal-member AlphaEngine behaviour; unsigned calls are treated as external."""
+    from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
+
+    token = CURRENT_CALLER_IDENTITY.set(
+        CallerIdentity(verified=True, user="u_internal", tier="internal")
+    )
+    yield
+    CURRENT_CALLER_IDENTITY.reset(token)
+
 def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> None:
     for key in (
         "APP_ENV",
