@@ -6,6 +6,7 @@ import base64
 from datetime import UTC, datetime
 import importlib.util
 import json
+import logging
 from pathlib import Path
 import sys
 from typing import Any
@@ -775,3 +776,398 @@ def test_successful_scan_is_unchanged_and_intermittent_failures_reset_counter(
     assert rep_mix["failed_reads"] == 8
     assert rep_mix["shadow_coverage"]["read_error_codes"] == {"empty_body": 8}
     assert rep_mix["shadow_error"] == "shadow_read_failed"
+
+
+def test_empty_body_before_floor_stops_at_floor_instead_of_paging_50_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 683: a single empty_body before floor_ms must stop at floor_ms rather than paging 50 pages."""
+    cli, fmi = _setup_cli_and_fmi(tmp_path, monkeypatch, "test_cli_l683_floor_stop")
+    now_ms = int(datetime(2026, 12, 17, 13, 0, tzinfo=UTC).timestamp() * 1000)
+    floor_ms = now_ms - 5 * 3600 * 1000
+    above_floor_ms = now_ms - 1 * 3600 * 1000
+    below_floor_ms = floor_ms - 1 * 3600 * 1000
+
+    monkeypatch.setattr(
+        cli,
+        "_compute_shadow_initial_window_ms",
+        create_autospec(cli._compute_shadow_initial_window_ms, return_value=floor_ms),
+    )
+
+    user_list_calls: list[str | None] = []
+    public_list_calls: list[str | None] = []
+
+    def _list_msgs(
+        mb: str, *, folder_id: str = "INBOX", page_size: int = 20, page_token: str | None = None
+    ) -> dict[str, Any]:
+        _ = (folder_id, page_size)
+        page_num = int(page_token) if page_token else 1
+        if mb == "user":
+            user_list_calls.append(page_token)
+            if page_num == 1:
+                items = ["u-empty-1", "u-ok-above", "u-below-floor"]
+            else:
+                items = [f"u-p{page_num}-m{i}" for i in range(20)]
+            return {
+                "items": items,
+                "has_more": page_num < 60,
+                "page_token": str(page_num + 1) if page_num < 60 else "",
+            }
+        public_list_calls.append(page_token)
+        if page_num == 1:
+            return {"items": ["p-below-other"], "has_more": True, "page_token": "2"}
+        if page_num == 2:
+            return {"items": ["p-early-funda"], "has_more": True, "page_token": "3"}
+        raise AssertionError("public mailbox must stop once funda-ai is matched on page 2")
+
+    def _get_msg(mb: str, mid: str) -> dict[str, Any]:
+        if mb == "user":
+            if mid == "u-empty-1":
+                return {
+                    "message_id": mid,
+                    "internal_date": str(above_floor_ms),
+                    "head_from": {"mail_address": "notes@amazonses.com", "name": "SES Sender"},
+                    "subject": "Secret Sales Note",
+                    "smtp_message_id": "<ses-empty-1@amazonses.com>",
+                    "body_plain_text": "",
+                    "body_html": "",
+                    "attachments": [],
+                }
+            if mid == "u-ok-above":
+                return _make_feishu_detail(
+                    mid,
+                    above_floor_ms,
+                    sender="analyst@gs.com",
+                    rfc_id="ok-above@gs.com",
+                    body="OK_ABOVE_BODY",
+                )
+            return _make_feishu_detail(
+                mid,
+                below_floor_ms,
+                sender="news@other.example",
+                rfc_id=f"{mid}@other.example",
+                body="OLD_MAIL",
+            )
+        if mid == "p-below-other":
+            return _make_feishu_detail(
+                mid,
+                below_floor_ms,
+                sender="news@other.example",
+                rfc_id="p-other@other.example",
+                body="OTHER_PUBLIC",
+            )
+        return _make_feishu_detail(
+            mid,
+            below_floor_ms - 3600 * 1000,
+            sender="fundaai@substack.com",
+            rfc_id="funda-early@substack.com",
+            body="FUNDA_EARLY_BODY",
+            subject="FUNDA Daily",
+        )
+
+    proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
+    proxy.execution_id = "exec-l683-floor"
+    proxy._deadline_monotonic = None
+    proxy.list_messages.side_effect = _list_msgs
+    proxy.get_message.side_effect = _get_msg
+
+    cfg = {
+        "email_sources": {"domains": ["gs.com"], "priority_senders": []},
+        "feishu_mail": {"user_folders": ["INBOX"], "public_folders": ["INBOX"]},
+    }
+    prod_items = [
+        {
+            "id": "g-ses-1",
+            "source_type": "sales-notes",
+            "rfc_message_id": "ses-empty-1@amazonses.com",
+            "body_sha256": fmi.canonical_body_sha256("GMAIL_HAS_BODY"),
+            "image_count": 0,
+            "internal_date_ms": above_floor_ms,
+        },
+        {
+            "id": "g-ok-1",
+            "source_type": "sales-notes",
+            "rfc_message_id": "ok-above@gs.com",
+            "body_sha256": fmi.canonical_body_sha256("OK_ABOVE_BODY"),
+            "image_count": 0,
+            "internal_date_ms": above_floor_ms,
+        },
+        {
+            "id": "g-funda-1",
+            "source_type": "funda-ai",
+            "rfc_message_id": "funda-early@substack.com",
+            "body_sha256": fmi.canonical_body_sha256("FUNDA_EARLY_BODY"),
+            "image_count": 0,
+            "internal_date_ms": above_floor_ms,
+        },
+    ]
+
+    summary = cli._run_feishu_shadow_mailboxes(
+        proxy=proxy,
+        shadow_mailboxes=["user", "public"],
+        config=cfg,
+        date_str="2026-12-17",
+        period="PM",
+        prod_compare_items=prod_items,
+        ingest_backend="shadow_compare",
+        prod_coverage=_good_cov(1, 3),
+        write_report=False,
+        execution_id="exec-l683-floor",
+    )
+    report = summary["_report"]
+
+    # User mailbox stopped at page 1 after crossing floor_ms (never paged to 50 pages);
+    # public mailbox had zero read failures and still matched its earlier-than-floor funda-ai on page 2.
+    assert user_list_calls == [None]
+    assert public_list_calls == [None, "2"]
+    assert report["shadow_coverage"]["mailboxes"]["user"] == {
+        "pages": 1,
+        "listed": 3,
+        "more_unfetched": False,
+        "read_error_codes": {"empty_body": 1},
+    }
+    assert report["shadow_coverage"]["mailboxes"]["public"] == {
+        "pages": 2,
+        "listed": 2,
+        "more_unfetched": False,
+    }
+    assert report["shadow_coverage"]["more_unfetched"] is False
+    assert report["failed_reads"] == 1
+    assert report["all_green"] is False
+    assert "shadow_coverage_incomplete" not in report["all_green_reasons"]
+    assert "shadow_read_failed" in report["all_green_reasons"]
+    assert "shadow_read_failed:empty_body" in report["all_green_reasons"]
+    assert "prod_only_messages" in report["all_green_reasons"]
+
+
+def test_empty_body_diagnostics_record_field_lengths_and_attachments_without_leaking_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Lane 683: empty_body logs and records field names/lengths and fixed attachment kind with zero PII/content."""
+    cli, fmi = _setup_cli_and_fmi(tmp_path, monkeypatch, "test_cli_l683_diag")
+    msg_ts = int(datetime(2026, 12, 17, 12, 0, tzinfo=UTC).timestamp() * 1000)
+
+    detail_empty = {
+        "message_id": "fm-secret-msg-1",
+        "internal_date": str(msg_ts),
+        "head_from": {"mail_address": "secret.analyst@broker.example", "name": "Secret Analyst"},
+        "subject": "Confidential Ticker XYZ Flash Note",
+        "smtp_message_id": "<ses-secret-1@amazonses.com>",
+        "body_plain_text": "",
+        "body_html": "",
+        "body_calendar": "SECRET_CALENDAR_PAYLOAD",
+        "attachments": [
+            {
+                "id": "att-secret-pdf",
+                "filename": "Confidential_XYZ_Q4_Report.PDF",
+                "mime_type": "application/pdf",
+                "attachment_type": 2,
+                "is_large": True,
+                "body": "",
+            },
+            {
+                "id": "att-secret-png",
+                "filename": "Secret_Chart_01.png",
+                "mime_type": "image/png",
+                "cid": "cid-secret-img@broker.example",
+                "attachment_type": 1,
+                "is_inline": True,
+                "body": "aW1hZ2UtYnl0ZXM=",
+            },
+            {
+                "id": "att-secret-alice",
+                "filename": "note.alice",
+                "mime_type": "text/x-research-alice",
+                "attachment_type": 1,
+                "body": "",
+            },
+        ],
+    }
+    html_only_tags = "<style>body{color:red}</style><img src='cid:secret-img-only'/>"
+    detail_tags_only = {
+        "message_id": "fm-secret-msg-2",
+        "internal_date": str(msg_ts),
+        "head_from": {"mail_address": "another.secret@broker.example", "name": "Another Secret"},
+        "subject": "Another Confidential Subject",
+        "body_plain_text": None,
+        "body_html": _b64url_text(html_only_tags),
+        "attachments": [],
+    }
+
+    proxy = create_autospec(fmi.FeishuMailProxyClient, instance=True)
+    proxy.execution_id = "exec-l683-diag"
+    proxy._deadline_monotonic = None
+    proxy.list_messages.return_value = {
+        "items": ["fm-secret-msg-1", "fm-secret-msg-2"],
+        "has_more": False,
+        "page_token": "",
+    }
+    proxy.get_message.side_effect = lambda _mb, mid: (
+        detail_empty if mid == "fm-secret-msg-1" else detail_tags_only
+    )
+
+    cfg = {
+        "email_sources": {"domains": ["broker.example"], "priority_senders": []},
+        "feishu_mail": {"user_folders": ["INBOX"]},
+    }
+    with caplog.at_level(logging.WARNING):
+        summary = cli._run_feishu_shadow_mailboxes(
+            proxy=proxy,
+            shadow_mailboxes=["user"],
+            config=cfg,
+            date_str="2026-12-17",
+            period="PM",
+            prod_compare_items=[],
+            ingest_backend="shadow_compare_user_only",
+            prod_coverage=_good_cov(1, 0),
+            write_report=False,
+            execution_id="exec-l683-diag",
+        )
+
+    report = summary["_report"]
+    diags = report["shadow_coverage"]["empty_body_diagnostics"]
+    assert len(diags) == 2
+
+    assert diags[0] == {
+        "mailbox_key": "user",
+        "fields": {
+            "attachments": 3,
+            "body_calendar": len("SECRET_CALENDAR_PAYLOAD"),
+            "body_html": 0,
+            "body_plain_text": 0,
+            "head_from": 2,
+            "internal_date": len(str(msg_ts)),
+            "message_id": len("fm-secret-msg-1"),
+            "smtp_message_id": len("<ses-secret-1@amazonses.com>"),
+            "subject": len("Confidential Ticker XYZ Flash Note"),
+        },
+        "decoded_lengths": {"body_plain_text": 0, "body_html": 0},
+        "attachment_count": 3,
+        "attachment_types": [
+            {
+                "kind": "pdf",
+                "attachment_type": 2,
+                "is_large": True,
+                "body_len": 0,
+            },
+            {
+                "kind": "image",
+                "attachment_type": 1,
+                "is_inline": True,
+                "body_len": len("aW1hZ2UtYnl0ZXM="),
+            },
+            {
+                "kind": "other",
+                "attachment_type": 1,
+                "body_len": 0,
+            },
+        ],
+    }
+
+    assert diags[1] == {
+        "mailbox_key": "user",
+        "fields": {
+            "attachments": 0,
+            "body_html": len(_b64url_text(html_only_tags)),
+            "body_plain_text": 0,
+            "head_from": 2,
+            "internal_date": len(str(msg_ts)),
+            "message_id": len("fm-secret-msg-2"),
+            "subject": len("Another Confidential Subject"),
+        },
+        "decoded_lengths": {"body_plain_text": 0, "body_html": len(html_only_tags)},
+        "attachment_count": 0,
+        "attachment_types": [],
+    }
+
+    # Timeout failed report preserves the same diagnostics without leaking content or custom MIME/filenames.
+    timeout_report = fmi.build_failed_shadow_compare_report(
+        date_str="2026-12-17",
+        period="PM",
+        ingest_backend="shadow_compare_user_only",
+        reason="shadow_scan_timeout",
+        prod_items=[],
+        prod_coverage=_good_cov(1, 0),
+        shadow_coverage=report["shadow_coverage"],
+        execution_id="exec-l683-diag-timeout",
+    )
+    assert timeout_report["shadow_coverage"]["empty_body_diagnostics"] == diags
+
+    # Verify warning log emitted and zero leakage across log, normal report, and timeout failed report.
+    warn_msgs = [r.getMessage() for r in caplog.records if "empty_body diagnostic" in r.getMessage()]
+    assert len(warn_msgs) == 2
+    combined = json.dumps(report) + "\n" + json.dumps(timeout_report) + "\n" + "\n".join(warn_msgs)
+    for forbidden in (
+        "alice",
+        "text/x-research",
+        "secret.analyst@broker.example",
+        "Secret Analyst",
+        "Confidential Ticker XYZ",
+        "SECRET_CALENDAR_PAYLOAD",
+        "Confidential_XYZ_Q4_Report",
+        "Secret_Chart_01",
+        "cid-secret-img",
+        "fm-secret-msg-1",
+        "fm-secret-msg-2",
+        "ses-secret-1",
+        "Another Confidential Subject",
+        "another.secret@broker.example",
+        "color:red",
+        "secret-img-only",
+        "aW1hZ2UtYnl0ZXM=",
+    ):
+        assert forbidden not in combined
+
+
+def test_empty_body_attachment_kind_mapping_and_report_cap() -> None:
+    """Lane 683: MIME-only fixed kind mapping covers all 7 kinds and report keeps up to 10 dict diagnostics."""
+    fmi = _load_module("test_fmi_l683_kind", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
+    detail = {
+        "internal_date": "1797511535884",
+        "attachments": [
+            {"filename": "a.pdf", "mime_type": "text/html; charset=utf-8"},
+            {"filename": "b.png", "mime_type": "text/plain"},
+            {"filename": "c.txt", "mime_type": "image/webp"},
+            {"filename": "d.html", "mime_type": "application/pdf"},
+            {"filename": "e.bin", "mime_type": "text/calendar"},
+            {
+                "filename": "f.bin",
+                "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            },
+            {"filename": "note.alice", "mime_type": "text/x-research-alice"},
+            {"filename": "report.pdf"},  # no mime_type -> never inferred from filename
+        ],
+    }
+    diag = fmi.summarize_empty_body_detail(detail, mailbox_key="user")
+    assert [a["kind"] for a in diag["attachment_types"]] == [
+        "html",
+        "text",
+        "image",
+        "pdf",
+        "calendar",
+        "office",
+        "other",
+        "other",
+    ]
+    assert "alice" not in json.dumps(diag)
+
+    many_diags: list[Any] = [diag for _ in range(12)] + ["not-a-dict"]
+    rep = fmi.build_failed_shadow_compare_report(
+        date_str="2026-12-17",
+        period="PM",
+        ingest_backend="shadow_compare",
+        reason="shadow_scan_timeout",
+        prod_items=[],
+        prod_coverage=_good_cov(1, 0),
+        shadow_coverage={
+            "pages": 1,
+            "listed": 12,
+            "more_unfetched": True,
+            "failed_reads": 12,
+            "read_error_codes": {"empty_body": 12},
+            "empty_body_diagnostics": many_diags,
+        },
+        execution_id="exec-l683-cap",
+    )
+    assert len(rep["shadow_coverage"]["empty_body_diagnostics"]) == fmi.MAX_SHADOW_READ_ERROR_CODES
+    assert "alice" not in json.dumps(rep)

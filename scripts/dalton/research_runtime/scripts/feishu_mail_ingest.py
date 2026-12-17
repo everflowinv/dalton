@@ -93,6 +93,23 @@ class EpochRevokedError(RuntimeError):
 
 
 _SAFE_REASON_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_EMPTY_BODY_DIAG_MAX_FIELDS = 64
+_EMPTY_BODY_DIAG_MAX_ATTACHMENTS = 20
+_ATTACHMENT_MIME_KIND: dict[str, str] = {
+    "text/html": "html",
+    "application/xhtml+xml": "html",
+    "text/plain": "text",
+    "text/markdown": "text",
+    "text/csv": "text",
+    "application/pdf": "pdf",
+    "text/calendar": "calendar",
+    "application/ics": "calendar",
+    "application/msword": "office",
+    "application/vnd.ms-excel": "office",
+    "application/vnd.ms-powerpoint": "office",
+    "application/rtf": "office",
+    "text/rtf": "office",
+}
 
 
 def _safe_reason_token(value: Any) -> str | None:
@@ -161,10 +178,19 @@ def _is_allowed_read_error_code(code: Any) -> bool:
 class RetryableMessageError(RuntimeError):
     """Raised when a single Feishu message fetch fails or lacks internal_date or body."""
 
-    def __init__(self, message: str = "", *, reason_code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        reason_code: str | None = None,
+        diagnostic: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.reason_code: str | None = (
             reason_code if _is_allowed_read_error_code(reason_code) else None
+        )
+        self.diagnostic: dict[str, Any] | None = (
+            dict(diagnostic) if isinstance(diagnostic, Mapping) else None
         )
 
 
@@ -225,6 +251,83 @@ def top_read_error_codes(
         merged[tok] = merged.get(tok, 0) + raw_cnt
     ranked = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[: max(1, int(limit))]
     return dict(ranked)
+
+
+def _safe_field_length(value: Any) -> int:
+    """Return a non-negative integer length for a Feishu detail field without exposing its value."""
+    if value is None:
+        return 0
+    if isinstance(value, (str, bytes, bytearray, Mapping, Sequence)):
+        return len(value)
+    return len(str(value))
+
+
+def _classify_attachment_kind(raw_mime: Any) -> str:
+    """Map a MIME type to a fixed attachment kind without inspecting filenames."""
+    mime = str(raw_mime or "").split(";", 1)[0].strip().lower()
+    if not mime:
+        return "other"
+    mapped = _ATTACHMENT_MIME_KIND.get(mime)
+    if mapped is not None:
+        return mapped
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith(("application/vnd.openxmlformats-officedocument.", "application/vnd.oasis.opendocument.")):
+        return "office"
+    return "other"
+
+
+def summarize_empty_body_detail(
+    detail: Mapping[str, Any],
+    *,
+    mailbox_key: str = "",
+    plain_text: str = "",
+    html_text: str = "",
+) -> dict[str, Any]:
+    """Build a content-free diagnostic summary of a Feishu message detail that produced ``empty_body``.
+
+    Records only field names, integer lengths, decoded body lengths, and attachment count/kind
+    (never body content, sender, subject, message IDs, raw MIME strings, or attachment filenames).
+    """
+    fields: dict[str, int] = {}
+    for raw_k in sorted(detail.keys(), key=lambda k: str(k)):
+        tok = _safe_reason_token(raw_k)
+        if tok is None:
+            continue
+        fields[tok] = _safe_field_length(detail.get(raw_k))
+        if len(fields) >= _EMPTY_BODY_DIAG_MAX_FIELDS:
+            break
+
+    raw_atts = detail.get("attachments")
+    att_list = raw_atts if isinstance(raw_atts, list) else []
+    att_types: list[dict[str, Any]] = []
+    for att in att_list[:_EMPTY_BODY_DIAG_MAX_ATTACHMENTS]:
+        if not isinstance(att, Mapping):
+            continue
+        entry: dict[str, Any] = {"kind": _classify_attachment_kind(att.get("mime_type"))}
+        raw_atype = att.get("attachment_type")
+        if isinstance(raw_atype, int) and not isinstance(raw_atype, bool):
+            entry["attachment_type"] = raw_atype
+        if "is_large" in att:
+            entry["is_large"] = bool(att.get("is_large"))
+        if "is_inline" in att:
+            entry["is_inline"] = bool(att.get("is_inline"))
+        raw_body = att.get("body")
+        entry["body_len"] = len(raw_body) if isinstance(raw_body, (str, bytes, bytearray)) else 0
+        att_types.append(entry)
+
+    diag: dict[str, Any] = {}
+    clean_mb = str(mailbox_key or "").strip().lower()
+    if clean_mb in ("user", "public"):
+        diag["mailbox_key"] = clean_mb
+    diag["fields"] = fields
+    diag["decoded_lengths"] = {
+        "body_plain_text": len(plain_text),
+        "body_html": len(html_text),
+    }
+    diag["attachment_count"] = len(att_list)
+    diag["attachment_types"] = att_types
+    return diag
 
 
 class ShadowScanTimeoutError(TimeoutError):
@@ -1769,7 +1872,17 @@ def parse_feishu_message(
         body = ""
 
     if not body.strip():
-        raise RetryableMessageError("empty_body", reason_code="empty_body")
+        diag = summarize_empty_body_detail(
+            detail,
+            mailbox_key=mailbox_key,
+            plain_text=plain_text,
+            html_text=html_text,
+        )
+        logger.warning(
+            "feishu_mail empty_body diagnostic: %s",
+            json.dumps(diag, ensure_ascii=False, sort_keys=True),
+        )
+        raise RetryableMessageError("empty_body", reason_code="empty_body", diagnostic=diag)
 
     from_addr, _ = _format_feishu_address(detail.get("head_from"))
     to_header = _format_feishu_address_list(detail.get("to"))
@@ -3245,6 +3358,11 @@ def build_shadow_compare_report(
     }
     if agg_read_error_codes:
         out_shadow_cov["read_error_codes"] = agg_read_error_codes
+    raw_empty_diags = s_cov.get("empty_body_diagnostics")
+    if isinstance(raw_empty_diags, list):
+        empty_body_diags = [d for d in raw_empty_diags if isinstance(d, dict)][:MAX_SHADOW_READ_ERROR_CODES]
+        if empty_body_diags:
+            out_shadow_cov["empty_body_diagnostics"] = empty_body_diags
 
     all_green = not failure_reasons
     return {
@@ -4165,6 +4283,8 @@ def build_failed_shadow_compare_report(
         raw_err_codes = top_read_error_codes(shadow_coverage.get("read_error_codes"))
         if raw_err_codes:
             eff_shadow_cov["read_error_codes"] = raw_err_codes
+        if shadow_coverage.get("empty_body_diagnostics"):
+            eff_shadow_cov["empty_body_diagnostics"] = shadow_coverage["empty_body_diagnostics"]
     else:
         eff_failed = (
             max(0, int(shadow_failed_reads))

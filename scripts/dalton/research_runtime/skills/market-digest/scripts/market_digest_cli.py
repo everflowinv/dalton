@@ -2726,6 +2726,7 @@ def _run_feishu_shadow_mailboxes(
     active_mb_cov = None
     active_mb_error_counts = None
     total_error_counts = {}
+    empty_body_diagnostics = []
     try:
         for mailbox_key in shadow_mailboxes:
             if time.monotonic() >= deadline_mono:
@@ -2737,8 +2738,8 @@ def _run_feishu_shadow_mailboxes(
             active_mb_cov = mb_cov
             active_mb_error_counts = mb_error_counts
 
-            def _should_continue_past_floor(_mb=mailbox_key):
-                if not unmatched_prod_indices:
+            def _should_continue_past_floor(_mb=mailbox_key, _mb_errors=mb_error_counts):
+                if _mb_errors or not unmatched_prod_indices:
                     return False
                 if has_both_mailboxes:
                     if _mb == "public":
@@ -2772,6 +2773,13 @@ def _run_feishu_shadow_mailboxes(
                     err_code = fmi.read_error_code_for_exception(exc)
                     mb_error_counts[err_code] = mb_error_counts.get(err_code, 0) + 1
                     total_error_counts[err_code] = total_error_counts.get(err_code, 0) + 1
+                    diag = getattr(exc, "diagnostic", None)
+                    if (
+                        err_code == "empty_body"
+                        and isinstance(diag, dict)
+                        and len(empty_body_diagnostics) < fmi.MAX_SHADOW_READ_ERROR_CODES
+                    ):
+                        empty_body_diagnostics.append(diag)
                     if mb_consecutive_failed_reads >= fmi.DEFAULT_SHADOW_READ_FAIL_FAST_LIMIT:
                         raise fmi.ShadowReadFailFastError("shadow_read_failed") from exc
                     return None
@@ -2905,6 +2913,8 @@ def _run_feishu_shadow_mailboxes(
         shadow_coverage["failed_reads"] = failed_reads
         if total_error_counts:
             shadow_coverage["read_error_codes"] = fmi.top_read_error_codes(total_error_counts)
+        if empty_body_diagnostics:
+            shadow_coverage["empty_body_diagnostics"] = list(empty_body_diagnostics)
         try:
             exc.progress = {
                 **shadow_coverage,
@@ -2920,6 +2930,8 @@ def _run_feishu_shadow_mailboxes(
     shadow_coverage["failed_reads"] = failed_reads
     if total_error_counts:
         shadow_coverage["read_error_codes"] = fmi.top_read_error_codes(total_error_counts)
+    if empty_body_diagnostics:
+        shadow_coverage["empty_body_diagnostics"] = list(empty_body_diagnostics)
 
     report = fmi.build_shadow_compare_report(
         shadow_items=shadow_items,
