@@ -80,6 +80,8 @@ def _patches(stack: ExitStack, *, catalog_admin: bool, auth_enabled: bool = True
 TEAM_BODIES = [
     {"new_member_daily_cap_usd": 30.0},
     {"company_unattended_cash_daily_cap_usd": 5.0},
+    {"internal_notional_daily_cap_usd": 120.0},
+    {"external_notional_daily_cap_usd": 250.0},
 ]
 
 
@@ -200,12 +202,49 @@ async def test_personal_fields_need_no_admin_session() -> None:
 # --- personal daily cap follows the team default ------------------------------
 
 
-def _fake_db(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, Any]], team_cap: list[Decimal]) -> None:
-    """In-memory ``dalton_budget_config`` rows and the saved team default."""
+def _fake_db(
+    monkeypatch: pytest.MonkeyPatch,
+    rows: dict[str, dict[str, Any]],
+    team_cap: list[Decimal | None],
+    *,
+    notional_defaults: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """In-memory ``dalton_budget_config`` rows and saved team defaults with real tx rollback."""
+    from psycopg import AsyncConnection
+
+    from src.dalton.budget.team_defaults import NOTIONAL_CAP_UNSET
+
+    stored_notional: dict[str, Any] = (
+        notional_defaults
+        if notional_defaults is not None
+        else {"internal": NOTIONAL_CAP_UNSET, "external": NOTIONAL_CAP_UNSET}
+    )
+    tx_log: dict[str, Any] = {"tx_entries": 0, "rollbacks": 0, "write_conns": []}
+
+    fake_conn = create_autospec(AsyncConnection, instance=True)
 
     @asynccontextmanager
-    async def _conn(*args: Any, **kwargs: Any):
-        yield object()
+    async def _tx():
+        tx_log["tx_entries"] += 1
+        rows_snap = {k: dict(v) for k, v in rows.items()}
+        team_snap = list(team_cap)
+        notional_snap = dict(stored_notional)
+        try:
+            yield fake_conn
+        except BaseException:
+            tx_log["rollbacks"] += 1
+            rows.clear()
+            rows.update(rows_snap)
+            team_cap[:] = team_snap
+            stored_notional.clear()
+            stored_notional.update(notional_snap)
+            raise
+
+    fake_conn.transaction.side_effect = _tx
+
+    @asynccontextmanager
+    async def _yield_conn(conn: Any = None):
+        yield fake_conn if conn is None else conn
 
     async def _fetch(conn: Any, user_id: str) -> dict[str, Any] | None:
         return rows.get(user_id)
@@ -219,7 +258,7 @@ def _fake_db(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, Any]], t
         *,
         conn=None,
     ):
-        _ = conn
+        tx_log["write_conns"].append(("upsert", user_id, conn))
         # Same contract as the SQL: unsent fields keep the saved value (NULL on a new row).
         row = rows.setdefault(
             user_id,
@@ -244,7 +283,26 @@ def _fake_db(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, Any]], t
     async def _team(conn: Any) -> Decimal | None:
         return team_cap[0]
 
-    monkeypatch.setattr(budget_service, "get_db_connection", _conn)
+    async def _write_team(cap_usd: Any, *, actor_user_id: str, conn: Any = None) -> None:
+        _ = actor_user_id
+        tx_log["write_conns"].append(("new_member", conn))
+        team_cap[0] = None if cap_usd is None else Decimal(str(cap_usd))
+
+    async def _read_notional(conn: Any, tier: str) -> Any:
+        return stored_notional.get(tier, NOTIONAL_CAP_UNSET)
+
+    async def _write_notional(
+        tier: str, cap_usd: Any, *, actor_user_id: str, conn: Any = None
+    ) -> None:
+        _ = actor_user_id
+        tx_log["write_conns"].append((f"notional:{tier}", conn))
+        stored_notional[tier] = None if cap_usd is None else Decimal(str(cap_usd))
+
+    monkeypatch.setattr(
+        budget_service,
+        "get_db_connection",
+        create_autospec(budget_service.get_db_connection, side_effect=_yield_conn),
+    )
     monkeypatch.setattr(
         budget_service, "fetch_budget_config", create_autospec(budget_service.fetch_budget_config, side_effect=_fetch)
     )
@@ -258,9 +316,25 @@ def _fake_db(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, Any]], t
     )
     monkeypatch.setattr(
         budget_service,
+        "write_team_new_member_daily_cap",
+        create_autospec(budget_service.write_team_new_member_daily_cap, side_effect=_write_team),
+    )
+    monkeypatch.setattr(
+        budget_service,
+        "read_team_notional_daily_cap",
+        create_autospec(budget_service.read_team_notional_daily_cap, side_effect=_read_notional),
+    )
+    monkeypatch.setattr(
+        budget_service,
+        "write_team_notional_daily_cap",
+        create_autospec(budget_service.write_team_notional_daily_cap, side_effect=_write_notional),
+    )
+    monkeypatch.setattr(
+        budget_service,
         "list_task_caps",
         create_autospec(budget_service.list_task_caps, side_effect=AsyncMock(return_value=[])),
     )
+    return tx_log
 
 
 @pytest.mark.asyncio
@@ -552,3 +626,294 @@ async def test_shared_daily_cap_validation_and_personal_route_422(
                 )
             assert exc_422_bad.value.status_code == 422
             assert exc_422_bad.value.detail["code"] == "invalid_budget_value"
+
+
+@pytest.mark.asyncio
+async def test_notional_daily_cap_team_defaults_by_member_tier_and_core_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Subscription notional daily cap defaults resolve per tier (external=200, internal=None in Everflow;
+    both None in core), personal cap takes precedence, clearing default makes it unlimited, and admin is unaffected."""
+    from src.dalton import access_tiers, settings as dalton_settings
+    from src.dalton.budget.team_defaults import NOTIONAL_CAP_UNSET
+
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    dalton_settings.get_dalton_config.cache_clear()
+
+    rows: dict[str, dict[str, Any]] = {}
+    notional_defaults: dict[str, Any] = {
+        "internal": NOTIONAL_CAP_UNSET,
+        "external": NOTIONAL_CAP_UNSET,
+    }
+    _fake_db(monkeypatch, rows, [Decimal("100")], notional_defaults=notional_defaults)
+
+    tiers = {
+        "u-ext": "external",
+        "u-ext-personal": "external",
+        "u-int": "internal",
+        "u-admin": "admin",
+        "u-admin-personal": "admin",
+    }
+
+    async def _get_tier(uid: str | None, *, conn: Any = None) -> str:
+        _ = conn
+        return tiers.get(str(uid or ""), "external")
+
+    monkeypatch.setattr(
+        access_tiers,
+        "get_user_tier",
+        create_autospec(access_tiers.get_user_tier, side_effect=_get_tier),
+    )
+
+    try:
+        # 1. Everflow initial defaults: external -> 200 (team_default), internal -> None (unlimited)
+        ext_cfg = await budget_service.resolve_user_budget_config(object(), "u-ext")
+        assert ext_cfg["notional_daily_cap_usd"] == Decimal("200")
+        assert ext_cfg["personal_notional_daily_cap_usd"] is None
+        assert ext_cfg["team_default_notional_daily_cap_usd"] == Decimal("200")
+        assert ext_cfg["notional_daily_cap_source"] == "team_default"
+        assert budget_service.is_notional_daily_cap_exhausted(
+            {
+                "notional_cap_usd": float(ext_cfg["notional_daily_cap_usd"]),
+                "subscription_notional_usd": 200.0,
+            }
+        )
+
+        int_cfg = await budget_service.resolve_user_budget_config(object(), "u-int")
+        assert int_cfg["notional_daily_cap_usd"] is None
+        assert int_cfg["notional_daily_cap_source"] is None
+
+        # 2. Personal value takes precedence over team default
+        rows["u-ext-personal"] = {"user_id": "u-ext-personal", "notional_daily_cap_usd": Decimal("50")}
+        ext_personal_cfg = await budget_service.resolve_user_budget_config(
+            object(), "u-ext-personal", include_team_default=True
+        )
+        assert ext_personal_cfg["notional_daily_cap_usd"] == Decimal("50")
+        assert ext_personal_cfg["personal_notional_daily_cap_usd"] == Decimal("50")
+        assert ext_personal_cfg["team_default_notional_daily_cap_usd"] == Decimal("200")
+        assert ext_personal_cfg["notional_daily_cap_source"] == "personal"
+
+        # 3. Admin is unaffected by internal/external defaults; personal cap still applies if explicitly set
+        admin_saved = await budget_service.save_budget_settings(
+            "u-admin",
+            internal_notional_daily_cap_usd=150.0,
+            include_company=True,
+        )
+        assert admin_saved["internal_notional_daily_cap_usd"] == 150.0
+        assert admin_saved["external_notional_daily_cap_usd"] == 200.0
+        assert admin_saved["team_default_notional_daily_cap_usd"] is None
+        assert admin_saved["notional_daily_cap_source"] is None
+
+        admin_cfg = await budget_service.resolve_user_budget_config(object(), "u-admin")
+        assert admin_cfg["notional_daily_cap_usd"] is None
+        assert admin_cfg["notional_daily_cap_source"] is None
+
+        rows["u-admin-personal"] = {"user_id": "u-admin-personal", "notional_daily_cap_usd": Decimal("300")}
+        admin_personal_cfg = await budget_service.resolve_user_budget_config(object(), "u-admin-personal")
+        assert admin_personal_cfg["notional_daily_cap_usd"] == Decimal("300")
+        assert admin_personal_cfg["notional_daily_cap_source"] == "personal"
+
+        # Internal member picks up the saved internal default (150)
+        int_after_set = await budget_service.resolve_user_budget_config(object(), "u-int")
+        assert int_after_set["notional_daily_cap_usd"] == Decimal("150")
+        assert int_after_set["notional_daily_cap_source"] == "team_default"
+
+        # Non-admin GET /budget exposes effective source & tier default without leaking admin team fields
+        ext_settings = await budget_service.get_budget_settings("u-ext", include_company=False)
+        assert ext_settings["notional_daily_cap_usd"] is None
+        assert ext_settings["team_default_notional_daily_cap_usd"] == 200.0
+        assert ext_settings["notional_daily_cap_source"] == "team_default"
+        assert "internal_notional_daily_cap_usd" not in ext_settings
+        assert "external_notional_daily_cap_usd" not in ext_settings
+
+        # 4. Clearing external/internal default to None makes them unlimited (overrides dalton.yaml 200)
+        cleared = await budget_service.save_budget_settings(
+            "u-admin",
+            internal_notional_daily_cap_usd=None,
+            external_notional_daily_cap_usd=None,
+            include_company=True,
+        )
+        assert cleared["internal_notional_daily_cap_usd"] is None
+        assert cleared["external_notional_daily_cap_usd"] is None
+
+        ext_unlimited = await budget_service.resolve_user_budget_config(object(), "u-ext")
+        assert ext_unlimited["notional_daily_cap_usd"] is None
+        assert ext_unlimited["notional_daily_cap_source"] is None
+        assert not budget_service.is_notional_daily_cap_exhausted(
+            {"notional_cap_usd": None, "subscription_notional_usd": 500.0}
+        )
+
+        int_unlimited = await budget_service.resolve_user_budget_config(object(), "u-int")
+        assert int_unlimited["notional_daily_cap_usd"] is None
+        assert int_unlimited["notional_daily_cap_source"] is None
+
+        # 5. Core profile (dalton.core.yaml): external YAML default is empty, internal has no YAML key
+        notional_defaults["internal"] = NOTIONAL_CAP_UNSET
+        notional_defaults["external"] = NOTIONAL_CAP_UNSET
+        monkeypatch.setenv("DALTON_PROFILE", "core")
+        dalton_settings.get_dalton_config.cache_clear()
+        core_budget = dalton_settings.get_dalton_settings().budget
+        assert not hasattr(core_budget, "default_internal_notional_daily_cap_usd")
+        assert core_budget.default_external_notional_daily_cap_usd is None
+
+        ext_core = await budget_service.resolve_user_budget_config(object(), "u-ext")
+        int_core = await budget_service.resolve_user_budget_config(object(), "u-int")
+        assert ext_core["notional_daily_cap_usd"] is None
+        assert int_core["notional_daily_cap_usd"] is None
+    finally:
+        dalton_settings.get_dalton_config.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_team_budget_save_is_atomic_on_validation_and_mid_tx_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Team budget save validates all fields before writing and commits all writes in one transaction.
+
+    Repro: clearing external notional cap + company unattended cash cap = 1_000_000 (overflow)
+    must fail with 422 without modifying external notional cap; a DB failure on the later write
+    inside the transaction must roll back earlier writes in the same transaction.
+    """
+    from src.dalton.budget.team_defaults import NOTIONAL_CAP_UNSET
+
+    rows: dict[str, dict[str, Any]] = {}
+    team_cap: list[Decimal | None] = [Decimal("100")]
+    notional_defaults: dict[str, Any] = {
+        "internal": NOTIONAL_CAP_UNSET,
+        "external": Decimal("200"),
+    }
+    tx_log = _fake_db(monkeypatch, rows, team_cap, notional_defaults=notional_defaults)
+
+    # 1. Repro: external_notional_daily_cap_usd=None + company_unattended_cash_daily_cap_usd=1_000_000
+    #    must fail up-front validation with 422 and never touch any stored field.
+    with ExitStack() as stack:
+        _patches(stack, catalog_admin=True)
+        stack.enter_context(
+            patch.object(dalton_router, "save_budget_settings", budget_service.save_budget_settings)
+        )
+        with pytest.raises(HTTPException) as exc_overflow:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest.model_validate(
+                    {
+                        "external_notional_daily_cap_usd": None,
+                        "company_unattended_cash_daily_cap_usd": 1_000_000,
+                    }
+                ),
+                "u-admin",
+                _request(),
+                _bearer(),
+            )
+    assert exc_overflow.value.status_code == 422
+    assert exc_overflow.value.detail["code"] == "budget_cap_too_large"
+    assert notional_defaults["external"] == Decimal("200")
+    assert tx_log["tx_entries"] == 0
+    assert tx_log["write_conns"] == []
+
+    # 2. All valid multi-field team save runs inside a single transaction on the same conn.
+    await budget_service.save_budget_settings(
+        "u-admin",
+        new_member_daily_cap_usd=80.0,
+        internal_notional_daily_cap_usd=120.0,
+        external_notional_daily_cap_usd=None,
+        company_unattended_cash_daily_cap_usd=15.0,
+        include_company=True,
+    )
+    assert tx_log["tx_entries"] == 1
+    assert tx_log["rollbacks"] == 0
+    used_conns = {entry[-1] for entry in tx_log["write_conns"]}
+    assert len(used_conns) == 1 and None not in used_conns
+    assert team_cap[0] == Decimal("80")
+    assert notional_defaults["internal"] == Decimal("120")
+    assert notional_defaults["external"] is None
+
+    # 3. A DB error on the company cash cap write mid-transaction rolls back the earlier notional write.
+    notional_defaults["external"] = Decimal("200")
+    tx_log["write_conns"].clear()
+
+    async def _failing_upsert(
+        user_id: Any,
+        daily_cap_usd: Any,
+        default_task_cap_usd: Any,
+        unattended_cash_daily_cap_usd: Any = budget_service._UNSET,
+        notional_daily_cap_usd: Any = budget_service._UNSET,
+        *,
+        conn: Any = None,
+    ) -> dict[str, Any]:
+        _ = (user_id, daily_cap_usd, default_task_cap_usd, unattended_cash_daily_cap_usd, notional_daily_cap_usd, conn)
+        raise RuntimeError("simulated DB failure")
+
+    budget_service.upsert_budget_config.side_effect = _failing_upsert
+    with pytest.raises(RuntimeError, match="simulated DB failure"):
+        await budget_service.save_budget_settings(
+            "u-admin",
+            external_notional_daily_cap_usd=None,
+            company_unattended_cash_daily_cap_usd=25.0,
+            include_company=True,
+        )
+    assert tx_log["rollbacks"] == 1
+    assert notional_defaults["external"] == Decimal("200")
+
+
+def test_yaml_budget_defaults_use_shared_normalize_daily_cap_usd() -> None:
+    """YAML budget defaults reuse normalize_daily_cap_usd so invalid/overflow/underflow values are rejected."""
+    from pydantic import ValidationError
+
+    from src.dalton.settings import DaltonBudgetDefaults
+
+    valid = DaltonBudgetDefaults(
+        default_daily_cap_usd=100,
+        default_external_notional_daily_cap_usd=200,
+        unattended_cash_daily_cap_usd=2.0,
+        company_unattended_cash_daily_cap_usd=10.0,
+    )
+    assert valid.default_daily_cap_usd == 100.0
+    assert valid.default_external_notional_daily_cap_usd == 200.0
+    assert valid.unattended_cash_daily_cap_usd == 2.0
+    assert valid.company_unattended_cash_daily_cap_usd == 10.0
+
+    for bad in (-1, 1_000_000, 0.0000004, True):
+        with pytest.raises(ValidationError):
+            DaltonBudgetDefaults(default_external_notional_daily_cap_usd=bad)
+        with pytest.raises(ValidationError):
+            DaltonBudgetDefaults(default_daily_cap_usd=bad)
+        with pytest.raises(ValidationError):
+            DaltonBudgetDefaults(unattended_cash_daily_cap_usd=bad)
+        with pytest.raises(ValidationError):
+            DaltonBudgetDefaults(company_unattended_cash_daily_cap_usd=bad)
+
+    for field in ("unattended_cash_daily_cap_usd", "company_unattended_cash_daily_cap_usd"):
+        with pytest.raises(ValidationError):
+            DaltonBudgetDefaults(**{field: None})
+
+
+@pytest.mark.asyncio
+async def test_team_notional_defaults_router_validation_and_save() -> None:
+    """Admin web session saves and clears team notional defaults; invalid values return 422."""
+    with ExitStack() as stack:
+        save = _patches(stack, catalog_admin=True)
+        out = await update_budget_endpoint(
+            BudgetSettingsUpdateRequest.model_validate(
+                {"internal_notional_daily_cap_usd": 120.0, "external_notional_daily_cap_usd": None}
+            ),
+            "u-1",
+            _request(),
+            _bearer(),
+        )
+    assert out == {"ok": True}
+    assert save.call_args.kwargs["internal_notional_daily_cap_usd"] == 120.0
+    assert save.call_args.kwargs["external_notional_daily_cap_usd"] is None
+
+    with ExitStack() as stack:
+        _patches(stack, catalog_admin=True)
+        stack.enter_context(
+            patch.object(dalton_router, "save_budget_settings", budget_service.save_budget_settings)
+        )
+        with pytest.raises(HTTPException) as exc_neg:
+            await update_budget_endpoint(
+                BudgetSettingsUpdateRequest(external_notional_daily_cap_usd=-5),
+                "u-1",
+                _request(),
+                _bearer(),
+            )
+        assert exc_neg.value.status_code == 422
+        assert exc_neg.value.detail["code"] == "invalid_budget_value"

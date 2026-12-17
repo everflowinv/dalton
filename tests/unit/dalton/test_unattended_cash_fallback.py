@@ -1144,7 +1144,6 @@ async def test_execution_summary_first_line_includes_model_and_charge_usd(
 @pytest.mark.asyncio
 async def test_cos_tool_dalton_system_jobs_reads_cash_fallback_cap_and_points_writes_to_settings():
     """Chief of Staff reads the cash fallback caps; a write request answers with the settings page location."""
-    from src.dalton.budget import service as budget_service
     from src.dalton.tools.director_tools import (
         CASH_CAP_SETTINGS_PAGE_MESSAGE,
         build_director_tools,
@@ -1167,10 +1166,6 @@ async def test_cos_tool_dalton_system_jobs_reads_cash_fallback_cap_and_points_wr
                 }
             ),
         ),
-        patch(
-            "src.dalton.budget.service.update_unattended_cash_daily_cap",
-            new=create_autospec(budget_service.update_unattended_cash_daily_cap),
-        ) as mock_update,
     ):
         got = json.loads(
             await sys_jobs.ainvoke(
@@ -1192,7 +1187,6 @@ async def test_cos_tool_dalton_system_jobs_reads_cash_fallback_cap_and_points_wr
         assert refused["ok"] is False
         assert refused["error"] == "settings_page_only"
         assert "设置 → 用量与预算" in refused["message"]
-        mock_update.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1894,6 +1888,9 @@ async def test_get_budget_settings_exposes_unattended_cash_fallback_enabled_flag
         "personal_daily_cap_usd": Decimal("100.00"),
         "team_default_daily_cap_usd": Decimal("100.00"),
         "notional_daily_cap_usd": None,
+        "personal_notional_daily_cap_usd": None,
+        "team_default_notional_daily_cap_usd": None,
+        "notional_daily_cap_source": None,
         "default_task_cap_usd": None,
         "unattended_cash_daily_cap_usd": Decimal("2.00"),
         "timezone": "Asia/Shanghai",

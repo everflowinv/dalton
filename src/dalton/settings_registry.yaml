@@ -970,6 +970,17 @@ settings:
     route_fields:
       - new_member_daily_cap_usd
 
+  - key: dalton.budget.notional_daily_cap_defaults
+    stored_in: deployment_settings（DALTON_BUDGET_INTERNAL_NOTIONAL_DAILY_CAP_USD / DALTON_BUDGET_EXTERNAL_NOTIONAL_DAILY_CAP_USD；内部未保存时默认不限，外部未保存时用 src/dalton/dalton.yaml budget.default_external_notional_daily_cap_usd，删空表示不限）
+    web_entry: 设置 → 团队管理 → 成员与权限 → 团队预算 → 内部成员 / 外部成员默认订阅每日上限（仅管理员可见；单人 OSS 模式位于 设置 → 用量与预算 → 团队预算）
+    cos: excluded:涉及团队花费上限，由管理员在设置页修改
+    profiles: [everflow, core]
+    routes:
+      - PUT /api/v1/dalton/budget
+    route_fields:
+      - internal_notional_daily_cap_usd
+      - external_notional_daily_cap_usd
+
   - key: dalton.budget.task_caps
     stored_in: dalton_budget_task_caps（scope_kind / scope_id / cap_usd）
     web_entry: 设置 → 用量与预算 → 个人每日美元预算 → 按工作区覆盖单任务上限

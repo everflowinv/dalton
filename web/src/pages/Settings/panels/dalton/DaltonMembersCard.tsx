@@ -687,10 +687,26 @@ export function DaltonMembersCard({
                         amount: formatSpendUsd(teamDefaultCap, locale),
                       })
                     : '—';
-              const subLimitSummary =
-                member.notional_daily_cap_usd != null
-                  ? formatSpendUsd(member.notional_daily_cap_usd, locale)
-                  : t('settings:dalton.members.limitUnlimited');
+              const subLimitSummary = membersQuery.isFetching
+                ? t('dalton.common.loading')
+                : member.effective_notional_daily_cap_usd === undefined
+                  ? t('settings:dalton.members.limitUnknown')
+                  : member.effective_notional_daily_cap_usd != null
+                    ? member.notional_daily_cap_source === 'team_default'
+                      ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+                          amount: formatSpendUsd(member.effective_notional_daily_cap_usd, locale),
+                        })
+                      : formatSpendUsd(member.effective_notional_daily_cap_usd, locale)
+                    : t('settings:dalton.members.limitUnlimited');
+              const subCapPlaceholder = membersQuery.isFetching
+                ? t('dalton.common.loading')
+                : member.team_default_notional_daily_cap_usd === undefined
+                  ? t('settings:dalton.members.limitUnknown')
+                  : member.team_default_notional_daily_cap_usd != null
+                    ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+                        amount: formatSpendUsd(member.team_default_notional_daily_cap_usd, locale),
+                      })
+                    : t('settings:dalton.members.limitUnlimited');
               const removeDisabledReason = getRemoveDisabledReason(member);
               const removeDisabled = !canWrite || isMutating || Boolean(removeDisabledReason);
               return (
@@ -885,7 +901,7 @@ export function DaltonMembersCard({
                               min="0"
                               step="0.5"
                               disabled={!canWrite || isMutating}
-                              placeholder={t('settings:dalton.members.limitUnlimited')}
+                              placeholder={subCapPlaceholder}
                               value={isLimitsExpanded ? limitSubInput : ''}
                               onChange={(e) => {
                                 setLimitSubInput(e.target.value);

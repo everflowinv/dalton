@@ -84,9 +84,24 @@ class DaltonBudgetDefaults(BaseModel):
     """Default parameters for LocalBudgetPort (P0.8)."""
 
     default_daily_cap_usd: float | None = None
+    default_external_notional_daily_cap_usd: float | None = None
     default_task_cap_usd: float | None = None
-    unattended_cash_daily_cap_usd: float = Field(default=2.00, ge=0)
-    company_unattended_cash_daily_cap_usd: float = Field(default=10.00, ge=0)
+    unattended_cash_daily_cap_usd: float = 2.00
+    company_unattended_cash_daily_cap_usd: float = 10.00
+
+    @field_validator(
+        "default_daily_cap_usd",
+        "default_external_notional_daily_cap_usd",
+        "unattended_cash_daily_cap_usd",
+        "company_unattended_cash_daily_cap_usd",
+        mode="before",
+    )
+    @classmethod
+    def _validate_daily_cap_default(cls, v: Any, info: Any) -> float | None:
+        from src.dalton.budget_constants import normalize_daily_cap_usd
+
+        normalized = normalize_daily_cap_usd(v, field_name=str(info.field_name))
+        return None if normalized is None else float(normalized)
 
 
 class DaltonKnowledgeConfig(BaseModel):
@@ -440,6 +455,8 @@ def _merge_dalton_yaml(
     for key, value in overlay.items():
         cur_path = (*path, key)
         if value is None:
+            if not isinstance(merged.get(key), dict):
+                merged[key] = None
             continue
         if cur_path == ("models", "probe_models") and isinstance(value, dict):
             merged[key] = dict(value)

@@ -152,6 +152,9 @@ const SAMPLE_MEMBERS: DaltonMemberItem[] = [
     granted_by: 'env_import',
     updated_at: '2026-12-01T08:00:00Z',
     is_credential_holder: true,
+    effective_notional_daily_cap_usd: null,
+    team_default_notional_daily_cap_usd: null,
+    notional_daily_cap_source: null,
   },
   {
     user_id: 'u-int-1',
@@ -162,6 +165,9 @@ const SAMPLE_MEMBERS: DaltonMemberItem[] = [
     granted_by: 'u-admin-1',
     updated_at: '2026-12-02T09:00:00Z',
     is_credential_holder: false,
+    effective_notional_daily_cap_usd: null,
+    team_default_notional_daily_cap_usd: null,
+    notional_daily_cap_source: null,
   },
 ];
 
@@ -729,6 +735,8 @@ describe('DaltonMembersCard', () => {
           ...SAMPLE_MEMBERS[1],
           daily_cap_usd: 20,
           notional_daily_cap_usd: 50,
+          effective_notional_daily_cap_usd: 50,
+          notional_daily_cap_source: 'personal',
         },
       ],
       removed_members: [],
@@ -822,6 +830,8 @@ describe('DaltonMembersCard', () => {
           ...SAMPLE_MEMBERS[1],
           daily_cap_usd: 20,
           notional_daily_cap_usd: 50,
+          effective_notional_daily_cap_usd: 50,
+          notional_daily_cap_source: 'personal',
         },
       ],
       removed_members: [],
@@ -871,6 +881,8 @@ describe('DaltonMembersCard', () => {
           ...SAMPLE_MEMBERS[1],
           daily_cap_usd: 20,
           notional_daily_cap_usd: 50,
+          effective_notional_daily_cap_usd: 50,
+          notional_daily_cap_source: 'personal',
         },
       ],
       removed_members: [],
@@ -960,6 +972,8 @@ describe('DaltonMembersCard', () => {
           ...SAMPLE_MEMBERS[1],
           daily_cap_usd: 0.001,
           notional_daily_cap_usd: 0.005,
+          effective_notional_daily_cap_usd: 0.005,
+          notional_daily_cap_source: 'personal',
         },
       ],
       removed_members: [],
@@ -1084,5 +1098,124 @@ describe('DaltonMembersCard', () => {
     expect(membersEntry).toBeDefined();
     expect(membersEntry?.keywords).toContain('每日限额');
     expect(membersEntry?.keywords).toContain('subscription quota');
+  });
+
+  it('displays backend-resolved notional defaults on member rows and shows unknown instead of unlimited when unresolved', async () => {
+    // Even if /budget fails, member effective notional caps come from /members (no frontend re-derivation).
+    h.fetchBudget.mockRejectedValue(new Error('budget unavailable'));
+    h.fetchMembers.mockResolvedValue({
+      members: [
+        {
+          user_id: 'u-ext-1',
+          name: 'Carol Guest',
+          email: 'carol@example.test',
+          display_name: 'Carol Guest',
+          tier: 'external',
+          granted_by: 'u-admin-1',
+          updated_at: '2026-12-03T09:00:00Z',
+          is_credential_holder: false,
+          daily_cap_usd: 30,
+          notional_daily_cap_usd: null,
+          effective_notional_daily_cap_usd: 200,
+          team_default_notional_daily_cap_usd: 200,
+          notional_daily_cap_source: 'team_default',
+        },
+        {
+          user_id: 'u-unresolved-1',
+          name: 'Dave Legacy',
+          email: 'dave@example.test',
+          display_name: 'Dave Legacy',
+          tier: 'external',
+          granted_by: 'u-admin-1',
+          updated_at: '2026-12-03T09:00:00Z',
+          is_credential_holder: false,
+          daily_cap_usd: 15,
+          notional_daily_cap_usd: null,
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+
+    renderCard();
+
+    // Backend-resolved external member shows team default $200 in summary and placeholder.
+    expect(
+      await screen.findByTestId('dalton-member-limits-summary-u-ext-1'),
+    ).toHaveTextContent(
+      `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:settings:dalton.budget.dailyCapPlaceholderTeam:${formatSpendUsd(200, 'zh-CN')}`,
+    );
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-ext-1'));
+    const extSubInput = screen.getByTestId('dalton-member-sub-cap-u-ext-1') as HTMLInputElement;
+    expect(extSubInput.placeholder).toBe(
+      `settings:dalton.budget.dailyCapPlaceholderTeam:${formatSpendUsd(200, 'zh-CN')}`,
+    );
+
+    // Unresolved notional fields show limitUnknown instead of limitUnlimited.
+    expect(screen.getByTestId('dalton-member-limits-summary-u-unresolved-1')).toHaveTextContent(
+      `settings:dalton.members.limitsSummary:${formatSpendUsd(15, 'zh-CN')}:settings:dalton.members.limitUnknown`,
+    );
+    expect(
+      screen.getByTestId('dalton-member-limits-summary-u-unresolved-1'),
+    ).not.toHaveTextContent('limitUnlimited');
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-unresolved-1'));
+    const unresolvedSubInput = screen.getByTestId(
+      'dalton-member-sub-cap-u-unresolved-1',
+    ) as HTMLInputElement;
+    expect(unresolvedSubInput.placeholder).toBe('settings:dalton.members.limitUnknown');
+    expect(unresolvedSubInput.placeholder).not.toBe('settings:dalton.members.limitUnlimited');
+
+    // During a background refetch (e.g. after team budget save), show loading instead of stale cached values.
+    let resolveRefetch!: (value: DaltonMembersListResponse) => void;
+    h.fetchMembers.mockImplementationOnce(
+      () =>
+        new Promise<DaltonMembersListResponse>((resolve) => {
+          resolveRefetch = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId('dalton-member-limits-toggle-u-ext-1'));
+    fireEvent.click(screen.getByTestId('dalton-members-refresh'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dalton-member-limits-summary-u-ext-1')).toHaveTextContent(
+        `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:dalton.common.loading`,
+      );
+    });
+    expect(screen.getByTestId('dalton-member-limits-summary-u-ext-1')).not.toHaveTextContent(
+      formatSpendUsd(200, 'zh-CN'),
+    );
+    expect(
+      (screen.getByTestId('dalton-member-sub-cap-u-ext-1') as HTMLInputElement).placeholder,
+    ).toBe('dalton.common.loading');
+
+    resolveRefetch({
+      members: [
+        {
+          user_id: 'u-ext-1',
+          name: 'Carol Guest',
+          email: 'carol@example.test',
+          display_name: 'Carol Guest',
+          tier: 'external',
+          granted_by: 'u-admin-1',
+          updated_at: '2026-12-03T09:00:00Z',
+          is_credential_holder: false,
+          daily_cap_usd: 30,
+          notional_daily_cap_usd: null,
+          effective_notional_daily_cap_usd: 150,
+          team_default_notional_daily_cap_usd: 150,
+          notional_daily_cap_source: 'team_default',
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dalton-member-limits-summary-u-ext-1')).toHaveTextContent(
+        `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:settings:dalton.budget.dailyCapPlaceholderTeam:${formatSpendUsd(150, 'zh-CN')}`,
+      );
+    });
   });
 });

@@ -9,7 +9,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
+from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD, _UNSET
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,6 @@ async def acquire_budget_advisory_lock(conn: Any, user_id: str, budget_day: date
     async with conn.cursor() as cur:
         await cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lock_key,))
 
-
-_UNSET = object()
 
 
 async def fetch_budget_config(conn: Any, user_id: str) -> dict[str, Any] | None:

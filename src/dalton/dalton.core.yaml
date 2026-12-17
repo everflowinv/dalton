@@ -41,6 +41,7 @@ models:
     gemini: "gemini-4-neon"
 
 budget:
+  default_external_notional_daily_cap_usd: null
   unattended_cash_daily_cap_usd: 2.00
   company_unattended_cash_daily_cap_usd: 10.00
 

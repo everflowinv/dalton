@@ -86,9 +86,11 @@ class BudgetSettingsUpdateRequest(BaseModel):
     daily_cap_usd: Any = None
     notional_daily_cap_usd: Any = None
     default_task_cap_usd: float | None = Field(default=None, gt=0.0)
-    unattended_cash_daily_cap_usd: float | None = Field(default=None, ge=0.0)
-    company_unattended_cash_daily_cap_usd: float | None = Field(default=None, ge=0.0)
-    new_member_daily_cap_usd: float | None = Field(default=None, ge=0.0)
+    unattended_cash_daily_cap_usd: Any = None
+    company_unattended_cash_daily_cap_usd: Any = None
+    new_member_daily_cap_usd: Any = None
+    internal_notional_daily_cap_usd: Any = None
+    external_notional_daily_cap_usd: Any = None
 
 
 class TaskCapUpdateRequest(BaseModel):
@@ -985,7 +987,12 @@ async def update_budget_endpoint(
     # Team fields are written only from an administrator's web session, checked
     # live (not the cached role); service and CLI callers are refused. In the
     # single-user loopback mode the local owner's own requests write them.
-    if fields_set & {"company_unattended_cash_daily_cap_usd", "new_member_daily_cap_usd"}:
+    if fields_set & {
+        "company_unattended_cash_daily_cap_usd",
+        "new_member_daily_cap_usd",
+        "internal_notional_daily_cap_usd",
+        "external_notional_daily_cap_usd",
+    }:
         if is_dalton_single_user_oss_mode():
             refuse_non_web_session(request, credentials)
         else:
@@ -998,6 +1005,16 @@ async def update_budget_endpoint(
     new_member_cap_arg: Any = (
         body.new_member_daily_cap_usd
         if "new_member_daily_cap_usd" in fields_set
+        else _UNSET
+    )
+    internal_notional_cap_arg: Any = (
+        body.internal_notional_daily_cap_usd
+        if "internal_notional_daily_cap_usd" in fields_set
+        else _UNSET
+    )
+    external_notional_cap_arg: Any = (
+        body.external_notional_daily_cap_usd
+        if "external_notional_daily_cap_usd" in fields_set
         else _UNSET
     )
 
@@ -1022,6 +1039,8 @@ async def update_budget_endpoint(
             unattended_cash_daily_cap_usd=ucash_arg,
             company_unattended_cash_daily_cap_usd=company_ucash_arg,
             new_member_daily_cap_usd=new_member_cap_arg,
+            internal_notional_daily_cap_usd=internal_notional_cap_arg,
+            external_notional_daily_cap_usd=external_notional_cap_arg,
             include_company=caller_is_admin,
         )
     except HTTPException:
@@ -3449,11 +3468,13 @@ async def list_members_endpoint(
 ) -> JSONResponse:
     """List team members with their role tier, grantor, updated_at, holder flag, and active removals."""
     _ = admin_user_id
+    from src.dalton.budget.service import enrich_member_notional_caps
     from src.dalton.budget_constants import BUDGET_ADMISSION_FLOOR_USD
     from src.dalton.database import member_removals as member_removals_db
     from src.dalton.database import members as members_db
 
     members = await members_db.list_members_with_roles()
+    members = await enrich_member_notional_caps(members)
     active_removals = await member_removals_db.list_active_member_removals()
     removed_members = [
         _format_removed_member_row(row)
@@ -3574,6 +3595,11 @@ async def update_member_tier_endpoint(
                     )
                 ),
             }
+        from src.dalton.budget.service import enrich_member_notional_caps
+
+        [member_payload] = await enrich_member_notional_caps(
+            [member_payload], conn=conn
+        )
 
     await auth_roles._notify_roles_changed(target_uid, publish=True)
     return JSONResponse(
@@ -3673,6 +3699,11 @@ async def update_member_budget_endpoint(
                 }
             else:
                 member_payload = dict(existing)
+        from src.dalton.budget.service import enrich_member_notional_caps
+
+        [member_payload] = await enrich_member_notional_caps(
+            [member_payload], conn=conn
+        )
 
     return JSONResponse(
         status_code=200,

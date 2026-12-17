@@ -241,16 +241,28 @@ export function DaltonBudgetCard() {
     settings?.team_default_daily_cap_usd ?? settings?.new_member_daily_cap_usd ?? null;
   const capCount =
     today?.cap_usd ?? settings?.daily_cap_usd ?? teamDefaultCap ?? 0;
+  const teamDefaultNotionalCap =
+    settings?.team_default_notional_daily_cap_usd ?? null;
   const notionalCapCount =
     today && today.notional_cap_usd !== undefined
       ? today.notional_cap_usd
-      : (settings?.notional_daily_cap_usd ?? null);
+      : (settings?.notional_daily_cap_usd ?? teamDefaultNotionalCap ?? null);
+  const notionalCapSource =
+    today && today.notional_cap_source !== undefined
+      ? today.notional_cap_source
+      : (settings?.notional_daily_cap_source ?? null);
   const dailyCapPlaceholder =
     teamDefaultCap != null
       ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
           amount: formatSpendUsd(teamDefaultCap, locale),
         })
       : '—';
+  const notionalCapPlaceholder =
+    teamDefaultNotionalCap != null
+      ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+          amount: formatSpendUsd(teamDefaultNotionalCap, locale),
+        })
+      : t('settings:dalton.members.limitUnlimited');
   const isExplicitZeroDailyCap = isExplicitZeroInput(dailyCapInput);
   const isExplicitZeroNotionalCap = isExplicitZeroInput(notionalDailyCapInput);
   const gateOffMessageKey = isSingleUserOss
@@ -313,6 +325,12 @@ export function DaltonBudgetCard() {
                     ? formatSpendUsd(notionalCapCount, locale)
                     : t('settings:dalton.members.limitUnlimited')
                 }`,
+                hint:
+                  notionalCapCount != null && notionalCapSource === 'team_default'
+                    ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
+                        amount: formatSpendUsd(notionalCapCount, locale),
+                      })
+                    : undefined,
               },
             ]}
           />
@@ -391,7 +409,7 @@ export function DaltonBudgetCard() {
                       type="number"
                       min="0"
                       step="0.5"
-                      placeholder={t('settings:dalton.members.limitUnlimited')}
+                      placeholder={notionalCapPlaceholder}
                       value={notionalDailyCapInput}
                       onChange={(e) => {
                         setNotionalDailyCapInput(e.target.value);

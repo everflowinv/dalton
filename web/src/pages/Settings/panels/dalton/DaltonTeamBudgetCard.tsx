@@ -4,9 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   canShowDaltonTeamBudgetCard,
+  diffOptionalCapUpdates,
   isBudgetGateOff,
   isExplicitZeroInput,
+  parseOptionalNonNegativeCapInput,
   resolveBudgetSaveErrorKey,
+  selectGateAwareWarningKey,
 } from '@/lib/dalton/budgetSettings';
 import { SettingRow } from '@/pages/Settings/components/SettingsLayout';
 import {
@@ -41,10 +44,14 @@ export function DaltonTeamBudgetCard({
   const [companyUnattendedCashCapInput, setCompanyUnattendedCashCapInput] = useState('');
   const [companyUnattendedCashCapDirty, setCompanyUnattendedCashCapDirty] = useState(false);
   const [newMemberCapInput, setNewMemberCapInput] = useState('');
+  const [internalNotionalCapInput, setInternalNotionalCapInput] = useState('');
+  const [externalNotionalCapInput, setExternalNotionalCapInput] = useState('');
   const [budgetSaved, setBudgetSaved] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
 
   const newMemberCapInputRef = useRef<HTMLInputElement>(null);
+  const internalNotionalCapInputRef = useRef<HTMLInputElement>(null);
+  const externalNotionalCapInputRef = useRef<HTMLInputElement>(null);
   const companyUnattendedCashCapInputRef = useRef<HTMLInputElement>(null);
 
   const settings = budgetQuery.data;
@@ -64,6 +71,16 @@ export function DaltonTeamBudgetCard({
     setNewMemberCapInput(
       loaded.new_member_daily_cap_usd != null ? String(loaded.new_member_daily_cap_usd) : '',
     );
+    setInternalNotionalCapInput(
+      loaded.internal_notional_daily_cap_usd != null
+        ? String(loaded.internal_notional_daily_cap_usd)
+        : '',
+    );
+    setExternalNotionalCapInput(
+      loaded.external_notional_daily_cap_usd != null
+        ? String(loaded.external_notional_daily_cap_usd)
+        : '',
+    );
     setCompanyUnattendedCashCapDirty(false);
   }, []);
 
@@ -75,13 +92,24 @@ export function DaltonTeamBudgetCard({
   const showCompanyCashCap =
     cashFallbackEnabled &&
     (allowed || settings?.company_unattended_cash_daily_cap_usd !== undefined);
-  // The backend returns the team value to admins only.
+  // The backend returns the team values to admins only.
   const showNewMemberCap = settings?.new_member_daily_cap_usd !== undefined;
+  const showInternalNotionalCap = settings?.internal_notional_daily_cap_usd !== undefined;
+  const showExternalNotionalCap = settings?.external_notional_daily_cap_usd !== undefined;
   const isExplicitZeroNewMemberCap = isExplicitZeroInput(newMemberCapInput);
+  const isExplicitZeroInternalNotionalCap = isExplicitZeroInput(internalNotionalCapInput);
+  const isExplicitZeroExternalNotionalCap = isExplicitZeroInput(externalNotionalCapInput);
   const gateOff = isBudgetGateOff(settings);
 
   if (!allowed) return null;
-  if (!budgetQuery.isLoading && !budgetQuery.isError && !showCompanyCashCap && !showNewMemberCap) {
+  if (
+    !budgetQuery.isLoading &&
+    !budgetQuery.isError &&
+    !showCompanyCashCap &&
+    !showNewMemberCap &&
+    !showInternalNotionalCap &&
+    !showExternalNotionalCap
+  ) {
     return null;
   }
 
@@ -90,10 +118,6 @@ export function DaltonTeamBudgetCard({
     setBudgetError(null);
     const baseline = baselineRef.current;
 
-    if (showNewMemberCap && newMemberCapInputRef.current?.validity?.badInput) {
-      setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
-      return;
-    }
     if (
       cashFallbackEnabled &&
       showCompanyCashCap &&
@@ -121,30 +145,51 @@ export function DaltonTeamBudgetCard({
       }
     }
 
-    let parsedNewMemberCap: number | null | undefined;
-    if (showNewMemberCap) {
-      const trimmed = newMemberCapInput.trim();
-      let n: number | null = null;
-      if (trimmed !== '') {
-        n = Number(trimmed);
-        if (!Number.isFinite(n) || n < 0) {
-          setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
-          return;
-        }
+    const optionalFields: Array<
+      [
+        'new_member_daily_cap_usd' | 'internal_notional_daily_cap_usd' | 'external_notional_daily_cap_usd',
+        boolean,
+        string,
+        HTMLInputElement | null,
+      ]
+    > = [
+      ['new_member_daily_cap_usd', showNewMemberCap, newMemberCapInput, newMemberCapInputRef.current],
+      [
+        'internal_notional_daily_cap_usd',
+        showInternalNotionalCap,
+        internalNotionalCapInput,
+        internalNotionalCapInputRef.current,
+      ],
+      [
+        'external_notional_daily_cap_usd',
+        showExternalNotionalCap,
+        externalNotionalCapInput,
+        externalNotionalCapInputRef.current,
+      ],
+    ];
+    const parsedOptional: Partial<
+      Record<
+        'new_member_daily_cap_usd' | 'internal_notional_daily_cap_usd' | 'external_notional_daily_cap_usd',
+        number | null
+      >
+    > = {};
+    for (const [field, visible, raw, inputEl] of optionalFields) {
+      if (!visible) continue;
+      const parsed = parseOptionalNonNegativeCapInput(raw, inputEl?.validity?.badInput);
+      if (!parsed.ok) {
+        setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
+        return;
       }
-      if (n !== (baseline?.new_member_daily_cap_usd ?? null)) {
-        parsedNewMemberCap = n;
-      }
+      parsedOptional[field] = parsed.value;
     }
+    const optionalPatch = diffOptionalCapUpdates(parsedOptional, baseline);
 
     try {
       const saved = await updateBudget.mutateAsync({
         ...(parsedCompanyUnattendedCashCap !== undefined
           ? { company_unattended_cash_daily_cap_usd: parsedCompanyUnattendedCashCap }
           : {}),
-        ...(parsedNewMemberCap !== undefined
-          ? { new_member_daily_cap_usd: parsedNewMemberCap }
-          : {}),
+        ...optionalPatch,
       });
       applySettings(saved);
       setBudgetSaved(true);
@@ -216,6 +261,92 @@ export function DaltonTeamBudgetCard({
                       {gateOff
                         ? t('settings:dalton.budget.newMemberDailyCapZeroWarningGateOff')
                         : t('settings:dalton.budget.newMemberDailyCapZeroWarning')}
+                    </DaltonInlineNotice>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {showInternalNotionalCap && (
+              <div>
+                <SettingRow
+                  id="dalton-budget-internal-notional-cap"
+                  label={t('settings:dalton.budget.internalNotionalDailyCapLabel')}
+                  description={t('settings:dalton.budget.internalNotionalDailyCapHint')}
+                  htmlFor="dalton-budget-internal-notional-cap-input"
+                >
+                  <Input
+                    ref={internalNotionalCapInputRef}
+                    id="dalton-budget-internal-notional-cap-input"
+                    data-testid="dalton-budget-internal-notional-cap-input"
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder={t('settings:dalton.members.limitUnlimited')}
+                    value={internalNotionalCapInput}
+                    onChange={(e) => {
+                      setInternalNotionalCapInput(e.target.value);
+                      setBudgetSaved(false);
+                    }}
+                    className="w-full md:w-44 h-9 md:h-8 text-xs tabular-nums"
+                  />
+                </SettingRow>
+                {isExplicitZeroInternalNotionalCap && (
+                  <div className="px-4 pb-3">
+                    <DaltonInlineNotice
+                      tone="warning"
+                      testId="dalton-budget-internal-notional-cap-zero-warning"
+                    >
+                      {t(
+                        selectGateAwareWarningKey(
+                          gateOff,
+                          'settings:dalton.budget.teamNotionalDailyCapZeroWarning',
+                          'settings:dalton.budget.teamNotionalDailyCapZeroWarningGateOff',
+                        ),
+                      )}
+                    </DaltonInlineNotice>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {showExternalNotionalCap && (
+              <div>
+                <SettingRow
+                  id="dalton-budget-external-notional-cap"
+                  label={t('settings:dalton.budget.externalNotionalDailyCapLabel')}
+                  description={t('settings:dalton.budget.externalNotionalDailyCapHint')}
+                  htmlFor="dalton-budget-external-notional-cap-input"
+                >
+                  <Input
+                    ref={externalNotionalCapInputRef}
+                    id="dalton-budget-external-notional-cap-input"
+                    data-testid="dalton-budget-external-notional-cap-input"
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder={t('settings:dalton.members.limitUnlimited')}
+                    value={externalNotionalCapInput}
+                    onChange={(e) => {
+                      setExternalNotionalCapInput(e.target.value);
+                      setBudgetSaved(false);
+                    }}
+                    className="w-full md:w-44 h-9 md:h-8 text-xs tabular-nums"
+                  />
+                </SettingRow>
+                {isExplicitZeroExternalNotionalCap && (
+                  <div className="px-4 pb-3">
+                    <DaltonInlineNotice
+                      tone="warning"
+                      testId="dalton-budget-external-notional-cap-zero-warning"
+                    >
+                      {t(
+                        selectGateAwareWarningKey(
+                          gateOff,
+                          'settings:dalton.budget.teamNotionalDailyCapZeroWarning',
+                          'settings:dalton.budget.teamNotionalDailyCapZeroWarningGateOff',
+                        ),
+                      )}
                     </DaltonInlineNotice>
                   </div>
                 )}
