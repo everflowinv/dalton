@@ -737,6 +737,12 @@ class FederatedResearchConnector:
             }
             if batch.get("reason") or batch.get("error"):
                 st_entry["reason"] = str(batch.get("reason") or batch.get("error"))
+            if batch.get("error_code"):
+                st_entry["error_code"] = str(batch["error_code"])
+            if isinstance(batch.get("retryable"), bool):
+                st_entry["retryable"] = batch["retryable"]
+            if isinstance(batch.get("quota"), Mapping):
+                st_entry["quota"] = dict(batch["quota"])
             if batch.get("warnings"):
                 st_entry["warnings"] = list(batch["warnings"])
             source_status_map[src] = st_entry
@@ -774,13 +780,20 @@ class FederatedResearchConnector:
         extra_blocks: list[dict[str, Any]] = []
         for src in top_level_sources:
             blk = outcomes[src]
+            blk_reason = blk.get("reason") or blk.get("error")
             src_block: dict[str, Any] = {
                 "ok": bool(blk.get("ok")),
                 "status": str(blk.get("status") or ("ok" if blk.get("ok") else "error")),
                 "count": int(blk.get("count") if blk.get("count") is not None else len(blk.get("results") or [])),
                 "results": list(blk.get("results") or []),
-                **({"reason": str(blk.get("reason"))} if blk.get("reason") else {}),
+                **({"reason": str(blk_reason)} if blk_reason else {}),
             }
+            if blk.get("error_code"):
+                src_block["error_code"] = str(blk["error_code"])
+            if isinstance(blk.get("retryable"), bool):
+                src_block["retryable"] = blk["retryable"]
+            if isinstance(blk.get("quota"), Mapping):
+                src_block["quota"] = dict(blk["quota"])
             for page_key in ("cursor", "has_more", "total_upstream"):
                 if page_key in blk:
                     src_block[page_key] = blk[page_key]

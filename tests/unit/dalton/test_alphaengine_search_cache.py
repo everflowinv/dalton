@@ -1474,3 +1474,92 @@ async def test_p2_v4_key_normalization_and_v3_dual_read_write_back(
             CURRENT_CALLER_IDENTITY.reset(caller_tok)
     finally:
         connector.release_owner_lock()
+
+
+def test_user_daily_search_quota_ledger_beijing_rollover_and_14d_cleanup(tmp_path: Path) -> None:
+    """`ae_user_daily_search_quota` enforces limits atomically, rolls over at 00:00 CST, and prunes >14d rows."""
+    import sqlite3
+    from datetime import datetime, timezone
+
+    db_path = tmp_path / "quota_ledger.sqlite"
+    # 2026-12-17 23:59:59 Asia/Shanghai == 2026-12-17 15:59:59 UTC
+    ts_before_midnight = datetime(2026, 12, 17, 15, 59, 59, tzinfo=timezone.utc).timestamp()
+    # 2026-12-18 00:00:00 Asia/Shanghai == 2026-12-17 16:00:00 UTC
+    ts_after_midnight = datetime(2026, 12, 17, 16, 0, 0, tzinfo=timezone.utc).timestamp()
+
+    clock = [ts_before_midnight]
+    cache = ae_cache.AlphaEngineSearchCache(db_path, now_fn=lambda: clock[0])
+    assert cache.initialize_sync() is True
+
+    # Limit = 2: first two allowed, third denied
+    r1 = cache.try_consume_user_search_quota_sync("u1", limit=2)
+    r2 = cache.try_consume_user_search_quota_sync("u1", limit=2)
+    r3 = cache.try_consume_user_search_quota_sync("u1", limit=2)
+    assert (r1.allowed, r1.used, r1.beijing_date) == (True, 1, "2026-12-17")
+    assert (r2.allowed, r2.used, r2.beijing_date) == (True, 2, "2026-12-17")
+    assert (r3.allowed, r3.used, r3.beijing_date) == (False, 2, "2026-12-17")
+
+    # Limit = 0 (paused): denied immediately without incrementing
+    r_zero = cache.try_consume_user_search_quota_sync("u2", limit=0)
+    assert (r_zero.allowed, r_zero.used, r_zero.limit) == (False, 0, 0)
+
+    # Limit = None (unlimited): always allowed and records usage
+    r_unlim = cache.try_consume_user_search_quota_sync("u1", limit=None)
+    assert (r_unlim.allowed, r_unlim.used, r_unlim.limit) == (True, 3, None)
+
+    # Crossing Beijing midnight resets to 2026-12-18
+    clock[0] = ts_after_midnight
+    r_next_day = cache.try_consume_user_search_quota_sync("u1", limit=2)
+    assert (r_next_day.allowed, r_next_day.used, r_next_day.beijing_date) == (True, 1, "2026-12-18")
+
+    # Seed a 15-day-old row (2026-12-03) and a 14-day-old row (2026-12-04) relative to 2026-12-18
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO ae_user_daily_search_quota (beijing_date, user_id, used_count, updated_at) VALUES (?, ?, ?, ?)",
+            ("2026-12-03", "old-user", 9, ts_after_midnight - 15 * 86400),
+        )
+        conn.execute(
+            "INSERT INTO ae_user_daily_search_quota (beijing_date, user_id, used_count, updated_at) VALUES (?, ?, ?, ?)",
+            ("2026-12-04", "keep-user", 4, ts_after_midnight - 14 * 86400),
+        )
+        conn.commit()
+
+    # Existing cleanup path (`initialize_sync` -> `_cleanup_conn`) removes rows older than 14 days
+    assert cache.initialize_sync() is True
+    with sqlite3.connect(str(db_path)) as conn:
+        dates = {
+            row[0]
+            for row in conn.execute(
+                "SELECT beijing_date FROM ae_user_daily_search_quota"
+            ).fetchall()
+        }
+    assert "2026-12-03" not in dates
+    assert {"2026-12-04", "2026-12-17", "2026-12-18"}.issubset(dates)
+
+    # Beijing date is sampled AFTER acquiring the lock / BEGIN IMMEDIATE:
+    # if a thread starts waiting before midnight and enters after midnight, it gets the new day.
+    clock[0] = ts_before_midnight
+    # Exhaust 2026-12-17 for u-waiter
+    assert cache.try_consume_user_search_quota_sync("u-waiter", limit=1).allowed is True
+    assert cache.try_consume_user_search_quota_sync("u-waiter", limit=1).allowed is False
+
+    result_box: list[ae_cache.QuotaConsumeResult] = []
+    started = threading.Event()
+
+    def _waiter() -> None:
+        started.set()
+        result_box.append(cache.try_consume_user_search_quota_sync("u-waiter", limit=1))
+
+    with cache._lock:
+        t = threading.Thread(target=_waiter)
+        t.start()
+        started.wait(timeout=2.0)
+        # Advance clock past Beijing midnight while lock is held
+        clock[0] = ts_after_midnight
+    t.join(timeout=5.0)
+    assert len(result_box) == 1
+    assert (result_box[0].allowed, result_box[0].used, result_box[0].beijing_date) == (
+        True,
+        1,
+        "2026-12-18",
+    )

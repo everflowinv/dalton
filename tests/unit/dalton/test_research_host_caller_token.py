@@ -176,6 +176,8 @@ async def test_caller_identity_propagates_run_origin_automation_through_supervis
         "turn_origin_automation_id": "auto-uuid-1",
         "automation_execution_id": "",
         "tier": "external",
+        "quota_user": "u-auto-12345",
+        "quota_tier": "external",
         "exp": deadline_ts,
     }
     raw_token_sig = base64.urlsafe_b64encode(

@@ -33,6 +33,7 @@ from src.dalton.mcp_gateway.research_client import (
     ResearchHostClient,
     extract_research_document_page,
     get_research_host_client,
+    raise_if_research_upstream_error,
 )
 from src.dalton.mcp_gateway.server import current_mcp_principal
 
@@ -230,33 +231,6 @@ def _normalize_cnhk_code(raw: str | None, market: Literal["HK", "CN"]) -> str:
     return text
 
 
-def _raise_if_upstream_error(payload: dict[str, Any], default_msg: str) -> None:
-    if payload.get("ok", True):
-        return
-    status = str(payload.get("status") or "").strip().lower()
-    err_code = str(payload.get("error_code") or "").strip().lower()
-    if err_code == "capability_disabled":
-        raise McpToolError("capability_disabled", "该数据源当前未启用或不可用。", retryable=False)
-    if status in ("not_found", "empty"):
-        raise McpToolError("not_found", "未找到符合条件的记录。")
-    if status in ("invalid_arguments", "bad_request"):
-        raise McpToolError("invalid_argument", str(payload.get("error") or "请求参数无效。"))
-    if status == "timeout" or err_code in ("timeout", "upstream_timeout"):
-        raise McpToolError(
-            "timeout",
-            "上游数据源响应超时，请稍后重试。",
-            retryable=True,
-            retry_after_s=5,
-            audit_status="timeout",
-        )
-    raise McpToolError(
-        "upstream_error",
-        str(payload.get("error") or default_msg),
-        retryable=True,
-        retry_after_s=5,
-    )
-
-
 def register_mcp_gateway_tools(
     server: MCPServer,
     *,
@@ -313,7 +287,7 @@ def register_mcp_gateway_tools(
                         },
                         user_id=principal.user_id,
                     )
-                    _raise_if_upstream_error(payload, "读取纪要全文失败。")
+                    raise_if_research_upstream_error(payload, "读取纪要全文失败。")
                     page = extract_research_document_page(
                         payload,
                         offset_chars=safe_offset,
@@ -374,7 +348,7 @@ def register_mcp_gateway_tools(
                             {"query": clean_query or "", "limit": 15},
                             user_id=principal.user_id,
                         )
-                    _raise_if_upstream_error(payload, "检索纪要列表失败。")
+                    raise_if_research_upstream_error(payload, "检索纪要列表失败。")
                     inner = (
                         payload.get("data")
                         if isinstance(payload.get("data"), dict)
@@ -471,7 +445,7 @@ def register_mcp_gateway_tools(
                     {"ticker": clean_symbol},
                     user_id=principal.user_id,
                 )
-                _raise_if_upstream_error(payload, "查询一致预期失败。")
+                raise_if_research_upstream_error(payload, "查询一致预期失败。")
                 inner = (
                     payload.get("data")
                     if isinstance(payload.get("data"), dict)
@@ -601,7 +575,7 @@ def register_mcp_gateway_tools(
                         },
                         user_id=principal.user_id,
                     )
-                    _raise_if_upstream_error(payload, "检索港 A 公告失败。")
+                    raise_if_research_upstream_error(payload, "检索港 A 公告失败。")
                     raw_items = _extract_cnhk_raw_items(payload)
                     if clean_query:
                         needle = clean_query.lower()
@@ -676,7 +650,7 @@ def register_mcp_gateway_tools(
                         },
                         user_id=principal.user_id,
                     )
-                    _raise_if_upstream_error(payload, "读取港 A 公告信息失败。")
+                    raise_if_research_upstream_error(payload, "读取港 A 公告信息失败。")
                     candidates = _extract_cnhk_raw_items(payload)
                     # Compare the hash part (what the parser accepts beyond the full
                     # cnhk:<ticker>:<date>:<hash> form). Current ids win; an id saved

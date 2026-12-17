@@ -251,6 +251,8 @@ def test_caller_token_signs_and_verifies_execution_triplet(
         "turn_origin_automation_id": AUTO_ID,
         "automation_execution_id": EXEC_ID,
         "tier": "external",
+        "quota_user": OWNER_ID,
+        "quota_tier": "external",
     }
 
 

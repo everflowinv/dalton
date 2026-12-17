@@ -262,6 +262,7 @@ def register(
             ownership_file=ae_ownership_raw,
             upstream_url=ae_upstream_url,
             code_root=code_root,
+            quota_resolver=registry.quota_resolver,
             environ=cfg_env,
         )
         ae_conn.initialize_from_ownership(timeout_s=2.0)

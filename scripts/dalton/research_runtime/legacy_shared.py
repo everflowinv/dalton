@@ -33,6 +33,11 @@ for _p in (_RUNTIME_DIR, _SCRIPTS_DALTON_DIR):
         sys.path.insert(0, _p)
 
 try:
+    from scripts.dalton import alphaengine_usage_report as _ae_usage_report
+except ImportError:
+    import alphaengine_usage_report as _ae_usage_report  # type: ignore[no-redef]
+
+try:
     from scripts.dalton import bridge_subprocess_env as _bridge_subprocess_env
 except ImportError:
     import bridge_subprocess_env as _bridge_subprocess_env  # type: ignore[no-redef]
@@ -1767,21 +1772,13 @@ def normalize_alphaengine_doc_id(raw: Any) -> str:
     return text
 
 
+OP_CATEGORY_MAP = _ae_usage_report.OP_CATEGORY_MAP
+is_search_operation = _ae_usage_report.is_search_operation
+
+
 def alphaengine_usage_op(operation: str) -> str:
     op_clean = str(operation or "").strip()
-    return {
-        "search_library": "search",
-        "transcript": "search",
-        "list_filters": "search",
-        "list_recording_tasks": "search",
-        "get_document_info": "meta",
-        "list_attachments": "meta",
-        "get_recording_status": "meta",
-        "get_recording_task": "meta",
-        "get_document": "read",
-        "book_institution_meeting": "write",
-        "auth_status": "status",
-    }.get(op_clean, op_clean or "call")
+    return OP_CATEGORY_MAP.get(op_clean, op_clean or "call")
 
 
 def _parse_int_param_shared(val: Any) -> int | None:
@@ -2701,6 +2698,7 @@ __all__ = [
     "LAST30DAYS_FORBIDDEN_QUERY_PREFIXES",
     "NON_FAILURE_STATUS_WORDS",
     "SPECIFIC_FAILURE_STATUSES",
+    "OP_CATEGORY_MAP",
     "TMEET_ACTIONS",
     "TMEET_DATE_ONLY_RE",
     "TMEET_DAYS_RE",
@@ -2745,6 +2743,7 @@ __all__ = [
     "extract_transcript_candidates",
     "inspect_alphaengine_upstream_result",
     "is_business_no_match_reason",
+    "is_search_operation",
     "is_within_openclaw_tree",
     "kill_process_group",
     "name_variants",

@@ -34,11 +34,11 @@
 
 - **单处声明默认值**：核心新增 `ConnectorDailyQuotaSpec(default_internal: int, default_external: int)`（位于 `src/dalton/research_host/connector_quota.py`）。连接器类通过可选属性 `daily_quota` 声明一次（AlphaEngine 仅在 `AlphaEngineConnector` 声明 `600 / 300`，设置页经现有 `GET /admin/sources` 读取同一份元数据，彻底避免双写）。
 - **团队覆写与同步**：复用加密表 `deployment_settings`、乐观锁与审计表，新增通用键 **`DALTON_CONNECTOR_DAILY_QUOTA`**（按 `connector_id` 存 `{"internal": N, "external": M}`，零数据库迁移）。`dalton-research-host` 以 `ConnectorQuotaPolicyCache`（复用 `_db_pool` 与 `resolve_cache_ttl_s()` 10s TTL）读取覆写，管理员保存时由后端推送 `POST /admin/connector-quota/refresh` 即时生效；通过 `ConnectorRegistry.quota_resolver` 注入给连接器。
-- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`600 / 300`）并记录告警日志；显式填入 `0` 表示暂停该档搜索，留空保存恢复默认值。
+- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`600 / 300`）并记录告警日志；显式填入 `0` 表示暂停该档搜索，覆写值为 `null`（管理员删空）表示不限，该档无覆写键时使用连接器声明默认值。
 
 ### 2.2 身份签名、定时任务归属与 AlphaEngine 计数口径
 
-- **HTTP `/mcp/*` 强制有效签名**：`research_host/app.py` 对缺少或验签失败 `X-Dalton-Caller-Token`（`not caller.verified`）的 `/mcp/{connector_id}` 请求直接返回 HTTP `401 / 403`，既止步执行也保持计数零增长。仅进程内宿主任务且已验签的系统身份（`is_system_caller_id(caller.user)` 为真，如 `system:dalton-company`、`ops:*`、`backend-discovery`）豁免额度；`ai_finance_internal.py:863-869` 以持有人身份签名，照常计入该持有人。
+- **未签名调用与系统身份豁免**：未携带或验签失败 `X-Dalton-Caller-Token`（`not caller.verified`）的 `/mcp/*` 请求保持 Step 1a 行为（按外部成员处理，不返回 401/403），计数统一归入固定匿名键 `anonymous` 并适用外部成员日额度。仅已验签的系统身份（`is_system_caller_id(caller.user)` 为真，如 `system:dalton-company`、`ops:*`、`backend-discovery`）豁免额度；`ai_finance_internal.py:863-869` 以持有人身份签名，照常计入该持有人。
 - **定时任务计入创建人**：`AutomationExecutor`（`automation_executor.py:1233`，加 `DALTON-HOOK(connector-daily-quota)`）按服务端权威字段解析 `quota_user_id = automation.created_by or automation.user_id` 传入 `extra_configurable`；`sandbox_caller_identity.py` 将 `quota_user` 与实时夹紧后的 `quota_tier` 作为独立声明签进 `DALTON_CALLER_TOKEN`（交互轮次默认等于 `user / tier`）。数据权限仍按执行身份（`user / tier`）判定，日额度按 `quota_user / quota_tier` 扣减。
 - **单一操作映射与扣减口径**：
   - 将 `alphaengine_usage_report.py:41-56` 与 `legacy_shared.py:1770-1784` 收拢为唯一 `OP_CATEGORY_MAP`（补齐 `"book_institution_meeting": "write"`）与 `is_search_operation(op)`；归为 `search` 的有 `search_library`、`transcript`、`list_filters`、`list_recording_tasks`，未来新增且尚未登记进映射的操作保守按 `search` 计；`get_document`（`read`）、`meta`、`write`、`status` 免计。
@@ -129,7 +129,7 @@ node --test scripts/dalton/research_runtime/scripts/alphaengine-mcp/server.test.
 pnpm --dir web test src/pages/Settings/panels/dalton/__tests__/DaltonBudgetCard.test.tsx
 ```
 
-必测场景（随 Step 1 / Step 2 落入上述新测试文件）：① 外部成员按机构会议参数（`meeting_scope=institution`、`institution_meetings`）搜索在读共享缓存前被拒；② `get_document / get_document_info / list_attachments` 遇到机构或个人会议标记及非白名单文档被拒；③ 自选股过滤（`watchlist_groups`、`watchlist_stocks`、`stock_group_ids`）与 `auth_status` 被拒；④ 无签名或验签失败 `/mcp/*` 返回 401/403 且计数零变化；⑤ 同一成员并发争抢最后 1 次额度仅放行 1 次；⑥ 进程重启后当日计数保留且跨北京时间 0 点重置；⑦ 定时任务创建人（`created_by`）与执行者（`user_id`）不同时计入创建人、授权走执行者；⑧ 远程 MCP 网关与联邦汇总在超额时保留 `error_code="quota_exceeded"`、`retryable=false` 与额度详情且保留其他来源。
+必测场景（随 Step 1 / Step 2 落入上述新测试文件）：① 外部成员按机构会议参数（`meeting_scope=institution`、`institution_meetings`）搜索在读共享缓存前被拒；② `get_document / get_document_info / list_attachments` 遇到机构或个人会议标记及非白名单文档被拒；③ 自选股过滤（`watchlist_groups`、`watchlist_stocks`、`stock_group_ids`）与 `auth_status` 被拒；④ 无签名或验签失败 `/mcp/*` 按外部成员处理（不返回 401/403），计入固定匿名键 `anonymous` 并适用外部额度；⑤ 同一成员并发争抢最后 1 次额度仅放行 1 次；⑥ 进程重启后当日计数保留且跨北京时间 0 点重置；⑦ 定时任务创建人（`created_by`）与执行者（`user_id`）不同时计入创建人、授权走执行者；⑧ 远程 MCP 网关与联邦汇总在超额时保留 `error_code="quota_exceeded"`、`retryable=false` 与额度详情且保留其他来源。
 
 ---
 
