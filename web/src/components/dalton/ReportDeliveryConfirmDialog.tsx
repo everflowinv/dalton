@@ -31,6 +31,7 @@ function TargetList({
   note,
   targets,
   contextTargets,
+  targetNames,
   labels,
   resolveTargetLabel,
   emptyText,
@@ -39,6 +40,7 @@ function TargetList({
   note?: string | null;
   targets: string[] | null;
   contextTargets: readonly string[];
+  targetNames: Record<string, string>;
   labels: Record<string, string>;
   resolveTargetLabel: (target: string) => string | null;
   emptyText: string;
@@ -46,7 +48,11 @@ function TargetList({
   const displayItems = targets
     ? resolveTargetDisplayItems(
         targets,
-        (target) => resolveTargetLabel(target) || labels[target]?.trim() || target,
+        (target) =>
+          resolveTargetLabel(target) ||
+          targetNames[target]?.trim() ||
+          labels[target]?.trim() ||
+          target,
         contextTargets,
       )
     : [];
@@ -106,6 +112,7 @@ export default function ReportDeliveryConfirmDialog({
   if (!precheck) return null;
 
   const isCreate = precheck.action === 'create';
+  const targetNames = precheck.target_names || {};
   const labels = precheck.target_labels || {};
   const displayReportTargets = precheck.effective_report_targets ?? precheck.report_targets;
   const effectiveTextTargets =
@@ -164,6 +171,7 @@ export default function ReportDeliveryConfirmDialog({
               label={t('automation:reportDeliveryConfirmReportTargets', '报告卡片目标')}
               targets={displayReportTargets}
               contextTargets={allDialogTargets}
+              targetNames={targetNames}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={t('automation:reportDeliveryTargetNone', '无')}
@@ -177,6 +185,7 @@ export default function ReportDeliveryConfirmDialog({
               }
               targets={effectiveTextTargets}
               contextTargets={allDialogTargets}
+              targetNames={targetNames}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={t('automation:reportDeliveryTextDisabled', '不发送纯文本')}
@@ -185,6 +194,7 @@ export default function ReportDeliveryConfirmDialog({
               label={t('automation:reportDeliveryConfirmFailureTargets', '失败告警目标')}
               targets={precheck.failure_targets}
               contextTargets={allDialogTargets}
+              targetNames={targetNames}
               labels={labels}
               resolveTargetLabel={resolveTargetLabel}
               emptyText={

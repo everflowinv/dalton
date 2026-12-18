@@ -233,30 +233,23 @@ export function DaltonTeamBudgetCard({
     setBudgetError(null);
     const baseline = baselineRef.current;
 
-    if (
-      cashFallbackEnabled &&
-      showCompanyCashCap &&
-      companyUnattendedCashCapInputRef.current?.validity?.badInput
-    ) {
-      setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
-      return;
-    }
-
     let parsedCompanyUnattendedCashCap: number | undefined;
-    if (cashFallbackEnabled && showCompanyCashCap && companyUnattendedCashCapDirty) {
-      const trimmed = companyUnattendedCashCapInput.trim();
-      if (trimmed !== '') {
-        const n = Number(trimmed);
-        if (!Number.isFinite(n) || n < 0) {
-          setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
-          return;
-        }
-        if (
-          baseline?.company_unattended_cash_daily_cap_usd == null ||
-          n !== baseline.company_unattended_cash_daily_cap_usd
-        ) {
-          parsedCompanyUnattendedCashCap = n;
-        }
+    if (cashFallbackEnabled && showCompanyCashCap) {
+      const parsed = parseOptionalNonNegativeCapInput(
+        companyUnattendedCashCapInput,
+        companyUnattendedCashCapInputRef.current?.validity?.badInput,
+      );
+      if (!parsed.ok) {
+        setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
+        return;
+      }
+      if (
+        companyUnattendedCashCapDirty &&
+        parsed.value !== null &&
+        (baseline?.company_unattended_cash_daily_cap_usd == null ||
+          parsed.value !== baseline.company_unattended_cash_daily_cap_usd)
+      ) {
+        parsedCompanyUnattendedCashCap = parsed.value;
       }
     }
 

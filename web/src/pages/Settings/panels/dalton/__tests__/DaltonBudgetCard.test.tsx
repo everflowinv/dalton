@@ -669,6 +669,39 @@ describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
     expect(h.mutateAsync).toHaveBeenLastCalledWith({});
   });
 
+  it('skips blank or baseline-equal company cash cap and rejects negative values', async () => {
+    renderTeamCard(adminCtx);
+
+    const companyInput = screen.getByTestId(
+      'dalton-budget-company-unattended-cash-cap-input',
+    ) as HTMLInputElement;
+
+    // Negative value reports invalidCap and blocks submit.
+    fireEvent.change(companyInput, { target: { value: '-1' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.invalidCap'),
+    ).toBeInTheDocument();
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+
+    // Blank value does not submit company_unattended_cash_daily_cap_usd.
+    fireEvent.change(companyInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(h.mutateAsync).toHaveBeenLastCalledWith({});
+
+    // Editing away from baseline and back to baseline does not submit company_unattended_cash_daily_cap_usd.
+    fireEvent.change(companyInput, { target: { value: '11' } });
+    fireEvent.change(companyInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledTimes(2);
+    });
+    expect(h.mutateAsync).toHaveBeenLastCalledWith({});
+  });
+
   it('warns when new member default is set to 0 (gate on vs gate off) and rejects badInput instead of submitting null', async () => {
     h.budgetData = { ...h.budgetData, budget_gate_enabled: true };
     const first = renderTeamCard(adminCtx);

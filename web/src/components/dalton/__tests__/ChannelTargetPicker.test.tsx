@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import i18n from '@/i18n';
+import { queryKeys } from '@/lib/queryKeys';
 import { renderWithProviders } from '@/test/utils';
 import type { CapabilityId } from '@/hooks/useCapabilities';
 import type { ReportProfileConfig } from '@/types/automation';
@@ -912,5 +913,78 @@ describe('ReportDeliveryConfirmDialog target names', () => {
     );
 
     expect(await screen.findByText('通用卡片报告 (general-card-report)')).toBeInTheDocument();
+  });
+
+  it('uses backend target_names for pure group names when group directory fails (502) and still disambiguates duplicate names', async () => {
+    h.fetchGroups.mockRejectedValue(new Error('502 Bad Gateway'));
+    const { queryClient } = renderWithProviders(
+      <ReportDeliveryConfirmDialog
+        open
+        loading={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        precheck={{
+          needs_confirmation: true,
+          action: 'update',
+          automation_id: 'auto-3',
+          automation_name: '早盘跟踪',
+          config_version: 1,
+          profile: 'daily-filing-alert',
+          report_targets: [
+            'feishu:chat:oc_solo_1',
+            'feishu:chat:oc_id_named',
+            'discord:channel:12345',
+          ],
+          text_targets: ['feishu:chat:oc_same_1', 'feishu:chat:oc_same_2'],
+          failure_targets: ['feishu:user:ou_other_9'],
+          group_targets: [
+            'feishu:chat:oc_solo_1',
+            'feishu:chat:oc_id_named',
+            'discord:channel:12345',
+            'feishu:chat:oc_same_1',
+            'feishu:chat:oc_same_2',
+          ],
+          non_caller_dm_targets: ['feishu:user:ou_other_9'],
+          target_names: {
+            'feishu:chat:oc_solo_1': 'Research Group',
+            'feishu:chat:oc_id_named': 'feishu:chat:oc_id_named',
+            'discord:channel:12345': 'Alerts',
+            'feishu:chat:oc_same_1': '投研周报群',
+            'feishu:chat:oc_same_2': '投研周报群',
+          },
+          target_labels: {
+            'feishu:chat:oc_solo_1': 'Research Group（群，feishu:chat:oc_solo_1）',
+            'feishu:chat:oc_id_named': 'feishu:chat:oc_id_named（群）',
+            'discord:channel:12345': 'Alerts（频道，discord:channel:12345）',
+            'feishu:chat:oc_same_1': '投研周报群（群，feishu:chat:oc_same_1）',
+            'feishu:chat:oc_same_2': '投研周报群（群，feishu:chat:oc_same_2）',
+            'feishu:user:ou_other_9': 'feishu:user:ou_other_9（非本人私信）',
+          },
+        }}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(h.fetchGroups).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryState(queryKeys.dalton.feishuGroups())?.status).toBe('error');
+    });
+
+    // Unique groups show pure names from target_names without raw IDs or kind suffixes.
+    expect(within(dialog).getByText('Research Group')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/feishu:chat:oc_solo_1/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText('feishu:chat:oc_id_named')).toBeInTheDocument();
+    expect(within(dialog).queryByText('feishu:chat:oc_id_named（群）')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Alerts')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/discord:channel:12345/)).not.toBeInTheDocument();
+
+    // Duplicate group names still show distinguishing target IDs in secondary text.
+    const sameItems = within(dialog).getAllByText('投研周报群');
+    expect(sameItems).toHaveLength(2);
+    expect(within(dialog).getByText('feishu:chat:oc_same_1')).toBeInTheDocument();
+    expect(within(dialog).getByText('feishu:chat:oc_same_2')).toBeInTheDocument();
+
+    // Non-caller DM (not in target_names) falls back to target_labels.
+    expect(within(dialog).getByText('feishu:user:ou_other_9（非本人私信）')).toBeInTheDocument();
   });
 });

@@ -1961,6 +1961,7 @@ class ReportProfilePrecheckResult:
     target_labels: dict[str, str]
     change: ValidatedReportProfileChange
     effective_report_targets: list[str] = field(default_factory=list)
+    target_names: dict[str, str] = field(default_factory=dict)
 
 
 def _coerce_config_version(raw: Any) -> int | None:
@@ -2559,6 +2560,10 @@ async def check_target_for_sender(
     return CheckedTarget(canonical, "group", label, binding=binding)
 
 
+def _group_binding_name(binding: Mapping[str, Any] | None) -> str:
+    return str((binding or {}).get("chat_name") or "").strip()
+
+
 def format_group_target_label(
     canonical: str,
     binding: Mapping[str, Any] | None,
@@ -2567,7 +2572,7 @@ def format_group_target_label(
     display_id: str | None = None,
 ) -> str:
     """Format a group/channel target label using the channel plugin's kind label."""
-    chat_name = str((binding or {}).get("chat_name") or "").strip()
+    chat_name = _group_binding_name(binding)
     shown_id = str(display_id or "").strip() or canonical
     parsed = parse_channel_target(canonical)
     label_sender = card_sender_for(parsed, enabled_only=False) if parsed else None
@@ -2679,6 +2684,7 @@ async def precheck_report_profile_change(
             target_labels={},
             change=change,
             effective_report_targets=[],
+            target_names={},
         )
 
     if not isinstance(new_profile, Mapping):
@@ -2776,6 +2782,7 @@ async def precheck_report_profile_change(
     group_targets: list[str] = []
     non_caller_dm_targets: list[str] = []
     target_labels: dict[str, str] = {}
+    target_names: dict[str, str] = {}
     for raw in all_raw_targets:
         canonical, plat, kind, _ = parse_delivery_target(raw)
         if canonical in checked_targets:
@@ -2800,6 +2807,9 @@ async def precheck_report_profile_change(
             continue
         group_targets.append(canonical)
         authorized_group_bindings.append(checked.binding)
+        group_name = _group_binding_name(checked.binding)
+        if group_name:
+            target_names[canonical] = group_name
 
     if is_company:
         for eff_t in effective_report:
@@ -2808,6 +2818,9 @@ async def precheck_report_profile_change(
             binding = target_ctx.bindings_by_target.get(eff_t)
             if binding:
                 target_labels[eff_t] = format_group_target_label(eff_t, binding)
+                group_name = _group_binding_name(binding)
+                if group_name:
+                    target_names[eff_t] = group_name
 
     stored_profile: dict[str, Any] = {
         "profile": parsed_ok["profile"],
@@ -2873,6 +2886,7 @@ async def precheck_report_profile_change(
         target_labels=target_labels,
         change=change,
         effective_report_targets=effective_report,
+        target_names=target_names,
     )
 
 

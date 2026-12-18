@@ -4344,6 +4344,7 @@ async def report_delivery_precheck_endpoint(
         "group_targets": precheck.group_targets,
         "non_caller_dm_targets": precheck.non_caller_dm_targets,
         "target_labels": precheck.target_labels,
+        "target_names": precheck.target_names,
     }
 
 
