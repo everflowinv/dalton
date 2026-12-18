@@ -1306,3 +1306,244 @@ async def test_historical_unmarked_driver_stays_conservative_and_in_progress_dri
     assert resv_live["state"] == "released"
     assert resv_live["settled_usd"] is None
     assert summary["_decimals"]["spent_usd"] >= Decimal("2.000000")
+
+
+async def test_search_only_usage_row_counts_zero_in_daily_spend(
+    seed_workspace,
+    patched_get_db_connection,
+):
+    """d088: Web search / fetch infrastructure credits (serper_search, firecrawl_fetch)
+    must count as $0 in member daily spend for both `per_call_costs` and `ELSE` branches."""
+    from src.server.database.pool import get_db_connection
+
+    user_id = str(seed_workspace["user_id"])
+    ws_id = str(seed_workspace["workspace_id"])
+    await upsert_budget_config(user_id, Decimal("30.00"), None)
+
+    thread_id = str(uuid.uuid4())
+    await create_thread(
+        conversation_thread_id=thread_id,
+        workspace_id=ws_id,
+        current_status="in_progress",
+        msg_type="ptc",
+    )
+
+    run_reserved = str(uuid.uuid4())
+    async with get_db_connection() as conn:
+        # 1. Reserved & settled run with OAuth model call ($0) + search/fetch infra credits
+        await _seed_settled_parent_response(
+            conn, run_ref=run_reserved, thread_id=thread_id, user_id=user_id, turn_index=1
+        )
+        await _insert_reservation(
+            conn,
+            user_id=user_id,
+            run_ref=run_reserved,
+            thread_id=thread_id,
+            workspace_id=ws_id,
+            state="released",
+            reserved_usd=Decimal("0.500000"),
+            observed_usd=Decimal("0.000000"),
+        )
+        await create_usage_record(
+            {
+                "conversation_usage_id": str(uuid.uuid4()),
+                "conversation_response_id": run_reserved,
+                "user_id": user_id,
+                "conversation_thread_id": thread_id,
+                "workspace_id": ws_id,
+                "msg_type": "ptc",
+                "status": "completed",
+                "token_usage": {
+                    "by_model": {},
+                    "per_call_costs": [
+                        {
+                            "model_name": "claude-opus-5-5-oauth",
+                            "billing_type": "oauth",
+                            "cost": "0",
+                            "input_tokens": 500,
+                            "output_tokens": 100,
+                        }
+                    ],
+                },
+                "infrastructure_usage": {
+                    "serper_search": {"count": 2},
+                    "firecrawl_fetch": {"count": 1},
+                },
+                "token_credits": 0.0,
+                "infrastructure_credits": 15.0,
+                "total_credits": 15.0,
+                "is_byok": True,
+                "created_at": datetime.now(UTC),
+            },
+            conn=conn,
+        )
+
+        # 2. Unreserved row without `per_call_costs` (ELSE branch) carrying only search credits
+        await create_usage_record(
+            {
+                "conversation_usage_id": str(uuid.uuid4()),
+                "conversation_response_id": str(uuid.uuid4()),
+                "user_id": user_id,
+                "conversation_thread_id": thread_id,
+                "workspace_id": ws_id,
+                "msg_type": "ptc",
+                "status": "completed",
+                "token_usage": None,
+                "infrastructure_usage": {"serper_search": {"count": 4}},
+                "token_credits": 0.0,
+                "infrastructure_credits": 20.0,
+                "total_credits": 20.0,
+                "is_byok": False,
+                "created_at": datetime.now(UTC),
+            },
+            conn=conn,
+        )
+
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            summary = await reconcile_and_summarize_day(conn, user_id)
+        resv = await _fetch_reservation_row(conn, run_reserved)
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT dalton_cash_usd(NULL::jsonb, 10, 25, 1000) AS floor_cash"
+            )
+            floor_row = await cur.fetchone()
+
+    assert resv["state"] == "settled"
+    assert resv["settle_source"] == "usage"
+    assert resv["settled_usd"] == Decimal("0.000000")
+    assert summary["_decimals"]["settled_usd"] == Decimal("0")
+    assert summary["_decimals"]["unreserved_usage_usd"] == Decimal("0")
+    assert summary["_decimals"]["spent_usd"] == Decimal("0")
+    assert floor_row is not None
+    assert Decimal(str(floor_row["floor_cash"])) == Decimal("0")
+
+
+async def test_model_plus_search_usage_row_counts_only_model_cost_in_daily_spend(
+    seed_workspace,
+    patched_get_db_connection,
+):
+    """d088: When a row has both model cost and web search / fetch credits,
+    member daily spend counts only the team model cost (both `per_call_costs` and `ELSE` branches)."""
+    from src.config.env import USD_TO_CREDITS_RATE
+    from src.server.database.pool import get_db_connection
+
+    user_id = str(seed_workspace["user_id"])
+    ws_id = str(seed_workspace["workspace_id"])
+    await upsert_budget_config(user_id, Decimal("30.00"), None)
+
+    thread_id = str(uuid.uuid4())
+    await create_thread(
+        conversation_thread_id=thread_id,
+        workspace_id=ws_id,
+        current_status="in_progress",
+        msg_type="ptc",
+    )
+
+    run_mixed = str(uuid.uuid4())
+    async with get_db_connection() as conn:
+        # 1. Reserved & settled run with `per_call_costs` (team cash + oauth + personal) + search/fetch credits
+        await _seed_settled_parent_response(
+            conn, run_ref=run_mixed, thread_id=thread_id, user_id=user_id, turn_index=1
+        )
+        await _insert_reservation(
+            conn,
+            user_id=user_id,
+            run_ref=run_mixed,
+            thread_id=thread_id,
+            workspace_id=ws_id,
+            state="released",
+            reserved_usd=Decimal("0.500000"),
+            observed_usd=Decimal("0.000000"),
+        )
+        await create_usage_record(
+            {
+                "conversation_usage_id": str(uuid.uuid4()),
+                "conversation_response_id": run_mixed,
+                "user_id": user_id,
+                "conversation_thread_id": thread_id,
+                "workspace_id": ws_id,
+                "msg_type": "ptc",
+                "status": "completed",
+                "token_usage": {
+                    "by_model": {
+                        "deepseek-v4": {
+                            "input_tokens": 1000,
+                            "output_tokens": 500,
+                            "total_cost": 0.12,
+                            "rates": [{"billing_type": "byok"}],
+                        }
+                    },
+                    "per_call_costs": [
+                        {
+                            "model_name": "deepseek-v4",
+                            "billing_type": "byok",
+                            "credential_scope": "team",
+                            "cost": "0.120000",
+                            "input_tokens": 1000,
+                            "output_tokens": 500,
+                        },
+                        {
+                            "model_name": "claude-opus-5-5-oauth",
+                            "billing_type": "oauth",
+                            "credential_scope": "team",
+                            "cost": "9.990000",
+                            "input_tokens": 100,
+                            "output_tokens": 50,
+                        },
+                        {
+                            "model_name": "gpt-5",
+                            "billing_type": "byok",
+                            "credential_scope": "personal",
+                            "cost": "1.250000",
+                            "input_tokens": 100,
+                            "output_tokens": 50,
+                        },
+                    ],
+                },
+                "infrastructure_usage": {
+                    "serper_search": {"count": 3},
+                    "firecrawl_fetch": {"count": 2},
+                },
+                "token_credits": 120.0,
+                "infrastructure_credits": 25.0,
+                "total_credits": 145.0,
+                "is_byok": True,
+                "created_at": datetime.now(UTC),
+            },
+            conn=conn,
+        )
+
+        # 2. Unreserved row without `per_call_costs` (ELSE branch): 100 token credits + 25 search credits
+        await create_usage_record(
+            {
+                "conversation_usage_id": str(uuid.uuid4()),
+                "conversation_response_id": str(uuid.uuid4()),
+                "user_id": user_id,
+                "conversation_thread_id": thread_id,
+                "workspace_id": ws_id,
+                "msg_type": "ptc",
+                "status": "completed",
+                "token_usage": {"by_model": {}},
+                "infrastructure_usage": {"firecrawl_fetch": {"count": 2}},
+                "token_credits": 100.0,
+                "infrastructure_credits": 25.0,
+                "total_credits": 125.0,
+                "is_byok": False,
+                "created_at": datetime.now(UTC),
+            },
+            conn=conn,
+        )
+
+    expected_else_usd = Decimal("100") / Decimal(str(USD_TO_CREDITS_RATE))
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            summary = await reconcile_and_summarize_day(conn, user_id)
+        resv = await _fetch_reservation_row(conn, run_mixed)
+
+    assert resv["state"] == "settled"
+    assert resv["settle_source"] == "usage"
+    assert resv["settled_usd"] == Decimal("0.120000")
+    assert summary["_decimals"]["settled_usd"] == Decimal("0.120000")
+    assert summary["_decimals"]["unreserved_usage_usd"] == expected_else_usd
+    assert summary["_decimals"]["spent_usd"] == Decimal("0.120000") + expected_else_usd
