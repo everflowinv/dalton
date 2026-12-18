@@ -109,6 +109,7 @@ def build_context_middleware(
             conversation_search_enabled=conversation_search_enabled,  # DALTON-HOOK(team-memory-toggle)
             claude_code=claude_code,  # DALTON-HOOK(team-memory-toggle)
             forked=turn.forked,
+            persistent=turn.persistent,
             is_cross_user=is_cross_user,  # DALTON-HOOK(colleague-access)
         ),
         baseline=BaselineContextMiddleware(

@@ -266,7 +266,7 @@ async def test_resolver_tags_clients_without_the_token(monkeypatch):
     from src.server.services import oauth_health
     from src.server.services.oauth_protocol import TokenSet
 
-    async def _token(user_id, provider):
+    async def _token(user_id, provider, *, lasts=None):
         return TokenSet(
             access_token="secret-access-token",
             refresh_token="",
@@ -556,7 +556,7 @@ async def test_custom_subscription_model_rebuilds_with_its_entry(monkeypatch):
     from src.server.services import oauth_health
     from src.server.services.oauth_protocol import TokenSet
 
-    async def _token(user_id, provider):
+    async def _token(user_id, provider, *, lasts=None):
         return TokenSet(
             access_token="secret-access-token",
             refresh_token="",

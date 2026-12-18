@@ -1993,6 +1993,7 @@ def is_channel_fallback_eligible(
         and not is_compaction_request(request.model_settings)
         and not as_sent_active
         and not mw._credit_gate_exhausted()
+        and not (mw.stands_alone is not None and mw.stands_alone(request.model))
     )
 
 

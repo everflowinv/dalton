@@ -135,8 +135,8 @@ mcp_descriptions:
 # 2026-11-02: two dalton-evidence branches in DASH were cancelled at exactly
 # child_timeout=1800s mid-work. run_timeout stays at upstream's 16200s (three
 # 90-minute waves): the validator only needs it above one child_timeout, and
-# the egress relay credential is sized for turns up to workflow_timeout
-# (21600s), so a longer run would lose relay access mid-run.
+# the egress relay credential is sized for turns up to PERSISTENT_TURN_S
+# (86400s, plus the 5400s tail allowance in relay_jwt.py, with 32h TTL).
 workflow:
   child_timeout: 5400
   # full-coverage assembles to ~217 KB with the shared modeling stages; the

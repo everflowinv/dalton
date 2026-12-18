@@ -90,7 +90,7 @@ from .turn import (
     TurnContextMiddleware,
     team_memory_row_for_messages,  # DALTON-HOOK(team-memory-toggle)
 )
-from .turn_context import HomeAway, TurnContext
+from .turn_context import HomeAway, PersistentTurn, TurnContext
 
 __all__ = [
     "AGENT_MD_PATH",
@@ -131,6 +131,7 @@ __all__ = [
     "FrozenPromptMiddleware",
     "HarnessBlock",
     "HomeAway",
+    "PersistentTurn",
     "MemoryTierSource",
     "Observations",
     "PinSite",

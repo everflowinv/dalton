@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from typing import Any
 
@@ -22,6 +22,10 @@ from fastapi import HTTPException
 from langgraph.types import Command
 
 from harness.core.project_context import ProjectContext, run_with_project
+from src.llms.llm import LLM
+from src.llms.reasoning import PERSISTENT, PERSISTENT_TURN_S
+from src.server.dependencies.usage_limits import outlast_burst_slot
+from src.server.services.runs.executor import ABANDON_AFTER_META
 from src.server import runtime
 from src.server.database.conversation.threads_read import (
     read_thread_subagents_allowed,
@@ -95,6 +99,7 @@ from .request_prep import (
     _resolve_fork,
     build_graph_config,
     build_turn_context,
+    with_persistent,
     turn_start_checkpoint_id,
     read_disk_notice,
     PriorThread,
@@ -138,6 +143,7 @@ from src.llms.claude_code import is_claude_code_model
 from src.server.services.llm.clients import is_own_key_turn
 from src.server.services.llm.config import apply_fetch_override  # DALTON-HOOK(automation-subscription-fallback): resolve_llm_config moved to resolve_ptc_turn_llm_config
 from src.server.services.llm.subagents import run_effort
+from src.server.services.llm import thread_model
 from .thread_picks import ThreadPicks
 from .steering import open_with_steers_ahead
 from .run_stream_reader import stream_from_log
@@ -307,6 +313,7 @@ async def astream_agent_workflow(
     tool_tracker = None
     agent_graph = None
     turn_context = None
+    persistent_since: float | None = None
 
     # Phase timing — collects wall-clock durations for each hot-path phase.
     # Emits a single structured summary line when the workflow starts.
@@ -512,6 +519,13 @@ async def astream_agent_workflow(
                         yield steering_event
                     return
 
+                # A turn that settled between the route's check and this
+                # admission is part of the history this run starts on, and one
+                # that starts from here to START refuses it there.
+                persistent_horizon = await thread_model.refuse_late_hosted_persistent(
+                    thread_id, config, fall_back=from_server or dispatched
+                )
+
                 # =====================================================================
                 # Database Persistence Setup
                 # =====================================================================
@@ -636,6 +650,19 @@ async def astream_agent_workflow(
                     if effective_model
                     else None
                 )
+                # A persistent turn's clock: from this turn's start, or from the
+                # start of the turn a restart stopped, which this one carries on.
+                if effective_effort == PERSISTENT:
+                    persistent_mode = LLM.get_model_config().get_persistent_mode(effective_model)
+                    if persistent_mode:
+                        persistent_since = carry.carried_persistent_since(request, prior) or start_time
+                        turn_context = with_persistent(
+                            turn_context,
+                            persistent_mode,
+                            datetime.fromtimestamp(
+                                persistent_since + PERSISTENT_TURN_S, tz=timezone.utc
+                            ),
+                        )
                 # Off the resolved credential, not off ``is_byok``: that flag answers
                 # which ladder to try, and an automation with only an OAuth token
                 # passes it false while still paying its own vendor bill.
@@ -911,6 +938,7 @@ async def astream_agent_workflow(
                     query_metadata=query_metadata,
                     fork=fork,
                     is_checkpoint_replay=is_checkpoint_replay,
+                    run_horizon=persistent_horizon,
                     extra_run_metadata={
                         **origin_meta,
                         **carried,
@@ -929,6 +957,11 @@ async def astream_agent_workflow(
                         # run another model than the turn's query row recorded.
                         **({"llm_model": effective_model} if effective_model else {}),
                         **({"reasoning_effort": effective_effort} if effective_effort else {}),
+                        **(
+                            {carry.PERSISTENT_SINCE_META: persistent_since}
+                            if persistent_since is not None
+                            else {}
+                        ),
                         # DALTON-HOOK(team-model-catalog): mark personal custom-model runs so START
                         # snapshots never confuse a personal model with a same-name team catalog model.
                         **(
@@ -1679,9 +1712,18 @@ async def astream_agent_workflow(
         if steer_input_id:
             graph_config["configurable"]["steer_input_message_id"] = steer_input_id
 
+        # A persistent turn runs to its own deadline rather than the global
+        # cap, with nobody watching by design, so its time limit, the reaper
+        # and its burst slot all wait that long.
+        persistent_run_s = (
+            max(60, int(persistent_since + PERSISTENT_TURN_S - time.time()))
+            if persistent_since is not None
+            else None
+        )
         handler = RunSSEProducer(
             thread_id=thread_id,
             run_id=run_id,
+            workflow_timeout=persistent_run_s,
             token_callback=token_callback,
             tool_tracker=tool_tracker,
             agent_config=config,
@@ -1819,6 +1861,11 @@ async def astream_agent_workflow(
                 "start_time": start_time,
                 "is_byok": is_byok,
                 "burst_slot_id": request.burst_slot_id,
+                **(
+                    {ABANDON_AFTER_META: persistent_run_s}
+                    if persistent_run_s is not None
+                    else {}
+                ),
                 "locale": request.locale,
                 "timezone": turn_context.tool_timezone,
                 "handler": handler,
@@ -1845,6 +1892,8 @@ async def astream_agent_workflow(
             # Manager owns burst slot release from registration on
             on_registered=scope.transfer_to_executor,
         )
+        if persistent_run_s is not None:
+            await outlast_burst_slot(user_id, request.burst_slot_id, run_s=persistent_run_s)
         # Admission complete — release the lock so concurrent POSTs can
         # see the new RUNNING LocalRunExecution via ``wait_or_steer`` and route
         # to steering instead of contending here.

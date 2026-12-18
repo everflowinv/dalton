@@ -8,7 +8,7 @@ from unittest.mock import create_autospec, patch
 
 import pytest
 
-from harness.config.agent import AgentConfig
+from harness.config.agent import AgentConfig, FilesystemConfig, LLMConfig, SubagentsConfig
 from harness.core.session import Session
 from src.server.handlers.chat import agent_run as ptc_run, request_prep
 from src.server.models.chat import ChatRequest
@@ -50,15 +50,22 @@ async def _capture_graph_config(
         locale="en-US",
     )
     config = create_autospec(AgentConfig, instance=True)
-    config.llm = SimpleNamespace(name="claude-test")
-    config.subagents = SimpleNamespace(enabled=False)
+    llm_cfg = create_autospec(LLMConfig, instance=True)
+    llm_cfg.name = "claude-test"
+    config.llm = llm_cfg
+    sub_cfg = create_autospec(SubagentsConfig, instance=True)
+    sub_cfg.enabled = False
+    config.subagents = sub_cfg
+    config.llm_client = None
     config.claude_code_admitted = None
     config.claude_code = False
     config.user_skill_dir = None
     config.disabled_skills = set()
     config.withheld_skills = set()
     config.skills_signature = "sig"
-    config.filesystem = SimpleNamespace(enabled_tools=None)
+    fs_cfg = create_autospec(FilesystemConfig, instance=True)
+    fs_cfg.enabled_tools = None
+    config.filesystem = fs_cfg
     config.feature_enabled.return_value = False
 
     session_mock = create_autospec(Session, instance=True)

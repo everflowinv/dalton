@@ -357,6 +357,14 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
             "read_cut",
             create_autospec(fork_materialize.read_cut, return_value=None),
         ),
+        patch.object(
+            fork_service.thread_model,
+            "runs_inherited_by",
+            create_autospec(
+                fork_service.thread_model.runs_inherited_by,
+                return_value=frozenset(),
+            ),
+        ),
     ):
         result = await fork_service.fork_thread(
             ForkRequest(
@@ -493,6 +501,14 @@ async def test_fork_aborts_if_colleague_sharing_revoked_mid_copy(
             fork_materialize,
             "read_cut",
             create_autospec(fork_materialize.read_cut, return_value=None),
+        ),
+        patch.object(
+            fork_service.thread_model,
+            "runs_inherited_by",
+            create_autospec(
+                fork_service.thread_model.runs_inherited_by,
+                return_value=frozenset(),
+            ),
         ),
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -739,6 +755,14 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
             fork_materialize,
             "read_cut",
             create_autospec(fork_materialize.read_cut, return_value=None),
+        ),
+        patch.object(
+            fork_service.thread_model,
+            "runs_inherited_by",
+            create_autospec(
+                fork_service.thread_model.runs_inherited_by,
+                return_value=frozenset(),
+            ),
         ),
     ):
         result = await fork_service.fork_thread(

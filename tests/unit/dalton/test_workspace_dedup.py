@@ -2610,7 +2610,9 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
 
     oauth_lookup_users: list[str] = []
 
-    async def _valid_tok(uid: str, provider: str) -> TokenSet | None:
+    async def _valid_tok(
+        uid: str, provider: str, *, lasts: timedelta | None = None
+    ) -> TokenSet | None:
         oauth_lookup_users.append(uid)
         if uid == USER_RICHARD and provider == "antigravity-oauth":
             return TokenSet(
@@ -2782,7 +2784,9 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
     # Team holder (USER_RICHARD) has OAuth tokens in DB; external user (USER_EXTERNAL) has none.
     seen_oauth_queries: list[tuple[str, str, bool]] = []
 
-    async def _valid_tok(uid: str, provider: str) -> TokenSet | None:
+    async def _valid_tok(
+        uid: str, provider: str, *, lasts: timedelta | None = None
+    ) -> TokenSet | None:
         resolved_uid = cred_mod.credential_user_id(uid)
         seen_oauth_queries.append((uid, resolved_uid, cred_mod.is_team_credential_sharing_enabled()))
         if resolved_uid == USER_RICHARD and provider == "antigravity-oauth":
