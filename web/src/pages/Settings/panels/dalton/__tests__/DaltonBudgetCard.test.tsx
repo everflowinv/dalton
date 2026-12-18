@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/client';
 import {
   canShowDaltonTeamBudgetCard,
   canShowDaltonTeamBudgetInMembers,
@@ -9,6 +10,12 @@ import {
   teamBudgetSection,
 } from '@/lib/dalton/budgetSettings';
 import { formatSpendUsd } from '@/lib/format';
+import type {
+  ConnectorDailyQuotasResponse,
+  ConnectorDailyQuotasUpdatePayload,
+  ConnectorDailyQuotasUpdateResponse,
+} from '@/lib/dalton/deploymentCredentials';
+import type { CapabilityId } from '@/hooks/useCapabilities';
 import { searchableSettings } from '../../../sections';
 import type { DaltonBudgetSettings, DaltonBudgetToday } from '../../../utils/daltonApi';
 import type { DaltonSettingVisibilityContext } from '../DaltonCosSharingCard';
@@ -22,6 +29,26 @@ const h = vi.hoisted(() => ({
   budgetGateEnabled: true,
   todayOverride: undefined as DaltonBudgetToday | null | undefined,
   mutateAsync: vi.fn(async (_payload: unknown): Promise<unknown> => ({})),
+  capabilities: new Set<CapabilityId>(['alphaengine']),
+  connectorQuotasResponse: {
+    revision: 1,
+    encryption_configured: true,
+    connectors: [],
+  } as ConnectorDailyQuotasResponse,
+  fetchConnectorQuotas: vi.fn(async (): Promise<ConnectorDailyQuotasResponse> => ({
+    revision: 1,
+    encryption_configured: true,
+    connectors: [],
+  })),
+  updateConnectorQuotas: vi.fn(
+    async (
+      _payload: ConnectorDailyQuotasUpdatePayload,
+    ): Promise<ConnectorDailyQuotasUpdateResponse> => ({
+      revision: 2,
+      changed: [],
+      connectors: [],
+    }),
+  ),
   budgetData: {
     daily_cap_usd: 100,
     team_default_daily_cap_usd: 40,
@@ -69,6 +96,29 @@ vi.mock('@/hooks/useAllWorkspaces', () => ({
     data: { workspaces: [] },
   }),
 }));
+
+vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useCapabilities')>();
+  return {
+    ...actual,
+    useCapabilities: () => ({
+      capabilities: h.capabilities,
+      status: 'ready',
+      isLoading: false,
+      isLoaded: true,
+    }),
+  };
+});
+
+vi.mock('@/lib/dalton/deploymentCredentials', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/dalton/deploymentCredentials')>();
+  return {
+    ...actual,
+    fetchConnectorDailyQuotas: () => h.fetchConnectorQuotas(),
+    updateConnectorDailyQuotas: (payload: ConnectorDailyQuotasUpdatePayload) =>
+      h.updateConnectorQuotas(payload),
+  };
+});
 
 vi.mock('../../../hooks/useOpenClaw', () => ({
   useDaltonBudget: () => ({
@@ -538,6 +588,43 @@ describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
     h.isDaltonAuth = true;
     h.isAdmin = true;
     h.isSingleUserOss = false;
+    h.capabilities = new Set<CapabilityId>(['alphaengine']);
+    h.connectorQuotasResponse = {
+      revision: 1,
+      encryption_configured: true,
+      connectors: [],
+    };
+    h.fetchConnectorQuotas.mockReset();
+    h.fetchConnectorQuotas.mockImplementation(async () => h.connectorQuotasResponse);
+    h.updateConnectorQuotas.mockReset();
+    h.updateConnectorQuotas.mockImplementation(async (payload) => {
+      const nextRev = h.connectorQuotasResponse.revision + 1;
+      const nextConnectors = h.connectorQuotasResponse.connectors.map((c) => {
+        const patch = payload.overrides[c.connector_id];
+        if (!patch) return c;
+        const nextInt =
+          patch.internal !== undefined ? patch.internal : c.override_internal;
+        const nextExt =
+          patch.external !== undefined ? patch.external : c.override_external;
+        return {
+          ...c,
+          override_internal: nextInt,
+          override_external: nextExt,
+          effective_internal: nextInt ?? c.default_internal,
+          effective_external: nextExt ?? c.default_external,
+        };
+      });
+      h.connectorQuotasResponse = {
+        ...h.connectorQuotasResponse,
+        revision: nextRev,
+        connectors: nextConnectors,
+      };
+      return {
+        revision: nextRev,
+        changed: Object.keys(payload.overrides),
+        connectors: nextConnectors,
+      };
+    });
     h.mutateAsync.mockClear();
     h.budgetData = {
       daily_cap_usd: 100,
@@ -748,5 +835,375 @@ describe('DaltonTeamBudgetCard team budget controls and visibility', () => {
       await screen.findByText('settings:dalton.budget.errors.invalidCap'),
     ).toBeInTheDocument();
     expect(h.mutateAsync).toHaveBeenCalledTimes(prevCalls);
+  });
+
+  it('hides connector daily search quotas section when no connector declares quota or capability is off', async () => {
+    h.connectorQuotasResponse = {
+      revision: 2,
+      encryption_configured: true,
+      connectors: [],
+    };
+    const first = renderTeamCard(adminCtx);
+    await waitFor(() => {
+      expect(h.fetchConnectorQuotas).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      screen.queryByTestId('dalton-connector-daily-quotas-section'),
+    ).not.toBeInTheDocument();
+    first.unmount();
+
+    // Connector present in response, but its required capability is disabled -> section stays hidden
+    h.capabilities = new Set<CapabilityId>();
+    h.connectorQuotasResponse = {
+      revision: 2,
+      encryption_configured: true,
+      connectors: [
+        {
+          connector_id: 'demo-search',
+          label_zh: '示例检索',
+          label_en: 'Demo Search',
+          required_capabilities: ['alphaengine'],
+          require_all_capabilities: true,
+          default_internal: 600,
+          default_external: 300,
+          override_internal: null,
+          override_external: null,
+          effective_internal: 600,
+          effective_external: 300,
+        },
+      ],
+    };
+    renderTeamCard(adminCtx);
+    await waitFor(() => {
+      expect(h.fetchConnectorQuotas).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      screen.queryByTestId('dalton-connector-daily-quotas-section'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders two rows per quota-declaring connector, saves overrides, pauses with 0, and clears to null', async () => {
+    h.capabilities = new Set<CapabilityId>(['alphaengine']);
+    h.connectorQuotasResponse = {
+      revision: 4,
+      encryption_configured: true,
+      connectors: [
+        {
+          connector_id: 'demo-search',
+          label_zh: '示例检索',
+          label_en: 'Demo Search',
+          required_capabilities: ['alphaengine'],
+          require_all_capabilities: true,
+          default_internal: 600,
+          default_external: 300,
+          override_internal: null,
+          override_external: null,
+          effective_internal: 600,
+          effective_external: 300,
+        },
+      ],
+    };
+    renderTeamCard(adminCtx);
+
+    const internalInput = (await screen.findByTestId(
+      'dalton-connector-quota-demo-search-internal-input',
+    )) as HTMLInputElement;
+    const externalInput = screen.getByTestId(
+      'dalton-connector-quota-demo-search-external-input',
+    ) as HTMLInputElement;
+
+    expect(screen.getByTestId('dalton-connector-daily-quotas-section')).toBeInTheDocument();
+    expect(internalInput.value).toBe('');
+    expect(internalInput.placeholder).toContain('600');
+    expect(externalInput.value).toBe('');
+    expect(externalInput.placeholder).toContain('300');
+
+    // Enter custom internal cap + 0 (pause) for external -> zero warning appears
+    fireEvent.change(internalInput, { target: { value: '800' } });
+    fireEvent.change(externalInput, { target: { value: '0' } });
+    expect(
+      screen.getByTestId('dalton-connector-quota-demo-search-external-zero-warning'),
+    ).toHaveTextContent('settings:dalton.budget.connectorQuotaZeroWarning');
+
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.updateConnectorQuotas).toHaveBeenCalledWith({
+        expected_revision: 4,
+        overrides: {
+          'demo-search': { internal: 800, external: 0 },
+        },
+      });
+    });
+    expect(
+      await screen.findByTestId('dalton-connector-quotas-saved-badge'),
+    ).toHaveTextContent('settings:dalton.budget.connectorQuotasSaved');
+
+    // Clear internal back to blank -> sends null to restore default
+    fireEvent.change(internalInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.updateConnectorQuotas).toHaveBeenLastCalledWith({
+        expected_revision: 5,
+        overrides: {
+          'demo-search': { internal: null },
+        },
+      });
+    });
+
+    // Rejects non-integer / decimal quota input before calling API
+    fireEvent.change(internalInput, { target: { value: '12.5' } });
+    const prevQuotaCalls = h.updateConnectorQuotas.mock.calls.length;
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.invalidConnectorQuota'),
+    ).toBeInTheDocument();
+    expect(h.updateConnectorQuotas).toHaveBeenCalledTimes(prevQuotaCalls);
+  });
+
+  it('saves connector quotas before team budget when both change in one click without revision conflict', async () => {
+    h.capabilities = new Set<CapabilityId>(['alphaengine']);
+    let sharedServerRevision = 4;
+    h.connectorQuotasResponse = {
+      revision: sharedServerRevision,
+      encryption_configured: true,
+      connectors: [
+        {
+          connector_id: 'demo-search',
+          label_zh: '示例检索',
+          label_en: 'Demo Search',
+          required_capabilities: ['alphaengine'],
+          require_all_capabilities: true,
+          default_internal: 1000,
+          default_external: 300,
+          override_internal: null,
+          override_external: null,
+          effective_internal: 1000,
+          effective_external: 300,
+        },
+      ],
+    };
+
+    const callOrder: string[] = [];
+    h.updateConnectorQuotas.mockImplementation(async (payload) => {
+      callOrder.push('quota');
+      // Simulate server optimistic-lock check against shared deployment_settings revision
+      if (payload.expected_revision !== sharedServerRevision) {
+        const err = new ApiError('conflict', 'ERR_BAD_REQUEST');
+        err.response = {
+          status: 409,
+          statusText: 'Conflict',
+          headers: {},
+          data: { code: 'revision_conflict', current_revision: sharedServerRevision },
+        };
+        throw err;
+      }
+      sharedServerRevision += 1;
+      const nextConnectors = h.connectorQuotasResponse.connectors.map((c) => ({
+        ...c,
+        override_internal: payload.overrides[c.connector_id]?.internal ?? c.override_internal,
+        effective_internal:
+          payload.overrides[c.connector_id]?.internal ?? c.override_internal ?? c.default_internal,
+      }));
+      h.connectorQuotasResponse = {
+        ...h.connectorQuotasResponse,
+        revision: sharedServerRevision,
+        connectors: nextConnectors,
+      };
+      return {
+        revision: sharedServerRevision,
+        changed: ['demo-search:internal'],
+        connectors: nextConnectors,
+      };
+    });
+    h.mutateAsync.mockImplementation(async () => {
+      callOrder.push('budget');
+      // Simulate team budget save bumping the shared deployment_settings revision
+      sharedServerRevision += 1;
+      h.connectorQuotasResponse = {
+        ...h.connectorQuotasResponse,
+        revision: sharedServerRevision,
+      };
+      return {};
+    });
+
+    renderTeamCard(adminCtx);
+
+    const quotaInternal = (await screen.findByTestId(
+      'dalton-connector-quota-demo-search-internal-input',
+    )) as HTMLInputElement;
+    const newMemberInput = screen.getByTestId('dalton-budget-new-member-cap-input');
+
+    fireEvent.change(newMemberInput, { target: { value: '60' } });
+    fireEvent.change(quotaInternal, { target: { value: '850' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(callOrder).toEqual(['quota', 'budget']);
+    });
+    expect(h.updateConnectorQuotas).toHaveBeenCalledWith({
+      expected_revision: 4,
+      overrides: { 'demo-search': { internal: 850 } },
+    });
+    expect(h.mutateAsync).toHaveBeenCalledWith({
+      new_member_daily_cap_usd: 60,
+    });
+    expect(
+      await screen.findByTestId('dalton-connector-quotas-saved-badge'),
+    ).toHaveTextContent('settings:dalton.budget.connectorQuotasSaved');
+    expect(
+      screen.queryByText('settings:dalton.budget.errors.connectorQuotaConflict'),
+    ).not.toBeInTheDocument();
+
+    // Immediately edit connector quota a second time and save: awaited refetch already
+    // updated baseline revision to 6 (after budget save), so second save succeeds without 409.
+    fireEvent.change(quotaInternal, { target: { value: '900' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.updateConnectorQuotas).toHaveBeenLastCalledWith({
+        expected_revision: 6,
+        overrides: { 'demo-search': { internal: 900 } },
+      });
+    });
+    expect(
+      await screen.findByTestId('dalton-connector-quotas-saved-badge'),
+    ).toHaveTextContent('settings:dalton.budget.connectorQuotasSaved');
+    expect(
+      screen.queryByText('settings:dalton.budget.errors.connectorQuotaConflict'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows both quota-saved badge and budget error when quota succeeds and subsequent budget save fails', async () => {
+    h.capabilities = new Set<CapabilityId>(['alphaengine']);
+    h.connectorQuotasResponse = {
+      revision: 4,
+      encryption_configured: true,
+      connectors: [
+        {
+          connector_id: 'demo-search',
+          label_zh: '示例检索',
+          label_en: 'Demo Search',
+          required_capabilities: ['alphaengine'],
+          require_all_capabilities: true,
+          default_internal: 1000,
+          default_external: 300,
+          override_internal: null,
+          override_external: null,
+          effective_internal: 1000,
+          effective_external: 300,
+        },
+      ],
+    };
+    h.mutateAsync.mockRejectedValueOnce({
+      response: {
+        status: 503,
+        data: { detail: { code: 'encryption_key_unconfigured' } },
+      },
+    });
+
+    renderTeamCard(adminCtx);
+
+    const quotaInternal = (await screen.findByTestId(
+      'dalton-connector-quota-demo-search-internal-input',
+    )) as HTMLInputElement;
+    const newMemberInput = screen.getByTestId('dalton-budget-new-member-cap-input');
+
+    fireEvent.change(quotaInternal, { target: { value: '750' } });
+    fireEvent.change(newMemberInput, { target: { value: '80' } });
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.encryptionMissing'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('dalton-connector-quotas-saved-badge'),
+    ).toHaveTextContent('settings:dalton.budget.connectorQuotasSaved');
+  });
+
+  it('preserves unsaved connector quota draft and base revision across refetch and 409 conflict', async () => {
+    h.capabilities = new Set<CapabilityId>(['alphaengine']);
+    h.connectorQuotasResponse = {
+      revision: 4,
+      encryption_configured: true,
+      connectors: [
+        {
+          connector_id: 'demo-search',
+          label_zh: '示例检索',
+          label_en: 'Demo Search',
+          required_capabilities: ['alphaengine'],
+          require_all_capabilities: true,
+          default_internal: 1000,
+          default_external: 300,
+          override_internal: null,
+          override_external: null,
+          effective_internal: 1000,
+          effective_external: 300,
+        },
+      ],
+    };
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <DaltonTeamBudgetCard ctx={adminCtx} />
+      </QueryClientProvider>,
+    );
+
+    const internalInput = (await screen.findByTestId(
+      'dalton-connector-quota-demo-search-internal-input',
+    )) as HTMLInputElement;
+    expect(internalInput.value).toBe('');
+
+    // User enters 0 -> draft recorded against opening revision 4
+    fireEvent.change(internalInput, { target: { value: '0' } });
+    expect(internalInput.value).toBe('0');
+
+    // Background refetch returns a newer server snapshot (revision 5, override 700)
+    h.connectorQuotasResponse = {
+      revision: 5,
+      encryption_configured: true,
+      connectors: [
+        {
+          ...h.connectorQuotasResponse.connectors[0],
+          override_internal: 700,
+          effective_internal: 700,
+        },
+      ],
+    };
+    await client.refetchQueries({ queryKey: ['dalton', 'connector-daily-quotas'] });
+
+    // Input keeps the user's unsaved '0' draft and shows stale-draft notice
+    expect(internalInput.value).toBe('0');
+    expect(
+      await screen.findByTestId('connector_quotas-stale-draft-notice'),
+    ).toBeInTheDocument();
+
+    // Submitting still sends the opening base revision (4); 409 keeps draft '0' and shows conflict notice
+    h.updateConnectorQuotas.mockRejectedValueOnce(
+      Object.assign(new ApiError('conflict', 'ERR_BAD_REQUEST'), {
+        response: {
+          status: 409,
+          statusText: 'Conflict',
+          headers: {},
+          data: { code: 'revision_conflict', current_revision: 5 },
+        },
+      }),
+    );
+    fireEvent.click(screen.getByTestId('dalton-team-budget-save'));
+
+    await waitFor(() => {
+      expect(h.updateConnectorQuotas).toHaveBeenCalledWith({
+        expected_revision: 4,
+        overrides: { 'demo-search': { internal: 0 } },
+      });
+    });
+    expect(
+      await screen.findByText('settings:dalton.budget.errors.connectorQuotaConflict'),
+    ).toBeInTheDocument();
+    expect(internalInput.value).toBe('0');
   });
 });

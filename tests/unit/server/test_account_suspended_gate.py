@@ -1046,3 +1046,47 @@ async def test_owner_media_route_refuses_suspended_user_holding_previously_minte
     assert resp.status_code == 403
     assert resp.json()["detail"]["type"] == ACCOUNT_SUSPENDED
     serve_spy.assert_not_called()
+
+
+def test_suspended_admin_is_refused_on_connector_daily_quotas_routes(monkeypatch):
+    """DALTON-HOOK(connector-daily-quota): suspended admin session is refused 403 on connector daily quota routes."""
+    from fastapi.testclient import TestClient
+
+    from src.dalton import research_source_access as rsa
+    from src.dalton.auth import roles as dalton_roles
+    from src.dalton.deployment_credentials import auth as dc_auth
+    from src.dalton.deployment_credentials import router as dc_router
+
+    monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+    monkeypatch.setattr(
+        dc_auth,
+        "dispatch_oss_user_id",
+        create_autospec(dc_auth.dispatch_oss_user_id, return_value="u"),
+    )
+    monkeypatch.setattr(
+        dalton_roles,
+        "get_user_role",
+        create_autospec(dalton_roles.get_user_role, return_value="admin"),
+    )
+    list_spy = create_autospec(rsa.list_connector_daily_quotas_with_overrides)
+    write_spy = create_autospec(rsa.write_connector_daily_quota_overrides)
+    monkeypatch.setattr(rsa, "list_connector_daily_quotas_with_overrides", list_spy)
+    monkeypatch.setattr(rsa, "write_connector_daily_quota_overrides", write_spy)
+
+    app = FastAPI()
+    app.include_router(dc_router.router)
+    stack, _ = _deployment(SUSPENDED)
+    with stack, TestClient(app) as client:
+        r_get = client.get(
+            "/api/v1/dalton/deployment-settings/connector-daily-quotas",
+            headers=SESSION,
+        )
+        r_put = client.put(
+            "/api/v1/dalton/deployment-settings/connector-daily-quotas",
+            headers=SESSION,
+            json={"expected_revision": 0, "overrides": {}},
+        )
+    _refused(r_get)
+    _refused(r_put)
+    list_spy.assert_not_awaited()
+    write_spy.assert_not_awaited()

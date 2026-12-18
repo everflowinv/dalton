@@ -501,3 +501,58 @@ export async function updateResearchSourceAccess(
   );
   return data;
 }
+
+// ── Connector Per-User Daily Quotas ──────────────────────────────────────────
+
+export interface ConnectorDailyQuotaItem {
+  connector_id: string;
+  label_zh: string;
+  label_en: string;
+  required_capabilities: string[];
+  require_all_capabilities: boolean;
+  default_internal: number | null;
+  default_external: number | null;
+  override_internal: number | null;
+  override_external: number | null;
+  effective_internal: number | null;
+  effective_external: number | null;
+}
+
+export interface ConnectorDailyQuotasResponse {
+  revision: number;
+  encryption_configured: boolean;
+  connectors: ConnectorDailyQuotaItem[];
+}
+
+export interface ConnectorDailyQuotaOverrideUpdate {
+  internal?: number | null;
+  external?: number | null;
+}
+
+export interface ConnectorDailyQuotasUpdatePayload {
+  expected_revision?: number | null;
+  overrides: Record<string, ConnectorDailyQuotaOverrideUpdate>;
+}
+
+export interface ConnectorDailyQuotasUpdateResponse {
+  revision: number;
+  changed: string[];
+  connectors: ConnectorDailyQuotaItem[];
+}
+
+export const CONNECTOR_DAILY_QUOTAS_ENDPOINT = `${DEPLOYMENT_SETTINGS_ENDPOINT}/connector-daily-quotas`;
+
+export async function fetchConnectorDailyQuotas(): Promise<ConnectorDailyQuotasResponse> {
+  const { data } = await api.get<ConnectorDailyQuotasResponse>(CONNECTOR_DAILY_QUOTAS_ENDPOINT);
+  return data;
+}
+
+export async function updateConnectorDailyQuotas(
+  payload: ConnectorDailyQuotasUpdatePayload,
+): Promise<ConnectorDailyQuotasUpdateResponse> {
+  const { data } = await api.put<ConnectorDailyQuotasUpdateResponse>(
+    CONNECTOR_DAILY_QUOTAS_ENDPOINT,
+    payload,
+  );
+  return data;
+}

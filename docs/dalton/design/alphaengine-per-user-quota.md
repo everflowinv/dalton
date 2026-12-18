@@ -33,8 +33,8 @@
 ### 2.1 核心通用机制：单处声明、团队覆写与同步
 
 - **单处声明默认值**：核心新增 `ConnectorDailyQuotaSpec(default_internal: int, default_external: int)`（位于 `src/dalton/research_host/connector_quota.py`）。连接器类通过可选属性 `daily_quota` 声明一次（AlphaEngine 仅在 `AlphaEngineConnector` 声明 `1000 / 300`，设置页经现有 `GET /admin/sources` 读取同一份元数据，彻底避免双写）。
-- **团队覆写与同步**：复用加密表 `deployment_settings`、乐观锁与审计表，新增通用键 **`DALTON_CONNECTOR_DAILY_QUOTA`**（按 `connector_id` 存 `{"internal": N, "external": M}`，零数据库迁移）。`dalton-research-host` 以 `ConnectorQuotaPolicyCache`（复用 `_db_pool` 与 `resolve_cache_ttl_s()` 10s TTL）读取覆写，管理员保存时由后端推送 `POST /admin/connector-quota/refresh` 即时生效；通过 `ConnectorRegistry.quota_resolver` 注入给连接器。
-- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`1000 / 300`）并记录告警日志；显式填入 `0` 表示暂停该档搜索，覆写值为 `null`（管理员删空）表示不限，该档无覆写键时使用连接器声明默认值。
+- **团队覆写与同步**：复用加密表 `deployment_settings`、乐观锁与审计表，新增通用键 **`DALTON_CONNECTOR_DAILY_QUOTA`**（按 `connector_id` 存 `{"internal": N, "external": M}`，零数据库迁移）。`dalton-research-host` 以 `ConnectorQuotaPolicyCache`（复用 `_db_pool` 与 `resolve_cache_ttl_s()` 10s TTL）读取覆写，取消刷新推送接口（不设 `/admin/connector-quota/refresh`），保存后依靠 10 秒缓存自动生效；通过 `ConnectorRegistry.quota_resolver` 注入给连接器。
+- **读不到覆写时的默认行为**：曾成功读取时沿用进程内 LKG，冷启动或未配置时直接使用连接器声明默认值（`1000 / 300`）并记录告警日志；管理员留空即删除这一档覆写、恢复连接器声明的默认值；填 `0` 暂停该档搜索。
 
 ### 2.2 身份签名、定时任务归属与 AlphaEngine 计数口径
 
@@ -94,7 +94,7 @@
 
 ## 5. 分离与插件化
 
-1. **核心通用机制**：`src/dalton/research_host/connector_quota.py`、`DALTON_CONNECTOR_DAILY_QUOTA`、`/connector-daily-quotas` 与 `/admin/connector-quota/refresh` 全部按 `connector_id` + 成员档位工作，核心代码与迁移零 AlphaEngine 字样。
+1. **核心通用机制**：`src/dalton/research_host/connector_quota.py`、`DALTON_CONNECTOR_DAILY_QUOTA` 与 `/connector-daily-quotas` 全部按 `connector_id` + 成员档位工作，核心代码与迁移零 AlphaEngine 字样。
 2. **AlphaEngine 专属收口**：搜索操作分类（`OP_CATEGORY_MAP`）、默认值 `1000 / 300`、外部内容白名单、SQLite 计数与拦截文案全部留在 `scripts/dalton/` 与 `AlphaEngineConnector`，由连接器单处声明接入，核心零 AlphaEngine 分支。
 3. **能力门控与声明文案**：设置卡仅在 `src.dalton.capabilities` 与前端 `useCapabilities()` 打开对应能力时显示，连接器名称来自连接器声明，独立核心安装完全不可见。
 4. **外部开放走通用访问声明**：开放通过连接器 `external_readable` 与 `DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE` 完成，核心访问判断零 AlphaEngine 特例。
@@ -112,7 +112,7 @@
 
 ### 6.2 Step 2：设置读写接口与管理员设置卡（Step 1 合并后实施，约 1 小时）
 
-- **改动文件**：`src/dalton/research_source_access.py`、`src/dalton/deployment_credentials/router.py`、`src/dalton/capabilities.py`（登记 GET/PUT 路由）、`web/src/lib/dalton/{deploymentCredentials.ts,budgetSettings.ts}`、`web/src/pages/Settings/panels/dalton/DaltonTeamBudgetCard.tsx`、`web/src/locales/settings/{zh-CN.json,en-US.json}`、`src/dalton/settings_registry.yaml`、`plugins/langalpha_service/skills/langalpha-doc/references/settings-map.md`（共 10 个生产与文档文件，同步更新 `tests/unit/server/test_account_suspended_gate.py`）。
+- **改动文件**：`src/dalton/research_source_access.py`、`src/dalton/deployment_credentials/router.py`、`src/dalton/capabilities.py`（登记 GET/PUT 路由）、`web/src/lib/dalton/{deploymentCredentials.ts,budgetSettings.ts}`、`web/src/pages/Settings/panels/dalton/DaltonTeamBudgetCard.tsx`、`web/src/locales/settings/{zh-CN.json,en-US.json}`、`src/dalton/settings_registry.yaml`、`plugins/langalpha_service/skills/langalpha-doc/references/settings-map.md`（同步更新 `tests/unit/server/test_account_suspended_gate.py`）。取消刷新推送接口，依靠研究宿主 10 秒缓存生效，保存后提示「约 10 秒内生效」。
 - **上线顺序**：Step 1 上线 → Step 2 上线并验收 → 在「数据源访问」为外部成员开启 `alphaengine`。
 
 ### 6.3 验收命令与必测用例

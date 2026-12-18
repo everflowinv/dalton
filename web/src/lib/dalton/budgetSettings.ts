@@ -48,6 +48,20 @@ export function parseOptionalNonNegativeCapInput(
 }
 
 /**
+ * Parse an optional non-negative whole-number quota input (blank -> null).
+ * Rejects browser `badInput`, decimals, non-finite values, and negatives.
+ */
+export function parseOptionalNonNegativeIntegerInput(
+  raw: string,
+  badInput?: boolean,
+): OptionalNonNegativeCapParseResult {
+  const parsed = parseOptionalNonNegativeCapInput(raw, badInput);
+  if (!parsed.ok || parsed.value === null) return parsed;
+  if (!Number.isInteger(parsed.value)) return { ok: false };
+  return parsed;
+}
+
+/**
  * Build a partial cap update payload containing only keys whose parsed value
  * differs from the baseline (`null` only when cleared from a non-null value).
  */
@@ -185,7 +199,7 @@ export function canShowDaltonTeamBudgetCard(
 }
 
 const TEAM_BUDGET_SEARCH_KEYWORDS =
-  '团队预算 新成员默认日预算 内部成员 外部成员 订阅每日上限 订阅额度默认 公司自动任务 每日现金上限 team budget new member default daily cap internal external subscription notional cap company cash cap';
+  '团队预算 新成员默认日预算 内部成员 外部成员 订阅每日上限 订阅额度默认 公司自动任务 每日现金上限 连接器每日搜索上限 连接器额度 搜索上限 每日次数上限 team budget new member default daily cap internal external subscription notional cap company cash cap connector daily quota search limit daily search cap';
 
 /**
  * Search index entries for the team budget card, kept outside the card component so

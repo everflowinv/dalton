@@ -2365,6 +2365,8 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("deployment_credentials/router.py", "test_deployment_settings_endpoint"): CORE_CAPABILITY,
         ("deployment_credentials/router.py", "get_research_source_access_endpoint"): CORE_CAPABILITY,
         ("deployment_credentials/router.py", "put_research_source_access_endpoint"): CORE_CAPABILITY,
+        ("deployment_credentials/router.py", "get_connector_daily_quotas_endpoint"): CORE_CAPABILITY,
+        ("deployment_credentials/router.py", "put_connector_daily_quotas_endpoint"): CORE_CAPABILITY,
         # --- integrations_router.py (per-service single-capability gating in handlers, §6 item 1) ---
         ("integrations_router.py", "list_personal_integrations_endpoint"): CORE_CAPABILITY,
         ("integrations_router.py", "authorize_personal_integration_endpoint"): CORE_CAPABILITY,

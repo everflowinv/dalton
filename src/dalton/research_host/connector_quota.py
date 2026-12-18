@@ -3,12 +3,12 @@
 Core-universal module: contains no connector-specific names or branches.
 Connectors declare their default limits once via ``ConnectorDailyQuotaSpec``;
 optional team overrides are stored in Postgres ``deployment_settings`` under
-``DALTON_CONNECTOR_DAILY_QUOTA`` as ``{connector_id: {"internal": N|null, "external": M|null}}``.
+``DALTON_CONNECTOR_DAILY_QUOTA`` as ``{connector_id: {"internal": N, "external": M}}``.
 
 Override semantics per tier:
+- Admin leaving a tier blank (sending ``null``) removes that tier's override and restores
+  the connector's declared default; enter ``0`` to pause all quota-counted calls.
 - Key absent for a tier -> fall back to the connector's declared default.
-- Value is ``null`` (``None``) -> unlimited (no daily cap).
-- Value is ``0`` -> paused (reject all quota-counted calls).
 - Positive integer ``N`` -> daily cap of ``N`` calls per user.
 
 Kept free of top-level backend/server imports so ``src/dalton/research_host`` stays
@@ -37,7 +37,7 @@ CONNECTOR_DAILY_QUOTA_KEY: str = "DALTON_CONNECTOR_DAILY_QUOTA"
 VALID_QUOTA_TIERS: tuple[str, ...] = ("internal", "external")
 
 
-def _validate_quota_limit(value: Any, *, field_name: str) -> int | None:
+def validate_quota_limit(value: Any, *, field_name: str = "quota") -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -53,8 +53,8 @@ class ConnectorDailyQuotaSpec:
     default_external: int | None
 
     def __post_init__(self) -> None:
-        _validate_quota_limit(self.default_internal, field_name="default_internal")
-        _validate_quota_limit(self.default_external, field_name="default_external")
+        validate_quota_limit(self.default_internal, field_name="default_internal")
+        validate_quota_limit(self.default_external, field_name="default_external")
 
     def default_for_tier(self, tier: Any) -> int | None:
         bucket = normalize_quota_tier(tier)
@@ -214,4 +214,5 @@ __all__ = [
     "normalize_quota_tier",
     "parse_connector_quota_overrides_json",
     "resolve_connector_daily_quota",
+    "validate_quota_limit",
 ]

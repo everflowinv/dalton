@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
 
 from src.dalton.capabilities import CapabilityId
-from src.dalton.research_host.connector_quota import QuotaResolver
+from src.dalton.research_host.connector_quota import ConnectorDailyQuotaSpec, QuotaResolver
 
 logger = logging.getLogger("dalton-research-host")
 
@@ -83,6 +83,7 @@ class ConnectorSourceMeta:
     description_en: str = ""
     prefixes: tuple[str, ...] = ()
     include_in_federated: bool = False
+    daily_quota: ConnectorDailyQuotaSpec | None = None
 
 
 def extract_connector_source_meta(connector: Any) -> ConnectorSourceMeta | None:
@@ -104,6 +105,12 @@ def extract_connector_source_meta(connector: Any) -> ConnectorSourceMeta | None:
         for p in raw_prefixes
         if isinstance(p, str) and str(p).strip().rstrip(":")
     )
+    raw_daily_quota = getattr(connector, "daily_quota", None)
+    daily_quota = (
+        raw_daily_quota
+        if isinstance(raw_daily_quota, ConnectorDailyQuotaSpec)
+        else None
+    )
     return ConnectorSourceMeta(
         source_id=raw_route,
         server_name=str(getattr(connector, "server_name", "") or "").strip(),
@@ -116,6 +123,7 @@ def extract_connector_source_meta(connector: Any) -> ConnectorSourceMeta | None:
         description_en=str(getattr(connector, "description_en", "") or "").strip(),
         prefixes=prefixes,
         include_in_federated=getattr(connector, "include_in_federated", False) is True,
+        daily_quota=daily_quota,
     )
 
 
