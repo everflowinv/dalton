@@ -1191,6 +1191,7 @@ async def test_bullbear_renderer_stays_when_a_dependent_is_enabled(tmp_path: Pat
         builtin_skills,
         resolve_disabled_skills,
     )
+    from harness.core.sandbox._shared import SkillDelivery
     from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
     layer = "dalton-conventions"
@@ -1210,7 +1211,7 @@ async def test_bullbear_renderer_stays_when_a_dependent_is_enabled(tmp_path: Pat
             return_value=await _setup_manifest(sandbox),
         )
         await sandbox.sync_sandbox_assets(
-            skill_dirs=[str(tmp_path)], disabled_skills=disabled
+            skill_dirs=[str(tmp_path)], skills=SkillDelivery(disabled=disabled)
         )
         return sandbox._prune_remote_skills.await_args.args[0]
 
