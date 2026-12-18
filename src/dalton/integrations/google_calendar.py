@@ -23,6 +23,11 @@ from src.dalton.integrations.constants import (
     GOOGLE_SCOPE_CALENDAR_LIST_RO,
 )
 from src.dalton.integrations.lock_guard import assert_no_advisory_lock_held
+from src.dalton.web_search.redaction import clean_log_field
+from src.server.services.egress.jsonrpc import (
+    _messages as _parse_mcp_messages,
+    is_response as _is_jsonrpc_response,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +42,24 @@ _DEFAULT_TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0)
 
 # calendarList pages followed per call (Google returns up to 100 calendars per page).
 _CALENDAR_LIST_MAX_PAGES = 5
+_HTTP_ERROR_REASON_MAX_LEN = 200
+
+
+def _extract_http_error_reason(resp: httpx.Response) -> str:
+    """Extract and redact ``error.message`` from a failed Google JSON/SSE HTTP response."""
+    raw_message = ""
+    for payload in reversed(_parse_mcp_messages(resp.content)):
+        if not isinstance(payload, Mapping):
+            continue
+        err = payload.get("error")
+        if isinstance(err, Mapping):
+            candidate = err.get("message")
+            if isinstance(candidate, str) and candidate.strip():
+                raw_message = candidate
+                break
+    if not raw_message:
+        return ""
+    return clean_log_field(raw_message, max_len=_HTTP_ERROR_REASON_MAX_LEN)
 
 
 class GoogleCalendarAPIError(RuntimeError):
@@ -488,8 +511,14 @@ class GoogleCalendarMCPClient:
                 ) from None
 
             if resp.status_code >= 400:
+                reason = _extract_http_error_reason(resp)
+                msg = (
+                    f"Google Calendar list request failed with HTTP {resp.status_code}: {reason}"
+                    if reason
+                    else f"Google Calendar list request failed with HTTP {resp.status_code}."
+                )
                 raise GoogleCalendarAPIError(
-                    f"Google Calendar list request failed with HTTP {resp.status_code}.",
+                    msg,
                     status_code=resp.status_code,
                     error_code="http_error",
                 )
@@ -536,7 +565,10 @@ class GoogleCalendarMCPClient:
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": GOOGLE_MCP_PROTOCOL_VERSION,
+            "Mcp-Method": body["method"],
+            "Mcp-Name": body["params"]["name"],
         }
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -552,19 +584,45 @@ class GoogleCalendarMCPClient:
             ) from None
 
         if resp.status_code >= 400:
+            reason = _extract_http_error_reason(resp)
+            msg = (
+                f"Google Calendar MCP returned HTTP {resp.status_code}: {reason}"
+                if reason
+                else f"Google Calendar MCP returned HTTP {resp.status_code}."
+            )
             raise GoogleCalendarAPIError(
-                f"Google Calendar MCP returned HTTP {resp.status_code}.",
+                msg,
                 status_code=resp.status_code,
                 error_code="http_error",
             )
-        try:
-            payload = resp.json()
-        except ValueError:
-            raise GoogleCalendarAPIError(
-                "Google Calendar MCP returned malformed JSON.",
-                status_code=resp.status_code,
-                error_code="invalid_json",
-            ) from None
+        content_type = (resp.headers.get("content-type") or "").partition(";")[0].strip().lower()
+        if content_type == "text/event-stream":
+            request_id = body["id"]
+            payload = next(
+                (
+                    msg
+                    for msg in _parse_mcp_messages(resp.content)
+                    if _is_jsonrpc_response(msg)
+                    and type(msg.get("id")) is type(request_id)
+                    and msg.get("id") == request_id
+                ),
+                None,
+            )
+            if payload is None:
+                raise GoogleCalendarAPIError(
+                    "Google Calendar MCP returned malformed JSON.",
+                    status_code=resp.status_code,
+                    error_code="invalid_json",
+                )
+        else:
+            try:
+                payload = resp.json()
+            except ValueError:
+                raise GoogleCalendarAPIError(
+                    "Google Calendar MCP returned malformed JSON.",
+                    status_code=resp.status_code,
+                    error_code="invalid_json",
+                ) from None
 
         return parse_google_mcp_response(
             payload,
