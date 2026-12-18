@@ -3551,7 +3551,6 @@ _DEPLOYMENT_DEFAULT_FALLBACKS = [
     "claude-opus-5-5-oauth",
     "gpt-6.2-sol-oauth",
     "grok-4.7-oauth",
-    "muse-wonder-1.0-oauth",
     "deepseek-flash",
 ]
 
@@ -3560,7 +3559,6 @@ _DEPLOYMENT_DEFAULT_PROVIDERS = {
     "claude-opus-5-5-oauth": "claude-oauth",
     "gpt-6.2-sol-oauth": "codex-oauth",
     "grok-4.7-oauth": "xai-oauth",
-    "muse-wonder-1.0-oauth": "muse-oauth",
     "deepseek-flash": "deepseek",
 }
 
@@ -3610,12 +3608,11 @@ async def test_subscription_fallback_uses_deployment_defaults_in_order_when_unse
 
     assert cfg.llm.name == "deepseek-flash"
     assert record["fallback_model"] == "deepseek-flash"
-    # claude-opus-5-5-oauth skipped (matches original_model & failed_provider); remaining 5 tried in order.
+    # claude-opus-5-5-oauth skipped (matches original_model & failed_provider); remaining 4 tried in order.
     assert attempted == [
         "gemini-4-neon-high-oauth",
         "gpt-6.2-sol-oauth",
         "grok-4.7-oauth",
-        "muse-wonder-1.0-oauth",
         "deepseek-flash",
     ]
 

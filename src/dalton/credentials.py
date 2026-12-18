@@ -309,6 +309,21 @@ def is_base_url_blocked_exception(exc: BaseException) -> bool:
     )
 
 
+def is_oauth_required_exception(exc: BaseException) -> bool:
+    """Return True when ``exc`` is a 400 HTTPException indicating an OAuth account is not connected."""
+    return (
+        isinstance(exc, HTTPException)
+        and exc.status_code == 400
+        and isinstance(exc.detail, dict)
+        and exc.detail.get("type") == "oauth_required"
+    )
+
+
+def is_expected_subsidiary_model_refusal(exc: BaseException) -> bool:
+    """Return True when skipping a role/fallback model is expected (endpoint blocked or OAuth disconnected)."""
+    return is_base_url_blocked_exception(exc) or is_oauth_required_exception(exc)
+
+
 def uses_shared_team_credential(user_id: str | None) -> bool:
     """Return True when ``user_id`` resolves to another user's team-shared credential.
 

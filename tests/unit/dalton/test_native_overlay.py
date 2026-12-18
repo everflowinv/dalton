@@ -2513,7 +2513,7 @@ def test_db_catalog_antigravity_gemini_inherits_static_overlay_ratings():
 
 
 def test_agent_config_dalton_merged_fallback_order(monkeypatch):
-    """Merged agent_config.yaml + agent_config.dalton.yaml defines the exact 6-model default fallback chain."""
+    """Merged agent_config.yaml + agent_config.dalton.yaml defines the exact 5-model default fallback chain."""
     from harness.config.file_utils import load_yaml_config
 
     monkeypatch.setenv("APP_ENV", "dalton")
@@ -2523,7 +2523,6 @@ def test_agent_config_dalton_merged_fallback_order(monkeypatch):
         "claude-opus-5-5-oauth",
         "gpt-6.2-sol-oauth",
         "grok-4.7-oauth",
-        "muse-wonder-1.0-oauth",
         "deepseek-flash",
     ]
 

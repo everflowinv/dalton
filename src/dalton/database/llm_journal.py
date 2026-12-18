@@ -1438,7 +1438,7 @@ async def mark_journal_response_non_replayable(
                 UPDATE dalton_llm_journal
                 SET response = COALESCE(response, '{}'::jsonb) || jsonb_build_object(
                     'replayable', false,
-                    'non_replayable_reason', %s
+                    'non_replayable_reason', %s::text
                 )
                 WHERE invocation_id = %s AND state = 'done'
                 """,

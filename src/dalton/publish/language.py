@@ -15,6 +15,7 @@ right after the round-1 fixes. Each call appends one record to
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import hashlib
 import json
 import logging
@@ -30,6 +31,7 @@ from harness.core.paths import DEFAULT_LAYOUT
 from src.dalton.auth import verify_workspace_access
 from src.dalton.llm.assist import assist_json
 from src.dalton.llm.model_prefs import (
+    resolve_dalton_audit_fallback_models,
     resolve_dalton_audit_timeout_s,
     resolve_dalton_language_model,
 )
@@ -322,7 +324,12 @@ def _render_language_md(doc: dict[str, Any], draft_path: str) -> str:
             f"（丢弃 {record.get('dropped_quotes', 0)} 条无法逐字定位的引用）"
         )
         lines.append("")
-        lines.append(f"- 审查模型：{record.get('model', '')}")
+        models_used = record.get("models_used")
+        if isinstance(models_used, list) and len(models_used) > 1:
+            model_display = "、".join(str(m) for m in models_used if m)
+        else:
+            model_display = str(record.get("model", ""))
+        lines.append(f"- 审查模型：{model_display}")
         lines.append(f"- 草稿哈希：`{str(record.get('draft_sha256', ''))[:16]}…`")
         if record.get("unchanged_since_round_1"):
             lines.append("- ⚠️ 第 1 轮之后未修改：本轮仍照常审查，但请确认第 1 轮清单已处理。")
@@ -520,6 +527,7 @@ async def _run_check_language_locked(
                 "（文字审校模型）中指定，留空沿用 publish.audit_model（数据核验模型）。"
             ),
         }
+    fallback_models = await resolve_dalton_audit_fallback_models(user_id)
     timeout_s = await resolve_dalton_audit_timeout_s(user_id)
     deadline = time.monotonic() + get_dalton_config().publish.audit_total_timeout_s
 
@@ -528,7 +536,7 @@ async def _run_check_language_locked(
     semaphore = asyncio.Semaphore(_CONCURRENCY)
     dropped_issue_types = [0]
 
-    async def _review_chunk(section: str, chunk: str) -> list[dict[str, Any]]:
+    async def _review_chunk(section: str, chunk: str) -> tuple[list[dict[str, Any]], str]:
         async with semaphore:
             res = await assist_json(
                 task=LANGUAGE_TASK,
@@ -544,6 +552,7 @@ async def _run_check_language_locked(
                 role="audit",
                 timeout_s=timeout_s,
                 model=model,
+                fallback_models=fallback_models,
                 workspace_id=workspace_id,
                 thread_id=thread_id,
                 resend_subscription_once=True,
@@ -567,7 +576,8 @@ async def _run_check_language_locked(
             )
         chunk_issues, chunk_dropped = _collect_issues(res, section)
         dropped_issue_types[0] += chunk_dropped
-        return chunk_issues
+        actual_model = str(res.model or "").strip() or model
+        return chunk_issues, actual_model
 
     try:
         results = await asyncio.gather(*(
@@ -655,14 +665,19 @@ async def _run_check_language_locked(
                     str(latest_round1[-1].get("draft_sha256") or "") == draft_sha
                 )
 
-    raw_issues = [issue for chunk_issues in results for issue in chunk_issues]
+    raw_issues = [issue for chunk_issues, _ in results for issue in chunk_issues]
     issues = [issue for issue in raw_issues if issue["quote"] in draft_text]
     dropped = len(raw_issues) - len(issues)
+
+    chunk_models = [chunk_model for _, chunk_model in results] or [model]
+    models_used = list(dict.fromkeys(chunk_models))
+    effective_model = Counter(chunk_models).most_common(1)[0][0]
 
     record = {
         "round": round,
         "draft_sha256": draft_sha,
-        "model": model,
+        "model": effective_model,
+        "models_used": models_used,
         "generated_at": _utc_now_iso(),
         "issues": issues,
         "dropped_quotes": dropped,
@@ -713,7 +728,8 @@ async def _run_check_language_locked(
         "ok": True,
         "round": round,
         "draft_sha256": draft_sha,
-        "model": model,
+        "model": effective_model,
+        "models_used": models_used,
         "issues": issues,
         "dropped_quotes": dropped,
         "dropped_issue_types": dropped_issue_types[0],

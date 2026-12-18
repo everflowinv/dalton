@@ -12,7 +12,6 @@
         "claude-opus-5-5-oauth",
         "gpt-6.2-sol-oauth",
         "grok-4.7-oauth",
-        "muse-wonder-1.0-oauth",
         "deepseek-flash"
       ],
       "fetch": null,

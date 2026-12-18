@@ -972,9 +972,10 @@ def _log_blocked_model_refusal(
     model: str | None,
     role: str | None = None,
 ) -> bool:
-    from src.dalton.credentials import is_base_url_blocked_exception
+    # DALTON-HOOK(oauth-skip-warning): downgrade disconnected OAuth skips to one-line WARNING
+    from src.dalton.credentials import is_expected_subsidiary_model_refusal
 
-    if not is_base_url_blocked_exception(exc):
+    if not is_expected_subsidiary_model_refusal(exc):
         return False
     detail = exc.detail if isinstance(getattr(exc, "detail", None), dict) else {}
     refusal_type = detail.get("type") or "base_url_blocked"
