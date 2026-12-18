@@ -33,9 +33,9 @@ afterEach(() => {
 });
 
 describe('daltonSetup candidate list & background defaults', () => {
-  it('uses neon-high as default and hydrogen-low as recommended background', () => {
+  it('uses neon-high as default and helium-low as recommended background', () => {
     expect(DALTON_DEFAULT_MODEL).toBe('gemini-4-neon-high-oauth');
-    expect(DALTON_BACKGROUND_MODEL).toBe('gemini-4-hydrogen-low-oauth');
+    expect(DALTON_BACKGROUND_MODEL).toBe('gemini-helium-low-oauth');
     expect(DALTON_SETUP_CANDIDATES).toHaveLength(5);
   });
 
@@ -92,27 +92,28 @@ describe('daltonSetup candidate list & background defaults', () => {
     const seriesCatalog = buildSeriesCatalog([
       {
         series_id: DALTON_BACKGROUND_SERIES,
-        series_prefix: 'gemini-4-hydrogen',
+        series_prefix: 'gemini-helium',
         provider: 'antigravity-oauth',
-        display_name: 'Gemini 4 Hydrogen',
-        qualified_display_name: 'Gemini 4 Hydrogen (Antigravity)',
+        display_name: 'Gemini Helium',
+        qualified_display_name: 'Gemini Helium (Antigravity)',
         default_effort: 'high',
-        default_model: 'gemini-4-hydrogen-high-oauth',
-        efforts: ['low', 'medium', 'high'],
+        default_model: 'gemini-helium-high-oauth',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
         variants: {
-          low: 'gemini-4-hydrogen-low-oauth',
-          medium: 'gemini-4-hydrogen-medium-oauth',
-          high: 'gemini-4-hydrogen-high-oauth',
+          low: 'gemini-helium-low-oauth',
+          medium: 'gemini-helium-medium-oauth',
+          high: 'gemini-helium-high-oauth',
+          xhigh: 'gemini-helium-xhigh-oauth',
         },
       },
     ]);
     expect(
       resolveDaltonSeriesDefaultModel(
         DALTON_BACKGROUND_SERIES,
-        ['gemini-4-hydrogen-high-oauth', 'gemini-4-hydrogen-medium-oauth', 'gemini-4-hydrogen-low-oauth'],
+        ['gemini-helium-xhigh-oauth', 'gemini-helium-high-oauth', 'gemini-helium-medium-oauth', 'gemini-helium-low-oauth'],
         { seriesCatalog, fallbackModel: DALTON_BACKGROUND_MODEL, preferLowEffort: true },
       ),
-    ).toBe('gemini-4-hydrogen-low-oauth');
+    ).toBe('gemini-helium-low-oauth');
   });
 
   it('narrows Customize provider groups to curated 5 in fixed order', () => {
@@ -137,10 +138,14 @@ describe('daltonSetup candidate list & background defaults', () => {
     ]);
   });
 
-  it('defaultChoices in Dalton mode shows only the 5 curated candidates in order and recommends neon-high + hydrogen-low', () => {
+  it('defaultChoices in Dalton mode shows only the 5 curated candidates in order and recommends neon-high + helium-low', () => {
     const allSlotModels = [
       'gemini-4-hydrogen-low-oauth',
       'gemini-4-hydrogen-high-oauth',
+      'gemini-helium-low-oauth',
+      'gemini-helium-medium-oauth',
+      'gemini-helium-high-oauth',
+      'gemini-helium-xhigh-oauth',
       'claude-sonnet-5-5-high-oauth',
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
@@ -158,6 +163,10 @@ describe('daltonSetup candidate list & background defaults', () => {
           models: [
             'gemini-4-hydrogen-low-oauth',
             'gemini-4-hydrogen-high-oauth',
+            'gemini-helium-low-oauth',
+            'gemini-helium-medium-oauth',
+            'gemini-helium-high-oauth',
+            'gemini-helium-xhigh-oauth',
             'claude-sonnet-5-5-high-oauth',
             'gemini-4-carbon-medium-oauth',
             'gemini-4-neon-high-oauth',
@@ -170,6 +179,10 @@ describe('daltonSetup candidate list & background defaults', () => {
         'gemini-4-neon-high-oauth': 'subscription:antigravity-oauth',
         'gemini-4-carbon-medium-oauth': 'subscription:antigravity-oauth',
         'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-low-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-medium-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-high-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-xhigh-oauth': 'subscription:antigravity-oauth',
         'claude-opus-5-5-oauth': 'subscription:claude-oauth',
         'gpt-6.3-astra-oauth': 'subscription:codex-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
@@ -179,6 +192,10 @@ describe('daltonSetup candidate list & background defaults', () => {
         'gemini-4-neon-high-oauth': { intelligence: 4, speed: 4 },
         'gemini-4-carbon-medium-oauth': { intelligence: 5, speed: 3 },
         'gemini-4-hydrogen-low-oauth': { intelligence: 4, speed: 5 },
+        'gemini-helium-low-oauth': { intelligence: 4, speed: 5 },
+        'gemini-helium-medium-oauth': { intelligence: 4, speed: 5 },
+        'gemini-helium-high-oauth': { intelligence: 4, speed: 5 },
+        'gemini-helium-xhigh-oauth': { intelligence: 4, speed: 5 },
         'claude-opus-5-5-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.3-astra-oauth': { intelligence: 5, speed: 2 },
         'gpt-6.2-sol-oauth': { intelligence: 4, speed: 3 },
@@ -202,7 +219,7 @@ describe('daltonSetup candidate list & background defaults', () => {
     expect(result.recommended).toEqual({
       primary: 'gemini-4-neon-high-oauth',
       primaryWhy: 'daltonRecommended',
-      background: 'gemini-4-hydrogen-low-oauth',
+      background: 'gemini-helium-low-oauth',
       backgroundWhy: 'daltonRecommended',
     });
   });
@@ -450,11 +467,11 @@ describe('standalone-core profile gating in daltonSetup', () => {
     const mixedGroups = {
       openai: { display_name: 'OpenAI', models: ['gpt-5'] },
       'codex-oauth': { display_name: 'Codex', models: ['gpt-6.2-sol-oauth'] },
-      'antigravity-oauth': { display_name: 'Antigravity', models: ['gemini-4-neon-high-oauth', 'gemini-4-hydrogen-low-oauth'] },
+      'antigravity-oauth': { display_name: 'Antigravity', models: ['gemini-4-neon-high-oauth', 'gemini-helium-low-oauth'] },
     };
     const meta = {
       'gemini-4-neon-high-oauth': { provider: 'antigravity-oauth', tool_calling: true },
-      'gemini-4-hydrogen-low-oauth': { provider: 'antigravity-oauth', tool_calling: false },
+      'gemini-helium-low-oauth': { provider: 'antigravity-oauth', tool_calling: false },
       'gpt-6.2-sol-oauth': { provider: 'codex-oauth', tool_calling: false },
       'gpt-5': { provider: 'openai', tool_calling: true },
     };
@@ -465,7 +482,7 @@ describe('standalone-core profile gating in daltonSetup', () => {
       'gpt-6.2-sol-oauth',
     ]);
 
-    // Core drops tool_calling === false curated model and excludes tool_calling === false Hydrogen from background.
+    // Core drops tool_calling === false curated model and excludes tool_calling === false Helium from background.
     const coreCurated = filterDaltonCuratedModels(mixedGroups, true, { profile: 'core', metadata: meta });
     expect(Object.keys(coreCurated)).toEqual(['antigravity-oauth']);
     expect(Object.values(coreCurated).flatMap((g) => g.models ?? [])).toEqual(['gemini-4-neon-high-oauth']);
@@ -473,10 +490,10 @@ describe('standalone-core profile gating in daltonSetup', () => {
     const coreChoices = defaultChoices({
       models: 'subscription_or_key',
       offered: mixedGroups,
-      slotModels: ['gemini-4-neon-high-oauth', 'gemini-4-hydrogen-low-oauth', 'gpt-5'],
+      slotModels: ['gemini-4-neon-high-oauth', 'gemini-helium-low-oauth', 'gpt-5'],
       payers: {
         'gemini-4-neon-high-oauth': 'subscription:antigravity-oauth',
-        'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-low-oauth': 'subscription:antigravity-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
         'gpt-5': 'own_key',
       },
@@ -490,7 +507,7 @@ describe('standalone-core profile gating in daltonSetup', () => {
       dalton: true,
       daltonProfile: 'core',
     });
-    expect(coreChoices.recommended.background).not.toBe('gemini-4-hydrogen-low-oauth');
+    expect(coreChoices.recommended.background).not.toBe('gemini-helium-low-oauth');
     expect(coreChoices.list).toContain(coreChoices.initial);
 
     // Core: when curated candidate has unknown tool_calling and custom model is verified,

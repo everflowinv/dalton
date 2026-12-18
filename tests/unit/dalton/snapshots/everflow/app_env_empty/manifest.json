@@ -91,10 +91,10 @@
     },
     "models": {
       "assist_fallback_model": [],
-      "assist_model": "gemini-4-hydrogen-low-oauth",
+      "assist_model": "gemini-helium-low-oauth",
       "disabled_providers": [],
       "probe_models": {
-        "antigravity-oauth": "gemini-4-hydrogen-low-oauth",
+        "antigravity-oauth": "gemini-helium-low-oauth",
         "claude-oauth": "claude-sonnet-5-5-oauth",
         "codex-oauth": "gpt-6.2-sol-oauth",
         "deepseek": "deepseek-flash",

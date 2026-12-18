@@ -63,7 +63,7 @@ Dalton 和普通的 AI（Artificial Intelligence，人工智能）问答有三�
 
 ### 2. 选择与连接 AI 模型
 
-- **Everflow 部署**：首次登录引导页从团队已配置的模型里展示当前可用的精选模型（最多 5 档），附上**智能 / 速度 / 说人话**三项评分，默认推荐 **Gemini 4 Neon** 作主对话模型、**Gemini 4 Hydrogen**（低推理强度）作后台模型；进入对话或设置页后，Google Antigravity 渠道下的同系列模型合并为一行，选定系列后再按需切换思考强度（低 / 中 / 高 / 超高）。系统接入的模型以团队**订阅账号**为主，包括：
+- **Everflow 部署**：首次登录引导页从团队已配置的模型里展示当前可用的精选模型（最多 5 档），附上**智能 / 速度 / 说人话**三项评分，默认推荐 **Gemini 4 Neon** 作主对话模型、**Gemini Helium**（低推理强度）作后台模型；进入对话或设置页后，Google Antigravity 渠道下的同系列模型合并为一行，选定系列后再按需切换思考强度（低 / 中 / 高 / 超高）。系统接入的模型以团队**订阅账号**为主，包括：
   - Anthropic Claude（订阅）
   - OpenAI GPT（ChatGPT 会员订阅，系统里叫 Codex）
   - Google Gemini（Antigravity 订阅）

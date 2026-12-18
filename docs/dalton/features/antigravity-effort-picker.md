@@ -8,8 +8,8 @@
 - **单一分组与默认强度数据源（`src/dalton/llm/antigravity_series.py`）**：零第三方依赖的纯标准库模块，供后端路由、定时任务校验、配额冷却与宿主机周报脚本共用。
   - 集中默认强度映射 `ANTIGRAVITY_SERIES_DEFAULT_EFFORTS`（支持在 `src/dalton/dalton.yaml` 下通过 `llm.antigravity_series_default_efforts` 覆盖同名系列）：
     - `gemini-4-neon`: `high`
-    - `gemini-4-hydrogen`: `high`（注意：后台模型槽位及新用户引导中的后台模型优先选取低档 `low`，低档不可选时使用该系列最低可用档）
-    - `gemini-helium`: `high`（与 Hydrogen 相同）
+    - `gemini-4-hydrogen`: `high`
+    - `gemini-helium`: `high`（后台模型槽位及新用户引导中的后台模型优先选取低档 `low`，低档不可选时使用该系列最低可用档）
     - `gemini-4-carbon`: `medium`
     - 其他经 Antigravity 的系列回退 `FALLBACK_SERIES_DEFAULT_EFFORT = "medium"`。
   - 若配置的默认档不在当前可用档位内，`resolve_series_default_effort` 按 `REASONING_LEVELS` 阶梯向下裁剪（低于下限时取最低可用档）。
@@ -34,7 +34,7 @@
 - **全场景选择器**：
   - **聊天输入框与市场对话面板**（`chat-input.modelPicker.tsx`、`chat-input.modelMenu.tsx`、`useThreadModel.ts`、`useThreadTuning.ts`、`MarketChatPanel.tsx`）：Antigravity 分组、搜索、收藏和最近使用均按系列折叠为 1 行，选中系列后右侧强度胶囊切换同系列带后缀键。个人工作区已有对话通过单次 `PATCH /api/v1/threads/{id}` 原子更新 `llm_model` 并按需清空独立 `reasoning_effort`；共享工作区对话与未创建对话不发 `PATCH`（避免 403），改为在发送消息时随请求体提交。前端在服务端确认前以用户最近一次显式选择的模型与强度为准，防止异步刷新回弹。
   - **设置页、自动化与子智能体侧栏**（`ModelSelector.tsx`、`ModelTierConfig.tsx`、`MoreOptions.tsx`、`FallbackModelsPicker.tsx`、`PerModelMatrix.tsx`、`ModelsPanel.tsx`、`SubagentAside.tsx`）：单模型槽位和自动化表单的系列选择器均按系列折叠，并在旁侧提供该系列的可用思考强度切换；「后台模型」（Background）槽位隐藏强度下拉菜单，优先选取低档（`low`），低档不可用时取最低可用档。
-  - **新用户引导（Onboarding）**：仅按系列展示推荐模型且不出现强度选择器，提交时保存带后缀 ID（主模型 `gemini-4-neon-high-oauth`，后台模型 `gemini-4-hydrogen-low-oauth`）；详见 [external-onboarding.md](./external-onboarding.md)。
+  - **新用户引导（Onboarding）**：仅按系列展示推荐模型且不出现强度选择器，提交时保存带后缀 ID（主模型 `gemini-4-neon-high-oauth`，后台模型 `gemini-helium-low-oauth`）；详见 [external-onboarding.md](./external-onboarding.md)。
 - **对话内切模型工具（`switch_thread_model`，`src/dalton/tools/thread_model_tools.py`）**：仅支持用户本轮明确要求时调用，参数仅接收单个 `model`（模型 ID 或精确显示名），**不接收独立的 `reasoning_effort` 参数，也不自动把裸系列名展开为默认强度**；若用户只说系列名（如 `Gemini 4 Neon`），工具说明要求先确认具体强度档位后再传入对应带后缀模型 ID。
 
 ## 3. 定时任务思考强度（`d042`）

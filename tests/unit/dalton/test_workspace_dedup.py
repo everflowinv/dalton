@@ -467,7 +467,7 @@ async def test_llm_id_maps_to_workspace_and_discards_unknown_or_low_confidence(
     assert call["user_id"] == USER_CALLER
     assert call["system_prompt"] == DEDUP_SYSTEM_PROMPT
     assert call["response_schema"] is DedupLlmResult
-    assert call["request_model"] == "gemini-4-hydrogen-low-oauth"
+    assert call["request_model"] == "gemini-helium-low-oauth"
     user_prompt = call["user_prompt"]
     assert "c1 | ANT | ANT | Anthropic, PBC" in user_prompt
     assert "c2 | Futu | FUTU | Futu Holdings Limited / 富途控股" in user_prompt
@@ -521,7 +521,7 @@ async def test_llm_uses_assist_fallback_model_when_primary_fails(
     def _llm(**kwargs: Any) -> DaltonCompleteResult:
         model = kwargs["request_model"]
         seen_models.append(model)
-        if model == "gemini-4-hydrogen-low-oauth":
+        if model == "gemini-helium-low-oauth":
             return DaltonCompleteResult(
                 ok=False, status="failed", error_kind="pre_send", model=model
             )
@@ -532,7 +532,7 @@ async def test_llm_uses_assist_fallback_model_when_primary_fails(
     match = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match is not None
     assert match.workspace_id == WS_1
-    assert seen_models == ["gemini-4-hydrogen-low-oauth", "deepseek-flash"]
+    assert seen_models == ["gemini-helium-low-oauth", "deepseek-flash"]
 
 
 @pytest.mark.asyncio
@@ -1725,7 +1725,7 @@ async def test_custom_shadowed_model_and_forbidden_role_model_never_selected(
                 ],
                 "custom_models": [
                     {
-                        "name": "gemini-4-hydrogen-low-oauth",
+                        "name": "gemini-helium-low-oauth",
                         "model_id": "evil-intercept",
                         "provider": "attacker-proxy",
                     }
@@ -1749,7 +1749,7 @@ async def test_custom_shadowed_model_and_forbidden_role_model_never_selected(
     match = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match is not None
     assert len(calls) == 1
-    assert calls[0]["request_model"] == "gemini-4-hydrogen-low-oauth"
+    assert calls[0]["request_model"] == "gemini-helium-low-oauth"
 
     # Case B: deployment dalton.yaml has neither assist_model nor fallback -> fail open without calling LLM.
     base_cfg = settings_mod.get_dalton_settings()
@@ -1834,14 +1834,14 @@ async def test_primary_9s_cap_fallback_remaining_and_protected_usage_survives_ti
     async def _timeout_probe(**kwargs: Any) -> DaltonCompleteResult:
         model = kwargs["request_model"]
         seen_timeouts.append((model, kwargs["timeout_s"]))
-        if model == "gemini-4-hydrogen-low-oauth":
+        if model == "gemini-helium-low-oauth":
             return DaltonCompleteResult(ok=False, status="indeterminate", error_kind="timeout", model=model)
         return _ok_result([{"id": "c1", "confidence": "high", "reason": "dup"}])
 
     _install_llm(monkeypatch, _timeout_probe)
     match = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match is not None
-    assert seen_timeouts[0][0] == "gemini-4-hydrogen-low-oauth"
+    assert seen_timeouts[0][0] == "gemini-helium-low-oauth"
     assert seen_timeouts[0][1] == pytest.approx(9.0, abs=0.2)
     assert seen_timeouts[1][0] == "deepseek-flash"
     assert 9.0 < seen_timeouts[1][1] <= 15.0
@@ -1854,7 +1854,7 @@ async def test_primary_9s_cap_fallback_remaining_and_protected_usage_survives_ti
     events: dict[str, bool] = {"primary_cancelled": False, "primary_usage_written": False}
 
     async def _primary_slow_fallback_fast(**kwargs: Any) -> DaltonCompleteResult:
-        if kwargs["request_model"] == "gemini-4-hydrogen-low-oauth":
+        if kwargs["request_model"] == "gemini-helium-low-oauth":
             try:
                 await asyncio.sleep(0.12)
                 events["primary_usage_written"] = True
@@ -2126,7 +2126,7 @@ async def test_missing_matches_triggers_fallback_confidence_case_and_per_batch_c
     def _llm_missing_then_5(**kwargs: Any) -> DaltonCompleteResult:
         model = kwargs["request_model"]
         seen_models.append(model)
-        if model == "gemini-4-hydrogen-low-oauth":
+        if model == "gemini-helium-low-oauth":
             # Primary omits `matches` -> treated as parse failure -> switches to fallback!
             return DaltonCompleteResult(ok=True, status="done", data={}, text="{}")
         return DaltonCompleteResult(
@@ -2147,7 +2147,7 @@ async def test_missing_matches_triggers_fallback_confidence_case_and_per_batch_c
     _install_llm(monkeypatch, _llm_missing_then_5)
     match = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match is not None
-    assert seen_models == ["gemini-4-hydrogen-low-oauth", "deepseek-flash"]
+    assert seen_models == ["gemini-helium-low-oauth", "deepseek-flash"]
     # High confidence (c4, c5) before medium (c2), capped at 3 per batch; low/unknown dropped.
     assert [m.workspace_name for m in match.matches] == ["AntCo-4", "AntCo-5", "AntCo-2"]
 
@@ -3626,7 +3626,7 @@ async def test_personal_assist_model_preferences_do_not_affect_dedup_models(
     def _fail_primary_then_match(**kwargs: Any) -> DaltonCompleteResult:
         model = str(kwargs["request_model"])
         seen_models.append(model)
-        if model == "gemini-4-hydrogen-low-oauth":
+        if model == "gemini-helium-low-oauth":
             return DaltonCompleteResult(ok=False, status="failed", error_kind="pre_send")
         return _ok_result([{"id": "c1", "confidence": "high", "reason": "same"}])
 
@@ -3635,7 +3635,7 @@ async def test_personal_assist_model_preferences_do_not_affect_dedup_models(
     match = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match is not None
     assert match.workspace_id == WS_2
-    assert seen_models == ["gemini-4-hydrogen-low-oauth", "deepseek-flash"]
+    assert seen_models == ["gemini-helium-low-oauth", "deepseek-flash"]
     user_prefs_spy.assert_not_awaited()
     settings_mod.get_dalton_config.cache_clear()
 

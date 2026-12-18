@@ -145,7 +145,7 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
   // go with the primary, set during render so the slot never paints empty.
   // The fill is a pick like any other: it stays when the primary changes, and
   // nothing is saved before Continue.
-  // DALTON-HOOK(dalton-setup): keep non-Dalton background auto-pick identical to upstream; Dalton resolves Hydrogen -low after catalog is ready
+  // DALTON-HOOK(dalton-setup): keep non-Dalton background auto-pick identical to upstream; Dalton resolves Helium -low after catalog is ready
   const effectivePrimary = primaryValid ? primaryModel : (primaryFill ?? '');
   const backgroundFill = isDaltonBuild
     ? (!backgroundValid && effectivePrimary && catalogReady && prefsLoaded
@@ -294,7 +294,7 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
         </p>
       </div>
 
-      {/* DALTON-HOOK(dalton-setup): pass curated primary models under Dalton; background retains slot models for Hydrogen Low */}
+      {/* DALTON-HOOK(dalton-setup): pass curated primary models under Dalton; background retains slot models for Helium Low */}
       {/* DALTON-HOOK(antigravity-series): collapse background effort variants to -low & omit effort suffix via series catalog */}
       <ModelTierConfig
         models={curatedModels}

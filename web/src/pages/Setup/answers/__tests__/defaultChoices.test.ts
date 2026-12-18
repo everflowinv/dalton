@@ -225,6 +225,22 @@ describe('defaultChoices Antigravity series collapsing', () => {
         high: 'gemini-4-hydrogen-high-oauth',
       },
     },
+    {
+      series_id: 'antigravity-oauth:gemini-helium',
+      series_prefix: 'gemini-helium',
+      display_name: 'Gemini Helium',
+      qualified_display_name: 'Gemini Helium (Antigravity)',
+      provider: 'antigravity-oauth',
+      default_effort: 'high',
+      default_model: 'gemini-helium-high-oauth',
+      efforts: ['low', 'medium', 'high', 'xhigh'],
+      variants: {
+        low: 'gemini-helium-low-oauth',
+        medium: 'gemini-helium-medium-oauth',
+        high: 'gemini-helium-high-oauth',
+        xhigh: 'gemini-helium-xhigh-oauth',
+      },
+    },
   ]);
   const antigravityOffered = {
     'antigravity-oauth': {
@@ -236,6 +252,10 @@ describe('defaultChoices Antigravity series collapsing', () => {
         'gemini-4-hydrogen-low-oauth',
         'gemini-4-hydrogen-medium-oauth',
         'gemini-4-hydrogen-high-oauth',
+        'gemini-helium-low-oauth',
+        'gemini-helium-medium-oauth',
+        'gemini-helium-high-oauth',
+        'gemini-helium-xhigh-oauth',
       ],
     },
   };
@@ -247,9 +267,13 @@ describe('defaultChoices Antigravity series collapsing', () => {
     'gemini-4-hydrogen-low-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini 4 Hydrogen (Low)', intelligence: 4, speed: 5 },
     'gemini-4-hydrogen-medium-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini 4 Hydrogen (Medium)', intelligence: 4, speed: 5 },
     'gemini-4-hydrogen-high-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini 4 Hydrogen (High)', intelligence: 4, speed: 5 },
+    'gemini-helium-low-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini Helium (Low)', intelligence: 4, speed: 5 },
+    'gemini-helium-medium-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini Helium (Medium)', intelligence: 4, speed: 5 },
+    'gemini-helium-high-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini Helium (High)', intelligence: 4, speed: 5 },
+    'gemini-helium-xhigh-oauth': { provider: 'antigravity-oauth', display_name: 'Gemini Helium (XHigh)', intelligence: 4, speed: 5 },
   };
 
-  it('shows curated Neon primary and recommends Hydrogen -low for background even when Hydrogen default_effort is high', () => {
+  it('shows curated Neon primary and recommends Helium -low for background even when Helium default_effort is high', () => {
     const choices = defaultChoices(input({
       dalton: true,
       offered: antigravityOffered,
@@ -260,7 +284,7 @@ describe('defaultChoices Antigravity series collapsing', () => {
     }));
 
     expect(choices.recommended.primary).toBe('gemini-4-neon-high-oauth');
-    expect(choices.recommended.background).toBe('gemini-4-hydrogen-low-oauth');
+    expect(choices.recommended.background).toBe('gemini-helium-low-oauth');
     expect(choices.initial).toBe('gemini-4-neon-high-oauth');
     expect(choices.list).toEqual(['gemini-4-neon-high-oauth']);
   });

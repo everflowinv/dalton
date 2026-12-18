@@ -155,6 +155,10 @@ vi.mock('@/api/client', async (importOriginal) => {
               'gemini-4-carbon-medium-oauth',
               'gemini-4-hydrogen-low-oauth',
               'gemini-4-hydrogen-high-oauth',
+              'gemini-helium-low-oauth',
+              'gemini-helium-medium-oauth',
+              'gemini-helium-high-oauth',
+              'gemini-helium-xhigh-oauth',
               'claude-opus-5-5-medium-oauth',
             ],
           },
@@ -188,6 +192,30 @@ vi.mock('@/api/client', async (importOriginal) => {
             speed: 5,
           },
           'gemini-4-hydrogen-high-oauth': {
+            provider: 'antigravity-oauth',
+            access_type: 'oauth',
+            intelligence: 4,
+            speed: 5,
+          },
+          'gemini-helium-low-oauth': {
+            provider: 'antigravity-oauth',
+            access_type: 'oauth',
+            intelligence: 4,
+            speed: 5,
+          },
+          'gemini-helium-medium-oauth': {
+            provider: 'antigravity-oauth',
+            access_type: 'oauth',
+            intelligence: 4,
+            speed: 5,
+          },
+          'gemini-helium-high-oauth': {
+            provider: 'antigravity-oauth',
+            access_type: 'oauth',
+            intelligence: 4,
+            speed: 5,
+          },
+          'gemini-helium-xhigh-oauth': {
             provider: 'antigravity-oauth',
             access_type: 'oauth',
             intelligence: 4,
@@ -251,6 +279,22 @@ vi.mock('@/api/client', async (importOriginal) => {
             variants: {
               low: 'gemini-4-hydrogen-low-oauth',
               high: 'gemini-4-hydrogen-high-oauth',
+            },
+          },
+          {
+            series_id: 'antigravity-oauth:gemini-helium',
+            series_prefix: 'gemini-helium',
+            display_name: 'Gemini Helium',
+            qualified_display_name: 'Gemini Helium (Antigravity)',
+            provider: 'antigravity-oauth',
+            default_effort: 'high',
+            default_model: 'gemini-helium-high-oauth',
+            efforts: ['low', 'medium', 'high', 'xhigh'],
+            variants: {
+              low: 'gemini-helium-low-oauth',
+              medium: 'gemini-helium-medium-oauth',
+              high: 'gemini-helium-high-oauth',
+              xhigh: 'gemini-helium-xhigh-oauth',
             },
           },
           {
@@ -343,6 +387,10 @@ vi.mock('@/api/client', async (importOriginal) => {
               'gemini-4-carbon-medium-oauth',
               'gemini-4-hydrogen-low-oauth',
               'gemini-4-hydrogen-high-oauth',
+              'gemini-helium-low-oauth',
+              'gemini-helium-medium-oauth',
+              'gemini-helium-high-oauth',
+              'gemini-helium-xhigh-oauth',
               'claude-opus-5-5-medium-oauth',
             ])
           : [],
@@ -622,7 +670,7 @@ afterEach(async () => {
 });
 
 describe('Dalton real-router & real-progress SetupWizard first-run flows', () => {
-  it('(a) team models available -> skips model connect -> preselects Neon High & Hydrogen Low (without Low label) -> completes to /welcome', async () => {
+  it('(a) team models available -> skips model connect -> preselects Neon High & Helium Low (without Low label) -> completes to /welcome', async () => {
     const user = userEvent.setup();
     renderRealWizardApp('/dashboard');
 
@@ -645,7 +693,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(screen.queryByText(/Gemini 4 Neon High/i)).toBeNull();
     expect(screen.queryByText(/Credits Only Model/i)).toBeNull();
     expect(screen.queryByText(/Claude Code Sonnet/i)).toBeNull();
-    // Only curated available candidates appear (Neon, Carbon, Opus fallback — never Hydrogen)
+    // Only curated available candidates appear (Neon, Carbon, Opus fallback — never Hydrogen or Helium)
     const radios = screen.getAllByRole('radio') as HTMLInputElement[];
     expect(radios.map((r) => r.value)).toEqual([
       'gemini-4-neon-high-oauth',
@@ -656,12 +704,12 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(screen.getByRole('img', { name: 'Speed: 4 of 5' })).toBeInTheDocument();
     expect(screen.getAllByRole('img', { name: 'Intelligence: 5 of 5' }).length).toBeGreaterThanOrEqual(2);
 
-    // Open Customize: Hydrogen Low is preselected, label omits "Low", and Auto (credits-only deployment default) is filtered out
+    // Open Customize: Helium Low is preselected, label omits "Low", and Auto (credits-only deployment default) is filtered out
     await user.click(screen.getByRole('button', { name: 'Customize' }));
     const bgSelect = screen.getByLabelText('Background model') as HTMLSelectElement;
-    expect(bgSelect.value).toBe('gemini-4-hydrogen-low-oauth');
-    const selectedBgOption = [...bgSelect.options].find((o) => o.value === 'gemini-4-hydrogen-low-oauth');
-    expect(selectedBgOption?.textContent).toContain('Gemini 4 Hydrogen');
+    expect(bgSelect.value).toBe('gemini-helium-low-oauth');
+    const selectedBgOption = [...bgSelect.options].find((o) => o.value === 'gemini-helium-low-oauth');
+    expect(selectedBgOption?.textContent).toContain('Gemini Helium');
     expect(selectedBgOption?.textContent).not.toMatch(/\bLow\b/i);
     expect(screen.queryByRole('option', { name: /Auto/i })).toBeNull();
 
@@ -672,7 +720,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(server.lastPreferencesPut).toMatchObject({
       model_preference: expect.objectContaining({
         preferred_model: 'gemini-4-neon-high-oauth',
-        preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+        preferred_background_model: 'gemini-helium-low-oauth',
       }),
     });
     expect(server.state.progress.setup_completed_at).not.toBeNull();
@@ -712,7 +760,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(server.lastPreferencesPut).toMatchObject({
       model_preference: expect.objectContaining({
         preferred_model: 'gemini-4-neon-high-oauth',
-        preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+        preferred_background_model: 'gemini-helium-low-oauth',
       }),
     });
   }, 15_000);
@@ -1053,7 +1101,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     expect(server.lastPreferencesPut).toBeNull();
 
-    // Admin configures team models -> clicking Try again populates Neon High + Hydrogen High and saves them
+    // Admin configures team models -> clicking Try again populates Neon High + Helium Low and saves them
     server.state.teamModelsConfigured = true;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.getByText(/Your team has already configured shared models/i)).toBeInTheDocument(), { timeout: 5000 });
@@ -1065,7 +1113,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(server.lastPreferencesPut).toMatchObject({
       model_preference: expect.objectContaining({
         preferred_model: 'gemini-4-neon-high-oauth',
-        preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+        preferred_background_model: 'gemini-helium-low-oauth',
       }),
     });
   }, 15_000);
@@ -1281,7 +1329,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
         refresh
           ? {
               status: 'ok',
-              ready: ['gemini-4-neon-high-oauth', 'gemini-4-hydrogen-low-oauth'],
+              ready: ['gemini-4-neon-high-oauth', 'gemini-helium-low-oauth'],
               missing: [],
               cached: false,
             }
@@ -1293,6 +1341,10 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
                 'gemini-4-carbon-medium-oauth',
                 'gemini-4-hydrogen-low-oauth',
                 'gemini-4-hydrogen-high-oauth',
+                'gemini-helium-low-oauth',
+                'gemini-helium-medium-oauth',
+                'gemini-helium-high-oauth',
+                'gemini-helium-xhigh-oauth',
                 'claude-opus-5-5-medium-oauth',
               ],
               cached: true,
@@ -1318,7 +1370,7 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(server.lastPreferencesPut).toMatchObject({
       model_preference: expect.objectContaining({
         preferred_model: 'gemini-4-neon-high-oauth',
-        preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+        preferred_background_model: 'gemini-helium-low-oauth',
       }),
     });
   }, 15_000);
