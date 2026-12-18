@@ -1965,6 +1965,201 @@ def _validate_earnings_sync_plan(
     }, None
 
 
+def _format_earnings_sync_upstream_error(
+    exc: Exception,
+    *,
+    is_check_mode: bool,
+) -> dict[str, Any]:
+    extra_check = {"calendar_ok": False} if is_check_mode else {}
+    if isinstance(exc, GoogleMCPElicitationRequired):
+        return {
+            "ok": False,
+            "status": "elicitation_required",
+            "error": "elicitation_required",
+            "message": "Google Calendar MCP 要求交互确认，无人值守同步无法完成。",
+            **extra_check,
+        }
+    if isinstance(exc, FeishuCalendarAPIError):
+        classified = classify_feishu_write_error(exc)
+        if classified is not None:
+            err_code, err_msg, err_extra = classified
+            return {
+                "ok": False,
+                "status": err_code,
+                "error": err_code,
+                "message": err_msg,
+                **err_extra,
+                **extra_check,
+            }
+        return {
+            "ok": False,
+            "status": "upstream_error",
+            "error": "upstream_error",
+            "message": f"飞书日历调用失败：{exc}",
+            **extra_check,
+        }
+    status_code = getattr(exc, "status_code", None)
+    err_code = "not_authorized" if status_code in (401, 403) else "upstream_error"
+    return {
+        "ok": False,
+        "status": err_code,
+        "error": err_code,
+        "message": f"Google 日历调用失败：{exc}",
+        **extra_check,
+    }
+
+
+def _validate_earnings_automation_row(
+    automation: Mapping[str, Any],
+    *,
+    expected_user_id: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    row_scope = str(automation.get("scope") or "").strip().lower()
+    if row_scope != "personal":
+        return None, {
+            "ok": False,
+            "status": "forbidden_scope",
+            "error": "forbidden_scope",
+            "message": "earnings_sync 仅支持 scope=personal 的个人财报日历任务。",
+        }
+    if str(automation.get("user_id") or "").strip() != str(expected_user_id or "").strip():
+        return None, {
+            "ok": False,
+            "status": "owner_mismatch",
+            "error": "owner_mismatch",
+            "message": "自动任务属主与当前调用者不一致。",
+        }
+    binding = extract_earnings_calendar_binding(automation.get("metadata"))
+    if binding is None:
+        return None, {
+            "ok": False,
+            "status": "earnings_calendar_not_bound",
+            "error": "earnings_calendar_not_bound",
+            "message": "该任务未携带有效的服务端财报日历绑定（metadata.earnings_calendar）。",
+        }
+    if not automation_writes_tracker_calendar(automation):
+        return None, {
+            "ok": False,
+            "status": "skill_not_authorized",
+            "error": "skill_not_authorized",
+            "message": "该任务所属技能未声明 writes_tracker_calendar: true，已拒绝调用。",
+        }
+    provider = binding["provider"]
+    cap = personal_integration_capability(provider, "calendar")
+    if cap is None or not has_capability(cap):
+        return None, {
+            "ok": False,
+            "status": "provider_capability_disabled",
+            "error": "provider_capability_disabled",
+            "message": f"当前部署未开启 {provider} 日历能力。",
+        }
+    return binding, None
+
+
+async def check_earnings_calendar_sync_readonly(
+    *,
+    user_id: str,
+    automation: Mapping[str, Any],
+    google_client: GoogleCalendarClientProtocol | None = None,
+    feishu_client: FeishuCalendarClientProtocol | None = None,
+    google_oauth_client: GoogleOAuthClientProtocol | None = None,
+    feishu_oauth_client: FeishuOAuthClientProtocol | None = None,
+    now_et: datetime | None = None,
+) -> dict[str, Any]:
+    """Read-only plan-less connectivity, ownership, and 24h ``list_events`` check."""
+    if not enabled_earnings_calendar_providers():
+        return {
+            "ok": False,
+            "status": "capability_disabled",
+            "error": "capability_disabled",
+            "message": "当前部署未开启 Google 日历或飞书日历能力。",
+        }
+
+    binding, row_err = _validate_earnings_automation_row(
+        automation, expected_user_id=user_id
+    )
+    if row_err is not None or binding is None:
+        return row_err or {
+            "ok": False,
+            "status": "earnings_calendar_not_bound",
+            "error": "earnings_calendar_not_bound",
+            "message": "该任务未携带有效的服务端财报日历绑定（metadata.earnings_calendar）。",
+        }
+
+    provider = binding["provider"]
+    calendar_id = binding["calendar_id"]
+    row_auto = str(automation.get("automation_id") or "").strip()
+
+    verified, verify_err = await verify_user_calendar_binding_target(
+        user_id=str(user_id or "").strip(),
+        provider=provider,
+        calendar_id=calendar_id,
+        google_client=google_client,
+        feishu_client=feishu_client,
+        google_oauth_client=google_oauth_client,
+        feishu_oauth_client=feishu_oauth_client,
+    )
+    if verify_err is not None or verified is None:
+        err_code = str((verify_err or {}).get("error") or "not_authorized")
+        return {
+            "ok": False,
+            "status": err_code,
+            "error": err_code,
+            "message": str((verify_err or {}).get("message") or "日历校验未通过。"),
+            "calendar_ok": False,
+        }
+
+    access_token = str(verified["access_token"])
+    resolved_calendar_id = str(verified["calendar_id"])
+    provider_account_id = verified.get("provider_account_id")
+    et = ZoneInfo(TRACKER_DEFAULT_TIMEZONE)
+    ref_now = now_et or datetime.now(et)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=et)
+    else:
+        ref_now = ref_now.astimezone(et)
+
+    try:
+        if provider == "google":
+            g_cli = google_client or get_google_calendar_client()
+            await google_earnings_list_events(
+                g_cli,
+                access_token=access_token,
+                calendar_id=resolved_calendar_id,
+                time_min=ref_now.isoformat(),
+                time_max=(ref_now + timedelta(hours=24)).isoformat(),
+                tz_name=TRACKER_DEFAULT_TIMEZONE,
+                limit=1,
+            )
+        else:
+            f_cli = feishu_client or get_feishu_calendar_client()
+            await feishu_earnings_list_events(
+                f_cli,
+                access_token=access_token,
+                calendar_id=resolved_calendar_id,
+                time_min=ref_now.isoformat(),
+                time_max=(ref_now + timedelta(hours=24)).isoformat(),
+                tz_name=TRACKER_DEFAULT_TIMEZONE,
+                limit=1,
+            )
+        return {
+            "ok": True,
+            "status": "ok",
+            "mode": "check",
+            "calendar_ok": True,
+            "provider": provider,
+            "calendar_id": resolved_calendar_id,
+            "provider_account_id": provider_account_id,
+            "automation_id": row_auto,
+        }
+    except (
+        GoogleMCPElicitationRequired,
+        FeishuCalendarAPIError,
+        GoogleCalendarAPIError,
+    ) as exc:
+        return _format_earnings_sync_upstream_error(exc, is_check_mode=True)
+
+
 async def execute_earnings_calendar_sync(
     *,
     user_id: str,
@@ -2050,65 +2245,51 @@ async def execute_earnings_calendar_sync(
                         instruction = inst_row.get("instruction")
                 automation_view = {**dict(row), "instruction": instruction or ""}
 
-    row_scope = str(automation_view.get("scope") or "").strip().lower()
-    if row_scope != "personal":
-        return {
-            "ok": False,
-            "status": "forbidden_scope",
-            "error": "forbidden_scope",
-            "message": "earnings_sync 仅支持 scope=personal 的个人财报日历任务。",
-        }
-    if str(automation_view.get("user_id") or "").strip() != identity["user_id"]:
-        return {
-            "ok": False,
-            "status": "owner_mismatch",
-            "error": "owner_mismatch",
-            "message": "自动任务属主与当前调用者不一致。",
-        }
-    binding = extract_earnings_calendar_binding(automation_view.get("metadata"))
-    if binding is None:
-        return {
+    if plan is None:
+        return await check_earnings_calendar_sync_readonly(
+            user_id=identity["user_id"],
+            automation=automation_view,
+            google_client=google_client,
+            feishu_client=feishu_client,
+            google_oauth_client=google_oauth_client,
+            feishu_oauth_client=feishu_oauth_client,
+            now_et=now_et,
+        )
+
+    binding, row_err = _validate_earnings_automation_row(
+        automation_view, expected_user_id=identity["user_id"]
+    )
+    if row_err is not None or binding is None:
+        return row_err or {
             "ok": False,
             "status": "earnings_calendar_not_bound",
             "error": "earnings_calendar_not_bound",
             "message": "该任务未携带有效的服务端财报日历绑定（metadata.earnings_calendar）。",
         }
-    if not automation_writes_tracker_calendar(automation_view):
-        return {
-            "ok": False,
-            "status": "skill_not_authorized",
-            "error": "skill_not_authorized",
-            "message": "该任务所属技能未声明 writes_tracker_calendar: true，已拒绝调用。",
-        }
 
     provider = binding["provider"]
     calendar_id = binding["calendar_id"]
-    cap = personal_integration_capability(provider, "calendar")
-    if cap is None or not has_capability(cap):
+
+    if not isinstance(plan, Mapping):
         return {
             "ok": False,
-            "status": "provider_capability_disabled",
-            "error": "provider_capability_disabled",
-            "message": f"当前部署未开启 {provider} 日历能力。",
+            "status": "invalid_arguments",
+            "error": "invalid_arguments",
+            "message": "plan 必须为 JSON 对象。",
         }
-
-    validated_plan: dict[str, Any] | None = None
-    if plan is not None:
-        if not isinstance(plan, Mapping):
-            return {
-                "ok": False,
-                "status": "invalid_arguments",
-                "error": "invalid_arguments",
-                "message": "plan 必须为 JSON 对象。",
-            }
-        validated_plan, plan_err = _validate_earnings_sync_plan(
-            plan,
-            expected_provider=provider,
-            expected_calendar_id=calendar_id,
-            expected_automation_id=row_auto,
-        )
-        if plan_err is not None:
-            return plan_err
+    validated_plan, plan_err = _validate_earnings_sync_plan(
+        plan,
+        expected_provider=provider,
+        expected_calendar_id=calendar_id,
+        expected_automation_id=row_auto,
+    )
+    if plan_err is not None or validated_plan is None:
+        return plan_err or {
+            "ok": False,
+            "status": "invalid_arguments",
+            "error": "invalid_arguments",
+            "message": "plan 校验未通过。",
+        }
 
     verified, verify_err = await verify_user_calendar_binding_target(
         user_id=identity["user_id"],
@@ -2126,7 +2307,6 @@ async def execute_earnings_calendar_sync(
             "status": err_code,
             "error": err_code,
             "message": str((verify_err or {}).get("message") or "日历校验未通过。"),
-            **({"calendar_ok": False} if plan is None else {}),
         }
 
     access_token = str(verified["access_token"])
@@ -2223,29 +2403,6 @@ async def execute_earnings_calendar_sync(
         )
 
     try:
-        if validated_plan is None:
-            et = ZoneInfo(TRACKER_DEFAULT_TIMEZONE)
-            ref_now = now_et or datetime.now(et)
-            if ref_now.tzinfo is None:
-                ref_now = ref_now.replace(tzinfo=et)
-            else:
-                ref_now = ref_now.astimezone(et)
-            await _adapter_list_events(
-                ref_now.isoformat(),
-                (ref_now + timedelta(hours=24)).isoformat(),
-                limit=1,
-            )
-            return {
-                "ok": True,
-                "status": "ok",
-                "mode": "check",
-                "calendar_ok": True,
-                "provider": provider,
-                "calendar_id": resolved_calendar_id,
-                "provider_account_id": provider_account_id,
-                "automation_id": row_auto,
-            }
-
         applied: list[dict[str, Any]] = []
         deleted_ids: list[str] = []
         remaining_pending_deletes: list[str] = []
@@ -2346,43 +2503,12 @@ async def execute_earnings_calendar_sync(
             "pending_deletes": remaining_pending_deletes,
             "errors": errors,
         }
-    except GoogleMCPElicitationRequired:
-        return {
-            "ok": False,
-            "status": "elicitation_required",
-            "error": "elicitation_required",
-            "message": "Google Calendar MCP 要求交互确认，无人值守同步无法完成。",
-            **({"calendar_ok": False} if plan is None else {}),
-        }
-    except FeishuCalendarAPIError as exc:
-        classified = classify_feishu_write_error(exc)
-        if classified is not None:
-            err_code, err_msg, err_extra = classified
-            return {
-                "ok": False,
-                "status": err_code,
-                "error": err_code,
-                "message": err_msg,
-                **err_extra,
-                **({"calendar_ok": False} if plan is None else {}),
-            }
-        return {
-            "ok": False,
-            "status": "upstream_error",
-            "error": "upstream_error",
-            "message": f"飞书日历调用失败：{exc}",
-            **({"calendar_ok": False} if plan is None else {}),
-        }
-    except GoogleCalendarAPIError as exc:
-        status_code = getattr(exc, "status_code", None)
-        err_code = "not_authorized" if status_code in (401, 403) else "upstream_error"
-        return {
-            "ok": False,
-            "status": err_code,
-            "error": err_code,
-            "message": f"Google 日历调用失败：{exc}",
-            **({"calendar_ok": False} if plan is None else {}),
-        }
+    except (
+        GoogleMCPElicitationRequired,
+        FeishuCalendarAPIError,
+        GoogleCalendarAPIError,
+    ) as exc:
+        return _format_earnings_sync_upstream_error(exc, is_check_mode=False)
 
 
 __all__ = [
@@ -2405,6 +2531,7 @@ __all__ = [
     "TRACKER_WRITE_SCOPE_MISSING_CODE",
     "TRACKER_WRITE_SCOPE_MISSING_MESSAGE",
     "authorize_tracker_calendar_execution",
+    "check_earnings_calendar_sync_readonly",
     "earnings_calendar_marker_for",
     "enabled_earnings_calendar_providers",
     "execute_earnings_calendar_sync",
