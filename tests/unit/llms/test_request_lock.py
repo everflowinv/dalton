@@ -168,6 +168,10 @@ def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     }
 
 
+# DALTON-HOOK(personal-credentials): who holds the credential is Dalton's, not the pinned request.
+_DALTON_METADATA_KEYS = frozenset({"credential_scope", "credential_owner_id"})
+
+
 def capture(model_name: str, *, graph_build: bool = True) -> dict[str, Any]:
     """The model's pin; without ``graph_build``, its client and request alone."""
     from src.llms.llm import create_llm
@@ -182,7 +186,10 @@ def capture(model_name: str, *, graph_build: bool = True) -> dict[str, Any]:
             return {"client_error": type(e).__name__}
         pin = {
             "client": type(client).__name__,
-            "metadata": {k: v for k, v in sorted((client.metadata or {}).items()) if k != "lc_versions"},
+            "metadata": {
+                k: v for k, v in sorted((client.metadata or {}).items())
+                if k != "lc_versions" and k not in _DALTON_METADATA_KEYS  # DALTON-HOOK(personal-credentials)
+            },
         }
         if graph_build:
             pin["graph_build"] = _graph_build_of(model_name, client)
