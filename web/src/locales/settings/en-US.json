@@ -1091,16 +1091,6 @@
     },
     "personalIntegrations": {
       "cancel": "Cancel",
-      "trackerCalendar": {
-        "label": "Earnings sub-calendar:",
-        "placeholder": "Choose a calendar",
-        "loading": "Loading your calendars…",
-        "loadError": "Couldn't load your calendars. Reload the page to try again.",
-        "primarySuffix": " (primary)",
-        "currentNotListed": "{{id}} (current)",
-        "save": "Save sub-calendar",
-        "saving": "Saving..."
-      },
       "preSwitch": {
         "title": "Switch Google account",
         "body": "Switching clears the personal data the old account left in conversations, then takes you to Google to choose and authorize the new account.",

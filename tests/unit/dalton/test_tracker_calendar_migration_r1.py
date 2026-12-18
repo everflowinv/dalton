@@ -2287,46 +2287,6 @@ async def test_executor_blocks_write_on_concurrent_downgrade_or_epoch_change(
 
 
 # ---------------------------------------------------------------------------
-# 8b. Round 4 Items 1 & 5: OPERATIONS.md manual Stage A drill, manual post-disconnect
-#     cleanup, standalone legacy_gws rollback smoke, and safe token input
-# ---------------------------------------------------------------------------
-
-
-def test_operations_runbook_manual_stage_a_smoke_and_safe_token_input() -> None:
-    ops_text = (REPO_ROOT / "docs" / "dalton" / "OPERATIONS.md").read_text(encoding="utf-8")
-    sec8 = ops_text[ops_text.index("## 8. 财报日历切换到 Google 官方接口") :]
-    assert "calendar-purge-drill" not in sec8
-    assert "channel-drill" not in sec8
-    assert "reconcile_purged" not in sec8
-    assert "--json reconcile" not in sec8
-    assert "/tmp/owner_auth.curl" not in sec8
-    assert "/tmp/admin_auth.curl" not in sec8
-    assert "read -r -s" in sec8
-    assert "curl -fsS -K -" in sec8
-    assert "umask 077 && mktemp" in sec8
-    assert "trap 'rm -f" in sec8
-    assert "人工清理演练" in sec8
-    assert "财报属主断开后的人工清理" in sec8
-    assert "--legacy-only" in sec8
-    assert "self-test --expect-backend legacy_gws" in sec8
-    # Round 5 Items 2, 3, 4:
-    assert "needs_reauth" in sec8
-    assert "invalid_grant" in sec8
-    assert "_tracker_context" in sec8
-    assert "仅移除该笔已核对的工作区事件引用" in sec8
-    assert "阶段 B3（切流前隔离测试栈官方通道技能自检与受控干跑）" in sec8
-    assert "第 4 步——暂停窗口内执行生产 B3 通道冒烟核验" in sec8
-
-    # Round 5 Item 5: design doc aligned to pending ledger + manual drill referencing OPERATIONS.md §8.6
-    design_text = (
-        REPO_ROOT / "docs" / "dalton" / "features" / "google-workspace-official.md"
-    ).read_text(encoding="utf-8")
-    assert "calendar-purge-drill" not in design_text
-    assert "OPERATIONS.md" in design_text
-    assert "§8.6" in design_text
-
-
-# ---------------------------------------------------------------------------
 # 8c. Round 5 Item 1: Re-read connection right before delete_event (disconnect /
 #     rebind / write-permission revocation during get_event -> ZERO deletes)
 # ---------------------------------------------------------------------------

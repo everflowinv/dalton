@@ -6,10 +6,8 @@ import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { ApiError } from '@/api/client';
 import { getPrivacyUrl } from '@/config/supportLinks';
 import { Button } from '@/components/ui/button';
-import { CheckboxChoice } from '@/components/ui/choice';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
-import { Select } from '@/components/ui/select';
 import {
   DaltonInlineNotice,
   DaltonItemRow,
@@ -36,8 +34,6 @@ import {
   disconnectPersonalIntegrationProvider,
   disconnectPersonalIntegrationService,
   retryPersonalIntegrationRevoke,
-  updatePersonalIntegrationPreferences,
-  usePersonalGoogleCalendarsQuery,
   usePersonalIntegrationsQuery,
   type AuthorizePersonalIntegrationRequest,
   type PersonalIntegrationConnection,
@@ -275,20 +271,6 @@ function statusBadgeMeta(
   return { label: t('daltonIntegrations:status.available'), tone: 'neutral' };
 }
 
-const GOOGLE_CALENDAR_WRITE_SCOPES = new Set([
-  'https://www.googleapis.com/auth/calendar.events',
-  'https://www.googleapis.com/auth/calendar.events.owned',
-  'https://www.googleapis.com/auth/calendar',
-]);
-
-function hasTrackerCalendarWriteScope(conn: PersonalIntegrationConnection | undefined): boolean {
-  if (!conn || conn.provider !== 'google' || conn.service !== 'calendar') return false;
-  if (typeof conn.has_tracker_write_scope === 'boolean') {
-    return conn.has_tracker_write_scope;
-  }
-  return (conn.granted_scopes ?? []).some((s) => GOOGLE_CALENDAR_WRITE_SCOPES.has(s));
-}
-
 function isGmailPartialGrant(conn: PersonalIntegrationConnection): boolean {
   if (conn.provider !== 'google' || conn.service !== 'mail') return false;
   const scopes = new Set(conn.granted_scopes);
@@ -345,9 +327,6 @@ const PERSONAL_INTEGRATION_ERROR_CODE_KEYS: Record<string, { messageKey: string 
   },
   feishu_mail_send_not_enabled: {
     messageKey: 'daltonIntegrations:errors.feishuMailSendNotEnabled',
-  },
-  tracker_calendar_write_owner_only: {
-    messageKey: 'daltonIntegrations:errors.trackerCalendarOwnerOnly',
   },
   missing_required_scopes: {
     messageKey: 'daltonIntegrations:errors.missingRequiredScopes',
@@ -435,12 +414,6 @@ export function PersonalIntegrationsCard() {
   } | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingAccountSwitchState | null>(null);
   const [disconnectDialog, setDisconnectDialog] = useState<DisconnectDialogState | null>(null);
-  const [grantTrackerWrite, setGrantTrackerWrite] = useState(false);
-  // An unsaved pick belongs to the account it was made for; another account starts from its saved value.
-  const [trackerCalendarInput, setTrackerCalendarInput] = useState<{
-    accountKey: string;
-    value: string;
-  } | null>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const preSwitchTitleId = useId();
   const confirmSwitchTitleId = useId();
@@ -589,51 +562,18 @@ export function PersonalIntegrationsCard() {
     }
   }, [t]);
 
-  const saveTrackerCalendarMutation = useMutation({
-    mutationFn: async (calendarId: string) => {
-      return updatePersonalIntegrationPreferences('google', 'calendar', {
-        tracker_calendar_id: calendarId.trim(),
-      });
-    },
-    onSuccess: (res) => {
-      setTrackerCalendarInput({
-        accountKey: `${res.connection.provider_account_id ?? ''}:${res.connection.auth_epoch ?? ''}`,
-        value: res.connection.preferences.tracker_calendar_id ?? '',
-      });
-      setBanner({
-        tone: 'success',
-        text: t('daltonIntegrations:trackerCalendar.saved'),
-      });
-      invalidate();
-    },
-    onError: (err: unknown) => {
-      setBanner({
-        tone: 'error',
-        text: resolvePersonalIntegrationError(
-          err,
-          t('daltonIntegrations:trackerCalendar.saveError'),
-          t,
-        ),
-      });
-    },
-  });
-
   const authorizeMutation = useMutation({
     onMutate: () => ({ seq: ++authorizeSeqRef.current }),
     mutationFn: async (vars: {
       provider: PersonalIntegrationProvider;
       service: PersonalIntegrationService;
       switchAccount?: boolean;
-      allowTrackerCalendarWrite?: boolean;
       allowCalendarWrite?: boolean;
     }) => {
       const payload: AuthorizePersonalIntegrationRequest = {
         switch_account: Boolean(vars.switchAccount),
         return_to: '/settings?tab=integrations',
       };
-      if (vars.allowTrackerCalendarWrite) {
-        payload.allow_tracker_calendar_write = true;
-      }
       if (vars.allowCalendarWrite) {
         payload.allow_calendar_write = true;
       }
@@ -981,22 +921,8 @@ export function PersonalIntegrationsCard() {
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [connectorMap, connectionMap, hasCapability, t]);
 
-  // The sub-calendar picker lists the connected Google account's calendars.
-  const googleCalendarRow = visibleRows.find((row) => row.key === 'google:calendar');
-  const trackerBindingVisible = Boolean(
-    googleCalendarRow?.capOn &&
-      hasCapability('fund_automations') &&
-      googleCalendarRow.connector?.tracker_calendar_write_eligible &&
-      googleCalendarRow.connection?.status === 'connected',
-  );
-  const googleCalendarConn = googleCalendarRow?.connection;
   const disconnectPending =
     disconnectServiceMutation.isPending || disconnectAllGoogleMutation.isPending;
-  const googleCalendarAccountKey = `${googleCalendarConn?.provider_account_id ?? ''}:${googleCalendarConn?.auth_epoch ?? ''}`;
-  const googleCalendarsQuery = usePersonalGoogleCalendarsQuery(
-    trackerBindingVisible,
-    googleCalendarAccountKey,
-  );
 
   const retryablePurges: PersonalIntegrationPurgeLedger[] = useMemo(
     () =>
@@ -1211,32 +1137,6 @@ export function PersonalIntegrationsCard() {
                   conn.client_rotated ||
                   isGmailPartialGrant(conn)),
             );
-            const trackerWriteEligible = Boolean(
-              row.provider === 'google' &&
-                row.service === 'calendar' &&
-                row.capOn &&
-                hasCapability('fund_automations') &&
-                row.connector?.tracker_calendar_write_eligible,
-            );
-            const trackerWriteGranted =
-              trackerWriteEligible && hasTrackerCalendarWriteScope(conn);
-            const currentTrackerCalId =
-              trackerCalendarInput?.accountKey === googleCalendarAccountKey
-                ? trackerCalendarInput.value
-                : (conn?.preferences?.tracker_calendar_id ?? '');
-            const showTrackerCalendarBinding = Boolean(
-              trackerWriteEligible && conn && conn.status === 'connected',
-            );
-            const showTrackerWriteCheckbox = Boolean(
-              trackerWriteEligible && (!conn || showReauth),
-            );
-            const showTrackerWriteGrantBtn = Boolean(
-              trackerWriteEligible &&
-                conn &&
-                conn.status === 'connected' &&
-                !conn.client_rotated &&
-                !trackerWriteGranted,
-            );
             const calendarWriteGranted = Boolean(
               row.service === 'calendar' && conn?.has_calendar_write_scope,
             );
@@ -1261,7 +1161,6 @@ export function PersonalIntegrationsCard() {
               showConnect ||
               showReauth ||
               showCalendarWriteGrantBtn ||
-              showTrackerWriteGrantBtn ||
               showSwitch ||
               showDisconnect;
             const showLangsmithNote = Boolean(
@@ -1270,8 +1169,11 @@ export function PersonalIntegrationsCard() {
             const showNotReadyNote = Boolean(
               !conn && !isReady && row.capOn && !row.connector?.langsmith_tracing_enabled,
             );
+            const showEarningsCalendarHint = Boolean(
+              row.service === 'calendar' && row.liveCapOn && !showLangsmithNote,
+            );
             const hasMeta = Boolean(
-              conn || showLangsmithNote || showNotReadyNote || trackerWriteEligible,
+              conn || showLangsmithNote || showNotReadyNote || showEarningsCalendarHint,
             );
 
             return (
@@ -1296,12 +1198,6 @@ export function PersonalIntegrationsCard() {
                             ? t('settings:dalton.personalCalendarWrite.writable')
                             : t('settings:dalton.personalCalendarWrite.readOnly')
                         }
-                      />
-                    )}
-                    {trackerWriteGranted && (
-                      <DaltonStatusBadge
-                        tone="success"
-                        label={t('daltonIntegrations:badges.trackerWriteGranted')}
                       />
                     )}
                     {conn && isGmailPartialGrant(conn) && (
@@ -1364,115 +1260,13 @@ export function PersonalIntegrationsCard() {
                             : t('settings:dalton.personalCalendarWrite.readOnlyHint')}
                         </span>
                       )}
-                      {showTrackerWriteCheckbox && (
-                        <div className="mt-1.5" data-testid="tracker-calendar-write-option">
-                          <CheckboxChoice
-                            checked={grantTrackerWrite}
-                            disabled={!canConnect || isBusy}
-                            onCheckedChange={setGrantTrackerWrite}
-                            size="sm"
-                            className="items-start gap-2 text-xs text-(--color-text-secondary)"
-                            markClassName="mt-0.5"
-                          >
-                            <span>
-                              <span className="font-medium text-(--color-text-primary)">
-                                {t('daltonIntegrations:trackerWrite.optionTitle')}
-                              </span>
-                              <span className="block text-(--color-text-tertiary)">
-                                {t('daltonIntegrations:trackerWrite.optionDesc')}
-                              </span>
-                            </span>
-                          </CheckboxChoice>
-                        </div>
-                      )}
-                      {showTrackerWriteGrantBtn && (
+                      {showEarningsCalendarHint && (
                         <span
                           className="block text-(--color-text-secondary)"
-                          data-testid="tracker-calendar-write-hint"
+                          data-testid="calendar-earnings-sync-hint"
                         >
-                          {t('daltonIntegrations:trackerWrite.readOnlyHint')}
+                          {t('daltonIntegrations:personalCalendarWrite.earningsSyncHint')}
                         </span>
-                      )}
-                      {trackerWriteGranted && conn?.status === 'connected' && (
-                        <span
-                          className="block text-(--color-text-secondary)"
-                          data-testid="tracker-calendar-write-granted"
-                        >
-                          {t('daltonIntegrations:trackerWrite.grantedHint')}
-                        </span>
-                      )}
-                      {showTrackerCalendarBinding && (
-                        <div
-                          className="mt-2 flex flex-wrap items-center gap-2"
-                          data-testid="tracker-calendar-id-binding"
-                        >
-                          <label
-                            htmlFor="tracker-calendar-id-select"
-                            className="text-xs text-(--color-text-secondary)"
-                          >
-                            {t('settings:dalton.personalIntegrations.trackerCalendar.label')}
-                          </label>
-                          <Select
-                            id="tracker-calendar-id-select"
-                            className="min-w-[240px] flex-1"
-                            value={currentTrackerCalId}
-                            onChange={(e) =>
-                              setTrackerCalendarInput({
-                                accountKey: googleCalendarAccountKey,
-                                value: e.target.value,
-                              })
-                            }
-                            data-testid="tracker-calendar-id-select"
-                            disabled={
-                              saveTrackerCalendarMutation.isPending ||
-                              googleCalendarsQuery.isLoading
-                            }
-                          >
-                            <option value="">
-                              {googleCalendarsQuery.isLoading
-                                ? t('settings:dalton.personalIntegrations.trackerCalendar.loading')
-                                : t('settings:dalton.personalIntegrations.trackerCalendar.placeholder')}
-                            </option>
-                            {currentTrackerCalId &&
-                              !(googleCalendarsQuery.data ?? []).some(
-                                (c) => c.calendar_id === currentTrackerCalId,
-                              ) && (
-                                <option value={currentTrackerCalId}>
-                                  {t('settings:dalton.personalIntegrations.trackerCalendar.currentNotListed', {
-                                    id: currentTrackerCalId,
-                                  })}
-                                </option>
-                              )}
-                            {(googleCalendarsQuery.data ?? []).map((c) => (
-                              <option key={c.calendar_id} value={c.calendar_id}>
-                                {(c.summary || c.calendar_id) +
-                                  (c.primary
-                                    ? t('settings:dalton.personalIntegrations.trackerCalendar.primarySuffix')
-                                    : '')}
-                              </option>
-                            ))}
-                          </Select>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-9 px-2 text-xs"
-                            disabled={saveTrackerCalendarMutation.isPending}
-                            onClick={() =>
-                              saveTrackerCalendarMutation.mutate(currentTrackerCalId)
-                            }
-                            data-testid="tracker-calendar-id-save"
-                          >
-                            {saveTrackerCalendarMutation.isPending
-                              ? t('settings:dalton.personalIntegrations.trackerCalendar.saving')
-                              : t('settings:dalton.personalIntegrations.trackerCalendar.save')}
-                          </Button>
-                          {googleCalendarsQuery.isError && (
-                            <span className="block w-full text-(--color-warning)">
-                              {t('settings:dalton.personalIntegrations.trackerCalendar.loadError')}
-                            </span>
-                          )}
-                        </div>
                       )}
                       {showLangsmithNote && (
                         <span className="block text-(--color-warning)">
@@ -1502,8 +1296,6 @@ export function PersonalIntegrationsCard() {
                             authorizeMutation.mutate({
                               provider: row.provider,
                               service: row.service,
-                              allowTrackerCalendarWrite:
-                                showTrackerWriteCheckbox && grantTrackerWrite,
                             })
                           }
                         >
@@ -1521,8 +1313,6 @@ export function PersonalIntegrationsCard() {
                             authorizeMutation.mutate({
                               provider: row.provider,
                               service: row.service,
-                              allowTrackerCalendarWrite:
-                                showTrackerWriteCheckbox && grantTrackerWrite,
                             })
                           }
                         >
@@ -1547,25 +1337,6 @@ export function PersonalIntegrationsCard() {
                           }
                         >
                           {t('settings:dalton.personalCalendarWrite.grantButton')}
-                        </Button>
-                      )}
-
-                      {showTrackerWriteGrantBtn && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-8 px-2 text-xs"
-                          disabled={!canConnect || isBusy}
-                          onClick={() =>
-                            authorizeMutation.mutate({
-                              provider: row.provider,
-                              service: row.service,
-                              allowTrackerCalendarWrite: true,
-                            })
-                          }
-                        >
-                          {t('daltonIntegrations:actions.grantTrackerWrite')}
                         </Button>
                       )}
 
