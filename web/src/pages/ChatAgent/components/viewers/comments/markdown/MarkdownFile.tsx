@@ -6,6 +6,7 @@ import { ViewerComments, type ViewerCommentsTarget } from '../ViewerComments';
 import { scrollParent } from '../scrollParent';
 import { markdownSpots, markdownTitle } from './markdownSpots';
 import { rehypeSourceLines } from './sourceLines';
+import { usePreviewTextSize } from '@/pages/ChatAgent/components/dalton/usePreviewTextSize'; // DALTON-HOOK(preview-text-size)
 
 const SOURCE_LINES = (fileLine: (line: number) => number): RehypePlugins[number] => [rehypeSourceLines, fileLine];
 
@@ -23,6 +24,7 @@ export function MarkdownFile({ content, comments, onOpenFile, onAnchorLink, rend
   renderFileLink?: (info: { href: string; children: React.ReactNode }) => React.ReactNode;
 }) {
   const { t } = useTranslation();
+  usePreviewTextSize(); // DALTON-HOOK(preview-text-size)
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const placed = useCallback((el: HTMLDivElement | null) => {
@@ -32,7 +34,7 @@ export function MarkdownFile({ content, comments, onOpenFile, onAnchorLink, rend
   const strategy = useMemo(() => (root ? markdownSpots(root) : null), [root]);
   return (
     <>
-      <div ref={placed} className="markdown-print-content">
+      <div ref={placed} className="markdown-print-content dalton-markdown-preview">{/* DALTON-HOOK(preview-text-size) */}
         <Markdown
           variant="panel"
           content={content}

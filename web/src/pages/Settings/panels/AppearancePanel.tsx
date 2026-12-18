@@ -14,6 +14,7 @@ import { useSettingCopy } from '../components/useSettingCopy';
 import { useSaveFailureToast } from './usePreferenceWrite';
 import { SETTINGS } from '../sections';
 import { DaltonRestorePageTabsToggle } from './dalton/DaltonRestorePageTabsToggle'; // DALTON-HOOK(restore-page-tabs)
+import { DaltonPreviewTextSizeRow } from './dalton/DaltonPreviewTextSizeRow'; // DALTON-HOOK(preview-text-size)
 
 /** A card as each style draws it, small enough for a choice: Soft leaves it open
  *  with its title cut into the edge, Balanced fills it, Terminal dashes
@@ -105,6 +106,8 @@ export function AppearancePanel() {
           onChange={(v) => { const next = Number(v) as FontScale; setFontScale(next); setFontScaleState(next); }}
           options={FONT_SCALES.map((scale) => ({ value: String(scale), label: `${Math.round(scale * 100)}%` }))}
         />
+        {/* DALTON-HOOK(preview-text-size): per-device text size and line height for Markdown file previews */}
+        <DaltonPreviewTextSizeRow />
         {/* DALTON-HOOK(settings-reorg): standalone Top page tabs toggle reusing PUT /api/v1/features/page_tabs */}
         {pageTabsOverridable && (
           <ToggleRow

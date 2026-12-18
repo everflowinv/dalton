@@ -1,0 +1,18 @@
+/* Per-device Markdown file preview typography (Settings -> General -> Display).
+   Falls back to upstream text-sm (0.875rem / calc(1.25 / 0.875)) when variables are unset.
+   Screen-only so PDF/print export keeps its own typography rules. */
+@media screen {
+  .dalton-markdown-preview .markdown-root {
+    font-size: var(--preview-font-size, 0.875rem);
+    line-height: var(--preview-line-height, calc(1.25 / 0.875));
+  }
+
+  .dalton-markdown-preview .markdown-root pre {
+    font-size: var(--preview-font-size, 0.875rem) !important;
+  }
+
+  /* Tables scale with the text but keep the compact upstream row height. */
+  .dalton-markdown-preview .markdown-root table {
+    line-height: calc(1.25 / 0.875);
+  }
+}
