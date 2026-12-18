@@ -1766,18 +1766,14 @@ def test_gemini_4_carbon_client_request_and_upstream_notional_price(monkeypatch)
     assert tool_payload["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "HIGH"
 
 
-# Gemini 4 Hydrogen: four Antigravity identities, including xhigh. Nominal card
-# chosen 2026-11-12 ($0.75 / $3.75 / $0.0375 per million tokens), estimated.
+# Gemini 4 Hydrogen: four Antigravity identities, including xhigh. The nominal
+# card follows the upstream gemini-4-hydrogen price card (notional_ref).
 _HYDROGEN_EFFORTS = ("low", "medium", "high", "xhigh")
-_HYDROGEN_SOURCE = (
-    "https://huggingnews.com/ai/"
-    "googles-gemini-4-hydrogen-ai-model-appears-in-cloud-billing-catalogue-e905b78c"
-)
 
 
-def test_gemini_4_hydrogen_catalog_xhigh_request_and_estimated_notional_price(monkeypatch):
+def test_gemini_4_hydrogen_catalog_xhigh_request_and_official_notional_price(monkeypatch):
     """Hydrogen is listed like Argon (no display_name) and xhigh reaches the
-    request as thinkingLevel XHIGH; the nominal card is an estimate."""
+    request as thinkingLevel XHIGH; the nominal card follows upstream gemini-4-hydrogen."""
     from src.dalton.llm.notional_pricing import resolve_notional_card
     from src.dalton.llm.role_policy import family_of, is_text_only
     from src.utils.tracking.core import calculate_cost_from_per_call_records
@@ -1787,6 +1783,8 @@ def test_gemini_4_hydrogen_catalog_xhigh_request_and_estimated_notional_price(mo
     meta = load_dalton_meta()
     listed = dict(mc.listed_models())
     catalog = mc.get_model_metadata()
+    hydrogen_cash = find_model_pricing("gemini-4-hydrogen", provider="gemini")
+    assert hydrogen_cash is not None
 
     for effort in _HYDROGEN_EFFORTS:
         key = f"gemini-4-hydrogen-{effort}-oauth"
@@ -1812,16 +1810,14 @@ def test_gemini_4_hydrogen_catalog_xhigh_request_and_estimated_notional_price(mo
         assert family_of(key) == "google-gemini"
         assert is_text_only(key) is False
 
-        stored = meta[key]["notional_pricing"]
         assert meta[key]["billing"] == "subscription"
         assert meta[key]["tool_calling"] is True
-        assert stored["estimated"] is True
-        assert stored["source"] == _HYDROGEN_SOURCE
-        assert resolve_notional_card(key) == {
-            "input": 0.75,
-            "output": 3.75,
-            "cached_input": 0.0375,
-        }
+        assert meta[key]["notional_ref"] == "gemini-4-hydrogen"
+        assert "notional_pricing" not in meta[key]
+        card = resolve_notional_card(key)
+        assert card["input"] == float(hydrogen_cash["input"])
+        assert card["output"] == float(hydrogen_cash["output"])
+        assert card["cached_input"] == float(hydrogen_cash["cached_input"])
 
         client = LLM(key, api_key="fake-ag-token").get_llm()
         assert isinstance(client, ChatAntigravity)
@@ -1850,8 +1846,10 @@ def test_gemini_4_hydrogen_catalog_xhigh_request_and_estimated_notional_price(mo
             ]
         )
         assert billed["total_cost"] == 0.0
-        # 1M fresh input $0.75 + 1M cached $0.0375 + 1M output $3.75.
-        assert billed["notional_cost"] == pytest.approx(4.5375)
+        # 1M fresh input + 1M cached + 1M output at the upstream card.
+        assert billed["notional_cost"] == pytest.approx(
+            float(hydrogen_cash["input"]) + float(hydrogen_cash["output"]) + float(hydrogen_cash["cached_input"])
+        )
 
 
 def test_antigravity_xhigh_is_a_thinking_level_and_derives_from_the_model_id():

@@ -1096,58 +1096,26 @@
     "gemini-4-hydrogen-low-oauth": {
       "family": "google-gemini",
       "billing": "subscription",
-      "notional_pricing": {
-        "input": 0.75,
-        "output": 3.75,
-        "cached_input": 0.0375,
-        "estimated": true,
-        "source": "https://huggingnews.com/ai/googles-gemini-4-hydrogen-ai-model-appears-in-cloud-billing-catalogue-e905b78c",
-        "verified_at": "2026-11-12"
-      },
-      "tool_calling": true,
-      "comment": "Subscription cash cost is 0. Gemini 4 Hydrogen is not officially announced; nominal rates $0.75 input / $3.75 output / $0.0375 cached input per million tokens, chosen by the user 2026-11-12 from a Google Cloud billing catalogue report (another report gives $1.50 / $7.50). Context and output limits are unpublished; Flash-tier values are used until Google publishes them."
+      "notional_ref": "gemini-4-hydrogen",
+      "tool_calling": true
     },
     "gemini-4-hydrogen-medium-oauth": {
       "family": "google-gemini",
       "billing": "subscription",
-      "notional_pricing": {
-        "input": 0.75,
-        "output": 3.75,
-        "cached_input": 0.0375,
-        "estimated": true,
-        "source": "https://huggingnews.com/ai/googles-gemini-4-hydrogen-ai-model-appears-in-cloud-billing-catalogue-e905b78c",
-        "verified_at": "2026-11-12"
-      },
-      "tool_calling": true,
-      "comment": "Subscription cash cost is 0. Gemini 4 Hydrogen is not officially announced; nominal rates $0.75 input / $3.75 output / $0.0375 cached input per million tokens, chosen by the user 2026-11-12 from a Google Cloud billing catalogue report (another report gives $1.50 / $7.50). Context and output limits are unpublished; Flash-tier values are used until Google publishes them."
+      "notional_ref": "gemini-4-hydrogen",
+      "tool_calling": true
     },
     "gemini-4-hydrogen-high-oauth": {
       "family": "google-gemini",
       "billing": "subscription",
-      "notional_pricing": {
-        "input": 0.75,
-        "output": 3.75,
-        "cached_input": 0.0375,
-        "estimated": true,
-        "source": "https://huggingnews.com/ai/googles-gemini-4-hydrogen-ai-model-appears-in-cloud-billing-catalogue-e905b78c",
-        "verified_at": "2026-11-12"
-      },
-      "tool_calling": true,
-      "comment": "Subscription cash cost is 0. Gemini 4 Hydrogen is not officially announced; nominal rates $0.75 input / $3.75 output / $0.0375 cached input per million tokens, chosen by the user 2026-11-12 from a Google Cloud billing catalogue report (another report gives $1.50 / $7.50). Context and output limits are unpublished; Flash-tier values are used until Google publishes them."
+      "notional_ref": "gemini-4-hydrogen",
+      "tool_calling": true
     },
     "gemini-4-hydrogen-xhigh-oauth": {
       "family": "google-gemini",
       "billing": "subscription",
-      "notional_pricing": {
-        "input": 0.75,
-        "output": 3.75,
-        "cached_input": 0.0375,
-        "estimated": true,
-        "source": "https://huggingnews.com/ai/googles-gemini-4-hydrogen-ai-model-appears-in-cloud-billing-catalogue-e905b78c",
-        "verified_at": "2026-11-12"
-      },
-      "tool_calling": true,
-      "comment": "Subscription cash cost is 0. Gemini 4 Hydrogen is not officially announced; nominal rates $0.75 input / $3.75 output / $0.0375 cached input per million tokens, chosen by the user 2026-11-12 from a Google Cloud billing catalogue report (another report gives $1.50 / $7.50). Context and output limits are unpublished; Flash-tier values are used until Google publishes them."
+      "notional_ref": "gemini-4-hydrogen",
+      "tool_calling": true
     },
     "gemini-4-neon-low-oauth": {
       "family": "google-gemini",
