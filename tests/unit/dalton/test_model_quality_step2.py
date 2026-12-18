@@ -482,7 +482,7 @@ def test_primary_pl_sheet_stays_within_target_company_in_multi_company_workbook(
     wb.save(cand)
 
     fp = mfp.build_fingerprint(cand, ticker="TCEHY")
-    assert mchk._select_primary_pl_sheet(fp, "TCEHY") == "IS"
+    assert mchk.model_basis._select_target_model_sheet(fp, "TCEHY") == "IS"
 
     sha = mfp.file_sha256(cand)
     md = mchk._render_review_pack_md(
@@ -559,7 +559,7 @@ def test_primary_pl_sheet_and_c02_never_pick_guidance_sheet_before_is(tmp_path: 
     wb.save(cand)
 
     fp = mfp.build_fingerprint(cand, ticker="GORDER")
-    assert mchk._select_primary_pl_sheet(fp, "GORDER") == "IS"
+    assert mchk.model_basis._select_target_model_sheet(fp, "GORDER") == "IS"
 
     # C02 must NOT flag Guidance for missing forecast quarters when Guidance sits before IS
     res = mchk.run_checks(candidate_path=cand, ticker="GORDER", mode="build")

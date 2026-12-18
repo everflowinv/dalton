@@ -57,20 +57,7 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
 }
 
 _GROUP_METRIC_EXACT: dict[str, tuple[str, ...]] = {
-    "total_revenue": (
-        "total revenue",
-        "revenue",
-        "net revenue",
-        "net revenues",
-        "total net revenues",
-        "group revenue",
-        "consolidated revenue",
-        "总收入",
-        "营业总收入",
-        "营业收入",
-        "集团总收入",
-        "集团收入",
-    ),
+    "total_revenue": model_basis_mod._TOTAL_REVENUE_LABELS,
     "operating_income": (
         "operating income",
         "operating profit",
@@ -795,28 +782,6 @@ def _align_monetary_scale(
         "unit_scale undeclared: monetary estimate item lacks explicit unit_scale/unit/unit_text declaration"
     )
     return cons_raw, 1.0, warns
-
-
-def _select_target_model_sheet(fp: dict[str, Any], ticker: str | None) -> str | None:
-    """Shared target Model worksheet selector used by both ``write-snapshot`` and ``diff``."""
-    tk = str(ticker or "").strip().upper()
-    entries = fp.get("sheet_order") or []
-    if tk:
-        for s_entry in entries:
-            name = str(s_entry.get("name") or "")
-            tag = s_entry.get("company_tag")
-            if name.lower().startswith("model") and tag is not None and str(tag).strip().upper() == tk:
-                return name
-        for s_entry in entries:
-            name = str(s_entry.get("name") or "")
-            tag = s_entry.get("company_tag")
-            if name.lower().startswith("model") and tag is None:
-                return name
-    for s_entry in entries:
-        name = str(s_entry.get("name") or "")
-        if name.lower().startswith("model"):
-            return name
-    return None
 
 
 def _evaluate_consensus_item_alignment(
@@ -1984,9 +1949,10 @@ def _extract_house_values_from_model(
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, Any]]:
     """Read House cached values and reporting basis from ``model_path`` (read-only)."""
     fp = model_fingerprint.build_fingerprint(model_path, ticker=ticker)
+    ws_basis_dir = _find_basis_workspace_dir(model_path, ticker)
 
-    # Locate target company's Model sheet via shared selector
-    target_sheet = _select_target_model_sheet(fp, ticker)
+    # Locate target company's primary forecast sheet via canonical model_basis selector
+    target_sheet = model_basis_mod._select_target_model_sheet(fp, ticker, workspace_dir=ws_basis_dir)
 
     house_map: dict[tuple[str, str], dict[str, Any]] = {}
     model_basis: dict[str, Any] = {
@@ -2025,7 +1991,6 @@ def _extract_house_values_from_model(
     if target_sheet and target_sheet in fp["sheets"]:
         sh_data = fp["sheets"][target_sheet]
         p_axis = sh_data.get("period_axis") or {}
-        ws_basis_dir = _find_basis_workspace_dir(model_path, ticker)
         resolved_basis = model_basis_mod.resolve_model_basis(
             ws_basis_dir, ticker, target_sheet, fp
         )

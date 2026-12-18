@@ -1825,9 +1825,8 @@ async function runModelingPipeline(ctx) {
 
   const serverRun = _mServerBoundRunContext(ctx)
   let reviewerMeta = _mServerModelReviewerMeta(ctx)
-  const enabledStages = _mEnabledStages(ctx)
-  const auditEnabled = enabledStages.includes('audit')
-  const reviewEnabled = enabledStages.includes('review')
+  const rawEnabledStages = _mEnabledStages(ctx)
+  const auditEnabled = rawEnabledStages.includes('audit')
   const dumpDir = `${R}/model_dump`
   const fpPath = `${dumpDir}/${T}-fingerprint.json`
   const coordMapPath = `${dumpDir}/coord_map.json`
@@ -1909,6 +1908,10 @@ async function runModelingPipeline(ctx) {
   }
 
   const effMode = prep.mode === 'build' ? 'build' : 'update'
+  const enabledStages = effMode === 'build'
+    ? rawEnabledStages.filter((s) => s !== 'review')
+    : rawEnabledStages
+  const reviewEnabled = enabledStages.includes('review')
   const baselinePath = _mNormPath(prep.baseline_path || startModelPath, W)
   const baselineSha = _mValidSha(prep.baseline_sha256)
   const fingerprintPath = _mNormPath(prep.fingerprint_path || fpPath, W) || fpPath
