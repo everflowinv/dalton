@@ -246,7 +246,7 @@ export async function probeDaltonCustomProviderModels(
   }
   if (modelIds.length === 0) return null;
   try {
-    const res = await testApiKey(provider, apiKey, baseUrl, modelIds[0], modelIds);
+    const res = await testApiKey(provider, apiKey, baseUrl, modelIds[0], modelIds, 'personal');
     return typeof res?.tool_calling_hint === 'string' && res.tool_calling_hint
       ? res.tool_calling_hint
       : null;

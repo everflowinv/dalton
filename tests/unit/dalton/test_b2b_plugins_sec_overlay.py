@@ -1096,7 +1096,7 @@ class TestCoreSubscriptionOAuthGate:
         _set_env(monkeypatch, app_env="dalton")
         assert has_capability(CapabilityId.NATIVE_OAUTH_SYNC) is True
 
-        async def _no_conn(_user_id: str, _provider: str) -> None:
+        async def _no_conn(_user_id: str, _provider: str, *, owner_user_id: str | None = None) -> None:
             return None
 
         async def _flag_on(_user_id: str, _feature: str) -> bool:

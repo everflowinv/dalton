@@ -62,12 +62,10 @@
    - **调用方分档（`get_user_tier`、`is_internal_or_admin`）**：无角色行或查库异常均返回 **`'external'`** / `False`。
    - **属主分类（`classify_owner_tier`、`classify_owner_tier_sync`、`classify_owner_tiers_batch`）**：单次联表 `SELECT u.user_id, LOWER(BTRIM(COALESCE(u.email, ''))) AS email, r.tier FROM users u LEFT JOIN dalton_user_roles r ON r.user_id = u.user_id`——有角色行返回 `r.tier`；**无角色行时，邮箱非空返回 `'external'`，无 `users` 行或邮箱为空返回 `'unknown'`**；查库异常返回 `'unknown'`。
    - **渠道与 MCP OAuth/PAT 名册存活检查（`check_team_member_status_live`）**：有 `dalton_user_roles` 行或 `users.email`（`LOWER(BTRIM(...))`）命中预置 `dalton_members` 行返回 `'active'`；**无角色行且不在 `dalton_members` 中返回 `'removed'`**；查库异常返回 `'lookup_error'`。`src/dalton/mcp_gateway/oauth.py:1676-1694,1784`（`_check_member_active` / `verify_mcp_grant_active`）与 `pats.py:296` 直接复用该函数，名单外账号的旧授权在重验时与今天一致返回 `member_removed`（异常转 `503`）。单人免密 `oss` 模式维持 `'admin'` / `'active'`。
-2. **持有人与主管理员（LKG + 冷启动区分依赖请求与状态展示）**：
-   - `credentials.get_team_credential_holder_id(_async)` 与 `access_tiers.get_primary_admin_user_id(_sync/_strict)` 在进程内各自保留 `_last_good: tuple[bool, str | None]`（每次成功查库更新，变更广播仅触发重读不清空 LKG）。查库失败且已有 LKG 时，打告警并返回最近一次成功值。
-   - **新 worker 冷启动首次读失败且尚无 LKG 时**（当 `holder_sealed=FALSE` 时仍按今天直读 `DALTON_PM_USER_IDS[0]`；当已封存或 `local` 模式查库失败时）：
-     - **依赖团队凭据的请求**（模型调用、OAuth 令牌读写、密钥配置、`/api/v1/dalton/credentials/status`）：返回 HTTP **`503`**；`get_primary_admin_user_id(_sync)` 返回 `None`，`_strict` 原样上抛异常。
-     - **`/users/me` 等仅展示状态的资料读取**（`src/server/app/users.py:293`、`src/server/database/user.py:337,952`）：调用非抛错 `try_resolve_credential_holder_id(user_id)`，冷启动失败时不中断请求，按本人 `user_id` 查回资料并在 `UserResponse`（`src/server/models/user.py:367`）置 `credential_status_unavailable = True`，前端将团队凭据状态展示为「暂时无法确认」（`useSetupGate.ts:50` 对该未确认态不跳设置向导），整个 `/users/me` 正常返回 `200`。
-   - 团队凭据/目录的**管理员写权限守卫**（`resolve_credential_write_holder`、`is_catalog_admin(_async)`、`is_credential_admin`）仍实时查库闭锁。
+2. **团队凭据属主与主管理员**：
+   - 团队共享模型凭据固定归属团队属主 `TEAM_CREDENTIAL_OWNER_ID`（`system:dalton-company`，经 `credentials.get_team_credential_owner_id()` 返回），不再依赖动态持有人查库与进程内持有人缓存；`/users/me` 与凭据读取直接同时检查本人与团队属主的凭据行。
+   - `access_tiers.get_primary_admin_user_id(_sync/_strict)` 在进程内保留 `_last_good: tuple[bool, str | None]`（每次成功查库更新，变更广播仅触发重读不清空 LKG）；查库失败且已有 LKG 时打告警并返回最近一次成功值，无 LKG 时 `_sync` 返回 `None`、`_strict` 原样上抛异常。
+   - 团队凭据与目录的**管理员写权限守卫**（`require_deployment_admin_session`、`resolve_credential_write_holder`、`is_catalog_admin(_async)`、`is_credential_admin`）实时查库闭锁。
 3. **数据任务密钥（认领前全量核验 `required_secrets`，覆盖 `container` 与 `host`）**：
    - `src/dalton/data_jobs/scheduler.py`：在 `claim_next_queued_run`（`:708`）进入占槽事务之前——即占槽 `UPDATE dalton_data_task_slot`（**`:922-929`**）与状态由 `queued` 转 `starting` 的 `UPDATE dalton_data_task_runs`（**`:975-984`**）之前，且位于 `if runner == "container":` 低内存块（`:868-901`）之外，对 **`container` 和 `host` 两类任务统一执行**：
    - 若候选任务声明的 `required_secrets` 非空，先调用 `resolve_task_vault_secrets(required_secrets)`（`:242-258`）。该函数通过返回类型/专用异常明确区分两类未就绪状态：**① 拿不到主管理员或查库异常**（调 `get_primary_admin_user_id_strict` 失败/返回 `None` 或解密查询报错，抛 `TaskSecretsUnavailableError(reason="primary_admin_unavailable" | "vault_query_failed")`）与 **② 声明的密钥不全**（查询成功但 `required_secrets` 中存在任一缺失或空值键，记录缺失键名）。两种情况均打结构化告警并使任务保持 **`status = 'queued'`**、槽位保持 `idle`，留待后续轮询重试，绝不带空密钥或残缺密钥进入 `:1120`（container）或 `:1247, :3960`（host）启动任务。

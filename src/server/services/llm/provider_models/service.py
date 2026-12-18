@@ -78,6 +78,9 @@ class Credential:
     token_headers: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
     # DALTON-HOOK(team-model-catalog): key_fingerprint captured from the same DB read as api_key & base_url
     catalog_key_fingerprint: str | None = None
+    # DALTON-HOOK(personal-credentials): resolved credential ownership for per-owner cache & egress scope
+    owner_user_id: str | None = None
+    owner_kind: str = "team"
 
     def fingerprint(self, provider: str, extra: Iterable[str] = ()) -> str:
         if provider in SUBSCRIPTIONS:
@@ -96,35 +99,10 @@ class _OAuthUnavailable(Exception):
 async def _resolve_credential(user_id: str, provider: str, mc) -> Credential:
     """The credential a turn on ``provider`` would use, or ``NotConnected``."""
     subscription = SUBSCRIPTIONS.get(provider)
-    if subscription is not None:
-        from src.server.services.oauth_health import (
-            OAuthPlanNoApiAccess,
-            OAuthReauthRequired,
-            OAuthRefreshUnavailable,
-            valid_token,
-        )
-
-        try:
-            token = await valid_token(user_id, provider)
-        except OAuthReauthRequired as e:
-            raise _OAuthUnavailable(NEEDS_REAUTH) from e
-        except OAuthRefreshUnavailable as e:
-            raise _OAuthUnavailable(REFRESH_UNAVAILABLE) from e
-        except OAuthPlanNoApiAccess as e:
-            raise _OAuthUnavailable(NO_API_ACCESS) from e
-        if not token or not token.access_token:
-            raise NotConnected(provider)
-        return Credential(
-            api_key=token.access_token,
-            holder=provider,
-            account_id=token.account_id or None,
-            plan_type=token.plan_type or None,
-            token_headers=subscription.request_headers(token),
-        )
-
     # DALTON-HOOK(team-model-catalog): catalog-defined variants use exclusively their
     # dedicated bound credential in dalton_catalog_provider_credentials (never BYOK or env_key).
-    if mc.get_provider_info(provider).get("catalog_defined") is True:
+    if subscription is None and mc.get_provider_info(provider).get("catalog_defined") is True:
+        from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
         from src.dalton.database.team_model_catalog import get_catalog_provider_credential
 
         cat_cred = await get_catalog_provider_credential(provider, decrypt=True)
@@ -135,20 +113,13 @@ async def _resolve_credential(user_id: str, provider: str, mc) -> Credential:
             holder=f"catalog_variant:{provider}",
             base_url=str(cat_cred["bound_base_url"]),
             catalog_key_fingerprint=str(cat_cred.get("key_fingerprint") or "") or None,
+            owner_user_id=get_team_credential_owner_id() or user_id,  # DALTON-HOOK(personal-credentials)
+            owner_kind="team",  # DALTON-HOOK(personal-credentials)
         )
+    # DALTON-HOOK(personal-credentials): resolve actual credential owner (personal-first, team-fallback)
+    from src.dalton.personal_credentials import resolve_provider_models_credential
 
-    from src.server.services.llm.byok import walk_byok_candidates
-    from src.server.services.llm.config import deployment_key
-
-    byok_config, holder = await walk_byok_candidates(user_id, provider, mc)
-    if byok_config and byok_config.get("api_key"):
-        return Credential(
-            api_key=byok_config["api_key"], holder=holder, base_url=byok_config.get("base_url") or None,
-        )
-    server_key = deployment_key(provider)
-    if server_key:
-        return Credential(api_key=server_key, holder=provider)
-    raise NotConnected(provider)
+    return await resolve_provider_models_credential(user_id, provider, mc, subscription=subscription)
 
 
 # ---------------------------------------------------------------------------
@@ -158,12 +129,8 @@ async def _resolve_credential(user_id: str, provider: str, mc) -> Credential:
 
 
 def available_models_key(user_id: str) -> str:
-    # DALTON-HOOK(team-credentials): the list is fetched on the credential
-    # holder's connection, so the cache is keyed by the holder too — members
-    # share one entry, and any member's connect or disconnect clears it.
-    from src.dalton.credentials import credential_user_id
-
-    return f"provider_models:{credential_user_id(user_id)}"
+    # DALTON-HOOK(personal-credentials): callers resolve owner_user_id before keying; no implicit holder folding
+    return f"provider_models:{user_id}"
 
 
 def _redis():
@@ -634,9 +601,10 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
     if isinstance(catalog_rev, int) and not isinstance(catalog_rev, bool) and catalog_rev > 0:
         extra.append(f"catalog_rev:{catalog_rev}")
     fingerprint = cred.fingerprint(provider, extra)
+    cache_owner = cred.owner_user_id or user_id  # DALTON-HOOK(personal-credentials): isolate cache by actual credential owner
 
-    if not refresh or not await _refresh_allowed(user_id, provider):
-        entry = await _cache_read(user_id, provider, fingerprint)
+    if not refresh or not await _refresh_allowed(cache_owner, provider):
+        entry = await _cache_read(cache_owner, provider, fingerprint)
         if entry is not None:
             # DALTON-HOOK(catalog-cache): return cached list (fresh or stale-preserved) or cached failure
             cached_models = entry.get("models")
@@ -655,7 +623,7 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
             return filter_others({**result, "cached": True}, q)
 
     # DALTON-HOOK(catalog-cache): capture stale entry & generation before fetching for CAS write
-    stale_entry = await _cache_read_raw(user_id, provider, fingerprint)
+    stale_entry = await _cache_read_raw(cache_owner, provider, fingerprint)
     base_gen = _entry_gen(stale_entry)
     req = build_list_request(info, api_key=cred.api_key, base_url=cred.base_url, token_headers=cred.token_headers)
     started = time.monotonic()
@@ -687,9 +655,11 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
                 verify_db_binding=True,
             )
         else:
-            # DALTON-HOOK(standalone-core): route through address-based pinned egress transport in core local auth
+            # DALTON-HOOK(personal-credentials): bind egress scope and check req.url for personal model-list fetches (400 on refusal)
+            from src.dalton.personal_credentials import resolve_provider_models_transport
+
             try:
-                transport = await egress.user_endpoint_transport(cred.base_url)
+                transport = await resolve_provider_models_transport(cred.owner_kind, cred.base_url, req.url)
             except egress.EndpointRefused as e:
                 raise ListFetchError(ENDPOINT_REFUSED) from e
         models = normalize(req.shape, await fetch_list(req, transport=transport))
@@ -698,6 +668,10 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
             raise ListFetchError(BAD_RESPONSE)
     except ListFetchError as e:
         catalog = await catalog_read
+        # DALTON-HOOK(personal-credentials): personal endpoint refusal must surface HTTP 400 (never 200 fallback or stale cache)
+        from src.dalton.personal_credentials import raise_if_personal_endpoint_refused
+
+        raise_if_personal_endpoint_refused(cred.owner_kind, e)
         logger.warning(
             "[provider_models] list fetch failed provider=%s user_id=%s reason=%s status=%s",
             provider, user_id, e.reason, e.status,
@@ -712,11 +686,11 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
         elif subscription is not None and subscription.token_refused(e.status, e.detail):
             # Revoked before its stated expiry: spent now, so the next list or
             # turn refreshes it instead of offering it again until then.
-            await _expire_refused_token(user_id, provider)
+            await _expire_refused_token(cache_owner, provider, explicit_owner=cred.owner_user_id)  # DALTON-HOOK(personal-credentials)
         # DALTON-HOOK(catalog-cache): short-term cache transient failures and preserve last successful list/fetched_at
         if reason not in (UNAUTHORIZED, NO_API_ACCESS):
             preserved = await _cache_write_failure(
-                user_id,
+                cache_owner,  # DALTON-HOOK(personal-credentials)
                 provider,
                 fingerprint,
                 base_gen=base_gen,
@@ -750,7 +724,7 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
     fetched_at = datetime.now(timezone.utc).isoformat()
     # DALTON-HOOK(catalog-cache): generation-checked success write
     final_shape, final_models, final_fetched_at = await _cache_write_success(
-        user_id,
+        cache_owner,  # DALTON-HOOK(personal-credentials)
         provider,
         fingerprint,
         base_gen=base_gen,
@@ -773,11 +747,13 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
     return filter_others({**result, "cached": False}, q)
 
 
-async def _expire_refused_token(user_id: str, provider: str) -> None:
+async def _expire_refused_token(user_id: str, provider: str, *, explicit_owner: str | None = None) -> None:  # DALTON-HOOK(personal-credentials)
+    from src.dalton.personal_credentials import oauth_owner_context  # DALTON-HOOK(personal-credentials)
     from src.server.database.oauth_tokens import expire_oauth_access_token
 
     try:
-        await expire_oauth_access_token(user_id, provider)
+        with oauth_owner_context(explicit_owner):  # DALTON-HOOK(personal-credentials)
+            await expire_oauth_access_token(user_id, provider)
     except Exception:
         logger.warning("[provider_models] could not expire a refused token provider=%s", provider, exc_info=True)
 

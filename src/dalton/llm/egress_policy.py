@@ -3,7 +3,8 @@
 Enforces address-based (never identity-based) private / loopback / link-local /
 cloud-metadata blocking when running in standalone core multi-user mode
 (``DALTON_AUTH_MODE=local``), while keeping:
-- Everflow (``DALTON_AUTH_MODE=supabase``) and single-user ``oss`` dev mode unchanged;
+- Non-``local`` multi-user auth modes (e.g. ``DALTON_AUTH_MODE=supabase``) for team
+  endpoints and single-user ``oss`` dev mode remain unchanged;
 - Only two address classes exempt from the private-IP block:
   1. Endpoints matching a ``base_url`` saved in the team credentials (locked at
      connect time to the address class — ``public`` or ``private`` — resolved when saved);
@@ -27,6 +28,7 @@ from psycopg.rows import dict_row
 
 from src.dalton.settings import (
     get_dalton_operator_llm_endpoints,
+    is_dalton_auth_enabled,
     is_dalton_local_auth_enabled,
 )
 from src.utils.egress_guard import (
@@ -41,17 +43,28 @@ logger = logging.getLogger(__name__)
 AddressClass = Literal["public", "private"]
 IPPolicy = Literal["public", "private", "any"]
 
-_TEAM_BASE_URL_CLASSES_PREF_KEY = "dalton_team_base_url_classes"
+TEAM_BASE_URL_CLASSES_PREF_KEY = "dalton_team_base_url_classes"
 
 _ENCODED_TRAVERSAL_MARKERS = ("%2e", "%2f", "%5c")
 
 
 def is_core_llm_egress_enforced() -> bool:
-    """Return True when Dalton core multi-user LLM egress enforcement is active.
+    """Return True when Dalton multi-user LLM egress enforcement is active.
 
-    Everflow (``supabase``) and single-user ``oss`` dev mode return ``False``.
+    - Team scope: enforced in standalone core ``local`` auth mode (existing rule).
+    - Personal scope: enforced in ALL multi-user auth modes (``local`` and
+      ``supabase``) regardless of deployment profile so personal
+      credentials can never reach private/internal endpoints (§5).
+    - Single-user ``oss`` dev mode stays off so local developers can reach localhost.
     """
-    return is_dalton_local_auth_enabled()
+    if is_dalton_local_auth_enabled():
+        return True
+    if not is_dalton_auth_enabled():
+        return False
+    from src.dalton.credentials import CREDENTIAL_SCOPE_PERSONAL
+    from src.dalton.personal_credentials import resolve_egress_scope
+
+    return resolve_egress_scope() == CREDENTIAL_SCOPE_PERSONAL
 
 
 def _expand_host_ip(raw_url: str) -> str:
@@ -205,16 +218,13 @@ async def get_saved_team_endpoints() -> dict[str, AddressClass]:
     """
     if not is_dalton_local_auth_enabled():
         return {}
-    try:
-        from src.dalton.credentials import get_team_credential_holder_id_async
+    from src.dalton.credentials import CREDENTIAL_SCOPE_PERSONAL, get_team_credential_owner_id
+    from src.dalton.personal_credentials import resolve_egress_scope
 
-        holder_id = await get_team_credential_holder_id_async()
-    except Exception as exc:
-        logger.warning(
-            "get_saved_team_endpoints holder lookup failed (fail-closed empty): %s",
-            type(exc).__name__,
-        )
+    if resolve_egress_scope() == CREDENTIAL_SCOPE_PERSONAL:
         return {}
+
+    holder_id = get_team_credential_owner_id()
     if not holder_id:
         return {}
 
@@ -240,7 +250,7 @@ async def get_saved_team_endpoints() -> dict[str, AddressClass]:
                 await cur.execute(
                     "SELECT other_preference->%s::text AS url_classes "
                     "FROM user_preferences WHERE user_id = %s",
-                    (_TEAM_BASE_URL_CLASSES_PREF_KEY, holder_id),
+                    (TEAM_BASE_URL_CLASSES_PREF_KEY, holder_id),
                 )
                 pref_row = await cur.fetchone()
                 raw_classes = (pref_row or {}).get("url_classes")
@@ -277,9 +287,9 @@ async def record_saved_team_base_url_classes(
     """
     if not is_dalton_local_auth_enabled() or not url_classes:
         return
-    from src.dalton.credentials import get_team_credential_holder_id_async
+    from src.dalton.credentials import get_team_credential_owner_id
 
-    holder_id = await get_team_credential_holder_id_async(conn=conn)
+    holder_id = get_team_credential_owner_id()
     if not holder_id:
         return
 
@@ -319,10 +329,10 @@ async def record_saved_team_base_url_classes(
                 """,
                 (
                     holder_id,
-                    _TEAM_BASE_URL_CLASSES_PREF_KEY,
+                    TEAM_BASE_URL_CLASSES_PREF_KEY,
                     payload_json,
-                    _TEAM_BASE_URL_CLASSES_PREF_KEY,
-                    _TEAM_BASE_URL_CLASSES_PREF_KEY,
+                    TEAM_BASE_URL_CLASSES_PREF_KEY,
+                    TEAM_BASE_URL_CLASSES_PREF_KEY,
                     payload_json,
                 ),
             )
@@ -352,10 +362,16 @@ def ip_policy_for_request_url(
     url: str,
     *,
     saved_team_endpoints: Mapping[str, AddressClass] | None = None,
+    credential_scope: str | None = None,
 ) -> IPPolicy:
     """Resolve the connect-time IP policy for an outgoing model request URL.
 
-    Precedence:
+    When the active (or explicit) ``credential_scope`` is ``'personal'``, strictly
+    returns ``'public'`` — skipping both ``saved_team_endpoints`` and
+    ``DALTON_OPERATOR_LLM_ENDPOINTS`` so personal credentials can never reach
+    private/internal endpoints (§5).
+
+    Otherwise (team scope):
     1. Saved team credential ``base_url`` takes priority over the deployer allowlist:
        if ``url`` matches a saved team endpoint, locks strictly to its saved address
        class (``'public'`` or ``'private'``), even if the same URL also appears in
@@ -365,6 +381,16 @@ def ip_policy_for_request_url(
        rejects mixed public+private and pins the resolved IP).
     3. Everything else returns ``'public'``.
     """
+    from src.dalton.credentials import CREDENTIAL_SCOPE_PERSONAL, validate_credential_scope
+    from src.dalton.personal_credentials import resolve_egress_scope
+
+    effective_scope = (
+        validate_credential_scope(credential_scope)
+        if credential_scope is not None
+        else resolve_egress_scope()
+    )
+    if effective_scope == CREDENTIAL_SCOPE_PERSONAL:
+        return "public"
     if canonicalize_endpoint(url) is None:
         return "public"
     saved_cls = match_saved_team_endpoint(url, saved_team_endpoints)
@@ -380,14 +406,15 @@ async def check_core_endpoint_refusal(
     *,
     require_resolution: bool = True,
     saved_team_endpoints: Mapping[str, AddressClass] | None = None,
+    credential_scope: str | None = None,
 ) -> tuple[str | None, AddressClass | None]:
     """Validate ``url`` under core multi-user egress rules and return ``(refusal_reason, resolved_class)``.
 
     Enforces address-based policy only (never user identity):
-    - Only saved team credential ``base_url``s and ``DALTON_OPERATOR_LLM_ENDPOINTS`` may
-      resolve to private/non-global addresses.
-    - Every other URL (including manifest/public URLs, admin probes, and admin custom-model
-      parameter URLs) must resolve exclusively to public addresses.
+    - In ``personal`` scope, only public addresses are allowed (saved team endpoints
+      and ``DALTON_OPERATOR_LLM_ENDPOINTS`` are ignored).
+    - In ``team`` scope, only saved team credential ``base_url``s and
+      ``DALTON_OPERATOR_LLM_ENDPOINTS`` may resolve to private/non-global addresses.
     - Mixed public+private DNS responses are always refused.
     """
     from src.server.services.llm import egress
@@ -396,19 +423,23 @@ async def check_core_endpoint_refusal(
     if parsed is None:
         return egress.NOT_HTTP, None
     scheme, host, port, _path = parsed
-    policy = ip_policy_for_request_url(url, saved_team_endpoints=saved_team_endpoints)
+    policy = ip_policy_for_request_url(
+        url,
+        saved_team_endpoints=saved_team_endpoints,
+        credential_scope=credential_scope,
+    )
 
     if policy == "public":
         if host == "localhost" or host.endswith(".localhost"):
             return egress.PRIVATE_ADDRESS, None
         try:
             import asyncio
+            from src.dalton.network import resolve_verified_public_ips_async
 
-            ips = await asyncio.wait_for(
-                resolve_public_ips(
+            _, ips = await asyncio.wait_for(
+                resolve_verified_public_ips_async(
                     host,
                     port=port,
-                    allow_non_global=False,
                     executor=egress._CHECK_RESOLVER,
                 ),
                 egress.CHECK_TIMEOUT,
@@ -451,6 +482,7 @@ async def check_core_endpoint_refusal(
 __all__ = [
     "AddressClass",
     "IPPolicy",
+    "TEAM_BASE_URL_CLASSES_PREF_KEY",
     "canonical_url_key",
     "canonicalize_endpoint",
     "check_core_endpoint_refusal",

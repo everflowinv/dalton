@@ -17,6 +17,8 @@ export interface ByokProvider {
   withdrawn?: boolean;
   // DALTON-HOOK(standalone-core): Core recorded per-model structured tool-calling probe verdicts
   tool_calling_models?: Record<string, boolean>;
+  // DALTON-HOOK(personal-credentials): origin of a merged credential entry ('team' when backed by team credentials)
+  source?: 'personal' | 'team' | null;
 }
 
 export type SdkType = 'openai' | 'anthropic' | 'gemini' | 'codex' | 'deepseek' | 'openrouter' | 'qwq' | 'dashscope';

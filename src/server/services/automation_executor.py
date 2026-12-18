@@ -1356,7 +1356,10 @@ class AutomationExecutor:
             # the delivery the automation now has.
             await self._start_delivery(execution_id, firing)
             has_byok, has_cred = await _credentials(user_id)
-            await enforce_credit_limit(recorded_as, byok=has_cred)
+            from src.dalton.budget.gate import automation_admission_context  # DALTON-HOOK(personal-credentials)
+
+            async with automation_admission_context(user_id, firing):  # DALTON-HOOK(personal-credentials)
+                await enforce_credit_limit(recorded_as, byok=has_cred)
 
     async def execute(
         self,
@@ -1579,7 +1582,10 @@ class AutomationExecutor:
             # DALTON-HOOK(member-removal): re-verify removal ledger after waits/preflight before starting turn
             await refuse_automation_if_member_removed(user_id)
             has_byok, has_cred = await _credentials(user_id)
-            await enforce_credit_limit(carried_recorded_as(automation), byok=has_cred)
+            from src.dalton.budget.gate import automation_admission_context  # DALTON-HOOK(personal-credentials)
+
+            async with automation_admission_context(user_id, firing):  # DALTON-HOOK(personal-credentials)
+                await enforce_credit_limit(carried_recorded_as(automation), byok=has_cred)
 
             # ─── Resolve workspace + thread ───────────────────────
             route = await route.bind(user_id, place.workspace)

@@ -3479,6 +3479,7 @@
       "maxOutputInvalid": "Enter a number of tokens, like 8K."
     },
     "teamManagedByAdmin": "Team-shared credentials are managed by the administrator. Contact an administrator to connect or change them.",
+    "teamManageInSettingsHint": "Connected via team (manage in Settings → Team Management → Models & Providers)",
     "teamSharedCredentialsHint": "Shared with your team: once connected here, everyone on the team can use it.",
     "antigravity": {
       "name": "Google Antigravity",

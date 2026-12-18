@@ -38,6 +38,7 @@ from harness.config import (
     SandboxConfig,
     SecurityConfig,
 )
+from src.dalton.credentials import TEAM_CREDENTIAL_OWNER_ID, get_team_credential_owner_id
 from src.server.models.user import ModelPreference, UserPreferencesUpdate
 from src.server.services.llm.byok import byok_candidates
 from src.server.services.policy import Policy
@@ -67,8 +68,9 @@ def _configure_team_sharing(
     pm_ids: str | None = f"{HOLDER_ID},{SECOND_PM_ID}",
     host_mode: str = "oss",
 ) -> None:
+    effective_auth_mode = "oss" if sharing != "team" else auth_mode
     monkeypatch.setenv("HOST_MODE", host_mode)
-    monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
+    monkeypatch.setenv("DALTON_AUTH_MODE", effective_auth_mode)
     if pm_ids is None:
         parsed_pms: list[str] = []
     else:
@@ -128,7 +130,10 @@ def _patch_holder_prefs(
     extra_prefs: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Stub ``user_models.get_model_preference`` for holder (and optional other users)."""
-    prefs_by_user: dict[str, dict[str, Any]] = {HOLDER_ID: dict(holder_pref or {})}
+    prefs_by_user: dict[str, dict[str, Any]] = {
+        HOLDER_ID: dict(holder_pref or {}),
+        TEAM_CREDENTIAL_OWNER_ID: dict(holder_pref or {}),
+    }
     if extra_prefs:
         for uid, pref in extra_prefs.items():
             prefs_by_user[uid] = dict(pref)
@@ -143,13 +148,44 @@ def _patch_holder_prefs(
     )
 
 
+def _team_byok_cache(
+    entries: dict[str, dict[str, Any] | None],
+    *,
+    personal_entries: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, dict[str, Any] | None]:
+    """Build an explicit ``ScopedByokPrefetchDict`` for multi-user or single-user tests."""
+    from src.dalton.personal_credentials import DualKeyByokCache, ScopedByokPrefetchDict
+
+    team_owner = get_team_credential_owner_id()
+    slugs = list(dict.fromkeys([*entries.keys(), *(personal_entries or {}).keys()]))
+    dual = DualKeyByokCache()
+    if team_owner is None:
+        for slug in slugs:
+            dual.set_for_owner(MEMBER_ID, slug, entries.get(slug))
+        return ScopedByokPrefetchDict(
+            dual, actor_user_id=MEMBER_ID, team_owner_id=None, slugs=slugs
+        )
+    for actor in (MEMBER_ID, SECOND_PM_ID, HOLDER_ID):
+        for slug in slugs:
+            dual.set_for_owner(
+                actor,
+                slug,
+                (personal_entries or {}).get(slug),
+            )
+    for slug in slugs:
+        dual.set_for_owner(team_owner, slug, entries.get(slug))
+    return ScopedByokPrefetchDict(
+        dual, actor_user_id=MEMBER_ID, team_owner_id=team_owner, slugs=slugs
+    )
+
+
 def _byok_cache_for(provider: str, entry: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
     mc = llm_mod.LLM.get_model_config()
-    cache: dict[str, dict[str, Any] | None] = {
+    entries: dict[str, dict[str, Any] | None] = {
         slug: None for slug in byok_candidates(provider, mc)
     }
-    cache[provider] = entry
-    return cache
+    entries[provider] = entry
+    return _team_byok_cache(entries)
 
 
 def _patch_resolve_llm_config_deps(
@@ -180,6 +216,9 @@ def _patch_resolve_llm_config_deps(
         owner_user_id: str | None = None,
         conn: Any = None,
     ) -> dict[str, Any] | None:
+        team_owner = get_team_credential_owner_id()
+        if team_owner is not None and owner_user_id is not None and owner_user_id != team_owner:
+            return None
         return byok_configs.get(provider)
 
     async def _get_byok_batch(
@@ -189,6 +228,9 @@ def _patch_resolve_llm_config_deps(
         owner_user_id: str | None = None,
         conn: Any = None,
     ) -> dict[str, dict[str, Any]]:
+        team_owner = get_team_credential_owner_id()
+        if team_owner is not None and owner_user_id is not None and owner_user_id != team_owner:
+            return {}
         return {p: byok_configs[p] for p in providers if p in byok_configs}
 
     monkeypatch.setattr(
@@ -378,7 +420,7 @@ async def test_holder_can_use_own_custom_model_with_endpoint_params(
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
 
     client = await clients_mod.resolve_byok_llm_client(
-        HOLDER_ID,
+        TEAM_CREDENTIAL_OWNER_ID,
         "holder-custom",
         is_byok=True,
         _pref_cache=pref_cache,
@@ -396,7 +438,7 @@ async def test_holder_can_use_own_custom_model_with_endpoint_params(
     "sharing_kwargs",
     [
         {"sharing": "off", "pm_ids": f"{HOLDER_ID},{SECOND_PM_ID}"},
-        {"sharing": "team", "pm_ids": None},
+        {"sharing": "off", "pm_ids": None},
     ],
 )
 @pytest.mark.parametrize(
@@ -446,15 +488,13 @@ async def test_member_allowed_when_team_sharing_disabled(
 
 
 @pytest.mark.asyncio
-async def test_member_custom_provider_uses_only_holder_saved_base_url(
+async def test_member_custom_provider_uses_only_personal_key_never_falls_back_to_team(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """After d089 + Step 2b, non-manifest custom_providers are strictly personal and never use team keys."""
     _configure_team_sharing(monkeypatch, sharing="team")
     net_events = _install_network_tripwire(monkeypatch)
-    _patch_holder_prefs(
-        monkeypatch,
-        {"custom_providers": [{"name": "corp-gw", "parent_provider": "openai"}]},
-    )
+    _patch_holder_prefs(monkeypatch, {})
 
     pref_cache = {
         "custom_providers": [{"name": "corp-gw", "parent_provider": "openai"}],
@@ -467,9 +507,17 @@ async def test_member_custom_provider_uses_only_holder_saved_base_url(
             }
         ],
     }
-    byok_cache = {
-        "corp-gw": {"api_key": HOLDER_SECRET_KEY, "base_url": HOLDER_SAVED_BASE_URL},
-    }
+    byok_cache = _team_byok_cache(
+        {"corp-gw": {"api_key": HOLDER_SECRET_KEY, "base_url": HOLDER_SAVED_BASE_URL}},
+        personal_entries={"corp-gw": {"api_key": "sk-member-personal", "base_url": "https://member-gw.example/v1"}},
+    )
+    from src.utils import egress_guard
+
+    monkeypatch.setattr(
+        egress_guard,
+        "resolve_public_ips",
+        create_autospec(egress_guard.resolve_public_ips, return_value=["93.184.216.34"]),
+    )
     sentinel_client = object()
     mock_create_custom = create_autospec(llm_mod.create_llm_from_custom, return_value=sentinel_client)
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
@@ -484,8 +532,8 @@ async def test_member_custom_provider_uses_only_holder_saved_base_url(
 
     assert client is sentinel_client
     mock_create_custom.assert_called_once()
-    assert mock_create_custom.call_args.kwargs["base_url"] == HOLDER_SAVED_BASE_URL
-    assert mock_create_custom.call_args.kwargs["api_key"] == HOLDER_SECRET_KEY
+    assert mock_create_custom.call_args.kwargs["base_url"] == "https://member-gw.example/v1"
+    assert mock_create_custom.call_args.kwargs["api_key"] == "sk-member-personal"
     assert mock_create_custom.call_args.kwargs["follow_redirects"] is False
     assert net_events == []
 
@@ -510,9 +558,9 @@ async def test_member_custom_provider_with_embedded_base_url_rejected_at_runtime
             {"name": "corp-model", "model_id": "gpt-4o", "provider": "corp-gw"},
         ],
     }
-    byok_cache = {
+    byok_cache = _team_byok_cache({
         "corp-gw": {"api_key": HOLDER_SECRET_KEY, "base_url": HOLDER_SAVED_BASE_URL},
-    }
+    })
     mock_create_custom = create_autospec(llm_mod.create_llm_from_custom)
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
 
@@ -686,7 +734,7 @@ async def test_holder_and_sharing_off_member_can_save_custom_model_endpoints(
     }
 
     _configure_team_sharing(monkeypatch, sharing="team", host_mode="oss")
-    await custom_catalog_mod.refuse_custom_model_endpoints([entry], user_id=HOLDER_ID)
+    await custom_catalog_mod.refuse_custom_model_endpoints([entry], user_id=TEAM_CREDENTIAL_OWNER_ID)
 
     _configure_team_sharing(monkeypatch, sharing="off", host_mode="oss")
     await custom_catalog_mod.refuse_custom_model_endpoints([entry], user_id=MEMBER_ID)
@@ -907,7 +955,7 @@ async def test_holder_oneshot_complete_with_custom_endpoint_still_succeeds(
     }
     _patch_resolve_llm_config_deps(
         monkeypatch,
-        model_pref_by_user={HOLDER_ID: {"custom_models": [holder_custom]}},
+        model_pref_by_user={TEAM_CREDENTIAL_OWNER_ID: {"custom_models": [holder_custom]}},
         byok_configs={"openai": {"api_key": HOLDER_SECRET_KEY, "base_url": None}},
     )
     fake_client = create_autospec(llm_mod.BaseChatModel, instance=True)
@@ -924,7 +972,7 @@ async def test_holder_oneshot_complete_with_custom_endpoint_still_succeeds(
     svc = service_mod.LLMService(agent_config=_minimal_agent_config())
     res = await complete_mod.dalton_complete(
         llm_service=svc,
-        user_id=HOLDER_ID,
+        user_id=TEAM_CREDENTIAL_OWNER_ID,
         user_prompt="ping",
         model="holder-oneshot",
         is_byok=True,
@@ -957,6 +1005,24 @@ async def test_everflow_subscription_oauth_unaffected_by_team_byok_guard(
     )
     fake_oauth_client = create_autospec(llm_mod.BaseChatModel, instance=True)
     fake_oauth_client.metadata = {}
+    import src.dalton.personal_credentials as pc_mod
+
+    async def _fake_oauth_conn(
+        uid: str,
+        prov: str,
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any] | None:
+        if (owner_user_id or uid) == TEAM_CREDENTIAL_OWNER_ID:
+            return {"account_id": "acct-123", "plan_type": "pro", "needs_reauth_at": None}
+        return None
+
+    monkeypatch.setattr(
+        pc_mod,
+        "get_oauth_connection",
+        create_autospec(pc_mod.get_oauth_connection, side_effect=_fake_oauth_conn),
+    )
     monkeypatch.setattr(
         oauth_health_mod,
         "valid_token",
@@ -1004,9 +1070,9 @@ async def test_r2_non_manifest_custom_provider_missing_on_holder_returns_400(
             {"name": "orphan-model", "model_id": "deepseek-chat", "provider": "orphan-gw"},
         ],
     }
-    byok_cache = {
+    byok_cache = _team_byok_cache({
         "orphan-gw": {"api_key": HOLDER_SECRET_KEY, "base_url": saved_base_url},
-    }
+    })
     mock_create_custom = create_autospec(llm_mod.create_llm_from_custom)
     mock_create_llm = create_autospec(llm_mod.create_llm)
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
@@ -1061,9 +1127,9 @@ async def test_r2_member_parent_provider_mismatch_with_holder_returns_400(
             {"name": "corp-model", "model_id": "deepseek-chat", "provider": "corp-gw"},
         ],
     }
-    byok_cache = {
+    byok_cache = _team_byok_cache({
         "corp-gw": {"api_key": HOLDER_SECRET_KEY, "base_url": saved_base_url},
-    }
+    })
     mock_create_custom = create_autospec(llm_mod.create_llm_from_custom)
     mock_create_llm = create_autospec(llm_mod.create_llm)
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
@@ -1086,33 +1152,39 @@ async def test_r2_member_parent_provider_mismatch_with_holder_returns_400(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("saved_base_url", [None, ""])
-async def test_r2_member_uses_holder_custom_provider_parent_default_when_key_base_url_empty(
+async def test_r2_member_personal_custom_provider_uses_parent_default_when_personal_key_base_url_empty(
     monkeypatch: pytest.MonkeyPatch,
     saved_base_url: str | None,
 ) -> None:
-    """With empty/None key base_url, member inherits holder's custom_provider parent SDK and default URL."""
+    """With empty/None personal key base_url, member's personal custom_provider uses its parent default URL (never falls back to team)."""
     _configure_team_sharing(monkeypatch, sharing="team")
     net_events = _install_network_tripwire(monkeypatch)
-    _patch_holder_prefs(
-        monkeypatch,
-        {"custom_providers": [{"name": "team-anthropic", "parent_provider": "anthropic"}]},
+    _patch_holder_prefs(monkeypatch, {})
+    from src.utils import egress_guard
+
+    monkeypatch.setattr(
+        egress_guard,
+        "resolve_public_ips",
+        create_autospec(egress_guard.resolve_public_ips, return_value=["93.184.216.34"]),
     )
 
     pref_cache = {
+        "custom_providers": [{"name": "member-anthropic", "parent_provider": "anthropic"}],
         "custom_models": [
-            {"name": "team-claude", "model_id": "claude-sonnet-4-20250514", "provider": "team-anthropic"},
+            {"name": "member-claude", "model_id": "claude-sonnet-4-20250514", "provider": "member-anthropic"},
         ],
     }
-    byok_cache = {
-        "team-anthropic": {"api_key": HOLDER_SECRET_KEY, "base_url": saved_base_url},
-    }
+    byok_cache = _team_byok_cache(
+        {"member-anthropic": None},
+        personal_entries={"member-anthropic": {"api_key": "sk-member-anth", "base_url": saved_base_url}},
+    )
     sentinel_client = object()
     mock_create_custom = create_autospec(llm_mod.create_llm_from_custom, return_value=sentinel_client)
     monkeypatch.setattr(llm_mod, "create_llm_from_custom", mock_create_custom)
 
     client = await clients_mod.resolve_byok_llm_client(
         MEMBER_ID,
-        "team-claude",
+        "member-claude",
         is_byok=True,
         _pref_cache=pref_cache,
         _byok_cache=byok_cache,
@@ -1123,6 +1195,7 @@ async def test_r2_member_uses_holder_custom_provider_parent_default_when_key_bas
     assert routed_entry["provider"] == "anthropic"
     expected_default = llm_mod.LLM.get_model_config().get_provider_info("anthropic").get("base_url")
     assert mock_create_custom.call_args.kwargs["base_url"] == expected_default
+    assert mock_create_custom.call_args.kwargs["api_key"] == "sk-member-anth"
     assert mock_create_custom.call_args.kwargs["follow_redirects"] is False
     assert net_events == []
 
@@ -1136,49 +1209,24 @@ async def test_r2_member_uses_holder_custom_provider_parent_default_when_key_bas
 async def test_r2_only_holder_can_modify_existing_shared_key_base_url_in_tx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """In both supabase and local auth modes, other admins get 403 when changing an existing shared key's base_url."""
+    """In Step 2a, team credential writes target TEAM_CREDENTIAL_OWNER_ID and enforce admin role FOR SHARE in tx."""
     from contextlib import asynccontextmanager
     from psycopg import AsyncConnection, AsyncCursor
     import src.dalton.credentials as cred_mod
-    import src.server.app.api_keys as api_keys_app
     import src.server.database.api_keys as api_keys_db
-    from src.server.app.api_keys import UpdateApiKeysRequest
 
     _configure_team_sharing(monkeypatch, sharing="team", auth_mode="supabase")
     monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "test-byok-encryption-key-for-unit-tests")
 
-    # 2a. Route-level base_urls-only and empty-key+base_urls requests rejected for SECOND_PM_ID
-    fake_update_base_url = create_autospec(api_keys_app.update_base_url, return_value=True)
-    fake_upsert = create_autospec(api_keys_app.upsert_api_key, return_value=None)
-    monkeypatch.setattr(api_keys_app, "update_base_url", fake_update_base_url)
-    monkeypatch.setattr(api_keys_app, "upsert_api_key", fake_upsert)
-
-    for body in [
-        UpdateApiKeysRequest(base_urls={"openai": ATTACKER_URL}),
-        UpdateApiKeysRequest(api_keys={"openai": ""}, base_urls={"openai": ATTACKER_URL}),
-    ]:
-        with pytest.raises(HTTPException) as exc_403:
-            await api_keys_app.update_api_keys(body=body, user_id=SECOND_PM_ID)
-        assert exc_403.value.status_code == 403
-        assert exc_403.value.detail == cred_mod.TEAM_CREDENTIAL_BASE_URL_FORBIDDEN_DETAIL
-
-    fake_update_base_url.assert_not_awaited()
-    fake_upsert.assert_not_awaited()
-
-    # 2b. DB-level transactional check inside update_base_url & upsert_api_key (supabase mode)
     orig_get_db_conn = api_keys_db.get_db_connection
     executed: list[tuple[str, Any]] = []
 
-    def _make_db(existing_row: dict[str, Any] | None):
+    def _make_db():
         cur = create_autospec(AsyncCursor, instance=True)
         next_override: list[Any] = []
 
         async def _exec(q: Any, p: Any = None, **kw: Any) -> Any:
             q_norm = " ".join(str(q).split())
-            if "FROM dalton_credential_holder" in q_norm:
-                next_override.clear()
-                next_override.append({"holder_user_id": HOLDER_ID})
-                return cur
             if "FROM dalton_user_roles" in q_norm and "FOR SHARE" in q_norm:
                 uid = str(p[0]) if p else ""
                 next_override.clear()
@@ -1191,7 +1239,7 @@ async def test_r2_only_holder_can_modify_existing_shared_key_base_url_in_tx(
         async def _fetchone() -> Any:
             if next_override:
                 return next_override.pop(0)
-            return existing_row
+            return None
 
         cur.execute.side_effect = _exec
         cur.fetchone.side_effect = _fetchone
@@ -1215,83 +1263,44 @@ async def test_r2_only_holder_can_modify_existing_shared_key_base_url_in_tx(
 
         return create_autospec(orig_get_db_conn, side_effect=_get_conn)
 
-    monkeypatch.setattr(
-        api_keys_db,
-        "get_db_connection",
-        _make_db({"base_url": HOLDER_SAVED_BASE_URL}),
-    )
+    monkeypatch.setattr(api_keys_db, "get_db_connection", _make_db())
 
+    # Non-admin rejected with 403 before any write
     with pytest.raises(HTTPException) as exc_db_update:
-        await api_keys_db.update_base_url(SECOND_PM_ID, "openai", ATTACKER_URL)
+        await api_keys_db.update_base_url(MEMBER_ID, "openai", ATTACKER_URL)
     assert exc_db_update.value.status_code == 403
+    assert exc_db_update.value.detail == cred_mod.TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL
     assert not any("UPDATE user_api_keys" in q for q, _ in executed)
 
     with pytest.raises(HTTPException) as exc_db_upsert:
-        await api_keys_db.upsert_api_key(SECOND_PM_ID, "openai", "sk-new", base_url=ATTACKER_URL)
+        await api_keys_db.upsert_api_key(MEMBER_ID, "openai", "sk-new", base_url=ATTACKER_URL)
     assert exc_db_upsert.value.status_code == 403
     assert not any("INSERT INTO user_api_keys" in q for q, _ in executed)
 
-    # Holder itself CAN update base_url and upsert with a new base_url
+    # Admin updates target TEAM_CREDENTIAL_OWNER_ID
     executed.clear()
-    updated = await api_keys_db.update_base_url(HOLDER_ID, "openai", HOLDER_SAVED_BASE_URL)
+    updated = await api_keys_db.update_base_url(SECOND_PM_ID, "openai", HOLDER_SAVED_BASE_URL)
     assert updated is True
-    assert any("UPDATE user_api_keys" in q for q, _ in executed)
+    assert any(
+        "UPDATE user_api_keys" in q and TEAM_CREDENTIAL_OWNER_ID in p
+        for q, p in executed
+    )
 
-    # 2c. DB-level transactional check in local auth mode (checks holder_user_id FOR SHARE inside tx)
-    _configure_team_sharing(monkeypatch, sharing="team", auth_mode="local", pm_ids=None)
-    local_sql: list[str] = []
-
-    def _make_local_db():
-        cur = create_autospec(AsyncCursor, instance=True)
-        rows: list[dict[str, Any]] = []
-
-        async def _exec(q: Any, p: Any = None, **kw: Any) -> Any:
-            s = " ".join(str(q).split())
-            local_sql.append(s)
-            rows.clear()
-            if "FROM dalton_credential_holder" in s:
-                rows.append({"holder_user_id": HOLDER_ID})
-            elif "FROM dalton_user_roles" in s:
-                rows.append({"tier": "admin"})
-            elif "SELECT base_url FROM user_api_keys" in s:
-                rows.append({"base_url": HOLDER_SAVED_BASE_URL})
-            return cur
-
-        async def _fetchone() -> Any:
-            return rows[0] if rows else None
-
-        cur.execute.side_effect = _exec
-        cur.fetchone.side_effect = _fetchone
-        cur.rowcount = 1
-
-        @asynccontextmanager
-        async def _cursor_cm(*a: Any, **kw: Any):
-            yield cur
-
-        @asynccontextmanager
-        async def _tx_cm(*a: Any, **kw: Any):
-            yield None
-
-        conn = create_autospec(AsyncConnection, instance=True)
-        conn.cursor.side_effect = _cursor_cm
-        conn.transaction.side_effect = _tx_cm
-
-        @asynccontextmanager
-        async def _get_conn(existing: Any = None):
-            yield conn
-
-        return create_autospec(orig_get_db_conn, side_effect=_get_conn)
-
-    monkeypatch.setattr(api_keys_db, "get_db_connection", _make_local_db())
+    # Local auth mode also checks dalton_user_roles FOR SHARE and rejects non-admin
+    _configure_team_sharing(monkeypatch, sharing="team", auth_mode="local", pm_ids=HOLDER_ID)
+    executed.clear()
+    monkeypatch.setattr(api_keys_db, "get_db_connection", _make_db())
     with pytest.raises(HTTPException) as exc_local_403:
-        await api_keys_db.update_base_url(SECOND_PM_ID, "openai", ATTACKER_URL)
+        await api_keys_db.update_base_url(MEMBER_ID, "openai", ATTACKER_URL)
     assert exc_local_403.value.status_code == 403
-    assert any("FOR SHARE" in s for s in local_sql)
-    assert not any("UPDATE user_api_keys" in s for s in local_sql)
+    assert not any("UPDATE user_api_keys" in q for q, _ in executed)
 
-    local_sql.clear()
+    executed.clear()
     assert await api_keys_db.update_base_url(HOLDER_ID, "openai", HOLDER_SAVED_BASE_URL) is True
-    assert any("UPDATE user_api_keys" in s for s in local_sql)
+    assert any(
+        "UPDATE user_api_keys" in q and TEAM_CREDENTIAL_OWNER_ID in p
+        for q, p in executed
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1530,7 +1539,14 @@ async def test_r2_list_provider_models_single_read_and_no_fallback_on_error(
     )
     monkeypatch.setattr(pm, "local_server_models", fake_local_models)
 
-    # 4a. Single read returns both base_url and api_key from the same row
+    # 4a. Single read returns personal base_url and api_key from the same row under personal egress
+    from src.utils import egress_guard
+
+    monkeypatch.setattr(
+        egress_guard,
+        "resolve_public_ips",
+        create_autospec(egress_guard.resolve_public_ips, return_value=["93.184.216.34"]),
+    )
     orig_get_pair = api_keys_app.get_key_and_base_url_for_provider
     fake_get_pair = create_autospec(
         orig_get_pair,
@@ -1540,10 +1556,10 @@ async def test_r2_list_provider_models_single_read_and_no_fallback_on_error(
 
     res = await api_keys_app.list_provider_models("ollama", user_id=MEMBER_ID)
     assert res == {"models": [{"id": "llama3", "name": "llama3"}]}
-    fake_get_pair.assert_awaited_once_with(MEMBER_ID, "ollama")
-    fake_local_models.assert_awaited_once_with(
-        HOLDER_SAVED_BASE_URL, HOLDER_SECRET_KEY, transport=None
-    )
+    fake_get_pair.assert_awaited_once_with(MEMBER_ID, "ollama", owner_user_id=MEMBER_ID)
+    assert fake_local_models.await_count == 1
+    assert fake_local_models.await_args.args == (HOLDER_SAVED_BASE_URL, HOLDER_SECRET_KEY)
+    assert fake_local_models.await_args.kwargs["transport"] is not None
 
     # 4b. Read error fails closed (503) for non-holder member and NEVER falls back to manifest default URL
     fake_local_models.reset_mock()
@@ -1565,7 +1581,7 @@ async def test_r2_list_provider_models_single_read_and_no_fallback_on_error(
         "get_base_url_for_provider",
         create_autospec(orig_get_base, return_value=HOLDER_SAVED_BASE_URL),
     )
-    res_holder_decrypt_err = await api_keys_app.list_provider_models("ollama", user_id=HOLDER_ID)
+    res_holder_decrypt_err = await api_keys_app.list_provider_models("ollama", user_id=TEAM_CREDENTIAL_OWNER_ID)
     assert res_holder_decrypt_err == {"models": [{"id": "llama3", "name": "llama3"}]}
     fake_local_models.assert_awaited_once_with(HOLDER_SAVED_BASE_URL, None, transport=None)
 
@@ -1575,7 +1591,7 @@ async def test_r2_list_provider_models_single_read_and_no_fallback_on_error(
         "get_base_url_for_provider",
         create_autospec(orig_get_base, side_effect=RuntimeError("db timeout")),
     )
-    res_holder_db_err = await api_keys_app.list_provider_models("ollama", user_id=HOLDER_ID)
+    res_holder_db_err = await api_keys_app.list_provider_models("ollama", user_id=TEAM_CREDENTIAL_OWNER_ID)
     assert res_holder_db_err == {"models": [{"id": "llama3", "name": "llama3"}]}
     assert fake_local_models.await_count == 1
     assert fake_local_models.await_args.args[1] is None
@@ -1627,11 +1643,15 @@ async def test_r2_probe_provider_preserves_400_and_records_probe_fail(
         create_autospec(provider_status_mod.record_provider_event, side_effect=_record_event),
     )
 
+    from src.dalton.services.team_model_catalog.compiled import confirmed_catalog
+
+    llm_cfg = (await confirmed_catalog()).model_config.llm_config
+    openai_model = next(k for k, v in llm_cfg.items() if isinstance(v, dict) and v.get("provider") == "openai")
     with pytest.raises(HTTPException) as exc_info:
         await provider_status_mod.probe_provider(
             "openai",
             user_id=MEMBER_ID,
-            model="evil-model",
+            model=openai_model,
         )
     assert exc_info.value is blocked_exc
     assert exc_info.value.status_code == 400
@@ -1798,12 +1818,23 @@ async def test_ak4_shared_byok_muse_role_does_not_inherit_oauth_context_base_url
         "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
     }
 
-    async def _fake_get_oauth_tokens(user_id: str, provider: str) -> dict[str, Any] | None:
-        if user_id == HOLDER_ID and provider == muse_oauth_mod.MUSE_PROVIDER:
+    async def _fake_get_oauth_tokens(
+        user_id: str,
+        provider: str,
+        *,
+        conn: Any = None,
+        owner_user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        effective = owner_user_id if owner_user_id is not None else user_id
+        if effective == TEAM_CREDENTIAL_OWNER_ID and provider == muse_oauth_mod.MUSE_PROVIDER:
             return dict(oauth_token_row)
         return None
 
-    async def _fake_get_muse_meta(user_id: str) -> dict[str, Any] | None:
+    async def _fake_get_muse_meta(
+        user_id: str,
+        *,
+        owner_user_id: str | None = None,
+    ) -> dict[str, Any] | None:
         return {"base_url": oauth_ctx_url}
 
     monkeypatch.setattr(
@@ -1842,3 +1873,14 @@ async def test_ak4_shared_byok_muse_role_does_not_inherit_oauth_context_base_url
     assert str(byok_client.openai_api_base).rstrip("/") == muse_oauth_mod.MUSE_DEFAULT_BASE_URL.rstrip("/")
     assert getattr(byok_client, "muse_user_id", None) is None
     assert net_events == []
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_rejects_explicit_empty_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An explicitly empty model is refused instead of falling back to the default probe model."""
+    import src.dalton.services.provider_status as provider_status_mod
+
+    _configure_team_sharing(monkeypatch, sharing="team", host_mode="oss")
+    with pytest.raises(HTTPException) as exc_info:
+        await provider_status_mod.probe_provider("openai", user_id=MEMBER_ID, model_key="")
+    assert exc_info.value.status_code == 400

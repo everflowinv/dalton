@@ -448,8 +448,10 @@ async def test_item4_admin_callers_follow_access_tiers_in_local_mode(monkeypatch
             user_prompt="hi",
         )
     )
+    from src.dalton.credentials import TEAM_CREDENTIAL_OWNER_ID
+
     assert llm_resp.ok is True
-    assert captured_uid == ["local-admin"]
+    assert captured_uid == [TEAM_CREDENTIAL_OWNER_ID]
 
     # model_availability_watch
     from src.dalton import credentials as dalton_credentials
@@ -457,8 +459,8 @@ async def test_item4_admin_callers_follow_access_tiers_in_local_mode(monkeypatch
 
     monkeypatch.setattr(
         dalton_credentials,
-        "get_team_credential_holder_id",
-        create_autospec(dalton_credentials.get_team_credential_holder_id, return_value="local-admin"),
+        "get_team_credential_owner_id",
+        create_autospec(dalton_credentials.get_team_credential_owner_id, return_value="local-admin"),
     )
     assert model_availability_watch.resolve_credential_holder_user_id() == "local-admin"
 
@@ -633,12 +635,6 @@ async def test_egress_exemption_is_address_based_not_admin_identity(monkeypatch)
     from src.server.app import api_keys
     from src.server.services.llm import custom_catalog
 
-    holder_mock = create_autospec(
-        creds_mod._fetch_local_holder_id_sync,
-        return_value="admin-1",
-    )
-    monkeypatch.setattr(creds_mod, "_fetch_local_holder_id_sync", holder_mock)
-
     # Both member AND admin are refused on non-allowlisted, non-team private/metadata URLs
     for uid in ("member-1", "admin-1"):
         with pytest.raises(HTTPException) as exc_key_test:
@@ -657,14 +653,14 @@ async def test_egress_exemption_is_address_based_not_admin_identity(monkeypatch)
         assert exc_catalog.value.status_code == 400
 
     # Operator-allowlisted URL passes AND still returns a DNS-pinning transport (never None).
-    # With team credential sharing active (#485), the holder can save an operator-allowlisted
-    # custom model base_url, while a non-holder member is still refused 400 (stricter policy wins).
+    # With team credential sharing active (#485), TEAM_CREDENTIAL_OWNER_ID can save an operator-allowlisted
+    # custom model base_url, while a human member is still refused 400 (stricter policy wins).
     monkeypatch.setenv("DALTON_OPERATOR_LLM_ENDPOINTS", "http://127.0.0.1:8099/v1")
     transport = await api_keys._user_endpoint_transport("http://127.0.0.1:8099/v1", user_id="admin-1")
     assert transport is not None
     await custom_catalog.refuse_custom_model_endpoints(
         [{"name": "ok-model", "provider": "openai", "parameters": {"base_url": "http://127.0.0.1:8099/v1"}}],
-        user_id="admin-1",
+        user_id=creds_mod.TEAM_CREDENTIAL_OWNER_ID,
     )
     with pytest.raises(HTTPException) as exc_member_shared:
         await custom_catalog.refuse_custom_model_endpoints(
@@ -674,8 +670,8 @@ async def test_egress_exemption_is_address_based_not_admin_identity(monkeypatch)
     assert exc_member_shared.value.status_code == 400
     assert "team credential sharing" in str(exc_member_shared.value.detail)
 
-    # Without a shared team holder, any user can save an operator-allowlisted endpoint.
-    holder_mock.return_value = None
+    # Without team credential sharing (single-user oss mode), any user can save an operator-allowlisted endpoint.
+    monkeypatch.setenv("DALTON_AUTH_MODE", "oss")
     await custom_catalog.refuse_custom_model_endpoints(
         [{"name": "ok-model", "provider": "openai", "parameters": {"base_url": "http://127.0.0.1:8099/v1"}}],
         user_id="member-1",
@@ -869,8 +865,8 @@ async def test_egress_saved_team_class_overrides_operator_allowlist_and_reuses_p
 
     monkeypatch.setattr(
         creds_mod,
-        "get_team_credential_holder_id_async",
-        create_autospec(creds_mod.get_team_credential_holder_id_async, return_value="holder-1"),
+        "get_team_credential_owner_id",
+        create_autospec(creds_mod.get_team_credential_owner_id, return_value="holder-1"),
     )
 
     class _FailingCursor:
@@ -1218,8 +1214,8 @@ async def test_egress_record_sql_casts_jsonb_build_object_key_to_text(monkeypatc
     monkeypatch.setenv("DALTON_AUTH_MODE", "local")
     monkeypatch.setattr(
         creds_mod,
-        "get_team_credential_holder_id_async",
-        create_autospec(creds_mod.get_team_credential_holder_id_async, return_value="holder-1"),
+        "get_team_credential_owner_id",
+        create_autospec(creds_mod.get_team_credential_owner_id, return_value="holder-1"),
     )
 
     cur = _FakeAsyncCursor()

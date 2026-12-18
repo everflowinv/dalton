@@ -18,6 +18,7 @@ import { keyDetail } from './keyDetail';
 // refuses each of those too).
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+import { canDisconnectConfiguredProvider, useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 
 /** The sign-in for a subscription: a code approved on the provider's page, or Claude's paste-back. */
 export function SubscriptionFlow({
@@ -69,8 +70,10 @@ export function ManageSheet({
   const modelsHeadingId = useId();
   // DALTON-HOOK(team-credentials)
   const { canDisconnect, canManage } = useTeamCredentials();
-  const allowDisconnect = !isDaltonAuth || canDisconnect;
-  const allowManage = !isDaltonAuth || canManage;
+  const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
+  const teamSourcedReadOnly = !canDisconnectConfiguredProvider(p, activeScope); // DALTON-HOOK(personal-credentials)
+  const allowDisconnect = (!isDaltonAuth || canDisconnect) && !teamSourcedReadOnly; // DALTON-HOOK(personal-credentials)
+  const allowManage = (!isDaltonAuth || canManage) && !teamSourcedReadOnly; // DALTON-HOOK(personal-credentials)
   const subscription = isSubscriptionProvider(p.provider) ? p.provider : null;
   const picker = useModelPicker({ provider: p.provider, modelsFrom: option?.models_from ?? p.brand_key, justConnected });
   const [reconnecting, setReconnecting] = useState(false);
@@ -146,6 +149,11 @@ export function ManageSheet({
       </section>
 
       <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
+        {teamSourcedReadOnly && ( // DALTON-HOOK(personal-credentials)
+          <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('modelAccess.teamManageInSettingsHint')}
+          </span>
+        )}
         {removable && (
           <Button type="button" variant="ghost" size="sm" tone="danger" onClick={onRemove} style={{ color: 'var(--color-loss)' }}>
             {subscription ? t('modelAccess.remove.disconnect') : t('modelAccess.remove.remove')}

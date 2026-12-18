@@ -187,12 +187,11 @@ async def _valid_token(
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    # DALTON-HOOK(team-credentials): the refresh lock guards the credential
-    # holder's single row (Codex refresh tokens are single use), so members
-    # and the holder key the same lock rather than racing each other on it.
-    from src.dalton.credentials import credential_user_id
+    # DALTON-HOOK(personal-credentials): key the refresh lock by actual OAuth owner
+    # (personal user vs team owner) so personal and team refreshes never contend.
+    from src.dalton.personal_credentials import oauth_refresh_lock_key
 
-    lock_key = f"oauth:refresh:{credential_user_id(user_id)}:{provider}"
+    lock_key = oauth_refresh_lock_key(user_id, provider)
     # Released only by its owner, so a refresh that outlives the lock cannot
     # free the next holder's.
     lock_token = secrets.token_hex(16)
@@ -237,8 +236,11 @@ async def _valid_token(
                 return held
         try:
             # DALTON-HOOK(oauth-dispatch): per-provider refresh pacing (see SubscriptionProvider).
+            from src.dalton.personal_credentials import oauth_owner_context, resolve_active_oauth_owner  # DALTON-HOOK(personal-credentials)
+
             async with asyncio.timeout(subscription.refresh_deadline_s):
-                fresh = await subscription.refresh(held.refresh_token)
+                with oauth_owner_context(resolve_active_oauth_owner(user_id)):  # DALTON-HOOK(personal-credentials)
+                    fresh = await subscription.refresh(held.refresh_token)
             # A refresh answer may name no identity; the stored one stands.
             fresh = replace(
                 fresh,
@@ -349,7 +351,9 @@ def _token_refusal(attempt: Any, provider: Optional[str]) -> Optional[tuple[str,
     status = attempt.get("status_code")
     if status not in (401, 403):
         return None
-    subscription = SUBSCRIPTIONS.get(provider or _model_provider(attempt.get("model")))
+    from src.dalton.personal_credentials import resolve_refusal_provider  # DALTON-HOOK(personal-credentials)
+
+    subscription = SUBSCRIPTIONS.get(provider or _model_provider(attempt.get("model")) or resolve_refusal_provider(attempt.get("model")))  # DALTON-HOOK(personal-credentials)
     if subscription is None or not subscription.token_refused(status, str(attempt.get("error") or "")):
         return None
     return subscription.id, status
@@ -406,14 +410,17 @@ async def note_token_refusals(
     """
     if not user_id:
         return
+    from src.dalton.personal_credentials import resolve_refusal_owner  # DALTON-HOOK(personal-credentials)
+
     refused = {}
     for call in calls:
         refusal = _token_refusal(call, provider_of(call.get("model")))
         if refusal is not None:
-            refused.setdefault(*refusal)
-    for provider, status in refused.items():
-        if await expire_oauth_access_token(user_id, provider):
+            provider, status = refusal  # DALTON-HOOK(personal-credentials)
+            refused.setdefault((provider, resolve_refusal_owner(call.get("model"), provider)), status)  # DALTON-HOOK(personal-credentials)
+    for (provider, owner_uid), status in refused.items():  # DALTON-HOOK(personal-credentials)
+        if await expire_oauth_access_token(user_id, provider, owner_user_id=owner_uid):  # DALTON-HOOK(personal-credentials)
             logger.info(
-                f"[oauth] {provider} access token refused ({status}) for user_id={user_id}; "
+                f"[oauth] {provider} access token refused ({status}) for user_id={owner_uid or user_id}; "  # DALTON-HOOK(personal-credentials)
                 f"the next turn refreshes it"
             )

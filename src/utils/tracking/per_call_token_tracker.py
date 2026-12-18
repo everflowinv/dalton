@@ -13,6 +13,7 @@ accurate pricing where rates vary based on token counts.
 import logging
 import threading
 from datetime import datetime, timezone
+from decimal import Decimal  # DALTON-HOOK(personal-credentials)
 from typing import Any, Dict, List, Optional, Protocol, TypedDict
 from uuid import UUID
 
@@ -97,6 +98,7 @@ class Attribution(TypedDict, total=False):
     manifest_model: str
     pricing_model_id: str
     pricing_provider: str
+    credential_scope: str  # DALTON-HOOK(personal-credentials)
     started_at: str
 
 
@@ -107,7 +109,8 @@ class UsageCarrier(Protocol):
     response_metadata: Optional[Dict[str, Any]]
 
 
-_ATTRIBUTION_KEYS = ("billing_type", "manifest_model", "pricing_model_id", "pricing_provider")
+# DALTON-HOOK(personal-credentials): propagate credential_scope from client metadata into per-call records.
+_ATTRIBUTION_KEYS = ("billing_type", "manifest_model", "pricing_model_id", "pricing_provider", "credential_scope")
 
 
 def billing_attribution(metadata: Optional[Dict[str, Any]], run_id: Any) -> Attribution:
@@ -192,7 +195,7 @@ def build_call_record(
         )
         return None
 
-    return {
+    rec: CallRecord = {
         "model_name": model_name,
         "served_model": served_model,
         "pricing_model_id": attribution.get("pricing_model_id"),
@@ -204,6 +207,9 @@ def build_call_record(
         "run_id": str(run_id),
         "parent_run_id": str(parent_run_id) if parent_run_id else None,
     }
+    if attribution.get("credential_scope"):  # DALTON-HOOK(personal-credentials)
+        rec["credential_scope"] = attribution["credential_scope"]
+    return rec
 
 
 class PerCallTokenTracker(BaseCallbackHandler):
@@ -255,6 +261,8 @@ class PerCallTokenTracker(BaseCallbackHandler):
         # DALTON-HOOK(budget-gate): running USD total of all non-OAuth cash calls
         # (platform + BYOK), matching `dalton_cash_usd` settlement accounting.
         self._cash_usd: float = 0.0
+        # DALTON-HOOK(personal-credentials): exact Decimal running USD total of priced personal BYOK calls.
+        self._personal_api_usd: Decimal = Decimal("0")
         self._priced_upto: int = 0
         self._pricing_error_logged = False
         # One per turn, so a model with no card warns once rather than on
@@ -410,14 +418,14 @@ class PerCallTokenTracker(BaseCallbackHandler):
             res = calculate_cost_from_per_call_records(tail, self._pricer)
             priced_platform = float(res.get("platform_cost") or 0.0)
             per_call = res.get("per_call_costs") or ()
-            priced_cash = sum(
-                float(c.get("cost") or 0.0)
-                for c in per_call
-                if str(c.get("billing_type") or "platform").strip().lower() != "oauth"
-            )
+            # DALTON-HOOK(personal-credentials): split team cash USD vs priced personal BYOK USD.
+            from src.dalton.llm.client_identity import split_per_call_cash_and_personal_usd
+
+            priced_cash, priced_personal = split_per_call_cash_and_personal_usd(per_call)
         except Exception:
             priced_platform = 0.0
             priced_cash = 0.0
+            priced_personal = Decimal("0")  # DALTON-HOOK(personal-credentials)
             if not self._pricing_error_logged:
                 self._pricing_error_logged = True
                 logger.warning(
@@ -429,6 +437,7 @@ class PerCallTokenTracker(BaseCallbackHandler):
         with self._lock:
             self._platform_usd += priced_platform
             self._cash_usd += priced_cash
+            self._personal_api_usd += priced_personal  # DALTON-HOOK(personal-credentials)
             return self._platform_usd, self._cash_usd
 
     def platform_usd_total(self) -> float:
@@ -444,12 +453,17 @@ class PerCallTokenTracker(BaseCallbackHandler):
         return self._advance_pricing()[0]
 
     def cash_usd_total(self) -> float:
-        """Running USD total of all cash-billed calls (platform + BYOK, excluding OAuth).
+        """Running USD total of team cash-billed calls (platform + team BYOK, excluding OAuth & personal).
 
-        Matches ``dalton_cash_usd`` settlement accounting so unattended cash fallback
-        runs accumulate DeepSeek BYOK and platform spend alike in real time.
+        Matches ``dalton_cash_usd`` settlement accounting.
         """
         return self._advance_pricing()[1]
+
+    # DALTON-HOOK(personal-credentials): exact Decimal USD total of priced personal BYOK calls.
+    def personal_api_usd_total(self) -> Decimal:
+        """Exact Decimal USD total of priced personal BYOK calls, matching ``dalton_personal_api_usd``."""
+        self._advance_pricing()
+        return self._personal_api_usd
 
     def get_aggregated_usage(self) -> Dict[str, UsageMetadata]:
         """
@@ -498,6 +512,8 @@ class PerCallTokenTracker(BaseCallbackHandler):
             self._run_attribution.clear()
             self._seen_llm_run_ids.clear()  # DALTON-HOOK(budget)
             self._platform_usd = 0.0
+            self._cash_usd = 0.0  # DALTON-HOOK(budget-gate)
+            self._personal_api_usd = Decimal("0")  # DALTON-HOOK(personal-credentials)
             self._priced_upto = 0
             self._pricing_error_logged = False
             self._pricer = PricingResolver()

@@ -394,6 +394,70 @@ def _merge_quota_redis_payload(
     return max(1, math.ceil(eff_exp - now)), merged
 
 
+def _quota_cooldown_prefix(cred_user: str, provider: str) -> str:
+    return f"{_QUOTA_EXHAUSTED_REDIS_PREFIX}:{cred_user}:{provider}"
+
+
+def build_quota_cooldown_key(
+    *,
+    user_id: str = "",
+    model_name: str,
+    provider: str,
+    is_custom: bool = False,
+    credential_id: str = "",
+    account_id: str = "",
+    owner_user_id: str | None = None,
+) -> str | None:
+    """Canonical quota cooldown Redis key builder shared by all writers and checkers."""
+    prov = str(provider or "").strip()
+    eff_model = str(model_name or "").strip()
+    if not prov or not eff_model:
+        return None
+    from src.dalton.llm.credential_health import resolve_cooldown_cred_user
+
+    cred_user = resolve_cooldown_cred_user(
+        user_id=user_id, owner_user_id=owner_user_id
+    )
+    if not cred_user:
+        return None
+    from src.dalton.llm.antigravity_series import quota_cooldown_target
+
+    eff_cred_id = (credential_id or "").strip()
+    if not eff_cred_id:
+        acct = (account_id or "").strip()
+        if acct and not acct.startswith("muse-api-key"):
+            eff_cred_id = acct
+    scope_kind, target = quota_cooldown_target(prov, eff_model, is_custom=is_custom)
+    base = f"{_quota_cooldown_prefix(cred_user, prov)}:{scope_kind}:{target}"
+    return f"{base}:{eff_cred_id}" if eff_cred_id else base
+
+
+def provider_cooldown_key_patterns(
+    *,
+    owner_user_id: str,
+    provider: str,
+) -> tuple[str, ...]:
+    """Return Redis glob patterns for all quota/capacity pools under ``(owner, provider)``.
+
+    Strictly scoped to ``owner_user_id``'s prefix so clearing one owner's cooldowns
+    never touches another owner.
+    """
+    from src.dalton.llm.credential_health import (
+        capacity_unavailable_redis_prefix,
+        resolve_cooldown_cred_user,
+    )
+
+    prov = str(provider or "").strip()
+    cred_user = resolve_cooldown_cred_user(owner_user_id=owner_user_id)
+    if not cred_user or not prov:
+        return ()
+
+    return (
+        f"{_quota_cooldown_prefix(cred_user, prov)}:*",
+        f"{capacity_unavailable_redis_prefix(cred_user, prov)}:*",
+    )
+
+
 def quota_redis_key(
     name: str,
     client: Any,
@@ -403,30 +467,34 @@ def quota_redis_key(
     """Coordination key scoped by credential owner, provider, vendor/model, and subscription account."""
     if client is None:
         return None
-    from src.dalton.credentials import credential_user_id
-    from src.dalton.llm.antigravity_series import quota_cooldown_target
     from src.dalton.llm.oauth_refresh import oauth_rebuild_spec
 
     spec = oauth_rebuild_spec(client)
+    explicit_owner: str | None = None
+    spec_owner = getattr(spec, "credential_owner_id", None) if spec is not None else None
+    if spec_owner:
+        explicit_owner = str(spec_owner).strip() or None
+    if not explicit_owner:
+        stamped_owner = _stamped(client, "credential_owner_id")
+        if stamped_owner:
+            explicit_owner = stamped_owner
     raw_user: str | None = None
     provider: str | None = None
     model_id = name
     cred_id = ""
+    account_id = ""
     is_custom = False
     if spec is not None:
-        raw_user = spec.user_id or None
+        raw_user = explicit_owner or spec.user_id or None
         provider = spec.provider or _stamped(client, "pricing_provider")
         model_id = spec.model_name or name
         is_custom = spec.custom_entry is not None
-        cred_id = (spec.credential_id or "").strip()
-        if not cred_id:
-            acct = (spec.account_id or "").strip()
-            if acct and not acct.startswith("muse-api-key"):
-                cred_id = acct
+        cred_id = (getattr(spec, "credential_id", None) or "").strip()
+        account_id = (getattr(spec, "account_id", None) or "").strip()
     else:
         provider = _stamped(client, "pricing_provider")
         model_id = _stamped(client, "manifest_model") or catalog_model(client) or name
-        raw_user = user_id
+        raw_user = explicit_owner or user_id
         if not raw_user:
             try:
                 from langgraph.config import get_config
@@ -438,20 +506,17 @@ def quota_redis_key(
         if not raw_user and _stamped(client, "billing_type") == "platform":
             raw_user = "platform"
 
-    if not raw_user or not provider or not model_id:
+    if not provider or not model_id:
         return None
-    if raw_user != "platform":
-        try:
-            cred_user = credential_user_id(str(raw_user))
-        except Exception:
-            cred_user = str(raw_user)
-    else:
-        cred_user = "platform"
-    if not cred_user:
-        return None
-    scope_kind, target = quota_cooldown_target(provider, model_id, is_custom=is_custom)
-    base = f"{_QUOTA_EXHAUSTED_REDIS_PREFIX}:{cred_user}:{provider}:{scope_kind}:{target}"
-    return f"{base}:{cred_id}" if cred_id else base
+    return build_quota_cooldown_key(
+        user_id=raw_user or "",
+        model_name=model_id,
+        provider=provider,
+        is_custom=is_custom,
+        credential_id=cred_id,
+        account_id=account_id,
+        owner_user_id=explicit_owner,
+    )
 
 
 def format_quota_cooldown_message(
@@ -1801,6 +1866,7 @@ async def _acall_single_candidate_inner(
     stripped: list[str] = []
     while True:
         attempts += 1
+        await mw._enforce_credit_gate_for_client(req.model)
         try:
             with answering_ctx(index):
                 response = await handler(req)
@@ -2201,6 +2267,14 @@ class DaltonResilienceMixin:
     @staticmethod
     def _credit_gate_exhausted() -> bool:
         return credit_gate_exhausted()
+
+    @staticmethod
+    async def _enforce_credit_gate_for_client(model_client: Any) -> None:
+        from harness.agent.middleware.credit_gate import current_credit_gate
+
+        gate = current_credit_gate.get()
+        if gate is not None and hasattr(gate.lease, "enforce_before_model_call"):
+            await gate.lease.enforce_before_model_call(gate, model_client)
 
     def _retry_budget_s(self) -> float:
         """The whole backoff this middleware could wait out on one candidate,

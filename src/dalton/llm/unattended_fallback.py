@@ -26,6 +26,7 @@ from src.dalton.services.team_model_catalog.snapshot import (
     RouteFingerprint,
     resolve_live_route_fingerprint,
 )
+from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
 from src.dalton.timeparse import ensure_utc
 from src.llms.error_classification import sdk_status_code
 from src.llms.provider_errors import TERMINAL_REASONS, read_refusal
@@ -319,41 +320,6 @@ def resolve_oauth_credential_id_from_row(conn_row: Mapping[str, Any] | None) -> 
     return cred_id
 
 
-def build_quota_cooldown_key(
-    *,
-    user_id: str,
-    model_name: str,
-    provider: str,
-    is_custom: bool = False,
-    credential_id: str = "",
-    account_id: str = "",
-) -> str | None:
-    """Build the Redis cooldown coordination key matching ``model_resilience.quota_redis_key``."""
-    if not user_id or not provider or not model_name:
-        return None
-    from src.dalton.credentials import credential_user_id
-    from src.dalton.llm.antigravity_series import quota_cooldown_target
-    from src.dalton.llm.model_resilience_dalton import _QUOTA_EXHAUSTED_REDIS_PREFIX
-
-    if str(user_id) == "platform":
-        cred_user = "platform"
-    else:
-        try:
-            cred_user = credential_user_id(str(user_id))
-        except Exception:
-            cred_user = str(user_id)
-    if not cred_user:
-        return None
-    eff_cred_id = (credential_id or "").strip()
-    if not eff_cred_id:
-        acct = (account_id or "").strip()
-        if acct and not acct.startswith("muse-api-key"):
-            eff_cred_id = acct
-    scope_kind, target = quota_cooldown_target(provider, model_name, is_custom=is_custom)
-    base = f"{_QUOTA_EXHAUSTED_REDIS_PREFIX}:{cred_user}:{provider}:{scope_kind}:{target}"
-    return f"{base}:{eff_cred_id}" if eff_cred_id else base
-
-
 def _compute_cooldown_redis_key_without_client(
     *,
     user_id: str,
@@ -363,6 +329,7 @@ def _compute_cooldown_redis_key_without_client(
     is_custom: bool = False,
     credential_id: str = "",
     account_id: str = "",
+    owner_user_id: str | None = None,
 ) -> str | None:
     eff_name = (model_name or model_id or "").strip()
     return build_quota_cooldown_key(
@@ -372,6 +339,7 @@ def _compute_cooldown_redis_key_without_client(
         is_custom=is_custom,
         credential_id=credential_id,
         account_id=account_id,
+        owner_user_id=owner_user_id,
     )
 
 
@@ -441,15 +409,52 @@ async def inspect_subscription_availability(
         )
     provider = sub_provider
 
-    # 1. Check OAuth subscription auth status via oauth_tokens / oauth_health.
+    # 1. Resolve actual credential owner (personal-first / team-fallback, or team for company tasks)
+    # and check OAuth subscription auth status via oauth_tokens / oauth_health.
     resolved_credential_id = ""
     resolved_account_id = ""
+    effective_owner: str | None = None
+    if client is not None:
+        try:
+            from src.dalton.llm.oauth_refresh import oauth_rebuild_spec
+
+            _spec = oauth_rebuild_spec(client)
+            _spec_owner = getattr(_spec, "credential_owner_id", None) if _spec is not None else None
+            if _spec_owner:
+                effective_owner = str(_spec_owner).strip() or None
+            if not effective_owner:
+                _meta = getattr(client, "metadata", None)
+                if isinstance(_meta, Mapping) and isinstance(_meta.get("credential_owner_id"), str):
+                    effective_owner = _meta["credential_owner_id"].strip() or None
+        except Exception:
+            effective_owner = None
     if user_id:
         try:
+            from src.dalton.credentials import get_team_credential_owner_id
             from src.server.database.oauth_tokens import get_oauth_connection
             from src.server.services.oauth_health import connection_state
 
-            conn_row = await get_oauth_connection(str(user_id), sub_provider)
+            if effective_owner is None and get_team_credential_owner_id() is not None:
+                from src.dalton.personal_credentials import resolve_credential_owner
+                from src.llms.llm import LLM as LLMFactory
+
+                mc = LLMFactory.get_model_config()
+                entry = mc.get_model_config(mk) if not is_custom else None
+                owner = await resolve_credential_owner(
+                    str(user_id),
+                    sub_provider,
+                    model_entry=entry,
+                    model_config=mc,
+                    ignore_custom_models=ignore_custom_models,
+                )
+                effective_owner = owner.owner_user_id
+
+            if effective_owner is not None:
+                conn_row = await get_oauth_connection(
+                    effective_owner, sub_provider, owner_user_id=effective_owner
+                )
+            else:
+                conn_row = await get_oauth_connection(str(user_id), sub_provider)
             state = connection_state(conn_row)
             if state == "needs_reauth" and isinstance(conn_row, Mapping):
                 code = str(conn_row.get("last_error_code") or "oauth_reauth_required")
@@ -497,7 +502,7 @@ async def inspect_subscription_availability(
             cooldown_key = quota_redis_key(mk, client, user_id=user_id)
         except Exception:
             cooldown_key = None
-    if cooldown_key is None and provider and user_id:
+    if cooldown_key is None and provider and (user_id or effective_owner):
         cooldown_key = _compute_cooldown_redis_key_without_client(
             user_id=user_id,
             model_name=mk,
@@ -506,6 +511,7 @@ async def inspect_subscription_availability(
             is_custom=is_custom,
             credential_id=resolved_credential_id,
             account_id=resolved_account_id,
+            owner_user_id=effective_owner,
         )
 
     # 3. Read structured quota/rate-limit cooldown record from Redis.
@@ -604,6 +610,7 @@ async def inspect_subscription_availability(
                         user_id=cap_user_id,
                         provider=provider,
                         model_name=mk,
+                        cred_user_id=effective_owner or "",
                         credential_id=cap_cred_id,
                         now_ts=now_ts,
                         cache=get_cache_client(),

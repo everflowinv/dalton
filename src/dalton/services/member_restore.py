@@ -321,12 +321,6 @@ async def _post_commit_invalidate(target_uid: str) -> None:
         invalidate_team_members_cache()
     except Exception:
         pass
-    try:
-        from src.dalton.credentials import invalidate_local_credential_cache
-
-        invalidate_local_credential_cache()
-    except Exception:
-        pass
     await publish_member_removal_changed(target_uid)
 
 

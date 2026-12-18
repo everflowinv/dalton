@@ -553,12 +553,16 @@ async def test_muse_poll_mints_api_key_and_caches_metadata(monkeypatch: pytest.M
     import src.server.database.oauth_tokens as oauth_tokens_db_mod
 
     @asynccontextmanager
-    async def _null_connection_change(user_id, provider):
+    async def _null_connection_change(user_id, provider, *, owner_user_id=None):
         yield None
 
-    # The poll imports the lock inside the function, so the source module's
-    # binding is the one to replace.
-    monkeypatch.setattr(oauth_tokens_db_mod, "connection_change", _null_connection_change)
+    # Replace the connection lock binding on oauth_native_mod (and source module)
+    # via create_autospec so Step 2a's owner_user_id kwarg matches the real signature.
+    null_conn_change = create_autospec(
+        oauth_tokens_db_mod.connection_change, side_effect=_null_connection_change
+    )
+    monkeypatch.setattr(oauth_tokens_db_mod, "connection_change", null_conn_change)
+    monkeypatch.setattr(oauth_native_mod, "connection_change", null_conn_change)
 
     redis_store: dict[str, tuple[str, int | None]] = {
         "oauth:muse:device:user-1": (json.dumps({"device_code": "dev_code_123"}), 600),
@@ -817,7 +821,9 @@ async def test_muse_reconnected_new_key_not_invalidated_by_stale_401_and_empty_k
         res_current = await muse_oauth_mod.mark_muse_token_invalid("user-race", new_key, reason="invalid_api_key")
         assert res_current is True
         assert atomic_update_mock.call_count == 2
-        invalidate_cache_mock.assert_called_once_with("holder:user-race")
+        invalidate_cache_mock.assert_called_once_with(
+            "holder:user-race", owner_user_id="holder:user-race"
+        )
         record_event_mock.assert_called_once()
 
 
@@ -983,7 +989,9 @@ async def test_muse_401_invalid_api_key_classified_as_auth_expired_and_outer_com
     ) as client_mark_mock:
         with pytest.raises(MuseAuthExpiredError) as exc_info:
             await real_client._handle_muse_401(_Structured401Error())
-        client_mark_mock.assert_called_once_with("user-1", secret_key, reason="invalid_api_key")
+        client_mark_mock.assert_called_once_with(
+            "user-1", secret_key, reason="invalid_api_key", owner_user_id=None
+        )
         assert len(exc_info.value.failed_key_fp) == 16
         assert exc_info.value.failed_key_fp == muse_oauth_mod._muse_key_fp(secret_key)
         assert secret_key not in str(exc_info.value)
@@ -1048,7 +1056,7 @@ async def test_muse_401_invalid_api_key_classified_as_auth_expired_and_outer_com
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     xai_probe = await ps_mod.probe_provider("xai", user_id="user-1", model="grok-4.7")
     assert xai_probe["ok"] is False

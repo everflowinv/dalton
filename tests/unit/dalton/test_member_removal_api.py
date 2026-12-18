@@ -373,7 +373,6 @@ def test_list_members_includes_removed_members_and_internal_transfer_disabled(
     [
         (auth_roles.SelfRemovalProtectedError, "self", "其他管理员"),
         (auth_roles.LastAdminProtectedError, "last_admin", "管理员"),
-        (auth_roles.CredentialHolderProtectedError, "credential_holder", "凭据持有人"),
     ],
 )
 def test_remove_member_protected_conflicts_return_409_chinese(

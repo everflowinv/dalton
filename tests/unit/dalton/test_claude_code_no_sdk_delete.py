@@ -80,8 +80,9 @@ change_calls: list[tuple[str, str]] = []
 
 
 @asynccontextmanager
-async def connection_change(user_id, provider):
-    change_sig.bind(user_id, provider)
+async def connection_change(user_id, provider, *, owner_user_id=None):
+    change_sig.bind(user_id, provider, owner_user_id=owner_user_id)
+    assert owner_user_id == user_id
     change_calls.append((user_id, provider))
     yield CONN
 
@@ -110,7 +111,7 @@ assert response.status_code == 204, (response.status_code, response.text)
 # 删除逻辑确实走到：token 库为已认证用户删掉了 claude-code 的行。
 stored_token.assert_awaited_once_with(USER)
 assert change_calls == [(USER, "claude-code")]
-delete_tokens.assert_awaited_once_with(USER, "claude-code", conn=CONN)
+delete_tokens.assert_awaited_once_with(USER, "claude-code", conn=CONN, owner_user_id=USER)
 # 同一条连接上忘掉 saved 凭据的计划行；没有新 token，digest 为空。
 cur.execute.assert_awaited_once()
 assert cur.execute.await_args.args[1] == (USER, saved.SAVED, None)

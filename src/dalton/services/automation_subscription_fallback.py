@@ -120,6 +120,33 @@ def _strip_custom_models(prefs: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+async def resolve_automation_probe_model(
+    user_id: str,
+    request_model: str | None,
+    *,
+    ignore_custom_models: bool = False,
+) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
+    """Resolve an automation firing's effective target model using the execution path's rule.
+
+    Shared by ``resolve_automation_turn_llm_config`` (cooldown pre-probe) and
+    ``automation_admission_context`` (pre-admission credential ownership check).
+    """
+    try:
+        pre_prefs = await user_models.get_model_preference(user_id)
+    except Exception:
+        pre_prefs = {}
+    default_pre_prefs = (
+        _strip_custom_models(pre_prefs) if ignore_custom_models else pre_prefs
+    )
+    explicit = (
+        str(request_model).strip()
+        if isinstance(request_model, str) and request_model.strip()
+        else None
+    )
+    probe_model = explicit or thread_model.effective_default_model(default_pre_prefs)
+    return probe_model, pre_prefs, default_pre_prefs
+
+
 async def _subscription_provider_for_model(
     user_id: str,
     model_name: str,
@@ -712,16 +739,10 @@ async def resolve_automation_turn_llm_config(
     pre_prefs_cached: dict[str, Any] = {}
     probe_model_resolved: str | None = request_model
     if unattended_on:
-        try:
-            pre_prefs = await user_models.get_model_preference(user_id)
-        except Exception:
-            pre_prefs = {}
-        pre_prefs_cached = pre_prefs
-        default_pre_prefs = (
-            _strip_custom_models(pre_prefs) if ignore_custom_models else pre_prefs
-        )
-        probe_model = request_model or thread_model.effective_default_model(
-            default_pre_prefs
+        probe_model, pre_prefs_cached, default_pre_prefs = await resolve_automation_probe_model(
+            user_id,
+            request_model,
+            ignore_custom_models=ignore_custom_models,
         )
         probe_model_resolved = probe_model
         if probe_model:

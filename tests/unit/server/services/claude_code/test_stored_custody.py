@@ -7,7 +7,7 @@ never run on it.
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, call, create_autospec, patch  # DALTON-HOOK(personal-credentials)
 
 import pytest
 from fastapi import HTTPException
@@ -19,6 +19,7 @@ from src.server.services.claude_code.flow import backend_on
 from src.server.services.claude_code.hosted import DISCLOSURE, Hosted, drop_stored, opted_out
 from src.server.services.claude_code.launchers import HostedCredential
 from src.server.services.claude_code.machine import ComputerToken
+from src.server.services.claude_code import saved as saved_module  # DALTON-HOOK(personal-credentials)
 from src.server.services.claude_code.saved import SavedHome, token_check_key
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.llm.claude_code import (
@@ -264,16 +265,18 @@ async def test_a_token_is_pasted_on_the_platform_only_while_the_user_stores_it()
 @pytest.mark.asyncio
 async def test_a_token_checked_while_the_user_stopped_storing_is_not_saved():
     @asynccontextmanager
-    async def locked(*_):
+    async def locked(user_id, _provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         yield object()
 
-    upsert = AsyncMock()
+    conn_lock = create_autospec(saved_module.connection_change, side_effect=locked)  # DALTON-HOOK(personal-credentials)
+    upsert = create_autospec(saved_module.upsert_oauth_tokens)  # DALTON-HOOK(personal-credentials)
     with (
         serving(Cache()),
         platform(stored=True, mode="local"),
         patch("src.server.services.claude_code.saved.stored_row", AsyncMock(return_value=None)),
         patch("src.server.services.claude_code.saved.keep_check", AsyncMock()),
-        patch("src.server.services.claude_code.saved.connection_change", locked),
+        patch("src.server.services.claude_code.saved.connection_change", conn_lock),
         patch("src.server.services.claude_code.saved.upsert_oauth_tokens", upsert),
         pytest.raises(OAuthRefusal) as refused,
     ):
@@ -289,16 +292,18 @@ async def test_a_checked_token_is_saved_reading_the_choice_on_the_writers_own_co
     conn = object()
 
     @asynccontextmanager
-    async def locked(*_):
+    async def locked(user_id, _provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         yield conn
 
-    upsert = AsyncMock()
+    conn_lock = create_autospec(saved_module.connection_change, side_effect=locked)  # DALTON-HOOK(personal-credentials)
+    upsert = create_autospec(saved_module.upsert_oauth_tokens)  # DALTON-HOOK(personal-credentials)
     with (
         serving(Cache()),
         platform(stored=True, mode="stored") as reads,
         patch("src.server.services.claude_code.saved.stored_row", AsyncMock(return_value=None)),
         patch("src.server.services.claude_code.saved.keep_check", AsyncMock()),
-        patch("src.server.services.claude_code.saved.connection_change", locked),
+        patch("src.server.services.claude_code.saved.connection_change", conn_lock),
         patch("src.server.services.claude_code.saved.upsert_oauth_tokens", upsert),
     ):
         await SavedHome("user-1").keep(
@@ -306,6 +311,7 @@ async def test_a_checked_token_is_saved_reading_the_choice_on_the_writers_own_co
         )
     reads.mode.assert_awaited_once_with("user-1", conn=conn)
     assert upsert.await_args.kwargs["conn"] is conn
+    assert upsert.await_args.kwargs["owner_user_id"] == "user-1"  # DALTON-HOOK(personal-credentials)
 
 
 # -- Leaving the choice --
@@ -497,34 +503,40 @@ async def test_storing_raced_by_an_operators_block_is_refused_as_blocked(client)
 @pytest.mark.asyncio
 async def test_removing_the_token_stops_the_turns_on_it():
     @asynccontextmanager
-    async def locked(*_):
+    async def locked(user_id, _provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         yield object()
 
+    conn_lock = create_autospec(saved_module.connection_change, side_effect=locked)  # DALTON-HOOK(personal-credentials)
+    delete = create_autospec(saved_module.delete_oauth_tokens)  # DALTON-HOOK(personal-credentials)
     with (
         serving(Cache()),
         patch("src.config.settings.HOST_MODE", "platform"),
         patch("src.server.services.claude_code.saved.stored_token", AsyncMock(return_value=TOKEN)),
-        patch("src.server.services.claude_code.saved.connection_change", locked),
-        patch("src.server.services.claude_code.saved.delete_oauth_tokens", AsyncMock()),
+        patch("src.server.services.claude_code.saved.connection_change", conn_lock),
+        patch("src.server.services.claude_code.saved.delete_oauth_tokens", delete),
         patch(f"{HOSTED}.live_stored_turns", AsyncMock(return_value=[("t-1", "r-1")])),
         patch("src.server.services.cancel_dispatch.cancel_workflow", AsyncMock()) as cancel,
     ):
         await SavedHome("user-1").remove(held=AsyncMock(return_value=True))
+    assert delete.await_args.kwargs["owner_user_id"] == "user-1"  # DALTON-HOOK(personal-credentials)
     assert cancel.await_args_list == [call("t-1", "r-1", by="agent")]
 
 
 @pytest.mark.asyncio
 async def test_removing_the_token_whose_turn_did_not_stop_says_so_not_that_removing_failed():
     @asynccontextmanager
-    async def locked(*_):
+    async def locked(user_id, _provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         yield object()
 
-    delete = AsyncMock()
+    conn_lock = create_autospec(saved_module.connection_change, side_effect=locked)  # DALTON-HOOK(personal-credentials)
+    delete = create_autospec(saved_module.delete_oauth_tokens)  # DALTON-HOOK(personal-credentials)
     with (
         serving(Cache()),
         patch("src.config.settings.HOST_MODE", "platform"),
         patch("src.server.services.claude_code.saved.stored_token", AsyncMock(return_value=TOKEN)),
-        patch("src.server.services.claude_code.saved.connection_change", locked),
+        patch("src.server.services.claude_code.saved.connection_change", conn_lock),
         patch("src.server.services.claude_code.saved.delete_oauth_tokens", delete),
         patch(f"{HOSTED}.live_stored_turns", AsyncMock(return_value=[("t-1", "r-1")])),
         patch("src.server.services.cancel_dispatch.cancel_workflow", AsyncMock(side_effect=HTTPException(status_code=500))),
@@ -532,6 +544,7 @@ async def test_removing_the_token_whose_turn_did_not_stop_says_so_not_that_remov
     ):
         await SavedHome("user-1").remove(held=AsyncMock(return_value=True))
     delete.assert_awaited_once()
+    assert delete.await_args.kwargs["owner_user_id"] == "user-1"  # DALTON-HOOK(personal-credentials)
     assert (refused.value.status_code, refused.value.error["code"]) == (500, "turns_running")
 
 

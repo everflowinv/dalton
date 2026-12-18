@@ -1022,6 +1022,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
             stripped: list[str] = []
             while True:
                 attempts += 1
+                await self._enforce_credit_gate_for_client(req.model)  # DALTON-HOOK(personal-credentials)
                 try:
                     with _answering(index):
                         response = await handler(req)

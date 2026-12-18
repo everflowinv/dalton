@@ -13,11 +13,8 @@ Implements §2.5, §3.2, §3.3, and Decision 2:
 
 from __future__ import annotations
 
-import asyncio
-import ipaddress
 import logging
 import os
-import socket
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -32,9 +29,8 @@ from src.dalton.llm.egress_policy import (
     endpoint_matches_prefix,
 )
 from src.dalton.network import (
-    DOH_TIMEOUT_S,
-    fake_ip_block_reason,
-    is_fake_ip_exempt,
+    resolve_verified_public_ips_async,
+    resolve_verified_public_ips_sync,
 )
 from src.dalton.services.team_model_catalog.constants import (
     CATALOG_VARIANT_CREDENTIAL_SOURCE_PREFIX,
@@ -42,84 +38,11 @@ from src.dalton.services.team_model_catalog.constants import (
     CatalogVariantSecurityError,
     catalog_variant_source_tag,
 )
-from src.dalton.settings import get_fake_ip_networks, get_fake_ip_real_resolvers
 from src.utils.egress_guard import (
     EgressBlockedError,
-    is_public_address,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _is_blocked_public_ip(raw_ip: str) -> bool:
-    """Return True when ``raw_ip`` is NOT a public unicast IP (strict fail-closed)."""
-    addr = ipaddress.ip_address(str(raw_ip).strip().strip("[]"))
-    return not is_public_address(addr)
-
-
-def _resolve_host_sync(host: str) -> list[str]:
-    cleaned = str(host or "").strip().strip("[]")
-    try:
-        ipaddress.ip_address(cleaned)
-        return [cleaned]
-    except ValueError:
-        pass
-    infos = socket.getaddrinfo(cleaned, None, type=socket.SOCK_STREAM)
-    return list(dict.fromkeys(str(info[4][0]) for info in infos if info and info[4]))
-
-
-def _doh_real_public_ips_sync(host: str) -> tuple[str | None, list[str] | None]:
-    """Synchronous DoH A+AAAA real public IP check (mirrors ``src.dalton.network.real_target_block_reason``)."""
-    resolvers = get_fake_ip_real_resolvers()
-    if not resolvers:
-        return f"Blocked {host!r}: no network.fake_ip_real_resolver configured", None
-    record_types = (("A", 1), ("AAAA", 28))
-    errors: list[str] = []
-    with httpx.Client(timeout=DOH_TIMEOUT_S) as client:
-        for resolver in resolvers:
-            found: list[str] = []
-            complete = True
-            for rtype, want in record_types:
-                try:
-                    resp = client.get(
-                        resolver,
-                        params={"name": host, "type": rtype},
-                        headers={"accept": "application/dns-json"},
-                    )
-                    resp.raise_for_status()
-                    body = resp.json()
-                    if body.get("Status") != 0:
-                        raise RuntimeError(f"DNS status {body.get('Status')}")
-                    records = [
-                        str(a["data"])
-                        for a in (body.get("Answer") or [])
-                        if isinstance(a, Mapping) and a.get("type") == want and a.get("data")
-                    ]
-                except Exception as exc:
-                    errors.append(f"{resolver} {rtype}: {type(exc).__name__}: {exc}")
-                    complete = False
-                    continue
-                for ip in records:
-                    try:
-                        if _is_blocked_public_ip(ip):
-                            return (
-                                f"Blocked private/reserved real address {ip} for host {host!r}",
-                                None,
-                            )
-                    except ValueError:
-                        return (
-                            f"Blocked {host!r}: resolver returned unparseable address {ip!r}",
-                            None,
-                        )
-                found.extend(records)
-            if complete and found:
-                return None, list(dict.fromkeys(found))
-            if complete:
-                errors.append(f"{resolver}: no A/AAAA records")
-    return (
-        f"Blocked {host!r}: real address lookup failed ({'; '.join(errors)})",
-        None,
-    )
 
 
 def validate_https_variant_base_url(raw_url: str) -> tuple[str, str]:
@@ -157,96 +80,19 @@ async def preflight_catalog_variant_url(url: str) -> list[str]:
     parsed = canonicalize_endpoint(cleaned)
     if parsed is None:
         raise EgressBlockedError(f"Invalid catalog variant URL: {url!r}")
-    _, host, _, _ = parsed
-    try:
-        addresses = await asyncio.to_thread(_resolve_host_sync, host)
-    except OSError as exc:
-        raise EgressBlockedError(f"DNS resolution failed for {host!r}: {exc}") from exc
-    if not addresses:
-        raise EgressBlockedError(f"DNS returned no addresses for {host!r}")
-
-    has_fake_ip_cfg = bool(get_fake_ip_networks())
-    hits_fake_ip = has_fake_ip_cfg and any(
-        is_fake_ip_exempt(ipaddress.ip_address(ip)) for ip in addresses
-    )
-    if hits_fake_ip:
-        # Path A: Fake-IP container network -> DoH real A/AAAA verification
-        reason, real_ips = await fake_ip_block_reason(host, addresses, _is_blocked_public_ip)
-        if reason or not real_ips:
-            raise EgressBlockedError(reason or f"Blocked fake-IP target {host!r}")
-        return list(dict.fromkeys(real_ips))
-
-    # Path B: Standard direct / Core public unicast check
-    for ip in addresses:
-        if _is_blocked_public_ip(ip):
-            raise EgressBlockedError(
-                f"Blocked non-public address {ip} for catalog variant host {host!r}"
-            )
-    return list(dict.fromkeys(addresses))
+    _, host, port, _ = parsed
+    _, ips = await resolve_verified_public_ips_async(host, port=port)
+    return ips
 
 
 def _resolve_verified_ips_sync(host: str) -> tuple[bool, list[str]]:
     """Sync counterpart returning ``(used_fake_ip_path, verified_public_ips)``."""
-    if not host or host.lower().rstrip(".") in ("localhost",) or host.lower().endswith(".localhost"):
-        raise EgressBlockedError(f"Blocked host {host!r}")
-    try:
-        addresses = _resolve_host_sync(host)
-    except OSError as exc:
-        raise EgressBlockedError(f"DNS resolution failed for {host!r}: {exc}") from exc
-    if not addresses:
-        raise EgressBlockedError(f"DNS returned no addresses for {host!r}")
-
-    has_fake_ip_cfg = bool(get_fake_ip_networks())
-    hits_fake_ip = has_fake_ip_cfg and any(
-        is_fake_ip_exempt(ipaddress.ip_address(ip)) for ip in addresses
-    )
-    if hits_fake_ip:
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            pass
-        else:
-            raise EgressBlockedError(f"Blocked fake-IP literal {host!r}")
-        reason, real_ips = _doh_real_public_ips_sync(host)
-        if reason or not real_ips:
-            raise EgressBlockedError(reason or f"Blocked fake-IP target {host!r}")
-        return True, real_ips
-
-    for ip in addresses:
-        if _is_blocked_public_ip(ip):
-            raise EgressBlockedError(
-                f"Blocked non-public address {ip} for catalog variant host {host!r}"
-            )
-    return False, list(dict.fromkeys(addresses))
+    return resolve_verified_public_ips_sync(host)
 
 
 async def _resolve_verified_ips_async(host: str) -> tuple[bool, list[str]]:
     """Async counterpart returning ``(used_fake_ip_path, verified_public_ips)``."""
-    if not host or host.lower().rstrip(".") in ("localhost",) or host.lower().endswith(".localhost"):
-        raise EgressBlockedError(f"Blocked host {host!r}")
-    try:
-        addresses = await asyncio.to_thread(_resolve_host_sync, host)
-    except OSError as exc:
-        raise EgressBlockedError(f"DNS resolution failed for {host!r}: {exc}") from exc
-    if not addresses:
-        raise EgressBlockedError(f"DNS returned no addresses for {host!r}")
-
-    has_fake_ip_cfg = bool(get_fake_ip_networks())
-    hits_fake_ip = has_fake_ip_cfg and any(
-        is_fake_ip_exempt(ipaddress.ip_address(ip)) for ip in addresses
-    )
-    if hits_fake_ip:
-        reason, real_ips = await fake_ip_block_reason(host, addresses, _is_blocked_public_ip)
-        if reason or not real_ips:
-            raise EgressBlockedError(reason or f"Blocked fake-IP target {host!r}")
-        return True, list(dict.fromkeys(real_ips))
-
-    for ip in addresses:
-        if _is_blocked_public_ip(ip):
-            raise EgressBlockedError(
-                f"Blocked non-public address {ip} for catalog variant host {host!r}"
-            )
-    return False, list(dict.fromkeys(addresses))
+    return await resolve_verified_public_ips_async(host)
 
 
 def _format_ip_for_url(ip: str) -> str:

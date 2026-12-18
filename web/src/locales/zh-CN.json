@@ -3452,6 +3452,7 @@
       "maxOutputInvalid": "请输入 token 数，如 8K。"
     },
     "teamManagedByAdmin": "团队共用凭据由管理员管理。如需连接或更换模型凭据，请联系管理员。",
+    "teamManageInSettingsHint": "团队共用（在「设置 → 团队管理 → 模型与供应商」维护）",
     "teamSharedCredentialsHint": "团队共用：在这里连接后全队都能使用",
     "antigravity": {
       "name": "Google Antigravity",

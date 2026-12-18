@@ -11,6 +11,7 @@ import {
   submitAntigravityCallback,
   subscriptionKey,
 } from '@/api/oauth';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes';
 import { SubscriptionBefore } from '@/components/modelAccess/SubscriptionBefore';
 import type { SubscriptionProvider } from '@/api/oauth';
 
@@ -46,11 +47,14 @@ export function AntigravityConnect({
     onConnected();
   }, [refresh, provider, onConnected]);
 
+  const activeScope = useCredentialScope();
   const start = useCallback(async () => {
     setPhase('starting');
     setError(null);
     try {
-      const { authorize_url } = await initiateAntigravityOAuth();
+      const { authorize_url } = activeScope === 'team'
+        ? await initiateAntigravityOAuth('team')
+        : await initiateAntigravityOAuth();
       if (cancelled.current) return;
       setAuthorizeUrl(authorize_url);
       setPhase('waiting');
@@ -60,7 +64,10 @@ export function AntigravityConnect({
         await new Promise((r) => setTimeout(r, 3000));
         if (cancelled.current) return;
         try {
-          if ((await pollAntigravityOAuth()).success) {
+          const poll = activeScope === 'team'
+            ? await pollAntigravityOAuth('team')
+            : await pollAntigravityOAuth();
+          if (poll.success) {
             await finish();
             return;
           }
@@ -73,7 +80,7 @@ export function AntigravityConnect({
       setError(t(`${ns}.failed`));
       setPhase('before');
     }
-  }, [finish, ns, t]);
+  }, [activeScope, finish, ns, t]);
 
   const submitCallback = useCallback(async () => {
     const trimmed = callbackInput.trim();
@@ -81,7 +88,10 @@ export function AntigravityConnect({
     setSubmitting(true);
     setError(null);
     try {
-      if ((await submitAntigravityCallback(trimmed)).success) {
+      const res = activeScope === 'team'
+        ? await submitAntigravityCallback(trimmed, 'team')
+        : await submitAntigravityCallback(trimmed);
+      if (res.success) {
         await finish();
       }
     } catch {
@@ -89,7 +99,7 @@ export function AntigravityConnect({
     } finally {
       setSubmitting(false);
     }
-  }, [callbackInput, finish, ns, t]);
+  }, [activeScope, callbackInput, finish, ns, t]);
 
   return (
     <div className="flex flex-col gap-4">

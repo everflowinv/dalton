@@ -320,16 +320,10 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
 
     with (
         patch.object(
-            credentials_mod,
+            ch,
             "credential_user_id",
             autospec=True,
-            side_effect=AssertionError("sync credential_user_id must not be called on 403 path"),
-        ),
-        patch.object(
-            ch,
-            "try_resolve_credential_holder_id_async",
-            autospec=True,
-            return_value=("holder-1", False),
+            return_value="holder-1",
         ) as async_holder_mock,
         patch.object(ch, "get_encryption_key", autospec=True, return_value="enc-key"),
         patch.object(ch, "get_db_connection", autospec=True, side_effect=_get_db_conn),
@@ -393,9 +387,9 @@ async def test_record_capacity_unavailable_writes_only_independent_key() -> None
     with (
         patch.object(
             ch,
-            "try_resolve_credential_holder_id_async",
+            "credential_user_id",
             autospec=True,
-            return_value=("holder-1", False),
+            return_value="holder-1",
         ),
         patch.object(ch, "get_cache_client", autospec=True, return_value=fake_cache),
     ):
@@ -450,9 +444,9 @@ async def test_send_model_unavailable_alert_20_concurrent_uses_lease_then_full_c
     with (
         patch.object(
             ch,
-            "try_resolve_credential_holder_id_async",
+            "credential_user_id",
             autospec=True,
-            return_value=("holder-1", False),
+            return_value="holder-1",
         ),
         patch.object(ch, "has_capability", autospec=True, return_value=True),
         patch.object(
@@ -519,9 +513,9 @@ async def test_send_model_unavailable_alert_releases_lease_on_failure() -> None:
     with (
         patch.object(
             ch,
-            "try_resolve_credential_holder_id_async",
+            "credential_user_id",
             autospec=True,
-            return_value=("holder-1", False),
+            return_value="holder-1",
         ),
         patch.object(ch, "has_capability", autospec=True, return_value=True),
         patch.object(
@@ -1375,9 +1369,9 @@ async def test_antigravity_403_marks_shared_holder_row_and_next_automation_switc
     with (
         patch.object(
             ch,
-            "try_resolve_credential_holder_id_async",
+            "credential_user_id",
             autospec=True,
-            return_value=(holder_id, False),
+            return_value=holder_id,
         ),
         patch.object(
             oauth_tokens_db,

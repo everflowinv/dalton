@@ -7,6 +7,7 @@ import { Loader } from '@/components/ui/loader';
 import { useNow } from '@/hooks/useNow';
 import { useRefreshAfterAccessChange } from '@/hooks/useModelAccessActions';
 import { initiateClaudeOAuth, readOAuthError, submitClaudeCallback } from '@/api/oauth';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 import { checkClaudePaste, type PasteShape } from './claudePaste';
 import { SubscriptionBefore } from './SubscriptionBefore';
 import { FlowFailure, OpenProviderLink, StepRow } from './parts';
@@ -84,6 +85,7 @@ export function ClaudeConnect({
     return () => window.removeEventListener('focus', focus);
   }, [opened]);
 
+  const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
   const start = async () => {
     const mine = ++run.current;
     setPhase({ kind: 'starting' });
@@ -91,7 +93,7 @@ export function ClaudeConnect({
     setRefusal(null);
     let flow: { authorize_url: string; expires_at: string | null };
     try {
-      flow = await initiateClaudeOAuth();
+      flow = activeScope === 'team' ? await initiateClaudeOAuth('team') : await initiateClaudeOAuth(); // DALTON-HOOK(personal-credentials)
     } catch (err) {
       if (run.current === mine) setPhase({ kind: 'failed', code: readOAuthError(err)?.code ?? 'unknown' });
       return;
@@ -107,7 +109,8 @@ export function ClaudeConnect({
     setSubmitting(true);
     setRefusal(null);
     try {
-      await submitClaudeCallback(value.trim());
+      if (activeScope === 'team') await submitClaudeCallback(value.trim(), 'team'); // DALTON-HOOK(personal-credentials)
+      else await submitClaudeCallback(value.trim());
     } catch (err) {
       if (run.current !== mine) return;
       setSubmitting(false);

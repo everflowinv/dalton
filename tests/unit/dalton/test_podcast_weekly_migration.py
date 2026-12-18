@@ -490,8 +490,10 @@ def test_internal_llm_complete_auth_whitelist_forward_and_failure(
         "status": "done",
         "error": None,
     }
+    from src.dalton.credentials import TEAM_CREDENTIAL_OWNER_ID
+
     kw = mock_complete.call_args.kwargs
-    assert kw["user_id"] == "pm-user-01"
+    assert kw["user_id"] == TEAM_CREDENTIAL_OWNER_ID
     assert kw["slot"] == "background"
     assert kw["model"] == "gemini-4-hydrogen-high-oauth"
     assert kw["system_prompt"] == "Translate strictly."

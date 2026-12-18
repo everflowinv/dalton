@@ -120,9 +120,9 @@ def _patch_real_llm_pipeline(
     budget_fn = create_autospec(
         complete_mod._check_cash_budget_admission,
         return_value=(
-            (True, None, None)
+            (True, None, None, None)
             if admitted
-            else (False, "budget_exhausted", "今日现金额度已用完")
+            else (False, "budget_exhausted", "今日现金额度已用完", None)
         ),
     )
     provider_event_fn = create_autospec(

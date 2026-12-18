@@ -855,6 +855,7 @@ async def update_preferences(
                 model_pref["custom_models"],
                 stored_model_pref.get("custom_models"),
                 user_id=user_id,
+                custom_providers=effective.get("custom_providers"),  # DALTON-HOOK(personal-credentials)
             )
 
         # DALTON-HOOK(account-defaults): tuning, default-model choices and the

@@ -532,8 +532,10 @@ class CreditGateState(_GateLoop):
         try:
             credits = 0.0
             if self.tracker is not None:
+                if callable(getattr(self.lease, "tracker_credits", None)):  # DALTON-HOOK(personal-credentials)
+                    credits += self.lease.tracker_credits(self.tracker)
                 # DALTON-HOOK(budget-gate): accumulate settlement-equivalent cash USD (platform + BYOK, excluding OAuth) on unattended cash fallback leases
-                if self.lease.is_unattended_fallback and callable(
+                elif self.lease.is_unattended_fallback and callable(
                     getattr(self.tracker, "cash_usd_total", None)
                 ):
                     credits += self.tracker.cash_usd_total() * USD_TO_CREDITS_RATE
@@ -775,6 +777,8 @@ class CreditGateMiddleware(AgentMiddleware):
         if lease.dormant_until_cash_fallback and not lease.is_unattended_fallback:
             return None
         await refuse_ended_account()
+        if getattr(lease, "defers_stop_to_model_call", False):  # DALTON-HOOK(personal-credentials)
+            return None
         # One family-spend read per boundary, reused by the stop decision,
         # the log line, and (via recheck) the next acquire.
         spent = lease.spend()

@@ -57,7 +57,14 @@ _fail = OAuthRefusal
 _SAVE_DEADLINE_S = 10
 
 
-async def _save(cache, key: str, raw, user_id: str, provider: str, tokens: TokenSet) -> bool:
+async def _save(
+    cache,
+    key: str,
+    raw,
+    user_id: str,
+    provider: str,
+    tokens: TokenSet,
+) -> bool:
     """Store a new connection if the sign-in that produced it is still the
     pending one; False when a newer sign-in replaced it.
 
@@ -67,25 +74,22 @@ async def _save(cache, key: str, raw, user_id: str, provider: str, tokens: Token
     one it replaced. The claim ends the sign-in whether or not the save lands:
     the provider already spent the authorization, so only a new one helps.
     """
-    # DALTON-HOOK(team-credentials): re-check at the commit step so an admin
-    # demoted while the upstream poll/exchange was in flight cannot land a save.
-    from src.dalton.credentials import require_credential_write_admin
-
-    require_credential_write_admin(user_id)
+    from src.dalton.personal_credentials import current_route_credential_owner, store_route_oauth_tokens  # DALTON-HOOK(personal-credentials)
+    owner = current_route_credential_owner(user_id)  # DALTON-HOOK(personal-credentials)
     try:
         # Bounded so the caller's lease outlasts it (the poll's 60 seconds
         # plus this stay under its 75): a save stalled on the pool or the lock
         # past the lease would leave the approved flow to a second poll.
-        async with asyncio.timeout(_SAVE_DEADLINE_S), connection_change(user_id, provider) as conn:
+        async with asyncio.timeout(_SAVE_DEADLINE_S), connection_change(user_id, provider, owner_user_id=owner) as conn:  # DALTON-HOOK(personal-credentials)
             if not await cache.claim(key, raw):
                 return False
-            await store_tokens(user_id, provider, tokens, conn=conn)
+            await store_route_oauth_tokens(user_id, provider, tokens, conn=conn, fallback=store_tokens)  # DALTON-HOOK(personal-credentials)
     except HTTPException:  # DALTON-HOOK(standalone-core): preserve 403/503 from transactional credential guard instead of turning into 500
         raise
     except Exception:
         logger.exception(f"[oauth] Saving {provider} tokens failed for user_id={user_id}")
         raise _fail(500, "save_failed", "The account could not be saved. Start again.", retryable=False)
-    await connection_changed(user_id)
+    await connection_changed(owner)
     activity.record(
         user_id, Action.MODEL_SIGN_IN_CONNECTED, resource=("model_provider", provider),
         detail={"provider": provider},
@@ -105,15 +109,10 @@ def _subscription(key: str) -> str:
 
 
 def _holder(user_id: str) -> str:
-    """The credential holder a pending sign-in belongs to.
+    """Pending sign-in Redis key suffix scoped by active route's ``(scope, owner)``."""
+    from src.dalton.personal_credentials import route_oauth_pending_suffix  # DALTON-HOOK(personal-credentials)
 
-    DALTON-HOOK(team-credentials): one shared credential has one pending flow,
-    keyed by the holder, so a disconnect by any member clears the flow a
-    member's poll is waiting on — and a completed sign-in can never revive a
-    disconnected connection."""
-    from src.dalton.credentials import credential_user_id
-
-    return credential_user_id(user_id)
+    return route_oauth_pending_suffix(user_id)
 
 
 # ─── Device code flow ────────────────────────────────────────────────────────
@@ -187,12 +186,7 @@ _INITIATE_DEADLINE_S = 30
 
 
 async def _device_initiate(flow: DeviceFlow, user_id: str) -> dict:
-    # DALTON-HOOK(team-credentials): connecting writes the shared credential,
-    # so only PM users may start a sign-in — checked before the throttle
-    # counter (itself a Redis write) and the provider request.
-    from src.dalton.credentials import require_credential_write_admin
-
-    require_credential_write_admin(user_id)
+    from src.dalton.personal_credentials import bind_route_oauth_state  # DALTON-HOOK(personal-credentials)
     cache = require_cache()
     if not await throttle(f"oauth_device_init:{flow.provider}:{user_id}", _INITIATES_PER_MINUTE, 60):
         # Worded as the provider being busy, which asking again shortly fixes.
@@ -219,11 +213,10 @@ async def _device_initiate(flow: DeviceFlow, user_id: str) -> dict:
     ttl = int((device.expires_at - datetime.now(timezone.utc)).total_seconds())
     # ``flow_id`` tells this sign-in from the one it replaces, whose state may
     # otherwise match byte for byte.
-    state = {
-        **device.state, "expires_at": expires_at, "interval": device.interval,
-        "next_poll_at": 0, "flow_id": secrets.token_hex(8),
-    }
-    # DALTON-HOOK(team-credentials): the pending flow is the holder's (see _holder).
+    state = bind_route_oauth_state(  # DALTON-HOOK(personal-credentials)
+        {**device.state, "expires_at": expires_at, "interval": device.interval, "next_poll_at": 0, "flow_id": secrets.token_hex(8)},
+        user_id,
+    )
     await cache.client.set(f"{flow.redis_key}:{_holder(user_id)}", json.dumps(state), ex=max(1, ttl))
     logger.info(f"[oauth] {flow.provider} device code initiated for user_id={user_id}")
     return {
@@ -236,15 +229,8 @@ async def _device_initiate(flow: DeviceFlow, user_id: str) -> dict:
 
 
 async def _device_poll(flow: DeviceFlow, user_id: str) -> dict:
-    # DALTON-HOOK(team-credentials): the poll is where an approval becomes the
-    # stored credential, so the writer is re-checked here, not only at
-    # initiate — an admin demoted after starting (or anyone polling a flow
-    # someone else started) is refused before the poll lock or any cache write.
-    from src.dalton.credentials import require_credential_write_admin
-
-    require_credential_write_admin(user_id)
     cache = require_cache()
-    lock_key = f"{flow.redis_key}:poll:{_holder(user_id)}"  # DALTON-HOOK(team-credentials)
+    lock_key = f"{flow.redis_key}:poll:{_holder(user_id)}"
     lock_token = secrets.token_hex(16)
     acquired = await cache.acquire_lock(lock_key, lock_token, _POLL_LOCK_TTL_MS)
     if acquired is False:
@@ -273,12 +259,14 @@ def _deadline(state: dict) -> datetime:
 
 
 async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
-    key = f"{flow.redis_key}:{_holder(user_id)}"  # DALTON-HOOK(team-credentials)
+    from src.dalton.personal_credentials import verify_route_oauth_state  # DALTON-HOOK(personal-credentials)
+    key = f"{flow.redis_key}:{_holder(user_id)}"
     raw = await cache.client.get(key)
     if not raw:
         return _poll_result("expired", code="no_pending_flow")
 
     state = json.loads(raw)
+    verify_route_oauth_state(state, user_id)  # DALTON-HOOK(personal-credentials)
     now = datetime.now(timezone.utc).timestamp()
     if now < state.get("next_poll_at", 0) - _POLL_SLACK_S:
         return _poll_result("pending")
@@ -348,7 +336,6 @@ class ClaudeCallbackRequest(BaseModel):
 
 
 def _claude_key(user_id: str) -> str:
-    # DALTON-HOOK(team-credentials): Claude's pending flow is the holder's too.
     return f"oauth:claude:{_holder(user_id)}"
 
 
@@ -361,9 +348,10 @@ async def _sign_in_feature_allows(user_id: str, provider: str) -> bool:
 
 
 async def _require_claude_sign_in(user_id: str) -> None:
+    from src.dalton.personal_credentials import current_route_credential_owner  # DALTON-HOOK(personal-credentials)
     (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
     provider = claude_oauth.CLAUDE_PROVIDER
-    if await _sign_in_feature_allows(user_id, provider) or await get_oauth_connection(user_id, provider) is not None:
+    if await _sign_in_feature_allows(user_id, provider) or await get_oauth_connection(user_id, provider, owner_user_id=current_route_credential_owner(user_id)) is not None:  # DALTON-HOOK(personal-credentials)
         return
     raise _fail(403, "unavailable", "Signing in with Claude isn't available for this account.")
 
@@ -377,15 +365,12 @@ async def claude_initiate(user_id: CurrentUserId):
     """
     # DALTON-HOOK(standalone-core): return 404 when native_oauth_sync is disabled
     from src.dalton.capabilities import require_subscription_oauth_enabled
+    from src.dalton.personal_credentials import start_route_claude_flow  # DALTON-HOOK(personal-credentials)
 
     require_subscription_oauth_enabled()
-    # DALTON-HOOK(team-credentials): connecting writes the shared credential;
-    # checked before the flow key is written to Redis.
-    from src.dalton.credentials import require_credential_write_admin
-
-    require_credential_write_admin(user_id)
     await _require_claude_sign_in(user_id)
-    started = await PendingSignIn(_claude_key(user_id)).start(claude_oauth.generate_authorize_url)
+    flow = PendingSignIn(_claude_key(user_id))
+    started = await start_route_claude_flow(flow, user_id, claude_oauth.generate_authorize_url)  # DALTON-HOOK(personal-credentials)
     logger.info(f"[oauth] Claude OAuth initiated for user_id={user_id}")
     return started
 
@@ -404,17 +389,13 @@ async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
     """
     # DALTON-HOOK(standalone-core): return 404 when native_oauth_sync is disabled
     from src.dalton.capabilities import require_subscription_oauth_enabled
+    from src.dalton.personal_credentials import verify_route_claude_callback  # DALTON-HOOK(personal-credentials)
 
     require_subscription_oauth_enabled()
-    # DALTON-HOOK(team-credentials): the paste is where the authorization
-    # becomes the stored credential, so the writer is re-checked here, not
-    # only at initiate — before the callback lock or any exchange/save.
-    from src.dalton.credentials import require_credential_write_admin
-
-    require_credential_write_admin(user_id)
     await _require_claude_sign_in(user_id)
     flow = PendingSignIn(_claude_key(user_id))
     cache = flow.cache
+    await verify_route_claude_callback(cache, user_id, body.callback_input)  # DALTON-HOOK(personal-credentials)
     lock_key = f"{flow.key}:callback"
     lock_token = secrets.token_hex(16)
     deadline = asyncio.get_running_loop().time() + _CALLBACK_WAIT_S
@@ -448,6 +429,7 @@ _CALLBACK_WAIT_S = 40.0
 
 
 async def _claude_exchange(flow: PendingSignIn, user_id: str, body: ClaudeCallbackRequest) -> dict:
+    from src.dalton.personal_credentials import clear_route_claude_state  # DALTON-HOOK(personal-credentials)
     stored, verifier, state = await flow.read()
     code = flow.code(body.callback_input, state)
 
@@ -460,6 +442,7 @@ async def _claude_exchange(flow: PendingSignIn, user_id: str, body: ClaudeCallba
 
     if not await _save(flow.cache, flow.key, stored, user_id, claude_oauth.CLAUDE_PROVIDER, tokens):
         raise PendingSignIn.expired()
+    await clear_route_claude_state(flow.cache, state)  # DALTON-HOOK(personal-credentials)
     # For a second paste of this code waiting on this one (``PendingSignIn.saved``).
     await flow.mark_saved(state, int(_CALLBACK_WAIT_S * 2))
     logger.info(f"[oauth] Claude connected for user_id={user_id}")
@@ -473,8 +456,9 @@ async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
     """The connection's status, read without decrypting its tokens. It says
     whether the user may start a sign-in, so the web never guesses from a
     flags read that can fail or lag."""
+    from src.dalton.personal_credentials import read_route_oauth_connection  # DALTON-HOOK(personal-credentials)
     provider = _subscription(key)
-    row = await get_oauth_connection(user_id, provider)
+    row = await read_route_oauth_connection(user_id, provider, fetch=get_oauth_connection)  # DALTON-HOOK(personal-credentials)
     return OAuthStatus.from_row(
         row,
         can_sign_in=row is not None or await _sign_in_feature_allows(user_id, provider),
@@ -494,21 +478,13 @@ async def oauth_disconnect(key: str, user_id: CurrentUserId):
     claims the flow before writing (``_save``), so with the flow gone an
     approval arriving after the disconnect cannot bring the connection back,
     and one already saving finishes before this deletes."""
+    from src.dalton.personal_credentials import disconnect_route_oauth  # DALTON-HOOK(personal-credentials)
     provider = _subscription(key)
-    # DALTON-HOOK(team-credentials): only PM users may disconnect a shared
-    # OAuth connection — checked before any pending-flow or token write.
-    from src.dalton.credentials import require_credential_admin
-
-    require_credential_admin(user_id)
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    async with connection_change(user_id, provider) as conn:
-        flow_key = _pending_flow_key(key, user_id)
-        if flow_key and cache.enabled and cache.client:
-            await cache.client.delete(flow_key)
-        await delete_oauth_tokens(user_id, provider, conn=conn)
-    await connection_changed(user_id)
+    owner = await disconnect_route_oauth(user_id, provider, cache, flow_key=_pending_flow_key(key, user_id), lock_fn=connection_change, delete_fn=delete_oauth_tokens)  # DALTON-HOOK(personal-credentials)
+    await connection_changed(owner)
     activity.record(
         user_id, Action.MODEL_SIGN_IN_DISCONNECTED, resource=("model_provider", provider),
         detail={"provider": provider},

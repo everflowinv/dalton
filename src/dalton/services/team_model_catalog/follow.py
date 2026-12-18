@@ -42,12 +42,12 @@ async def invalidate_catalog_redis_caches(
     compiled: Any = None,
 ) -> None:
     """Invalidate Redis ``available_models`` caches for team holder + actor and gateway catalogs (§2.3 #4)."""
-    from src.dalton.credentials import get_team_credential_holder_id_async
+    from src.dalton.credentials import get_team_credential_owner_id
     from src.server.services.llm.provider_models.service import invalidate_available_models
 
     target_users: set[str] = set()
     try:
-        holder_id = await get_team_credential_holder_id_async()
+        holder_id = get_team_credential_owner_id()
         if holder_id:
             target_users.add(holder_id)
     except Exception:

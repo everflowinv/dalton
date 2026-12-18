@@ -11,7 +11,6 @@ export const TEAM_SHARED_CREDENTIALS_HINT = '团队共用：在这里连接后�
 export interface TeamCredentialsStatus {
   sharing: 'team' | 'off';
   enabled: boolean;
-  holder_user_id: string | null;
   credential_user_id: string;
   is_pm: boolean;
   can_disconnect: boolean;

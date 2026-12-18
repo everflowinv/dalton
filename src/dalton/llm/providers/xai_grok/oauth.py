@@ -237,18 +237,22 @@ async def _record_provider_event_safe(user_id: str | None, kind: str, detail: di
         logger.debug("[xai_oauth] record_provider_event skipped: %s", type(exc).__name__)
 
 
-def _discovery_cache_key(user_id: str) -> str:
-    from src.dalton.credentials import credential_user_id
+def _discovery_cache_key(user_id: str, *, owner_user_id: str | None = None) -> str:
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
 
-    return f"oauth:xai:discovery:{credential_user_id(user_id)}"
+    return f"oauth:xai:discovery:{resolve_active_oauth_owner(user_id, owner_user_id)}"
 
 
-async def _read_cached_discovery(user_id: str) -> dict[str, str] | None:
+async def _read_cached_discovery(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+) -> dict[str, str] | None:
     try:
         from src.utils.cache.redis_cache import get_cache_client
 
         cache = get_cache_client()
-        key = _discovery_cache_key(user_id)
+        key = _discovery_cache_key(user_id, owner_user_id=owner_user_id)
         data: Any = None
         client = getattr(cache, "client", None)
         if getattr(cache, "enabled", False) is True and client is not None:
@@ -278,12 +282,17 @@ async def _read_cached_discovery(user_id: str) -> dict[str, str] | None:
         return None
 
 
-async def _write_cached_discovery(user_id: str, endpoints: dict[str, str]) -> None:
+async def _write_cached_discovery(
+    user_id: str,
+    endpoints: dict[str, str],
+    *,
+    owner_user_id: str | None = None,
+) -> None:
     try:
         from src.utils.cache.redis_cache import get_cache_client
 
         cache = get_cache_client()
-        key = _discovery_cache_key(user_id)
+        key = _discovery_cache_key(user_id, owner_user_id=owner_user_id)
         client = getattr(cache, "client", None)
         if getattr(cache, "enabled", False) is True and client is not None:
             await client.set(
@@ -301,15 +310,17 @@ async def discover_openid_endpoints(
     *,
     issuer: str = XAI_ISSUER,
     user_id: str | None = None,
+    owner_user_id: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, str]:
     """Fetch `/.well-known/openid-configuration` and validate xAI endpoints.
 
-    When `user_id` is provided, caches validated discovery endpoints in Redis
+    When `user_id` or `owner_user_id` is provided, caches validated discovery endpoints in Redis
     under `oauth:xai:discovery:<cred_user_id>` with a 1-hour TTL.
     """
-    if user_id:
-        cached = await _read_cached_discovery(user_id)
+    cache_uid = owner_user_id or user_id
+    if cache_uid:
+        cached = await _read_cached_discovery(cache_uid, owner_user_id=owner_user_id)
         if cached is not None:
             return cached
 
@@ -337,8 +348,8 @@ async def discover_openid_endpoints(
             "device_authorization_endpoint": device_ep,
             "token_endpoint": token_ep,
         }
-        if user_id:
-            await _write_cached_discovery(user_id, result)
+        if cache_uid:
+            await _write_cached_discovery(cache_uid, result, owner_user_id=owner_user_id)
         return result
 
     if client is not None:
@@ -352,6 +363,7 @@ async def request_device_code(
     device_authorization_endpoint: str | None = None,
     token_endpoint: str | None = None,
     user_id: str | None = None,
+    owner_user_id: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Request an RFC 8628 device code from xAI."""
@@ -361,7 +373,9 @@ async def request_device_code(
         dev_ep = device_authorization_endpoint
         tok_ep = token_endpoint
         if not dev_ep or not tok_ep:
-            discovered = await discover_openid_endpoints(user_id=user_id, client=c)
+            discovered = await discover_openid_endpoints(
+                user_id=user_id, owner_user_id=owner_user_id, client=c
+            )
             dev_ep = dev_ep or discovered["device_authorization_endpoint"]
             tok_ep = tok_ep or discovered["token_endpoint"]
         dev_ep = validate_xai_endpoint(dev_ep, "device_authorization_endpoint")
@@ -405,6 +419,7 @@ async def poll_device_authorization(
     token_endpoint: str | None = None,
     interval: int = DEFAULT_POLL_INTERVAL_SECONDS,
     user_id: str | None = None,
+    owner_user_id: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Single poll attempt for RFC 8628 device authorization.
@@ -420,7 +435,9 @@ async def poll_device_authorization(
     async def _do_poll(c: httpx.AsyncClient) -> dict[str, Any]:
         tok_ep = token_endpoint
         if not tok_ep:
-            discovered = await discover_openid_endpoints(user_id=user_id, client=c)
+            discovered = await discover_openid_endpoints(
+                user_id=user_id, owner_user_id=owner_user_id, client=c
+            )
             tok_ep = discovered["token_endpoint"]
         tok_ep = validate_xai_endpoint(tok_ep, "token_endpoint")
 
@@ -513,6 +530,7 @@ async def refresh_tokens(
     *,
     token_endpoint: str | None = None,
     user_id: str | None = None,
+    owner_user_id: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Refresh an xAI OAuth token.
@@ -528,7 +546,9 @@ async def refresh_tokens(
     async def _do_refresh(c: httpx.AsyncClient) -> dict[str, Any]:
         tok_ep = token_endpoint
         if not tok_ep:
-            discovered = await discover_openid_endpoints(user_id=user_id, client=c)
+            discovered = await discover_openid_endpoints(
+                user_id=user_id, owner_user_id=owner_user_id, client=c
+            )
             tok_ep = discovered["token_endpoint"]
         tok_ep = validate_xai_endpoint(tok_ep, "token_endpoint")
 
@@ -572,7 +592,13 @@ async def refresh_tokens(
         return await _do_refresh(new_client)
 
 
-async def save_xai_tokens(user_id: str, token_record: dict[str, Any], conn=None) -> None:
+async def save_xai_tokens(
+    user_id: str,
+    token_record: dict[str, Any],
+    conn=None,
+    *,
+    owner_user_id: str | None = None,
+) -> None:
     """Persist xAI OAuth token record via `upsert_oauth_tokens(provider='xai-oauth', plan_type='supergrok')`.
 
     ``conn`` rides a caller-held ``connection_change`` lock, so the sign-in's
@@ -600,6 +626,7 @@ async def save_xai_tokens(user_id: str, token_record: dict[str, Any], conn=None)
         plan_type=XAI_PLAN_TYPE,
         expires_at=expires_at,
         conn=conn,
+        owner_user_id=owner_user_id,
     )
 
 

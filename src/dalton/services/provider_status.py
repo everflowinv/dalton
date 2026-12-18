@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from fastapi import HTTPException
 
 from src.dalton.database.provider_events import (
     count_provider_errors_24h,
@@ -204,12 +205,18 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
         if prov:
             roles_by_provider.setdefault(prov, []).append(item)
 
-    # Check user BYOK keys (get_user_api_keys returns {"byok_enabled", "keys": {prov: key}, "base_urls"})
+    # Check team BYOK keys (multi-user always reads team owner, isolated from personal keys).
     byok_providers: set[str] = set()
     try:
+        from src.dalton.credentials import get_team_credential_owner_id
         from src.server.database.api_keys import get_user_api_keys
 
-        rows = await get_user_api_keys(user_id)
+        team_owner = get_team_credential_owner_id()
+        rows = (
+            await get_user_api_keys(team_owner, owner_user_id=team_owner)
+            if team_owner is not None
+            else await get_user_api_keys(user_id)
+        )
         if isinstance(rows, dict):
             keys_map = rows.get("keys")
             if isinstance(keys_map, dict):
@@ -254,6 +261,15 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
 
     providers_out: list[dict[str, Any]] = []
     now = datetime.now(timezone.utc)
+    from src.dalton.credentials import get_team_credential_owner_id
+    from src.dalton.personal_credentials import (
+        is_caller_admin_for_credential_details,
+        oauth_owner_context,
+        redact_team_oauth_connection,
+    )
+
+    caller_is_admin = await is_caller_admin_for_credential_details(user_id)
+    multi_user_team_owner = get_team_credential_owner_id()
 
     for prov in candidate_providers:
         pinfo = flat_providers.get(prov) or {}
@@ -272,14 +288,24 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
 
         if is_oauth:
             try:
-                # Unified projection: a connection is configured when its state
-                # says connected, not merely because a token row exists.
+                # Team provider status / patrol: in multi-user mode always inspect
+                # ("team", COMPANY_SYSTEM_USER_ID), unaffected by any admin's personal credentials.
                 from src.server.services.oauth_health import connection_state
                 from src.server.database.oauth_tokens import get_oauth_connection
 
-                st = (await get_oauth_connection(user_id, prov)) or {}
+                eff_owner_id = multi_user_team_owner or user_id
+                show_details = caller_is_admin
+                if multi_user_team_owner is not None:
+                    st = (
+                        await get_oauth_connection(
+                            eff_owner_id, prov, owner_user_id=eff_owner_id
+                        )
+                    ) or {}
+                else:
+                    st = (await get_oauth_connection(user_id, prov)) or {}
                 configured = connection_state(st) == "connected"
-                expires_at = st.get("expires_at")
+                redacted_st = redact_team_oauth_connection(st, is_admin=show_details) or {}
+                expires_at = redacted_st.get("expires_at")
                 seconds_left: int | None = None
                 expires_iso: str | None = None
                 if isinstance(expires_at, datetime):
@@ -290,14 +316,17 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                 elif isinstance(expires_at, str) and expires_at:
                     expires_iso = expires_at
                 last_refresh = await get_last_refresh_event(prov, user_id=user_id)
-                credential_info = {
-                    "source": "oauth",
-                    "email": st.get("email"),
-                    "plan_type": st.get("plan_type"),
-                    "expires_at": expires_iso,
-                    "seconds_left": seconds_left,
-                    "last_refresh": last_refresh,
-                }
+                credential_info = redact_team_oauth_connection(
+                    {
+                        "source": "oauth",
+                        "email": redacted_st.get("email"),
+                        "plan_type": redacted_st.get("plan_type"),
+                        "expires_at": expires_iso,
+                        "seconds_left": seconds_left,
+                        "last_refresh": last_refresh,
+                    },
+                    is_admin=show_details,
+                ) or {"source": "oauth"}
                 if prov == "xai-oauth" and configured:
                     try:
                         # The unified refresh protocol, not the removed
@@ -312,14 +341,20 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                         )
 
                         try:
-                            valid_tok = await valid_token(user_id, prov)
+                            if multi_user_team_owner is not None:
+                                with oauth_owner_context(eff_owner_id):
+                                    valid_tok = await valid_token(eff_owner_id, prov)
+                            else:
+                                valid_tok = await valid_token(user_id, prov)
                         except (OAuthReauthRequired, OAuthRefreshUnavailable):
                             valid_tok = None
                         access_tok = valid_tok.access_token if valid_tok else None
                         if access_tok:
-                            quota_info = await fetch_xai_billing(str(access_tok))
-                            credential_info["quota"] = quota_info
-                            if quota_info.get("token_expired"):
+                            raw_quota = await fetch_xai_billing(str(access_tok))
+                            if show_details:
+                                quota_info = raw_quota
+                                credential_info["quota"] = quota_info
+                            if raw_quota.get("token_expired"):
                                 credential_info["token_expired"] = True
                                 warnings.append(
                                     {
@@ -349,11 +384,23 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                         is_minted_muse_token,
                     )
 
-                    muse_meta = await get_muse_cached_meta(user_id)
+                    if multi_user_team_owner is not None:
+                        muse_meta = await get_muse_cached_meta(
+                            eff_owner_id, owner_user_id=eff_owner_id
+                        )
+                    else:
+                        muse_meta = await get_muse_cached_meta(user_id)
                     row_check: dict[str, Any] = dict(st)
                     if "account_id" not in row_check:
                         try:
-                            tok_row = await get_muse_oauth_tokens(credential_user_id(user_id), prov)
+                            if multi_user_team_owner is not None:
+                                tok_row = await get_muse_oauth_tokens(
+                                    eff_owner_id, prov, owner_user_id=eff_owner_id
+                                )
+                            else:
+                                tok_row = await get_muse_oauth_tokens(
+                                    credential_user_id(user_id), prov
+                                )
                             if isinstance(tok_row, dict):
                                 row_check = tok_row
                                 configured = True
@@ -409,14 +456,14 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                         else {}
                     )
                     credential_info["is_subs_active"] = is_subs_active
-                    credential_info["subs_tier_name"] = subs_tier_name
-                    credential_info["subs_usage"] = subs_usage
-                    if isinstance(muse_meta, dict) and muse_meta.get("base_url"):
+                    credential_info["subs_tier_name"] = subs_tier_name if show_details else None
+                    credential_info["subs_usage"] = subs_usage if show_details else {}
+                    if show_details and isinstance(muse_meta, dict) and muse_meta.get("base_url"):
                         credential_info["base_url"] = muse_meta.get("base_url")
                     muse_row_extras = {
                         "is_subs_active": is_subs_active,
-                        "subs_tier_name": subs_tier_name,
-                        "subs_usage": subs_usage,
+                        "subs_tier_name": subs_tier_name if show_details else None,
+                        "subs_usage": subs_usage if show_details else {},
                     }
             except Exception:
                 credential_info = {"source": "oauth", "connected": False}
@@ -519,7 +566,8 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
             row_payload.update(muse_row_extras)
         providers_out.append(row_payload)
 
-    avail_map = await explain_model_availability(user_id=user_id)
+    role_check_uid = multi_user_team_owner or user_id
+    avail_map = await explain_model_availability(user_id=role_check_uid)
     avail_set = {k for k, v in avail_map.items() if v.get("available")}
     from src.dalton.llm.model_prefs import (
         resolve_dalton_assist_fallback_models,
@@ -527,9 +575,9 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
         resolve_dalton_reviewer_models,
     )
 
-    assist_model = await resolve_dalton_assist_model(user_id)
-    assist_fallback_models = await resolve_dalton_assist_fallback_models(user_id)
-    reviewer_models = await resolve_dalton_reviewer_models(user_id)
+    assist_model = await resolve_dalton_assist_model(role_check_uid)
+    assist_fallback_models = await resolve_dalton_assist_fallback_models(role_check_uid)
+    reviewer_models = await resolve_dalton_reviewer_models(role_check_uid)
     role_warnings = check_roles(
         assist_model=assist_model,
         assist_fallback_models=assist_fallback_models,
@@ -583,8 +631,12 @@ class _ProbeLLMService:
         return_token_usage: bool = False,
     ) -> Any:
         from langchain_core.messages import HumanMessage, SystemMessage
-        from src.dalton.llm.complete import _unwrap_content_blocks
+        from src.dalton.llm.complete import (
+            _unwrap_content_blocks,
+            notify_resolved_complete_model,
+        )
 
+        await notify_resolved_complete_model(request_model or "", self._client)
         messages = [
             SystemMessage(content=system_prompt or "Reply with exactly: PONG"),
             HumanMessage(content=user_prompt or "ping"),
@@ -610,10 +662,14 @@ async def probe_provider(
     if not user_id or not str(user_id).strip():
         raise ValueError("user_id is required")
     user_id = str(user_id).strip()
+    provider = str(provider or "").strip()
     from src.dalton.services.team_model_catalog.compiled import confirmed_catalog
 
     compiled = await confirmed_catalog()
     mc = compiled.model_config
+    flat_providers = (mc.flat_providers if mc is not None else None) or {}
+    if not provider or provider not in flat_providers:
+        raise HTTPException(status_code=400, detail=f"Unknown provider: {provider}")
     llm_cfg = (mc.llm_config if mc is not None else None) or {}
     compiled_meta = getattr(compiled, "dalton_meta", None)
     meta_map = compiled_meta if isinstance(compiled_meta, dict) else load_dalton_meta()
@@ -624,7 +680,17 @@ async def probe_provider(
         and v.get("provider") == provider
         and v.get("visible") is not False
     ]
-    selected_model = model or model_key or _pick_probe_model(provider, prov_models, meta_map)
+    explicit_model = model if model is not None else model_key
+    if explicit_model is not None:
+        explicit_entry = llm_cfg.get(explicit_model)
+        if not isinstance(explicit_entry, dict) or explicit_entry.get("provider") != provider:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {explicit_model!r} does not belong to provider {provider!r}",
+            )
+        selected_model = explicit_model
+    else:
+        selected_model = _pick_probe_model(provider, prov_models, meta_map)
     if not selected_model:
         return {
             "ok": False,
@@ -638,14 +704,18 @@ async def probe_provider(
     t0 = time.perf_counter()
     try:
         ensure_provider_enabled(provider)
+        from src.dalton.credentials import get_team_credential_owner_id
         from src.dalton.llm.complete import dalton_complete
         from src.server.services.llm.clients import resolve_model_client
 
+        team_owner = get_team_credential_owner_id()
+        probe_uid = team_owner or user_id
         resolved = await resolve_model_client(
-            user_id,
+            probe_uid,
             selected_model,
             is_byok=True,
             allow_platform_fallback=True,
+            ignore_custom_models=True,
         )
         if resolved.client is None:
             raise RuntimeError(f"供应商 {provider} ({selected_model}) 凭据未配置或未连接。")
@@ -667,6 +737,22 @@ async def probe_provider(
         text = str(comp.text or "").strip()
         usage = dict(comp.usage) if isinstance(comp.usage, dict) else {}
         ok = "PONG" in text.upper()
+        if ok:
+            from src.dalton.personal_credentials import clear_cooldowns_on_probe_success
+
+            client_meta = getattr(resolved.client, "metadata", None)
+            probe_owner = (
+                team_owner
+                or (
+                    str(client_meta.get("credential_owner_id")).strip()
+                    if isinstance(client_meta, dict) and client_meta.get("credential_owner_id")
+                    else user_id
+                )
+            )
+            await clear_cooldowns_on_probe_success(
+                owner_user_id=probe_owner,
+                provider=provider,
+            )
         await record_provider_event(
             provider=provider,
             kind="probe_ok" if ok else "probe_fail",

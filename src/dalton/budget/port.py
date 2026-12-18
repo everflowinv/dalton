@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Iterator, Literal, Optional
 
 from psycopg.rows import dict_row
 
@@ -16,6 +19,8 @@ from src.dalton.budget.service import (
     resolve_user_budget_config,
 )
 from src.dalton.database.budget import (
+    acquire_budget_advisory_lock,
+    fetch_personal_api_spend_today,
     lookup_run_context,
     release_reservation,
     resolve_effective_task_cap,
@@ -70,6 +75,25 @@ def format_task_cap_exhausted_message(task_cap_usd: Decimal, used_usd: Decimal) 
     )
 
 
+def format_personal_api_cap_exhausted_message(
+    cap_usd: Decimal,
+    used_usd: Decimal,
+    locale: str | None = None,
+) -> str:
+    """Return bilingual exhaustion notice when a member's own personal API daily cap is reached."""
+    chosen = locale if locale is not None else (default_user_locale() or "en-US")
+    if card_locale_code(chosen) == "zh":
+        return (
+            f"今日个人 API 花费已达上限 ${cap_usd:.2f}（已用 ${used_usd:.2f}），"
+            "额度于每日 00:00（部署时区）重算。如需调整可在 设置 → 用量与预算 修改或清空个人上限。"
+        )
+    return (
+        f"Personal API daily spend cap of ${cap_usd:.2f} reached (${used_usd:.2f} used today). "
+        "Quota resets daily at 00:00 (deployment timezone). "
+        "Adjust or clear your personal API cap in Settings → Usage & Budget."
+    )
+
+
 def format_unattended_cash_cap_exhausted_message(
     cap_usd: Decimal,
     used_usd: Decimal,
@@ -83,6 +107,41 @@ def format_unattended_cash_cap_exhausted_message(
         f"自动任务的每日现金上限 ${cap_usd:.2f} 已用完（今日已用 ${used_usd:.2f}）。"
         "可在 设置 → 用量与预算 调高「订阅额度用完后，自动任务每天最多花多少现金」，或等次日重置。"
     )
+
+
+@dataclass(frozen=True)
+class PortAcquireContext:
+    """Dalton-internal context carried into ``LocalBudgetPort.acquire`` without changing the upstream protocol."""
+
+    mode: Literal["team", "personal_api"] = "team"
+    personal_api_spent_usd: Decimal = Decimal("0")
+
+
+_PORT_ACQUIRE_CTX: contextvars.ContextVar[PortAcquireContext | None] = (
+    contextvars.ContextVar("dalton_port_acquire_ctx", default=None)
+)
+
+
+@contextlib.contextmanager
+def port_acquire_context(
+    *,
+    mode: Literal["team", "personal_api"] = "team",
+    personal_api_spent_usd: Decimal = Decimal("0"),
+) -> Iterator[PortAcquireContext]:
+    """Bind Dalton per-call acquire mode while keeping ``CreditGatePort.acquire`` signature upstream-pure."""
+    ctx = PortAcquireContext(
+        mode=mode,
+        personal_api_spent_usd=(
+            personal_api_spent_usd
+            if isinstance(personal_api_spent_usd, Decimal)
+            else Decimal(str(personal_api_spent_usd))
+        ),
+    )
+    token = _PORT_ACQUIRE_CTX.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _PORT_ACQUIRE_CTX.reset(token)
 
 
 class LocalBudgetPort:
@@ -144,7 +203,75 @@ class LocalBudgetPort:
             forced_budget_day: date | None = None,
             *,
             allow_cross_day_retry: bool = True,
-        ) -> tuple[Optional[LeaseVerdict], date | None, bool]:
+        ) -> tuple[Optional[LeaseVerdict], date | None, str | None]:
+            acquire_ctx = _PORT_ACQUIRE_CTX.get()
+            if acquire_ctx is not None and acquire_ctx.mode == "personal_api":
+                personal_spent_usd_reported = max(
+                    Decimal("0"),
+                    acquire_ctx.personal_api_spent_usd,
+                )
+                cfg_p = await resolve_user_budget_config(db_conn, user_id)
+                personal_cap: Decimal | None = cfg_p.get("personal_api_daily_cap_usd")
+                if personal_cap is not None:
+                    p_day, p_start_utc, p_end_utc, _ = _local_day_bounds(cfg_p["timezone"])
+                    await acquire_budget_advisory_lock(db_conn, user_id, p_day)
+                    p_spend_info = await fetch_personal_api_spend_today(
+                        db_conn, user_id, p_start_utc, p_end_utc
+                    )
+                    p_today_db = Decimal(str(p_spend_info.get("total_usd") or "0"))
+                    async with db_conn.cursor(row_factory=dict_row) as cur:
+                        await cur.execute(
+                            """
+                            SELECT COALESCE(
+                                SUM(dalton_personal_api_usd(token_usage::jsonb)),
+                                0
+                            ) AS personal_usage_usd
+                            FROM conversation_usages
+                            WHERE conversation_response_id = %s
+                            """,
+                            (run_ref,),
+                        )
+                        pu_row = await cur.fetchone()
+                    p_usage_for_run = Decimal(
+                        str((pu_row or {}).get("personal_usage_usd") or "0")
+                    )
+                    p_others = max(Decimal("0"), p_today_db - p_usage_for_run)
+                    p_this_run = max(personal_spent_usd_reported, p_usage_for_run)
+                    p_total = p_others + p_this_run
+                    if p_total >= personal_cap:
+                        return (
+                            LeaseVerdict(
+                                granted=False,
+                                ceiling_credits=float(p_this_run * rate),
+                                ttl_seconds=float(lease_ttl),
+                                generation=1,
+                                quota={
+                                    "type": "dalton_personal_api_budget",
+                                    "limit_kind": "personal_api",
+                                    "message": "",
+                                    "spent_usd": float(p_total),
+                                    "cap_usd": float(personal_cap),
+                                },
+                            ),
+                            None,
+                            "personal_api",
+                        )
+                return (
+                    LeaseVerdict(
+                        granted=True,
+                        ceiling_credits=0.0,
+                        ttl_seconds=float(lease_ttl),
+                        generation=1,
+                    ),
+                    None,
+                    None,
+                )
+
+            spent_usd_reported = max(
+                Decimal("0"),
+                (Decimal(str(spent_credits)) / rate).quantize(Decimal("0.000001")),
+            )
+
             target_day = (
                 forced_budget_day
                 if forced_budget_day is not None
@@ -158,11 +285,6 @@ class LocalBudgetPort:
                 summary = await reconcile_and_summarize_day(db_conn, user_id)
             cfg = await resolve_user_budget_config(db_conn, user_id)
             b_day, _, _, _ = _local_day_bounds(cfg["timezone"], budget_day=target_day)
-
-            spent_usd_reported = max(
-                Decimal("0"),
-                (Decimal(str(spent_credits)) / rate).quantize(Decimal("0.000001")),
-            )
 
             # Immutable snapshot of pre-update summary state (never mutate summary["_raw_rows"]).
             rows = summary["_raw_rows"]
@@ -195,7 +317,7 @@ class LocalBudgetPort:
                         and (is_unattended_fallback or probed_unattended)
                     ):
                         if allow_cross_day_retry:
-                            return None, probed_day, False
+                            return None, probed_day, None
                         summary = await reconcile_and_summarize_day(
                             db_conn, user_id, budget_day=probed_day
                         )
@@ -413,7 +535,7 @@ class LocalBudgetPort:
                         generation=generation,
                     ),
                     None,
-                    False,
+                    None,
                 )
 
             # Denied: never stamp is_unattended_fallback=TRUE and never leave a phantom $0 row.
@@ -513,14 +635,14 @@ class LocalBudgetPort:
                     quota=quota_payload,
                 ),
                 None,
-                needs_daily_cooldown_msg,
+                "daily_cooldown" if needs_daily_cooldown_msg else None,
             )
 
         try:
             verdict: Optional[LeaseVerdict] = None
-            needs_daily_cooldown_msg = False
+            locale_msg_kind: str | None = None
             if conn is not None:
-                verdict, _, needs_daily_cooldown_msg = await _run_in_tx(
+                verdict, _, locale_msg_kind = await _run_in_tx(
                     conn, allow_cross_day_retry=False
                 )
             else:
@@ -528,7 +650,7 @@ class LocalBudgetPort:
                 for attempt in range(2):
                     async with get_db_connection() as db_conn:
                         async with db_conn.transaction():
-                            verdict, retry_day, needs_daily_cooldown_msg = await _run_in_tx(
+                            verdict, retry_day, locale_msg_kind = await _run_in_tx(
                                 db_conn,
                                 forced_budget_day=forced_day,
                                 allow_cross_day_retry=(attempt == 0),
@@ -539,11 +661,18 @@ class LocalBudgetPort:
 
             if (
                 verdict is not None
-                and needs_daily_cooldown_msg
+                and locale_msg_kind is not None
                 and verdict.quota is not None
             ):
                 locale = await resolve_daily_limit_cooldown_locale(user_id)
-                verdict.quota["message"] = format_daily_limit_cooldown_message(locale)
+                if locale_msg_kind == "personal_api":
+                    verdict.quota["message"] = format_personal_api_cap_exhausted_message(
+                        Decimal(str(verdict.quota.get("cap_usd") or "0")),
+                        Decimal(str(verdict.quota.get("spent_usd") or "0")),
+                        locale,
+                    )
+                else:
+                    verdict.quota["message"] = format_daily_limit_cooldown_message(locale)
             return verdict
         except Exception as exc:
             logger.error("[DaltonBudget] acquire failed for run_ref=%s: %s", run_ref, exc, exc_info=True)

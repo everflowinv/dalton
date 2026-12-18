@@ -38,8 +38,8 @@ def _connection_locks(monkeypatch):
     locks = defaultdict(asyncio.Lock)
 
     @asynccontextmanager
-    async def change(user_id, provider):
-        async with locks[(user_id, provider)]:
+    async def change(user_id, provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        async with locks[(owner_user_id or user_id, provider)]:
             yield MagicMock(name="conn")
 
     monkeypatch.setattr(oauth_app, "connection_change", change)

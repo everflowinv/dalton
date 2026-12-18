@@ -94,7 +94,7 @@
 ### 3.1 存储分离与成对迁移
 
 - **团队行收口**：沿用上游 `user_api_keys`、`user_oauth_tokens` 原表（主键 `(user_id, provider)` 与既有 `pgp_sym_encrypt` 加密）。多用户模式下团队共用凭据固定存于 `TEAM_CREDENTIAL_OWNER_ID = COMPANY_SYSTEM_USER_ID`（`system:dalton-company`，由 `d035` 保障在 `users` 表存在），所有真人成员（含主管理员与原持有人）用本人 `user_id` 存个人行；单人模式（`is_dalton_auth_enabled() == False`）保持 `TEAM_CREDENTIAL_OWNER_ID = None`。
-- **团队凭据与自定义端点迁移（`d088`，与运行切换同一次上线）**：
+- **团队凭据与自定义端点迁移（`d089`，与运行切换同一次上线）**：
   - 幂等将原 `holder_user_id` 的团队 `user_api_keys`、`user_oauth_tokens`（`claude-code` 按现有门闩 `user.py:80-86` 始终保留在原真人名下，排除出团队回落）、`users.byok_enabled` 与 `team_base_url_classes` 迁至 `COMPANY_SYSTEM_USER_ID`。
   - 今天团队在用的自定义端点（原持有人 `model_preference.custom_providers`、关联 `custom_models` 与对应 `user_api_keys` 行）**统一迁成团队模型目录里的「提供商变体」**（团队级，凭据写入 `dalton_catalog_provider_credentials`，走团队凭据），迁移完成后删除原持有人偏好里的该条定义；个人自定义端点从此只存在于成员本人名下。
 
@@ -177,7 +177,7 @@
 
 ### 6.1 逻辑归属与上游薄钩子清单（清单第 24、25 条）
 
-Dalton 逻辑集中放 `src/dalton/personal_credentials.py`（新建）、`src/dalton/credentials.py`、`web/src/lib/dalton/personalCredentials.ts`（新建）与 `web/src/lib/dalton/PersonalCredsSetupHint.tsx`（新建）；上游受保护配置文件与上游 `migrations/` 零修改；新迁移进入 Dalton 迁移链（`d087`、`d088`）。上游文件仅留 1–3 行 `DALTON-HOOK(<名字>)` 薄调用并严格保持原参数与返回类型：
+Dalton 逻辑集中放 `src/dalton/personal_credentials.py`（新建）、`src/dalton/credentials.py`、`web/src/lib/dalton/personalCredentials.ts`（新建）与 `web/src/lib/dalton/PersonalCredsSetupHint.tsx`（新建）；上游受保护配置文件与上游 `migrations/` 零修改；新迁移进入 Dalton 迁移链（`d087`、`d089`）。上游文件仅留 1–3 行 `DALTON-HOOK(<名字>)` 薄调用并严格保持原参数与返回类型：
 
 | # | 上游文件 | 钩子位置 | 1–3 行薄调用（类型与上游一致） |
 |---|---|---|---|
@@ -236,7 +236,7 @@ Dalton 逻辑集中放 `src/dalton/personal_credentials.py`（新建）、`src/d
 ### Step 2：一次切换上线（数据迁移 + 全调用方切至单一入口 + 账目打标 + 额度排除 + 会话与出站守卫）
 > **合并策略**：Step 2a–2d 按模块拆为 4 个小 PR（均 ≤ 10 文件），在同一发布窗口一次性切换上线，保障迁移、调用解析、团队表单路由与额度排除同步生效。
 
-- **Step 2a（迁移、存储层、管理员网页会话守卫与团队表单切路由，10 个文件）**：`d088_migrate_team_credentials_owner.py`（新，存量团队自定义端点迁入团队目录提供商变体并删除原持有人该条偏好）、`src/dalton/credentials.py`、`src/server/database/{api_keys.py,oauth_tokens.py,user.py}`、`src/server/app/{api_keys.py,oauth.py}`、`src/dalton/app/oauth_native.py`、`src/dalton/llm/egress_policy.py`、`web/src/api/model.ts`。
+- **Step 2a（迁移、存储层、管理员网页会话守卫与团队表单切路由，10 个文件）**：`d089_migrate_team_credentials_owner.py`（新，存量团队自定义端点迁入团队目录提供商变体并删除原持有人该条偏好）、`src/dalton/credentials.py`、`src/server/database/{api_keys.py,oauth_tokens.py,user.py}`、`src/server/app/{api_keys.py,oauth.py}`、`src/dalton/app/oauth_native.py`、`src/dalton/llm/egress_policy.py`、`web/src/api/model.ts`。
 - **Step 2b（按调用解析、双键缓存、5 处出站范围与厂商 OAuth 缓存隔离，10 个文件）**：`src/server/services/llm/{clients.py,egress.py,custom_catalog.py,payers.py}`、`src/server/services/llm/provider_models/service.py`、`src/server/services/oauth_health.py`、`src/dalton/llm/oauth_refresh.py`、`src/dalton/llm/providers/{antigravity,muse,xai_grok}/oauth.py`。
 - **Step 2c（系统任务显式归属团队、定时任务按 `user_id` 先定归属再准入与巡检切团队，9 个文件）**：`src/server/services/automation_executor.py`、`src/dalton/app/internal_llm_router.py`、`src/dalton/coverage/dedup.py`、`src/dalton/llm/{model_resilience_dalton.py,unattended_fallback.py,role_policy.py}`、`src/dalton/services/{provider_status.py,model_availability_watch.py,team_model_catalog/service.py}`。
 - **Step 2d（全账目打标、尝试表写入、团队额度排除、个人上限准入与接口，9 个文件）**：`src/llms/llm.py`、`src/utils/tracking/{core.py,per_call_token_tracker.py}`、`src/dalton/budget/{service.py,gate.py,port.py}`、`src/dalton/llm/complete.py`、`src/dalton/app/router.py`、`src/dalton/services/team_model_catalog/follow.py`。
@@ -253,7 +253,7 @@ Dalton 逻辑集中放 `src/dalton/personal_credentials.py`（新建）、`src/d
     tests/unit/dalton/test_complete_parse_failure_billing.py \
     tests/unit/dalton/test_members_api.py \
     tests/unit/server/services/llm/
-  # 集成前补充：真实 PostgreSQL 跑 d087/d088 升降级与 scripts/multiworker_gate/ 双 worker 验收
+  # 集成前补充：真实 PostgreSQL 跑 d087/d089 升降级与 scripts/multiworker_gate/ 双 worker 验收
   ```
 
 ### Step 3：设置界面极简呈现、新手引导提示、注册表与设置地图同步更新（依赖 Step 2 已上线）
@@ -279,7 +279,7 @@ Dalton 逻辑集中放 `src/dalton/personal_credentials.py`（新建）、`src/d
 ## 8. 风险与范围边界
 
 - **主要风险与应对**：
-  1. **`d088` 迁移窗口**：与 Step 2 停旧 worker → 跑 `d088` → 启新 worker 同批次上线；存量团队自定义端点迁为团队目录提供商变体并保留可逆 `downgrade`。
+  1. **`d089` 迁移窗口**：与 Step 2 停旧 worker → 跑 `d089` → 启新 worker 同批次上线；存量团队自定义端点迁为团队目录提供商变体并保留可逆 `downgrade`。
   2. **既有测试夹具**：Step 2a 同步更新把团队密钥直接插到 `holder_user_id` 的既有测试夹具，并补齐原持有人同时持有个人凭据的回归用例。
   3. **隐藏模型全路径一致性**：验收同时覆盖 `available-models`、已保存个人模型与端点发现，确认管理员隐藏的模型在所有入口保持隐藏。
 - **本期范围边界**：个人 API 上限采用账户级每日上限，仅统计有价格模型；公司定时任务属于团队，统一走团队凭据与团队额度；研究总监对个人凭据与上限保持只读并按 `settings-map.md` 指引页面路径；管理员在成员页仅见脱敏绑定摘要（离职时自动清理）；本地推理服务与团队目录变体由管理员统一维护；托管模式（`HOST_MODE=platform`）与单人本地模式（`DALTON_AUTH_MODE=oss`）维持现状。

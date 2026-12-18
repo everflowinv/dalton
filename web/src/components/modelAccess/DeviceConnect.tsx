@@ -13,6 +13,7 @@ import {
   type DevicePollResult,
   type DeviceProvider,
 } from '@/api/oauth';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 import { failureFromError, nextPollStep, type DeviceFailure, type PollOutcome } from './devicePoll';
 import { SubscriptionBefore } from './SubscriptionBefore';
 import { CopyButton, FlowFailure, OpenProviderLink, StepRow } from './parts';
@@ -92,13 +93,14 @@ export function DeviceConnect({
   // clipboard, unless the provider's page fills it in) and the steps, then
   // open the provider themselves from the button. Polling starts at once, so
   // an approval made before this page catches up still lands.
+  const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
   const start = async () => {
     const mine = ++run.current;
     setPhase({ kind: 'starting' });
 
     let device: DeviceCode;
     try {
-      device = await initiateDevice(provider);
+      device = activeScope === 'team' ? await initiateDevice(provider, 'team') : await initiateDevice(provider); // DALTON-HOOK(personal-credentials)
     } catch (err) {
       if (run.current === mine) setPhase({ kind: 'failed', failure: failureFromError(readOAuthError(err)) });
       return;
@@ -119,7 +121,7 @@ export function DeviceConnect({
       if (run.current !== mine) return;
       let outcome: PollOutcome;
       try {
-        outcome = { kind: 'result', result: await pollDevice(provider) };
+        outcome = { kind: 'result', result: activeScope === 'team' ? await pollDevice(provider, 'team') : await pollDevice(provider) }; // DALTON-HOOK(personal-credentials)
       } catch (err) {
         outcome = { kind: 'error', error: readOAuthError(err) };
       }

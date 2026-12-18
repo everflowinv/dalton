@@ -154,6 +154,7 @@ def test_list_members_returns_formatted_roster_for_admin(
             "is_credential_holder": True,
             "daily_cap_usd": Decimal("25.500000"),
             "notional_daily_cap_usd": Decimal("100.000000"),
+            "personal_api_daily_cap_usd": Decimal("5.000000"),
         },
         {
             "user_id": EXTERNAL_UID,
@@ -165,6 +166,7 @@ def test_list_members_returns_formatted_roster_for_admin(
             "is_credential_holder": False,
             "daily_cap_usd": None,
             "notional_daily_cap_usd": None,
+            "personal_api_daily_cap_usd": None,
         },
     ]
     monkeypatch.setattr(members_db, "get_db_connection", get_conn_mock)
@@ -193,6 +195,7 @@ def test_list_members_returns_formatted_roster_for_admin(
         "is_credential_holder": True,
         "daily_cap_usd": 25.5,
         "notional_daily_cap_usd": 100.0,
+        "personal_api_daily_cap_usd": 5.0,
         "effective_notional_daily_cap_usd": 100.0,
         "team_default_notional_daily_cap_usd": None,
         "notional_daily_cap_source": "personal",
@@ -209,6 +212,7 @@ def test_list_members_returns_formatted_roster_for_admin(
         "is_credential_holder": False,
         "daily_cap_usd": None,
         "notional_daily_cap_usd": None,
+        "personal_api_daily_cap_usd": None,
         "effective_notional_daily_cap_usd": expected_ext_default,
         "team_default_notional_daily_cap_usd": expected_ext_default,
         "notional_daily_cap_source": "team_default" if expected_ext_default is not None else None,
@@ -441,58 +445,6 @@ def test_patch_member_last_admin_returns_409_chinese_detail(
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "last_admin"
     assert "管理员" in resp.json()["detail"]["message"]
-    assert tx_state["rolled_back"] == 1
-    assert tx_state["committed"] == 0
-    audit_spy.assert_not_awaited()
-    publish_spy.assert_not_awaited()
-
-
-def test_patch_member_credential_holder_returns_409_chinese_detail(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _setup_supabase_session(monkeypatch, caller_uid=ADMIN2_UID, is_admin=True)
-    get_conn_mock, _conn, tx_state = _make_autospec_tx_db()
-    monkeypatch.setattr(db_pool_mod, "get_db_connection", get_conn_mock)
-
-    monkeypatch.setattr(
-        members_db,
-        "get_member_with_role",
-        create_autospec(
-            members_db.get_member_with_role,
-            return_value={
-                "user_id": ADMIN_UID,
-                "name": "Holder Admin",
-                "email": "holder@example.test",
-                "display_name": "Holder Admin",
-                "tier": "admin",
-                "granted_by": "env_import",
-                "updated_at": None,
-                "is_credential_holder": True,
-            },
-        ),
-    )
-    monkeypatch.setattr(
-        auth_roles,
-        "set_user_role",
-        create_autospec(
-            auth_roles.set_user_role,
-            side_effect=auth_roles.CredentialHolderProtectedError(),
-        ),
-    )
-    audit_spy = create_autospec(auth_roles.record_role_audit)
-    monkeypatch.setattr(auth_roles, "record_role_audit", audit_spy)
-    publish_spy = create_autospec(access_tiers.publish_user_roles_changed)
-    monkeypatch.setattr(access_tiers, "publish_user_roles_changed", publish_spy)
-
-    client = TestClient(_make_test_app())
-    resp = client.patch(
-        f"/api/v1/dalton/members/{ADMIN_UID}",
-        headers={"Authorization": "Bearer admin-jwt"},
-        json={"tier": "external"},
-    )
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["code"] == "credential_holder"
-    assert "凭据持有人" in resp.json()["detail"]["message"]
     assert tx_state["rolled_back"] == 1
     assert tx_state["committed"] == 0
     audit_spy.assert_not_awaited()

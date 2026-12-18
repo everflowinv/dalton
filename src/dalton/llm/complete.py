@@ -13,9 +13,12 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, Type
+from typing import TYPE_CHECKING, Any, Literal, Type
 
 from pydantic import BaseModel, ValidationError
+
+if TYPE_CHECKING:
+    from fastapi import HTTPException
 
 from src.dalton.budget.port import (
     format_daily_limit_cooldown_message,
@@ -188,6 +191,8 @@ class DaltonCompleteResult:
     quota_or_auth_trigger: bool = False
     stream_started: bool = False
     chunks_received: int = 0
+    credential_scope: str = "team"
+    _budget_http_exception: Any = field(default=None, repr=False, compare=False)
 
     @property
     def cost_usd(self) -> float:
@@ -616,6 +621,27 @@ def _apply_actual_client_identity(
     return eff_provider, eff_btype, eff_pid, eff_pprov
 
 
+def _extract_actual_credential_scope(
+    collected_usages: Any,
+    *,
+    default: str = "team",
+) -> str:
+    """Resolve effective ``credential_scope`` ('team' | 'personal') from actual call records."""
+    fallback = "personal" if str(default or "").strip().lower() == "personal" else "team"
+    raw_records = getattr(collected_usages, "call_records", None)
+    if isinstance(raw_records, list) and raw_records:
+        scopes = {
+            "personal" if str(rec.get("credential_scope")).strip().lower() == "personal" else "team"
+            for rec in raw_records
+            if isinstance(rec, dict)
+            and isinstance(rec.get("credential_scope"), str)
+            and rec["credential_scope"].strip()
+        }
+        if len(scopes) == 1:
+            return next(iter(scopes))
+    return fallback
+
+
 def _price_complete_usage(
     model_key: str,
     billing_type: str,
@@ -623,6 +649,7 @@ def _price_complete_usage(
     *,
     pricing_model_id: str | None = None,
     pricing_provider: str | None = None,
+    credential_scope: str = "team",
 ) -> tuple[Decimal, Decimal, bool, list[str]]:
     """Compute costs and stamp pricing identity / failure markers onto ``usage_dict`` in place."""
     if pricing_model_id:
@@ -637,6 +664,12 @@ def _price_complete_usage(
         pricing_provider=pricing_provider,
     )
     if failed:
+        if (
+            str(credential_scope or "team").strip().lower() == "personal"
+            and str(billing_type or "").strip().lower() == "byok"
+        ):
+            usage_dict["unpriced"] = True
+            return Decimal("0"), notional_d, False, []
         floor_usd = _conservative_pricing_floor_usd()
         usage_dict["pricing_failed"] = True
         usage_dict["pricing_failed_models"] = list(failed_models)
@@ -744,6 +777,7 @@ def _build_attempt_call_records(
     credential_holder: str | None = None,
     pricing_model_id: str | None = None,
     pricing_provider: str | None = None,
+    credential_scope: str = "team",
 ) -> tuple[list[dict[str, Any]], Decimal, Decimal]:
     """Convert per-request records captured by `make_api_call` into per-request ledger rows
     with each request's own `occurred_at` (send timestamp) and per-request cost."""
@@ -755,6 +789,9 @@ def _build_attempt_call_records(
     total_cash = Decimal("0")
     total_notional = Decimal("0")
     total_count = len(raw_records)
+    default_scope = (
+        "personal" if str(credential_scope or "team").strip().lower() == "personal" else "team"
+    )
 
     for idx, rec in enumerate(raw_records, start=1):
         if not isinstance(rec, dict):
@@ -769,6 +806,12 @@ def _build_attempt_call_records(
         rec_pid = rec.get("pricing_model_id") or pricing_model_id
         rec_pprov = rec.get("pricing_provider") or pricing_provider
         rec_btype = rec.get("billing_type") or billing_type
+        raw_rec_scope = rec.get("credential_scope")
+        rec_scope = (
+            "personal"
+            if str(raw_rec_scope or default_scope).strip().lower() == "personal"
+            else "team"
+        )
         rec_pricing_failed = False
         rec_failed_models: list[str] = []
         if rec_has_usage:
@@ -779,6 +822,11 @@ def _build_attempt_call_records(
                 pricing_model_id=rec_pid,
                 pricing_provider=rec_pprov,
             )
+            if rec_pricing_failed and rec_scope == "personal" and str(rec_btype).strip().lower() == "byok":
+                rec_usage["unpriced"] = True
+                rec_pricing_failed = False
+                rec_failed_models = []
+                c_i = Decimal("0")
         else:
             c_i, n_i = Decimal("0"), Decimal("0")
         total_cash += c_i
@@ -823,6 +871,7 @@ def _build_attempt_call_records(
                 "model_key": effective_model,
                 "provider": rec_pprov,
                 "billing_type": rec_btype,
+                "credential_scope": rec_scope,
                 "outcome": row_outcome,
                 "error_kind": row_error_kind,
                 "usage": rec_usage,
@@ -848,6 +897,7 @@ def _build_attempt_call_records(
                 {
                     "call_seq": 1,
                     "model_key": effective_model,
+                    "credential_scope": default_scope,
                     "outcome": fallback_outcome,
                     "error_kind": fallback_error_kind,
                     "usage": dict(fallback_usage) if isinstance(fallback_usage, dict) else fallback_usage,
@@ -1249,8 +1299,39 @@ async def _check_cash_budget_admission(
     *,
     thread_id: str | None = None,
     workspace_id: str | None = None,
-) -> tuple[bool, str | None, str | None]:
-    """Verify daily cash budget (and optional scoped task cap) before sending a cash LLM call."""
+    credential_scope: str = "team",
+) -> tuple[bool, str | None, str | None, HTTPException | None]:
+    """Verify daily cash budget (or personal API cap when scope=='personal') before sending a cash LLM call.
+
+    Returns ``(admitted, error_kind, error_message, http_exception)``. When personal API cap
+    rejects, ``http_exception`` carries the constructed HTTP 429 from
+    ``build_personal_api_budget_429`` directly (no side-channel or fallback).
+    """
+    if str(credential_scope or "team").strip().lower() == "personal":
+        from src.dalton.budget.gate import (
+            build_personal_api_budget_429,
+            check_personal_api_budget_admission,
+        )
+
+        admitted, cap_usd, spent_usd, retry_after = await check_personal_api_budget_admission(
+            user_id
+        )
+        if not admitted and cap_usd is not None:
+            locale = await resolve_daily_limit_cooldown_locale(user_id)
+            exc_429 = build_personal_api_budget_429(
+                cap_usd,
+                spent_usd,
+                retry_after=retry_after,
+                locale=locale,
+            )
+            return (
+                False,
+                "dalton_personal_api_budget",
+                str(exc_429.detail.get("message") or ""),
+                exc_429,
+            )
+        return True, None, None, None
+
     floor_usd = Decimal(str(BUDGET_ADMISSION_FLOOR_USD))
 
     daily_exhausted = False
@@ -1285,13 +1366,13 @@ async def _check_cash_budget_admission(
                     )
                     if task_cap <= Decimal("0") or task_spent >= task_cap:
                         msg = format_task_cap_exhausted_message(task_cap, task_spent)
-                        return False, "task_cap_exhausted", msg
+                        return False, "task_cap_exhausted", msg, None
 
     if daily_exhausted:
         locale = await resolve_daily_limit_cooldown_locale(user_id)
-        return False, "budget_exhausted", format_daily_limit_cooldown_message(locale)
+        return False, "budget_exhausted", format_daily_limit_cooldown_message(locale), None
 
-    return True, None, None
+    return True, None, None, None
 
 
 def _finish(result: DaltonCompleteResult, *, raise_on_error: bool) -> DaltonCompleteResult:
@@ -1303,6 +1384,8 @@ def _finish(result: DaltonCompleteResult, *, raise_on_error: bool) -> DaltonComp
     if result.status == "in_flight":
         raise JournalInFlight(msg, error_kind=result.error_kind)
     if result.status == "budget_exhausted":
+        if result._budget_http_exception is not None:
+            raise result._budget_http_exception
         raise BudgetExhaustedError(msg, error_kind=result.error_kind)
     if result.status == "conflict":
         raise JournalConflict(msg, error_kind=result.error_kind)
@@ -1368,6 +1451,25 @@ class ClaimedCompletionJournal:
     user_id: str
     provider: str | None = None
     billing_type: str = "oauth"
+
+
+def _resolve_settled_credential_scope(
+    call_records: list[dict[str, Any]] | None,
+    result: DaltonCompleteResult | None,
+) -> str | None:
+    """Derive a single settled ``credential_scope`` from per-call records or result envelope."""
+    if call_records:
+        rec_scopes = {
+            str(r.get("credential_scope")).strip().lower()
+            for r in call_records
+            if isinstance(r, dict) and r.get("credential_scope")
+        }
+        if len(rec_scopes) == 1:
+            return next(iter(rec_scopes))
+        return None
+    if result is not None and getattr(result, "credential_scope", None):
+        return result.credential_scope
+    return None
 
 
 async def claim_completion_journal(
@@ -1622,6 +1724,9 @@ async def finalize_claimed_completion_journal(
             first_occ = call_records[0].get("occurred_at")
             if first_occ is not None:
                 extra_done_kwargs["occurred_at"] = first_occ
+        settled_scope = _resolve_settled_credential_scope(call_records, result)
+        if settled_scope is not None:
+            extra_done_kwargs["credential_scope"] = settled_scope
 
         async def _mark_post_success_indeterminate(
             err: BaseException | None,
@@ -1652,6 +1757,9 @@ async def finalize_claimed_completion_journal(
                 first_occ = call_records[0].get("occurred_at")
                 if first_occ is not None:
                     post_err_kwargs["occurred_at"] = first_occ
+            settled_scope = _resolve_settled_credential_scope(call_records, result)
+            if settled_scope is not None:
+                post_err_kwargs["credential_scope"] = settled_scope
 
             fail_obs = [False]
             fail_task = asyncio.create_task(
@@ -1855,6 +1963,9 @@ async def finalize_claimed_completion_journal(
         first_occ = call_records[0].get("occurred_at")
         if first_occ is not None:
             extra_fail_kwargs["occurred_at"] = first_occ
+    settled_scope = _resolve_settled_credential_scope(call_records, result)
+    if settled_scope is not None:
+        extra_fail_kwargs["credential_scope"] = settled_scope
     fail_obs = [False]
     fail_task = asyncio.create_task(
         complete_journal_failed(
@@ -2087,6 +2198,7 @@ async def _dalton_complete_impl(
     provider = "unknown"
     pricing_model_id: str | None = None
     pricing_provider: str | None = None
+    credential_scope = "team"
     eff_scope = ""
     inv_id = ""
     request_hash = ""
@@ -2095,14 +2207,16 @@ async def _dalton_complete_impl(
     attempt = 1
     is_resend = False
     journal_claimed = False
+    admitted_and_claimed = False
 
     async def _admit_and_claim(
         model_key: str,
         resolved_llm: Any = None,
     ) -> DaltonCompleteResult | None:
         nonlocal effective_model, billing_type, provider, pricing_model_id, pricing_provider
+        nonlocal credential_scope
         nonlocal eff_scope, inv_id, request_hash, existing_row, claimed_row
-        nonlocal attempt, is_resend, journal_claimed
+        nonlocal attempt, is_resend, journal_claimed, admitted_and_claimed
 
         resolved_key = str(model_key or "").strip()
         if not resolved_key:
@@ -2140,6 +2254,25 @@ async def _dalton_complete_impl(
                 provider = pricing_provider
             if "billing_type" in client_identity:
                 billing_type = client_identity["billing_type"]
+
+        raw_client_scope = client_identity.get("credential_scope")
+        if isinstance(raw_client_scope, str) and raw_client_scope.strip():
+            credential_scope = (
+                "personal" if raw_client_scope.strip().lower() == "personal" else "team"
+            )
+        elif llm_user_id:
+            from src.dalton.budget.gate import resolve_credential_admission_info
+
+            adm_info = await resolve_credential_admission_info(
+                llm_user_id,
+                effective_model,
+                ignore_custom_models=ignore_custom_models,
+            )
+            credential_scope = adm_info.credential_scope
+            if credential_scope == "personal" and adm_info.billing_type in ("byok", "oauth"):
+                billing_type = adm_info.billing_type
+        else:
+            credential_scope = "team"
 
         eff_scope, inv_id, request_hash = _resolve_completion_scope_and_invocation(
             purpose=purpose,
@@ -2273,12 +2406,28 @@ async def _dalton_complete_impl(
         should_check_cash_budget = (
             (not skip_journal) if enforce_cash_budget is None else bool(enforce_cash_budget)
         )
-        if not is_subscription_call and should_check_cash_budget:
+        check_this_call_budget = (not is_subscription_call) and should_check_cash_budget
+        if check_this_call_budget and credential_scope == "personal":
+            from src.dalton.budget.gate import is_model_priced_for_personal_cap
+
+            if not is_model_priced_for_personal_cap(
+                effective_model,
+                billing_type=billing_type,
+                pricing_model_id=pricing_model_id,
+                pricing_provider=pricing_provider or (provider if provider != "unknown" else None),
+            ):
+                check_this_call_budget = False
+        if check_this_call_budget:
             try:
-                admitted, err_kind, err_msg = await _check_cash_budget_admission(
+                admitted, err_kind, err_msg, personal_429_exc = await _check_cash_budget_admission(
                     eff_user_id,
                     thread_id=thread_id,
                     workspace_id=workspace_id,
+                    **(
+                        {"credential_scope": credential_scope}
+                        if credential_scope == "personal"
+                        else {}
+                    ),
                 )
             except Exception as exc:
                 logger.error("[DaltonComplete] budget check failed for %s: %s", inv_id, exc)
@@ -2291,6 +2440,7 @@ async def _dalton_complete_impl(
                     invocation_id=inv_id,
                     error_kind="budget_db_error",
                     error=f"预算检查不可用：{sanitize_error_text(exc)}",
+                    credential_scope=credential_scope,
                 )
 
             if not admitted:
@@ -2303,9 +2453,14 @@ async def _dalton_complete_impl(
                     invocation_id=inv_id,
                     error_kind=err_kind or "budget_exhausted",
                     error=err_msg or "今日现金额度已用完",
+                    credential_scope=credential_scope,
+                    _budget_http_exception=personal_429_exc,
                 )
 
         # 3. Atomically claim invocation in `dalton_llm_journal`
+        claim_extra: dict[str, Any] = {"credential_scope": credential_scope}
+        if llm_user_id is None:
+            claim_extra["stamp_credential_holder"] = False
         claim_action, claimed_row = (
             ("proceed", {"attempt": 1})
             if skip_journal
@@ -2321,7 +2476,7 @@ async def _dalton_complete_impl(
                 stale_after_s=stale_after_s,
                 resend_indeterminate=resend_indeterminate,
                 resend_max_attempts=resend_max_attempts,
-                **({"stamp_credential_holder": False} if llm_user_id is None else {}),
+                **claim_extra,
             )
         )
         attempt = int(claimed_row.get("attempt") or 1)
@@ -2371,12 +2526,57 @@ async def _dalton_complete_impl(
             and str(existing_row.get("state") or "") in ("indeterminate", "pending")
         )
         journal_claimed = not skip_journal
+        admitted_and_claimed = True
         return None
 
+    from src.dalton.company_identity import is_company_system_user
+    from src.dalton.credentials import get_team_credential_owner_id
+
+    team_owner_id = get_team_credential_owner_id()
+    defer_admission_to_client = defer_model_resolution or (
+        bool(llm_user_id)
+        and not is_company_system_user(llm_user_id)
+        and team_owner_id is not None
+        and llm_user_id != team_owner_id
+    )
+
     if not defer_model_resolution:
-        early_result = await _admit_and_claim(effective_model)
-        if early_result is not None:
-            return _finish(early_result, raise_on_error=raise_on_error)
+        if defer_admission_to_client:
+            # Inspect journal replay / in-flight / indeterminate / conflict / deadline
+            # upfront without building an LLM client, then admit & claim against the
+            # actual built client via the existing pre-send callback.
+            eff_scope, inv_id, request_hash = _resolve_completion_scope_and_invocation(
+                purpose=purpose,
+                model_key=effective_model,
+                user_prompt=user_prompt,
+                system_prompt=system_prompt,
+                response_schema=response_schema,
+                reasoning_effort=reasoning_effort,
+                slot=slot,
+                scope_ref=scope_ref,
+                workspace_id=workspace_id,
+                thread_id=thread_id,
+                invocation_id=invocation_id,
+            )
+            pre_action, _ = (
+                ("proceed", None)
+                if skip_journal
+                else await inspect_journal_state(
+                    inv_id,
+                    request_hash=request_hash,
+                    stale_after_s=stale_after_s,
+                    resend_indeterminate=resend_indeterminate,
+                    resend_max_attempts=resend_max_attempts,
+                )
+            )
+            if pre_action != "proceed" or (deadline is not None and time.monotonic() >= deadline):
+                early_result = await _admit_and_claim(effective_model)
+                if early_result is not None:
+                    return _finish(early_result, raise_on_error=raise_on_error)
+        else:
+            early_result = await _admit_and_claim(effective_model)
+            if early_result is not None:
+                return _finish(early_result, raise_on_error=raise_on_error)
 
     # 4. Invoke underlying LLMService.complete
     # R2-N1 #6: Separate pre-call/in-call errors from post-call errors so an exception
@@ -2426,14 +2626,28 @@ async def _dalton_complete_impl(
             return err_state == "failed"
 
         async def _on_resolved_model(resolved_model: str, resolved_llm: Any) -> None:
-            nonlocal resend_sent, attempt_started_at
-            early = await _admit_and_claim(resolved_model, resolved_llm)
-            if early is not None:
-                raise _EarlyDaltonCompleteResult(early)
-            if not llm_user_id and model_requires_user_oauth(effective_model):
-                raise ValueError("OAuth model requires a credential user")
-            resend_sent = is_resend
-            attempt_started_at = _utc_now()
+            nonlocal resend_sent, attempt_started_at, credential_scope
+            if not admitted_and_claimed and defer_admission_to_client:
+                early = await _admit_and_claim(resolved_model, resolved_llm)
+                if early is not None:
+                    raise _EarlyDaltonCompleteResult(early)
+                if not llm_user_id and model_requires_user_oauth(effective_model):
+                    raise ValueError("OAuth model requires a credential user")
+                resend_sent = is_resend
+                attempt_started_at = _utc_now()
+            elif resolved_llm is not None:
+                from src.dalton.llm.client_identity import extract_client_billing_identity
+
+                ident = extract_client_billing_identity(resolved_llm)
+                if ident.get("credential_scope"):
+                    credential_scope = (
+                        "personal"
+                        if ident["credential_scope"].strip().lower() == "personal"
+                        else "team"
+                    )
+            # One deadline check for every path, after admission and client resolution.
+            if deadline is not None and time.monotonic() >= deadline:
+                raise DeadlineBeforeSendError("deadline reached before the request was sent")
 
         attempt_started_at = _utc_now()
         llm_call_entered = True
@@ -2441,7 +2655,7 @@ async def _dalton_complete_impl(
             journal_trace["provider_call_entered"] = True
         with (
             collect_api_call_usage(is_unbilled_error=_is_unbilled_provider_error) as collected_usages,
-            _bind_pre_send_model_gate(_on_resolved_model) if defer_model_resolution else nullcontext(),
+            _bind_pre_send_model_gate(_on_resolved_model),
         ):
             raw_result = await asyncio.wait_for(
                 llm_service.complete(
@@ -2481,12 +2695,16 @@ async def _dalton_complete_impl(
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
         )
+        credential_scope = _extract_actual_credential_scope(
+            collected_usages, default=credential_scope
+        )
         cash_dec, notional_dec, _, _ = _price_complete_usage(
             effective_model,
             billing_type,
             usage_dict,
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
+            credential_scope=credential_scope,
         )
         db_resp, parsed_data, text_val = _serialize_response_payload(out_obj)
         journal_resp = (
@@ -2516,6 +2734,7 @@ async def _dalton_complete_impl(
             credential_holder=cred_holder,
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
+            credential_scope=credential_scope,
         )
         if done_call_records:
             cash_dec = per_call_cash
@@ -2549,7 +2768,7 @@ async def _dalton_complete_impl(
         )
 
         if not skip_journal and journal_claimed:
-            extra_done_kwargs: dict[str, Any] = {}
+            extra_done_kwargs: dict[str, Any] = {"credential_scope": credential_scope}
             if llm_user_id is None:
                 extra_done_kwargs["stamp_credential_holder"] = False
             if merged_prior or attempt > 1:
@@ -2578,6 +2797,7 @@ async def _dalton_complete_impl(
                     "model_key": effective_model,
                     "provider": provider,
                     "billing_type": billing_type,
+                    "credential_scope": credential_scope,
                     "outcome": "done",
                     "error_kind": None,
                     "usage": dict(usage_dict),
@@ -2604,6 +2824,7 @@ async def _dalton_complete_impl(
             cached=False,
             invocation_id=inv_id,
             attempt=attempt,
+            credential_scope=credential_scope,
         )
     except _EarlyDaltonCompleteResult as early:
         return _finish(early.result, raise_on_error=raise_on_error)
@@ -2614,6 +2835,9 @@ async def _dalton_complete_impl(
             billing_type=billing_type,
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
+        )
+        credential_scope = _extract_actual_credential_scope(
+            collected_usages, default=credential_scope
         )
         if not skip_journal or journal_trace is not None:
             try:
@@ -2635,6 +2859,7 @@ async def _dalton_complete_impl(
                             usage_dict,
                             pricing_model_id=pricing_model_id,
                             pricing_provider=pricing_provider,
+                            credential_scope=credential_scope,
                         )
 
                 has_usage = has_reported_token_usage(usage_dict)
@@ -2706,6 +2931,7 @@ async def _dalton_complete_impl(
                     credential_holder=cred_holder,
                     pricing_model_id=pricing_model_id,
                     pricing_provider=pricing_provider,
+                    credential_scope=credential_scope,
                 )
                 if cancel_call_records:
                     cash_dec = per_call_cash
@@ -2737,6 +2963,7 @@ async def _dalton_complete_impl(
                                 "model_key": effective_model,
                                 "provider": provider,
                                 "billing_type": billing_type,
+                                "credential_scope": credential_scope,
                                 "outcome": "indeterminate",
                                 "error_kind": cancel_error_kind,
                                 "usage": (
@@ -2763,6 +2990,7 @@ async def _dalton_complete_impl(
                         extra_cancel_kwargs["provider"] = provider
                     if billing_type:
                         extra_cancel_kwargs["billing_type"] = billing_type
+                    extra_cancel_kwargs["credential_scope"] = credential_scope
                     if llm_user_id is None:
                         extra_cancel_kwargs["stamp_credential_holder"] = False
                     if merged_prior_cancel or (attempt > 1 and attempt_cancel_usage is not None):
@@ -2806,6 +3034,9 @@ async def _dalton_complete_impl(
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
         )
+        credential_scope = _extract_actual_credential_scope(
+            collected_usages, default=credential_scope
+        )
         if llm_call_completed:
             target_state = "indeterminate"
             error_kind = "post_call_error"
@@ -2829,6 +3060,7 @@ async def _dalton_complete_impl(
                     usage_dict,
                     pricing_model_id=pricing_model_id,
                     pricing_provider=pricing_provider,
+                    credential_scope=credential_scope,
                 )
                 if target_state == "failed":
                     target_state = "indeterminate"
@@ -2927,6 +3159,7 @@ async def _dalton_complete_impl(
             credential_holder=cred_holder,
             pricing_model_id=pricing_model_id,
             pricing_provider=pricing_provider,
+            credential_scope=credential_scope,
         )
         if fail_call_records:
             cash_dec = per_call_cash
@@ -2956,6 +3189,7 @@ async def _dalton_complete_impl(
                     extra_fail_kwargs["provider"] = provider
                 if billing_type:
                     extra_fail_kwargs["billing_type"] = billing_type
+                extra_fail_kwargs["credential_scope"] = credential_scope
                 if llm_user_id is None:
                     extra_fail_kwargs["stamp_credential_holder"] = False
                 if merged_prior_fail or (attempt > 1 and attempt_fail_usage is not None):
@@ -3034,6 +3268,7 @@ async def _dalton_complete_impl(
                     "model_key": effective_model,
                     "provider": provider,
                     "billing_type": billing_type,
+                    "credential_scope": credential_scope,
                     "outcome": target_state,
                     "error_kind": error_kind,
                     "usage": (
@@ -3066,6 +3301,7 @@ async def _dalton_complete_impl(
                 quota_or_auth_trigger=exc_quota_or_auth,
                 stream_started=stream_started,
                 chunks_received=chunks_received,
+                credential_scope=credential_scope,
             ),
             raise_on_error=raise_on_error,
         )

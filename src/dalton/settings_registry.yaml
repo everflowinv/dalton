@@ -956,6 +956,16 @@ settings:
       - notional_daily_cap_usd
       - default_task_cap_usd
 
+  - key: dalton.budget.personal_api_daily_cap
+    stored_in: dalton_budget_config（personal_api_daily_cap_usd；空值表示不限）
+    web_entry: 设置 → 用量与预算 → 个人 API 每日花费上限（仅本人可修改，管理员可在成员列表只读查看）
+    cos: excluded:涉及个人 API 花费上限与成本风控，由本人在设置页修改
+    profiles: [everflow, core]
+    routes:
+      - PUT /api/v1/dalton/budget
+    route_fields:
+      - personal_api_daily_cap_usd
+
   - key: dalton.budget.unattended_cash_daily_cap
     stored_in: dalton_budget_config（unattended_cash_daily_cap_usd；个人与公司主体 system:dalton-company）
     web_entry: 设置 → 用量与预算 → 个人每日美元预算 → 订阅额度用完后，自动任务每天最多花多少现金（公司自动任务上限位于 设置 → 团队管理 → 成员与权限 → 团队预算，单人 OSS 模式位于 设置 → 用量与预算 → 团队预算，仅管理员/本机所有者可见）
@@ -1430,9 +1440,9 @@ settings:
     profiles: [everflow, core]
 
   - key: integrations.user_oauth_tokens
-    stored_in: user_oauth_tokens（加密存储）
-    web_entry: 设置 → 模型 → 模型访问（订阅账号 OAuth 登录）
-    cos: excluded:第三方账号 OAuth 登录凭据，由本人在浏览器完成授权
+    stored_in: user_oauth_tokens（加密存储；个人与团队分开存储，团队行固定归属 TEAM_CREDENTIAL_OWNER_ID）
+    web_entry: 设置 → 模型 → 模型访问（个人订阅） / 设置 → 团队管理 → 模型与供应商（团队共享订阅）
+    cos: excluded:第三方账号 OAuth 登录凭据（个人与团队分开），由本人或管理员在浏览器完成授权
     profiles: [everflow, core]
 
   - key: integrations.vault_secrets
@@ -1672,3 +1682,39 @@ settings:
     route_fields:
       - daily_cap_usd
       - notional_daily_cap_usd
+
+  - key: dalton.team_credentials.api_keys
+    stored_in: user_api_keys / users.byok_enabled（TEAM_CREDENTIAL_OWNER_ID 团队共享模型凭据行）
+    web_entry: 设置 → 团队管理 → 模型与供应商 → 团队共享模型凭据（PUT /api/v1/dalton/team-credentials/api-keys、DELETE /api/v1/dalton/team-credentials/api-keys/{provider}）
+    cos: excluded:admin_session_only
+    profiles: [everflow, core]
+    routes:
+      - PUT /api/v1/dalton/team-credentials/api-keys
+    route_fields:
+      - byok_enabled
+      - api_keys
+      - base_urls
+    note: 团队 API Key 删除经 DELETE /api/v1/dalton/team-credentials/api-keys/{provider}；团队读取、写入与删除均仅接受管理员交互式网页会话
+
+  - key: dalton.team_credentials.oauth
+    stored_in: user_oauth_tokens（TEAM_CREDENTIAL_OWNER_ID 团队共享订阅凭据行）
+    web_entry: 设置 → 团队管理 → 模型与供应商 → 团队共享订阅账号（发起 / 轮询 / 回调 / 断开，均为 POST / DELETE /api/v1/dalton/team-credentials/oauth/*）
+    cos: excluded:admin_session_only
+    profiles: [everflow, core]
+    note: >-
+      团队 OAuth 发起、轮询、回调与断开路由（均仅接受管理员交互式网页会话）：
+      POST /api/v1/dalton/team-credentials/oauth/{key}/device/initiate、
+      POST /api/v1/dalton/team-credentials/oauth/{key}/device/poll、
+      POST /api/v1/dalton/team-credentials/oauth/claude/initiate、
+      POST /api/v1/dalton/team-credentials/oauth/claude/callback、
+      DELETE /api/v1/dalton/team-credentials/oauth/{key}、
+      POST /api/v1/dalton/team-credentials/oauth/muse/device/initiate、
+      POST /api/v1/dalton/team-credentials/oauth/muse/device/poll、
+      DELETE /api/v1/dalton/team-credentials/oauth/muse、
+      POST /api/v1/dalton/team-credentials/oauth/antigravity/initiate、
+      POST /api/v1/dalton/team-credentials/oauth/antigravity/poll、
+      POST /api/v1/dalton/team-credentials/oauth/antigravity/callback、
+      DELETE /api/v1/dalton/team-credentials/oauth/antigravity、
+      POST /api/v1/dalton/team-credentials/oauth/xai/device/initiate、
+      POST /api/v1/dalton/team-credentials/oauth/xai/device/poll、
+      DELETE /api/v1/dalton/team-credentials/oauth/xai

@@ -13,7 +13,7 @@ from typing import Any, Literal
 import httpx
 
 from src.dalton.capabilities import CapabilityId, has_capability
-from src.dalton.credentials import try_resolve_credential_holder_id_async
+from src.dalton.credentials import credential_user_id
 from src.dalton.database import muse_tokens as muse_tokens_db
 from src.dalton.database.provider_events import record_provider_event
 from src.dalton.llm.antigravity_series import (
@@ -202,21 +202,30 @@ def is_capacity_exhausted_503(exc: BaseException | None) -> bool:
     return False
 
 
-async def _resolve_cred_user_async(user_id: str, *, cred_user_id: str = "") -> str:
-    """Resolve credential holder user_id asynchronously without blocking the event loop."""
-    explicit = str(cred_user_id or "").strip()
-    if explicit:
-        return explicit
-    uid = str(user_id or "").strip()
-    if not uid:
-        return ""
-    if uid == "platform":
+def resolve_cooldown_cred_user(
+    *,
+    user_id: str | None = None,
+    owner_user_id: str | None = None,
+) -> str | None:
+    """Resolve the canonical owner key segment shared by cooldown writers and clearers."""
+    explicit_owner = str(owner_user_id or "").strip()
+    if explicit_owner:
+        return explicit_owner
+    raw = str(user_id or "").strip()
+    if not raw:
+        return None
+    if raw == "platform":
         return "platform"
     try:
-        resolved, _ = await try_resolve_credential_holder_id_async(uid)
-        return str(resolved or uid).strip()
+        resolved = credential_user_id(raw)
+        return str(resolved or raw).strip() or None
     except Exception:
-        return uid
+        return raw
+
+
+def capacity_unavailable_redis_prefix(cred_user: str, provider: str) -> str:
+    """Return the canonical ``dalton:capacity_unavailable:{owner}:{provider}`` prefix."""
+    return f"{CAPACITY_UNAVAILABLE_REDIS_PREFIX}:{cred_user}:{provider}"
 
 
 async def _invalidate_oauth_active_cache_async(cred_user: str) -> None:
@@ -269,7 +278,7 @@ def capacity_unavailable_redis_key(
     if not cred_user or not prov or not model:
         return None
     scope_kind, target = capacity_scope_target(prov, model)
-    base = f"{CAPACITY_UNAVAILABLE_REDIS_PREFIX}:{cred_user}:{prov}:{scope_kind}:{target}"
+    base = f"{capacity_unavailable_redis_prefix(cred_user, prov)}:{scope_kind}:{target}"
     eff_cred_id = str(credential_id or "").strip()
     return f"{base}:{eff_cred_id}" if eff_cred_id else base
 
@@ -300,7 +309,7 @@ async def record_account_ban(
     if (not uid and not str(cred_user_id or "").strip()) or not prov or not code:
         return False
 
-    cred_user = await _resolve_cred_user_async(uid, cred_user_id=cred_user_id)
+    cred_user = resolve_cooldown_cred_user(user_id=uid, owner_user_id=cred_user_id) or ""
     if not cred_user:
         return False
 
@@ -378,7 +387,7 @@ async def record_capacity_unavailable(
     ttl_seconds: int = CAPACITY_UNAVAILABLE_TTL_SECONDS,
 ) -> str | None:
     """Record a 10-minute short-term capacity cooldown in Redis under ``dalton:capacity_unavailable:*``."""
-    cred_user = await _resolve_cred_user_async(user_id, cred_user_id=cred_user_id)
+    cred_user = resolve_cooldown_cred_user(user_id=user_id, owner_user_id=cred_user_id) or ""
     key = capacity_unavailable_redis_key(
         cred_user_id=cred_user,
         provider=provider,
@@ -430,7 +439,7 @@ async def read_capacity_unavailable_cooldown(
     cache: Any = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Read active ``dalton:capacity_unavailable:*`` cooldown from Redis, failing open."""
-    cred_user = await _resolve_cred_user_async(user_id, cred_user_id=cred_user_id)
+    cred_user = resolve_cooldown_cred_user(user_id=user_id, owner_user_id=cred_user_id) or ""
     key = capacity_unavailable_redis_key(
         cred_user_id=cred_user,
         provider=provider,
@@ -574,7 +583,7 @@ async def send_model_unavailable_alert(
             )
             return False
 
-        cred_user = (await _resolve_cred_user_async(user_id, cred_user_id=cred_user_id)) or "unknown"
+        cred_user = resolve_cooldown_cred_user(user_id=user_id, owner_user_id=cred_user_id) or "unknown"
         eff_cred_id = str(credential_id or "").strip() or "default"
         if kind == "account_ban":
             cooldown_key = f"{OPS_ALERT_BAN_COOLDOWN_PREFIX}:{cred_user}:{prov}:{eff_cred_id}"
@@ -757,8 +766,14 @@ def _extract_subscription_client_context(
             if acct and not acct.startswith("muse-api-key"):
                 cred_id = acct
 
+    spec_owner = getattr(spec, "credential_owner_id", None) if spec is not None else None
+    cred_user_id = (
+        (str(spec_owner).strip() if spec_owner else "")
+        or _meta_str("credential_owner_id")
+    )
     return {
         "user_id": user_id.strip(),
+        "cred_user_id": cred_user_id,
         "provider": provider.strip(),
         "model_name": eff_model.strip(),
         "token_digest": token_digest_val,
@@ -811,6 +826,7 @@ async def arecord_model_failure_health(
                 user_id=ctx["user_id"],
                 provider=ctx["provider"],
                 error_code=ban_code,
+                cred_user_id=ctx.get("cred_user_id") or "",
                 token_digest=ctx["token_digest"],
                 model_name=ctx["model_name"],
             )
@@ -838,6 +854,7 @@ async def arecord_model_failure_health(
                 user_id=ctx["user_id"],
                 provider=ctx["provider"],
                 model_name=ctx["model_name"],
+                cred_user_id=ctx.get("cred_user_id") or "",
                 credential_id=ctx["credential_id"],
             )
             _mark_exc_health_recorded(exc)

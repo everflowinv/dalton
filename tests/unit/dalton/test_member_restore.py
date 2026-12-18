@@ -52,7 +52,6 @@ from psycopg import AsyncConnection, AsyncCursor
 import src.dalton.access_tiers as access_tiers_mod
 import src.dalton.auth.roles as roles_mod
 import src.dalton.auth.supabase_admin as supabase_admin_mod
-import src.dalton.credentials as credentials_mod
 import src.dalton.database.automation_recycle as recycle_db
 import src.dalton.database.coverage_units as coverage_units_db
 import src.dalton.database.member_removals as member_removals_db
@@ -792,14 +791,12 @@ class RestoreFakeDB:
         inv_removal = create_autospec(removal_state_mod.invalidate_member_removal_cache)
         inv_role = create_autospec(access_tiers_mod.invalidate_role_cache)
         inv_members = create_autospec(invites_mod.invalidate_team_members_cache)
-        inv_creds = create_autospec(credentials_mod.invalidate_local_credential_cache)
         pub_changed = create_autospec(removal_state_mod.publish_member_removal_changed)
         wake_mock = create_autospec(restore_mod._wake_removal_worker)
 
         monkeypatch.setattr(restore_mod, "invalidate_member_removal_cache", inv_removal)
         monkeypatch.setattr(access_tiers_mod, "invalidate_role_cache", inv_role)
         monkeypatch.setattr(invites_mod, "invalidate_team_members_cache", inv_members)
-        monkeypatch.setattr(credentials_mod, "invalidate_local_credential_cache", inv_creds)
         monkeypatch.setattr(restore_mod, "publish_member_removal_changed", pub_changed)
         monkeypatch.setattr(restore_mod, "_wake_removal_worker", wake_mock)
 
@@ -807,7 +804,6 @@ class RestoreFakeDB:
             "invalidate_removal": inv_removal,
             "invalidate_role": inv_role,
             "invalidate_members": inv_members,
-            "invalidate_creds": inv_creds,
             "publish_changed": pub_changed,
             "wake_worker": wake_mock,
         }
@@ -889,7 +885,6 @@ async def test_restore_sealed_external_member_local_mode_and_lock_order(
     mocks["invalidate_removal"].assert_called_once_with(TARGET_UID)
     mocks["invalidate_role"].assert_called_once_with(TARGET_UID)
     mocks["invalidate_members"].assert_called_once_with()
-    mocks["invalidate_creds"].assert_called_once_with()
     mocks["publish_changed"].assert_awaited_once_with(TARGET_UID)
     mocks["wake_worker"].assert_not_called()
 

@@ -274,7 +274,7 @@ vi.mock('@/api/client', async (importOriginal) => {
         key_candidates: {},
       } as T);
     }
-    if (url === '/api/v1/users/me/api-keys') {
+    if (url === '/api/v1/users/me/api-keys' || url === '/api/v1/dalton/team-credentials/api-keys') {
       return ok({ providers: s.userApiKeys, byok_enabled: false } as T);
     }
     if (url.startsWith('/api/v1/oauth/') && url.endsWith('/status')) {

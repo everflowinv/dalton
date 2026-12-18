@@ -448,11 +448,6 @@ async def test_e2_web_concurrent_create_real_postgres_with_bound_home_creates_on
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(
-        dedup_mod,
-        "model_requires_user_oauth",
-        create_autospec(dedup_mod.model_requires_user_oauth, return_value=False),
-    )
     monkeypatch.setattr(dedup_mod, "dalton_complete", _make_llm_stub(("700.HK", "0700.HK")))
 
     app = create_test_app(ws_router)
@@ -598,11 +593,6 @@ async def test_e2_web_concurrent_alias_same_ticker_real_postgres_commits_unit_in
         dedup_mod,
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
-    )
-    monkeypatch.setattr(
-        dedup_mod,
-        "model_requires_user_oauth",
-        create_autospec(dedup_mod.model_requires_user_oauth, return_value=False),
     )
     monkeypatch.setattr(
         dedup_mod, "_collect_candidates", _wrap_collect_barrier(dedup_mod._collect_candidates)
@@ -784,11 +774,6 @@ async def test_e2_web_cross_user_concurrent_alias_same_ticker_real_postgres_crea
         dedup_mod,
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
-    )
-    monkeypatch.setattr(
-        dedup_mod,
-        "model_requires_user_oauth",
-        create_autospec(dedup_mod.model_requires_user_oauth, return_value=False),
     )
     # LLM always returns empty matches.
     monkeypatch.setattr(dedup_mod, "dalton_complete", _make_llm_stub())
@@ -1048,11 +1033,6 @@ async def test_e2_web_and_cos_mixed_concurrent_alias_same_ticker_real_postgres_c
         dedup_mod,
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
-    )
-    monkeypatch.setattr(
-        dedup_mod,
-        "model_requires_user_oauth",
-        create_autospec(dedup_mod.model_requires_user_oauth, return_value=False),
     )
     # LLM always returns empty matches.
     monkeypatch.setattr(dedup_mod, "dalton_complete", _make_llm_stub())

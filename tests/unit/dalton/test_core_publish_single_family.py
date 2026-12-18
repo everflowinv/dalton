@@ -110,7 +110,7 @@ from src.dalton import credentials as _cred_mod_orig
 from src.server.database import api_keys as _db_api_keys_orig
 from src.server.database.user import get_user_preferences as _ORIG_GET_USER_PREFERENCES
 
-_ORIG_GET_HOLDER = _cred_mod_orig.get_team_credential_holder_id
+_ORIG_GET_HOLDER = _cred_mod_orig.get_team_credential_owner_id
 _ORIG_GET_USER_API_KEYS = _db_api_keys_orig.get_user_api_keys
 
 
@@ -131,7 +131,7 @@ def _mock_user_prefs(
     )
     monkeypatch.setattr(
         _cred_mod_orig,
-        "get_team_credential_holder_id",
+        "get_team_credential_owner_id",
         create_autospec(_ORIG_GET_HOLDER, return_value=holder_id),
     )
 

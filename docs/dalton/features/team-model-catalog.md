@@ -285,8 +285,8 @@ sequenceDiagram
    - 在 `src/server/app/setup.py` lifespan 启动预热任务 `dalton-team-model-catalog-follow`（对齐 `src/server/services/setup_settings/follow.py:46-90`），订阅 `dalton:team_model_catalog:changed` 并每 `60.0` 秒兜底核对数据库版本；仅当 `db_revision > _highest_prewarmed_revision` 时推进预热水位，杜绝慢查询覆盖新版本。
 3. **写路径锁内重读与防覆盖**：
    - 写接口要求传入 `expected_revision`；事务内先取排他咨询锁 `pg_advisory_xact_lock(hashtext('dalton_team_model_catalog'))`，再 `SELECT ... FOR UPDATE` 重读当前行；版本失配返回 `409 Conflict` 附最新快照，版本匹配时基于最新 `payload` 校验试编译后提交 `revision = current_revision + 1`。
-4. **按凭据持有人精准失效 Redis 可用模型缓存**：
-   - 依据 `available_models_key(user_id)`（`src/server/services/llm/provider_models/service.py:136-142,223-233`），写操作提交后传入 `holder_id = get_team_credential_holder_id()`（及当前操作人 `actor_user_id`）调用 `await invalidate_available_models(...)`，并同步删除涉及网关的 `model_catalog:{url_key}:{provider}` 键（`service.py:203`）。
+4. **按团队凭据属主精准失效 Redis 可用模型缓存**：
+   - 依据 `available_models_key(user_id)`（`src/server/services/llm/provider_models/service.py:136-142,223-233`），写操作提交后传入 `team_owner_id = get_team_credential_owner_id()`（固定团队属主 `TEAM_CREDENTIAL_OWNER_ID`，及当前操作人 `actor_user_id`）调用 `await invalidate_available_models(...)`，并同步删除涉及网关的 `model_catalog:{url_key}:{provider}` 键（`service.py:203`）。
 
 ### 2.4 回合内固定版本、快照审计与恢复路由比对
 

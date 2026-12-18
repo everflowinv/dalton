@@ -54,17 +54,14 @@ from src.dalton.coverage.identity import (
     canonical_workspace_ticker_key,
     normalize_ticker_key,
 )
-from src.dalton.credentials import get_team_credential_holder_id
+from src.dalton.credentials import get_team_credential_owner_id
 from src.dalton.database.coverage_units import _norm_uuid
 from src.dalton.llm.assist import (
     resolve_assist_fallback_models,
     resolve_assist_model,
 )
 import src.dalton.llm.complete as complete_mod
-from src.dalton.llm.complete import (
-    dalton_complete,
-    model_requires_user_oauth,
-)
+from src.dalton.llm.complete import dalton_complete
 from src.dalton.coverage.locked_recheck import (
     WORKSPACE_COMPANY_TICKER_CONFIG_KEY,
     is_dedup_excluded_workspace,
@@ -1205,10 +1202,12 @@ async def _run_batch_with_fallback(
         if is_external:
             call_kwargs["is_byok"] = True
         else:
-            call_kwargs["is_byok"] = False
-            if model_requires_user_oauth(model_name):
-                call_kwargs["credential_user_id"] = get_team_credential_holder_id()
+            team_owner = get_team_credential_owner_id()
+            if team_owner is not None:
+                call_kwargs["credential_user_id"] = team_owner
+                call_kwargs["is_byok"] = True
             else:
+                call_kwargs["is_byok"] = False
                 call_kwargs["credential_user_id"] = None
 
         try:

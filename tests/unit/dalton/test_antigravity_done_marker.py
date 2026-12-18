@@ -9,11 +9,15 @@ from unittest.mock import create_autospec
 import pytest
 
 from src.dalton.llm.providers.antigravity import oauth as ag
+from src.server.database import oauth_tokens as oauth_tokens_db
 from src.utils.cache.redis_cache import RedisCacheClient
 from tests.unit.dalton.test_team_credentials import _FakeRedisStore
 
 _REAL_GET_TOKENS = ag.get_oauth_tokens
 _REAL_UPSERT = ag.upsert_oauth_tokens
+_REAL_FLOW_KEYS = ag._flow_keys
+_REAL_CURRENT_FLOW_KEY = ag._current_flow_key
+_REAL_CONNECTION_CHANGE = oauth_tokens_db.connection_change
 
 
 def _cache(store: _FakeRedisStore) -> Any:
@@ -46,10 +50,31 @@ class _Lock:
 def store(monkeypatch: pytest.MonkeyPatch) -> _FakeRedisStore:
     s = _FakeRedisStore()
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: _cache(s))
-    monkeypatch.setattr(ag, "_flow_keys", lambda uid: (f"flow:{uid}", f"done:{uid}"))
-    monkeypatch.setattr(ag, "_current_flow_key", lambda uid: f"current:{uid}")
     monkeypatch.setattr(
-        "src.server.database.oauth_tokens.connection_change", lambda uid, provider: _Lock()
+        ag,
+        "_flow_keys",
+        create_autospec(
+            _REAL_FLOW_KEYS,
+            side_effect=lambda uid, *, owner_user_id=None, scope=None: (
+                f"flow:{owner_user_id or uid}",
+                f"done:{owner_user_id or uid}",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        ag,
+        "_current_flow_key",
+        create_autospec(
+            _REAL_CURRENT_FLOW_KEY,
+            side_effect=lambda uid, *, owner_user_id=None, scope=None: f"current:{owner_user_id or uid}",
+        ),
+    )
+    monkeypatch.setattr(
+        "src.server.database.oauth_tokens.connection_change",
+        create_autospec(
+            _REAL_CONNECTION_CHANGE,
+            side_effect=lambda uid, provider, *, owner_user_id=None: _Lock(),
+        ),
     )
     return s
 
@@ -139,7 +164,11 @@ async def test_a_failed_commit_publishes_no_marker(store: _FakeRedisStore, monke
             raise RuntimeError("commit failed")
 
     monkeypatch.setattr(
-        "src.server.database.oauth_tokens.connection_change", lambda uid, provider: _FailingCommit()
+        "src.server.database.oauth_tokens.connection_change",
+        create_autospec(
+            _REAL_CONNECTION_CHANGE,
+            side_effect=lambda uid, provider, *, owner_user_id=None: _FailingCommit(),
+        ),
     )
     with pytest.raises(RuntimeError):
         await ag._finalize_token_save("u1", dict(_TOKENS), expected_flow_raw="flow-A")

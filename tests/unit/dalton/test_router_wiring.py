@@ -216,7 +216,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
     monkeypatch.setattr(

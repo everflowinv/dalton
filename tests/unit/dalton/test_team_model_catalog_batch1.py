@@ -625,17 +625,51 @@ class TestCatalogVariantIsolationAndTransport:
         mc = cat.model_config
         monkeypatch.setattr(LLM, "get_model_config", classmethod(lambda cls: mc))
 
-        # Holder saved openai base_url pointing at corp-gw's bound_base_url
-        async def _fake_get_keys(uid: str) -> dict[str, Any]:
-            return {
-                "byok_enabled": True,
-                "keys": {"openai": "sk-holder"},
-                "base_urls": {"openai": "https://corp-llm.example.com/v1"},
-            }
+        # Team owner saved active openai key pointing at corp-gw's bound_base_url; member has no personal key
+        from src.dalton import credentials as creds_mod
+        from src.dalton.credentials import TEAM_CREDENTIAL_OWNER_ID
+        from src.dalton import personal_credentials as pc_mod
+        from src.server.database import api_keys as api_keys_db
+        from src.server.services.llm import egress as egress_mod
 
-        monkeypatch.setattr("src.server.database.api_keys.get_user_api_keys", _fake_get_keys)
-        monkeypatch.setattr("src.dalton.credentials.uses_shared_team_credential", lambda uid: True)
-        monkeypatch.setattr("src.server.services.llm.egress.enforced", lambda: False)
+        async def _fake_byok_batch(
+            uid: str,
+            providers: list[str],
+            *,
+            owner_user_id: str | None = None,
+            conn: Any = None,
+        ) -> dict[str, dict[str, Any]]:
+            target = owner_user_id or uid
+            if target == TEAM_CREDENTIAL_OWNER_ID and "openai" in providers:
+                return {
+                    "openai": {
+                        "api_key": "sk-holder",
+                        "base_url": "https://corp-llm.example.com/v1",
+                    }
+                }
+            return {}
+
+        mock_batch = create_autospec(
+            api_keys_db.get_byok_configs_for_providers, side_effect=_fake_byok_batch
+        )
+        monkeypatch.setattr(api_keys_db, "get_byok_configs_for_providers", mock_batch)
+        monkeypatch.setattr(pc_mod, "get_byok_configs_for_providers", mock_batch)
+        monkeypatch.setattr(
+            creds_mod,
+            "uses_shared_team_credential",
+            create_autospec(creds_mod.uses_shared_team_credential, return_value=True),
+        )
+        mock_team_owner = create_autospec(
+            creds_mod.get_team_credential_owner_id,
+            return_value=TEAM_CREDENTIAL_OWNER_ID,
+        )
+        monkeypatch.setattr(creds_mod, "get_team_credential_owner_id", mock_team_owner)
+        monkeypatch.setattr(pc_mod, "get_team_credential_owner_id", mock_team_owner)
+        monkeypatch.setattr(
+            egress_mod,
+            "enforced",
+            create_autospec(egress_mod.enforced, return_value=False),
+        )
 
         # Save-time check rejects personal custom model on built-in 'openai' inheriting holder's URL
         with pytest.raises(HTTPException) as save_exc:
@@ -709,18 +743,19 @@ class TestCatalogVariantIsolationAndTransport:
     ) -> None:
         import ipaddress
 
-        monkeypatch.setattr(
-            "src.dalton.services.team_model_catalog.transport.get_fake_ip_networks",
-            lambda: (ipaddress.ip_network("198.18.0.0/15"),),
+        from src.dalton import network as dalton_network
+        from src.utils import egress_guard
+
+        mock_fake_ip = create_autospec(
+            dalton_network.get_fake_ip_networks,
+            return_value=(ipaddress.ip_network("198.18.0.0/15"),),
         )
-        monkeypatch.setattr(
-            "src.dalton.network.get_fake_ip_networks",
-            lambda: (ipaddress.ip_network("198.18.0.0/15"),),
+        mock_resolve = create_autospec(
+            egress_guard.resolve_public_ips,
+            return_value=["198.18.0.42"],
         )
-        monkeypatch.setattr(
-            "src.dalton.services.team_model_catalog.transport._resolve_host_sync",
-            lambda host: ["198.18.0.42"],
-        )
+        monkeypatch.setattr(dalton_network, "get_fake_ip_networks", mock_fake_ip)
+        monkeypatch.setattr(egress_guard, "resolve_public_ips", mock_resolve)
 
         captured_requests: list[httpx.Request] = []
         mock_inner = create_autospec(httpx.AsyncBaseTransport, instance=True)
@@ -739,8 +774,9 @@ class TestCatalogVariantIsolationAndTransport:
             return None, ["93.184.216.34"]
 
         monkeypatch.setattr(
-            "src.dalton.services.team_model_catalog.transport.fake_ip_block_reason",
-            _fake_doh_public,
+            dalton_network,
+            "fake_ip_block_reason",
+            create_autospec(dalton_network.fake_ip_block_reason, side_effect=_fake_doh_public),
         )
 
         transport = CatalogVariantHttpxTransport(
@@ -765,14 +801,8 @@ class TestCatalogVariantIsolationAndTransport:
             asyncio.run(transport.handle_async_request(bad_req))
 
         # Private real IP in Path B (no fake-IP configured) is blocked
-        monkeypatch.setattr(
-            "src.dalton.services.team_model_catalog.transport.get_fake_ip_networks",
-            lambda: (),
-        )
-        monkeypatch.setattr(
-            "src.dalton.services.team_model_catalog.transport._resolve_host_sync",
-            lambda host: ["10.0.0.5"],
-        )
+        mock_fake_ip.return_value = ()
+        mock_resolve.return_value = ["10.0.0.5"]
         with pytest.raises(EgressBlockedError):
             asyncio.run(transport.handle_async_request(req))
 
@@ -4974,7 +5004,7 @@ class TestR6Fixes:
         orig_budget_check = complete_mod._check_cash_budget_admission
         budget_mock = create_autospec(
             orig_budget_check,
-            return_value=(False, "budget_exhausted", "今日现金额度已用完"),
+            return_value=(False, "budget_exhausted", "今日现金额度已用完", None),
         )
         monkeypatch.setattr(complete_mod, "_check_cash_budget_admission", budget_mock)
         orig_inspect = complete_mod.inspect_journal_state
@@ -5747,7 +5777,7 @@ class TestR7Fixes:
         )
         budget_spy = create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(False, "budget_exhausted", "今日现金额度已用完"),
+            return_value=(False, "budget_exhausted", "今日现金额度已用完", None),
         )
         monkeypatch.setattr(complete_mod, "_check_cash_budget_admission", budget_spy)
         monkeypatch.setattr(

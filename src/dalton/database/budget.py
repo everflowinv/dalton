@@ -367,6 +367,7 @@ _ALL_USAGE_PRICING_COMPLETE_SQL = """COALESCE(
                     SELECT 1
                     FROM jsonb_array_elements(cu.token_usage::jsonb -> 'per_call_costs') c
                     WHERE COALESCE(c @> '{"pricing_failed": true}'::jsonb, FALSE)
+                      AND COALESCE(c->>'credential_scope', 'team') = 'team'
                 )
             )
         )

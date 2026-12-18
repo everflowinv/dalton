@@ -25,10 +25,10 @@ from src.dalton.capabilities import (
     is_channel_target_enabled,
 )
 from src.dalton.company_identity import is_company_system_user
+from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
 from src.dalton.llm.unattended_fallback import (
     _policy_allows_model,
     _resolve_model_display_name,
-    build_quota_cooldown_key,
 )
 from src.dalton.settings import (
     get_dalton_channel_gateway_url,
@@ -382,7 +382,7 @@ async def is_cash_model_in_cooldown(
 ) -> bool:
     """Return True when ``model_name`` has an active Redis cooldown record.
 
-    Reuses ``build_quota_cooldown_key`` (``unattended_fallback.py``) and the same
+    Reuses ``build_quota_cooldown_key`` (``model_resilience_dalton.py``) and the same
     Redis expiry check as ``inspect_subscription_availability`` (failing open if
     Redis is unavailable).
     """
@@ -473,6 +473,11 @@ async def has_cash_model_credentials(
     key by the same-payer rule — skip unavailable models cleanly without reserving budget.
     """
     try:
+        from src.dalton.credentials import get_team_credential_owner_id
+        from src.dalton.personal_credentials import (
+            extract_dual_byok_cache,
+            resolve_credential_owner,
+        )
         from src.server.services.llm.byok import walk_byok_candidates
 
         target_model = str(model_name or "").strip()
@@ -485,14 +490,28 @@ async def has_cash_model_credentials(
         if not provider:
             return False
         if allow_byok:
-            walk_kwargs: dict[str, Any] = {}
-            if _byok_cache is not None:
-                walk_kwargs["_byok_cache"] = _byok_cache
-            byok_cfg, _ = await walk_byok_candidates(
-                user_id, provider, mc, **walk_kwargs
-            )
-            if byok_cfg and byok_cfg.get("api_key"):
-                return True
+            resolved_team = get_team_credential_owner_id()
+            if resolved_team is None:
+                walk_kwargs: dict[str, Any] = {}
+                if isinstance(_byok_cache, dict):
+                    walk_kwargs["_byok_cache"] = _byok_cache
+                byok_cfg, _ = await walk_byok_candidates(
+                    user_id, provider, mc, **walk_kwargs
+                )
+                if byok_cfg and byok_cfg.get("api_key"):
+                    return True
+            else:
+                dual_cache = extract_dual_byok_cache(_byok_cache)
+                owner = await resolve_credential_owner(
+                    user_id,
+                    provider,
+                    model_config=mc,
+                    team_owner_id=resolved_team,
+                    byok_cache=dual_cache,
+                    ignore_custom_models=True,
+                )
+                if owner.byok_config and owner.byok_config.get("api_key"):
+                    return True
         if allow_platform_fallback and _has_deployment_cash_model_credentials(
             target_model, model_config=mc
         ):
@@ -574,10 +593,12 @@ async def resolve_first_available_api_model_for_user(
     if mc is None:
         return None
 
+    from src.dalton.credentials import get_team_credential_owner_id
     from src.dalton.llm.role_policy import is_forbidden_for_roles, is_text_only
+    from src.dalton.personal_credentials import DualKeyByokCache
     from src.dalton.services.team_model_catalog.billing import bind_billing_dalton_meta
 
-    byok_cache: dict[str, Any] = {}
+    byok_cache: Any = DualKeyByokCache() if get_team_credential_owner_id() is not None else {}
     with bind_billing_dalton_meta(eff_meta):
         candidates = resolve_cash_fallback_candidates(
             model_pref={"fallback_models": ()},

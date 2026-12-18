@@ -1307,7 +1307,6 @@ async def test_real_langgraph_approve_two_phase_dedup_matches_expected_workspace
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
     monkeypatch.setattr(dedup_mod, "dalton_complete", _fake_dalton_complete)
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
     monkeypatch.setattr(
         dedup_mod.sharing_mod,
         "require_workspace_access",
@@ -1529,7 +1528,6 @@ async def test_lock_free_company_dedup_parse_failure_returns_unavailable_not_mat
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
     monkeypatch.setattr(dedup_mod, "dalton_complete", _malformed_dalton_complete)
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     recheck = await recheck_company_workspace_before_create(
         USER_ID, "700.HK", channel="cos"
@@ -2110,7 +2108,6 @@ async def test_invited_external_member_with_0700hk_yields_consistent_result_acro
         "dalton_complete",
         lambda **_kw: _async_val(SimpleNamespace(ok=True, data=DedupLlmResult(matches=[]))),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     # Invited external member is NOT in DALTON_ALLOWED_EMAILS -> both phases allow.
     phase1 = await recheck_company_workspace_before_create(USER_ID, "700.HK", channel="cos")
@@ -2260,7 +2257,6 @@ async def test_lock_free_company_dedup_partial_batch_failure_returns_unavailable
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
     monkeypatch.setattr(dedup_mod, "dalton_complete", _partial_fail_complete)
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     recheck = await recheck_company_workspace_before_create(
         USER_ID, "700.HK", channel="cos"
@@ -2460,7 +2456,6 @@ async def test_lock_free_company_dedup_archived_00700_unit_never_returns_matched
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     # Case 1: All batches succeed; LLM matches the 00700 unit, which becomes
     # archived while waiting for the LLM -> must return status='clear'.
@@ -2784,7 +2779,6 @@ async def test_own_00700_workspace_listed_on_card_and_approved_700hk_creates_wit
         "dalton_complete",
         lambda **_kw: _async_val(SimpleNamespace(ok=True, data=DedupLlmResult(matches=[]))),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     # Proposal phase: snapshot identifies '00700' and withholds standing auto-approval.
     call = {
@@ -3061,7 +3055,6 @@ async def test_lock_free_company_dedup_keeps_live_workspace_when_bound_unit_arch
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     # Case 1: LLM matches bound unit before unit archives, while ws-00700 stays live.
     async def _llm_hits_then_archives(**_kwargs):
@@ -3221,7 +3214,6 @@ async def test_lock_free_company_dedup_drops_unrelated_workspace_when_bound_unit
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     llm_prompts: list[str] = []
 
@@ -3370,7 +3362,6 @@ async def test_find_existing_company_workspace_keeps_downgraded_hit_when_rejudge
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
     monkeypatch.setattr(
         dedup_mod.sharing_mod,
         "require_workspace_access",

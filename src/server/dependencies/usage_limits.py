@@ -256,8 +256,9 @@ async def enforce_credit_limit(
     refuse, landing on them later as debt they never agreed to.
     """
     # DALTON-HOOK(budget-admission): local daily-USD admission check in OSS mode
+    # DALTON-HOOK(personal-credentials): also run personal API cap admission in OSS mode
     from src.dalton.budget.gate import local_gate_enabled, enforce_local_admission
-    if local_gate_enabled():
+    if local_gate_enabled(include_personal=True):
         return await enforce_local_admission(user_id, byok=byok)
     await _admitted_quota(user_id, byok=byok, surface=surface)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(personal-credentials)
 
 import pytest
 
@@ -227,14 +227,18 @@ async def test_a_key_redirected_to_another_host_is_recorded_by_host_only(
     from src.server.app import api_keys
 
     @asynccontextmanager
-    async def writes(_user_id):
+    async def writes(_user_id, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
         yield None
 
     monkeypatch.setattr(api_keys, "require_policy", AsyncMock(return_value=ALLOW_ALL))
     monkeypatch.setattr(api_keys, "_get_custom_providers", AsyncMock(return_value=[]))
     monkeypatch.setattr(api_keys, "_get_allowed_providers", lambda _: {"openai"})
     monkeypatch.setattr(api_keys, "_refuse_base_urls", AsyncMock())
-    monkeypatch.setattr(api_keys, "key_writes", writes)
+    monkeypatch.setattr(
+        api_keys,
+        "key_writes",
+        create_autospec(api_keys.key_writes, side_effect=writes),  # DALTON-HOOK(personal-credentials)
+    )
     monkeypatch.setattr(api_keys, "update_base_url", AsyncMock(return_value=updated))
     monkeypatch.setattr(api_keys, "invalidate_byok_cache", AsyncMock())
     monkeypatch.setattr(api_keys, "invalidate_available_models", AsyncMock())

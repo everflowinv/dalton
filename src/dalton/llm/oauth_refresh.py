@@ -82,6 +82,8 @@ class OAuthRebuildSpec:
     # (DALTON-HOOK(quota-exhaustion)).
     account_id: str = ""
     credential_id: str = ""
+    # Resolved credential owner for per-owner 401 expiry & cooldown isolation.
+    credential_owner_id: str = ""
 
 
 def token_digest(access_token: str) -> str:
@@ -132,16 +134,25 @@ def oauth_rebuild_spec(client: Any) -> OAuthRebuildSpec | None:
 
 
 async def _resolve(spec: OAuthRebuildSpec) -> Any | None:
+    from contextlib import nullcontext
+
+    from src.dalton.personal_credentials import oauth_owner_context
     from src.server.services.llm.clients import resolve_oauth_llm_client
 
-    return await resolve_oauth_llm_client(
-        spec.user_id,
-        spec.model_name,
-        spec.reasoning_effort,
-        service_tier=spec.service_tier,
-        cache_key=spec.cache_key,
-        custom_entry=spec.custom_entry,
+    ctx = (
+        oauth_owner_context(spec.credential_owner_id)
+        if spec.credential_owner_id
+        else nullcontext()
     )
+    with ctx:
+        return await resolve_oauth_llm_client(
+            spec.user_id,
+            spec.model_name,
+            spec.reasoning_effort,
+            service_tier=spec.service_tier,
+            cache_key=spec.cache_key,
+            custom_entry=spec.custom_entry,
+        )
 
 
 async def _expire_stored_token(spec: OAuthRebuildSpec) -> None:
@@ -154,6 +165,7 @@ async def _expire_stored_token(spec: OAuthRebuildSpec) -> None:
     from src.config.encryption import get_encryption_key
     from src.server.database.pool import get_db_connection
 
+    target_owner = spec.credential_owner_id or credential_user_id(spec.user_id)
     # Conditional on the stored token still being the refused one: if another worker
     # refreshed it meanwhile, its new token is left alone (one atomic statement).
     async with get_db_connection() as conn:
@@ -161,7 +173,7 @@ async def _expire_stored_token(spec: OAuthRebuildSpec) -> None:
             "UPDATE user_oauth_tokens SET expires_at = NOW() "
             "WHERE user_id = %s AND provider = %s AND expires_at > NOW() "
             "AND left(encode(sha256(convert_to(pgp_sym_decrypt(access_token, %s), 'UTF8')), 'hex'), 16) = %s",
-            (credential_user_id(spec.user_id), spec.provider, get_encryption_key(), spec.token_digest),
+            (target_owner, spec.provider, get_encryption_key(), spec.token_digest),
         )
 
 

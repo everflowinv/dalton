@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { useApiKeys } from './useApiKeys';
+import { oauthStatusQueryKey, useCredentialScope, type CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 // DALTON-HOOK(standalone-core): query subscription OAuth status only once native_oauth_sync is known on
 import { useCapabilities } from './useCapabilities';
 import {
@@ -46,12 +47,14 @@ export interface ConfiguredProvider {
   parent_provider?: string;
   // DALTON-HOOK(standalone-core): Core recorded per-model structured tool-calling probe verdicts
   tool_calling_models?: Record<string, boolean>;
+  // DALTON-HOOK(personal-credentials): origin of a merged credential entry ('team' when backed by team credentials)
+  source?: CredentialScope | null;
 }
 
-function statusQuery(provider: SubscriptionProvider) {
+function statusQuery(provider: SubscriptionProvider, scope?: CredentialScope) { // DALTON-HOOK(personal-credentials)
   return {
-    queryKey: queryKeys.oauth.status(subscriptionKey(provider)),
-    queryFn: () => getOAuthStatus(provider),
+    queryKey: oauthStatusQueryKey(subscriptionKey(provider), scope), // DALTON-HOOK(personal-credentials)
+    queryFn: () => (scope === 'team' ? getOAuthStatus(provider, 'team') : getOAuthStatus(provider)), // DALTON-HOOK(personal-credentials)
     staleTime: 60_000,
     retry: false,
   };
@@ -61,9 +64,11 @@ function statusQuery(provider: SubscriptionProvider) {
 export function useOAuthStatus(
   provider: SubscriptionProvider,
   // DALTON-HOOK(standalone-core): allow callers to skip OAuth status queries when native_oauth_sync is disabled.
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; scope?: CredentialScope }, // DALTON-HOOK(personal-credentials)
 ) {
-  return useQuery({ ...statusQuery(provider), enabled: options?.enabled ?? true });
+  const contextScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
+  const activeScope = options?.scope ?? contextScope; // DALTON-HOOK(personal-credentials)
+  return useQuery({ ...statusQuery(provider, activeScope), enabled: options?.enabled ?? true }); // DALTON-HOOK(personal-credentials)
 }
 
 // Module scope, so useQueries reruns it only when a status changes.
@@ -82,8 +87,10 @@ const combineStatuses = (results: UseQueryResult<OAuthStatus>[]) => ({
  * Returns a unified list of all configured providers (BYOK keys + OAuth connections).
  * Used by the wizard to show what's already connected and to mark provider cards.
  */
-export function useConfiguredProviders({ enabled = true }: { enabled?: boolean } = {}) {
-  const { apiKeys, isLoading: keysLoading, isError: keysError } = useApiKeys({ enabled });
+export function useConfiguredProviders({ enabled = true, scope }: { enabled?: boolean; scope?: CredentialScope } = {}) { // DALTON-HOOK(personal-credentials)
+  const contextScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
+  const activeScope = scope ?? contextScope; // DALTON-HOOK(personal-credentials)
+  const { apiKeys, isLoading: keysLoading, isError: keysError } = useApiKeys(activeScope ? { enabled, scope: activeScope } : { enabled }); // DALTON-HOOK(personal-credentials)
   // DALTON-HOOK(standalone-core): query subscription OAuth endpoints only once native_oauth_sync is known on;
   // while capabilities load the subscriptions read as pending, and a failed read as unread
   const { capabilityState, status: capabilitiesStatus } = useCapabilities({ enabled });
@@ -91,7 +98,7 @@ export function useConfiguredProviders({ enabled = true }: { enabled?: boolean }
   const capabilitiesPending = enabled && capabilitiesStatus === 'loading';
   const capabilitiesUnread = enabled && capabilitiesStatus === 'failed';
   const oauth = useQueries({
-    queries: SUBSCRIPTIONS.map((s) => ({ ...statusQuery(s.provider), enabled: oauthEnabled })),
+    queries: SUBSCRIPTIONS.map((s) => ({ ...statusQuery(s.provider, activeScope), enabled: oauthEnabled })), // DALTON-HOOK(personal-credentials)
     combine: combineStatuses,
   });
   const { statuses } = oauth;
@@ -111,6 +118,8 @@ export function useConfiguredProviders({ enabled = true }: { enabled?: boolean }
       ...(p.parent_provider ? { parent_provider: p.parent_provider } : {}),
       // DALTON-HOOK(standalone-core): forward Core recorded per-model structured tool-calling probe verdicts
       ...(p.tool_calling_models ? { tool_calling_models: p.tool_calling_models } : {}),
+      // DALTON-HOOK(personal-credentials): forward merged credential source ('team')
+      ...(p.source ? { source: p.source } : {}),
     });
     const keys = rows.filter((p) => !p.withdrawn).map(asConnection);
     const subscriptions = oauthEnabled
@@ -125,6 +134,7 @@ export function useConfiguredProviders({ enabled = true }: { enabled?: boolean }
             state: status.state,
             email: status.email,
             account_id: status.account_id,
+            ...(status.source ? { source: status.source } : {}), // DALTON-HOOK(personal-credentials)
           }];
         })
       : [];

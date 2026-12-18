@@ -370,6 +370,7 @@ def test_status_disconnected():
         "can_sign_in": True,
         "ends_on": None,
         "lifecycle": "active",
+        "source": None,  # DALTON-HOOK(personal-credentials)
     }
 
 
@@ -472,7 +473,7 @@ async def test_a_401_on_a_subscription_expires_the_access_token(provider, status
         calls = oauth_health.failed_model_calls(_trace(status), None)
         await oauth_health.note_token_refusals("u1", calls)
     if expected:
-        expire.assert_awaited_once_with("u1", "codex-oauth")
+        expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
     else:
         expire.assert_not_awaited()
 
@@ -509,7 +510,7 @@ async def test_a_refusal_a_fallback_answered_still_expires_the_access_token():
         await LocalRunExecutor._note_credential_refusal(
             _handler([_fallback(500), _fallback(401)]), "u1", None,
         )
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 @pytest.mark.asyncio
@@ -549,7 +550,7 @@ async def test_a_subscription_fallback_behind_a_key_has_its_refused_token_expire
         patch.object(oauth_health, "expire_oauth_access_token", expire),
     ):
         await LocalRunExecutor._note_credential_refusal(handler, "u1", exc)
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 @pytest.mark.asyncio
@@ -568,7 +569,7 @@ async def test_a_custom_model_on_a_subscription_is_judged_by_its_clients_provide
         patch.object(oauth_health, "expire_oauth_access_token", expire),
     ):
         await LocalRunExecutor._note_credential_refusal(handler, "u1", None)
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 # --- A waiter waits out its provider's whole refresh window ---------------------

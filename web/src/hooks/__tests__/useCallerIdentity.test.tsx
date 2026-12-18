@@ -76,7 +76,6 @@ function makeStatus(overrides: Partial<TeamCredentialsStatus> = {}): TeamCredent
   return {
     sharing: 'team',
     enabled: true,
-    holder_user_id: null,
     credential_user_id: 'u-1',
     is_pm: false,
     can_disconnect: false,

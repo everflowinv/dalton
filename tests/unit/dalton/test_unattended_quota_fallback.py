@@ -24,6 +24,8 @@ Covers:
 
 from __future__ import annotations
 
+from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
+
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1316,13 +1318,13 @@ async def test_rate_limited_candidate_skipped_for_next_available_model(
         create_autospec(oauth_tokens_db.get_oauth_connection, instance=False, return_value=conn_row),
     )
     cred_id = uf.resolve_oauth_credential_id_from_row(conn_row)
-    opus_key = uf.build_quota_cooldown_key(
+    opus_key = build_quota_cooldown_key(
         user_id=user_id,
         model_name="claude-opus-5-5-oauth",
         provider="claude-oauth",
         credential_id=cred_id,
     )
-    gemini_key = uf.build_quota_cooldown_key(
+    gemini_key = build_quota_cooldown_key(
         user_id=user_id,
         model_name="gemini-4-hydrogen-high-oauth",
         provider="antigravity-oauth",
@@ -3018,7 +3020,7 @@ async def test_internal_llm_complete_enforces_cash_budget_and_records_per_call_d
     budget_mock = create_autospec(
         complete_mod._check_cash_budget_admission,
         instance=False,
-        return_value=(False, "budget_exhausted", "今日现金额度已用完"),
+        return_value=(False, "budget_exhausted", "今日现金额度已用完", None),
     )
     monkeypatch.setattr(complete_mod, "_check_cash_budget_admission", budget_mock)
 
@@ -3626,7 +3628,7 @@ async def test_legacy_cooldown_record_with_only_refusal_until_stays_in_cooldown_
     )
 
     cred_id = uf.resolve_oauth_credential_id_from_row(conn_row)
-    cooldown_key = uf.build_quota_cooldown_key(
+    cooldown_key = build_quota_cooldown_key(
         user_id=user_id,
         model_name=model_name,
         provider=provider,
@@ -3750,8 +3752,8 @@ async def test_capacity_cooldown_switches_subscription_pre_dispatch_and_never_tr
     )
     monkeypatch.setattr(
         ch,
-        "try_resolve_credential_holder_id_async",
-        create_autospec(ch.try_resolve_credential_holder_id_async, return_value=(holder_id, False)),
+        "credential_user_id",
+        create_autospec(ch.credential_user_id, return_value=holder_id),
     )
     monkeypatch.setattr(
         oauth_tokens_db,
@@ -4003,8 +4005,8 @@ async def test_primary_needs_reauth_with_only_capacity_cooled_backup_uses_backup
     )
     monkeypatch.setattr(
         ch,
-        "try_resolve_credential_holder_id_async",
-        create_autospec(ch.try_resolve_credential_holder_id_async, return_value=(holder_id, False)),
+        "credential_user_id",
+        create_autospec(ch.credential_user_id, return_value=holder_id),
     )
 
     async def _fake_get_conn(_uid: str, provider: str) -> dict[str, Any] | None:
@@ -4247,8 +4249,8 @@ async def test_channel_human_chat_ignores_capacity_cooldown(
     )
     monkeypatch.setattr(
         ch,
-        "try_resolve_credential_holder_id_async",
-        create_autospec(ch.try_resolve_credential_holder_id_async, return_value=(user_id, False)),
+        "credential_user_id",
+        create_autospec(ch.credential_user_id, return_value=user_id),
     )
     monkeypatch.setattr(
         oauth_tokens_db,
@@ -4385,11 +4387,11 @@ async def test_non_antigravity_candidate_does_not_probe_capacity_key(
         side_effect=AssertionError("non-Antigravity provider must not probe capacity cooldown"),
     )
     holder_spy = create_autospec(
-        ch.try_resolve_credential_holder_id_async,
-        side_effect=AssertionError("non-Antigravity provider must not do extra holder lookup"),
+        ch.credential_user_id,
+        return_value="user-non-ag",
     )
     monkeypatch.setattr(ch, "read_capacity_unavailable_cooldown", cap_read_spy)
-    monkeypatch.setattr(ch, "try_resolve_credential_holder_id_async", holder_spy)
+    monkeypatch.setattr(ch, "credential_user_id", holder_spy)
 
     non_ag_map = {
         "gpt-6.2-sol-oauth": ("codex-oauth", "codex-oauth", "gpt-6.2-sol", False),
@@ -4413,7 +4415,8 @@ async def test_non_antigravity_candidate_does_not_probe_capacity_key(
         assert avail.available is True
 
     cap_read_spy.assert_not_called()
-    holder_spy.assert_not_called()
+    # One call per model via shared resolve_cooldown_cred_user for the quota key; zero extra capacity lookup.
+    assert holder_spy.call_count == len(non_ag_map)
     assert not any(k.startswith("dalton:capacity_unavailable:") for k in queried_redis_keys)
 
 
@@ -4986,9 +4989,9 @@ async def test_core_profile_assist_json_401_with_transient_oauth_refresh_uses_co
 
         monkeypatch.setattr(
             dalton_creds,
-            "get_team_credential_holder_id",
+            "get_team_credential_owner_id",
             create_autospec(
-                dalton_creds.get_team_credential_holder_id, return_value="u-core"
+                dalton_creds.get_team_credential_owner_id, return_value="u-core"
             ),
         )
         monkeypatch.setattr(

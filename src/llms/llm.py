@@ -1115,8 +1115,10 @@ class LLM:
             ),
             **({"service_tier": service_tier} if service_tier else {}),
         }
+        # DALTON-HOOK(personal-credentials): default-stamp credential ownership for direct/lazy builds (overridden by clients.py when resolved)
+        from src.dalton.llm.client_identity import stamp_client_credential_metadata
 
-        return client
+        return stamp_client_credential_metadata(client)
 
     def _provider_route(self) -> str:
         """Identity of the upstream this client actually reaches.

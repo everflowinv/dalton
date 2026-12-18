@@ -207,7 +207,6 @@ async def test_bd5_recheck_recollects_candidates_when_coverage_unit_archived_mid
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(dedup_mod, "model_requires_user_oauth", lambda _m: False)
 
     # LLM returns empty on attempt 1 while unit archives -> deterministic fallback triggers refresh ->
     # unit_changed causes candidate re-collection so checked_candidates carries unit_ticker=None!

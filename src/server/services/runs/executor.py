@@ -1258,7 +1258,10 @@ class LocalRunExecutor:
             )
             if not calls:
                 return
-            await asyncio.wait_for(note_token_refusals(user_id, calls, provider_of), timeout=5.0)
+            from src.dalton.personal_credentials import oauth_refusal_owners_context  # DALTON-HOOK(personal-credentials)
+
+            with oauth_refusal_owners_context(agent_config):  # DALTON-HOOK(personal-credentials)
+                await asyncio.wait_for(note_token_refusals(user_id, calls, provider_of), timeout=5.0)
         except Exception:
             logger.warning(
                 "[LocalRunExecutor] noting a refused OAuth token failed",

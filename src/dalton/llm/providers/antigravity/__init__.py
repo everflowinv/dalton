@@ -19,6 +19,10 @@ def build_antigravity_client(llm: Any) -> ChatAntigravity:
         params["default_headers"] = dict(llm.default_headers)
 
     params.update(llm.parameters)
+    egress_transport = getattr(llm, "egress_transport", None)
+    if egress_transport is not None:
+        # Antigravity dials via plain httpx.Client / httpx.AsyncClient (same httpx line as openrouter).
+        params["http_transport"] = egress_transport("openrouter")
     return ChatAntigravity(**params)
 
 

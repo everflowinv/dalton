@@ -35,9 +35,6 @@ VALID_ROLE_AUDIT_ACTIONS: frozenset[str] = frozenset(
 LAST_ADMIN_PROTECTED_DETAIL = (
     "Cannot demote or remove the last remaining administrator"
 )
-CREDENTIAL_HOLDER_PROTECTED_DETAIL = (
-    "Cannot demote or remove the current team credential holder; transfer credential holder first"
-)
 SELF_REMOVAL_PROTECTED_DETAIL = "Cannot remove your own administrator account"
 
 
@@ -48,13 +45,6 @@ class LastAdminProtectedError(HTTPException):
         super().__init__(status_code=409, detail=detail)
 
 
-class CredentialHolderProtectedError(HTTPException):
-    """Raised (HTTP 409) when attempting to demote or remove the active credential holder."""
-
-    def __init__(self, detail: str = CREDENTIAL_HOLDER_PROTECTED_DETAIL) -> None:
-        super().__init__(status_code=409, detail=detail)
-
-
 class SelfRemovalProtectedError(HTTPException):
     """Raised (HTTP 409) when an administrator attempts to remove their own account."""
 
@@ -62,17 +52,7 @@ class SelfRemovalProtectedError(HTTPException):
         super().__init__(status_code=409, detail=detail)
 
 
-def _invalidate_credentials_cache() -> None:
-    try:
-        from src.dalton.credentials import invalidate_local_credential_cache
-
-        invalidate_local_credential_cache()
-    except Exception:
-        pass
-
-
 def _invalidate_role_caches(user_id: str | None = None) -> None:
-    _invalidate_credentials_cache()
     try:
         from src.dalton.access_tiers import invalidate_role_cache
 
@@ -304,13 +284,6 @@ async def set_user_role(
                         break
                 if uid in admin_ids and len(admin_ids) <= 1:
                     raise LastAdminProtectedError()
-                await cur.execute(
-                    "SELECT holder_user_id FROM dalton_credential_holder "
-                    "WHERE singleton_id = 1 FOR SHARE"
-                )
-                holder_row = await cur.fetchone()
-                if holder_row and str(holder_row.get("holder_user_id") or "").strip() == uid:
-                    raise CredentialHolderProtectedError()
             else:
                 await cur.execute(
                     "SELECT tier FROM dalton_user_roles WHERE user_id = %s FOR UPDATE",
@@ -379,13 +352,6 @@ async def delete_user_role(user_id: str, *, conn: Any = None) -> bool:
             }
             if uid in admin_ids and len(admin_ids) <= 1:
                 raise LastAdminProtectedError()
-            await cur.execute(
-                "SELECT holder_user_id FROM dalton_credential_holder "
-                "WHERE singleton_id = 1 FOR SHARE"
-            )
-            holder_row = await cur.fetchone()
-            if holder_row and str(holder_row.get("holder_user_id") or "").strip() == uid:
-                raise CredentialHolderProtectedError()
 
             await cur.execute(
                 "DELETE FROM dalton_user_roles WHERE user_id = %s RETURNING user_id",
@@ -435,45 +401,6 @@ async def get_credential_holder_id(*, conn: Any = None) -> str | None:
     if not isinstance(raw_holder, str):
         return None
     return raw_holder.strip() or None
-
-
-async def set_credential_holder_id(
-    holder_user_id: str,
-    *,
-    updated_by: str | None = None,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Upsert the singleton team credential holder in ``dalton_credential_holder``."""
-    uid = str(holder_user_id or "").strip()
-    if not uid:
-        raise ValueError("holder_user_id is required")
-
-    async def _run(db_conn: Any) -> dict[str, Any]:
-        async with db_conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                INSERT INTO dalton_credential_holder (singleton_id, holder_user_id, updated_by, updated_at)
-                VALUES (1, %s, %s, NOW())
-                ON CONFLICT (singleton_id) DO UPDATE
-                SET holder_user_id = EXCLUDED.holder_user_id,
-                    updated_by = EXCLUDED.updated_by,
-                    updated_at = NOW()
-                RETURNING singleton_id, holder_user_id, updated_by, updated_at
-                """,
-                (uid, updated_by),
-            )
-            row = await cur.fetchone()
-            return dict(row) if row else {"singleton_id": 1, "holder_user_id": uid, "updated_by": updated_by}
-
-    if conn is not None:
-        result = await _run(conn)
-        await _notify_roles_changed(None, publish=False)
-    else:
-        async with get_db_connection() as db_conn:
-            async with db_conn.transaction():
-                result = await _run(db_conn)
-        await _notify_roles_changed(None, publish=True)
-    return result
 
 
 async def record_role_audit(

@@ -1115,7 +1115,8 @@ async def astream_agent_workflow(
                 _ucash_gate_kwargs["initial_verdict"] = _ucash_dict.get("verdict")
         elif _dormant_ucash_gate:
             _ucash_gate_kwargs["dormant_until_cash_fallback"] = True
-        credit_gate = build_run_credit_gate(
+        from src.dalton.budget.gate import bind_run_gate_builder  # DALTON-HOOK(personal-credentials)
+        credit_gate = bind_run_gate_builder(build_run_credit_gate, config)(  # DALTON-HOOK(personal-credentials)
             identity.recorded_as,
             run_id,
             token_callback,

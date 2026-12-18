@@ -255,6 +255,7 @@ def _fake_db(
         default_task_cap_usd,
         unattended_cash_daily_cap_usd=budget_service._UNSET,
         notional_daily_cap_usd=budget_service._UNSET,
+        personal_api_daily_cap_usd=budget_service._UNSET,
         *,
         conn=None,
     ):
@@ -266,6 +267,7 @@ def _fake_db(
                 "user_id": user_id,
                 "daily_cap_usd": None,
                 "notional_daily_cap_usd": None,
+                "personal_api_daily_cap_usd": None,
                 "default_task_cap_usd": None,
                 "unattended_cash_daily_cap_usd": None,
             },
@@ -273,6 +275,7 @@ def _fake_db(
         for name, value in (
             ("daily_cap_usd", daily_cap_usd),
             ("notional_daily_cap_usd", notional_daily_cap_usd),
+            ("personal_api_daily_cap_usd", personal_api_daily_cap_usd),
             ("default_task_cap_usd", default_task_cap_usd),
             ("unattended_cash_daily_cap_usd", unattended_cash_daily_cap_usd),
         ):

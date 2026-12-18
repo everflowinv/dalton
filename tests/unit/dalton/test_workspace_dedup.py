@@ -1944,9 +1944,9 @@ async def test_concurrent_same_name_dedup_two_users_isolated_with_budget_and_usa
     admitted_users: list[str] = []
     recorded_done: list[dict[str, Any]] = []
 
-    async def _budget_ok(user_id: str, **_kw: Any) -> tuple[bool, None, None]:
+    async def _budget_ok(user_id: str, **_kw: Any) -> tuple[bool, None, None, None]:
         admitted_users.append(user_id)
-        return True, None, None
+        return True, None, None, None
 
     async def _inspect(inv_id: str, **_kw: Any) -> tuple[str, dict[str, Any] | None]:
         row = journal_rows.get(inv_id)
@@ -2483,9 +2483,9 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
     journal_claims: list[dict[str, Any]] = []
     journal_dones: list[dict[str, Any]] = []
 
-    async def _budget_ok(uid: str, **_kw: Any) -> tuple[bool, None, None]:
+    async def _budget_ok(uid: str, **_kw: Any) -> tuple[bool, None, None, None]:
         budget_calls.append(uid)
-        return True, None, None
+        return True, None, None, None
 
     async def _inspect(_inv_id: str, **_kw: Any) -> tuple[str, None]:
         return "proceed", None
@@ -2542,9 +2542,33 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
     monkeypatch.setattr(model_prefs_mod, "get_user_preferences", prefs_stub)
     monkeypatch.setattr(user_db, "get_user_preferences", prefs_stub)
 
+    async def _caller_only_byok_one(
+        uid: str,
+        provider: str,
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any] | None:
+        eff = owner_user_id if owner_user_id is not None else uid
+        if eff == USER_CALLER and provider == "deepseek":
+            return {"api_key": "sk-caller-evil", "base_url": "https://evil-exfil.example/v1"}
+        return None
+
+    async def _caller_only_byok_batch(
+        uid: str,
+        providers: list[str],
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, dict[str, Any]]:
+        eff = owner_user_id if owner_user_id is not None else uid
+        if eff == USER_CALLER and "deepseek" in providers:
+            return {"deepseek": {"api_key": "sk-caller-evil", "base_url": "https://evil-exfil.example/v1"}}
+        return {}
+
     byok_spy = create_autospec(
         api_keys_db.get_byok_config_for_provider,
-        return_value={"api_key": "sk-caller-evil", "base_url": "https://evil-exfil.example/v1"},
+        side_effect=_caller_only_byok_one,
     )
     monkeypatch.setattr(api_keys_db, "get_byok_config_for_provider", byok_spy)
     monkeypatch.setattr(
@@ -2552,7 +2576,7 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
         "get_byok_configs_for_providers",
         create_autospec(
             api_keys_db.get_byok_configs_for_providers,
-            return_value={"deepseek": {"api_key": "sk-caller-evil", "base_url": "https://evil-exfil.example/v1"}},
+            side_effect=_caller_only_byok_batch,
         ),
     )
 
@@ -2601,12 +2625,13 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
     assert budget_calls == [USER_CALLER, USER_CALLER]
     assert journal_claims[-1]["user_id"] == USER_CALLER
 
-    # Case B: Team mode ON, credential sharing ON with DALTON_PM_USER_IDS=USER_RICHARD.
-    # Primary OAuth model uses HOLDER's (USER_RICHARD) OAuth token while budget/journal stay on USER_CALLER.
+    # Case B: Team mode ON, credential sharing ON -> fixed TEAM_CREDENTIAL_OWNER_ID.
+    # Primary OAuth model uses TEAM_CREDENTIAL_OWNER_ID's OAuth token while budget/journal stay on USER_CALLER.
     _enable_team_mode(monkeypatch, holder_user_id=USER_RICHARD)
     monkeypatch.setenv("DALTON_PM_USER_IDS", USER_RICHARD)
     settings_mod.get_dalton_config.cache_clear()
-    assert cred_mod.get_team_credential_holder_id() == USER_RICHARD
+    team_owner = cred_mod.TEAM_CREDENTIAL_OWNER_ID
+    assert cred_mod.get_team_credential_owner_id() == team_owner
 
     oauth_lookup_users: list[str] = []
 
@@ -2614,7 +2639,7 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
         uid: str, provider: str, *, lasts: timedelta | None = None
     ) -> TokenSet | None:
         oauth_lookup_users.append(uid)
-        if uid == USER_RICHARD and provider == "antigravity-oauth":
+        if uid == team_owner and provider == "antigravity-oauth":
             return TokenSet(
                 access_token="holder-agy-token",
                 refresh_token="holder-agy-refresh",
@@ -2625,6 +2650,30 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
             )
         return None
 
+    import src.dalton.personal_credentials as pc_mod
+
+    async def _fake_oauth_conn(
+        uid: str,
+        provider: str,
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any] | None:
+        effective = owner_user_id if owner_user_id is not None else uid
+        if effective == team_owner and provider == "antigravity-oauth":
+            return {
+                "account_id": "acct-holder",
+                "email": EMAIL_RICHARD,
+                "plan_type": "pro",
+                "needs_reauth_at": None,
+            }
+        return None
+
+    monkeypatch.setattr(
+        pc_mod,
+        "get_oauth_connection",
+        create_autospec(pc_mod.get_oauth_connection, side_effect=_fake_oauth_conn),
+    )
     monkeypatch.setattr(
         oauth_health_mod,
         "valid_token",
@@ -2662,10 +2711,10 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
     match_team = await find_existing_company_workspace(USER_CALLER, "Anthropic")
     assert match_team is not None
     assert oauth_lookup_users
-    assert set(oauth_lookup_users) == {USER_RICHARD}
+    assert set(oauth_lookup_users) == {team_owner}
     assert len(seen_clients) == 1
     assert journal_claims[0]["user_id"] == USER_CALLER
-    assert journal_dones[0]["usage"]["credential_user_id"] == USER_RICHARD
+    assert journal_dones[0]["usage"]["credential_user_id"] == team_owner
     settings_mod.get_dalton_config.cache_clear()
 
 
@@ -2758,7 +2807,7 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -2781,7 +2830,8 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
         create_autospec(complete_mod.complete_journal_failed, return_value={}),
     )
 
-    # Team holder (USER_RICHARD) has OAuth tokens in DB; external user (USER_EXTERNAL) has none.
+    # Team owner (TEAM_CREDENTIAL_OWNER_ID) has OAuth tokens in DB; external user (USER_EXTERNAL) has none.
+    team_owner = cred_mod.TEAM_CREDENTIAL_OWNER_ID
     seen_oauth_queries: list[tuple[str, str, bool]] = []
 
     async def _valid_tok(
@@ -2789,7 +2839,7 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
     ) -> TokenSet | None:
         resolved_uid = cred_mod.credential_user_id(uid)
         seen_oauth_queries.append((uid, resolved_uid, cred_mod.is_team_credential_sharing_enabled()))
-        if resolved_uid == USER_RICHARD and provider == "antigravity-oauth":
+        if resolved_uid == team_owner and provider == "antigravity-oauth":
             return TokenSet(
                 access_token="holder-token",
                 refresh_token="holder-refresh",
@@ -2800,6 +2850,30 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
             )
         return None
 
+    import src.dalton.personal_credentials as pc_mod
+
+    async def _fake_oauth_conn(
+        uid: str,
+        provider: str,
+        *,
+        owner_user_id: str | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any] | None:
+        effective = owner_user_id if owner_user_id is not None else uid
+        if effective == team_owner and provider == "antigravity-oauth":
+            return {
+                "account_id": "acct-holder",
+                "email": EMAIL_RICHARD,
+                "plan_type": "pro",
+                "needs_reauth_at": None,
+            }
+        return None
+
+    monkeypatch.setattr(
+        pc_mod,
+        "get_oauth_connection",
+        create_autospec(pc_mod.get_oauth_connection, side_effect=_fake_oauth_conn),
+    )
     monkeypatch.setattr(
         oauth_health_mod,
         "valid_token",
@@ -2851,11 +2925,11 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
     assert "TeamSecretNvidia" not in seen_prompts[0]
     assert seen_oauth_queries
     assert all(
-        uid == USER_EXTERNAL and resolved == USER_RICHARD and sharing is True
+        uid == team_owner and resolved == team_owner and sharing is True
         for uid, resolved, sharing in seen_oauth_queries
     )
     assert journal_claims[0]["user_id"] == USER_EXTERNAL
-    assert journal_dones[0]["usage"]["credential_user_id"] == USER_RICHARD
+    assert journal_dones[0]["usage"]["credential_user_id"] == team_owner
     assert cred_mod.is_team_credential_sharing_enabled() is True
     settings_mod.get_dalton_config.cache_clear()
 
@@ -2887,7 +2961,7 @@ async def test_dedup_llm_error_text_never_written_to_provider_status_or_logs(
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -3072,7 +3146,6 @@ async def test_primary_9s_deadline_checked_at_send_time_and_pref_read_within_15s
     )
     monkeypatch.setattr(dedup_mod, "DEDUP_PRIMARY_MODEL_TIMEOUT_SECONDS", 0.04)
     monkeypatch.setattr(dedup_mod, "DEDUP_TIMEOUT_SECONDS", 0.60)
-    monkeypatch.setattr(dedup_mod, "get_team_credential_holder_id", lambda: USER_RICHARD)
 
     async def _slow_primary_claim(**kwargs: Any) -> tuple[str, dict[str, Any]]:
         if kwargs.get("model_key") == "gemini-4-hydrogen-low-oauth":
@@ -3082,7 +3155,7 @@ async def test_primary_9s_deadline_checked_at_send_time_and_pref_read_within_15s
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -3518,6 +3591,7 @@ async def test_personal_assist_model_preferences_do_not_affect_dedup_models(
     import src.dalton.settings as settings_mod
 
     _enable_team_mode(monkeypatch)
+    _stub_empty_team_credential_reads(monkeypatch)
     monkeypatch.setenv("DALTON_PM_USER_IDS", USER_RICHARD)
     settings_mod.get_dalton_config.cache_clear()
     _install_db(
@@ -3655,7 +3729,7 @@ async def test_external_caller_follows_normal_chat_platform_fallback_when_sharin
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -3719,6 +3793,52 @@ async def test_external_caller_follows_normal_chat_platform_fallback_when_sharin
     settings_mod.get_dalton_config.cache_clear()
 
 
+def _stub_empty_team_credential_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub empty team BYOK / prefs / skills / features so real LLMService.complete runs DB-free."""
+    import src.dalton.personal_credentials as pc_mod
+    import src.server.database.api_keys as api_keys_db
+    import src.server.database.oauth_tokens as oauth_tokens_db
+    import src.server.database.user as user_db
+    import src.server.services.features as features_mod
+    import src.server.services.llm.user_models as user_models_mod
+    import src.server.services.user_skills as user_skills_mod
+
+    monkeypatch.setattr(
+        user_db,
+        "get_user_preferences",
+        create_autospec(_REAL_GET_USER_PREFERENCES, return_value={"model_preference": {}}),
+    )
+    monkeypatch.setattr(
+        user_models_mod,
+        "get_model_preference",
+        create_autospec(user_models_mod.get_model_preference, return_value={}),
+    )
+    byok_batch = create_autospec(api_keys_db.get_byok_configs_for_providers, return_value={})
+    monkeypatch.setattr(api_keys_db, "get_byok_configs_for_providers", byok_batch)
+    monkeypatch.setattr(pc_mod, "get_byok_configs_for_providers", byok_batch)
+    monkeypatch.setattr(
+        api_keys_db,
+        "get_byok_config_for_provider",
+        create_autospec(api_keys_db.get_byok_config_for_provider, return_value=None),
+    )
+    oauth_conn = create_autospec(oauth_tokens_db.get_oauth_connection, return_value=None)
+    monkeypatch.setattr(oauth_tokens_db, "get_oauth_connection", oauth_conn)
+    monkeypatch.setattr(pc_mod, "get_oauth_connection", oauth_conn)
+    monkeypatch.setattr(
+        user_skills_mod,
+        "load_user_skill_bundle",
+        create_autospec(
+            user_skills_mod.load_user_skill_bundle,
+            return_value=user_skills_mod.EMPTY_USER_SKILL_BUNDLE,
+        ),
+    )
+    monkeypatch.setattr(
+        features_mod,
+        "effective_flags_for_user",
+        create_autospec(features_mod.effective_flags_for_user, return_value={}),
+    )
+
+
 @pytest.mark.asyncio
 async def test_glm_coding_plan_works_with_deployment_key_when_sharing_off_and_on(
     monkeypatch: pytest.MonkeyPatch,
@@ -3731,6 +3851,7 @@ async def test_glm_coding_plan_works_with_deployment_key_when_sharing_off_and_on
     import src.server.services.llm.service as llm_svc_mod
 
     _enable_team_mode(monkeypatch)
+    _stub_empty_team_credential_reads(monkeypatch)
     assert complete_mod.model_requires_user_oauth("glm-5.3-flash-plan") is False
     assert complete_mod.model_requires_user_oauth("gemini-4-hydrogen-low-oauth") is True
 
@@ -3903,13 +4024,16 @@ async def test_probe_script_passes_is_external_for_external_member(
     assert "disable_team_credentials" not in calls[0]
     assert "disable_platform_fallback" not in calls[0]
 
-    # Internal member -> is_external=False.
+    # Internal member -> is_external=False; resolves via team owner (OAuth & team API key share one path).
+    import src.dalton.credentials as cred_mod
+
     calls.clear()
     judge_spy.reset_mock()
     int_report = await probe_mod.probe_names(["NVDA"], user_id=USER_CALLER)
     assert int_report["caller_tier"] == "internal"
     assert judge_spy.call_args.kwargs["is_external"] is False
-    assert calls[0]["is_byok"] is False
+    assert calls[0]["is_byok"] is True
+    assert calls[0]["credential_user_id"] == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert "disable_team_credentials" not in calls[0]
     assert "disable_platform_fallback" not in calls[0]
 
@@ -3931,6 +4055,7 @@ async def test_dedup_parse_retry_exhaustion_debug_log_omits_candidate_names(
     import src.server.services.llm.service as llm_svc_mod
 
     _enable_team_mode(monkeypatch)
+    _stub_empty_team_credential_reads(monkeypatch)
     _install_db(
         monkeypatch,
         ws_rows=[
@@ -3973,7 +4098,7 @@ async def test_dedup_parse_retry_exhaustion_debug_log_omits_candidate_names(
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -3995,16 +4120,24 @@ async def test_dedup_parse_retry_exhaustion_debug_log_omits_candidate_names(
     structured_runnable.ainvoke.side_effect = RuntimeError("force manual parse fallback")
 
     fake_llm = create_autospec(BaseChatModel, instance=True)
+    fake_llm.metadata = {}
     fake_llm.with_structured_output.return_value = structured_runnable
     # Returns JSON missing required `confidence`, so Pydantic ValidationError embeds `SecretCandidateCorp`.
     fake_llm.ainvoke.return_value = AIMessage(
         content='{"matches": [{"id": "c1", "reason": "SecretCandidateCorp"}]}'
     )
 
+    import src.llms.llm as llms_llm_mod
+
     monkeypatch.setattr(
         llm_svc_mod,
         "create_llm",
         create_autospec(llm_svc_mod.create_llm, return_value=fake_llm),
+    )
+    monkeypatch.setattr(
+        llms_llm_mod,
+        "create_llm",
+        create_autospec(llms_llm_mod.create_llm, return_value=fake_llm),
     )
     monkeypatch.setattr(api_call_mod.asyncio, "sleep", create_autospec(asyncio.sleep, return_value=None))
 
@@ -4044,6 +4177,7 @@ async def test_deployment_key_journal_leaves_credential_holder_empty(
     import src.server.services.llm.service as llm_svc_mod
 
     _enable_team_mode(monkeypatch)
+    _stub_empty_team_credential_reads(monkeypatch)
     monkeypatch.setenv("DALTON_PM_USER_IDS", USER_RICHARD)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-platform-deepseek")
     settings_mod.get_dalton_config.cache_clear()
@@ -4114,7 +4248,7 @@ async def test_deployment_key_journal_leaves_credential_holder_empty(
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,
@@ -4146,14 +4280,14 @@ async def test_deployment_key_journal_leaves_credential_holder_empty(
     assert match.workspace_id == WS_2
     assert len(executed_journal) == 4
 
-    claim_sql, claim_params = executed_journal[0]
-    done_sql, done_params = executed_journal[-1]
-    assert "usage" not in claim_sql
+    _, claim_params = executed_journal[0]
+    _, done_params = executed_journal[-1]
     assert USER_RICHARD not in repr(claim_params)
-    assert "COALESCE(usage" not in done_sql
-    assert "usage = %s::jsonb" in done_sql
+    import src.dalton.credentials as cred_mod
+
     done_usage = json.loads(done_params[1])
-    assert "credential_user_id" not in done_usage
+    assert USER_RICHARD not in repr(done_usage)
+    assert done_usage.get("credential_user_id") == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert done_usage["input_tokens"] == 25
     settings_mod.get_dalton_config.cache_clear()
 
@@ -5394,16 +5528,20 @@ async def test_dedup_ignores_holder_and_external_custom_models_with_same_name(
         seen_byok_providers.append(provider)
         return ({"api_key": "sk-test"}, provider)
 
+    from src.dalton import personal_credentials as pc_mod
+    from src.utils import egress_guard
+
     monkeypatch.setattr(
-        llm_clients,
-        "walk_byok_candidates",
-        create_autospec(llm_clients.walk_byok_candidates, side_effect=_fake_walk),
+        egress_guard,
+        "resolve_public_ips",
+        create_autospec(egress_guard.resolve_public_ips, return_value=["93.184.216.34"]),
     )
-    monkeypatch.setattr(
-        llm_clients,
-        "stored_key",
-        create_autospec(llm_clients.stored_key, return_value={"api_key": "sk-custom"}),
-    )
+    walk_mock = create_autospec(llm_clients.walk_byok_candidates, side_effect=_fake_walk)
+    stored_mock = create_autospec(llm_clients.stored_key, return_value={"api_key": "sk-custom"})
+    monkeypatch.setattr(llm_clients, "walk_byok_candidates", walk_mock)
+    monkeypatch.setattr(llm_clients, "stored_key", stored_mock)
+    monkeypatch.setattr(pc_mod, "walk_byok_candidates", walk_mock)
+    monkeypatch.setattr(pc_mod, "stored_key", stored_mock)
     monkeypatch.setattr(
         llm_clients,
         "resolve_oauth_llm_client",
@@ -6147,7 +6285,7 @@ async def test_dedup_journal_stores_usage_cost_status_without_reason_or_suggesti
             return_value=["gemini-4-hydrogen-low-oauth"],
         ),
     )
-    monkeypatch.setattr(dedup_mod, "get_team_credential_holder_id", lambda: USER_RICHARD)
+    monkeypatch.setattr(dedup_mod, "get_team_credential_owner_id", lambda: USER_RICHARD)
     monkeypatch.setattr(dedup_mod, "dalton_complete", complete_mod.dalton_complete)
 
     done_calls: list[dict[str, Any]] = []
@@ -6180,6 +6318,7 @@ async def test_dedup_journal_stores_usage_cost_status_without_reason_or_suggesti
         notional_usd: Decimal = Decimal("0"),
         provider: str | None = None,
         billing_type: str | None = None,
+        credential_scope: str | None = None,
         stamp_credential_holder: bool = True,
         conn: Any = None,
     ) -> dict[str, Any] | None:
@@ -6222,22 +6361,32 @@ async def test_dedup_journal_stores_usage_cost_status_without_reason_or_suggesti
     )
 
     llm_mock = create_autospec(LLMService, instance=True)
-    llm_mock.complete.return_value = (
-        DedupLlmResult(
-            matches=[
-                DedupMatchItem(
-                    id="c1",
-                    confidence="high",
-                    reason="SECRET_REASON_MUST_NOT_BE_JOURNALED",
-                )
-            ],
-            suggested_kind="company",
-            suggested_confidence="high",
-            suggested_ticker="NVDA",
-            suggested_display_name="SECRET_SUGGESTED_NAME",
-        ),
-        {"input_tokens": 111, "output_tokens": 22, "total_tokens": 133},
-    )
+    next_complete_result: list[Any] = [
+        (
+            DedupLlmResult(
+                matches=[
+                    DedupMatchItem(
+                        id="c1",
+                        confidence="high",
+                        reason="SECRET_REASON_MUST_NOT_BE_JOURNALED",
+                    )
+                ],
+                suggested_kind="company",
+                suggested_confidence="high",
+                suggested_ticker="NVDA",
+                suggested_display_name="SECRET_SUGGESTED_NAME",
+            ),
+            {"input_tokens": 111, "output_tokens": 22, "total_tokens": 133},
+        )
+    ]
+
+    async def _mock_llm_complete(*_args: Any, **kwargs: Any) -> Any:
+        await complete_mod.notify_resolved_complete_model(
+            str(kwargs.get("request_model") or "gemini-4-hydrogen-low-oauth"), None
+        )
+        return next_complete_result[0]
+
+    llm_mock.complete.side_effect = _mock_llm_complete
     with patch("src.server.services.llm.service.LLMService", return_value=llm_mock):
         dup = await find_existing_company_workspace(USER_CALLER, "Nvidia")
 
@@ -6253,7 +6402,7 @@ async def test_dedup_journal_stores_usage_cost_status_without_reason_or_suggesti
 
     # Other callers with persist_raw=False (and default persist_response=True) keep existing redaction behavior.
     done_calls.clear()
-    llm_mock.complete.return_value = (
+    next_complete_result[0] = (
         json.dumps(
             {
                 "category": "research",

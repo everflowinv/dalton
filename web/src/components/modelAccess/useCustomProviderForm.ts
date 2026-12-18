@@ -40,7 +40,7 @@ export function useCustomProviderForm() {
   const readStored = useReadStoredPreferences();
   const updatePreferences = useUpdatePreferences();
   const { connectionOf } = useProviderCatalog();
-  const updateApiKeys = useUpdateApiKeys();
+  const updateApiKeys = useUpdateApiKeys('personal'); // DALTON-HOOK(personal-credentials): custom slugs share personal scope with user_preferences
   const refresh = useRefreshAfterAccessChange();
 
   const [name, setName] = useState('');

@@ -374,8 +374,8 @@ class TestLocalAccessTiersAndTransactionalCredentials:
             holder_user_id=HOLDER_SUPABASE,
             patch_members_db=False,
         )
-        assert credentials.get_team_credential_holder_id() == HOLDER_SUPABASE
-        assert credentials.credential_user_id(MEMBER_1) == HOLDER_SUPABASE
+        assert credentials.get_team_credential_owner_id() == credentials.TEAM_CREDENTIAL_OWNER_ID
+        assert credentials.credential_user_id(MEMBER_1) == credentials.TEAM_CREDENTIAL_OWNER_ID
         assert credentials.is_credential_admin(HOLDER_SUPABASE) is True
         assert credentials.is_credential_admin(MEMBER_1) is False
 
@@ -384,17 +384,13 @@ class TestLocalAccessTiersAndTransactionalCredentials:
         from tests.unit.dalton.conftest import _ROSTER_ORIGINALS
 
         admin_set = {HOLDER_LOCAL, ADMIN_1}
-        mock_holder = create_autospec(
-            _ROSTER_ORIGINALS["_fetch_local_holder_id_sync"], return_value=HOLDER_LOCAL
-        )
         mock_is_admin = create_autospec(
             _ROSTER_ORIGINALS["_fetch_local_is_admin_sync"],
             side_effect=lambda uid: uid in admin_set,
         )
-        monkeypatch.setattr(credentials, "_fetch_local_holder_id_sync", mock_holder)
         monkeypatch.setattr(credentials, "_fetch_local_is_admin_sync", mock_is_admin)
 
-        assert credentials.get_team_credential_holder_id() == HOLDER_LOCAL
+        assert credentials.get_team_credential_owner_id() == credentials.TEAM_CREDENTIAL_OWNER_ID
         assert credentials.is_credential_admin(ADMIN_1) is True
 
         # Immediate demotion takes effect on the VERY NEXT call (no stale cache window!)
@@ -404,8 +400,8 @@ class TestLocalAccessTiersAndTransactionalCredentials:
             credentials.require_credential_write_admin(ADMIN_1)
         assert exc_403.value.status_code == 403
 
-        # DB failure reading holder raises 503 (NEVER silently treats sharing as disabled!)
-        mock_holder.side_effect = HTTPException(status_code=503, detail="db down")
+        # DB failure verifying admin role raises 503 (NEVER silently allows or disables guard!)
+        mock_is_admin.side_effect = HTTPException(status_code=503, detail="db down")
         with pytest.raises(HTTPException) as exc_503:
             credentials.require_credential_write_admin(MEMBER_1)
         assert exc_503.value.status_code == 503
@@ -421,18 +417,17 @@ class TestLocalAccessTiersAndTransactionalCredentials:
         fake_db.roles[ADMIN_1] = {"user_id": ADMIN_1, "tier": "admin", "granted_by": "bootstrap"}
         fake_db.roles[MEMBER_1] = {"user_id": MEMBER_1, "tier": "internal", "granted_by": ADMIN_1}
 
-        # Admin write & delete land on pinned HOLDER_LOCAL inside an active DB transaction (depth >= 1)
+        # Admin write & delete land on fixed TEAM_CREDENTIAL_OWNER_ID inside an active DB transaction (depth >= 1)
+        team_owner = credentials.TEAM_CREDENTIAL_OWNER_ID
         await api_keys_db.upsert_api_key(ADMIN_1, "openai", "sk-test")
-        assert fake_db.api_keys_written == [(HOLDER_LOCAL, "openai")]
-        assert ("holder_lock", 1) in fake_db.write_tx_depths
+        assert fake_db.api_keys_written == [(team_owner, "openai")]
         assert ("role_lock", 1) in fake_db.write_tx_depths
         assert ("api_key_upsert", 1) in fake_db.write_tx_depths
 
         fake_db.write_tx_depths.clear()
         await api_keys_db.delete_api_key(ADMIN_1, "openai")
-        assert fake_db.api_keys_deleted == [(HOLDER_LOCAL, "openai")]
+        assert fake_db.api_keys_deleted == [(team_owner, "openai")]
         assert fake_db.write_tx_depths == [
-            ("holder_lock", 1),
             ("role_lock", 1),
             ("api_key_delete", 1),
         ]
@@ -444,26 +439,24 @@ class TestLocalAccessTiersAndTransactionalCredentials:
         with pytest.raises(HTTPException) as exc_del_403:
             await api_keys_db.delete_api_key(MEMBER_1, "openai")
         assert exc_del_403.value.status_code == 403
-        assert fake_db.api_keys_written == [(HOLDER_LOCAL, "openai")]
-        assert fake_db.api_keys_deleted == [(HOLDER_LOCAL, "openai")]
+        assert fake_db.api_keys_written == [(team_owner, "openai")]
+        assert fake_db.api_keys_deleted == [(team_owner, "openai")]
 
-        # Round 3 Item 7: OAuth upsert & delete ALSO pin holder and admin role inside transaction
+        # Round 3 Item 7: OAuth upsert & delete ALSO pin admin role inside transaction on TEAM_CREDENTIAL_OWNER_ID
         fake_db.write_tx_depths.clear()
         await oauth_tokens_db.upsert_oauth_tokens(
             ADMIN_1, "codex", "acc-tok", "ref-tok", "acct-1"
         )
-        assert fake_db.oauth_written == [(HOLDER_LOCAL, "codex")]
+        assert fake_db.oauth_written == [(team_owner, "codex")]
         assert fake_db.write_tx_depths == [
-            ("holder_lock", 1),
             ("role_lock", 1),
             ("oauth_upsert", 1),
         ]
 
         fake_db.write_tx_depths.clear()
         await oauth_tokens_db.delete_oauth_tokens(ADMIN_1, "codex")
-        assert fake_db.oauth_deleted == [(HOLDER_LOCAL, "codex")]
+        assert fake_db.oauth_deleted == [(team_owner, "codex")]
         assert fake_db.write_tx_depths == [
-            ("holder_lock", 1),
             ("role_lock", 1),
             ("oauth_delete", 1),
         ]
@@ -476,8 +469,8 @@ class TestLocalAccessTiersAndTransactionalCredentials:
         with pytest.raises(HTTPException) as exc_oauth_del_403:
             await oauth_tokens_db.delete_oauth_tokens(MEMBER_1, "codex")
         assert exc_oauth_del_403.value.status_code == 403
-        assert fake_db.oauth_written == [(HOLDER_LOCAL, "codex")]
-        assert fake_db.oauth_deleted == [(HOLDER_LOCAL, "codex")]
+        assert fake_db.oauth_written == [(team_owner, "codex")]
+        assert fake_db.oauth_deleted == [(team_owner, "codex")]
 
         # DB failure inside transaction -> 503 (fail-closed)
         @asynccontextmanager
@@ -554,8 +547,21 @@ class TestLocalAccessTiersAndTransactionalCredentials:
             plan_type="pro",
             expires_at=None,
         )
+        from src.dalton.personal_credentials import credential_route_context
+
         with pytest.raises(HTTPException) as exc_save:
-            await oauth_app._save(fake_cache, "pending-key", "raw-val", MEMBER_1, "codex-oauth", tokens)
+            with credential_route_context(
+                owner_user_id=credentials.TEAM_CREDENTIAL_OWNER_ID,
+                scope=credentials.CREDENTIAL_SCOPE_TEAM,
+            ):
+                await oauth_app._save(
+                    fake_cache,
+                    "pending-key",
+                    "raw-val",
+                    MEMBER_1,
+                    "codex-oauth",
+                    tokens,
+                )
         assert exc_save.value.status_code == 403
         assert fake_db.oauth_written == []
 
@@ -774,8 +780,9 @@ asyncio.run = _hooked_run
 
 
 @pytest.mark.asyncio
-async def test_primary_admin_verifies_admin_role_and_holder_demotion_is_refused(monkeypatch):
-    """Item 10: get_primary_admin checks holder is still admin; demoting holder is refused (409)."""
+async def test_primary_admin_verifies_admin_role_and_legacy_holder_demotion_is_allowed(monkeypatch):
+    """After Step 2a (#9), team credentials belong to TEAM_CREDENTIAL_OWNER_ID so a legacy
+    holder can be demoted when another admin remains, while get_primary_admin still verifies role."""
     from src.dalton import access_tiers
     from src.dalton.auth import roles as roles_mod
 
@@ -788,108 +795,64 @@ async def test_primary_admin_verifies_admin_role_and_holder_demotion_is_refused(
     fake_db.holder_user_id = ADMIN_1
     monkeypatch.setattr(roles_mod, "get_db_connection", fake_db.make_get_db_connection())
 
-    # 1. Demoting or deleting current credential holder is refused (409) even with another admin present
-    with pytest.raises(roles_mod.CredentialHolderProtectedError) as exc_demote:
-        await roles_mod.set_user_role(ADMIN_1, "internal")
-    assert exc_demote.value.status_code == 409
-    assert "transfer credential holder" in str(exc_demote.value.detail).lower()
-
-    with pytest.raises(roles_mod.CredentialHolderProtectedError) as exc_delete:
-        await roles_mod.delete_user_role(ADMIN_1)
-    assert exc_delete.value.status_code == 409
-
-    # 2. After transferring holder to admin-2, demoting admin-1 succeeds
-    await roles_mod.set_credential_holder_id(ADMIN_2)
+    # 1. Demoting legacy holder succeeds when another admin remains (no legacy holder 409)
     await roles_mod.set_user_role(ADMIN_1, "internal")
     assert await roles_mod.get_user_role(ADMIN_1) == "internal"
 
-    # 3. If holder row somehow points to a non-admin (e.g. out-of-band DB drift),
-    #    get_primary_admin_user_id verifies current role and falls back to an active admin.
-    fake_db.holder_user_id = ADMIN_1  # now tier == "internal"
+    # 2. Last-admin protection still refuses demoting/deleting the sole remaining admin
+    with pytest.raises(roles_mod.LastAdminProtectedError) as exc_last:
+        await roles_mod.set_user_role(ADMIN_2, "internal")
+    assert exc_last.value.status_code == 409
+
+    # 3. If legacy holder row points to a non-admin, get_primary_admin_user_id falls back to active admin
     assert await access_tiers.get_primary_admin_user_id() == ADMIN_2
 
-    # And when holder IS an admin, get_primary_admin_user_id returns holder
     fake_db.holder_user_id = ADMIN_2
     assert await access_tiers.get_primary_admin_user_id() == ADMIN_2
 
 
-def test_cli_grant_admin_and_set_credential_holder_by_user_id_in_supabase_mode(
+def test_cli_grant_admin_by_user_id_and_removed_holder_commands_in_supabase_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CLI grant-admin --user-id --set-credential-holder and set-credential-holder work in supabase mode."""
+    """CLI grant-admin --user-id works in supabase mode; removed holder transfer CLI flags are rejected."""
     monkeypatch.setenv("HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
 
-    member_uid = "33333333-3333-4333-8333-333333333333"
     fake_db = FakeRolesAndCliDB()
     fake_db.users[ADMIN_1] = {"user_id": ADMIN_1, "email": "admin1@example.com"}
     fake_db.users[ADMIN_2] = {"user_id": ADMIN_2, "email": "admin2@example.com"}
-    fake_db.users[member_uid] = {"user_id": member_uid, "email": "member@example.com"}
-    fake_db.roles[member_uid] = {"user_id": member_uid, "tier": "internal", "granted_by": "cli"}
 
     conn_fn = fake_db.make_get_db_connection()
     monkeypatch.setattr(auth_cli, "get_db_connection", conn_fn)
     monkeypatch.setattr(roles_mod, "get_db_connection", conn_fn)
 
-    # 1. Assign first admin + team credential holder in one command by --user-id
+    # 1. Grant admin by --user-id succeeds
     out1, err1 = io.StringIO(), io.StringIO()
     rc1 = auth_cli.main(
-        ["grant-admin", "--user-id", ADMIN_1, "--set-credential-holder"],
+        ["grant-admin", "--user-id", ADMIN_1],
         out=out1,
         err=err1,
         manage_pool=False,
     )
     assert rc1 == 0, err1.getvalue()
     assert f"user_id={ADMIN_1}" in out1.getvalue()
-    assert "credential holder" in out1.getvalue().lower()
     assert fake_db.roles[ADMIN_1]["tier"] == "admin"
-    assert fake_db.holder_user_id == ADMIN_1
 
-    # 2. set-credential-holder refuses a non-admin user
-    out_err, err_non_admin = io.StringIO(), io.StringIO()
-    rc_non_admin = auth_cli.main(
-        ["set-credential-holder", "--user-id", member_uid],
-        out=out_err,
-        err=err_non_admin,
-        manage_pool=False,
-    )
-    assert rc_non_admin == 1
-    assert "admin role" in err_non_admin.getvalue().lower()
-    assert fake_db.holder_user_id == ADMIN_1
-
-    # 3. Grant second admin by --user-id, then transfer credential holder via set-credential-holder
-    out2, err2 = io.StringIO(), io.StringIO()
-    assert (
-        auth_cli.main(
-            ["grant-admin", "--user-id", ADMIN_2],
-            out=out2,
-            err=err2,
-            manage_pool=False,
+    # 2. Removed set-credential-holder command and --set-credential-holder flag are rejected
+    with pytest.raises(SystemExit):
+        auth_cli._build_parser().parse_args(["set-credential-holder", "--user-id", ADMIN_2])
+    with pytest.raises(SystemExit):
+        auth_cli._build_parser().parse_args(
+            ["grant-admin", "--user-id", ADMIN_2, "--set-credential-holder"]
         )
-        == 0
-    )
-    assert fake_db.roles[ADMIN_2]["tier"] == "admin"
-    assert fake_db.holder_user_id == ADMIN_1
-
-    out3, err3 = io.StringIO(), io.StringIO()
-    assert (
-        auth_cli.main(
-            ["set-credential-holder", "--user-id", ADMIN_2],
-            out=out3,
-            err=err3,
-            manage_pool=False,
-        )
-        == 0
-    )
-    assert fake_db.holder_user_id == ADMIN_2
 
 
 @pytest.mark.asyncio
-async def test_cli_grant_admin_unseen_user_stages_pending_role_and_refuses_holder(
+async def test_cli_grant_admin_unseen_user_stages_pending_role(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fresh Supabase deploy: grant-admin --user-id stages into dalton_pending_roles_by_uuid when unseen,
-    --set-credential-holder refuses before first login, and first login promotes pending_pm into admin."""
+    and first login promotes pending_pm into admin."""
     monkeypatch.setenv("HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
 
@@ -899,23 +862,7 @@ async def test_cli_grant_admin_unseen_user_stages_pending_role_and_refuses_holde
     monkeypatch.setattr(auth_cli, "get_db_connection", conn_fn)
     monkeypatch.setattr(roles_mod, "get_db_connection", conn_fn)
 
-    # 1. --set-credential-holder on an unseen user fails cleanly without staging anything
-    out_err, err_holder = io.StringIO(), io.StringIO()
-    rc_holder = await auth_cli._run_command(
-        auth_cli._build_parser().parse_args(
-            ["grant-admin", "--user-id", unseen_uid, "--set-credential-holder"]
-        ),
-        out=out_err,
-        err=err_holder,
-        manage_pool=False,
-    )
-    assert rc_holder == 1
-    assert "登录一次后再运行 set-credential-holder" in err_holder.getvalue()
-    assert unseen_uid not in fake_db.pending_roles_by_uuid
-    assert unseen_uid not in fake_db.roles
-    assert fake_db.holder_user_id is None
-
-    # 2. grant-admin --user-id on an unseen user writes dalton_pending_roles_by_uuid(tier='admin', source='pending_pm')
+    # grant-admin --user-id on an unseen user writes dalton_pending_roles_by_uuid(tier='admin', source='pending_pm')
     out_ok, err_ok = io.StringIO(), io.StringIO()
     rc_ok = await auth_cli._run_command(
         auth_cli._build_parser().parse_args(["grant-admin", "--user-id", unseen_uid]),

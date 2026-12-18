@@ -494,12 +494,6 @@ async def import_env_roster_to_db(
         except Exception:
             pass
         try:
-            from src.dalton.credentials import invalidate_local_credential_cache
-
-            invalidate_local_credential_cache()
-        except Exception:
-            pass
-        try:
             from src.dalton.invites import invalidate_team_members_cache
 
             invalidate_team_members_cache()

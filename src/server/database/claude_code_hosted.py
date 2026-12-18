@@ -75,7 +75,7 @@ async def write_custody(
     other mode deletes the stored setup token in the same transaction, and
     returns it, for its check key, or None where it cannot be read: a token
     no longer readable under the current key is deleted all the same."""
-    async with connection_change(user_id, CLAUDE_CODE_PROVIDER) as conn, conn.cursor(row_factory=dict_row) as cur:
+    async with connection_change(user_id, CLAUDE_CODE_PROVIDER, owner_user_id=user_id) as conn, conn.cursor(row_factory=dict_row) as cur:  # DALTON-HOOK(personal-credentials)
         token = None
         if mode != "stored":
             try:

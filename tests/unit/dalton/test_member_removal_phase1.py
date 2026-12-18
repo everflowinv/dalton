@@ -41,7 +41,6 @@ import src.dalton.services.user_integrations_oauth as integrations_oauth_mod
 import src.server.app.users as users_app_mod
 import src.server.database.computer_data_tokens as data_tokens_db
 from src.dalton.auth.roles import (
-    CredentialHolderProtectedError,
     LastAdminProtectedError,
     SelfRemovalProtectedError,
 )
@@ -1261,22 +1260,24 @@ async def test_phase1_rejects_last_remaining_admin_with_409(monkeypatch: pytest.
     assert LastAdminProtectedError().status_code == 409
 
 
-async def test_phase1_rejects_credential_holder_with_409(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_phase1_allows_removing_legacy_credential_holder_when_another_admin_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After Step 2a (#9), team credentials belong to TEAM_CREDENTIAL_OWNER_ID so a legacy
+    holder in dalton_credential_holder is no longer blocked from removal with 409."""
     db = Phase1FakeDB()
     db.seed_standard_team()
     db.holder_user_id = ADMIN_B
-    spies = _wire_phase1_doubles(monkeypatch, db)
+    _wire_phase1_doubles(monkeypatch, db)
 
-    with pytest.raises(CredentialHolderProtectedError) as exc_info:
-        await phase1_mod.execute_member_removal_phase1(
-            actor_user_id=ADMIN_A,
-            target_user_id=ADMIN_B,
-            keep_data=False,
-        )
-    assert exc_info.value.status_code == 409
-    assert ADMIN_B in db.roles
-    assert db.removals == []
-    spies["publish"].assert_not_awaited()
+    res = await phase1_mod.execute_member_removal_phase1(
+        actor_user_id=ADMIN_A,
+        target_user_id=ADMIN_B,
+        keep_data=False,
+    )
+    assert res["target_user_id"] == ADMIN_B
+    assert ADMIN_B not in db.roles
+    assert len(db.removals) == 1
 
 
 async def test_phase1_rejects_removed_actor_and_already_removed_target(
@@ -1411,7 +1412,7 @@ async def test_phase1_modes_cleanup_and_lock_order(
     i_catalog = _idx("-- catalog_shared_lock")
     i_acct = _idx("pg_advisory_xact_lock")
     i_roles = _idx('FROM dalton_user_roles WHERE tier = \'admin\' OR user_id = ANY')
-    i_holder = _idx("FROM dalton_credential_holder WHERE singleton_id = 1 FOR SHARE")
+    assert not any("dalton_credential_holder" in q for q in db.sql_log)
     i_ch_l1 = _idx("-- channel_level1")
     i_wx = _idx("-- weixin_revoke_helper")
     i_ch_l6 = _idx("FROM dalton_channel_session_generations")
@@ -1432,7 +1433,6 @@ async def test_phase1_modes_cleanup_and_lock_order(
         < i_catalog
         < i_acct
         < i_roles
-        < i_holder
         < i_ch_l1
         < i_wx
         < i_ch_l6
@@ -2238,7 +2238,11 @@ async def test_auth_sync_reuses_single_conn_for_user_and_credential_holder_queri
                 user_row_store[uid] = rec
                 cur._row = dict(rec)
             elif sql.startswith("UPDATE users SET"):
-                uid = str(params[-3]) if len(params) >= 3 and params[-1] == ADMIN_A else str(params[-1])
+                uid = (
+                    str(params[-3])
+                    if len(params) >= 3 and isinstance(params[-1], list)
+                    else str(params[-1])
+                )
                 rec = user_row_store[uid]
                 rec["last_login_at"] = now
                 cur._row = dict(rec)
@@ -2272,6 +2276,11 @@ async def test_auth_sync_reuses_single_conn_for_user_and_credential_holder_queri
         create_autospec(removal_state_mod.is_dalton_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
+        creds_mod,
+        "is_dalton_auth_enabled",
+        create_autospec(creds_mod.is_dalton_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
         "src.dalton.auth.resolve_dalton_sync_email",
         create_autospec(
             lambda auth_info, body_email: (body_email, False),
@@ -2284,16 +2293,17 @@ async def test_auth_sync_reuses_single_conn_for_user_and_credential_holder_queri
         create_autospec(roles_mod.maybe_seed_user_role_on_login, return_value=None),
     )
 
-    real_try_resolve = creds_mod.try_resolve_credential_holder_id_async
+    real_check_ids = creds_mod.credential_check_user_ids
 
-    async def _spy_try_resolve(uid: str, *, conn: Any = None):
-        seen_holder_conns.append(conn)
-        return (ADMIN_A, False)
+    def _spy_check_ids(uid: str | None, *, team_owner_id: str | None = None) -> list[str]:
+        result = real_check_ids(uid, team_owner_id=team_owner_id)
+        seen_holder_conns.append(result)
+        return result
 
     monkeypatch.setattr(
         user_db_mod,
-        "try_resolve_credential_holder_id_async",
-        create_autospec(real_try_resolve, side_effect=_spy_try_resolve),
+        "credential_check_user_ids",
+        create_autospec(real_check_ids, side_effect=_spy_check_ids),
     )
     monkeypatch.setattr(
         users_app_mod,
@@ -2310,7 +2320,10 @@ async def test_auth_sync_reuses_single_conn_for_user_and_credential_holder_queri
         auth_info=AuthInfo(user_id=INTERNAL_U, auth_provider="supabase"),
     )
     assert pool_checkouts == 1
-    assert seen_holder_conns == [shared_conn, shared_conn]
+    assert seen_holder_conns == [
+        [INTERNAL_U, creds_mod.TEAM_CREDENTIAL_OWNER_ID],
+        [INTERNAL_U, creds_mod.TEAM_CREDENTIAL_OWNER_ID],
+    ]
 
     # 2. Existing user (/auth/sync -> get_user + update_user): exactly 1 more pool checkout!
     seen_holder_conns.clear()
@@ -2319,4 +2332,37 @@ async def test_auth_sync_reuses_single_conn_for_user_and_credential_holder_queri
         auth_info=AuthInfo(user_id=INTERNAL_U, auth_provider="supabase"),
     )
     assert pool_checkouts == 2
-    assert seen_holder_conns == [shared_conn, shared_conn]
+    assert seen_holder_conns == [
+        [INTERNAL_U, creds_mod.TEAM_CREDENTIAL_OWNER_ID],
+        [INTERNAL_U, creds_mod.TEAM_CREDENTIAL_OWNER_ID],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_two_admins_removing_legacy_credential_holder_with_keep_data_completes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item #4: with two admins (ADMIN_A and ADMIN_B) where ADMIN_B is the legacy
+    dalton_credential_holder row, removing ADMIN_B with keep_data=True completes
+    Phase 1 (mode='transfer_to_admin', no 409) and allows deleting ADMIN_B's users row."""
+    db = Phase1FakeDB()
+    db.seed_standard_team()
+    db.credential_holder = ADMIN_B
+    db.seed_target_assets(ADMIN_B, db.users[ADMIN_B]["email"])
+    _wire_phase1_doubles(monkeypatch, db, supabase_enabled=True)
+
+    row = await phase1_mod.execute_member_removal_phase1(
+        actor_user_id=ADMIN_A,
+        target_user_id=ADMIN_B,
+        keep_data=True,
+        client_ip="127.0.0.1",
+    )
+
+    assert row["target_user_id"] == ADMIN_B
+    assert row["actor_user_id"] == ADMIN_A
+    assert row["mode"] == "transfer_to_admin"
+    assert row["phase"] == "transferring"
+    assert row["step"] == "stop_and_backup"
+    assert ADMIN_B not in db.roles
+    assert ADMIN_A in db.roles
+    assert not any("dalton_credential_holder" in q for q in db.sql_log)

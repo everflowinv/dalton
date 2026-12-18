@@ -247,6 +247,7 @@ async def refuse_custom_model_endpoints(
     # the saver is not the credential holder, refuse endpoint/connection/vertex
     # parameters regardless of HOST_MODE.
     user_id: str | None = None,
+    custom_providers: list | None = None,  # DALTON-HOOK(personal-credentials): caller's merged custom_providers catalog
 ) -> None:
     """Refuse a subscription's model that sets an endpoint or connection, its
     token being for its own provider only, and, in platform mode, a custom
@@ -277,86 +278,25 @@ async def refuse_custom_model_endpoints(
                 status_code=400,
                 detail=f"custom_models[{idx}]: a subscription's model cannot set an endpoint or connection.",
             )
-    # DALTON-HOOK(team-credentials): non-holder members cannot add or modify custom
-    # models carrying endpoint, connection, Vertex, or routing-header parameters while
-    # team sharing is active; verbatim unchanged legacy entries in the same list are
-    # kept here and still refused at runtime.
-    if user_id:
-        from src.dalton.credentials import (
-            find_disallowed_routing_header_keys,
-            find_disallowed_routing_param_keys,
-            uses_shared_team_credential,
-        )
-
-        if uses_shared_team_credential(user_id):
-            saved_entries = {
-                cm.get("name"): cm for cm in stored or [] if isinstance(cm, dict)
-            }
-            for idx, cm in enumerate(custom_models):
-                if not isinstance(cm, dict):
-                    continue
-                name = cm.get("name")
-                if name in saved_entries and saved_entries[name] == cm:
-                    continue
-                bad_keys = sorted(
-                    {
-                        *find_disallowed_routing_param_keys(cm.get("parameters")),
-                        *find_disallowed_routing_header_keys(cm.get("parameters")),
-                    }
-                )
-                if bad_keys:
-                    keys_str = ", ".join(f"parameters.{k}" for k in bad_keys)
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"custom_models[{idx}]: {keys_str} cannot be set while "
-                            "team credential sharing is enabled."
-                        ),
-                    )
-    # DALTON-HOOK(team-model-catalog): check every personal custom model's resolved provider &
-    # resolved base_url (including inherited holder/user saved base_url & parameter URLs)
-    # against all catalog-defined provider variants' bound_base_url.
-    from src.dalton.services.team_model_catalog.transport import (
-        check_custom_model_against_catalog_variants,
-        get_catalog_variant_bound_urls,
-    )
+    # DALTON-HOOK(personal-credentials): enforce per-owner custom model endpoint policy & catalog variant isolation
+    from src.dalton.personal_credentials import enforce_custom_model_endpoints_for_dalton
     from src.llms.llm import LLM as _LLMFactory
 
-    _mc = _LLMFactory.get_model_config()
-    if get_catalog_variant_bound_urls(_mc):
-        saved_base_urls: dict[str, str] = {}
-        if user_id:
-            try:
-                from src.server.database.api_keys import get_user_api_keys
-
-                key_info = await get_user_api_keys(user_id)
-                saved_base_urls = {
-                    str(k): str(v).strip()
-                    for k, v in (key_info.get("base_urls") or {}).items()
-                    if isinstance(v, str) and v.strip()
-                }
-            except Exception:
-                saved_base_urls = {}
-        for _idx, cm in enumerate(custom_models):
-            if not isinstance(cm, dict):
-                continue
-            prov = str(cm.get("provider") or "").strip()
-            inherited_url = saved_base_urls.get(prov)
-            if not inherited_url and prov:
-                parent_prov = _mc.get_parent_provider(prov)
-                inherited_url = saved_base_urls.get(parent_prov)
-            check_custom_model_against_catalog_variants(
-                resolved_provider=prov,
-                resolved_base_url=inherited_url,
-                parameter_urls=egress.parameter_urls(cm.get("parameters")),
-                mc=_mc,
-                model_name=str(cm.get("name") or ""),
-            )
+    personal_checked = await enforce_custom_model_endpoints_for_dalton(
+        custom_models,
+        stored,
+        changed=changed,
+        custom_providers=custom_providers,
+        user_id=user_id,
+        mc=_LLMFactory.get_model_config(),
+    )
 
     if not egress.enforced():
         return
     to_check: list[tuple[int, str]] = []
     for idx, cm in changed:
+        if idx in personal_checked:  # DALTON-HOOK(personal-credentials): already validated once under personal scope
+            continue
         params = cm.get("parameters")
         for key in (*egress.connection_params(params), *egress.vertex_params(params)):
             raise HTTPException(

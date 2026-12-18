@@ -805,12 +805,18 @@ class ChatMuseOpenAI(ChatCodexOpenAI):
         if not self.muse_is_oauth:
             return
         if is_muse_auth_expired_error(exc):
-            uid = self.muse_user_id or get_active_muse_context().get("user_id")
+            active_ctx = get_active_muse_context()
+            uid = self.muse_user_id or active_ctx.get("user_id")
+            cred_uid = (
+                str(self.muse_cred_user_id or active_ctx.get("cred_user_id") or "").strip()
+                or None
+            )
             api_key = self._extract_api_key_str()
             await mark_muse_token_invalid(
                 uid,
                 api_key,
                 reason="invalid_api_key",
+                owner_user_id=cred_uid,
             )
             raise MuseAuthExpiredError(
                 "Muse 凭据已失效（401 invalid_api_key），请重新连接 Muse。",
