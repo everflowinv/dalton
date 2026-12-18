@@ -144,7 +144,7 @@
 
 | 汇总口径 | 读取来源表与函数 | 按谁汇总与去重规则 | 过滤条件 |
 |---|---|---|---|
-| **团队现金花费** | ① `conversation_usages` 经更新后的 `dalton_cash_usd`（按 `reservation_id` 与预留表去重）；② `dalton_llm_journal_attempts` 经 `fetch_journal_cash_today`（`budget.py:1004`） | 按调用方 `user_id`（公司任务按 `COMPANY_SYSTEM_USER_ID`）在部署时区自然日内汇总 | `billing_type <> 'oauth'` 且 `COALESCE(credential_scope, 'team') = 'team'`（含无价格保底） |
+| **团队现金花费** | ① `conversation_usages` 经更新后的 `dalton_cash_usd`（只算模型费用，网页搜索与抓取费用自 d088 起不计入；按 `reservation_id` 与预留表去重）；② `dalton_llm_journal_attempts` 经 `fetch_journal_cash_today`（`budget.py:1004`） | 按调用方 `user_id`（公司任务按 `COMPANY_SYSTEM_USER_ID`）在部署时区自然日内汇总 | `billing_type <> 'oauth'` 且 `COALESCE(credential_scope, 'team') = 'team'`（含无价格保底） |
 | **团队订阅名义花费（#998）** | ① `conversation_usages.token_usage->'per_call_costs'`（`compute_subscription_notional_usd`）；② `dalton_llm_journal_attempts`（`journal_notional_usd`） | 按调用方 `user_id` 汇总 | `billing_type = 'oauth'` 且 `COALESCE(credential_scope, 'team') = 'team'` |
 | **个人 API 花费（个人自限额）** | ① `conversation_usages` 经新增 `dalton_personal_api_usd`；② `dalton_llm_journal_attempts` 个人现金查询 | 按成员本人 `user_id` 在部署时区自然日内汇总 | `billing_type = 'byok'` 且 `credential_scope = 'personal'` 且 `NOT COALESCE(unpriced, FALSE)`（无价格个人调用记 `$0`、跳过保底） |
 | **个人订阅用量** | `conversation_usages` 与 `dalton_llm_journal_attempts` 原样落库 | 按成员本人 `user_id` 记录 Token 与名义费用 | `billing_type = 'oauth'` 且 `credential_scope = 'personal'`，免一切限额 |
