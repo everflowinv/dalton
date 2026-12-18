@@ -841,6 +841,9 @@ async def list_models(response: Response):
         for name, spec in providers_with_capability(CAPABILITY_SEARCH).items()
         if (cap := spec.capability(CAPABILITY_SEARCH)) is not None
     }
+    # DALTON-HOOK(search-providers-configured): only list search providers with a runtime adapter and credentials
+    from src.dalton.web_search_spec import filter_available_search_providers
+    search_providers = filter_available_search_providers(search_providers)
     # DALTON-HOOK(standalone-core): mark text-only models so core setup excludes non-tool models
     # DALTON-HOOK(team-model-catalog): bind catalog billing metadata and annotate tool-calling & price-source
     model_metadata = build_annotated_model_metadata(
