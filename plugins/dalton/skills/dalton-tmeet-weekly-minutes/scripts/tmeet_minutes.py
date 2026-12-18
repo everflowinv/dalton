@@ -34,7 +34,6 @@ _FILE_ID_RE = re.compile(r"^[0-9]{1,32}$")
 _LANG_RE = re.compile(r"^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$")
 _FEISHU_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{8,64}$")
 _FEISHU_URL_RE = re.compile(r"^https://(?:[A-Za-z0-9.-]+\.)?feishu\.cn/\S+$")
-_PATH_LEAKS = ("/Users/", "/private/", "/home/")
 
 
 def workspace_file(workspace: Path, relative: str) -> Path:
@@ -54,13 +53,6 @@ def require_workspace(value: str | None) -> Path:
     if not path.is_dir():
         raise ValueError("workspace not found")
     return path
-
-
-def _public_error(exc: BaseException) -> str:
-    text = str(exc)
-    if any(marker in text for marker in _PATH_LEAKS):
-        return exc.__class__.__name__
-    return text
 
 
 def now_shanghai() -> datetime:
@@ -190,7 +182,7 @@ def _bridge_failure(body: dict[str, Any]) -> dict[str, Any]:
     if status == "not_logged_in":
         return {"ok": False, "status": status, "error": "需要在宿主机重新登录 tmeet"}
     hint = str(body.get("hint") or "").strip()
-    if any(marker in hint for marker in _PATH_LEAKS):
+    if card_io.looks_like_path_leak(hint):
         hint = ""
     if status == "cli_contract_changed":
         hint = hint or "宿主机 tmeet 输出不再是约定结构"
@@ -543,7 +535,7 @@ def cmd_fetch(args: argparse.Namespace) -> dict[str, Any]:
         record_file_id = _require_file_id(str(chosen.get("record_file_id") or ""))
         meeting_date = meeting_date_of(chosen)
     except ValueError as exc:
-        return _stamp_run_id({"ok": False, "error": _public_error(exc)})
+        return _stamp_run_id({"ok": False, "error": card_io.public_error(exc)})
     return _store_meeting(
         workspace,
         config,
@@ -861,7 +853,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = args.func(args)
     except Exception as exc:  # noqa: BLE001 - the CLI reports any failure as one JSON object
-        result = {"ok": False, "error": _public_error(exc)}
+        result = {"ok": False, "error": card_io.public_error(exc)}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

@@ -2649,9 +2649,11 @@ def allowed_db_setting_names() -> frozenset[str]:
     Used to filter persisted ``deployment_settings`` rows during snapshot load and
     ``environment.effective_values()`` (§2.1, §5.2.4). Always retains operator-only
     sandbox platform-secret namespace keys (``DAYTONA_SECRET_NAMESPACE``,
-    ``E2B_SECRET_NAMESPACE``) without exposing them in the web UI or
-    ``writable_field_names()``.
+    ``E2B_SECRET_NAMESPACE``) and ``LOCAL_INSTALL_GROUPS`` without exposing them in
+    the web UI or ``writable_field_names()``.
     """
+    from src.server.services.setup_settings.catalog import INSTALL_GROUPS_SETTING
+
     names = {
         spec.name
         for spec in get_field_specs(include_inactive_llm=True)
@@ -2664,6 +2666,7 @@ def allowed_db_setting_names() -> frozenset[str]:
         names.update(grp.keys)
     names.update(SANDBOX_SECRET_NAMESPACE_KEYS)
     names.update(FIRECRAWL_WEB_POOL_KEYS)
+    names.add(INSTALL_GROUPS_SETTING)
     return frozenset(names)
 
 

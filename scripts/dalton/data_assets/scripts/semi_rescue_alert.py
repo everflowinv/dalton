@@ -2398,7 +2398,6 @@ def build_markdown_compact(cfg, slot, inds, vd, conds, flips, last_hkt, snaps, c
     line1 = "；".join(parts) + "。"
     if nxt:
         line1 += f"下一个关键事件：{nxt['when']} {nxt['short']}（{nxt['tag']}）。"
-    # 注意：feishu_send_card 会丢掉第一个 ### 标题之前的内容，主体每段都要有标题
     L.append("### 结论")
     if vd.get("short_term"):
         moves = vd["market_moves"]

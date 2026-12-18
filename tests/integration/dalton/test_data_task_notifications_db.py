@@ -19,7 +19,6 @@ from pathlib import Path
 import struct
 from typing import Any
 from unittest.mock import create_autospec
-from urllib.parse import urlsplit
 from uuid import uuid4
 import zlib
 
