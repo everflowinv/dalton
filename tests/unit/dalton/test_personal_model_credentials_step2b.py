@@ -277,7 +277,7 @@ async def test_oauth_personal_first_and_team_fallback_on_needs_reauth_and_payers
 
     seen_valid_owners: list[tuple[str, str | None]] = []
 
-    async def _valid_tok(user_id: str, provider: str) -> TokenSet | None:
+    async def _valid_tok(user_id: str, provider: str, *, lasts: Any = None) -> TokenSet | None:
         override = pc_mod.active_oauth_owner_override()
         seen_valid_owners.append((user_id, override))
         owner = override or user_id
@@ -1039,7 +1039,7 @@ async def test_r2_401_rebuild_pins_original_owner_and_muse_401_uses_cred_user_id
     }
     valid_calls: list[tuple[str, str | None]] = []
 
-    async def _valid_tok(user_id: str, provider: str) -> TokenSet | None:
+    async def _valid_tok(user_id: str, provider: str, *, lasts: Any = None) -> TokenSet | None:
         valid_calls.append((user_id, pc_mod.active_oauth_owner_override()))
         return tokens_by_owner.get(pc_mod.active_oauth_owner_override() or user_id)
 
