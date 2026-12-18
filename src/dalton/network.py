@@ -2,7 +2,7 @@
 
 The host proxy runs in fake-IP mode, so inside the backend container DNS
 answers every public host with an address from ``network.fake_ip_cidrs``
-(198.18.0.0/15), which ``ipaddress`` classes as private. A fake-IP says
+(e.g. ``28.0.0.0/8`` or ``198.18.0.0/15``). A fake-IP says
 nothing about where the proxy will connect: the proxy resolves the hostname
 itself. So an exempt address is only half the check; the guard must also look
 up the host's real addresses (DNS-over-HTTPS, past the fake-IP resolver) and
@@ -144,30 +144,6 @@ async def fake_ip_block_reason(
     else:
         return f"Blocked fake-IP literal {host!r}: no hostname to check the real target of", None
     return await real_target_block_reason(host, is_blocked)
-
-
-async def resolve_egress_fake_ip(host: str, original_error: Exception) -> list[str]:
-    """Recheck a host that failed upstream's strict egress check through
-    ``guarded_fetch.resolve_guarded_ips`` (the single public+fake-IP resolver).
-
-    When no ``network.fake_ip_cidrs`` are configured (e.g. standalone core),
-    re-raises ``original_error`` immediately with no extra lookup.
-    """
-    if not get_fake_ip_networks():
-        raise original_error
-    from src.utils.egress_guard import EgressBlockedError, EgressResolutionError
-    from src.utils.guarded_fetch import (
-        BlockedAddressError,
-        UnresolvableHost,
-        resolve_guarded_ips,
-    )
-
-    try:
-        return await resolve_guarded_ips(host, log_refusal=False)
-    except UnresolvableHost as exc:
-        raise EgressResolutionError(str(exc)) from exc
-    except BlockedAddressError as exc:
-        raise EgressBlockedError(f"{original_error} ({exc})") from None
 
 
 async def allow_fake_ip_url(url: str) -> bool:
@@ -354,6 +330,7 @@ async def resolve_verified_public_ips_async(
     *,
     port: int = 443,
     executor: Any = None,
+    resolver: Callable[..., Any] | None = None,
 ) -> tuple[bool, list[str]]:
     """Single shared public+fake-IP resolver (async) reusing upstream ``egress_guard.resolve_public_ips``.
 
@@ -361,6 +338,27 @@ async def resolve_verified_public_ips_async(
     on DNS lookup failure or ``EgressBlockedError`` on any private/reserved address.
     """
     from src.utils import egress_guard
+
+    if resolver is not None:
+        # ``resolver`` is upstream's strict lookup: its answer and its refusals
+        # stand, except that a configured fake-IP in either is rechecked here.
+        try:
+            addresses = await resolver(host, port=port)
+        except egress_guard.EgressBlockedError as strict:
+            if isinstance(strict, egress_guard.EgressResolutionError) or not get_fake_ip_networks():
+                raise
+            try:
+                return await resolve_verified_public_ips_async(host, port=port, executor=executor)
+            except egress_guard.EgressResolutionError:
+                raise
+            except egress_guard.EgressBlockedError as exc:
+                raise egress_guard.EgressBlockedError(f"{strict} ({exc})") from None
+        reason, real_ips = await fake_ip_block_reason(host, addresses, is_blocked_public_ip)
+        if reason:
+            raise egress_guard.EgressBlockedError(reason)
+        if real_ips is not None:
+            return True, list(dict.fromkeys(real_ips))
+        return False, list(dict.fromkeys(addresses))
 
     _reject_localhost(host)
     addresses = await egress_guard.resolve_public_ips(

@@ -202,7 +202,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 
 - **为什么关**：合并上游 `#831` 后，Dalton 默认关闭云计算机内置浏览器功能，原因有三项：
   1. **直播流需走预览代理**：沙箱端口只绑定宿主机 `127.0.0.1`（`DALTON-HOOK(sandbox-port-bind)`），远程用户经独立的 HTTPS 预览域访问。普通应用预览已通过第 5.1 节的预览入口提供；浏览器直播流接入同一入口是下面「开之前要补哪些事」第 3 项；
-  2. **网络隔离与权限边界不足**：内置出站代理 `browser_runtime/proxy.py` 未拦截私网/兄弟容器网段且会被宿主机 Fake-IP（`198.18.0.0/15`）绕过；每台计算机共用一个 Chrome 实例且 `relay.py` 无服务端控制租约校验，存在共享串屏、越权操控及权限撤回后未断开存量连接的风险；
+  2. **网络隔离与权限边界不足**：内置出站代理 `browser_runtime/proxy.py` 未拦截私网/兄弟容器网段且会被宿主机 Fake-IP（`28.0.0.0/8`、`198.18.0.0/15`）绕过；每台计算机共用一个 Chrome 实例且 `relay.py` 无服务端控制租约校验，存在共享串屏、越权操控及权限撤回后未断开存量连接的风险；
   3. **宿主机内存与容器资源受限**：Mac Colima VM 内存余量有限、容器未配置 `/dev/shm` 扩容且缺少跨容器浏览器并发总量限制。
   - 当前通过三层总闸保持关闭：`config.dalton.yaml` 设置 `features.browser.enabled: false`（隐藏设置页开关、模型 `browser` 技能与前端 Browser 入口，使 `browser-*` 接口返回 `unavailable`），`DALTON-HOOK(browser-kill-switch)` 同步跳过沙箱侧 `browser_runtime` / `agent-browser` 包装器上传、画质同步与画质接口，且 `src/harness/core/sandbox/providers/_docker_image.py:ensure_image` 按 `is_feature_enabled_system("browser")` 决定构建参数（Everflow 的 `config.dalton.yaml` 与独立核心的 `config.core.yaml` 均将 `features.browser.enabled` 设为 `false`，因此自动传入 `INSTALL_AGENT_BROWSER=0`）。`Dockerfile.sandbox` 保持上游默认 `ARG INSTALL_AGENT_BROWSER=1`；Dalton 常规部署（`deploy_main.sh`、`docker_build_backend.sh`、`docker-compose.dalton.yml`）不重建沙箱镜像，**如后续手工重建 `langalpha-sandbox:latest` 且浏览器仍保持关闭，必须显式传入 `--build-arg INSTALL_AGENT_BROWSER=0`**（`docker build --build-arg INSTALL_AGENT_BROWSER=0 -f Dockerfile.sandbox -t langalpha-sandbox:latest .`）。现有 Playwright、Scrapling 与普通应用预览保持不受影响。
 - **开之前要补哪些事**：

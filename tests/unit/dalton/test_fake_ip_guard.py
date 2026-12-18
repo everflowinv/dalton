@@ -32,7 +32,10 @@ def unconfigured(monkeypatch):
 
 def test_shipped_config_lists_fake_ip_range():
     dalton_settings.get_dalton_config.cache_clear()
-    assert dalton_settings.get_dalton_config().network.fake_ip_cidrs == ["198.18.0.0/15"]
+    assert dalton_settings.get_dalton_config().network.fake_ip_cidrs == [
+        "28.0.0.0/8",
+        "198.18.0.0/15",
+    ]
 
 
 @pytest.mark.parametrize("ip", ["198.18.1.238", "198.18.4.174", "198.19.255.1"])
@@ -742,8 +745,8 @@ async def test_all_three_dialers_call_the_same_resolve_guarded_ips(
     configured, resolvers, monkeypatch
 ):
     """Decision 3: Tier 1 (guarded_fetch), loopback forward proxy (egress_proxy),
-    and the independent crawler worker all call the single shared resolver
-    ``src.utils.guarded_fetch.resolve_guarded_ips``."""
+    and the independent crawler worker all share the single fake-IP DoH check
+    ``src.dalton.network.fake_ip_block_reason``."""
     from contextlib import asynccontextmanager
 
     from harness.core.sandbox.browser_runtime import proxy_wire
@@ -751,7 +754,6 @@ async def test_all_three_dialers_call_the_same_resolve_guarded_ips(
     from src.dalton.crawl_service import worker as crawl_worker
     from src.tools.web.inhouse import egress_proxy as proxy_mod
     from src.tools.web.inhouse.egress_proxy import EgressProxy
-    from src.utils import guarded_fetch
 
     dns_map = {
         "tier1.sec.gov": ["198.18.1.1"],
@@ -808,10 +810,10 @@ async def test_all_three_dialers_call_the_same_resolve_guarded_ips(
             return_value=httpx.Response(200, content=b"ok"),
         ),
         patch.object(
-            guarded_fetch,
-            "resolve_guarded_ips",
-            wraps=guarded_fetch.resolve_guarded_ips,
-        ) as shared_resolver,
+            dalton_network,
+            "fake_ip_block_reason",
+            wraps=dalton_network.fake_ip_block_reason,
+        ) as shared_check,
     ):
         # 1) Tier 1 guarded_fetch
         await GuardedAsyncTransport().handle_async_request(
@@ -825,7 +827,290 @@ async def test_all_three_dialers_call_the_same_resolve_guarded_ips(
         )
         assert res["ok"] is True
 
-    called_hosts = [call.args[0] for call in shared_resolver.await_args_list]
+    called_hosts = [call.args[0] for call in shared_check.await_args_list]
     assert "tier1.sec.gov" in called_hosts
     assert "proxy.sec.gov" in called_hosts
     assert "worker.sec.gov" in called_hosts
+
+
+@pytest.fixture
+def configured_28(monkeypatch):
+    nets = (ipaddress.ip_network("28.0.0.0/8"), ipaddress.ip_network("198.18.0.0/15"))
+    monkeypatch.setattr("src.dalton.network.get_fake_ip_networks", lambda: nets)
+
+
+@pytest.mark.asyncio
+async def test_28_range_fake_ip_triggers_doh_and_blocks_private_real_ip(configured_28, resolvers):
+    """28.0.0.0/8 is global to stdlib ``ipaddress``; configured as fake-IP it must
+    still run DoH, dial the verified real public IP, and block private real IPs."""
+    dialed: list[str] = []
+
+    async def fake_send(self, request):  # noqa: ANN001
+        dialed.append(request.url.host)
+        return httpx.Response(200, content=b"ok", request=request)
+
+    doh_pub = _doh({(R1, "A"): ["93.184.216.34"], (R1, "AAAA"): []})
+    with (
+        patch("src.utils.guarded_fetch._resolve", autospec=True, return_value=["28.0.15.227"]),
+        patch.object(dalton_network, "doh_query", doh_pub),
+        patch.object(httpx.AsyncHTTPTransport, "handle_async_request", autospec=True, side_effect=fake_send),
+    ):
+        resp = await GuardedAsyncTransport().handle_async_request(
+            httpx.Request("GET", "https://example.com/")
+        )
+    assert resp.status_code == 200
+    assert dialed == ["93.184.216.34"]
+    assert [c.args[3] for c in doh_pub.await_args_list] == ["A", "AAAA"]
+
+    doh_priv = _doh({(R1, "A"): ["127.0.0.1"], (R1, "AAAA"): []})
+    with (
+        patch("src.utils.guarded_fetch._resolve", autospec=True, return_value=["28.0.65.126"]),
+        patch.object(dalton_network, "doh_query", doh_priv),
+    ):
+        with pytest.raises(BlockedAddressError, match="real address 127.0.0.1"):
+            await GuardedAsyncTransport().handle_async_request(
+                httpx.Request("GET", "https://rebind.example/")
+            )
+
+    with patch("src.utils.guarded_fetch._resolve", autospec=True, return_value=["28.0.15.227"]):
+        with pytest.raises(BlockedAddressError, match="fake-IP literal"):
+            await GuardedAsyncTransport().handle_async_request(
+                httpx.Request("GET", "http://28.0.15.227/")
+            )
+
+
+@pytest.mark.asyncio
+async def test_egress_proxy_28_fake_ip_runs_doh_allows_public_and_blocks_private(
+    configured_28, resolvers, monkeypatch
+):
+    """egress_proxy verifies 28.x answers via DoH in a single lookup: public real IP
+    is dialed directly, private real IP is refused, DNS failure returns 502, and
+    upstream's ``resolve_public_ips`` seam keeps working."""
+    import socket
+
+    from harness.core.sandbox.browser_runtime import proxy_wire
+    from src.tools.web.inhouse import egress_proxy as proxy_mod
+    from src.tools.web.inhouse.egress_proxy import EgressProxy
+    from src.utils.egress_guard import EgressBlockedError, EgressResolutionError
+
+    dns_map = {
+        "example.com": ["28.0.15.227"],
+        "rebind.example": ["28.0.65.126"],
+    }
+    gai_mock = create_autospec(socket.getaddrinfo, side_effect=_fake_getaddrinfo(dns_map))
+    monkeypatch.setattr("socket.getaddrinfo", gai_mock)
+
+    async def doh_per_host(client, resolver, host, rtype):
+        if rtype == "AAAA":
+            return []
+        if host == "example.com":
+            return ["93.184.216.34"]
+        if host == "rebind.example":
+            return ["127.0.0.1"]
+        return []
+
+    doh = create_autospec(dalton_network.doh_query, side_effect=doh_per_host)
+    fake_streams = (object(), object())
+    dial_mock = create_autospec(proxy_wire.dial, return_value=fake_streams)
+
+    with (
+        patch.object(dalton_network, "doh_query", doh),
+        patch.object(proxy_wire, "dial", dial_mock),
+    ):
+        p_pub = EgressProxy()
+        assert await p_pub._connect("example.com", 443) is fake_streams
+        assert p_pub.refusal is None
+        assert gai_mock.call_count == 1
+        dial_mock.assert_awaited_once_with(["93.184.216.34"], 443)
+
+        p_priv = EgressProxy()
+        assert await p_priv._connect("rebind.example", 443) == b"403 Forbidden"
+        assert isinstance(p_priv.refusal, EgressBlockedError)
+        assert dial_mock.await_count == 1
+
+        p_nx = EgressProxy()
+        assert await p_nx._connect("nxdomain.invalid", 443) == b"502 Bad Gateway"
+        assert isinstance(p_nx.failure, EgressResolutionError)
+
+        # Upstream test_egress_proxy seam: overriding proxy_mod.resolve_public_ips
+        # for ``public.test`` -> loopback still dials through without refusal.
+        async def _public_test_resolve(host, **kwargs):
+            return ["127.0.0.1"]
+
+        with patch.object(
+            proxy_mod,
+            "resolve_public_ips",
+            create_autospec(proxy_mod.resolve_public_ips, side_effect=_public_test_resolve),
+        ):
+            p_seam = EgressProxy()
+            assert await p_seam._connect("public.test", 8080) is fake_streams
+            assert dial_mock.await_args_list[-1].args == (["127.0.0.1"], 8080)
+
+
+@pytest.mark.asyncio
+async def test_scrapling_tier1_28_fake_ip_refused_by_proxy_and_public_dials_real(
+    configured_28, resolvers, monkeypatch
+):
+    """ScraplingCrawler._tier1_fetch delegates 28.x fake-IP verification to egress_proxy:
+    private real IP is refused by the proxy and surfaced as EgressBlockedError;
+    public real IP dials the verified real IP."""
+    import socket
+    from contextlib import asynccontextmanager
+
+    from harness.core.sandbox.browser_runtime import proxy_wire
+    from src.tools.web.inhouse import scrapling_crawler as crawler_mod
+    from src.tools.web.inhouse.egress_proxy import EgressProxy
+    from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler
+    from src.utils.egress_guard import EgressBlockedError
+
+    dns_map = {
+        "example.com": ["28.0.15.227"],
+        "rebind.example": ["28.0.65.126"],
+    }
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(socket.getaddrinfo, side_effect=_fake_getaddrinfo(dns_map)),
+    )
+
+    async def doh_per_host(client, resolver, host, rtype):
+        if rtype == "AAAA":
+            return []
+        if host == "example.com":
+            return ["93.184.216.34"]
+        if host == "rebind.example":
+            return ["127.0.0.1"]
+        return []
+
+    doh = create_autospec(dalton_network.doh_query, side_effect=doh_per_host)
+    fake_streams = (object(), object())
+    dial_mock = create_autospec(proxy_wire.dial, return_value=fake_streams)
+    active_proxies: list[EgressProxy] = []
+
+    @asynccontextmanager
+    async def fake_egress_proxy():
+        proxy = EgressProxy()
+        proxy.url = "http://127.0.0.1:43212"
+        active_proxies.append(proxy)
+        yield proxy
+
+    good_html = "<html><body>" + "<p>Public content</p>" * 20 + "</body></html>"
+
+    async def fake_fetch_fast(url, *, timeout_s=15.0, proxy=None):
+        assert proxy == "http://127.0.0.1:43212"
+        host = httpx.URL(url).host
+        res = await active_proxies[-1]._connect(host, 443)
+        if res == b"403 Forbidden":
+            raise RuntimeError("CONNECT tunnel failed, response 403")
+        assert res is fake_streams
+        return object(), good_html, 200
+
+    fetch_fast_mock = create_autospec(crawler_mod.fetch_fast, side_effect=fake_fetch_fast)
+    crawler = ScraplingCrawler()
+
+    with (
+        patch.object(dalton_network, "doh_query", doh),
+        patch.object(proxy_wire, "dial", dial_mock),
+        patch.object(crawler_mod, "egress_proxy", fake_egress_proxy),
+        patch.object(crawler_mod, "fetch_fast", fetch_fast_mock),
+    ):
+        with pytest.raises(EgressBlockedError):
+            await crawler._tier1_fetch("https://rebind.example/secret")
+        dial_mock.assert_not_awaited()
+
+        _page, html_body, status = await crawler._tier1_fetch("https://example.com/page")
+        assert status == 200
+        assert html_body == good_html
+        dial_mock.assert_awaited_once_with(["93.184.216.34"], 443)
+
+
+@pytest.mark.asyncio
+async def test_crawl_worker_28_fake_ip_refused_by_proxy_and_public_dials_real(
+    configured_28, resolvers, monkeypatch
+):
+    """Independent crawl service worker delegates 28.x fake-IP verification to
+    egress_proxy: private real IP is refused via proxy.refusal (EgressBlockedError);
+    public real IP dials the verified real IP."""
+    import socket
+    from contextlib import asynccontextmanager
+
+    from harness.core.sandbox.browser_runtime import proxy_wire
+    from mcp_servers import _browser
+    from src.dalton.crawl_service import worker as crawl_worker
+    from src.tools.web.inhouse import egress_proxy as proxy_mod
+    from src.tools.web.inhouse.egress_proxy import EgressProxy
+    from src.utils.egress_guard import EgressBlockedError
+
+    dns_map = {
+        "example.com": ["28.0.15.227"],
+        "rebind.example": ["28.0.65.126"],
+    }
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(socket.getaddrinfo, side_effect=_fake_getaddrinfo(dns_map)),
+    )
+
+    async def doh_per_host(client, resolver, host, rtype):
+        if rtype == "AAAA":
+            return []
+        if host == "example.com":
+            return ["93.184.216.34"]
+        if host == "rebind.example":
+            return ["127.0.0.1"]
+        return []
+
+    doh = create_autospec(dalton_network.doh_query, side_effect=doh_per_host)
+    fake_streams = (object(), object())
+    dial_mock = create_autospec(proxy_wire.dial, return_value=fake_streams)
+    active_proxies: list[EgressProxy] = []
+
+    @asynccontextmanager
+    async def fake_egress_proxy():
+        proxy = EgressProxy()
+        proxy.url = "http://127.0.0.1:43213"
+        active_proxies.append(proxy)
+        yield proxy
+
+    async def fetch_via_proxy(session, url, **kwargs):
+        host = httpx.URL(url).host
+        res = await active_proxies[-1]._connect(host, 443)
+        if res == b"403 Forbidden":
+            return type("_Err", (), {"url": "chrome-error://chromewebdata/"})(), "", 403
+        assert res is fake_streams
+        page = type(
+            "_P",
+            (),
+            {
+                "status": 200,
+                "url": url,
+                "encoding": "utf-8",
+                "headers": {"content-type": "text/html"},
+                "body": b"<html><title>OK</title><body>" + b"x" * 300 + b"</body></html>",
+                "css": lambda self, _s: type("_N", (), {"get": lambda self: "OK"})(),
+            },
+        )()
+        return page, page.body.decode(), 200
+
+    make_sess_mock = create_autospec(_browser.make_session, return_value="session")
+
+    with (
+        patch.object(dalton_network, "doh_query", doh),
+        patch.object(proxy_wire, "dial", dial_mock),
+        patch.object(proxy_mod, "egress_proxy", fake_egress_proxy),
+        patch.object(_browser, "make_session", make_sess_mock),
+        patch.object(
+            _browser,
+            "fetch_with_session",
+            create_autospec(_browser.fetch_with_session, side_effect=fetch_via_proxy),
+        ),
+    ):
+        with pytest.raises(EgressBlockedError):
+            await crawl_worker._fetch(
+                {"url": "https://rebind.example/secret", "tier": "browser", "timeout_ms": 5000}
+            )
+        dial_mock.assert_not_awaited()
+
+        out = await crawl_worker._fetch(
+            {"url": "https://example.com/page", "tier": "browser", "timeout_ms": 5000}
+        )
+        assert out["ok"] is True
+        dial_mock.assert_awaited_once_with(["93.184.216.34"], 443)

@@ -324,7 +324,7 @@ class TestCoreAndEverflowOverlayParity:
         assert agent_dalton["search_api"] == "serper"
         assert agent_dalton["llm"]["name"] == "claude-opus-5-5-oauth"
         assert dalton_cfg_dalton.artifact_publishing.enabled is False
-        assert dalton_cfg_dalton.network.fake_ip_cidrs == ["198.18.0.0/15"]
+        assert dalton_cfg_dalton.network.fake_ip_cidrs == ["28.0.0.0/8", "198.18.0.0/15"]
         assert dalton_cfg_dalton.timezone == "Asia/Shanghai"
         assert role_cfg_dalton["llm"]["name"] == "claude-opus-5-5-oauth"
 
