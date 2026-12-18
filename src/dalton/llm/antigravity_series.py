@@ -30,6 +30,7 @@ ANTIGRAVITY_VENDOR_PREFIXES: tuple[tuple[str, str], ...] = (
 ANTIGRAVITY_SERIES_DEFAULT_EFFORTS: dict[str, str] = {
     "gemini-4-neon": "high",
     "gemini-4-hydrogen": "high",
+    "gemini-helium": "high",
     "gemini-4-carbon": "medium",
 }
 FALLBACK_SERIES_DEFAULT_EFFORT = "medium"

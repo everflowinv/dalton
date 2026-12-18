@@ -61,12 +61,14 @@ class TestResolveSeriesDefaultEffort:
         assert ANTIGRAVITY_SERIES_DEFAULT_EFFORTS == {
             "gemini-4-neon": "high",
             "gemini-4-hydrogen": "high",
+            "gemini-helium": "high",
             "gemini-4-carbon": "medium",
         }
         assert FALLBACK_SERIES_DEFAULT_EFFORT == "medium"
 
         assert resolve_series_default_effort("gemini-4-neon", ["low", "medium", "high", "xhigh"]) == "high"
         assert resolve_series_default_effort("gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]) == "high"
+        assert resolve_series_default_effort("gemini-helium", ["low", "medium", "high", "xhigh"]) == "high"
         assert resolve_series_default_effort("gemini-4-carbon", ["low", "medium", "high"]) == "medium"
         assert resolve_series_default_effort("claude-opus-5-5", ["low", "medium", "high"]) == "medium"
 
@@ -103,6 +105,7 @@ class TestBuildAntigravitySeriesCatalog:
         assert list(by_id.keys()) == [
             "antigravity-oauth:gemini-4-carbon",
             "antigravity-oauth:gemini-4-hydrogen",
+            "antigravity-oauth:gemini-helium",
             "antigravity-oauth:gemini-4-neon",
             "antigravity-oauth:claude-opus-5-5",
             "antigravity-oauth:claude-sonnet-5-5",
@@ -127,6 +130,10 @@ class TestBuildAntigravitySeriesCatalog:
             },
         }
         assert by_id["antigravity-oauth:gemini-4-hydrogen"]["default_model"] == "gemini-4-hydrogen-high-oauth"
+        assert by_id["antigravity-oauth:gemini-helium"]["display_name"] == "Gemini Helium"
+        assert by_id["antigravity-oauth:gemini-helium"]["default_effort"] == "high"
+        assert by_id["antigravity-oauth:gemini-helium"]["default_model"] == "gemini-helium-high-oauth"
+        assert by_id["antigravity-oauth:gemini-helium"]["efforts"] == ["low", "medium", "high", "xhigh"]
         assert by_id["antigravity-oauth:gemini-4-carbon"]["default_model"] == "gemini-4-carbon-medium-oauth"
         assert by_id["antigravity-oauth:claude-opus-5-5"]["display_name"] == "Claude Opus 5.5"
         assert by_id["antigravity-oauth:claude-opus-5-5"]["default_model"] == "claude-opus-5-5-medium-oauth"
@@ -218,7 +225,7 @@ async def test_models_endpoint_exposes_antigravity_series_and_keeps_legacy_keys(
     assert resp.status_code == 200
     body = resp.json()
     assert "antigravity_series" in body
-    assert len(body["antigravity_series"]) == 5
+    assert len(body["antigravity_series"]) == 6
 
     neon = next(s for s in body["antigravity_series"] if s["series_id"] == "antigravity-oauth:gemini-4-neon")
     assert neon["default_effort"] == "high"

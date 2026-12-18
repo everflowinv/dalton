@@ -39,6 +39,7 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/antigravity_series.py", "-oauth"): "Catalog key suffix stripped before parsing the effort",
     ("llm/antigravity_series.py", "gemini-4-neon"): "User-confirmed series default effort table (single config point)",
     ("llm/antigravity_series.py", "gemini-4-hydrogen"): "User-confirmed series default effort table (single config point)",
+    ("llm/antigravity_series.py", "gemini-helium"): "Series default effort table (single config point); same default as Hydrogen",
     ("llm/antigravity_series.py", "gemini-4-carbon"): "User-confirmed series default effort table (single config point)",
     ("llm/antigravity_series.py", "gemini-4-argon"): "Retired Antigravity series prefix retained solely for historical usage aggregation",
     ("llm/antigravity_series.py", "gpt-oss-120b"): "Retired Antigravity series prefix retained solely for historical usage aggregation",

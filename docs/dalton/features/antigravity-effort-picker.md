@@ -9,15 +9,17 @@
   - 集中默认强度映射 `ANTIGRAVITY_SERIES_DEFAULT_EFFORTS`（支持在 `src/dalton/dalton.yaml` 下通过 `llm.antigravity_series_default_efforts` 覆盖同名系列）：
     - `gemini-4-neon`: `high`
     - `gemini-4-hydrogen`: `high`（注意：后台模型槽位及新用户引导中的后台模型优先选取低档 `low`，低档不可选时使用该系列最低可用档）
+    - `gemini-helium`: `high`（与 Hydrogen 相同）
     - `gemini-4-carbon`: `medium`
     - 其他经 Antigravity 的系列回退 `FALLBACK_SERIES_DEFAULT_EFFORT = "medium"`。
   - 若配置的默认档不在当前可用档位内，`resolve_series_default_effort` 按 `REASONING_LEVELS` 阶梯向下裁剪（低于下限时取最低可用档）。
-- **目录聚合与公开接口**：`build_antigravity_series_catalog` 遍历合并后目录中 `provider == "antigravity-oauth"` 且非隐藏（`visible is not False`）、非退役（`retired` 为假）的条目，当前 `src/dalton/llm/native_overlay.json` 共 18 行（17 行可见，1 行隐藏的 `gemini-2.5-pro-oauth`），聚合成 5 个可见系列：
+- **目录聚合与公开接口**：`build_antigravity_series_catalog` 遍历合并后目录中 `provider == "antigravity-oauth"` 且非隐藏（`visible is not False`）、非退役（`retired` 为假）的条目，当前 `src/dalton/llm/native_overlay.json` 共 22 行（21 行可见，1 行隐藏的 `gemini-2.5-pro-oauth`），聚合成 6 个可见系列：
 
 | 系列标识（`series_id`，仅用于分组） | 展示名（`display_name`） | 可选强度（`efforts`） | 系列默认强度 | 默认模型键（`default_model`） |
 |---|---|---|---|---|
 | `antigravity-oauth:gemini-4-neon` | `Gemini 4 Neon` | `low` / `medium` / `high` / `xhigh` | `high` | `gemini-4-neon-high-oauth` |
 | `antigravity-oauth:gemini-4-hydrogen` | `Gemini 4 Hydrogen` | `low` / `medium` / `high` / `xhigh` | `high` | `gemini-4-hydrogen-high-oauth` |
+| `antigravity-oauth:gemini-helium` | `Gemini Helium` | `low` / `medium` / `high` / `xhigh` | `high` | `gemini-helium-high-oauth` |
 | `antigravity-oauth:gemini-4-carbon` | `Gemini 4 Carbon` | `low` / `medium` / `high` | `medium` | `gemini-4-carbon-medium-oauth` |
 | `antigravity-oauth:claude-opus-5-5` | `Claude Opus 5.5` | `low` / `medium` / `high` | `medium` | `claude-opus-5-5-medium-oauth` |
 | `antigravity-oauth:claude-sonnet-5-5` | `Claude Sonnet 5.5` | `low` / `medium` / `high` | `medium` | `claude-sonnet-5-5-medium-oauth` |

@@ -46,8 +46,8 @@ def test_native_overlay_does_not_collide_with_upstream():
     # gpt-6.3-astra{,-oauth} graduated into upstream; gemini-4-neon-{low,medium,high,xhigh}-oauth
     # added; gemini-3.8-flash-{low,medium,high}-oauth, gemini-3-flash-oauth, grok-4.3-oauth,
     # gemini-4-argon-{low,medium,high}-oauth, and gpt-oss-120b-medium-oauth removed;
-    # glm-5.4-plan and glm-5.4 added (31).
-    assert len(native_models) == 31
+    # glm-5.4-plan, glm-5.4, gemini-helium, and gemini-helium-{low,medium,high,xhigh}-oauth added (36).
+    assert len(native_models) == 36
     overlap = set(native_models) & set(upstream_models)
     # The Grok subscription keys are Dalton's pinned routes: upstream grew
     # same-named entries on its own grok-oauth (api.x.ai) line, and the
@@ -1860,8 +1860,171 @@ def test_antigravity_xhigh_is_a_thinking_level_and_derives_from_the_model_id():
 
     assert _normalize_thinking_level("xhigh") == "XHIGH"
     assert _derive_thinking_level("gemini-4-hydrogen-xhigh") == "XHIGH"
+    assert _derive_thinking_level("gemini-helium-xhigh") == "XHIGH"
     assert _derive_thinking_level("gemini-4-neon-high") == "HIGH"
     assert _normalize_thinking_level("max") is None
+
+
+def test_gemini_helium_api_and_antigravity_overlay_and_official_notional_price(monkeypatch):
+    """Gemini Helium defines both the Gemini API model (`gemini-helium`) and four Antigravity
+    OAuth tiers (`gemini-helium-*-oauth`) referencing `gemini-helium`'s official pricing."""
+    from src.dalton.llm.antigravity_series import format_effort_display_label
+    from src.dalton.llm.notional_pricing import resolve_notional_card
+    from src.dalton.llm.overlay import _filter_generic_overlay
+    from src.dalton.llm.role_policy import family_of, is_text_only
+    from src.utils.tracking.core import calculate_cost_from_per_call_records
+
+    monkeypatch.setattr(LLM, "_model_config", None)
+    mc = LLM.get_model_config()
+    meta = load_dalton_meta()
+    listed = dict(mc.listed_models())
+    catalog = mc.get_model_metadata()
+
+    # 1) Direct Gemini API entry via overlay (without touching upstream models.json / providers.json)
+    assert "gemini-helium" in listed
+    api_entry = mc.get_model_config("gemini-helium")
+    assert api_entry["provider"] == "gemini"
+    assert api_entry["model_id"] == "gemini-helium"
+    assert api_entry["display_name"] == "Gemini Helium"
+    assert api_entry["context"] == 1_048_576
+    assert api_entry["parameters"]["max_tokens"] == 65536
+    assert api_entry["compaction_profile"] == "expansive"
+    assert api_entry["reasoning"] == {
+        "efforts": ["low", "medium", "high", "xhigh"],
+        "default": "medium",
+        "write": "parameters.thinking_level",
+    }
+    assert mc.get_input_modalities("gemini-helium") == ["text", "image", "pdf", "video"]
+    assert meta["gemini-helium"] == {
+        "family": "google-gemini",
+        "billing": "cash",
+        "tool_calling": True,
+    }
+    helium_cash = find_model_pricing("gemini-helium", provider="gemini")
+    assert helium_cash is not None
+    assert float(helium_cash["input"]) == pytest.approx(1.5)
+    assert float(helium_cash["output"]) == pytest.approx(7.5)
+    assert float(helium_cash["cached_input"]) == pytest.approx(0.075)
+
+    generic = _filter_generic_overlay(load_overlay_data(NATIVE_OVERLAY_PATH) or {})
+    assert "gemini-helium" in generic["models"]
+    assert any(e["id"] == "gemini-helium" for e in generic["providers"]["models"]["gemini"])
+
+    # 2) Four Antigravity OAuth tiers referencing gemini-helium
+    for effort in ("low", "medium", "high", "xhigh"):
+        key = f"gemini-helium-{effort}-oauth"
+        model_id = f"gemini-helium-{effort}"
+        assert key in listed
+        entry = mc.get_model_config(key)
+        assert entry["provider"] == "antigravity-oauth"
+        assert entry["model_id"] == model_id
+        assert entry["context"] == 1_048_576
+        assert entry["compaction_profile"] == "expansive"
+        assert entry["parameters"]["max_output_tokens"] == 262144
+        assert entry["reasoning"] == {
+            "efforts": [effort],
+            "default": effort,
+            "write": "parameters.thinking_level",
+        }
+        assert mc.get_input_modalities(key) == ["text", "image", "pdf", "video"]
+        assert catalog[key].get("display_name") == (
+            f"Gemini Helium · {format_effort_display_label(effort)}"
+        )
+        assert family_of(key) == "google-gemini"
+        assert is_text_only(key) is False
+        assert meta[key] == {
+            "family": "google-gemini",
+            "billing": "subscription",
+            "notional_ref": "gemini-helium",
+            "tool_calling": True,
+        }
+        assert resolve_notional_card(key) == {
+            "input": 1.5,
+            "output": 7.5,
+            "cached_input": 0.075,
+        }
+
+        client = LLM(key, api_key="fake-ag-token").get_llm()
+        assert isinstance(client, ChatAntigravity)
+        assert client.model == model_id
+        assert client.thinking_level == effort
+        payload = client._build_payload([HumanMessage(content="ping")])
+        assert payload["model"] == model_id
+        assert payload["request"]["generationConfig"]["thinkingConfig"] == {
+            "includeThoughts": True,
+            "thinkingLevel": effort.upper(),
+        }
+
+        billed = calculate_cost_from_per_call_records(
+            [
+                {
+                    "model_name": key,
+                    "pricing_model_id": client.metadata["pricing_model_id"],
+                    "pricing_provider": client.metadata["pricing_provider"],
+                    "billing_type": client.metadata["billing_type"],
+                    "usage": {
+                        "input_tokens": 2_000_000,
+                        "output_tokens": 1_000_000,
+                        "cached_tokens": 1_000_000,
+                    },
+                }
+            ]
+        )
+        assert billed["total_cost"] == 0.0
+        assert billed["notional_cost"] == pytest.approx(1.5 + 7.5 + 0.075)
+
+
+def test_gemini_helium_direct_api_xhigh_request_sends_xhigh_and_limits(monkeypatch, recwarn):
+    """Direct Gemini API `gemini-helium` sends `XHIGH` without downgrade warnings and exposes
+    its verified 1,048,576 input / 65,536 output limits on both profile and outgoing request."""
+    import asyncio
+    from unittest.mock import patch
+
+    import aiohttp
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    monkeypatch.setattr(LLM, "_model_config", None)
+    client = LLM("gemini-helium", api_key="fake-gemini-key", reasoning_effort="xhigh").get_llm()
+    assert isinstance(client, ChatGoogleGenerativeAI)
+    assert client.max_output_tokens == 65536
+    assert client.profile["max_input_tokens"] == 1_048_576
+    assert client.profile["max_output_tokens"] == 65536
+    assert client.profile["reasoning_effort_levels"] == ["low", "medium", "high", "xhigh"]
+
+    prepared = client._prepare_request([HumanMessage(content="ping")])
+    assert prepared["model"] == "gemini-helium"
+    assert prepared["config"].max_output_tokens == 65536
+    assert prepared["config"].thinking_config.include_thoughts is True
+    assert prepared["config"].thinking_config.thinking_level.value == "XHIGH"
+
+    captured_bodies: list[dict[str, Any]] = []
+
+    class _Captured(Exception):
+        pass
+
+    async def _capture_request(self: Any, method: str, url: Any, **kwargs: Any) -> Any:
+        raw = kwargs.get("json") if kwargs.get("json") is not None else kwargs.get("data")
+        if isinstance(raw, (bytes, bytearray)):
+            captured_bodies.append(json.loads(raw.decode("utf-8")))
+        elif isinstance(raw, str):
+            captured_bodies.append(json.loads(raw))
+        elif isinstance(raw, dict):
+            captured_bodies.append(raw)
+        raise _Captured
+
+    with patch.object(aiohttp.ClientSession, "_request", autospec=True, side_effect=_capture_request):
+        with pytest.raises(_Captured):
+            asyncio.run(client.ainvoke([HumanMessage(content="ping")]))
+
+    assert len(captured_bodies) == 1
+    gen_cfg = captured_bodies[0]["generationConfig"]
+    assert gen_cfg["maxOutputTokens"] == 65536
+    assert gen_cfg["thinkingConfig"] == {
+        "include_thoughts": True,
+        "thinking_level": "XHIGH",
+    }
+    xhigh_downgrades = [w for w in recwarn if "reasoning_effort_levels" in str(w.message)]
+    assert xhigh_downgrades == []
 
 
 _NEON_EFFORTS = ("low", "medium", "high", "xhigh")
@@ -2131,6 +2294,24 @@ def test_antigravity_gemini_ratings_inherited_in_overlay_and_catalog(monkeypatch
             else:
                 assert "plain_language" not in overlay_models[key], key
                 assert "plain_language" not in catalog[key], key
+
+    # Helium OAuth tiers do not duplicate intelligence/speed in static native_overlay.json;
+    # inherit_antigravity_gemini_ratings populates them from the direct gemini-helium entry.
+    helium_oauth_keys = [
+        k
+        for k, v in overlay_models.items()
+        if isinstance(v, dict)
+        and v.get("provider") == "antigravity-oauth"
+        and k.startswith("gemini-helium-")
+    ]
+    assert len(helium_oauth_keys) == 4
+    for key in helium_oauth_keys:
+        assert "intelligence" not in overlay_models[key], key
+        assert "speed" not in overlay_models[key], key
+        assert "plain_language" not in overlay_models[key], key
+        assert catalog[key]["intelligence"] == 4, key
+        assert catalog[key]["speed"] == 5, key
+        assert "plain_language" not in catalog[key], key
 
     # Retired Antigravity models are absent from the static overlay
     for retired in (

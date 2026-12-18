@@ -193,6 +193,145 @@
       "intelligence": 4,
       "speed": 5
     },
+    "gemini-helium-low-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "gemini-helium-low",
+      "provider": "antigravity-oauth",
+      "visible": true,
+      "context": 1048576,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "video"
+      ],
+      "parameters": {
+        "include_thoughts": true,
+        "max_output_tokens": 262144
+      },
+      "reasoning": {
+        "efforts": [
+          "low"
+        ],
+        "default": "low",
+        "write": "parameters.thinking_level"
+      }
+    },
+    "gemini-helium-medium-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "gemini-helium-medium",
+      "provider": "antigravity-oauth",
+      "visible": true,
+      "context": 1048576,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "video"
+      ],
+      "parameters": {
+        "include_thoughts": true,
+        "max_output_tokens": 262144
+      },
+      "reasoning": {
+        "efforts": [
+          "medium"
+        ],
+        "default": "medium",
+        "write": "parameters.thinking_level"
+      }
+    },
+    "gemini-helium-high-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "gemini-helium-high",
+      "provider": "antigravity-oauth",
+      "visible": true,
+      "context": 1048576,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "video"
+      ],
+      "parameters": {
+        "include_thoughts": true,
+        "max_output_tokens": 262144
+      },
+      "reasoning": {
+        "efforts": [
+          "high"
+        ],
+        "default": "high",
+        "write": "parameters.thinking_level"
+      }
+    },
+    "gemini-helium-xhigh-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "gemini-helium-xhigh",
+      "provider": "antigravity-oauth",
+      "visible": true,
+      "context": 1048576,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "video"
+      ],
+      "parameters": {
+        "include_thoughts": true,
+        "max_output_tokens": 262144
+      },
+      "reasoning": {
+        "efforts": [
+          "xhigh"
+        ],
+        "default": "xhigh",
+        "write": "parameters.thinking_level"
+      }
+    },
+    "gemini-helium": {
+      "prompt_guidance": "lean",
+      "model_id": "gemini-helium",
+      "provider": "gemini",
+      "display_name": "Gemini Helium",
+      "visible": true,
+      "speed": 5,
+      "intelligence": 4,
+      "context": 1048576,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "video"
+      ],
+      "parameters": {
+        "include_thoughts": true,
+        "max_tokens": 65536,
+        "profile": {
+          "reasoning_effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        }
+      },
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default": "medium",
+        "write": "parameters.thinking_level"
+      }
+    },
     "gemini-4-neon-low-oauth": {
       "prompt_guidance": "lean",
       "model_id": "gemini-4-neon-low",
@@ -979,6 +1118,20 @@
     },
     "provider_variants": {},
     "models": {
+      "gemini": [
+        {
+          "id": "gemini-helium",
+          "name": "Gemini Helium",
+          "is_reasoning": true,
+          "description": "Google Gemini Helium",
+          "pricing": {
+            "input": 1.5,
+            "cached_input": 0.075,
+            "output": 7.5,
+            "unit": "per_1m_tokens"
+          }
+        }
+      ],
       "z-ai-cn-coding": [
         {
           "id": "glm-5.3",
@@ -1115,6 +1268,30 @@
       "family": "google-gemini",
       "billing": "subscription",
       "notional_ref": "gemini-4-hydrogen",
+      "tool_calling": true
+    },
+    "gemini-helium-low-oauth": {
+      "family": "google-gemini",
+      "billing": "subscription",
+      "notional_ref": "gemini-helium",
+      "tool_calling": true
+    },
+    "gemini-helium-medium-oauth": {
+      "family": "google-gemini",
+      "billing": "subscription",
+      "notional_ref": "gemini-helium",
+      "tool_calling": true
+    },
+    "gemini-helium-high-oauth": {
+      "family": "google-gemini",
+      "billing": "subscription",
+      "notional_ref": "gemini-helium",
+      "tool_calling": true
+    },
+    "gemini-helium-xhigh-oauth": {
+      "family": "google-gemini",
+      "billing": "subscription",
+      "notional_ref": "gemini-helium",
       "tool_calling": true
     },
     "gemini-4-neon-low-oauth": {
@@ -1364,6 +1541,11 @@
       "tool_calling": true
     },
     "gemini-4-argon": {
+      "family": "google-gemini",
+      "billing": "cash",
+      "tool_calling": true
+    },
+    "gemini-helium": {
       "family": "google-gemini",
       "billing": "cash",
       "tool_calling": true

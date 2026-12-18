@@ -910,7 +910,7 @@ async def test_s5_internal_usage_endpoint_exposes_antigravity_series_and_keeps_r
         "gemini-4-neon-medium-oauth",
     ]
     series = result.get("antigravity_series")
-    assert isinstance(series, list) and len(series) == 7
+    assert isinstance(series, list) and len(series) == 8
     series_ids = {s["series_id"] for s in series}
     assert "antigravity-oauth:gemini-4-neon" in series_ids
     assert "antigravity-oauth:claude-opus-5-5" in series_ids
@@ -930,7 +930,7 @@ async def test_s5_internal_usage_endpoint_exposes_antigravity_series_and_keeps_r
         )
     assert resp.status_code == 200
     body = resp.json()
-    assert len(body["antigravity_series"]) == 7
+    assert len(body["antigravity_series"]) == 8
     assert body["models"][0]["model"] == "gemini-4-neon-high-oauth"
 
 

@@ -145,8 +145,9 @@ class SeedOpenClawDataTests(unittest.TestCase):
             catalog = json.loads(synced_json.read_text(encoding="utf-8"))
             self.assertIsInstance(catalog, list)
             series_ids = {entry["series_id"] for entry in catalog}
-            self.assertEqual(len(catalog), 5)
+            self.assertEqual(len(catalog), 6)
             self.assertIn("antigravity-oauth:gemini-4-neon", series_ids)
+            self.assertIn("antigravity-oauth:gemini-helium", series_ids)
             self.assertIn("antigravity-oauth:claude-opus-5-5", series_ids)
             self.assertIn("antigravity-oauth:gemini-4-carbon", series_ids)
 

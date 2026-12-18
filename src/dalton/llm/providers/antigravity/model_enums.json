@@ -15,5 +15,9 @@
   "gemini-4-neon-high": "MODEL_PLACEHOLDER_M532",
   "gemini-4-neon-low": "MODEL_PLACEHOLDER_M534",
   "gemini-4-neon-medium": "MODEL_PLACEHOLDER_M533",
-  "gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M535"
+  "gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M535",
+  "gemini-helium-high": "MODEL_PLACEHOLDER_M556",
+  "gemini-helium-low": "MODEL_PLACEHOLDER_M558",
+  "gemini-helium-medium": "MODEL_PLACEHOLDER_M557",
+  "gemini-helium-xhigh": "MODEL_PLACEHOLDER_M559"
 }
