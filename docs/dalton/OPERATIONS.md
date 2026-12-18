@@ -633,9 +633,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
 ## 8. 个人财报日历同步与旧任务切换
 
-> 磁盘上现有的 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md` 是旧版清单，其中引用的旧 §8.2 阶段 A / B2 / B3、旧 §8.3 第 1 步、旧 §8.4 已经不在本文。旧任务切换按第 4 步发布的切换命令与新手册执行；在那之前旧周扫照常运行，无需任何操作。
-
-财报日历同步以通用技能插件 `dalton-earnings-calendar-sync` 提供，每位在职成员（管理员、内部成员、外部成员）都可在本人私密对话中让研究总监创建属于自己的每周财报日历同步任务（固定任务名 `dalton-my-earnings-calendar`、`scope="personal"`、落在本人 Home 工作区），将指定代码列表或个人覆盖列表的官方财报披露日写入本人拥有（`owner`）的外部日历（开启 `google_calendar` 能力时支持 Google 日历；开启 `feishu_calendar` 能力时支持飞书日历）。完整设计与旧任务切换步骤见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1，实际切换命令与简短手册随第 4 步发布。
+财报日历同步以通用技能插件 `dalton-earnings-calendar-sync` 提供，每位在职成员（管理员、内部成员、外部成员）都可在本人私密对话中让研究总监创建属于自己的每周财报日历同步任务（固定任务名 `dalton-my-earnings-calendar`、`scope="personal"`、落在本人 Home 工作区），将指定代码列表或个人覆盖列表的官方财报披露日写入本人拥有（`owner`）的外部日历（开启 `google_calendar` 能力时支持 Google 日历；开启 `feishu_calendar` 能力时支持飞书日历）。完整设计见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1；Everflow 生产旧任务的切换命令与手册见 [EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md)。
 
 - **双形态自包含**：能力由 `src.dalton.capabilities`（`google_calendar`、`feishu_calendar`）统一门控；Everflow 部署与独立核心安装均在主后端与用户沙箱内完成建任务、名单准备与日历同步。
 - **合规与 `gws` 退役节点**：旧 `legacy_gws` 路径按 **2027-01-31** 节点下线（Google 直连 REST 自 **2027-02-01** 起受限）。
@@ -660,7 +658,7 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
 ### 8.3 Everflow 生产旧任务切换与 `legacy_gws` 退役
 
-1. **旧任务一次切换（第 4 步）**：切换步骤见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1，实际切换命令与简短手册随第 4 步发布：暂停排空旧任务 → 核对连接、写权限与远端事件 → 持久化更新为个人任务 `dalton-my-earnings-calendar`（`scope="personal"`、落在本人 Home）→ 对未来 `confirmed` 与待删远端事件原地补写 `automation_id` 受管标记（完整保留原事件 ID）→ 拷贝账本、恢复前核对远端事件 ID 完全一致并恢复任务 → 首跑验收零重复、零误删后清理旧单属主环境变量（`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`）。
+1. **旧任务一次切换（第 4 步）**：按 [EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md) 执行：确认 Home 运行中并跑只读预检 `plan` → 暂停旧任务并排空在途执行 → `apply --confirm`（新建或复用本人 Home 下的个人任务 `dalton-my-earnings-calendar`，停用旧任务，给未来远端事件补写受管标记并保留原事件 ID，经 Home 文件入口拷贝账本并读回核对）→ `verify` 连通核对 → 恢复新任务并观察首跑。首跑开始后不再退回旧任务，有问题沿新任务往前修。首跑通过后进入第 4b 步，删除单属主旧代码与环境变量（`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`）。
 2. **下线财报 `legacy_gws` 与归档 `~/.config/gws/`（2027-01-31 前）**：
    - 确认个人财报同步稳定运行后，在 **2027-01-31** 前移除残余的财报 `legacy_gws` 转发分支与宿主机 `DALTON_GCAL_CALENDAR_ID`。
    - 宿主机 `~/.config/gws/` 由财报日历旧通道与晨晚报旧邮件通道共用；待两条通道全部退出 `legacy_gws*` 且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，统一归档并移除 `~/.config/gws/`。

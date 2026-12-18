@@ -1363,6 +1363,7 @@ async def google_earnings_backfill_marker(
             "calendarId": calendar_id,
             "eventId": event_id,
             "description": new_desc,
+            "notificationLevel": "NONE",
         },
     )
     raw_ev = (raw_updated or {}).get("event") or raw_updated or {}
