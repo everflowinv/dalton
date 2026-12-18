@@ -1437,7 +1437,7 @@ export function TeamModelEditSheet({
 
   const sheetTitle =
     mode === 'create_variant'
-      ? t('settings:dalton.teamCatalog.addVariantTitle')
+      ? t('settings:dalton.teamCatalog.addVariantButton')
       : mode === 'edit_variant'
         ? t('settings:dalton.teamCatalog.editVariantTitle', { name: variant?.display_name || variant?.provider_slug || '' })
         : mode === 'edit'
@@ -2017,6 +2017,9 @@ export function TeamModelEditSheet({
 
           {isVariantOnly ? (
             <div className="space-y-4" data-testid="variant-form-fields">
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }} data-testid="variant-scope-desc">
+                {t('settings:dalton.teamCatalog.addVariantScopeDesc')}
+              </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label htmlFor="variant-slug" className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>

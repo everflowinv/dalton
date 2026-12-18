@@ -143,7 +143,7 @@ def test_list_members_returns_formatted_roster_for_admin(
     now = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
     get_conn_mock, conn, _ = _make_autospec_tx_db()
     cur = conn.cursor.return_value
-    cur.fetchall.return_value = [
+    roster_rows = [
         {
             "user_id": ADMIN_UID,
             "name": "Alice Admin",
@@ -169,6 +169,7 @@ def test_list_members_returns_formatted_roster_for_admin(
             "personal_api_daily_cap_usd": None,
         },
     ]
+    cur.fetchall.side_effect = [roster_rows, []]
     monkeypatch.setattr(members_db, "get_db_connection", get_conn_mock)
     from src.dalton.budget import service as budget_service_mod
 
@@ -199,6 +200,7 @@ def test_list_members_returns_formatted_roster_for_admin(
         "effective_notional_daily_cap_usd": 100.0,
         "team_default_notional_daily_cap_usd": None,
         "notional_daily_cap_source": "personal",
+        "personal_credentials": [],
     }
     expected_ext_default = settings_mod.get_dalton_settings().budget.default_external_notional_daily_cap_usd
     assert body["members"][1] == {
@@ -216,7 +218,90 @@ def test_list_members_returns_formatted_roster_for_admin(
         "effective_notional_daily_cap_usd": expected_ext_default,
         "team_default_notional_daily_cap_usd": expected_ext_default,
         "notional_daily_cap_source": "team_default" if expected_ext_default is not None else None,
+        "personal_credentials": [],
     }
+
+
+def test_list_members_returns_masked_personal_credentials_summary_for_admin_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setup_supabase_session(monkeypatch, caller_uid=ADMIN_UID, is_admin=True)
+    now = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
+    get_conn_mock, conn, _ = _make_autospec_tx_db()
+    cur = conn.cursor.return_value
+    cur.fetchall.side_effect = [
+        [
+            {
+                "user_id": ADMIN_UID,
+                "name": "Alice Admin",
+                "email": "alice@example.test",
+                "tier": "admin",
+                "granted_by": "env_import",
+                "updated_at": now,
+                "is_credential_holder": False,
+                "daily_cap_usd": None,
+                "notional_daily_cap_usd": None,
+                "personal_api_daily_cap_usd": None,
+            },
+            {
+                "user_id": INTERNAL_UID,
+                "name": "Bob Analyst",
+                "email": "bob@example.test",
+                "tier": "internal",
+                "granted_by": ADMIN_UID,
+                "updated_at": now,
+                "is_credential_holder": False,
+                "daily_cap_usd": None,
+                "notional_daily_cap_usd": None,
+                "personal_api_daily_cap_usd": None,
+            },
+        ],
+        [
+            {"user_id": ADMIN_UID, "provider": "claude-oauth", "kind": "oauth"},
+            {"user_id": ADMIN_UID, "provider": "my-custom-gw", "kind": "api_key"},
+            {"user_id": ADMIN_UID, "provider": "openai", "kind": "api_key"},
+        ],
+    ]
+    monkeypatch.setattr(members_db, "get_db_connection", get_conn_mock)
+    from src.dalton.budget import service as budget_service_mod
+
+    monkeypatch.setattr(budget_service_mod, "get_db_connection", get_conn_mock)
+
+    client = TestClient(_make_test_app())
+    resp = client.get(
+        "/api/v1/dalton/members",
+        headers={"Authorization": "Bearer admin-jwt"},
+    )
+    assert resp.status_code == 200
+    members = resp.json()["members"]
+    assert members[0]["personal_credentials"] == [
+        {"provider": "claude-oauth", "display_name": "Claude", "kind": "oauth"},
+        {"provider": "my-custom-gw", "display_name": "my-custom-gw", "kind": "api_key"},
+        {"provider": "openai", "display_name": "OpenAI", "kind": "api_key"},
+    ]
+    assert members[1]["personal_credentials"] == []
+    for item in members[0]["personal_credentials"]:
+        assert set(item.keys()) == {"provider", "display_name", "kind"}
+    executed_sqls = [str(call.args[0]).lower() for call in cur.execute.call_args_list]
+    creds_sql = [sql for sql in executed_sqls if "user_api_keys" in sql]
+    assert len(creds_sql) == 1
+    assert "pgp_sym_decrypt" not in creds_sql[0]
+    assert "access_token" not in creds_sql[0]
+    assert "base_url" not in creds_sql[0]
+
+    # Non-admin callers are rejected (403) and never receive personal credential summaries.
+    dc_auth.is_catalog_admin_async.return_value = False
+    summary_spy = create_autospec(
+        members_db.list_member_personal_credentials_summary,
+        return_value={},
+    )
+    monkeypatch.setattr(members_db, "list_member_personal_credentials_summary", summary_spy)
+    denied = client.get(
+        "/api/v1/dalton/members",
+        headers={"Authorization": "Bearer member-jwt"},
+    )
+    assert denied.status_code == 403
+    assert summary_spy.call_count == 0
 
 
 def test_patch_member_tier_updates_role_writes_audit_and_invalidates_after_commit(

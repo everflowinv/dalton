@@ -1331,7 +1331,11 @@ async def read_route_oauth_connection(
                 team,
                 is_admin=await is_caller_admin_for_credential_details(user_id),
             )
-            return {**merged, "source": CREDENTIAL_SCOPE_TEAM} if merged is not None else None
+            return (
+                {**merged, "source": CREDENTIAL_SCOPE_TEAM, "personal_needs_reauth": True}
+                if merged is not None
+                else None
+            )
         return personal
 
     if team is None:

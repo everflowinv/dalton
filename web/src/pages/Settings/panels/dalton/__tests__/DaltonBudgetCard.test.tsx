@@ -564,6 +564,132 @@ describe('DaltonBudgetCard personal budget controls', () => {
       'settings:dalton.budget.gateOffMemberDesc',
     );
   });
+
+  it('displays today personal API spend, saves cap, clears to null, and shows unpriced note for all members', async () => {
+    h.isDaltonAuth = true;
+    h.isAdmin = false;
+    h.isSingleUserOss = false;
+    h.budgetData = {
+      ...h.budgetData,
+      daily_cap_usd: 25,
+      personal_api_daily_cap_usd: null,
+    };
+    h.todayOverride = {
+      day: '2026-12-01',
+      cap_usd: 25,
+      settled_usd: 0.06,
+      open_reserved_usd: 0,
+      expired_conservative_usd: 0,
+      unreserved_usage_usd: 0,
+      spent_usd: 0.06,
+      remaining_usd: 24.94,
+      subscription_notional_usd: 0,
+      notional_cap_usd: null,
+      personal_api_daily_cap_usd: null,
+      personal_api_spent_usd: 1.25,
+      personal_api_remaining_usd: null,
+      personal_api_has_unpriced: false,
+      budget_gate_enabled: true,
+      runs: [],
+    };
+    const first = renderPersonalCard();
+
+    const personalSummary = screen.getByTestId('dalton-budget-personal-api-today');
+    expect(personalSummary).toHaveTextContent('settings:dalton.budget.personalApiTodayLabel');
+    expect(personalSummary).toHaveTextContent(
+      `${formatSpendUsd(1.25, 'zh-CN')} / settings:dalton.members.limitUnlimited`,
+    );
+    expect(personalSummary).not.toHaveTextContent('settings:dalton.budget.personalUnpricedNote');
+
+    const capInput = screen.getByTestId('dalton-budget-personal-api-cap-input') as HTMLInputElement;
+    expect(capInput.value).toBe('');
+
+    fireEvent.change(capInput, { target: { value: '12.5' } });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        personal_api_daily_cap_usd: 12.5,
+      });
+    });
+
+    fireEvent.change(capInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenLastCalledWith({
+        personal_api_daily_cap_usd: null,
+      });
+    });
+    expect(capInput.value).toBe('');
+    first.unmount();
+
+    // When today includes unpriced personal API calls, show personalUnpricedNote alongside spent / cap.
+    h.budgetData = {
+      ...h.budgetData,
+      personal_api_daily_cap_usd: 10,
+    };
+    h.todayOverride = {
+      ...h.todayOverride,
+      personal_api_daily_cap_usd: 10,
+      personal_api_spent_usd: 3.5,
+      personal_api_remaining_usd: 6.5,
+      personal_api_has_unpriced: true,
+    };
+    renderPersonalCard();
+
+    const unpricedSummary = screen.getByTestId('dalton-budget-personal-api-today');
+    expect(unpricedSummary).toHaveTextContent(
+      `${formatSpendUsd(3.5, 'zh-CN')} / ${formatSpendUsd(10, 'zh-CN')}`,
+    );
+    expect(unpricedSummary).toHaveTextContent('settings:dalton.budget.personalUnpricedNote');
+  });
+
+  it('hides personal API spend summary, unpriced note, and cap input in single-user OSS mode', async () => {
+    h.isDaltonAuth = false;
+    h.isSingleUserOss = true;
+    h.budgetData = {
+      ...h.budgetData,
+      daily_cap_usd: 100,
+      personal_api_daily_cap_usd: 10,
+    };
+    h.todayOverride = {
+      day: '2026-12-01',
+      cap_usd: 100,
+      settled_usd: 0.06,
+      open_reserved_usd: 0,
+      expired_conservative_usd: 0,
+      unreserved_usage_usd: 0,
+      spent_usd: 0.06,
+      remaining_usd: 99.94,
+      subscription_notional_usd: 0,
+      notional_cap_usd: null,
+      personal_api_daily_cap_usd: 10,
+      personal_api_spent_usd: 2.5,
+      personal_api_remaining_usd: 7.5,
+      personal_api_has_unpriced: true,
+      budget_gate_enabled: true,
+      runs: [],
+    };
+    renderPersonalCard();
+
+    expect(screen.queryByTestId('dalton-budget-personal-api-today')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dalton-budget-personal-api-cap-input')).not.toBeInTheDocument();
+    expect(screen.queryByText('settings:dalton.budget.personalUnpricedNote')).not.toBeInTheDocument();
+
+    fireEvent.change(document.getElementById('dalton-budget-task-cap-input') as HTMLInputElement, {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByTestId('dalton-budget-save'));
+
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        default_task_cap_usd: 5,
+      });
+    });
+    const payload = h.mutateAsync.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('personal_api_daily_cap_usd');
+  });
 });
 
 describe('DaltonTeamBudgetCard team budget controls and visibility', () => {

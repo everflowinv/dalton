@@ -371,6 +371,7 @@ def test_status_disconnected():
         "ends_on": None,
         "lifecycle": "active",
         "source": None,  # DALTON-HOOK(personal-credentials)
+        "personal_needs_reauth": None,  # DALTON-HOOK(personal-credentials)
     }
 
 

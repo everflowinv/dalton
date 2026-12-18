@@ -1939,6 +1939,14 @@ def test_personal_api_cap_http_endpoints_require_web_session_and_allow_admin_rea
         ),
     )
     monkeypatch.setattr(
+        members_db,
+        "list_member_personal_credentials_summary",
+        create_autospec(
+            members_db.list_member_personal_credentials_summary,
+            side_effect=AsyncMock(return_value={}),
+        ),
+    )
+    monkeypatch.setattr(
         budget_service,
         "enrich_member_notional_caps",
         create_autospec(

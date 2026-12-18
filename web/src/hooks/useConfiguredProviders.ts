@@ -3,6 +3,7 @@ import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query
 import { queryKeys } from '@/lib/queryKeys';
 import { useApiKeys } from './useApiKeys';
 import { oauthStatusQueryKey, useCredentialScope, type CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { scopeConfiguredProviders } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 // DALTON-HOOK(standalone-core): query subscription OAuth status only once native_oauth_sync is known on
 import { useCapabilities } from './useCapabilities';
 import {
@@ -49,6 +50,7 @@ export interface ConfiguredProvider {
   tool_calling_models?: Record<string, boolean>;
   // DALTON-HOOK(personal-credentials): origin of a merged credential entry ('team' when backed by team credentials)
   source?: CredentialScope | null;
+  personal_needs_reauth?: boolean; // DALTON-HOOK(personal-credentials)
 }
 
 function statusQuery(provider: SubscriptionProvider, scope?: CredentialScope) { // DALTON-HOOK(personal-credentials)
@@ -135,11 +137,12 @@ export function useConfiguredProviders({ enabled = true, scope }: { enabled?: bo
             email: status.email,
             account_id: status.account_id,
             ...(status.source ? { source: status.source } : {}), // DALTON-HOOK(personal-credentials)
+            ...(status.personal_needs_reauth ? { personal_needs_reauth: true } : {}), // DALTON-HOOK(personal-credentials)
           }];
         })
       : [];
-    return { providers: [...keys, ...subscriptions], withdrawn: rows.filter((p) => p.withdrawn).map(asConnection) };
-  }, [apiKeys, statuses, oauthEnabled]);
+    return scopeConfiguredProviders([...keys, ...subscriptions], rows.filter((p) => p.withdrawn).map(asConnection), activeScope); // DALTON-HOOK(personal-credentials)
+  }, [apiKeys, statuses, oauthEnabled, activeScope]); // DALTON-HOOK(personal-credentials)
 
   /** Set of configured provider keys for fast lookup */
   const configuredSet = useMemo(

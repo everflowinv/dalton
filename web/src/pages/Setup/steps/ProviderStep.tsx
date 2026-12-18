@@ -22,6 +22,7 @@ import { useAccount } from '@/hooks/useAccount';
 import { allows, RULE } from '@/lib/accountRules';
 // DALTON-HOOK(dalton-setup): hide Claude Code option in Dalton builds
 import { isDaltonBuild } from '@/config/brand';
+import { withCredentialScopeState } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
 // ---------------------------------------------------------------------------
 // ProviderStep — Step 2: the provider, as Settings lists them
@@ -42,6 +43,7 @@ export default function ProviderStep() {
   const ownSubscriptions = allows(policy, RULE.ownSubscriptions);
   // Sent here by the answers' model step, which Back returns to.
   const answering = (location.state as LocationState | null)?.answering === true;
+  const credentialScope = (location.state as LocationState | null)?.credentialScope; // DALTON-HOOK(personal-credentials)
 
   const { keyGroups, planGroups, localEntries, isLoading } = useProviderCatalog();
   const { preferences } = usePreferences();
@@ -77,8 +79,8 @@ export default function ProviderStep() {
   }, [list, configuredSet, connected, goOn, navigate, answering]);
 
   const addCustom = useCallback(() => {
-    navigate('/setup/connect', { state: { method: list, list, isCustom: true, answering } });
-  }, [navigate, list, answering]);
+    navigate('/setup/connect', { state: withCredentialScopeState({ method: list, list, isCustom: true, answering }, credentialScope) }); // DALTON-HOOK(personal-credentials)
+  }, [navigate, list, answering, credentialScope]); // DALTON-HOOK(personal-credentials)
 
   // A way a rule keeps off is not offered on the step before; a page reached
   // some other way goes back to it.

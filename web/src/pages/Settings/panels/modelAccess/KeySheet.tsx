@@ -8,6 +8,8 @@ import type { KeyOption, ProviderGroup } from '@/components/modelAccess/provider
 // DALTON-HOOK(team-credentials): non-PM members cannot write shared API keys under team sharing.
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { isTeamCredentialWriteBlocked } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
 interface KeySheetProps {
   /** The region the form starts on, or the only place the key goes. */
@@ -29,7 +31,7 @@ export function KeySheet({ option, group, configured, onSaved, onCancel, onBack 
   const { t } = useTranslation();
   // DALTON-HOOK(team-credentials): non-PM members cannot write shared API keys under team sharing.
   const { isShared: isTeamShared, canManage } = useTeamCredentials();
-  const teamManagedByAdmin = isDaltonAuth && isTeamShared && !canManage;
+  const teamManagedByAdmin = isTeamCredentialWriteBlocked(useCredentialScope(), isTeamShared, canManage, isDaltonAuth); // DALTON-HOOK(personal-credentials)
   if (teamManagedByAdmin) {
     return <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>; // DALTON-HOOK(team-credentials)
   }

@@ -958,8 +958,8 @@ settings:
 
   - key: dalton.budget.personal_api_daily_cap
     stored_in: dalton_budget_config（personal_api_daily_cap_usd；空值表示不限）
-    web_entry: 设置 → 用量与预算 → 个人 API 每日花费上限（仅本人可修改，管理员可在成员列表只读查看）
-    cos: excluded:涉及个人 API 花费上限与成本风控，由本人在设置页修改
+    web_entry: 设置 → 用量与预算 → 个人每日 API 花费上限（多用户部署下显示，仅本人可在网页会话修改，留空按需使用；单人 OSS 不显示此项）
+    cos: excluded:涉及个人每日 API 花费上限与成本风控，研究总监只读；多用户部署下指引用户前往「设置 → 用量与预算」修改
     profiles: [everflow, core]
     routes:
       - PUT /api/v1/dalton/budget

@@ -273,6 +273,7 @@ async def _muse_status_impl(
 
     effective_owner = owner_user_id
     from_team = False
+    personal_needs_reauth = False
     row = await get_oauth_connection(
         actor_user_id, MUSE_PROVIDER, owner_user_id=owner_user_id
     )
@@ -290,6 +291,7 @@ async def _muse_status_impl(
             if team_row is not None and (
                 row is None or team_row.get("needs_reauth_at") is None
             ):
+                personal_needs_reauth = row is not None
                 row = team_row
                 effective_owner = TEAM_CREDENTIAL_OWNER_ID
                 from_team = True
@@ -301,7 +303,11 @@ async def _muse_status_impl(
     )
     redacted_row = redact_team_oauth_connection(row, is_admin=is_admin) if from_team else row
     if from_team and redacted_row is not None:
-        redacted_row = {**redacted_row, "source": CREDENTIAL_SCOPE_TEAM}
+        redacted_row = {
+            **redacted_row,
+            "source": CREDENTIAL_SCOPE_TEAM,
+            **({"personal_needs_reauth": True} if personal_needs_reauth else {}),
+        }
     st = OAuthStatus.from_row(redacted_row).model_dump()
     if st.get("state") == "connected":
         if row and (is_invalidated_muse_token(row) or not is_minted_muse_token(row)):

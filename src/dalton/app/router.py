@@ -3469,6 +3469,41 @@ def _format_removed_member_row(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _personal_credential_display_name(provider: str, mc: Any) -> str:
+    """Name a provider the way the upstream model picker does; a provider the
+    catalog lacks (a member's own gateway) keeps the id the member gave it."""
+    from src.server.services.llm.payers import _plan_name
+    from src.server.services.oauth_providers import SUBSCRIPTIONS
+
+    if provider in SUBSCRIPTIONS or mc.get_provider_info(provider):
+        return _plan_name(provider, mc)
+    return provider
+
+
+def _attach_personal_credentials_summary(
+    members: list[dict[str, Any]],
+    summary_by_user: Mapping[str, list[dict[str, str]]],
+) -> list[dict[str, Any]]:
+    """Attach masked personal credential summaries to each member row."""
+    from src.llms.llm import LLM
+
+    mc = LLM.get_model_config() if any(summary_by_user.values()) else None
+    return [
+        {
+            **member,
+            "personal_credentials": [
+                {
+                    "provider": item["provider"],
+                    "display_name": _personal_credential_display_name(item["provider"], mc),
+                    "kind": item["kind"],
+                }
+                for item in summary_by_user.get(member["user_id"], ())
+            ],
+        }
+        for member in members
+    ]
+
+
 @router.get("/members")
 @handle_api_exceptions("list dalton members", logger)
 async def list_members_endpoint(
@@ -3483,6 +3518,10 @@ async def list_members_endpoint(
 
     members = await members_db.list_members_with_roles()
     members = await enrich_member_notional_caps(members)
+    personal_creds_by_user = await members_db.list_member_personal_credentials_summary(
+        [m["user_id"] for m in members]
+    )
+    members = _attach_personal_credentials_summary(members, personal_creds_by_user)
     active_removals = await member_removals_db.list_active_member_removals()
     removed_members = [
         _format_removed_member_row(row)

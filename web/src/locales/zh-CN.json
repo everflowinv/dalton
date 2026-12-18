@@ -3454,6 +3454,12 @@
     "teamManagedByAdmin": "团队共用凭据由管理员管理。如需连接或更换模型凭据，请联系管理员。",
     "teamManageInSettingsHint": "团队共用（在「设置 → 团队管理 → 模型与供应商」维护）",
     "teamSharedCredentialsHint": "团队共用：在这里连接后全队都能使用",
+    "payerScope": {
+      "personalSub": "个人订阅",
+      "teamSub": "团队订阅",
+      "personalKey": "个人密钥",
+      "teamKey": "团队密钥"
+    },
     "antigravity": {
       "name": "Google Antigravity",
       "intro": "连接 Google Antigravity 订阅（Google One AI / Antigravity 套餐），使用其中的 Gemini、Claude 和 GPT-OSS 模型。",

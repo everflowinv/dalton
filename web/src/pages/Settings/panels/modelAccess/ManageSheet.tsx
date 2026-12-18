@@ -18,7 +18,8 @@ import { keyDetail } from './keyDetail';
 // refuses each of those too).
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
-import { canDisconnectConfiguredProvider, useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { isTeamCredentialWriteBlocked, resolveManageSheetPermissions } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
 /** The sign-in for a subscription: a code approved on the provider's page, or Claude's paste-back. */
 export function SubscriptionFlow({
@@ -33,7 +34,7 @@ export function SubscriptionFlow({
   const { t } = useTranslation();
   // DALTON-HOOK(team-credentials): non-PM members cannot initiate subscription OAuth under team sharing.
   const { isShared: isTeamShared, canManage } = useTeamCredentials();
-  if (isDaltonAuth && isTeamShared && !canManage) {
+  if (isTeamCredentialWriteBlocked(useCredentialScope(), isTeamShared, canManage, isDaltonAuth)) { // DALTON-HOOK(personal-credentials)
     return <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>;
   }
   // DALTON-HOOK(native-oauth-ui): Antigravity signs in with a browser flow, not a device code.
@@ -71,9 +72,7 @@ export function ManageSheet({
   // DALTON-HOOK(team-credentials)
   const { canDisconnect, canManage } = useTeamCredentials();
   const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
-  const teamSourcedReadOnly = !canDisconnectConfiguredProvider(p, activeScope); // DALTON-HOOK(personal-credentials)
-  const allowDisconnect = (!isDaltonAuth || canDisconnect) && !teamSourcedReadOnly; // DALTON-HOOK(personal-credentials)
-  const allowManage = (!isDaltonAuth || canManage) && !teamSourcedReadOnly; // DALTON-HOOK(personal-credentials)
+  const { teamSourcedReadOnly, allowDisconnect, allowManage } = resolveManageSheetPermissions(p, activeScope, { canDisconnect, canManage }, isDaltonAuth); // DALTON-HOOK(personal-credentials)
   const subscription = isSubscriptionProvider(p.provider) ? p.provider : null;
   const picker = useModelPicker({ provider: p.provider, modelsFrom: option?.models_from ?? p.brand_key, justConnected });
   const [reconnecting, setReconnecting] = useState(false);

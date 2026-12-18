@@ -15,6 +15,8 @@ import type { ListedModel } from '@/api/model';
 import { CustomModelFields, useCustomModelDraft } from './CustomModelFields';
 import { QuietNote, StatusLabel } from './parts';
 import type { ModelPickerState } from './useModelPicker';
+// DALTON-HOOK(personal-credentials): externalized unpriced badge for personal API-key rows
+import { PersonalApiKeyPickerProvider, UnpricedNoCapBadge } from '@/lib/dalton/UnpricedNoCapBadge';
 
 const compact = createFormatter({ notation: 'compact', maximumFractionDigits: 1 });
 
@@ -94,6 +96,8 @@ function ListedRow({ picker, model }: { picker: ModelPickerState; model: ListedM
           {(model.known || !model.described) && (
             <Tag>{t(model.known ? 'modelAccess.models.known' : 'modelAccess.models.notTuned')}</Tag>
           )}
+          {/* DALTON-HOOK(personal-credentials) */}
+          <UnpricedNoCapBadge picker={picker} model={model} />
           {parts.length > 0 && (
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
               {parts.join(' · ')}
@@ -162,6 +166,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
     : !picker.searchedFor && knownSuggestions.length > 0 ? t('modelAccess.models.suggested') : null;
 
   return (
+    <PersonalApiKeyPickerProvider picker={picker}> {/* DALTON-HOOK(personal-credentials) */}
     <div className="flex flex-col gap-4" role="group" aria-labelledby={labelledBy}>
       {/* What the connection's own list says, and how fresh it is. */}
       {picker.listable && (
@@ -200,7 +205,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
           </div>
           {picker.ready.map((r) => r.listed
             ? <ListedRow key={r.name} picker={picker} model={r.listed} />
-            : <PickRow key={r.name} checked={picker.selected.has(r.name)} onToggle={() => picker.toggle(r.name)} label={label(r.name)} />)}
+            : <PickRow key={r.name} checked={picker.selected.has(r.name)} onToggle={() => picker.toggle(r.name)} label={label(r.name)} meta={<UnpricedNoCapBadge picker={picker} name={r.name} />} />)} {/* DALTON-HOOK(personal-credentials) */}
         </section>
       )}
 
@@ -221,7 +226,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               checked={picker.selected.has(m)}
               onToggle={() => picker.toggle(m)}
               label={m}
-              meta={<Tag>{t('modelAccess.models.notTuned')}</Tag>}
+              meta={<><Tag>{t('modelAccess.models.notTuned')}</Tag><UnpricedNoCapBadge picker={picker} name={m} /></>} // DALTON-HOOK(personal-credentials)
               onRemove={() => picker.removeYours(m)}
               removeLabel={t('setup:removeModel', { model: m })}
             />
@@ -315,5 +320,6 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
         <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>{picker.error}</p>
       )}
     </div>
+    </PersonalApiKeyPickerProvider> // DALTON-HOOK(personal-credentials)
   );
 }

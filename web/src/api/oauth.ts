@@ -67,6 +67,7 @@ export interface OAuthStatus {
   ends_on: string | null;
   lifecycle: SignInLifecycle;
   source?: CredentialScope | null; // DALTON-HOOK(personal-credentials)
+  personal_needs_reauth?: boolean; // DALTON-HOOK(personal-credentials)
 }
 
 /** `active` where the deployment set no end day, `ending` until it passes,
@@ -120,6 +121,7 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
     ends_on: data?.ends_on ?? null,
     lifecycle: data?.lifecycle ?? 'active',
     ...(data?.source ? { source: data.source } : {}), // DALTON-HOOK(personal-credentials)
+    ...(data?.personal_needs_reauth ? { personal_needs_reauth: true } : {}), // DALTON-HOOK(personal-credentials)
   };
 }
 

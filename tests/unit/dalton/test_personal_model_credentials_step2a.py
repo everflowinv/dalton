@@ -1509,3 +1509,78 @@ async def test_core_key_test_records_probe_verdict_on_team_owner_for_team_route_
     )
 
     assert recorded_owners == [TEAM_CREDENTIAL_OWNER_ID, MEMBER_ID]
+
+
+@pytest.mark.asyncio
+async def test_read_route_oauth_connection_marks_personal_needs_reauth_on_team_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a member's personal OAuth row needs reauth and the team row for the
+    same provider is healthy, read_route_oauth_connection returns the redacted
+    team row with personal_needs_reauth=True; without a healthy team row it
+    returns the personal row without personal_needs_reauth."""
+    _set_multi_user_mode(monkeypatch, auth_mode="local")
+    from datetime import datetime, timezone
+    from src.dalton.personal_credentials import read_route_oauth_connection
+    from src.server.database.oauth_tokens import get_oauth_connection
+    from src.server.models.oauth import OAuthStatus
+
+    flagged_at = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    personal_expired = {
+        "account_id": "pers-acct",
+        "email": "member@example.com",
+        "plan_type": "plus",
+        "expires_at": flagged_at,
+        "needs_reauth_at": flagged_at,
+        "last_error_code": "invalid_grant",
+    }
+    team_healthy = {
+        "account_id": "team-acct",
+        "email": "team@example.com",
+        "plan_type": "team",
+        "expires_at": datetime(2027, 1, 1, tzinfo=timezone.utc),
+        "needs_reauth_at": None,
+        "last_error_code": None,
+    }
+
+    monkeypatch.setattr(
+        "src.dalton.personal_credentials.is_caller_admin_for_credential_details",
+        create_autospec(
+            pc_mod.is_caller_admin_for_credential_details,
+            return_value=False,
+        ),
+    )
+
+    async def _fetch_both(
+        _user_id: str, _provider: str, *, owner_user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        return team_healthy if owner_user_id == TEAM_CREDENTIAL_OWNER_ID else personal_expired
+
+    fetch_both = create_autospec(get_oauth_connection, side_effect=_fetch_both)
+    row_with_team = await read_route_oauth_connection(MEMBER_ID, "codex-oauth", fetch=fetch_both)
+    assert row_with_team is not None
+    assert row_with_team["source"] == "team"
+    assert row_with_team["personal_needs_reauth"] is True
+    assert row_with_team["email"] is None  # redacted for non-admin
+    status_with_team = OAuthStatus.from_row(row_with_team)
+    assert status_with_team.state == "connected"
+    assert status_with_team.source == "team"
+    assert status_with_team.personal_needs_reauth is True
+
+    async def _fetch_personal_only(
+        _user_id: str, _provider: str, *, owner_user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        return None if owner_user_id == TEAM_CREDENTIAL_OWNER_ID else personal_expired
+
+    fetch_personal_only = create_autospec(
+        get_oauth_connection, side_effect=_fetch_personal_only
+    )
+    row_no_team = await read_route_oauth_connection(
+        MEMBER_ID, "codex-oauth", fetch=fetch_personal_only
+    )
+    assert row_no_team is not None
+    assert row_no_team.get("source") is None
+    assert row_no_team.get("personal_needs_reauth") is None
+    status_no_team = OAuthStatus.from_row(row_no_team)
+    assert status_no_team.state == "needs_reauth"
+    assert status_no_team.personal_needs_reauth is None

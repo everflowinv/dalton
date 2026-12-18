@@ -8,6 +8,8 @@ import { SkeletonBar } from '@/components/ui/skeleton';
 import { usePreferences } from '@/hooks/usePreferences';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(personal-credentials)
+import { personalModelAccessDescKey } from '@/lib/dalton/PersonalModelAccessView'; // DALTON-HOOK(personal-credentials)
 import { PREFERENCE_MUTATION_KEY, useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { ModelTierConfig } from '@/components/model/ModelTierConfig';
 import { ModelSelector } from '@/components/model/ModelSelector';
@@ -240,6 +242,9 @@ export function ModelsPanel() {
   const { isShared: isTeamShared, callerTierPending, callerTierError } = useTeamCredentials();
   const accessPending = isDaltonAuth && callerTierPending === true;
   const usePersonalAccessScope = isDaltonAuth && (isTeamShared || callerTierError === true);
+  // DALTON-HOOK(personal-credentials): gate personal model access description on native_oauth_sync
+  const { capabilityState } = useCapabilities({ enabled: usePersonalAccessScope });
+  const personalAccessDescKey = personalModelAccessDescKey(capabilityState('native_oauth_sync'));
 
   // Close starred-model picker on click outside
   useEffect(() => {
@@ -290,7 +295,7 @@ export function ModelsPanel() {
       {/* DALTON-HOOK(settings-reorg): hold skeleton while credential scope resolves; keep personal access on error/shared */}
       <SettingsGroup
         title={t(usePersonalAccessScope ? 'settings:modelAccess.personalTitle' : SETTINGS.modelAccess.labelKey)}
-        description={usePersonalAccessScope ? t('settings:modelAccess.personalDesc') : undefined}
+        description={usePersonalAccessScope ? t(personalAccessDescKey) : undefined} // DALTON-HOOK(personal-credentials)
       >
         <SettingsCardBody id={SETTINGS.modelAccess.anchor}>
           {accessPending ? (

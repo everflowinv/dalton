@@ -2529,4 +2529,19 @@ describe('TeamModelCatalogCard', () => {
     expect(legacyDialog).toHaveAttribute('data-sheet', '');
     expect(legacyDialog).toHaveClass('overflow-y-auto');
   });
+
+  it('displays team provider variant button label and scope description in the variant sheet', async () => {
+    renderCard();
+    await waitFor(() => expect(screen.getByTestId('catalog-model-row-gpt-5')).toBeInTheDocument());
+
+    const addVariantBtn = screen.getByTestId('team-catalog-add-variant-btn');
+    expect(addVariantBtn).toHaveTextContent('Add team provider variant');
+
+    fireEvent.click(addVariantBtn);
+    const sheet = await screen.findByTestId('team-model-edit-sheet');
+    expect(sheet).toHaveTextContent('Add team provider variant');
+    expect(screen.getByTestId('variant-scope-desc')).toHaveTextContent(
+      'Available to the whole team with shared pricing, audit history, and dedicated credentials.',
+    );
+  });
 });

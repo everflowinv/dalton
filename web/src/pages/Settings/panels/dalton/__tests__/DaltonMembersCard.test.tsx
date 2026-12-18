@@ -44,7 +44,19 @@ const h = vi.hoisted(() => ({
   restoreMember: vi.fn<
     (userId: string, removalId: string) => Promise<DaltonMemberRestoreResponse>
   >(),
+  tagBadgeSpy: vi.fn(),
 }));
+
+vi.mock('@/components/mcp/McpPrimitives', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/mcp/McpPrimitives')>();
+  return {
+    ...actual,
+    TagBadge: (props: Parameters<typeof actual.TagBadge>[0]) => {
+      h.tagBadgeSpy(props);
+      return actual.TagBadge(props);
+    },
+  };
+});
 
 vi.mock('@/config/daltonAuth', () => ({
   isDaltonAuth: true,
@@ -137,6 +149,9 @@ vi.mock('react-i18next', () => ({
       if ('cash' in opts && 'sub' in opts) {
         return `${key}:${String(opts.cash)}:${String(opts.sub)}`;
       }
+      if ('provider' in opts) {
+        return `${key}:${String(opts.provider)}`;
+      }
       return key;
     },
   }),
@@ -209,6 +224,7 @@ describe('DaltonMembersCard', () => {
     h.updateMemberBudget.mockReset();
     h.removeMember.mockReset();
     h.restoreMember.mockReset();
+    h.tagBadgeSpy.mockClear();
   });
 
   it('does not render for non-admin callers and only appears in searchableSettings for admins', () => {
@@ -1217,5 +1233,61 @@ describe('DaltonMembersCard', () => {
         `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:settings:dalton.budget.dailyCapPlaceholderTeam:${formatSpendUsd(150, 'zh-CN')}`,
       );
     });
+  });
+
+  it('displays read-only masked personal credential badges without exposing keys, masks, emails, or URLs', async () => {
+    h.fetchMembers.mockResolvedValueOnce({
+      members: [
+        {
+          ...SAMPLE_MEMBERS[0],
+          personal_credentials: [
+            {
+              provider: 'openai',
+              display_name: 'OpenAI',
+              kind: 'api_key',
+              ...({
+                api_key: 'sk-secret-raw-key-1234',
+                masked_key: 'sk-...1234',
+                base_url: 'https://private.internal.example/v1',
+              } as Record<string, unknown>),
+            },
+            {
+              provider: 'claude-oauth',
+              display_name: 'Claude',
+              kind: 'oauth',
+              ...({
+                email: 'oauth-account@private.test',
+                access_token: 'tok-secret-5678',
+              } as Record<string, unknown>),
+            },
+          ],
+        },
+        {
+          ...SAMPLE_MEMBERS[1],
+          personal_credentials: [],
+        },
+      ],
+      removed_members: [],
+      internal_transfer_enabled: false,
+      admission_floor_usd: 0.25,
+    });
+
+    renderCard();
+
+    const credsEl = await screen.findByTestId('dalton-member-personal-creds-u-admin-1');
+    expect(credsEl).toHaveTextContent('settings:dalton.members.personalCredsLabel');
+    expect(credsEl.firstElementChild?.textContent).toBe('settings:dalton.members.personalCredsLabel');
+    expect(credsEl).toHaveTextContent('settings:dalton.members.personalCredApiKey:OpenAI');
+    expect(credsEl).toHaveTextContent('settings:dalton.members.personalCredOauth:Claude');
+    expect(h.tagBadgeSpy).toHaveBeenCalledTimes(2);
+    expect(h.tagBadgeSpy).toHaveBeenNthCalledWith(1, expect.objectContaining({ soft: true }));
+    expect(h.tagBadgeSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({ soft: true }));
+    expect(credsEl.querySelector('.break-all')).not.toBeNull();
+    expect(credsEl).not.toHaveTextContent('sk-secret-raw-key-1234');
+    expect(credsEl).not.toHaveTextContent('sk-...1234');
+    expect(credsEl).not.toHaveTextContent('oauth-account@private.test');
+    expect(credsEl).not.toHaveTextContent('tok-secret-5678');
+    expect(credsEl).not.toHaveTextContent('https://private.internal.example/v1');
+    expect(screen.queryByTestId('dalton-member-personal-creds-u-int-1')).not.toBeInTheDocument();
   });
 });

@@ -9,6 +9,7 @@ import { runsNatively } from '@/lib/connectionModels';
 import { isPlatformMode } from '@/config/hostMode';
 import { SERVER_KEY, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { startingOption, type ProviderGroup } from '@/components/modelAccess/providerOptions';
+import type { CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 
 /** The provider step's lists: the subscriptions, the API keys, the local servers. */
 export type ProviderList = Exclude<AccessType, 'coding_plan'>;
@@ -37,6 +38,8 @@ export interface LocationState {
   /** Sent here by the answers' model step: each step passes it on, and a
    *  connection made goes back there. */
   answering?: boolean;
+  // DALTON-HOOK(personal-credentials): credential scope carried from Settings → Model access
+  credentialScope?: CredentialScope;
 }
 
 /**

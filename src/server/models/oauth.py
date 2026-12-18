@@ -41,6 +41,7 @@ class OAuthStatus(BaseModel):
     ends_on: Optional[str] = None
     lifecycle: SignInLifecycle = "active"
     source: Optional[Literal["personal", "team"]] = None  # DALTON-HOOK(personal-credentials)
+    personal_needs_reauth: Optional[bool] = None  # DALTON-HOOK(personal-credentials)
 
     @classmethod
     def from_row(
@@ -67,4 +68,5 @@ class OAuthStatus(BaseModel):
             ends_on=day,
             lifecycle=lifecycle,
             source=row.get("source"),  # DALTON-HOOK(personal-credentials)
+            personal_needs_reauth=True if row.get("personal_needs_reauth") else None,  # DALTON-HOOK(personal-credentials)
         )

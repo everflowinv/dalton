@@ -14,6 +14,8 @@ import { ModelCheckRow, useProviderConnected, type LocationState } from './share
 import { SetupFooter } from '../../SetupFooter';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { resolveCustomProviderBackNavigation, resolveCustomProviderConnectAccess, withCredentialScopeState } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
 /** The wizard's step for a provider of the user's own: the shared form between the wizard's header and footer. */
 export function CustomProviderConnect({ state }: { state: LocationState }) {
@@ -30,15 +32,17 @@ export function CustomProviderConnect({ state }: { state: LocationState }) {
   const form = useCustomProviderForm();
   const { checking, entered, listing, recognized } = form;
   const method = state.method ?? 'api_key';
-  // DALTON-HOOK(team-credentials): a non-PM member under team sharing cannot
-  // write the shared credentials (the server refuses the save), so the form is
-  // replaced by the note, as on the API-key step.
+  // DALTON-HOOK(personal-credentials): allow members to add personal custom endpoints from personal scope
   const { isShared: isTeamShared, canManage } = useTeamCredentials();
-  const teamManagedByAdmin = isDaltonAuth && isTeamShared && !canManage;
+  const activeScope = useCredentialScope() ?? state.credentialScope;
+  const { blockedByTeamAdmin: teamManagedByAdmin, isPersonalEndpoint } = resolveCustomProviderConnectAccess(
+    activeScope, isTeamShared, canManage, isDaltonAuth,
+  );
+  const backTarget = resolveCustomProviderBackNavigation(state, activeScope, isPersonalEndpoint); // DALTON-HOOK(personal-credentials)
 
   const handleSave = async () => {
     const slug = await form.save();
-    if (slug) connected({ method, list: state.list, provider: slug, displayName: form.name.trim(), modelsFrom: slug, justConnected: true });
+    if (slug) connected(withCredentialScopeState({ method, list: state.list, provider: slug, displayName: form.name.trim(), modelsFrom: slug, justConnected: true }, activeScope)); // DALTON-HOOK(personal-credentials)
   };
 
   if (teamManagedByAdmin) {
@@ -55,8 +59,8 @@ export function CustomProviderConnect({ state }: { state: LocationState }) {
     <div>
       <WizardStepHeader
         titleId={headingId}
-        title={t('setup:addCustomProvider')}
-        helper={t('setup:addCustomProviderDesc')}
+        title={t(isPersonalEndpoint ? 'setup:addCustomProviderPersonal' : 'setup:addCustomProvider')} // DALTON-HOOK(personal-credentials)
+        helper={t(isPersonalEndpoint ? 'setup:addCustomProviderPersonalDesc' : 'setup:addCustomProviderDesc')} // DALTON-HOOK(personal-credentials)
       />
       <div className="flex flex-col gap-4 sm:gap-6">
         {form.knownEndpoint === false && <UnverifiedNote>{t('setup:customUnverifiedBody')}</UnverifiedNote>}
@@ -217,7 +221,8 @@ export function CustomProviderConnect({ state }: { state: LocationState }) {
       </div>
 
       <SetupFooter
-        back={{ label: t('setup:back'), onClick: () => navigate('/setup/provider', { state: { list: state.list, answering: state.answering } }) }}
+        // DALTON-HOOK(personal-credentials): return to Settings personal access or preserve scope across wizard hops
+        back={{ label: t('setup:back'), onClick: () => navigate(backTarget.to, backTarget.state ? { state: backTarget.state } : undefined) }}
         primary={{
           label: form.saving ? t('setup:saving') : t('setup:continue'),
           onClick: handleSave,

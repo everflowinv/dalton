@@ -9,6 +9,7 @@ import { useModels } from './useModels';
 import { useProviderCatalog } from './useProviderCatalog';
 import { useConfiguredProviders, type ConfiguredProvider } from './useConfiguredProviders';
 import { canDisconnectConfiguredProvider, useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { resolvePostRemovePruneContext } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 import { modelPrefs, pruneModelReferences, splitPreferenceWrite, type PreferencePatch } from '@/lib/modelPreferences';
 import { withoutProvider } from '@/lib/customModels';
 import { modelsLeavingWith } from '@/lib/connectionModels';
@@ -96,7 +97,8 @@ export function useRemoveAccess() {
     if (isSubscriptionProvider(name)) await (activeScope === 'team' ? disconnectOAuth(name, 'team') : disconnectOAuth(name)); // DALTON-HOOK(personal-credentials)
     else if (provider.is_custom) await deleteUserApiKey(name, 'personal'); // DALTON-HOOK(personal-credentials)
     else await (activeScope === 'team' ? deleteUserApiKey(name, 'team') : deleteUserApiKey(name)); // DALTON-HOOK(personal-credentials)
-    await pruneReferences(name, configuredSet).finally(() => refreshAfterAccessChange(queryClient, name));
+    const prune = await resolvePostRemovePruneContext(provider, activeScope, configuredSet); // DALTON-HOOK(personal-credentials)
+    await (prune.skipPrune ? Promise.resolve() : pruneReferences(name, prune.connected)).finally(() => refreshAfterAccessChange(queryClient, name)); // DALTON-HOOK(personal-credentials)
   }, [pruneReferences, configuredSet, queryClient, activeScope]);
 }
 
