@@ -206,10 +206,6 @@ _DALTON_BRAND_KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         _DATA_SERVICE,
     ),
-    "cli/src/main.ts": (
-        ("return `langalpha ${VERSION}: LangAlpha from the command line",),
-        "CLI header string in Dalton's main.ts",
-    ),
     "plugins/dalton/skills/dalton-earnings-calendar/references/classification.md": (
         ("- 数据接口：`FMP`、`yfinance`、LangAlpha 自带 `get_earnings_calendar`",),
         "Dalton skill doc naming upstream data tool",
