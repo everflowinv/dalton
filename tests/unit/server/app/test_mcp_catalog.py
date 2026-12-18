@@ -2480,9 +2480,10 @@ async def test_catalog_list_filters_out_brokerage_rows(client):
 @pytest.mark.asyncio
 async def test_brokerage_oauth_start_and_callback_are_refused():
     """Brokerage OAuth initiation and callback are rejected with 403 before token exchange or DB write."""
-    # DALTON-HOOK(hide-trading): brokerage OAuth start and callback return 403 before DB write and clear nonce cookie
+    # DALTON-HOOK(hide-trading): both deployments reject brokerage OAuth start/re-auth/callback with 403 before DB write and clear nonce cookie; without finance, start-pending hits unserved_refusal() first
     from src.server.app.mcp_oauth import router as oauth_router
     from src.server.services.mcp_oauth import connect as svc_connect
+    from tests.unit.dalton.unit_fixtures import assert_brokerage_pending_refused  # DALTON-HOOK(hide-trading)
 
     app = create_test_app(oauth_router)
     async with AsyncClient(
@@ -2497,8 +2498,7 @@ async def test_brokerage_oauth_start_and_callback_are_refused():
                 "/api/v1/mcp/oauth/start-pending",
                 json={"kind": "brokerage", "name": name},
             )
-            assert pending_resp.status_code == 403
-            assert "disabled in Dalton" in pending_resp.json()["detail"]
+            assert_brokerage_pending_refused(pending_resp)  # DALTON-HOOK(hide-trading)
 
         # Re-auth on a custom-named server whose stored row points at a brokerage URL
         with patch(
@@ -2721,6 +2721,7 @@ async def test_custom_server_with_brokerage_url_is_refused(client, _import_txn):
         assert "disabled in Dalton" in edit_pending.json()["detail"]
 
 
+@finance  # DALTON-HOOK(hide-trading): without finance, refuse_user_connector_import rejects the whole batch with 403 before per-entry handling (covered by test_unserved_connectors.py::test_the_import_route_refuses_before_anything_lands)
 @pytest.mark.asyncio
 async def test_mcp_import_batch_with_brokerage_url_continues_and_marks_failure(
     client, _import_txn

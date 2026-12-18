@@ -208,6 +208,9 @@ def _dalton_reset_deployment_credential_snapshot(monkeypatch: pytest.MonkeyPatch
     dc_snapshot.reset_active_snapshot_for_test()
 
 
+from tests.unit.dalton.unit_fixtures import _dalton_reset_yahoo_cooldown, clean_search_env  # noqa: F401,E402  DALTON-HOOK(test-isolation)
+
+
 # DALTON-HOOK(wakeups): the skill and plugin listings read the reader's own
 # feature flags, which needs the prefs database; a route test that has none
 # lists by the deployment gate instead.

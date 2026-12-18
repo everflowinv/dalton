@@ -10,6 +10,7 @@ from harness.agent.middleware.background_subagent.subagent import (
     TASK_TOOL_DESCRIPTION,
 )
 from harness.agent.prompts import guidance_template_vars, init_loader
+from tests.unit.packs.deployment import runs
 
 _BASE = dict(current_time="2026-10-03 11:00 ET", subagent_summary="")
 
@@ -35,6 +36,9 @@ _BOTH_MODES = (
     "不构成长期偏好",
     "简短查询直接回答",
     "需要保存交付物时创建任务目录",
+)
+
+_FINANCE_BOTH_MODES = (
     "报告工具实际返回的价格时间和交易时段",
 )
 
@@ -47,7 +51,8 @@ def test_merged_rules_render_in_both_modes(guidance, role):
         role=role,
         **guidance_template_vars(guidance),
     )
-    for phrase in _BOTH_MODES:
+    expected = _BOTH_MODES + (_FINANCE_BOTH_MODES if runs("finance") else ())
+    for phrase in expected:
         assert phrase in prompt, phrase
     assert "accepts an unusual choice without pushback" not in prompt
     assert "Every task gets a directory" not in prompt

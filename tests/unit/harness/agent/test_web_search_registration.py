@@ -41,6 +41,7 @@ from src.dalton.settings import get_dalton_config
 from src.dalton.web_search_spec import adapt_insight_user_prompt
 from src.tools.web.manifest import get_web_providers
 from src.tools.web.search import get_web_search_tool
+from tests.unit.packs.deployment import runs
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 _ORIG_GET_LLM_CLIENT = AgentConfig.get_llm_client
@@ -199,6 +200,14 @@ def _build_and_capture_insight(monkeypatch: pytest.MonkeyPatch) -> tuple[set[str
     return tool_names, str(captured[0]["system_prompt"])
 
 
+def _analyst_subagents() -> tuple[str, ...]:
+    return (
+        "research",
+        "general-purpose",
+        *(("equity-analyst",) if runs("finance") else ()),
+    )
+
+
 @pytest.mark.parametrize(
     ("app_env", "dalton_profile"),
     [("core", None), ("", "core")],
@@ -215,7 +224,7 @@ def test_core_without_search_keys_omits_web_search_and_keeps_web_fetch(
     assert "WebSearch" not in main_tools
     assert "WebFetch" in main_tools
 
-    for sub_name in ("research", "general-purpose", "equity-analyst"):
+    for sub_name in _analyst_subagents():
         assert sub_name in sub_tools
         assert "WebSearch" not in sub_tools[sub_name]
         assert "WebFetch" in sub_tools[sub_name]
@@ -246,7 +255,7 @@ def test_core_with_search_key_registers_web_search_for_main_and_subagents(
     assert "WebSearch" in main_tools
     assert "WebFetch" in main_tools
 
-    for sub_name in ("research", "general-purpose", "equity-analyst"):
+    for sub_name in _analyst_subagents():
         assert "WebSearch" in sub_tools[sub_name]
         assert "WebFetch" in sub_tools[sub_name]
 
@@ -261,7 +270,7 @@ def test_everflow_keeps_web_search_even_without_env_keys(
     main_tools, sub_tools = _build_and_capture_tools(monkeypatch, role="analyst")
     assert "WebSearch" in main_tools
     assert "WebFetch" in main_tools
-    for sub_name in ("research", "general-purpose", "equity-analyst"):
+    for sub_name in _analyst_subagents():
         assert "WebSearch" in sub_tools[sub_name]
         assert "WebFetch" in sub_tools[sub_name]
 
