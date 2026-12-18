@@ -444,3 +444,52 @@ def yaml_mandate_without_db(monkeypatch: pytest.MonkeyPatch) -> None:
             mandate_mod.get_effective_mandate, return_value=get_dalton_mandate_settings()
         ),
     )
+
+
+@pytest.fixture
+def stub_macro_health_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub `dalton_macro_mcp_server` FRED/Treasury probes so data-map health checks stay offline."""
+    from plugins.dalton_macro import dalton_macro_mcp_server as macro_mod
+
+    fred_rows = [{"observation_date": "2026-12-01", "value": "4.2"}]
+    treasury_rows = [
+        {
+            "observation_date": "2026-12-01",
+            "value": "750000",
+            "unit": "USD million",
+            "account_type": "Treasury General Account (TGA) Closing Balance",
+            "value_field": "open_today_bal",
+        }
+    ]
+    monkeypatch.setattr(
+        macro_mod,
+        "get_fred_series",
+        create_autospec(
+            macro_mod.get_fred_series,
+            return_value={
+                "ok": True,
+                "status": "ok",
+                "source": "fred",
+                "series": "DGS10",
+                "count": len(fred_rows),
+                "rows": fred_rows,
+                "data": fred_rows,
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        macro_mod,
+        "get_treasury_data",
+        create_autospec(
+            macro_mod.get_treasury_data,
+            return_value={
+                "ok": True,
+                "status": "ok",
+                "source": "us_treasury_fiscaldata",
+                "dataset": "tga",
+                "count": len(treasury_rows),
+                "rows": treasury_rows,
+                "data": treasury_rows,
+            },
+        ),
+    )

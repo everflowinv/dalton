@@ -219,6 +219,7 @@ def test_plugin_manifest_and_mcp_config_contract(monkeypatch: pytest.MonkeyPatch
 def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     _reset_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "dalton")
@@ -627,6 +628,7 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
 def test_wechat_mp_readonly_missing_db_health_unavailable_and_empty_db_returns_empty(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     _reset_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "dalton")

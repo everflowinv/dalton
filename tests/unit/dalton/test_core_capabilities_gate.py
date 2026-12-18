@@ -1984,6 +1984,7 @@ class TestBackendCapabilityPruning:
     async def test_health_checks_probe_only_enabled_sources_and_bind_transcript_to_alphaengine(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        stub_macro_health_probes: None,
     ) -> None:
         """Item 5 (codex medium 5): transcript bound to ALPHAENGINE in both catalog discovery and YAML fallback."""
         # 1) Core mode: open-source company-wiki probed via research-host (never bridge),

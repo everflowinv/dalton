@@ -770,13 +770,35 @@ def _seed_funda_db(data_root: Path) -> None:
         conn.commit()
 
 
+def _stub_sales_notes_embeddings(monkeypatch: pytest.MonkeyPatch, store: Any) -> None:
+    """Prevent sales-notes ingest/search tests from calling real Gemini embedding APIs."""
+    monkeypatch.setattr(
+        store,
+        "_embed_texts",
+        create_autospec(
+            store._embed_texts,
+            side_effect=lambda texts: ([None] * len(texts), "embedding disabled in unit test"),
+        ),
+    )
+    monkeypatch.setattr(
+        store,
+        "_embed_query",
+        create_autospec(
+            store._embed_query,
+            side_effect=RuntimeError("embedding disabled in unit test"),
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_sales_notes_tmtb_partition_isolation_funda_and_guidepoint_lock(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gp_mod, lib_mod = _load_commercial_connectors()
 
     store = lib_mod.MarketDigestPartitionStore(tmp_path)
+    _stub_sales_notes_embeddings(monkeypatch, store)
     _seed_market_digest_db(store)
     _seed_funda_db(tmp_path)
 
@@ -1568,10 +1590,14 @@ async def test_wiki_ingest_real_company_wiki_cli_schema_db_first_and_no_overwrit
 
 
 @pytest.mark.asyncio
-async def test_sales_notes_validation_path_safety_and_db_first_rollback(tmp_path: Path) -> None:
+async def test_sales_notes_validation_path_safety_and_db_first_rollback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Decisions #2 & #9: sales-notes rejects invalid calendar dates, path escapes, and rolls back on DB error."""
     _, lib_mod = _load_commercial_connectors()
     store = lib_mod.MarketDigestPartitionStore(tmp_path)
+    _stub_sales_notes_embeddings(monkeypatch, store)
 
     for bad_date in ("2026-02-30", "../../etc/passwd", "not-a-date"):
         code, res = await store.ingest_sales_note(
@@ -2196,6 +2222,7 @@ async def test_binary_attachments_pdf_docx_png_and_atomic_audit_retry(
     # 2. Sales Notes: PDF + manifest/audit failure retry recovery
     _, lib_mod = _load_commercial_connectors()
     sn_store = lib_mod.MarketDigestPartitionStore(tmp_path / "sn_root")
+    _stub_sales_notes_embeddings(monkeypatch, sn_store)
     code_sn, res_sn = await sn_store.ingest_sales_note(
         {
             "request_id": "sn-pdf-1",
@@ -2760,6 +2787,7 @@ async def test_r6_compressed_pdf_pypdf_chunking_image_index_secret_check_and_omi
     # Sales notes: multi-chunking, secret rejection, and omitted request_id manifest backfill
     _, lib_mod = _load_commercial_connectors()
     sn_store = lib_mod.MarketDigestPartitionStore(tmp_path / "sn_r6")
+    _stub_sales_notes_embeddings(monkeypatch, sn_store)
     code_sn_sec, res_sn_sec = await sn_store.ingest_sales_note(
         {
             "institution": "GS",

@@ -1544,6 +1544,20 @@ async def test_p0i_i5_autonomy_low_risk_fixes(
         create_autospec(watch_db.insert_preflight_log, return_value=1),
     )
 
+    async def _noop_company_probe(*, watch_state: dict[str, Any], **_kw: Any) -> tuple[list[Any], dict[str, Any]]:
+        return [], dict(watch_state)
+
+    monkeypatch.setattr(
+        preflight_mod,
+        "probe_sec",
+        create_autospec(preflight_mod.probe_sec, side_effect=_noop_company_probe),
+    )
+    monkeypatch.setattr(
+        preflight_mod,
+        "probe_cnhk_filings",
+        create_autospec(preflight_mod.probe_cnhk_filings, side_effect=_noop_company_probe),
+    )
+
     pf_res = await preflight_check(
         {
             "automation_id": "11111111-1111-1111-1111-111111111111",

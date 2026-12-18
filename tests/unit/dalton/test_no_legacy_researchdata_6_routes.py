@@ -1559,6 +1559,7 @@ def test_g4_autonomy_alphaengine_only_today_extracts_structured_content_results_
 @pytest.mark.asyncio
 async def test_data_map_health_probe_dispatches_to_research_host_after_cutover(
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     """Item 7: Verify post-cutover `src/dalton/data_map/health.py` dispatches `guidepoint`
     and local library routes (`company-wiki`, `sales-notes`, `tmtb`, `funda-ai`) to

@@ -524,9 +524,19 @@ def test_bbg_utc_staleness_boundary_and_empty_window_dates(tmp_path: Path) -> No
 @pytest.mark.asyncio
 async def test_bbg_health_check_and_status_recording(
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     import httpx
     from unittest.mock import create_autospec
+
+    monkeypatch.setattr(
+        data_map_health,
+        "default_sec_filings_probe",
+        create_autospec(
+            data_map_health.default_sec_filings_probe,
+            return_value={"latest_date": "2026-12-01"},
+        ),
+    )
 
     async def _noop_probe(**_kwargs: Any) -> dict[str, Any]:
         return {"latest_date": "2026-12-01"}
@@ -673,6 +683,7 @@ async def test_bbg_health_check_and_status_recording(
 async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     csv_path = tmp_path / "temp" / "bbg_data_latest.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -735,6 +746,17 @@ async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
 
     _clean_env(monkeypatch, app_env="dalton")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
+
+    from unittest.mock import create_autospec
+
+    monkeypatch.setattr(
+        data_map_health,
+        "default_sec_filings_probe",
+        create_autospec(
+            data_map_health.default_sec_filings_probe,
+            return_value={"latest_date": "2026-12-01"},
+        ),
+    )
 
     async def _noop_probe(**_kwargs: Any) -> dict[str, Any]:
         return {"latest_date": "2026-12-01"}
