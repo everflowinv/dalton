@@ -7,7 +7,9 @@
 ```bash
 PY="docker exec dalton-langalpha-backend-1 uv run --no-sync python"
 CUTOVER="$PY scripts/dalton/ops/prod/earnings_calendar_cutover.py"
-RICHARD_USER_ID="<Richard user_id>"
+# 目标成员的 user_id 按他的登录邮箱查一次（.env 里已设 DALTON_TRACKER_CALENDAR_OWNER_ID 时直接使用该值）：
+RICHARD_USER_ID=$(docker exec dalton-langalpha-postgres-1 psql -U postgres -d postgres -Atc \
+  "SELECT user_id FROM users WHERE lower(email) = lower('<目标成员邮箱>');")
 ```
 
 > **注意**：
@@ -21,6 +23,7 @@ RICHARD_USER_ID="<Richard user_id>"
    ```bash
    $CUTOVER plan --user-id "$RICHARD_USER_ID"
    ```
+   `plan` 默认按脚本自己的顺序解析目标日历；仅当返回 `missing_target_calendar_id` 时，再附带 `--calendar-id` 重跑（值取宿主机研究服务配置 `~/.config/dalton/research-host.env` 中的 `DALTON_GCAL_CALENDAR_ID`，通过 `scripts/dalton/ops/gws_migration_probe.py` 的 `_load_research_host_env()` 静默读入变量或手动查看后传入，后续 `apply` 同样附带该参数）。
 - **通过**：退出码 `0`、`ok: true`、`reasons: []`；核对 `home_workspace.running: true`、`legacy_automation`（旧任务 ID、原工作区与旧账本路径）、`target_automation.mode`（`create_personal` 或 `reuse_existing`）、`calendar.owner_verified: true`、`calendar.missing_remote_event_ids: []`、`calendar.unowned_remote_event_ids: []`；复用已有个人任务时其目标账本须不存在或为空。
 - **回退**：无业务写入；未通过时按 `reasons` 排查后再继续。
 
