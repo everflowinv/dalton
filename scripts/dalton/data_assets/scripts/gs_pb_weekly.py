@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""GS Prime 'US Equities Weekly Rundown' PDF: fetch from Gmail, parse the leverage table, digitize the
-vector charts, and merge the result into the sentiment-dashboard GS Prime store.
+"""GS Prime 'US Equities Weekly Rundown' PDF: read prefetched Feishu mail attachments from
+$DALTON_RUN_DIR/mail, parse the leverage table, digitize the vector charts, and merge the
+result into the sentiment-dashboard GS Prime store.
 
 Needs PyMuPDF, so run it with the company-wiki venv:
 
@@ -14,14 +15,11 @@ Job notes and data layout: scripts/gs_pb_weekly.md.
 from __future__ import annotations
 
 import argparse
-import base64
 import csv
 import hashlib
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -45,7 +43,6 @@ LAST_RUN_PATH = WORKSPACE / "state/gs-pb-weekly/last-run.json"
 DASHBOARD_STORE = WORKSPACE / "state/sentiment-dashboard/gs_prime_positioning.json"
 DAILY_CSV = OUT_DIR / "gs_pb_charts_daily_latest.csv"
 WEEKLY_CSV = OUT_DIR / "gs_pb_core_weekly_latest.csv"
-GMAIL_QUERY = 'subject:("US Equities Weekly Rundown") has:attachment'
 ET = ZoneInfo("America/New_York")
 
 MONTHS = {m: i + 1 for i, m in enumerate(
@@ -408,7 +405,7 @@ def validate(issue):
     return errors
 
 
-def process_pdf(pdf_path: Path, *, subject="", gmail_id="", received_at="") -> dict[str, Any]:
+def process_pdf(pdf_path: Path, *, subject="", message_id="", received_at="") -> dict[str, Any]:
     import fitz
 
     data = pdf_path.read_bytes()
@@ -421,7 +418,7 @@ def process_pdf(pdf_path: Path, *, subject="", gmail_id="", received_at="") -> d
     issue = {
         "issue_date": issue_date.isoformat(),
         "subject": subject,
-        "gmail_id": gmail_id,
+        "message_id": message_id,
         "received_at": received_at,
         "sha256": hashlib.sha256(data).hexdigest(),
         "pages": doc.page_count,
@@ -623,48 +620,54 @@ def rebuild():
             "daily_csv": str(DAILY_CSV.relative_to(WORKSPACE)), "weekly_csv": str(WEEKLY_CSV.relative_to(WORKSPACE))}
 
 
-# ---------------------------------------------------------------- Gmail
-def gws(*args, params):
-    exe = shutil.which("gws") or str(Path.home() / ".openclaw/tools/node/bin/gws")
-    env = dict(os.environ, PATH=f"{Path(exe).parent}:{os.environ.get('PATH', '')}")  # gateway jobs run with a bare PATH
-    proc = subprocess.run([exe, "gmail", "users", "messages", *args, "--params", json.dumps(params)],
-                          capture_output=True, text=True, timeout=180, env=env)
-    out = proc.stdout
-    if proc.returncode != 0 or "{" not in out:
-        raise RuntimeError(f"gws {' '.join(args)} 失败（exit {proc.returncode}）：{(proc.stderr or out)[-400:]}")
-    return json.loads(out[out.find("{"):])  # first stdout line is a keyring notice
+# ---------------------------------------------------------------- Feishu mail
+def _resolve_mail_dir(mail_dir: Path | None = None) -> Path | None:
+    if mail_dir is not None:
+        return Path(mail_dir)
+    raw_run_dir = (os.environ.get("DALTON_RUN_DIR") or "").strip()
+    if not raw_run_dir:
+        return None
+    return Path(raw_run_dir) / "mail"
 
 
-def pdf_parts(part):
-    name = part.get("filename") or ""
-    if name.lower().endswith(".pdf") and part.get("body", {}).get("attachmentId"):
-        yield name, part["body"]["attachmentId"]
-    for sub in part.get("parts") or []:
-        yield from pdf_parts(sub)
-
-
-def fetch_new(state, days):
-    """Download PDFs from Gmail messages not yet processed. Read-only on the mailbox (labels untouched)."""
-    listed = gws("list", params={"userId": "me", "q": f"{GMAIL_QUERY} newer_than:{days}d", "maxResults": 50})
+def fetch_new(state, mail_dir: Path | None = None):
+    """Read prefetched Feishu mail PDFs from ``$DALTON_RUN_DIR/mail/*/meta.json`` not yet processed."""
+    root = _resolve_mail_dir(mail_dir)
+    if root is None or not root.is_dir():
+        return []
     fetched = []
-    for m in listed.get("messages") or []:
-        mid = m["id"]
+    for meta_path in sorted(root.glob("*/meta.json")):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        mid = str(meta.get("message_id") or "").strip()
+        if not mid:
+            raise ValueError(f"{meta_path}: meta.json 缺少 message_id")
         if mid in state["processed"]:
             continue
-        msg = gws("get", params={"userId": "me", "id": mid, "format": "full"})
-        headers = {h["name"].lower(): h["value"] for h in msg["payload"].get("headers", [])}
-        subject = headers.get("subject", "")
-        received = datetime.fromtimestamp(int(msg["internalDate"]) / 1000, ET).isoformat(timespec="seconds")
-        parts = [p for p in pdf_parts(msg["payload"]) if "rundown" in p[0].lower()] or list(pdf_parts(msg["payload"]))
-        if not parts:
-            state["processed"][mid] = {"skipped": "no pdf attachment", "subject": subject}
-            continue
-        name, att_id = parts[0]
-        att = gws("attachments", "get", params={"userId": "me", "messageId": mid, "id": att_id})
-        tmp = OUT_DIR / "incoming" / f"{mid}.pdf"
-        tmp.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_bytes(base64.urlsafe_b64decode(att["data"] + "=" * (-len(att["data"]) % 4)))
-        fetched.append({"gmail_id": mid, "subject": subject, "received_at": received, "path": tmp, "filename": name})
+        subject = str(meta.get("subject") or "")
+        received = str(meta.get("received_at") or "")
+        raw_atts = meta.get("attachments")
+        if not isinstance(raw_atts, list) or not all(isinstance(a, str) for a in raw_atts):
+            raise ValueError(f"{mid}: meta.json attachments 必须为文件名字符串列表")
+        pdf_names = [
+            name.strip()
+            for name in raw_atts
+            if name.strip() and Path(name.strip()).name == name.strip() and name.strip().lower().endswith(".pdf")
+        ]
+        selected = next((n for n in pdf_names if "rundown" in n.lower()), None) or (
+            pdf_names[0] if pdf_names else None
+        )
+        if not selected:
+            raise FileNotFoundError(f"{mid}: meta.json 未列出 PDF 附件")
+        pdf_path = meta_path.parent / selected
+        if not pdf_path.is_file():
+            raise FileNotFoundError(f"{mid}: 预取 PDF 附件缺失：{selected}")
+        fetched.append({
+            "message_id": mid,
+            "subject": subject,
+            "received_at": received,
+            "path": pdf_path,
+            "filename": selected,
+        })
     return fetched
 
 
@@ -684,7 +687,7 @@ def load_state():
 
 def issue_summary(issue):
     cur = ((issue.get("table") or {}).get("rows") or {}).get("current") or {}
-    return {"issue_date": issue["issue_date"], "gmail_id": issue.get("gmail_id", ""), "pdf": issue.get("pdf", ""),
+    return {"issue_date": issue["issue_date"], "message_id": issue.get("message_id", ""), "pdf": issue.get("pdf", ""),
             "gross": cur.get("gross"), "net": cur.get("net"), "ls_ratio": cur.get("ls_ratio"),
             "charts": [c.get("title") for c in issue["charts"]], "errors": issue.get("errors", [])}
 
@@ -693,15 +696,18 @@ def cmd_run(args):
     state = load_state()
     result = {"ok": True, "fetched": [], "errors": []}
     if not args.no_fetch:
-        for f in fetch_new(state, args.days):
+        for f in fetch_new(state):
             try:
-                issue = process_pdf(f["path"], subject=f["subject"], gmail_id=f["gmail_id"], received_at=f["received_at"])
+                issue = process_pdf(
+                    f["path"],
+                    subject=f["subject"],
+                    message_id=f["message_id"],
+                    received_at=f["received_at"],
+                )
             except Exception as exc:  # keep going; report below and fail the run
-                result["errors"].append(f"{f['gmail_id']} {f['subject']}: {exc}")
+                result["errors"].append(f"{f['message_id']} {f['subject']}: {exc}")
                 continue
-            finally:
-                f["path"].unlink(missing_ok=True)
-            state["processed"][f["gmail_id"]] = {"issue_date": issue["issue_date"], "subject": f["subject"]}
+            state["processed"][f["message_id"]] = {"issue_date": issue["issue_date"], "subject": f["subject"]}
             state["issues"][issue["issue_date"]] = issue_summary(issue)
             result["fetched"].append(issue_summary(issue))
             result["errors"].extend(f"{issue['issue_date']}: {e}" for e in issue["errors"])
@@ -711,8 +717,8 @@ def cmd_run(args):
     result["latest_issue"] = valid[-1] if valid else None
     result["expected_issue"] = expected.isoformat()
     if not valid or date.fromisoformat(valid[-1]) < expected:
-        result["errors"].append(f"没收到 {expected.isoformat()} 那期周报（Gmail 查询：{GMAIL_QUERY}）。"
-                                "先看工作邮箱的转发规则是否包含高盛 PB 周报发件人；"
+        result["errors"].append(f"没收到 {expected.isoformat()} 那期周报（飞书邮箱预取目录无匹配新期 PDF）。"
+                                "先确认主管理员飞书邮箱已收到该期高盛 PB 周报；"
                                 "节假日周高盛可能停发")
     state["last_run"] = datetime.now(ET).isoformat(timespec="seconds")
     state["last_issue"] = result["latest_issue"]
@@ -765,8 +771,7 @@ def cmd_self_test(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="fetch new issues from Gmail, process, merge, check this week's issue arrived")
-    r.add_argument("--days", type=int, default=21, help="Gmail lookback (use a large value to backfill)")
+    r = sub.add_parser("run", help="read prefetched Feishu mail attachments, process, merge, check this week's issue arrived")
     r.add_argument("--no-fetch", action="store_true")
     r.add_argument("--expect", help="override the expected latest issue date (YYYY-MM-DD)")
     r.add_argument("--json", action="store_true")

@@ -16,6 +16,7 @@ import pytest
 from src.dalton.data_jobs.evaluators import EVALUATOR_REGISTRY, get_evaluator
 from src.dalton.data_jobs.manifest import (
     DataTaskManifestEntry,
+    MailAttachmentsDecl,
     OutboxContractDecl,
     load_data_task_manifest,
 )
@@ -112,6 +113,8 @@ _MINIMAL_ENTRY = {
         ("text_attachments", [".pdf"]),
         ("host_command", "ssh"),
         ("outbox_contract", {"format": "plain_text"}),
+        ("mail_attachments", {"subject_contains": "", "filename_suffix": ".pdf", "since_days": 14}),
+        ("mail_attachments", {"subject_contains": "Report", "filename_suffix": ".pdf", "since_days": 0}),
     ],
 )
 def test_unknown_field_values_are_manifest_errors(field: str, value: object) -> None:
@@ -126,6 +129,7 @@ def test_field_defaults() -> None:
     assert entry.evaluator is None
     assert entry.host_command == "manifest"
     assert entry.outbox_contract is None
+    assert entry.mail_attachments is None
 
 
 def test_manifest_outbox_contract_declarations() -> None:
@@ -139,4 +143,15 @@ def test_manifest_outbox_contract_declarations() -> None:
         "asia-leverage-crossview-daily"
     ].outbox_contract == OutboxContractDecl(
         format="feishu_cards",
+    )
+
+
+def test_manifest_mail_attachments_declaration() -> None:
+    by_key = load_data_task_manifest().by_job_key()
+    t58 = by_key["gs-pb-weekly-rundown"]
+    assert t58.secret_names == []
+    assert t58.mail_attachments == MailAttachmentsDecl(
+        subject_contains="US Equities Weekly Rundown",
+        filename_suffix=".pdf",
+        since_days=8,
     )

@@ -615,6 +615,10 @@ tasks:
       - "run"
       - "--json"
     secret_names: []
+    mail_attachments:
+      subject_contains: "US Equities Weekly Rundown"
+      filename_suffix: ".pdf"
+      since_days: 8
     freeze_paths:
       - "state/gs-pb-weekly/state.json"
       - "state/gs-pb-weekly/last-run.json"

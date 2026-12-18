@@ -59,7 +59,32 @@ _EPOCH_CHECK_TIME_INTERVAL_SECONDS = 60.0
 _ATTACHMENT_RATE_LIMIT_SECONDS = 1.0
 _FEISHU_TOKEN_INVALID_CODES: frozenset[int] = frozenset({99991661, 99991663, 99991668})
 _MAX_UDS_LINE_BYTES = 2 * 1024 * 1024
-_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+def _load_feishu_mail_codec() -> Any:
+    """Load shared pure-stdlib Feishu Mail codec from ``src/dalton/integrations/feishu_mail_codec.py``."""
+    try:
+        from src.dalton.integrations import feishu_mail_codec as mod
+
+        return mod
+    except ImportError:
+        path = (
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "dalton"
+            / "integrations"
+            / "feishu_mail_codec.py"
+        )
+        spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_codec", path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_FEISHU_MAIL_CODEC = _load_feishu_mail_codec()
+_MAX_ATTACHMENT_BYTES: int = _FEISHU_MAIL_CODEC.FEISHU_MAIL_MAX_ATTACHMENT_BYTES
+_BoundedAttachmentCollector = _FEISHU_MAIL_CODEC.BoundedAttachmentCollector
 
 
 def _load_reason_codes() -> tuple[Callable[[object], bool], str]:
@@ -163,27 +188,30 @@ def _default_http_bytes(
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = int(resp.status)
-            raw_cl = ""
-            if getattr(resp, "headers", None) is not None:
-                raw_cl = str(resp.headers.get("Content-Length") or "").strip()
-            expected_len = int(raw_cl) if raw_cl.isdigit() else None
-            if expected_len is not None and expected_len > max_bytes:
+            raw_cl = (
+                str(resp.headers.get("Content-Length") or "")
+                if getattr(resp, "headers", None) is not None
+                else ""
+            )
+            collector = _BoundedAttachmentCollector(
+                max_bytes=max_bytes,
+                content_length_header=raw_cl,
+            )
+            if collector.header_exceeds_limit:
                 return 413, b""
-            buf = bytearray()
-            while len(buf) <= max_bytes:
-                chunk = resp.read(min(65536, max_bytes + 1 - len(buf)))
+            while collector.remaining_budget() > 0:
+                chunk = resp.read(min(65536, collector.remaining_budget()))
                 if not chunk:
                     break
-                buf.extend(chunk)
-            if len(buf) > max_bytes:
+                if not collector.feed(chunk):
+                    return 413, b""
+            err, raw = collector.finish(
+                remaining_len=getattr(resp, "length", None),
+                chunked=bool(getattr(resp, "chunked", False)),
+            )
+            if err == "too_large":
                 return 413, b""
-            raw = bytes(buf)
-            if expected_len is not None and len(raw) < expected_len:
-                return 502, b""
-            remaining_len = getattr(resp, "length", None)
-            if isinstance(remaining_len, int) and remaining_len > 0:
-                return 502, b""
-            if expected_len is None and not raw and not getattr(resp, "chunked", False):
+            if err is not None:
                 return 502, b""
             return status, raw
     except urllib.error.HTTPError as exc:

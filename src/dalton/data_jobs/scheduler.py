@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import stat
 import time
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -62,6 +63,7 @@ from src.dalton.data_jobs.host_runner import (
 from src.dalton.data_jobs.manifest import (
     DEFAULT_TIMEOUT_SECONDS,
     DataTaskManifestEntry,
+    MailAttachmentsDecl,
     find_manifest_entry,
     load_data_task_manifest,
     sync_manifest_to_db,
@@ -87,6 +89,7 @@ from src.dalton.data_jobs.runner_wrapper import (
 from src.dalton.data_jobs.safe_fs import (
     MAX_RUN_METADATA_BYTES,
     SafeFsError,
+    _open_verified_dir_chain,
     safe_read_contained_regular_bytes,
 )
 from src.dalton.notify.channel_transport import (
@@ -2839,6 +2842,7 @@ async def finalize_task_run(
                             notify_status=notify_status,
                         )
     except _TerminalRollback:
+        _cleanup_run_mail_dir(claimed.run_id, path_map=paths)
         return False, None
 
     if not claimed.is_trial and terminal_status != "succeeded":
@@ -2930,6 +2934,7 @@ async def finalize_task_run(
                 return True, consecutive_failures
 
     cleanup_run_secrets_dir(claimed.run_id, path_map=paths)
+    _cleanup_run_mail_dir(claimed.run_id, path_map=paths)
 
     await check_scheduler_lock(lock_conn)
     async with conn.transaction():
@@ -4987,6 +4992,7 @@ async def recover_on_takeover(
 
     if active_run_id:
         cleanup_run_secrets_dir(active_run_id, path_map=paths)
+        _cleanup_run_mail_dir(active_run_id, path_map=paths)
 
     if active_run_id or slot_state != "idle":
         await check_scheduler_lock(lock_conn)
@@ -5245,6 +5251,68 @@ def _scrub_log_tail_secrets(text: str, secret_values: Sequence[str]) -> str:
     return out
 
 
+def _cleanup_run_mail_dir(
+    run_id: str | UUID,
+    *,
+    path_map: DataTaskPathMap | None = None,
+) -> None:
+    """Single lifecycle cleanup deleting ``mail/`` under the verified run artifacts root."""
+    try:
+        paths, run_dir, leaf = resolve_run_metadata_target(
+            run_id,
+            "mail",
+            path_map=path_map,
+        )
+        chain = _open_verified_dir_chain(
+            run_dir,
+            (),
+            anchor_dir=paths.backend_data_root,
+            reject_base_symlink=True,
+            create_missing=False,
+            allow_missing=True,
+        )
+    except (SafeFsError, OSError) as exc:
+        logger.warning("Failed resolving mail dir for cleanup (run_id=%s): %s", run_id, exc)
+        return
+    if chain is None:
+        return
+    try:
+        try:
+            st = os.stat(leaf, dir_fd=chain.leaf_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            os.unlink(leaf, dir_fd=chain.leaf_fd)
+        else:
+            shutil.rmtree(leaf, dir_fd=chain.leaf_fd)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning("Failed cleaning mail dir (run_id=%s): %s", run_id, exc)
+    finally:
+        chain.close()
+
+
+async def _prefetch_task_mail_attachments(
+    spec: MailAttachmentsDecl,
+    dest_dir: Path,
+    *,
+    anchor_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Prefetch read-only mail attachments declared on a data task into ``dest_dir``."""
+    from src.dalton.integrations.feishu_mail_prefetch import (
+        prefetch_feishu_mail_attachments,
+    )
+
+    return await prefetch_feishu_mail_attachments(
+        dest_dir=dest_dir,
+        subject_contains=spec.subject_contains,
+        filename_suffix=spec.filename_suffix,
+        since_days=spec.since_days,
+        anchor_dir=anchor_dir,
+    )
+
+
 async def execute_claimed_host_run(
     conn: Any,
     *,
@@ -5322,6 +5390,67 @@ async def execute_claimed_host_run(
     host_plain_env = _manifest_host_env(claimed.job_key)
     host_secret_values = tuple(host_secrets.values())
 
+    host_manifest_entry = find_manifest_entry(claimed.job_key)
+    if host_manifest_entry is not None and host_manifest_entry.mail_attachments is not None:
+        _, run_art_dir, mail_leaf = resolve_run_metadata_target(
+            claimed.run_id,
+            "mail",
+            path_map=paths,
+        )
+        mail_dir = run_art_dir / mail_leaf
+        try:
+            await _prefetch_task_mail_attachments(
+                host_manifest_entry.mail_attachments,
+                mail_dir,
+                anchor_dir=paths.backend_data_root,
+            )
+        except (asyncio.CancelledError, SchedulerLockLostError):
+            _cleanup_run_mail_dir(claimed.run_id, path_map=paths)
+            raise
+        except Exception as mail_exc:
+            _cleanup_run_mail_dir(claimed.run_id, path_map=paths)
+            raw_code = getattr(mail_exc, "code", None)
+            failure_code = (
+                str(raw_code).strip()
+                if isinstance(raw_code, str) and raw_code.strip()
+                else "mail_attachments_prefetch_failed"
+            )
+            failure_reason = (
+                str(mail_exc)
+                if isinstance(raw_code, str) and raw_code.strip()
+                else f"mail_attachments_prefetch_failed: {type(mail_exc).__name__}"
+            )
+            logger.warning(
+                "Mail attachments prefetch failed for host task %s (run_id=%s, code=%s): %s",
+                claimed.job_key,
+                claimed.run_id,
+                failure_code,
+                failure_reason,
+            )
+            evaluation = TaskEvaluationResult(
+                ok=False,
+                status="failed",
+                failure_reason=failure_reason,
+                failure_code=failure_code,
+            )
+            container_like_outcome = ContainerInspectionOutcome(
+                container_id=f"host:{claimed.run_id}",
+                running=False,
+                exit_code=None,
+                oom_killed=False,
+                log_tail="",
+            )
+            return await finalize_task_run(
+                conn,
+                lock_conn=lock_conn,
+                docker_client=None,
+                claimed=claimed,
+                container_id=None,
+                outcome=container_like_outcome,
+                evaluation=evaluation,
+                path_map=paths,
+            )
+
     async def _run_once_with_heartbeats(gen: int) -> tuple[HostRunOutcome | None, bool]:
         await check_scheduler_lock(lock_conn)
         host_command_kwargs: dict[str, Any] = {}
@@ -5390,6 +5519,7 @@ async def execute_claimed_host_run(
             if not run_task.done():
                 run_task.cancel()
                 await asyncio.gather(run_task, return_exceptions=True)
+            _cleanup_run_mail_dir(claimed.run_id, path_map=paths)
             raise
         return outcome_local, timed_out_local
 
