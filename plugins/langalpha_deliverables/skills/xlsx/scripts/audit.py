@@ -136,7 +136,7 @@ NETWORK = {"WEBSERVICE", "RTD", "FILTERXML", "ENCODEURL"}
 # or FILTER and SORT read as no function at all.
 FUNC_RE = re.compile(r"(?<![A-Za-z0-9_.])(_xlfn\.(?:_xlws\.)?)?([A-Za-z][A-Za-z0-9._]*)\s*\(", re.I)
 SHEET_REF_RE = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.]+))!")
-TOTAL_LABEL = re.compile(r"\b(total|subtotal|sum|net income|net debt|net)\b", re.I)
+TOTAL_LABEL = re.compile(r"\b(total|subtotal|sum|net income)\b", re.I)  # DALTON-HOOK(model-quality)
 # A cell reference whose column is not anchored with $ (sheet-qualified or not).
 RELATIVE_REF = re.compile(r"(?<![$A-Za-z0-9_])[A-Z]{1,3}\$?\d+(?![A-Za-z0-9_(])")
 # A formula whose whole body is a typed number, with or without wrapping parentheses.

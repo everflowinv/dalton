@@ -21,7 +21,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - 原模型中原先为公式的预测行，更新后保持为公式。
 2. **预测期间跨度与季度汇总年度列规则。**
    - 预测跨度：季度预测逐季覆盖本财年剩余季度及下一完整财年全部四个季度（如当前 `FY26` 覆盖至 `4Q27E`）；年度预测在下一财年之后再覆盖至少两个完整财年（如 `2026E–2028E`），单向向后扩展并完整保留原模型历史列。
-   - 同表已有对应四财季列的年度列全部由公式算出，驱动假设放在预测季度列和无季度拆分的远期年度列：
+   - 同表已有对应四财季列的年度列全部由公式算出，驱动假设放在预测季度列和无季度拆分的远期年度列；历史年度：四个季度都有实际值时，年度列用季度汇总公式，否则引用年报值：
      - 流量（收入、成本、利润、现金流）：四个季度相加（年中发生分部口径重述的过渡财年，集团合并层年度流量同样直接汇总同表四个季度合并格，如 `=SUM(AW15:AZ15)`，引用同一行的四个实际季度合并格）；
      - 时点余额（现金、债务、期末股本）：取财年最后一个季度；
      - 比率（增速、利润率、take rate、占比）：用本年度列的分子和分母重新计算；
@@ -96,7 +96,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - **纯手动路径（未启用工作流且本线程未启动过工作流运行）**：按上述 1–4 步顺序手动执行各脚本（第 2 步首次落盘用起点模型生成 `<当前候选路径>`；第 3 步一致预期返工与第 4 步最多两轮定点修改，均对 `<当前候选路径>` 重提指纹，使用第 4 步的增量 `model_edit.py apply` 命令加 `--in-place`、`--prior-coord-map` 与 `--expected-baseline-sha256` 原地叠加并刷新差异表）。
   - 执行第 4 步检查时加上 `--manual`：`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir <R> --candidate <当前候选路径> --baseline <起点模型> --fingerprint <fingerprint.json> --coord-map <R>/model_dump/coord_map.json --workflow company-model --mode <build|update> --fix-round <0|1|2> --manual`；
-  - 完成第 4 步检查回路后、登记与 `dalton_check_done` 前，执行一次独立审查：运行 `python3 .agents/skills/dalton-model/scripts/model_check.py review-bundle --research-dir <R> --candidate <当前候选路径>` 生成定长材料包 `<R>/model_dump/model-review-bundle.md`（总长 ≤ 8,000 字符），读取后**仅传入材料包原文**作为 `prompt`（提示词）调用 `Task(subagent_type="dalton-model-reviewer", description="独立审查 <TICKER> 财务模型", prompt=<材料包原文>)`，从子代理结束通知或 `TaskOutput`（子代理输出）读取结论。仅在 `verdict`（审查结论）为 `"revise"` 且 `must_fix`（必须修改项）非空时处理：若第 4 步当前 `--fix-round` 小于 2（尚未用满两轮修改上限），按第 4 步原地增量修改一轮（`--fix-round` 加 1）并复跑 `model_check.py check --manual` 后直接进入登记；若已达 `--fix-round 2`，直接进入登记；所有未修改或修改后仍未解决的 `must_fix` 均在回复顶部显著列出。当前环境缺少该子代理或调用超时、失败时，在回复中注明「独立审查跳过（原因）」后照常交付；
+  - 新建模型（`--mode build`）不派独立审查子代理，完成第 4 步检查回路后直接进入登记与 `dalton_check_done`，回报里不写「独立审查通过」这类说法。仅维护原模型（`--mode update`）在完成第 4 步检查回路后、登记与 `dalton_check_done` 前，执行一次独立审查：运行 `python3 .agents/skills/dalton-model/scripts/model_check.py review-bundle --research-dir <R> --candidate <当前候选路径>` 生成定长材料包 `<R>/model_dump/model-review-bundle.md`（总长 ≤ 8,000 字符），读取后**仅传入材料包原文**作为 `prompt`（提示词）调用 `Task(subagent_type="dalton-model-reviewer", description="独立审查 <TICKER> 财务模型", prompt=<材料包原文>)`，从子代理结束通知或 `TaskOutput`（子代理输出）读取结论。仅在 `verdict`（审查结论）为 `"revise"` 且 `must_fix`（必须修改项）非空时处理：若第 4 步当前 `--fix-round` 小于 2（尚未用满两轮修改上限），按第 4 步原地增量修改一轮（`--fix-round` 加 1）并复跑 `model_check.py check --manual` 后直接进入登记；若已达 `--fix-round 2`，直接进入登记；所有未修改或修改后仍未解决的 `must_fix` 均在回复顶部显著列出。当前环境缺少该子代理或调用超时、失败时，照常交付；
   - 若检查或复算异常需直接补写终态账本，同样加上 `--manual`：`python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir <R> --candidate <候选路径> --kind modeling --failed-stages <失败阶段列表，如 check,consensus> --workflow company-model --mode <build|update> --manual`（可按需补充 `--baseline <起点模型>`、`--reason "<原因>"`）；
   - 传入 `--manual` 会让账本直接写入 `run_id=null`，跳过研究目录中其他线程留下的 `.progress.json` 或旧账本编号。收尾调用 `dalton_check_done` 时省略 `run_id`，在 `params` 中传入 `"manual": true`。
 - **已有工作流运行的续做路径（本线程存在工作流运行记录，`<R>/.progress.json` 记有 `run_id`）**：
@@ -176,7 +176,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **纯手动路径（工作流关闭且本线程未启动过工作流运行）**：不传 `run_id`，在 `params` 中加 `"manual": true`。
    - `<R>/model_dump/` 下的机器报告免语言审查，核对器直接按终态账本核验模型可读性、哈希与阶段证据。
 3. **回复用户的固定顺序**：
-   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」。**
+   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」；回报里不写「独立审查通过」这类说法。**
    - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并列出待定清单（最多列 20 条，其余给出总条数与填充报告路径，覆盖待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
    - **折叠附于回复末尾的检查报告摘要**：四类问题统计表、复算引擎说明（注明单引擎复算）与扩展条件格式变动提示（如有）。
 

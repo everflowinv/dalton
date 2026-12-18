@@ -583,13 +583,14 @@ async def test_p1_workflow_audit_fail_fixed_in_one_round_and_first_audit_timeout
                 "consensus_diff_generated": True,
             }
         if lbl in ("模型本轮范围检查", "模型本轮范围复查 1"):
+            assert '--enabled-stages "check,consensus,audit"' in prompt
             _write_clean_pass_ledger(
                 ws_a,
                 rdir_a,
                 cand_a,
                 state_a["sha"],
                 "run-p1-fix1",
-                ["check", "consensus", "audit", "review"],
+                ["check", "consensus", "audit"],
                 fix_round=0 if lbl == "模型本轮范围检查" else 1,
                 actionable_count=0,
             )
@@ -748,12 +749,196 @@ async def test_p1_workflow_audit_fail_fixed_in_one_round_and_first_audit_timeout
     )
     assert outcome_a.status == "completed", outcome_a.error
     assert outcome_a.result["ok"] is True
-    assert outcome_a.result["status"] == "pass"
-    assert outcome_a.result["fix_rounds"] == 1
+    assert outcome_a.result["status"] == "delivered_with_open_issues"
+    assert outcome_a.result["fix_rounds"] == 0
     assert any(lbl == "模型数字核验" for lbl, _ in dispatched_a)
-    assert any(lbl == "模型独立审查" for lbl, _ in dispatched_a)
-    assert any(lbl == "模型修改 1" for lbl, _ in dispatched_a)
-    assert any(lbl == "模型数字复核 1" for lbl, _ in dispatched_a)
+    assert not any(lbl == "模型独立审查" for lbl, _ in dispatched_a)
+    assert not any(lbl.startswith("模型修改") for lbl, _ in dispatched_a)
+    ledger_a = json.loads((rdir_a / "model_dump" / "model-verification.json").read_text(encoding="utf-8"))
+    assert "review" not in ledger_a["enabled_stages"]
+    vd_a = model_check.verify_done(
+        workspace_dir=ws_a,
+        ticker="PDD",
+        research_dir=rdir_a,
+        expected_run_id="run-p1-fix1",
+        expected_workflow="company-model",
+    )
+    assert vd_a["ok"] is True, vd_a["errors"]
+
+    # --- Case A2: mode="auto" resolving to build also strips review from enabledStages & skips independent review ---
+    ws_auto = tmp_path / "ws_auto_build"
+    rdir_auto = ws_auto / r_rel
+    dump_auto = rdir_auto / "model_dump"
+    dump_auto.mkdir(parents=True, exist_ok=True)
+    cand_auto = ws_auto / "model" / "PDD-model-v01.xlsx"
+    sha_auto = _create_sample_model(cand_auto, q3_rev=100.0, q3_ni=120.0)
+    _write_matching_consensus(ws_auto, rdir_auto, cand_auto, sha_auto)
+    cm_auto = dump_auto / "coord_map.json"
+    cm_auto.write_text(
+        json.dumps({"run_id": "run-p1-auto-build", "candidate_sha256": sha_auto, "touched_cells": {"Model - PDD": ["F2"]}}),
+        encoding="utf-8",
+    )
+
+    backend_auto = _make_backend_autospec(ws_auto)
+    host_auto = create_autospec(WorkflowHost, instance=True)
+    host_auto.allow_modeling_host_calls = True
+    async def _probe_auto(spec: dict[str, Any]) -> Any:
+        from src.dalton.workflows.modeling_probe import probe_model_candidate
+
+        return await probe_model_candidate(backend_auto, spec)
+
+    host_auto.probe_model_candidate = _probe_auto
+    dispatched_auto: list[str] = []
+
+    async def _agent_auto(prompt: str, opts: dict[str, Any]) -> Any:
+        lbl = str(opts.get("label") or "")
+        dispatched_auto.append(lbl)
+        if lbl == "建模准备":
+            return {
+                "files": [f"{r_rel}/model_dump/PDD-fingerprint.json"],
+                "summary": "prep auto -> build",
+                "mode": "build",
+                "baseline_path": None,
+                "baseline_sha256": None,
+                "fingerprint_path": f"{r_rel}/model_dump/PDD-fingerprint.json",
+                "consensus_path": None,
+                "planned_output_path": "model/PDD-model-v01.xlsx",
+                "filing_paths": [],
+            }
+        if lbl == "读取运行ID":
+            return {"run_id": "run-p1-auto-build"}
+        if lbl == "模型构建与落盘":
+            model_edit._write_publish_receipt(
+                model_path=cand_auto,
+                workspace_root=ws_auto,
+                model_sha256=sha_auto,
+                run_id="run-p1-auto-build",
+                ticker="PDD",
+                mode="build",
+                in_place=False,
+                edit_uid="r0",
+                coord_map_path=cm_auto,
+                coord_map_sha256=hashlib.sha256(cm_auto.read_bytes()).hexdigest(),
+            )
+            return {
+                "files": ["model/PDD-model-v01.xlsx", f"{r_rel}/model_dump/coord_map.json"],
+                "summary": "built",
+                "candidate_path": "model/PDD-model-v01.xlsx",
+                "model_sha256": sha_auto,
+                "recalc_status": "ok",
+            }
+        if lbl == "一致预期对照":
+            return {
+                "files": [
+                    "model/PDD-model-v01.xlsx",
+                    f"{r_rel}/model_dump/consensus-diff.md",
+                    f"{r_rel}/model_dump/consensus-diff.json",
+                ],
+                "summary": "cons ok",
+                "candidate_path": "model/PDD-model-v01.xlsx",
+                "model_sha256": sha_auto,
+                "recalc_status": "ok",
+                "consensus_status": "ok",
+                "consensus_diff_generated": True,
+            }
+        if lbl == "模型本轮范围检查":
+            assert '--enabled-stages "check,consensus,audit"' in prompt
+            _write_clean_pass_ledger(
+                ws_auto,
+                rdir_auto,
+                cand_auto,
+                sha_auto,
+                "run-p1-auto-build",
+                ["check", "consensus", "audit"],
+                fix_round=0,
+                actionable_count=0,
+            )
+            return {
+                "files": [
+                    f"{r_rel}/model_dump/model-check.md",
+                    f"{r_rel}/model_dump/model-review-pack.md",
+                    f"{r_rel}/model_dump/model-verification.json",
+                ],
+                "summary": "0 check actionable",
+                "readable": True,
+                "final_status": "pass",
+                "model_sha256": sha_auto,
+                "actionable_count": 0,
+                "actionable_issues": [],
+                "baseline_legacy_issues": [],
+                "missing_evidence_issues": [],
+                "not_applicable_issues": [],
+                "missing_required_sheets": [],
+                "remaining_issues_path": None,
+                "summary_10lines": "summary",
+            }
+        if lbl == "模型数字核验":
+            (dump_auto / "model-audit.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 3,
+                        "ticker": "PDD",
+                        "model_path": "model/PDD-model-v01.xlsx",
+                        "model_sha256": sha_auto,
+                        "checked_count": 1,
+                        "counts": {"MATCH": 1, "POSSIBLE_MISMATCH": 0, "MISSING_EVIDENCE": 0},
+                        "items": _make_audit_items(1, 0, 0),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (dump_auto / "model-audit.md").write_text(
+                f"# Audit\n- **model_sha256**：`{sha_auto}`\n- **核验汇总**：MATCH = `1` | POSSIBLE_MISMATCH = `0` | MISSING_EVIDENCE = `0`\n",
+                encoding="utf-8",
+            )
+            return {
+                "files": [f"{r_rel}/model_dump/model-audit.json", f"{r_rel}/model_dump/model-audit.md"],
+                "summary": "1 match",
+                "audit_json_path": f"{r_rel}/model_dump/model-audit.json",
+                "audit_md_path": f"{r_rel}/model_dump/model-audit.md",
+                "model_sha256": sha_auto,
+                "match_count": 1,
+                "possible_mismatch_count": 0,
+                "missing_evidence_count": 0,
+                "possible_mismatch_items": [],
+                "missing_evidence_items": [],
+            }
+        raise AssertionError(f"unexpected label in auto->build run: {lbl}")
+
+    host_auto.agent.side_effect = _agent_auto
+    host_auto.phase.side_effect = lambda _t: None
+    host_auto.log.side_effect = lambda _m: None
+
+    outcome_auto = await run_workflow_script(
+        script,
+        {
+            "ticker": "PDD",
+            "company": "PDD Holdings",
+            "workspace_dir": ".",
+            "as_of": "2026-11-29",
+            "mode": "auto",
+            "progress_path": f"{r_rel}/.progress.json",
+            "__run_id": "run-p1-auto-build",
+            "__modeling_enabled_stages": ["check", "consensus", "audit", "review"],
+        },
+        host_auto,
+        WorkflowLimits(memory_limit_mb=64, cpu_budget_s=10.0),
+    )
+    assert outcome_auto.status == "completed", outcome_auto.error
+    assert outcome_auto.result["ok"] is True
+    assert outcome_auto.result["status"] == "pass"
+    assert "模型独立审查" not in dispatched_auto
+    ledger_auto = json.loads((dump_auto / "model-verification.json").read_text(encoding="utf-8"))
+    assert ledger_auto["enabled_stages"] == ["check", "consensus", "audit"]
+    assert ledger_auto["failed_stages"] == []
+    vd_auto = model_check.verify_done(
+        workspace_dir=ws_auto,
+        ticker="PDD",
+        research_dir=rdir_auto,
+        expected_run_id="run-p1-auto-build",
+        expected_workflow="company-model",
+    )
+    assert vd_auto["ok"] is True, vd_auto["errors"]
 
     # --- Case B: First-time audit timeout (model-audit.json NEVER created) -> verify-done passes ---
     ws_b = tmp_path / "ws_b"
@@ -4117,7 +4302,7 @@ async def test_p1_r4_hint_only_possible_mismatch_no_remodel_in_remaining_and_rev
             return {
                 "files": [f"{r_rel}/model_dump/PDD-fingerprint.json"],
                 "summary": "prep",
-                "mode": "build",
+                "mode": "update",
                 "baseline_path": None,
                 "baseline_sha256": None,
                 "fingerprint_path": f"{r_rel}/model_dump/PDD-fingerprint.json",
@@ -4134,7 +4319,7 @@ async def test_p1_r4_hint_only_possible_mismatch_no_remodel_in_remaining_and_rev
                 model_sha256=sha_v1,
                 run_id="run-r4-hint",
                 ticker="PDD",
-                mode="build",
+                mode="update",
                 in_place=False,
                 edit_uid="h1",
                 coord_map_path=cm,

@@ -278,33 +278,194 @@ def _find_sheet_entry(sheets_map: dict[str, Any], sheet: str | None) -> tuple[st
     return None, None
 
 
-def _select_target_model_sheet(fingerprint: dict[str, Any] | None, ticker: str | None) -> str | None:
+_TOTAL_REVENUE_LABELS: tuple[str, ...] = (
+    "total revenue",
+    "total revenues",
+    "revenue",
+    "revenues",
+    "net revenue",
+    "net revenues",
+    "total net revenues",
+    "group revenue",
+    "consolidated revenue",
+    "总收入",
+    "营业总收入",
+    "营业收入",
+    "集团总收入",
+    "集团收入",
+)
+_TOTAL_REVENUE_LABEL_SET: frozenset[str] = frozenset(_TOTAL_REVENUE_LABELS)
+_NON_PRIMARY_SHEET_HINTS: tuple[str, ...] = (
+    "readme",
+    "changelog",
+    "checks",
+    "guidance",
+    "指引",
+)
+_SUMMARY_SHEET_HINTS: tuple[str, ...] = (
+    "valuation",
+    "sotp",
+    "key metrics",
+    "cover",
+    "summary",
+    "overview",
+)
+
+
+def load_declared_model_sheets(
+    workspace_dir: str | Path | None,
+    ticker: str | None,
+) -> list[str]:
+    """Return sheet names explicitly declared by the analyst in ``model_basis`` (excludes auto-inferred records)."""
+    if workspace_dir is None or not ticker or not str(ticker).strip():
+        return []
+    try:
+        mpath = mapping_file_path(workspace_dir, str(ticker))
+    except ValueError:
+        return []
+    doc = _load_mapping_doc(mpath)
+    mb_raw = doc.get("model_basis") if isinstance(doc.get("model_basis"), dict) else {}
+    declared: list[str] = []
+    sheets_decl = mb_raw.get("sheets") if isinstance(mb_raw.get("sheets"), dict) else {}
+    for sh_k, sh_v in sheets_decl.items():
+        if not isinstance(sh_v, dict):
+            continue
+        if (
+            str(sh_v.get("status") or "").strip().lower() == "confirmed"
+            and str(sh_v.get("confirmed_by") or "").strip().lower() == "declared"
+        ):
+            name_s = str(sh_k)
+            if name_s not in declared:
+                declared.append(name_s)
+    return declared
+
+
+def _sheet_has_revenue_and_periods(sh_data: dict[str, Any]) -> tuple[bool, int, int]:
+    """Return ``(has_revenue_and_periods, pnl_anchor_count, period_col_count)`` for a fingerprint sheet."""
+    if not isinstance(sh_data, dict):
+        return False, 0, 0
+    cols = (sh_data.get("period_axis") or {}).get("columns") or {}
+    period_col_count = sum(
+        1 for m in cols.values() if isinstance(m, dict) and m.get("kind") in ("annual", "quarter")
+    )
+    if period_col_count <= 0:
+        return False, 0, 0
+    anchors = sh_data.get("semantic_anchors") or {}
+    has_rev = anchors.get("total_revenue_row") is not None
+    if not has_rev:
+        lim = sh_data.get("line_item_map") or {}
+        for rmeta in lim.values():
+            raw_lbl = str((rmeta or {}).get("label") or "").strip()
+            if not raw_lbl:
+                continue
+            if "|" in raw_lbl:
+                parts = [p.strip() for p in raw_lbl.split("|") if p.strip()]
+                raw_lbl = parts[-1] if parts else raw_lbl
+            norm_lbl = " ".join(raw_lbl.lower().split())
+            if norm_lbl in _TOTAL_REVENUE_LABEL_SET:
+                has_rev = True
+                break
+    if not has_rev:
+        return False, 0, period_col_count
+    pnl_anchors = sum(
+        1
+        for k in ("total_revenue_row", "gross_profit_row", "operating_income_row", "net_income_row", "eps_row")
+        if anchors.get(k) is not None
+    )
+    return True, pnl_anchors, period_col_count
+
+
+def _select_target_model_sheet(
+    fingerprint: dict[str, Any] | None,
+    ticker: str | None,
+    *,
+    workspace_dir: str | Path | None = None,
+    declared_sheets: list[str] | tuple[str, ...] | None = None,
+) -> str | None:
+    """Single canonical selector for the primary forecast/P&L worksheet.
+
+    Order:
+    1. Among sheets with a revenue row and period headers (consensus sheets excluded),
+       the most complete P&L wins; on a tie an analyst-declared sheet wins, then ``Model*``.
+       Declarations on sheets without revenue + periods (e.g. a unit-only Balance Sheet) are ignored.
+    2. Sheet whose name starts with ``Model``.
+    """
     if not isinstance(fingerprint, dict):
         return None
     tk = str(ticker or "").strip().upper()
+    sheets = fingerprint.get("sheets") or {}
     entries = fingerprint.get("sheet_order") or []
+    if not entries and isinstance(sheets, dict):
+        entries = [
+            {"name": str(k), "company_tag": (v or {}).get("company_tag") if isinstance(v, dict) else None}
+            for k, v in sheets.items()
+        ]
+
+    def _tag_rank(entry: dict[str, Any]) -> int | None:
+        tag = entry.get("company_tag")
+        if tk:
+            if tag is not None and str(tag).strip().upper() == tk:
+                return 0
+            if tag is None:
+                return 1
+            return None
+        return 0
+
+    eff_declared = (
+        list(declared_sheets)
+        if declared_sheets is not None
+        else load_declared_model_sheets(workspace_dir, ticker)
+    )
+
+    import model_fingerprint  # lazy import: model_fingerprint imports model_basis
+
+    # 1. Sheets containing a revenue row and period headers; ties prefer a declared sheet, then Model*
+    decl_rank = {str(d or "").strip().lower(): i for i, d in reversed(list(enumerate(eff_declared)))}
+    rev_candidates: list[tuple[int, int, int, int, int, int, int, str]] = []
+    for idx, s_entry in enumerate(entries):
+        name = str(s_entry.get("name") or "")
+        if not name:
+            continue
+        trank = _tag_rank(s_entry)
+        if trank is None:
+            continue
+        low = name.strip().lower()
+        if any(k in low for k in _NON_PRIMARY_SHEET_HINTS) or model_fingerprint._is_consensus_sheet_name(name):
+            continue
+        sh_data = sheets.get(name) if isinstance(sheets, dict) else None
+        has_rev, pnl_anchors, period_cols = _sheet_has_revenue_and_periods(sh_data or {})
+        if not has_rev:
+            continue
+        declared_rank = decl_rank.get(low, len(decl_rank))
+        is_summary = 1 if any(k in low for k in _SUMMARY_SHEET_HINTS) else 0
+        not_model_prefix = 0 if low.startswith("model") else 1
+        rev_candidates.append(
+            (trank, is_summary, -pnl_anchors, -period_cols, declared_rank, not_model_prefix, idx, name)
+        )
+    if rev_candidates:
+        rev_candidates.sort()
+        return rev_candidates[0][-1]
+
+    def _is_model_fallback(name: str) -> bool:
+        return name.lower().startswith("model") and not model_fingerprint._is_consensus_sheet_name(name)
+
+    # 2. Sheet whose name starts with 'Model'
     if tk:
         for s_entry in entries:
             name = str(s_entry.get("name") or "")
             tag = s_entry.get("company_tag")
-            if name.lower().startswith("model") and tag is not None and str(tag).strip().upper() == tk:
+            if _is_model_fallback(name) and tag is not None and str(tag).strip().upper() == tk:
                 return name
         for s_entry in entries:
             name = str(s_entry.get("name") or "")
             tag = s_entry.get("company_tag")
-            if name.lower().startswith("model") and tag is None:
+            if _is_model_fallback(name) and tag is None:
                 return name
-    for s_entry in entries:
-        name = str(s_entry.get("name") or "")
-        if name.lower().startswith("model"):
-            return name
-    sheets = fingerprint.get("sheets") or {}
-    if isinstance(sheets, dict):
-        for sname in sheets:
-            if str(sname).lower().startswith("model"):
-                return str(sname)
-        for sname in sheets:
-            return str(sname)
+    else:
+        for s_entry in entries:
+            name = str(s_entry.get("name") or "")
+            if _is_model_fallback(name):
+                return name
     return None
 
 
@@ -324,7 +485,7 @@ def resolve_model_basis(
     If declared currency, unit_scale, or fiscal_year_end_month disagrees with explicit header metadata,
     returns ``status="conflict"`` with both sides described in ``detail``.
     """
-    eff_sheet = sheet or _select_target_model_sheet(fingerprint, ticker)
+    eff_sheet = sheet or _select_target_model_sheet(fingerprint, ticker, workspace_dir=workspace_dir)
 
     # 1. Read workspace declaration (if present)
     mpath: Path | None = None
@@ -800,7 +961,7 @@ def show_model_basis(
     """Return resolved basis conclusion plus header and revenue-magnitude evidence."""
     ws_resolved = Path(workspace_dir).expanduser().resolve()
     tk = str(ticker or "").strip().upper()
-    eff_sheet = sheet or _select_target_model_sheet(fingerprint, tk)
+    eff_sheet = sheet or _select_target_model_sheet(fingerprint, tk, workspace_dir=ws_resolved)
     basis = resolve_model_basis(ws_resolved, tk, eff_sheet, fingerprint)
     evidence = _collect_sheet_evidence(fingerprint, eff_sheet)
     mpath = mapping_file_path(ws_resolved, tk)

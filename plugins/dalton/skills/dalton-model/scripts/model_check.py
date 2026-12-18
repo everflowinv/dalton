@@ -756,9 +756,98 @@ def _format_percent_display(val: float, num_fmt: str | None) -> str:
 
 
 _COMPARISON_LABEL_RE = re.compile(
-    r"(?:\b(?:beat|miss|beat\s*/\s*miss|vs\.?\s*(?:cons(?:ensus)?|street|est(?:imate)?s?|market)|diff(?:erence)?|delta|var(?:iance)?|spread|surprise|gap|above\s*/\s*below)\b|差异|偏差|对比|较一致预期|较市场预期|较预期|超预期|低于预期)",
+    r"(?:\b(?:beat|miss|beat\s*/\s*miss|vs\.?\s*(?:cons(?:ensus)?|street|est(?:imate)?s?|market)|consensus|diff(?:erence)?|delta|var(?:iance)?|spread|surprise|gap|above\s*/\s*below)\b|一致预期|卖方|差异|偏差|对比|较一致预期|较市场预期|较预期|超预期|低于预期)",
     re.IGNORECASE,
 )
+_CONSENSUS_REF_KEYWORD_RE = re.compile(r"(?:\bconsensus\b|一致预期|卖方)", re.IGNORECASE)
+
+
+def _is_external_ref_input(
+    c_cell: dict[str, Any] | None,
+    *,
+    sheet_name: str = "",
+    row_label: str = "",
+    col_header: str = "",
+) -> bool:
+    """Return True for blue-font, no-fill external reference inputs on consensus sheets or consensus-keyword rows/cols."""
+    if not c_cell or c_cell.get("category") != "input":
+        return False
+    rn = c_cell.get("role_norm") or {}
+    font_rgb = str(rn.get("font_rgb") or "").upper()
+    fill_rgb = rn.get("fill_rgb")
+    no_fill = fill_rgb is None or str(fill_rgb).strip().upper() in ("", "FFFFFF")
+    if not (font_rgb == model_style.ACTUAL_FONT and no_fill):
+        return False
+    if sheet_name and model_fingerprint._is_consensus_sheet_name(sheet_name):
+        return True
+    if (row_label and _CONSENSUS_REF_KEYWORD_RE.search(row_label)) or (
+        col_header and _CONSENSUS_REF_KEYWORD_RE.search(col_header)
+    ):
+        return True
+    return False
+
+
+def _extract_sheet_row_col_labels(
+    sh_data: dict[str, Any],
+) -> tuple[dict[int, str], dict[tuple[int, str], str]]:
+    """Derive row labels and active column headers (reset on blank rows) for one fingerprint sheet."""
+    sh_cells = sh_data.get("cells") or {}
+    rows_cells: dict[int, list[tuple[str, int, dict[str, Any]]]] = defaultdict(list)
+    row_label_cache: dict[int, str] = {}
+    for crd_l, cm_l in sh_cells.items():
+        try:
+            cs_l, r_l = coordinate_from_string(crd_l.upper())
+            ci_l = column_index_from_string(cs_l)
+        except Exception:
+            continue
+        rows_cells[r_l].append((cs_l, ci_l, cm_l))
+        if cm_l.get("category") == "label":
+            cv_l = cm_l.get("cached_value")
+            if isinstance(cv_l, str) and cv_l.strip():
+                prev_l = row_label_cache.get(r_l, "")
+                row_label_cache[r_l] = f"{prev_l} | {cv_l.strip()}" if prev_l else cv_l.strip()
+
+    col_hdr_for: dict[tuple[int, str], str] = {}
+    active_col_hdr: dict[str, str] = {}
+    prev_r = -1
+    for r_l in sorted(rows_cells):
+        if prev_r >= 0 and r_l > prev_r + 1:
+            active_col_hdr = {}
+        prev_r = r_l
+        entries = rows_cells[r_l]
+        has_formula = False
+        has_non_year_num = False
+        label_cols: dict[str, str] = {}
+        max_label_ci = 0
+        for cs_l, ci_l, cm_l in entries:
+            cat = cm_l.get("category")
+            if cat == "formula":
+                has_formula = True
+            elif cat == "input":
+                cv = cm_l.get("cached_value")
+                if isinstance(cv, (int, float)) and not isinstance(cv, bool):
+                    if not (1990 <= cv <= 2100 and float(cv).is_integer()):
+                        has_non_year_num = True
+            else:
+                cv = cm_l.get("cached_value")
+                if isinstance(cv, str) and cv.strip():
+                    label_cols[cs_l] = cv.strip()
+                    if ci_l > max_label_ci:
+                        max_label_ci = ci_l
+                elif isinstance(cv, (int, float)) and not isinstance(cv, bool):
+                    if not (1990 <= cv <= 2100 and float(cv).is_integer()):
+                        has_non_year_num = True
+        if not has_formula and not has_non_year_num and label_cols:
+            if len(label_cols) == 1 and max_label_ci <= 2:
+                # Single-cell section title banner resets column headers from any prior table
+                active_col_hdr = {}
+            else:
+                active_col_hdr = dict(label_cols)
+            continue
+        for cs_l, _ci_l, _cm_l in entries:
+            if cs_l in active_col_hdr:
+                col_hdr_for[(r_l, cs_l)] = active_col_hdr[cs_l]
+    return row_label_cache, col_hdr_for
 
 
 def _is_meta_sheet(sheet_name: str) -> bool:
@@ -899,63 +988,7 @@ def _collect_consensus_comparison_nodes(
             )
             if r is not None
         }
-        # Group stored cells by row to derive row labels and active column headers (reset on blank rows)
-        rows_cells: dict[int, list[tuple[str, int, dict[str, Any]]]] = defaultdict(list)
-        row_label_cache: dict[int, str] = {}
-        for crd_l, cm_l in sh_cells.items():
-            try:
-                cs_l, r_l = coordinate_from_string(crd_l.upper())
-                ci_l = column_index_from_string(cs_l)
-            except Exception:
-                continue
-            rows_cells[r_l].append((cs_l, ci_l, cm_l))
-            if cm_l.get("category") == "label":
-                cv_l = cm_l.get("cached_value")
-                if isinstance(cv_l, str) and cv_l.strip():
-                    prev_l = row_label_cache.get(r_l, "")
-                    row_label_cache[r_l] = f"{prev_l} | {cv_l.strip()}" if prev_l else cv_l.strip()
-
-        # Track active column headers per row (e.g. "Diff", "Diff %" on vs Consensus or side-by-side tables)
-        col_hdr_for: dict[tuple[int, str], str] = {}
-        active_col_hdr: dict[str, str] = {}
-        prev_r = -1
-        for r_l in sorted(rows_cells):
-            if prev_r >= 0 and r_l > prev_r + 1:
-                active_col_hdr = {}
-            prev_r = r_l
-            entries = rows_cells[r_l]
-            has_formula = False
-            has_non_year_num = False
-            label_cols: dict[str, str] = {}
-            max_label_ci = 0
-            for cs_l, ci_l, cm_l in entries:
-                cat = cm_l.get("category")
-                if cat == "formula":
-                    has_formula = True
-                elif cat == "input":
-                    cv = cm_l.get("cached_value")
-                    if isinstance(cv, (int, float)) and not isinstance(cv, bool):
-                        if not (1990 <= cv <= 2100 and float(cv).is_integer()):
-                            has_non_year_num = True
-                else:
-                    cv = cm_l.get("cached_value")
-                    if isinstance(cv, str) and cv.strip():
-                        label_cols[cs_l] = cv.strip()
-                        if ci_l > max_label_ci:
-                            max_label_ci = ci_l
-                    elif isinstance(cv, (int, float)) and not isinstance(cv, bool):
-                        if not (1990 <= cv <= 2100 and float(cv).is_integer()):
-                            has_non_year_num = True
-            if not has_formula and not has_non_year_num and label_cols:
-                if len(label_cols) == 1 and max_label_ci <= 2:
-                    # Single-cell section title banner resets column headers from any prior table
-                    active_col_hdr = {}
-                else:
-                    active_col_hdr = dict(label_cols)
-                continue
-            for cs_l, _ci_l, _cm_l in entries:
-                if cs_l in active_col_hdr:
-                    col_hdr_for[(r_l, cs_l)] = active_col_hdr[cs_l]
+        row_label_cache, col_hdr_for = _extract_sheet_row_col_labels(sh_data)
 
         for coord, c_cell in sh_cells.items():
             if c_cell.get("category") != "formula":
@@ -1020,11 +1053,39 @@ def _extract_snapshot_entries(
 
     for sh_name, sh_data in (cand_fp.get("sheets") or {}).items():
         snap_coords = set((sh_data.get("semantic_anchors") or {}).get("consensus_snapshot_cells") or ())
-        snap_coords.update(c.upper() for c in (cm["consensus_snapshot_cells"].get(sh_name) or ()))
-        if not snap_coords:
-            continue
+        snap_coords.update(c.upper() for c in ((cm.get("consensus_snapshot_cells") or {}).get(sh_name) or ()))
 
         cells = sh_data.get("cells") or {}
+        if not _is_meta_sheet(sh_name) and cells:
+            p_axis = sh_data.get("period_axis") or {}
+            c_cols = p_axis.get("columns") or {}
+            hdr_r = int(p_axis.get("header_row") or 1)
+            lim = sh_data.get("line_item_map") or {}
+            row_label_cache, col_hdr_for = _extract_sheet_row_col_labels(sh_data)
+            for coord, cmeta in cells.items():
+                if cmeta.get("category") != "input":
+                    continue
+                cu = coord.upper()
+                if cu in snap_coords:
+                    continue
+                try:
+                    col_s, row_i = coordinate_from_string(cu)
+                except Exception:
+                    continue
+                if c_cols and row_i <= hdr_r:
+                    continue
+                row_lbl = str((lim.get(str(row_i)) or {}).get("label") or row_label_cache.get(row_i) or "")
+                col_lbl = col_hdr_for.get((row_i, col_s)) or str((c_cols.get(col_s) or {}).get("raw") or "")
+                if _is_external_ref_input(
+                    cmeta,
+                    sheet_name=sh_name,
+                    row_label=row_lbl,
+                    col_header=col_lbl,
+                ):
+                    snap_coords.add(cu)
+
+        if not snap_coords:
+            continue
         # Detect period / metric / source / date columns per header row on this sheet
         row_hdrs: dict[int, dict[str, int]] = {}
         max_r = max((coordinate_from_string(c)[1] for c in cells), default=1)
@@ -1973,9 +2034,9 @@ def run_checks(
 
     # C02 Period coverage, historical actual preservation & forecast sequence continuity
     ordered_target_sheets = [s for s in cand_order if s in target_sheets]
-    # Primary forecast sheet: same choice as the review table (skips guidance /
-    # helper sheets, prefers the sheet carrying P&L anchors).
-    primary_forecast_sheet = _select_primary_pl_sheet(cand_fp, tk)
+    # Primary forecast sheet via canonical model_basis selector
+    ws_basis_dir = model_consensus._find_basis_workspace_dir(cand, tk)
+    primary_forecast_sheet = model_basis._select_target_model_sheet(cand_fp, tk, workspace_dir=ws_basis_dir)
     wb_earliest_act_ann: int | None = None
     wb_earliest_act_q: tuple[int, int] | None = None
     period_axis_sheets: set[str] = set()
@@ -2165,6 +2226,9 @@ def run_checks(
             summary_notices.append(notice)
             optional_notices.append(notice)
 
+    # Shared consensus snapshot & external reference input set used by both C03 and C04
+    snapshot_nodes, snapshot_entries = _extract_snapshot_entries(cand_fp, cm)
+
     # C03 Round-scoped formula protection & rollover actual auto-exemption
     for sh_name in target_sheets:
         if any(k in sh_name.lower() for k in ("readme", "changelog", "consensus")):
@@ -2336,7 +2400,7 @@ def run_checks(
             # Case 2: Forecast column constant on a newly added/touched cell
             if col_meta.get("is_forecast") and c_cell.get("category") == "input":
                 subcat = c_cell.get("subcategory")
-                if subcat in ("driver_input", "guidance_input", "consensus_snapshot"):
+                if subcat in ("driver_input", "guidance_input", "consensus_snapshot") or (sh_name, cu) in snapshot_nodes:
                     continue
                 if not in_scope:
                     _add_finding(
@@ -2373,7 +2437,6 @@ def run_checks(
     # C04 Consensus snapshot isolation & diff rationale
     dep_graph, rect_graph, dynamic_cells = _build_full_dependency_graph(cand_fp)
     base_dep_graph, base_rect_graph, _ = _build_full_dependency_graph(base_fp)
-    snapshot_nodes, snapshot_entries = _extract_snapshot_entries(cand_fp, cm)
     snap_target_idx = _index_target_coords(snapshot_nodes)
     comparison_nodes = _collect_consensus_comparison_nodes(
         cand_fp,
@@ -2436,7 +2499,7 @@ def run_checks(
         for coord, c_cell in (sh_data.get("cells") or {}).items():
             cu = coord.upper()
             node = (sh_name, cu)
-            # Consensus snapshot cells have the external-reference-input role, never House forecast/result
+            # Consensus snapshot cells (including external reference inputs) never count as House forecast/result
             if node in snapshot_nodes or c_cell.get("subcategory") == "consensus_snapshot":
                 continue
             col_s, row_i = coordinate_from_string(cu)
@@ -2627,6 +2690,7 @@ def run_checks(
             if cs.upper() in added_cols_set and ri > hdr_r:
                 check_coords_c05.add(crd.upper())
 
+        new_comment_coords: list[str] = []
         for cu in sorted(check_coords_c05):
             cc = c_cells.get(cu)
             if not cc:
@@ -2664,20 +2728,20 @@ def run_checks(
                             f"`{sh_name}!{cu}`：请核对单位：百分比格式单元格的值显示为 {disp_pct}（原值 {float(raw_v_pct):g}）"
                         )
             if cc.get("has_comment") and cu not in b_comment_coords:
-                _add_finding(
-                    findings, "C05", "actionable",
-                    f"New Excel cell comment added at {sh_name}!{cu} (put notes in rightmost source column instead)",
-                    sheet=sh_name, cell=cu,
-                )
+                new_comment_coords.append(cu)
             if cc.get("category") == "input" and cc.get("subcategory") in ("hist_estimate", "guidance_input") and note_col:
                 _, row_i = coordinate_from_string(cu)
                 note_coord = f"{get_column_letter(int(note_col))}{row_i}"
                 note_val = str(c_cells.get(note_coord, {}).get("cached_value") or "").strip()
-                if not note_val.startswith("<"):
+                if not note_val:
+                    kind_zh = "历史估算" if cc.get("subcategory") == "hist_estimate" else "管理层指引输入"
                     _add_finding(
-                        findings, "C05", "actionable",
-                        f"{cc.get('subcategory')} at {sh_name}!{cu} lacks '<' source note in rightmost column ({note_coord})",
-                        sheet=sh_name, cell=cu,
+                        findings,
+                        "C05",
+                        "actionable",
+                        f"{kind_zh}单元格 {sh_name}!{cu} 在最右备注列（{note_coord}）缺少来源说明，请补写非空备注",
+                        sheet=sh_name,
+                        cell=cu,
                     )
 
             # Normalized style consistency check on touched/added period cells
@@ -2743,6 +2807,22 @@ def run_checks(
                         f"Forecast/added formula cell {sh_name}!{cu} uses blue input font ({rn.get('font_rgb')}) instead of formula color {model_style.FORMULA_FONT}",
                         sheet=sh_name, cell=cu,
                     )
+
+        if new_comment_coords:
+            sample = ", ".join(new_comment_coords[:5])
+            suffix = (
+                f" 等共 {len(new_comment_coords)} 个单元格"
+                if len(new_comment_coords) > 5
+                else f"（共 {len(new_comment_coords)} 个单元格）"
+            )
+            _add_finding(
+                findings,
+                "C05",
+                "actionable",
+                f"工作表 {sh_name} 新增了单元格批注：{sample}{suffix}（请改为写在最右备注列，不加单元格批注）",
+                sheet=sh_name,
+                details={"cells": new_comment_coords, "count": len(new_comment_coords)},
+            )
 
         # Advisory notice (non-blocking): section header fill coverage across A..end_col
         for sec in c_sh.get("section_header_rows") or ():
@@ -3096,9 +3176,12 @@ def run_checks(
                         has_note = bool(nv)
                     if not has_note:
                         _add_finding(
-                            findings, "C08", "actionable",
-                            f"Bare 0 forecast input without explanatory note at {sh_name}!{cu}",
-                            sheet=sh_name, cell=cu,
+                            findings,
+                            "C08",
+                            "actionable",
+                            f"预测输入单元格 {sh_name}!{cu} 为 0 且最右备注列为空：写一句原因即可；有意设为 0 的保持 0",
+                            sheet=sh_name,
+                            cell=cu,
                         )
 
     # C09 Balance Sheet balance & cash bridge; C10 Annual=Quarterly; C11 Group=Segments; C12 Cash/Share rollforward
@@ -5598,53 +5681,18 @@ _REVIEW_BUNDLE_FILE_SPECS: tuple[tuple[str, str, int], ...] = (
 )
 
 
-def _select_primary_pl_sheet(cand_fp: dict[str, Any], ticker: str) -> str | None:
-    """Resolve primary P&L / forecast sheet strictly within the target company's non-guidance sheets."""
-    sheets_fp = cand_fp.get("sheets") or {}
-    target_set = _target_sheets_for_ticker(cand_fp, ticker) if ticker else set(sheets_fp.keys())
-    target_non_guidance = {s for s in target_set if not _is_guidance_sheet_name(s)}
-    if not target_non_guidance:
-        return None
-    filtered_order = [
-        e for e in (cand_fp.get("sheet_order") or [])
-        if str(e.get("name") or "") in target_non_guidance
-    ]
-    filtered_sheets = {k: v for k, v in sheets_fp.items() if k in target_non_guidance}
-    filtered_fp = {"sheet_order": filtered_order, "sheets": filtered_sheets}
-    pl_anchor_keys = ("total_revenue_row", "operating_income_row", "net_income_row", "eps_row")
-
-    def _has_pl_anchors(sh_name: str | None) -> bool:
-        if not sh_name or sh_name not in filtered_sheets:
-            return False
-        sh_d = filtered_sheets.get(sh_name)
-        if not isinstance(sh_d, dict):
-            return False
-        c_cols = (sh_d.get("period_axis") or {}).get("columns") or {}
-        if not any(m.get("kind") in ("annual", "quarter") for m in c_cols.values() if isinstance(m, dict)):
-            return False
-        anc = sh_d.get("semantic_anchors") or {}
-        return any(anc.get(k) is not None for k in pl_anchor_keys)
-
-    preferred = model_basis._select_target_model_sheet(filtered_fp, ticker or None)
-    if _has_pl_anchors(preferred):
-        return preferred
-
-    for entry in filtered_order:
-        sname = str(entry.get("name") or "")
-        if not sname or _is_meta_sheet(sname) or "consensus" in sname.lower():
-            continue
-        if _has_pl_anchors(sname):
-            return sname
-    return preferred if (preferred and preferred in filtered_sheets) else None
-
-
 def _fmt_trend_num(val: float) -> str:
     return f"{val:,.2f}" if abs(val) < 100 else f"{val:,.1f}"
 
 
-def _extract_trend_table(cand_fp: dict[str, Any], ticker: str) -> list[str]:
+def _extract_trend_table(
+    cand_fp: dict[str, Any],
+    ticker: str,
+    *,
+    workspace_dir: str | Path | None = None,
+) -> list[str]:
     """Deterministically build the '近 4 季实际 / 预测对照' markdown table (<=12 rows, <=15 lines, <=2500 chars)."""
-    primary_sh = _select_primary_pl_sheet(cand_fp, ticker)
+    primary_sh = model_basis._select_target_model_sheet(cand_fp, ticker, workspace_dir=workspace_dir)
     if not primary_sh:
         return ["- 未定位到标准收入/利润/EPS 锚点。"]
     sh_d = (cand_fp.get("sheets") or {}).get(primary_sh)
@@ -5820,8 +5868,9 @@ def _extract_review_pack_details(
     except Exception:
         return details
 
-    details["trend_lines"] = _extract_trend_table(cand_fp, ticker)
-    primary_pl_sh = _select_primary_pl_sheet(cand_fp, ticker)
+    ws_basis_dir = model_consensus._find_basis_workspace_dir(candidate_path, ticker)
+    details["trend_lines"] = _extract_trend_table(cand_fp, ticker, workspace_dir=ws_basis_dir)
+    primary_pl_sh = model_basis._select_target_model_sheet(cand_fp, ticker, workspace_dir=ws_basis_dir)
 
     cm = coord_map if isinstance(coord_map, dict) else {}
     touched_by_sh: dict[str, set[str]] = {}
