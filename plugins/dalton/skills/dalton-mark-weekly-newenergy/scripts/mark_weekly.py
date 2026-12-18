@@ -133,13 +133,6 @@ def require_workspace(value: str | None) -> Path:
     return path
 
 
-def _public_error(exc: BaseException) -> str:
-    text = str(exc)
-    if "/Users/" in text or "/private/" in text or "/home/" in text:
-        return exc.__class__.__name__
-    return text
-
-
 def run_rel(end: dt.date, *parts: str) -> str:
     head = f"{STATE_ROOT}/runs/{end.isoformat()}"
     if not parts:
@@ -2869,7 +2862,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = args.func(args)
     except Exception as exc:  # noqa: BLE001 - the CLI reports any failure as one JSON object
-        result = {"ok": False, "error": _public_error(exc)}
+        result = {"ok": False, "error": card_io.public_error(exc)}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

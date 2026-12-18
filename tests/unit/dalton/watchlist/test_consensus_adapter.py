@@ -96,6 +96,11 @@ def _reset_caches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.delenv("FMP_API_KEY", raising=False)
+    monkeypatch.setattr(
+        metrics_mod,
+        "_resolve_financial_provider",
+        create_autospec(metrics_mod._resolve_financial_provider, return_value=None),
+    )
 
 
 def test_yfinance_trend_meta_extracts_both_1_7_list_and_1_8_dict_formats() -> None:

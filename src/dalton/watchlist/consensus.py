@@ -1843,19 +1843,6 @@ def _fetch_yfinance_consensus_result_sync(
     return rec, dropped_rolled_fy
 
 
-def _fetch_yfinance_consensus_sync(
-    symbol: str,
-    *,
-    today: date | None = None,
-    last_reported_fy_end: str | None = None,
-) -> RawConsensusRecord | None:
-    """Read FY1 and FY2 consensus EPS via ``yahoo_ticker()`` with unified fiscal-year filtering."""
-    rec, _ = _fetch_yfinance_consensus_result_sync(
-        symbol, today=today, last_reported_fy_end=last_reported_fy_end
-    )
-    return rec
-
-
 def _fmp_row_eps(row: Mapping[str, Any] | None) -> float | None:
     if not isinstance(row, Mapping):
         return None
