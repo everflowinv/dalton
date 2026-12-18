@@ -14107,6 +14107,15 @@ async def update_delivery_progress(
     raise RuntimeError("update_delivery_progress retry loop exhausted")
 
 
+def _reject_company_progress_unless_data_task(row: dict[str, Any]) -> None:
+    """Progress reports come only from the gateway's service token. Company-owned
+    data-task deliveries (the backend claims them for company automations) must be
+    able to report progress; every other company-owned delivery stays refused."""
+    if str(row.get("kind") or "").strip() == "data_task":
+        return
+    reject_company_system_auth(row.get("user_id"))
+
+
 async def _update_delivery_progress_once(
     *,
     delivery_key: str,
@@ -14169,7 +14178,7 @@ async def _update_delivery_progress_once(
                 # 1. Pre-read immutable origin metadata to lock topic (Level 2b) BEFORE session generation row (Level 6) BEFORE delivery row (Level 7)
                 await cur.execute(
                     """
-                    SELECT user_id, platform, target_address, source_scope_key, source_generation, activity_origin
+                    SELECT user_id, kind, platform, target_address, source_scope_key, source_generation, activity_origin
                     FROM dalton_channel_deliveries
                     WHERE delivery_key = %s
                     """,
@@ -14180,7 +14189,7 @@ async def _update_delivery_progress_once(
                     raise HTTPException(
                         status_code=404, detail="Delivery record not found"
                     )
-                reject_company_system_auth(pre_row.get("user_id"))
+                _reject_company_progress_unless_data_task(pre_row)
 
                 locked_session_row: dict[str, Any] | None = None
                 db_now: datetime | None = None
@@ -14260,7 +14269,7 @@ async def _update_delivery_progress_once(
                     raise HTTPException(
                         status_code=404, detail="Delivery record not found"
                     )
-                reject_company_system_auth(row.get("user_id"))
+                _reject_company_progress_unless_data_task(row)
 
                 locked_uid = str(row.get("user_id") or "").strip()
                 locked_plat = str(row.get("platform") or "").strip().lower()
