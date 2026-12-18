@@ -202,7 +202,6 @@ vi.mock('../FilePanelMemo', () => ({
   MemoStaleBanner: () => null,
   MemoDiffModal: () => null,
 }));
-vi.mock('../SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('../SyntaxHighlighter', () => ({
   default: ({ children }: { children: string }) => <pre>{children}</pre>,
   oneDark: {},

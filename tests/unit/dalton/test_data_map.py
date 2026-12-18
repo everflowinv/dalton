@@ -18,7 +18,7 @@ from src.dalton.database import data_map as db_data_map
 from src.dalton.tools import build_dalton_tools
 from src.dalton.web_search import formatting as web_formatting
 from src.dalton.web_search import gemini_grounding as grounding_mod
-from src.dalton.web_search import serper_dated as serper_dated_mod
+from src.tools.web import search as _web_search_mod  # noqa: F401 -- bind real tool_settings.get_search_api before monkeypatching
 from harness.agent.prompts.loader import PromptLoader
 import src.tools.market_data.implementations as market_impl
 
@@ -470,7 +470,7 @@ async def test_bridge_inner_proxy_error_and_web_search_empty_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """1) Outer `ok=True` with inner `data.isError=True` is marked `unavailable`;
-    2) `default_web_search_probe` validates via `map_broker_response()`, marks empty results
+    2) `default_web_search_probe` validates the provider response, marks empty results
        as `unavailable` with reason `空结果`, and extracts `latest_date` from cleaned results.
     """
     # 1) Inner `isError=True` inside `{"ok": True, "data": {"isError": True, ...}}` -> unavailable
@@ -528,13 +528,13 @@ async def test_bridge_inner_proxy_error_and_web_search_empty_result(
     assert by_id["guidepoint"]["status"] == "unavailable"
     assert "Guidepoint session expired" in str(by_id["guidepoint"]["detail"]["reason"])
 
-    # 2) Web search empty result via `map_broker_response` -> unavailable with reason `空结果`
+    # 2) Web search empty result -> unavailable with reason `空结果`
     monkeypatch.setattr(
         "src.config.tool_settings.get_search_api",
         lambda: "gemini_grounding",
     )
     mock_wrapper_instance = create_autospec(grounding_mod.GeminiGroundingClient, instance=True)
-    mock_wrapper_instance.raw_results.return_value = {"ok": True, "result": {"results": []}}
+    mock_wrapper_instance.raw_results.return_value = {"answer": "", "citations": []}
     mock_wrapper_cls = create_autospec(
         grounding_mod.GeminiGroundingClient,
         return_value=mock_wrapper_instance,
@@ -557,20 +557,17 @@ async def test_bridge_inner_proxy_error_and_web_search_empty_result(
     assert empty_web_row["detail"]["reason"] == "空结果"
     assert map_builder.format_health_status(empty_web_row) == "不可用(空结果)"
 
-    # Non-empty web search result -> extracts latest_date from cleaned results (not raw envelope)
+    # Non-empty web search result -> extracts latest_date from parsed citations
     mock_wrapper_instance.raw_results.return_value = {
-        "ok": True,
-        "date": "2026-10-99",
-        "result": {
-            "results": [
-                {
-                    "title": "NVDA earnings",
-                    "url": "https://example.com/nvda",
-                    "content": "Q3 update",
-                    "published_date": "2026-10-20",
-                }
-            ]
-        },
+        "answer": "",
+        "citations": [
+            {
+                "title": "NVDA earnings",
+                "url": "https://example.com/nvda",
+                "content": "Q3 update",
+                "published_date": "2026-10-20",
+            }
+        ],
     }
     ok_web = await health_mod.default_web_search_probe(timeout_s=5.0)
     assert ok_web["latest_date"] == "2026-10-20"
@@ -581,29 +578,33 @@ async def test_bridge_inner_proxy_error_and_web_search_empty_result(
 async def test_web_search_probe_follows_the_configured_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``gemini_grounding`` and ``serper`` probe their own clients; others are rejected."""
+    """``default_web_search_probe`` dispatches via the unified upstream adapter registry."""
     from src.config.tool_settings import get_search_api
+    from src.tools.web.providers import perplexity as perplexity_mod
+    from src.tools.web.providers import serper as serper_mod
+    from src.tools.web.types import SearchResponse, SearchResult
 
+    # 1. gemini_grounding via GeminiGroundingSearchAdapter
     payload = {
-        "ok": True,
-        "result": {
-            "results": [
-                {
-                    "title": "NVDA earnings",
-                    "url": "https://example.com/nvda",
-                    "content": "Q3 update",
-                    "published_date": "2026-10-20",
-                }
-            ]
-        },
+        "answer": "",
+        "citations": [
+            {
+                "title": "NVDA earnings",
+                "url": "https://example.com/nvda",
+                "content": "Q3 update",
+                "published_date": "2026-10-20",
+            }
+        ],
     }
     gemini_instance = create_autospec(grounding_mod.GeminiGroundingClient, instance=True)
+    gemini_instance.model = "gemini-2.5-flash"
     gemini_instance.raw_results.return_value = payload
     gemini_cls = create_autospec(
         grounding_mod.GeminiGroundingClient,
         return_value=gemini_instance,
     )
     monkeypatch.setattr(grounding_mod, "GeminiGroundingClient", gemini_cls)
+    monkeypatch.setattr("src.dalton.web_search.cache.get_cache_client", lambda: None)
 
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "gemini_grounding")
     gemini_probe = await health_mod.default_web_search_probe(timeout_s=5.0)
@@ -611,23 +612,72 @@ async def test_web_search_probe_follows_the_configured_provider(
     assert gemini_probe["count"] == 1
     gemini_cls.assert_called_once()
 
-    serper_instance = create_autospec(serper_dated_mod.DaltonSerperAPI, instance=True)
-    serper_instance.web_search.return_value = (
-        [{"type": "news", "title": "NVDA", "url": "https://example.com/n", "date": "2026-10-21"}],
-        {"search_engine": "serper"},
+    # 2. serper via upstream SerperSearchAdapter (topic="news" since serper supports topic)
+    serper_search = create_autospec(
+        serper_mod.search_adapter.search,
+        return_value=SearchResponse(
+            results=(
+                SearchResult(
+                    title="NVDA",
+                    url="https://example.com/n",
+                    content="News",
+                    published_date="2026-10-21",
+                    result_type="news",
+                ),
+            ),
+            provider="serper",
+        ),
     )
-    serper_cls = create_autospec(serper_dated_mod.DaltonSerperAPI, return_value=serper_instance)
-    monkeypatch.setattr(serper_dated_mod, "DaltonSerperAPI", serper_cls)
+    monkeypatch.setattr(serper_mod.search_adapter, "search", serper_search)
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "serper")
     serper_probe = await health_mod.default_web_search_probe(timeout_s=5.0)
     assert serper_probe == {"latest_date": "2026-10-21", "count": 1}
-    serper_cls.assert_called_once()
+    assert serper_search.await_args.args[0].topic == "news"
 
-    serper_instance.web_search.return_value = ([], {"search_engine": "serper"})
+    serper_search.return_value = SearchResponse(results=(), provider="serper")
     with pytest.raises(web_formatting.OpenClawSearchEmptyResultError, match="空结果"):
         await health_mod.default_web_search_probe(timeout_s=5.0)
 
+    # 3. perplexity via upstream PerplexitySearchAdapter (topic="general" since perplexity omits topic)
+    pplx_search = create_autospec(
+        perplexity_mod.search_adapter.search,
+        return_value=SearchResponse(
+            results=(
+                SearchResult(
+                    title="NVDA Perplexity",
+                    url="https://example.com/p",
+                    content="Summary",
+                    published_date="2026-10-22",
+                ),
+            ),
+            provider="perplexity",
+        ),
+    )
+    monkeypatch.setattr(perplexity_mod.search_adapter, "search", pplx_search)
+    monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "perplexity")
+    pplx_probe = await health_mod.default_web_search_probe(timeout_s=5.0)
+    assert pplx_probe == {"latest_date": "2026-10-22", "count": 1}
+    assert pplx_search.await_args.args[0].topic == "general"
+
+    # 4. Core profile with search_api="tavily" (no TAVILY_API_KEY) + PERPLEXITY_API_KEY set
+    # routes the probe to perplexity instead of failing on unconfigured Tavily.
+    from src.tools.web.manifest import CAPABILITY_SEARCH, providers_with_capability
+
+    for spec in providers_with_capability(CAPABILITY_SEARCH).values():
+        if spec.env_key:
+            monkeypatch.delenv(spec.env_key, raising=False)
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-core-routing-key")
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "tavily")
+    pplx_search.reset_mock()
+    core_probe = await health_mod.default_web_search_probe(timeout_s=5.0)
+    assert core_probe == {"latest_date": "2026-10-22", "count": 1}
+    pplx_search.assert_awaited_once()
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.delenv("PERPLEXITY_API_KEY", raising=False)
+
+    # 5. unknown engine rejected
+    monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "unknown_engine")
     with pytest.raises(ValueError, match="Unsupported search_api"):
         await health_mod.default_web_search_probe(timeout_s=5.0)
 

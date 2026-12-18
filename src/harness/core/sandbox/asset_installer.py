@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import shlex
-import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from ..project_context import ProjectContext
-    from ._tool_reconcile import OverlayArgs
-    from .runtime import ExecResult
     from .sandbox import Sandbox
 
 
@@ -20,24 +16,28 @@ Asset = tuple[Path | bytes, Path, int | None]
 RECONCILE = Path(__file__).with_name("_tool_reconcile.py").read_text(encoding="utf-8")
 
 
-def _build_command(args_path: str) -> str:
-    # Server config can contain credentials. Only its private path goes in argv.
-    source = RECONCILE + "\ninstall_uploaded(sys.argv[1])"
-    return f"python3 -I -c {shlex.quote(source)} {shlex.quote(args_path)}"
+class AssetSnapshot(NamedTuple):
+    manifest: dict | None
+    receipt: bytes | None
+    repair: str = ""
 
 
 class AssetInstaller:
     requires_tool_project = False
 
-    async def read_snapshot(self, sandbox: Sandbox) -> tuple[dict | None, bytes | None]:
+    async def read_snapshot(self, sandbox: Sandbox) -> AssetSnapshot:
         """Read the manifest and any publication precondition in one pass."""
-        return await sandbox._read_unified_manifest(), None
+        return AssetSnapshot(await sandbox._read_unified_manifest(), None)
+
+    async def finish_repair(self, sandbox: Sandbox, request: str) -> None:
+        """Confirm an outstanding request after the asset sync commits."""
 
     def overlay_due(
         self, project: ProjectContext, ledger: dict, version: str
     ) -> bool:
         claimed = ledger.get("tool_versions", {}).get(project.claim)
-        return bool(project.dir_name) and claimed != version
+        has_receipt = bool(project.dir_name) or "publication" in ledger
+        return bool(ledger.get("pending_files")) or (has_receipt and claimed != version)
 
     async def upload_packages(
         self,
@@ -84,15 +84,3 @@ class AssetInstaller:
                 retry_policy=RetryPolicy.SAFE,
             )
         return bool(batch)
-
-    async def install_tools(
-        self, sandbox: Sandbox, uploads: list[tuple[bytes, str]], args: OverlayArgs
-    ) -> ExecResult:
-        from .retry import RetryPolicy
-
-        args_path = f"{sandbox.layout.internal}/.union_args.{uuid.uuid4().hex}.json"
-        uploads.append((json.dumps(args).encode("utf-8"), args_path))
-        await sandbox._upload_files_call(uploads, retry_policy=RetryPolicy.SAFE)
-        return await sandbox._exec_call(
-            _build_command(args_path), retry_policy=RetryPolicy.SAFE
-        )

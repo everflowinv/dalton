@@ -47,10 +47,11 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 import asyncio
 import logging
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Literal  # DALTON-HOOK(market-data-fallback)
+from datetime import date, datetime, timedelta, timezone  # DALTON-HOOK(market-data-fallback)
+from typing import Annotated, Any, Literal
 
 import httpx
+from pydantic import Field
 
 from data_client.fmp import close_fmp_client, get_fmp_client
 from data_client.fmp.analyst import (
@@ -76,6 +77,7 @@ from mcp_servers._ownership_tools import (
     prune_hosted_only_tools,  # DALTON-HOOK(standalone-core)
     register as register_ownership_tools,
 )
+from mcp_servers._inputs import READ_ONLY, Ticker
 from mcp_servers._schemas import (
     ANY,
     BAR_LABELS,
@@ -856,9 +858,9 @@ _OUT_GET_FINANCIAL_STATEMENTS = output_model(
 # DALTON-HOOK(market-data-fallback): route US statements to researchdata's
 # SEC data first (primary-source, free); yfinance answers HK/A-share and any
 # FMP plan gap.
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_financial_statements(
-    symbol: str,
+    symbol: Ticker,
     statement_type: Literal["income", "balance", "cash", "all"] = "all",
     period: Literal["annual", "quarter"] = "annual",
     limit: int = 10,
@@ -958,9 +960,9 @@ _OUT_GET_FINANCIAL_RATIOS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_financial_ratios(
-    symbol: str,
+    symbol: Ticker,
     period: Literal["annual", "quarter"] = "annual",
     limit: int = 10,
 ) -> _OUT_GET_FINANCIAL_RATIOS:
@@ -1015,9 +1017,9 @@ _OUT_GET_GROWTH_METRICS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_growth_metrics(
-    symbol: str,
+    symbol: Ticker,
     period: Literal["annual", "quarter"] = "annual",
     limit: int = 10,
 ) -> _OUT_GET_GROWTH_METRICS:
@@ -1077,9 +1079,9 @@ _OUT_GET_ANALYST_RATINGS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_analyst_ratings(
-    symbol: str,
+    symbol: Ticker,
     limit: int = 50,
 ) -> _OUT_GET_ANALYST_RATINGS:
     """Fetch analyst views: consensus price target, monthly rating counts, and
@@ -1152,9 +1154,9 @@ _OUT_GET_ANALYST_ESTIMATES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_analyst_estimates(
-    symbol: str,
+    symbol: Ticker,
     period: Literal["annual", "quarter"] = "annual",
     limit: int = 10,
 ) -> _OUT_GET_ANALYST_ESTIMATES:
@@ -1214,9 +1216,9 @@ _OUT_GET_EARNINGS_SURPRISES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_earnings_surprises(
-    symbol: str,
+    symbol: Ticker,
     limit: int = 12,
 ) -> _OUT_GET_EARNINGS_SURPRISES:
     """Fetch each report's EPS and revenue against the consensus estimate
@@ -1270,9 +1272,9 @@ _OUT_GET_INSIDER_TRADES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_insider_trades(
-    symbol: str,
+    symbol: Ticker,
     limit: int = 50,
 ) -> _OUT_GET_INSIDER_TRADES:
     """Fetch insider transactions from SEC Form 4 filings, with quarterly totals.
@@ -1329,9 +1331,9 @@ _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_dividends_and_splits(
-    symbol: str,
+    symbol: Ticker,
 ) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
     """Fetch historical dividend payments and stock splits.
 
@@ -1374,9 +1376,9 @@ _OUT_GET_SHARES_FLOAT = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_shares_float(
-    symbol: str,
+    symbol: Ticker,
 ) -> _OUT_GET_SHARES_FLOAT:
     """Fetch shares float, outstanding shares, and float percentage.
 
@@ -1421,9 +1423,9 @@ _OUT_GET_KEY_EXECUTIVES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_key_executives(
-    symbol: str,
+    symbol: Ticker,
 ) -> _OUT_GET_KEY_EXECUTIVES:
     """Fetch key executives with title and compensation — identify the
     management team or compare executive pay across peers.
@@ -1466,10 +1468,10 @@ _OUT_GET_TECHNICAL_INDICATOR = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_technical_indicator(
-    symbol: str,
-    indicator: str,
+    symbol: Ticker,
+    indicator: Annotated[str, Field(examples=["rsi"])],
     period: int = 14,
     timeframe: str = "1day",
 ) -> _OUT_GET_TECHNICAL_INDICATOR:

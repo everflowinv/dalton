@@ -41,6 +41,7 @@ _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
     "_dates.py",
     "_envelope.py",
     "_extract.py",
+    "_inputs.py",
     "_ownership.py",
     "_ownership_direct.py",
     "_ownership_tools.py",
@@ -325,6 +326,10 @@ def package_files(folder: Path) -> list[Path]:
     package (the browser's wrapper) are left to whoever ships them.
     """
     return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix in (".py", ".json"))
+
+
+def package_source_root(config_dir: Path | None) -> Path:
+    return ((config_dir or Path.cwd()) / "src").resolve()
 
 
 def _internal_package_uploads(

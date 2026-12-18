@@ -13,10 +13,11 @@ import pytest
 from src.dalton.web_search.gemini_grounding import (
     DEFAULT_TIMEOUT_SECONDS,
     GeminiGroundingClient,
+    GeminiGroundingSearchAdapter,
     OpenClawSearchEmptyGenerationError,
-    build_web_search_tool,
-    to_broker_payload,
+    parse_grounding_payload,
 )
+from src.tools.web.types import SearchRequest, WebErrorType, WebToolError
 from src.utils.cache.redis_cache import RedisCacheClient
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -83,7 +84,7 @@ class _Cache:
         )
 
 
-def _tool(handler, *, max_results: int = 5, redirect_handler=None):
+def _adapter_for(handler, *, redirect_handler=None) -> GeminiGroundingSearchAdapter:
     client = GeminiGroundingClient(
         api_key=API_KEY,
         model="gemini-2.5-flash",
@@ -92,30 +93,27 @@ def _tool(handler, *, max_results: int = 5, redirect_handler=None):
     redirect_transport = (
         httpx.MockTransport(redirect_handler) if redirect_handler is not None else None
     )
-    return build_web_search_tool(
-        max_results=max_results,
+    return GeminiGroundingSearchAdapter(
         client=client,
         redirect_transport=redirect_transport,
     )
 
 
 def test_sample_orders_citations_by_supports() -> None:
-    broker = to_broker_payload(_sample(), query="NVDA earnings", limit=10)
-    inner = json.loads(broker["result"]["content"][0]["text"])
-    assert "web_search_queries" not in inner
-    assert [item["url"] for item in inner["citations"]] == [
+    parsed = parse_grounding_payload(_sample(), limit=10)
+    assert "web_search_queries" not in parsed
+    assert [item["url"] for item in parsed["citations"]] == [
         "https://example.com/nvda",
         REDIRECT,
     ]
-    assert broker["providerRequestId"] == "resp-gemini-1"
-    assert "hidden thought" not in inner["answer"]
+    assert parsed["request_id"] == "resp-gemini-1"
+    assert "hidden thought" not in parsed["answer"]
 
 
 def test_missing_metadata_and_text_is_empty_generation() -> None:
     with pytest.raises(OpenClawSearchEmptyGenerationError):
-        to_broker_payload(
+        parse_grounding_payload(
             {"candidates": [{"content": {"parts": [{"text": "  "}]}}]},
-            query="NVDA",
             limit=5,
         )
 
@@ -141,13 +139,15 @@ async def test_generate_content_maps_answer_cards_and_resolved_redirect(
 
     cache = _Cache()
     cache.install(monkeypatch)
-    tool = _tool(handler, redirect_handler=redirect_handler)
-    content, artifact = await tool.coroutine(
+    adapter = _adapter_for(handler, redirect_handler=redirect_handler)
+    req = SearchRequest(
         query="NVDA earnings",
+        max_results=5,
         start_date="2026-01-01",
         end_date="2026-01-31",
         topic="news",
     )
+    response = await adapter.search(req, {})
 
     request = seen[0]
     assert str(request.url) == (
@@ -166,29 +166,16 @@ async def test_generate_content_maps_answer_cards_and_resolved_redirect(
     assert "Use at most 5 sources." in sent
     assert "news" not in sent
 
-    assert content[0]["type"] == "answer_box"
-    assert content[0]["title"] == "综合答案（来源见下）"
-    assert content[0]["content"] == ANSWER
-    assert content[1]["url"] == "https://example.com/nvda"
-    assert content[1]["title"] == "Example NVDA"
-    assert content[2]["url"] == SOURCE
-    assert content[2]["redirect_url"] == REDIRECT
-    assert "hidden thought" not in content[0]["content"]
-
-    assert artifact["type"] == "web_search"
-    assert artifact["query"] == "NVDA earnings"
-    assert artifact["search_engine"] == "gemini_grounding"
-    assert artifact["provider"] == "gemini"
-    assert artifact["total_results"] == 2
-    assert artifact["answer"] == ANSWER
-    assert artifact["request_id"] == "resp-gemini-1"
-    assert isinstance(artifact["response_time"], float)
-    assert [card["url"] for card in artifact["results"]] == [
-        "https://example.com/nvda",
-        SOURCE,
-    ]
-    assert artifact["results"][0]["title"] == "Example NVDA"
-    assert "snippet" in artifact["results"][0]
+    assert response.provider == "gemini_grounding"
+    assert [r.url for r in response.results] == ["https://example.com/nvda", SOURCE]
+    assert response.results[0].title == "Example NVDA"
+    assert response.extras[0]["type"] == "answer_box"
+    assert response.extras[0]["title"] == "综合答案（来源见下）"
+    assert response.extras[0]["content"] == ANSWER
+    assert "hidden thought" not in response.extras[0]["content"]
+    assert response.ui["provider"] == "gemini"
+    assert response.ui["answer"] == ANSWER
+    assert response.ui["request_id"] == "resp-gemini-1"
     assert len(cache.sets) == 1
     assert cache.sets[0][1] == 900
 
@@ -203,10 +190,9 @@ async def test_count_is_clamped_into_the_query(monkeypatch: pytest.MonkeyPatch) 
 
     cache = _Cache()
     cache.install(monkeypatch)
-    high = _tool(handler, max_results=50)
-    await high.coroutine(query="NVDA")
-    low = _tool(handler, max_results=0)
-    await low.coroutine(query="NVDA")
+    adapter = _adapter_for(handler)
+    await adapter.search(SearchRequest(query="NVDA", max_results=50), {})
+    await adapter.search(SearchRequest(query="NVDA", max_results=0), {})
     assert "Use at most 10 sources." in seen[0]
     assert "Use at most 1 sources." in seen[1]
 
@@ -224,10 +210,11 @@ async def test_rate_limit_and_bad_request_and_other_status(
             json={"error": {"status": "RESOURCE_EXHAUSTED", "message": "slow down"}},
         )
 
-    content, artifact = await _tool(limited).coroutine(query="NVDA")
-    assert artifact["code"] == "PROVIDER_RATE_LIMITED"
-    assert "限流" in content
-    assert "slow down" not in content
+    with pytest.raises(WebToolError) as exc_limited:
+        await _adapter_for(limited).search(SearchRequest(query="NVDA"), {})
+    assert exc_limited.value.error.type is WebErrorType.RATE_LIMITED
+    assert exc_limited.value.error.http_status == 429
+    assert "slow down" not in exc_limited.value.error.message
     assert cache.sets == []
 
     def bad(request: httpx.Request) -> httpx.Response:
@@ -236,19 +223,21 @@ async def test_rate_limit_and_bad_request_and_other_status(
             json={"error": {"status": "INVALID_ARGUMENT", "message": "bad query"}},
         )
 
-    content, artifact = await _tool(bad).coroutine(query="NVDA")
-    assert artifact["code"] == "INVALID_REQUEST"
-    assert "参数错误" in content
-    assert "bad query" not in content
+    with pytest.raises(WebToolError) as exc_bad:
+        await _adapter_for(bad).search(SearchRequest(query="NVDA"), {})
+    assert exc_bad.value.error.type is WebErrorType.PROVIDER_ERROR
+    assert exc_bad.value.error.http_status == 400
+    assert "bad query" not in exc_bad.value.error.message
     assert cache.sets == []
 
     def down(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"error": {"message": "backend exploded"}})
 
-    content, artifact = await _tool(down).coroutine(query="NVDA")
-    assert "网页搜索暂不可用" in content
-    assert "code" not in artifact
-    assert "exploded" not in content
+    with pytest.raises(WebToolError) as exc_down:
+        await _adapter_for(down).search(SearchRequest(query="NVDA"), {})
+    assert exc_down.value.error.type is WebErrorType.PROVIDER_ERROR
+    assert exc_down.value.error.http_status == 502
+    assert "exploded" not in exc_down.value.error.message
     assert cache.sets == []
 
 
@@ -266,10 +255,10 @@ async def test_empty_generation_retries_once_then_succeeds(
 
     cache = _Cache()
     cache.install(monkeypatch)
-    content, artifact = await _tool(handler).coroutine(query="NVDA")
+    response = await _adapter_for(handler).search(SearchRequest(query="NVDA"), {})
     assert calls["n"] == 2
-    assert artifact["answer"] == ANSWER
-    assert content[0]["title"] == "综合答案（来源见下）"
+    assert response.ui["answer"] == ANSWER
+    assert response.extras[0]["title"] == "综合答案（来源见下）"
 
 
 @pytest.mark.asyncio
@@ -284,10 +273,11 @@ async def test_empty_generation_twice_returns_empty_generation(
 
     cache = _Cache()
     cache.install(monkeypatch)
-    content, artifact = await _tool(handler).coroutine(query="NVDA")
+    with pytest.raises(WebToolError) as raised:
+        await _adapter_for(handler).search(SearchRequest(query="NVDA"), {})
     assert calls["n"] == 2
-    assert artifact["code"] == "empty_generation"
-    assert "error" in artifact
+    assert raised.value.error.type is WebErrorType.EMPTY
+    assert raised.value.error.native_kind == "empty_generation"
     assert cache.sets == []
 
 
@@ -303,36 +293,13 @@ async def test_cache_hit_skips_the_request_and_key_changes_with_the_query(
 
     cache = _Cache()
     cache.install(monkeypatch)
-    tool = _tool(handler)
-    first, _ = await tool.coroutine(query="NVDA earnings")
-    second, _ = await tool.coroutine(query="NVDA earnings")
-    await tool.coroutine(query="AMD earnings")
+    adapter = _adapter_for(handler)
+    first = await adapter.search(SearchRequest(query="NVDA earnings", max_results=5), {})
+    second = await adapter.search(SearchRequest(query="NVDA earnings", max_results=5), {})
+    await adapter.search(SearchRequest(query="AMD earnings", max_results=5), {})
     assert calls["n"] == 2
     assert second == first
     assert len(cache.sets) == 2
-    assert cache.sets[0][0] != cache.sets[1][0]
-
-
-@pytest.mark.asyncio
-async def test_include_favicon_changes_the_cache_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        return httpx.Response(200, json=_sample(redirect=False))
-
-    cache = _Cache()
-    cache.install(monkeypatch)
-    client = GeminiGroundingClient(
-        api_key=API_KEY,
-        model="gemini-2.5-flash",
-        transport=httpx.MockTransport(handler),
-    )
-    shown = build_web_search_tool(max_results=3, include_favicon=True, client=client)
-    hidden = build_web_search_tool(max_results=3, include_favicon=False, client=client)
-    await shown.coroutine(query="NVDA earnings")
-    await hidden.coroutine(query="NVDA earnings")
-    assert calls["n"] == 2
     assert cache.sets[0][0] != cache.sets[1][0]
 
 
@@ -348,17 +315,18 @@ async def test_missing_key_does_not_call_http(monkeypatch: pytest.MonkeyPatch) -
     cache = _Cache()
     cache.install(monkeypatch)
     client = GeminiGroundingClient(api_key="", transport=httpx.MockTransport(handler))
-    tool = build_web_search_tool(max_results=3, client=client)
-    content, artifact = await tool.coroutine(query="NVDA")
+    adapter = GeminiGroundingSearchAdapter(client=client)
+    with pytest.raises(WebToolError) as raised:
+        await adapter.search(SearchRequest(query="NVDA", max_results=3), {})
     assert calls["n"] == 0
-    assert content == "网页搜索暂不可用"
-    assert "code" not in artifact
+    assert raised.value.error.type is WebErrorType.PROVIDER_ERROR
+    assert "GEMINI_API_KEY" in raised.value.error.message
     assert cache.sets == []
 
 
 def test_dalton_yaml_selects_gemini_grounding(monkeypatch: pytest.MonkeyPatch) -> None:
     """The overlay's default engine is Serper; Gemini Grounding stays a member choice,
-    and the selector returns the Gemini tool when ``search_api`` is ``gemini_grounding``.
+    and the selector returns the unified WebSearch tool when ``search_api`` is ``gemini_grounding``.
     """
     import yaml
 
@@ -377,18 +345,17 @@ def test_dalton_yaml_selects_gemini_grounding(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "gemini_grounding")
     tool = get_web_search_tool(max_search_results=3)
     assert tool.name == "WebSearch"
-    assert "该搜索不区分 topic" in (tool.description or "")
 
 
 def test_gemini_provider_is_registered_only_when_selected(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.tools.web.manifest import get_web_providers
-    from src.tools.web.search import _PROVIDER_BUILDERS
+    from src.tools.web.search import _adapter
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "tavily")
     get_web_providers.cache_clear()
     assert "gemini_grounding" not in get_web_providers()
-    assert "gemini_grounding" not in _PROVIDER_BUILDERS
+    assert _adapter("gemini_grounding") is None
     assert "openclaw" not in get_web_providers()
 
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "gemini_grounding")
@@ -396,7 +363,7 @@ def test_gemini_provider_is_registered_only_when_selected(monkeypatch: pytest.Mo
     spec = get_web_providers()["gemini_grounding"]
     assert spec.env_key == "GEMINI_API_KEY"
     assert spec.display_name == "Gemini Grounding"
-    assert "gemini_grounding" in _PROVIDER_BUILDERS
+    assert _adapter("gemini_grounding") is not None
     assert "openclaw" not in get_web_providers()
 
 
@@ -431,14 +398,14 @@ async def test_get_web_search_tool_returns_the_gemini_tool(
 
     tool = get_web_search_tool(max_search_results=3)
     assert tool.name == "WebSearch"
-    assert "该搜索不区分 topic" in (tool.description or "")
-    _content, artifact = await tool.coroutine(
+    content, artifact = await tool.coroutine(
         query="NVDA earnings",
         start_date="2026-01-01",
         end_date="2026-01-31",
     )
     assert artifact["search_engine"] == "gemini_grounding"
     assert artifact["provider"] == "gemini"
+    assert any(item.get("type") == "answer_box" for item in content)
     assert seen[0].headers["x-goog-api-key"] == API_KEY
     assert API_KEY not in str(seen[0].url)
     assert "gemini-2.5-flash:generateContent" in str(seen[0].url)

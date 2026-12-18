@@ -87,11 +87,6 @@ const FEISHU_VERIFY_TOKEN_KEY = 'DALTON_FEISHU_VERIFICATION_TOKEN';
 const SEC_USER_AGENT_KEY = 'SEC_USER_AGENT';
 const FMP_API_KEY = 'FMP_API_KEY';
 
-const TAVILY_API_KEY = 'TAVILY_API_KEY';
-const SERPER_API_KEY = 'SERPER_API_KEY';
-const EXA_API_KEY = 'EXA_API_KEY';
-const BOCHA_API_KEY = 'BOCHA_API_KEY';
-const PARALLEL_API_KEY = 'PARALLEL_API_KEY';
 const FIRECRAWL_API_KEY = 'FIRECRAWL_API_KEY';
 
 const SANDBOX_PROVIDER_KEY = 'SANDBOX_PROVIDER';
@@ -214,11 +209,6 @@ type StaticEditableGroup =
   | 'feishu_event'
   | 'sec_identity'
   | 'fmp'
-  | 'tavily'
-  | 'serper'
-  | 'exa'
-  | 'bocha'
-  | 'parallel'
   | 'sandbox_provider'
   | 'daytona'
   | 'e2b'
@@ -234,7 +224,7 @@ type StaticEditableGroup =
   | 'embedding'
   | 'whisper_asr';
 
-type EditableGroup = StaticEditableGroup | `${string}_llm`;
+type EditableGroup = StaticEditableGroup | `${string}_llm` | (string & {});
 
 const GROUP_FIELDS: Record<StaticEditableGroup, readonly string[]> = {
   google_oauth: [GOOGLE_ID_KEY, GOOGLE_SECRET_KEY],
@@ -242,11 +232,6 @@ const GROUP_FIELDS: Record<StaticEditableGroup, readonly string[]> = {
   feishu_event: [FEISHU_ENCRYPT_KEY, FEISHU_VERIFY_TOKEN_KEY],
   sec_identity: [SEC_USER_AGENT_KEY],
   fmp: [FMP_API_KEY],
-  tavily: [TAVILY_API_KEY],
-  serper: [SERPER_API_KEY],
-  exa: [EXA_API_KEY],
-  bocha: [BOCHA_API_KEY],
-  parallel: [PARALLEL_API_KEY],
   sandbox_provider: [SANDBOX_PROVIDER_KEY],
   daytona: [DAYTONA_API_KEY],
   e2b: [E2B_API_KEY],
@@ -272,11 +257,6 @@ const FIELD_TO_GROUP: Record<string, StaticEditableGroup> = {
   [FEISHU_VERIFY_TOKEN_KEY]: 'feishu_event',
   [SEC_USER_AGENT_KEY]: 'sec_identity',
   [FMP_API_KEY]: 'fmp',
-  [TAVILY_API_KEY]: 'tavily',
-  [SERPER_API_KEY]: 'serper',
-  [EXA_API_KEY]: 'exa',
-  [BOCHA_API_KEY]: 'bocha',
-  [PARALLEL_API_KEY]: 'parallel',
   [SANDBOX_PROVIDER_KEY]: 'sandbox_provider',
   [DAYTONA_API_KEY]: 'daytona',
   [E2B_API_KEY]: 'e2b',
@@ -312,11 +292,6 @@ const STATIC_PROBE_TARGETS: readonly StaticProbeTarget[] = [
   'google_oauth',
   'feishu_app',
   'fmp',
-  'tavily',
-  'serper',
-  'exa',
-  'bocha',
-  'parallel',
   'daytona',
   'e2b',
   'plugin_marketplace',
@@ -329,11 +304,6 @@ const GROUP_TO_PROBE_TARGET: Partial<Record<StaticEditableGroup, StaticProbeTarg
   google_oauth: 'google_oauth',
   feishu_app: 'feishu_app',
   fmp: 'fmp',
-  tavily: 'tavily',
-  serper: 'serper',
-  exa: 'exa',
-  bocha: 'bocha',
-  parallel: 'parallel',
   daytona: 'daytona',
   e2b: 'e2b',
   plugin_marketplace: 'plugin_marketplace',
@@ -387,8 +357,8 @@ interface FieldRow {
   key: string;
   kind: 'secret' | 'setting';
   group: EditableGroup;
-  /** Probe target of a secret row when it differs from its group. */
-  probe?: ProbeTarget;
+  /** Probe target of a secret row when it differs from its group; `null` disables probing. */
+  probe?: ProbeTarget | null;
   layout: RowLayout;
   testId: string;
   /** Suffix of the input id after the panel's base id; the key when absent. */
@@ -466,22 +436,19 @@ const FMP_ROW: FieldRow = {
   envHint: 'fmp-env-locked-notice',
 };
 
-const searchRow = (key: string, group: StaticEditableGroup): FieldRow => ({
-  key,
-  kind: 'secret',
-  group,
-  layout: 'boxed',
-  testId: `search-provider-row-${key}`,
-  routeBadge: true,
-});
-
-const SEARCH_ROWS: readonly FieldRow[] = [
-  searchRow(TAVILY_API_KEY, 'tavily'),
-  searchRow(SERPER_API_KEY, 'serper'),
-  searchRow(EXA_API_KEY, 'exa'),
-  searchRow(BOCHA_API_KEY, 'bocha'),
-  searchRow(PARALLEL_API_KEY, 'parallel'),
-];
+/** A dynamic web search provider key row derived from backend `web_search` fields (Card B). */
+function searchRow(field: DeploymentSettingField): FieldRow {
+  const group = field.credential_group ?? field.name.toLowerCase();
+  return {
+    key: field.name,
+    kind: 'secret',
+    group,
+    probe: field.test_kind ?? null,
+    layout: 'boxed',
+    testId: `search-provider-row-${field.name}`,
+    routeBadge: true,
+  };
+}
 
 const cloudRow = (key: string, provider: CloudSandboxProvider): FieldRow => ({
   key,
@@ -1363,17 +1330,21 @@ export default function DaltonDeploymentCredentialsPanel() {
   };
 
   const invalidateProbeForGroup = (group: EditableGroup) => {
+    const dynamicTarget = settingsQuery.data?.fields.find(
+      (f) => f.credential_group === group && f.test_kind,
+    )?.test_kind;
     const target: ProbeTarget | undefined =
       group in GROUP_TO_PROBE_TARGET
         ? GROUP_TO_PROBE_TARGET[group as StaticEditableGroup]
-        : group.endsWith('_llm')
-          ? (group as `${string}_llm`)
-          : undefined;
+        : (dynamicTarget ?? (group.endsWith('_llm') ? (group as `${string}_llm`) : undefined));
     if (target) invalidateProbeForTarget(target);
   };
 
   const invalidateAllProbes = () => {
     const targets = new Set<ProbeTarget>(STATIC_PROBE_TARGETS);
+    for (const f of settingsQuery.data?.fields ?? []) {
+      if (f.test_kind) targets.add(f.test_kind as ProbeTarget);
+    }
     for (const tKey of Object.keys(probeAbortRef.current)) {
       targets.add(tKey as ProbeTarget);
     }
@@ -1654,7 +1625,10 @@ export default function DaltonDeploymentCredentialsPanel() {
   const secField = findField(fields, SEC_USER_AGENT_KEY);
   const fmpField = findField(fields, FMP_API_KEY);
 
-  // Batch 2 Card B fields
+  // Batch 2 Card B fields (web search rows driven dynamically from backend catalog)
+  const webSearchFields = fields.filter(
+    (f) => f.section === 'web_search' && f.input_kind !== 'secret_list',
+  );
   const firecrawlField = findField(fields, FIRECRAWL_API_KEY);
   const searchRouting = data.search_routing;
 
@@ -1902,8 +1876,11 @@ export default function DaltonDeploymentCredentialsPanel() {
     const staticGrp = FIELD_TO_GROUP[name];
     if (staticGrp) return staticGrp;
     const matched = findField(fields, name);
-    if (matched?.credential_group?.endsWith('_llm')) {
-      return matched.credential_group as `${string}_llm`;
+    if (matched?.credential_group) {
+      return matched.credential_group;
+    }
+    if (matched?.section === 'web_search') {
+      return matched.name.toLowerCase();
     }
     return undefined;
   };
@@ -2560,9 +2537,11 @@ export default function DaltonDeploymentCredentialsPanel() {
     );
   };
 
-  const searchRouteBadge = (row: FieldRow) => {
+  const searchRouteBadge = (row: FieldRow, field: DeploymentSettingField) => {
+    const routeProvider =
+      (field.owner?.kind === 'web_provider' ? field.owner.provider : undefined) ?? row.group;
     const status: SearchProviderRouteStatus =
-      searchRouting?.providers?.[row.group]?.status ?? 'standby';
+      searchRouting?.providers?.[routeProvider]?.status ?? 'standby';
     return (
       <DaltonStatusBadge
         tone={status === 'primary' ? 'success' : status === 'selectable' ? 'accent' : 'neutral'}
@@ -2586,8 +2565,9 @@ export default function DaltonDeploymentCredentialsPanel() {
     const secret = row.kind === 'secret';
     const layout = ROW_LAYOUTS[row.layout];
     const inputId = `${baseId}-${row.inputId ?? key}`;
-    const target = row.probe ?? (group as ProbeTarget);
-    const isProbing = secret && probingTarget === target;
+    const target: ProbeTarget | null = row.probe !== undefined ? row.probe : (group as ProbeTarget);
+    const canProbe = secret && target !== null;
+    const isProbing = canProbe && probingTarget === target;
     const stale = isGroupDraftStale(group);
     const busy = saveMutation.isPending;
     const draft = getDraftValue(key);
@@ -2595,8 +2575,8 @@ export default function DaltonDeploymentCredentialsPanel() {
     const provider = row.cloudProvider;
     const clearBlocked = provider ? isCloudProviderRequired(provider) : false;
     const existingCount = provider ? (data.existing_cloud_computer_counts?.[provider] ?? 0) : 0;
-    const probeRes = secret ? getProbeResult(target) : undefined;
-    const probeErr = secret ? getProbeError(target) : undefined;
+    const probeRes = canProbe ? getProbeResult(target) : undefined;
+    const probeErr = canProbe ? getProbeError(target) : undefined;
 
     const sourceBadge = (testId: string) => (
       <DaltonStatusBadge
@@ -2667,7 +2647,7 @@ export default function DaltonDeploymentCredentialsPanel() {
               : 'settings:dalton.deploymentCredentials.saveSetting',
           )}
         </Button>
-        {secret && (
+        {canProbe && (
           <Button
             type="button"
             variant="outline"
@@ -2737,7 +2717,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                 />
               )}
               <FieldStatusBadge field={field} testId={`field-status-${key}`} />
-              {row.routeBadge && searchRouteBadge(row)}
+              {row.routeBadge && searchRouteBadge(row, field)}
               {row.sourceBadge && sourceBadge(row.sourceBadge)}
             </div>
           ) : (
@@ -3575,7 +3555,7 @@ export default function DaltonDeploymentCredentialsPanel() {
             )}
 
             <div className="space-y-4">
-              {SEARCH_ROWS.map(renderFieldRow)}
+              {webSearchFields.map((field) => renderFieldRow(searchRow(field)))}
             </div>
 
             {firecrawlField && (

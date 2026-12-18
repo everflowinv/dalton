@@ -1,11 +1,11 @@
-"""Helpers shared by the web provider adapters and search builders.
+"""Helpers shared by the web provider adapters and the search service.
 
 The raw-httpx providers repeat the same moves: issue a JSON API call and map
-its HTTP failure to the normalized taxonomy, poll an async research job until
-terminal, unwrap a research report, normalize a time-range filter, and
-assemble per-URL fetch results back into request order. Provider quirks stay
-local and come in as ``overrides`` / format strings. Frontend result-card and
-snippet/error-truncation shapes are shared where identical.
+its HTTP failure to the normalized taxonomy, read the result list out of a
+search response, normalize a date or a time-range filter, poll an async
+research job until terminal, unwrap a research report, and assemble per-URL
+fetch results back into request order. Provider quirks stay local and come in
+as ``overrides`` / format strings.
 """
 
 import asyncio
@@ -13,23 +13,23 @@ import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-# DALTON-HOOK(firecrawl-budget): multi-key failover
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar
+from email.utils import parsedate_to_datetime
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
 from src.observability import mark_tool_failed, mark_tool_unavailable
+from src.tools.web.manifest import get_web_provider_spec
 from src.tools.web.types import (
     FetchResponse,
     FetchResult,
+    SearchRequest,
     WebError,
     WebErrorType,
     WebToolError,
 )
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 # Snippet/excerpt truncation for frontend result cards; error-message clipping.
 SNIPPET_MAX = 300
@@ -69,13 +69,14 @@ def http_status_error(
             provider_fault = True
     elif status == 402:
         etype = WebErrorType.BUDGET_EXCEEDED
-        # Our account at the provider ran dry: someone has to top it up, and
-        # every URL fails the same way until then, so the breaker counts it.
-        provider_fault = True
     elif status == 429:
         etype = WebErrorType.RATE_LIMITED
     else:
         etype = WebErrorType.PROVIDER_ERROR
+    if etype is WebErrorType.BUDGET_EXCEEDED:
+        # Our account at the provider ran dry: someone has to top it up, and
+        # every URL fails the same way until then, so the breaker counts it.
+        provider_fault = True
     return WebError(
         type=etype,
         message=clip_error(body),
@@ -131,174 +132,23 @@ def mark_web_outcome(
         mark_tool_unavailable(web_error.type.value, provider)
 
 
-def search_refusal(error: BaseException, query: str) -> Tuple[str, Dict[str, Any]]:
-    """The text and artifact a WebSearch returns in place of results."""
-    return f"Search failed: {error}", {"error": str(error), "query": query}
-
-
-def search_failed(
-    error: BaseException, query: str, *, quote_http_body: bool = False
-) -> Tuple[str, Dict[str, Any]]:
-    """Mark a failed WebSearch and return its refusal.
-
-    Search has no target site to blame, so a failure is the provider's (a
-    rejected key and a timeout included) or ours. ``quote_http_body`` keeps
-    the status-and-body refusal the raw-httpx tools return for an HTTP error.
-    """
-    mark_web_outcome(
-        error_from_httpx(error) if isinstance(error, httpx.HTTPError) else error,
-        provider_side=True,
-    )
-    if quote_http_body and isinstance(error, httpx.HTTPStatusError):
-        response = error.response
-        status = response.status_code if response is not None else "unknown"
-        body = response.text if response is not None else "no response body"
-        message = f"Search failed (HTTP {status}): {body}"
-        return message, {"error": message, "query": query}
-    return search_refusal(error, query)
-
-
 def missing_key_error(message: str) -> WebError:
     """Adapter built without its API key — retryable so the chain moves on."""
     return WebError(type=WebErrorType.PROVIDER_ERROR, message=message, retryable=True)
 
 
-_SENSITIVE_HEADERS = frozenset({"authorization", "x-api-key", "proxy-authorization", "cookie"})
-
-
-def strip_url_query(raw_url: Any) -> str:
-    """Return ``raw_url`` without query parameters or fragments."""
-    text = str(raw_url or "")
-    if not text:
-        return ""
-    try:
-        return str(httpx.URL(text).copy_with(query=None, fragment=None))
-    except Exception:
-        return text.split("?", 1)[0].split("#", 1)[0]
-
-
-def scrub_text(text: str, scrub_values: Sequence[str] = ()) -> str:
-    """Replace any raw secret strings in ``text`` with ``[REDACTED]``."""
-    cleaned = text
-    for secret in scrub_values:
-        if secret and secret in cleaned:
-            cleaned = cleaned.replace(secret, "[REDACTED]")
-    return cleaned
-
-
-# DALTON-HOOK(firecrawl-budget): redact auth headers and query strings before attaching requests to exceptions.
-def redact_request_headers(
-    req: Optional[httpx.Request], *, strip_query: bool = True
-) -> Optional[httpx.Request]:
-    """Return a shallow copy of ``req`` with credential headers replaced by ``[REDACTED]``."""
-    if req is None:
-        return None
-    clean_headers = httpx.Headers(
-        {
-            k: ("[REDACTED]" if k.lower() in _SENSITIVE_HEADERS else v)
-            for k, v in req.headers.items()
-        }
-    )
-    clean_url = strip_url_query(req.url) if strip_query else req.url
-    return httpx.Request(req.method, clean_url, headers=clean_headers)
-
-
-def _sanitized_response(
-    resp: Optional[httpx.Response],
-    clean_req: Optional[httpx.Request],
-    scrub_values: Sequence[str] = (),
-) -> Optional[httpx.Response]:
-    if resp is None:
-        return None
-    try:
-        raw_content = resp.content
-        if scrub_values and raw_content:
-            text_body = resp.text
-            cleaned_text = scrub_text(text_body, scrub_values)
-            if cleaned_text != text_body:
-                raw_content = cleaned_text.encode("utf-8")
-        safe_headers = [
-            (k, v)
-            for k, v in resp.headers.items()
-            if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")
-        ]
-        return httpx.Response(
-            resp.status_code,
-            content=raw_content,
-            headers=safe_headers,
-            request=clean_req,
-        )
-    except Exception:
-        resp.request = clean_req
-        if hasattr(resp, "history") and isinstance(resp.history, list):
-            resp.history = []
-        return resp
-
-
-def sanitize_httpx_error(
-    err: httpx.HTTPError,
+async def _send(
+    method: str,
+    url: str,
     *,
-    method: Optional[str] = None,
-    url: Optional[str] = None,
-    scrub_values: Sequence[str] = (),
-) -> httpx.HTTPError:
-    """Build a fresh httpx exception carrying only sanitized request/status details."""
-    raw_req = getattr(err, "_request", None)
-    if raw_req is None and isinstance(err, httpx.HTTPStatusError):
-        raw_req = getattr(err.response, "request", None)
-    clean_req = redact_request_headers(raw_req, strip_query=True)
-    if clean_req is None and (method or url):
-        clean_req = httpx.Request(method or "", strip_url_query(url))
-
-    if isinstance(err, httpx.HTTPStatusError):
-        clean_resp = _sanitized_response(err.response, clean_req, scrub_values=scrub_values)
-        status = getattr(err.response, "status_code", None)
-        exc_name = type(err).__name__
-        clean_msg = scrub_text(str(err), scrub_values)
-        if not clean_msg or any(
-            marker in clean_msg.lower() for marker in ("authorization", "x-api-key")
-        ):
-            clean_url = strip_url_query(clean_req.url if clean_req else url)
-            req_method = clean_req.method if clean_req else (method or "")
-            clean_msg = f"{exc_name} {status}: {req_method} {clean_url}".strip()
-        new_err: httpx.HTTPError = httpx.HTTPStatusError(
-            clean_msg,
-            request=clean_req or httpx.Request(method or "", strip_url_query(url)),
-            response=clean_resp,
-        )
-        new_err.__cause__ = None
-        new_err.__context__ = None
-        return new_err
-
-    exc_name = type(err).__name__
-    req_method = clean_req.method if clean_req else (method or "")
-    clean_url = strip_url_query(clean_req.url if clean_req else url)
-    status = getattr(getattr(err, "response", None), "status_code", None)
-    parts = [exc_name]
-    if status is not None:
-        parts.append(f"HTTP {status}")
-    target = " ".join(p for p in (req_method, clean_url) if p)
-    msg = f"{' '.join(parts)}: {target}" if target else " ".join(parts)
-    msg = scrub_text(msg, scrub_values)
-
-    if isinstance(err, httpx.RequestError):
-        try:
-            new_err = type(err)(msg, request=clean_req)
-        except TypeError:
-            fallback_cls = (
-                httpx.TimeoutException
-                if isinstance(err, httpx.TimeoutException)
-                else httpx.RequestError
-            )
-            new_err = fallback_cls(msg, request=clean_req)
-    else:
-        try:
-            new_err = type(err)(msg)
-        except TypeError:
-            new_err = httpx.HTTPError(msg)
-    new_err.__cause__ = None
-    new_err.__context__ = None
-    return new_err
+    provider: str,
+    headers: Optional[Mapping[str, str]],
+    json_body: Optional[Any],
+    params: Optional[Mapping[str, Any]],
+    timeout: float,
+) -> httpx.Response:
+    from src.dalton.web.http_sanitize import send_sanitized  # DALTON-HOOK(firecrawl-budget)
+    return await send_sanitized(httpx.AsyncClient, method, url, provider=provider, headers=headers, json_body=json_body, params=params, timeout=timeout)
 
 
 async def request_json(
@@ -316,31 +166,13 @@ async def request_json(
     A status >= 400 raises ``httpx.HTTPStatusError`` with the providers'
     shared ``"{Provider} API error {code}: {text}"`` message so callers can
     funnel it through ``error_from_httpx``; transport failures propagate as
-    freshly constructed sanitized httpx exceptions without credentials,
-    query parameters, or cause/context chains.
+    their native httpx exceptions.
     """
-    sanitized_err: Optional[httpx.HTTPError] = None
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.request(
-                method, url, headers=headers, json=json_body, params=params
-            )
-            # DALTON-HOOK(firecrawl-budget): multi-key failover
-            if response.status_code >= 400:
-                clean_req = redact_request_headers(response.request)
-                clean_resp = _sanitized_response(response, clean_req)
-                sanitized_err = httpx.HTTPStatusError(
-                    f"{provider} API error {response.status_code}: {response.text}",
-                    request=clean_req or httpx.Request(method, strip_url_query(url)),
-                    response=clean_resp,
-                )
-            else:
-                return response.json()
-    except httpx.HTTPError as e:
-        sanitized_err = sanitize_httpx_error(e, method=method, url=url)
-    finally:
-        headers = None
-    raise sanitized_err from None
+    response = await _send(
+        method, url, provider=provider, headers=headers,
+        json_body=json_body, params=params, timeout=timeout,
+    )
+    return response.json()
 
 
 # Terminal states shared by the async research/task poll loops.
@@ -422,27 +254,60 @@ def normalize_time_range(
     return canonical
 
 
-def time_range_to_days(time_range: Optional[str]) -> Optional[float]:
-    """Map a time-range token (aliases accepted) to fractional days, None if unmappable."""
-    canonical = _CANONICAL_RANGE.get((time_range or "").lower())
-    return TIME_RANGE_DAYS.get(canonical) if canonical else None
+#: Beijing time, which the Chinese engines read and write dates in.
+CN_TZ = timezone(timedelta(hours=8))
+
+
+def _clock(tz: timezone) -> datetime:
+    """The current time in ``tz``: the one place the adapters' date
+    arithmetic reads it, so a test can fix it."""
+    return datetime.now(tz)
+
+
+def now_in(tz: timezone = timezone.utc) -> datetime:
+    """The current time in ``tz``."""
+    return _clock(tz)
+
+
+def today(tz: timezone = timezone.utc) -> str:
+    """Today's date in ``tz`` as YYYY-MM-DD."""
+    return _clock(tz).date().isoformat()
 
 
 def time_range_to_start_date(
-    time_range: Optional[str], *, fmt: str, provider: str = ""
+    time_range: Optional[str], *, fmt: str, tz: timezone = timezone.utc
 ) -> Optional[str]:
-    """Map a time-range token to a past start-date string via ``fmt``, None if unmappable.
-
-    Shared arithmetic for the search providers; only the ``strftime`` format
-    differs (Exa wants an ISO datetime, Parallel a bare date).
-    """
-    days = time_range_to_days(time_range)
-    if days is None:
-        if time_range:
-            suffix = f" for {provider}" if provider else ""
-            logger.warning(f"Invalid time_range '{time_range}'{suffix}, ignoring")
+    """The start of a canonical time range (h/d/w/m/y) in ``tz`` via ``fmt``;
+    None without one. Only the ``strftime`` format differs by engine (Exa
+    wants an ISO datetime, Parallel and DeepSeek a bare date)."""
+    if not time_range:
         return None
-    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime(fmt)
+    return (_clock(tz) - timedelta(days=TIME_RANGE_DAYS[time_range])).strftime(fmt)
+
+
+def iso_date(value: Any) -> Optional[str]:
+    """A provider's date as ISO: ``YYYY-MM-DD`` for a date-only or midnight
+    value, the full timestamp otherwise, None when it does not parse.
+
+    Takes ISO strings, RFC 1123 strings (``Wed, 28 Oct 2026 18:00:18 GMT``)
+    and datetimes, so every engine's dates read the same to the agent.
+    """
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            try:
+                moment = parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                return None
+    else:
+        return None
+    if (moment.hour, moment.minute, moment.second, moment.microsecond) == (0, 0, 0, 0):
+        return moment.date().isoformat()
+    return moment.isoformat()
 
 
 def is_empty_markdown(markdown: str) -> bool:
@@ -458,9 +323,7 @@ def empty_content_error() -> WebError:
 def result_card(
     *, title: str, url: str, favicon: Optional[str] = None, snippet: str = ""
 ) -> Dict[str, str]:
-    """The frontend result-card dict for providers whose artifact card is
-    exactly ``{title, url, favicon, snippet}``. Providers with extra keys
-    (news source/date, publish_time/id) build their own."""
+    """One WebSearch result card as the frontend reads it."""
     return {"title": title, "url": url, "favicon": favicon or "", "snippet": snippet}
 
 
@@ -489,14 +352,143 @@ def assemble_results(
     return FetchResponse(results=results, provider=provider)
 
 
-def lazy(factory: Callable[[], T]) -> Callable[[], T]:
-    """Memoize a zero-arg factory. Search builders defer API-wrapper
-    construction so a missing key surfaces per call, not at build time."""
-    box: List[T] = []
+def unsupported(req: "SearchRequest", supports: frozenset) -> Tuple[str, ...]:
+    """The filters ``req`` sets that an adapter honouring ``supports`` cannot apply."""
+    return tuple(name for name in req.requested() if name not in supports)
 
-    def get() -> T:
-        if not box:
-            box.append(factory())
-        return box[0]
 
-    return get
+def site_operators(include: Tuple[str, ...] = (), exclude: Tuple[str, ...] = ()) -> str:
+    """Domain filters as query operators, for engines that read ``site:``:
+    ``(site:a OR site:b) -site:c``. Empty when neither is set."""
+    parts: List[str] = []
+    if len(include) == 1:
+        parts.append(f"site:{include[0]}")
+    elif include:
+        parts.append("(" + " OR ".join(f"site:{d}" for d in include) + ")")
+    parts.extend(f"-site:{d}" for d in exclude)
+    return " ".join(parts)
+
+
+def clip_text(text: str, limit: int) -> str:
+    """Cut ``text`` to ``limit`` chars at a line or sentence end where one is
+    near, marking the cut. Every result's text is paid for on every turn
+    that carries it."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(mark) for mark in ("\n", "。", ". ", "！", "？", "; "))
+    if end >= limit * 0.6:
+        cut = cut[: end + 1]
+    return cut.rstrip() + " …"
+
+
+def url_on_sites(url: str, sites: Tuple[str, ...]) -> bool:
+    """Whether ``url`` is on one of ``sites``: a host covers its subdomains,
+    a host/path entry also needs that path prefix on a segment boundary.
+    The host matches case-insensitively, the path as written."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    for site in sites:
+        domain, _, path = site.partition("/")
+        if host != domain and not host.endswith("." + domain):
+            continue
+        if not path or (parsed.path.lstrip("/") + "/").startswith(path.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def on_sites(url: str, req: "SearchRequest") -> bool:
+    """Whether ``url`` passes the request's site filters: on an included
+    site when any are named, and on no excluded one."""
+    if req.include_domains and not url_on_sites(url, req.include_domains):
+        return False
+    return not (req.exclude_domains and url_on_sites(url, req.exclude_domains))
+
+
+def has_provider_key(name: str) -> bool:
+    """Whether provider ``name`` can be called: it needs no key, or its key is set."""
+    import os
+
+    spec = get_web_provider_spec(name)
+    return spec is not None and (spec.env_key is None or bool(os.getenv(spec.env_key)))
+
+
+def provider_key(name: str) -> str:
+    """Provider ``name``'s API key, from the env var its manifest entry names,
+    read per call. A missing key raises the retryable error the search
+    service fails over on."""
+    import os
+
+    spec = get_web_provider_spec(name)
+    env_key = spec.env_key if spec else None
+    value = os.getenv(env_key) if env_key else None
+    if not value:
+        raise WebToolError(missing_key_error(f"{env_key or name + ' API key'} is not set"))
+    return value
+
+
+async def search_json(
+    method: str,
+    url: str,
+    *,
+    provider: str,
+    headers: Optional[Mapping[str, str]] = None,
+    json_body: Optional[Any] = None,
+    params: Optional[Mapping[str, Any]] = None,
+    timeout: float = 30.0,
+    status_overrides: Optional[Mapping[int, WebErrorType]] = None,
+) -> Dict[str, Any]:
+    """One search API call, its JSON object body returned.
+
+    Any failure, a body that is not a JSON object included, comes back as a
+    normalized ``WebToolError`` the search service routes on;
+    ``status_overrides`` maps a provider's own use of a status.
+    """
+    try:
+        response = await _send(
+            method, url, provider=provider, headers=headers,
+            json_body=json_body, params=params, timeout=timeout,
+        )
+    except httpx.HTTPError as e:
+        raise WebToolError(error_from_httpx(e, status_overrides=status_overrides)) from e
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise WebToolError(WebError(
+            type=WebErrorType.PROVIDER_ERROR,
+            message=f"{provider} returned a response that is not JSON",
+            http_status=response.status_code,
+            retryable=True,
+        ))
+    return data
+
+
+def result_list(data: Mapping[str, Any], *path: str, provider: str) -> List[Any]:
+    """The result collection at ``path`` in a search response.
+
+    An empty list is a valid empty answer; a missing key or anything but a
+    list means the response is not the shape the adapter reads, which is the
+    provider's failure rather than "no results".
+    """
+    node: Any = data
+    for key in path:
+        node = node.get(key) if isinstance(node, Mapping) else None
+    if not isinstance(node, list):
+        raise WebToolError(WebError(
+            type=WebErrorType.PROVIDER_ERROR,
+            message=f"{provider} returned no result list",
+            retryable=True,
+        ))
+    return node
+
+
+def texts(values: Any) -> Tuple[str, ...]:
+    """The non-empty strings in a vendor's list of text (excerpts,
+    highlights), which can hold nulls."""
+    if not isinstance(values, (list, tuple)):
+        return ()
+    return tuple(v for v in values if isinstance(v, str) and v)

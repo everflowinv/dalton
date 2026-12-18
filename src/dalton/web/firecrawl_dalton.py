@@ -19,11 +19,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
+from src.dalton.web.http_sanitize import redact_request_headers, sanitize_httpx_error
 from src.tools.web.providers._shared import (
     clip_error,
-    redact_request_headers,
     request_json,
-    sanitize_httpx_error,
 )
 from src.tools.web.types import WebError, WebErrorType
 

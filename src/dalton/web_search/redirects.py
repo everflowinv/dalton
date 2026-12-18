@@ -118,18 +118,17 @@ def _reap(task: "asyncio.Task[str | None]") -> None:
 
 async def resolve_grounding_redirects(
     results: List[Dict[str, Any]],
-    cards: List[Dict[str, str]],
     *,
     timeout_s: float = 5.0,
     transport: Any = None,
 ) -> None:
-    """Rewrite grounding redirect links in ``results``/``cards`` in place.
+    """Rewrite grounding redirect links in ``results`` in place.
 
     ``url`` becomes the resolved source URL and the redirector link moves to
-    ``redirect_url``; cards only carry the swapped ``url``. Rows whose link
-    could not be resolved keep it and gain ``url_unresolved: true``.
-    ``timeout_s`` bounds one whole resolution and ``transport`` lets tests
-    substitute an ``httpx.MockTransport`` for the guarded one.
+    ``redirect_url``. Rows whose link could not be resolved keep it and gain
+    ``url_unresolved: true``. ``timeout_s`` bounds one whole resolution and
+    ``transport`` lets tests substitute an ``httpx.MockTransport`` for the
+    guarded one.
     """
     targets = [
         (idx, str(row.get("url") or ""))
@@ -183,10 +182,6 @@ async def resolve_grounding_redirects(
             continue
         row["redirect_url"] = original
         row["url"] = str(source).strip()
-        for card in cards:
-            if card.get("url") == original:
-                card["url"] = row["url"]
-                break
     if failed:
         logger.info(
             "Grounding redirect resolution failed for %d/%d link(s)",

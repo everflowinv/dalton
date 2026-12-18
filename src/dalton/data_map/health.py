@@ -567,40 +567,41 @@ async def default_call_research_host_connector(
 
 
 async def default_web_search_probe(*, timeout_s: float = DEFAULT_ITEM_TIMEOUT_S) -> dict[str, Any]:
-    """Minimal real probe for `web_search` using the deployment engine (``serper`` or ``gemini_grounding``)."""
-    from src.config.tool_settings import get_search_api
-    from src.dalton.web_search.formatting import (
-        OpenClawSearchEmptyResultError,
-        map_broker_response,
+    """Minimal real probe for `web_search` using the deployment's active search routing."""
+    from src.config.tool_settings import get_search_depth
+    from src.dalton.web_search.formatting import OpenClawSearchEmptyResultError
+    from src.dalton.web_search_spec import (
+        resolve_deployment_search_routing,
+        resolve_web_search_provider_for_agent,
     )
+    from src.tools.web.manifest import CAPABILITY_SEARCH, get_capability
+    from src.tools.web.search import _adapter, _level_for
+    from src.tools.web.types import SearchRequest
 
-    search_api = str(get_search_api() or "").strip().lower()
-    query = "NVDA stock"
-    if search_api == "serper":
-        from src.dalton.web_search.serper_dated import DaltonSerperAPI
-
-        results, _metadata = await asyncio.wait_for(
-            DaltonSerperAPI().web_search(query=query, search_type="news", num=5),
-            timeout=clamp_timeout_s(timeout_s),
-        )
-        if not results:
-            raise OpenClawSearchEmptyResultError("空结果")
-        return {"latest_date": extract_latest_date(results), "count": len(results)}
-    if search_api != "gemini_grounding":
+    routing = resolve_deployment_search_routing()
+    search_api = (
+        routing["primary_provider"]
+        or resolve_web_search_provider_for_agent(routing["configured_search_api"])
+        or ""
+    ).strip().lower()
+    cap = get_capability(search_api, CAPABILITY_SEARCH) if search_api else None
+    adapter = _adapter(search_api) if cap is not None else None
+    if cap is None or adapter is None:
         raise ValueError(
             f"Unsupported search_api for Dalton web_search probe: {search_api or '<unset>'}"
         )
 
-    from src.dalton.web_search.gemini_grounding import GeminiGroundingClient
-
-    client = GeminiGroundingClient(timeout_seconds=clamp_timeout_s(timeout_s))
-    raw = await client.raw_results(query=query, max_results=1)
-    try:
-        cleaned, _artifact = map_broker_response(raw, query=query, include_favicon=False)
-    except OpenClawSearchEmptyResultError as exc:
-        raise OpenClawSearchEmptyResultError("空结果") from exc
-    latest = extract_latest_date(cleaned)
-    return {"latest_date": latest, "count": len(cleaned)}
+    level = _level_for(cap, get_search_depth())
+    topic = "news" if "topic" in adapter.supports else "general"
+    req = SearchRequest(query="NVDA stock", max_results=5, topic=topic)
+    response = await asyncio.wait_for(
+        adapter.search(req, dict(level.native_params)),
+        timeout=clamp_timeout_s(timeout_s),
+    )
+    rows = [r.as_dict() for r in response.results]
+    if not rows and not response.extras:
+        raise OpenClawSearchEmptyResultError("空结果")
+    return {"latest_date": extract_latest_date(rows), "count": len(rows)}
 
 
 async def default_x_search_probe(*, timeout_s: float = DEFAULT_ITEM_TIMEOUT_S) -> dict[str, Any]:

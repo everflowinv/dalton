@@ -14,76 +14,35 @@ import type { ChatMessage } from '@/types/chat';
 const COMPUTER_ID = '5319ad0e-7835-4ca6-9541-b7c2961a7bf6';
 const WORKSPACE_ID = 'aecc944a-61b4-4e68-8a1d-28e1b1823001';
 
-const mockGetSandboxStats = vi.fn();
-const mockGetWorkspace = vi.fn();
-const mockGetComputers = vi.fn();
 const mockGetWorkspaceArchivePreview = vi.fn();
 const mockArchiveWorkspaceWithSnapshot = vi.fn();
+const mockGetComputerArchivePreview = vi.fn();
+const mockArchiveComputerWithSnapshot = vi.fn();
 
 vi.mock('../../utils/api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    getSandboxStats: (...a: unknown[]) => mockGetSandboxStats(...a),
-    getWorkspace: (...a: unknown[]) => mockGetWorkspace(...a),
-    getComputers: (...a: unknown[]) => mockGetComputers(...a),
     getWorkspaceArchivePreview: (...a: unknown[]) => mockGetWorkspaceArchivePreview(...a),
     archiveWorkspaceWithSnapshot: (...a: unknown[]) => mockArchiveWorkspaceWithSnapshot(...a),
-    installSandboxPackages: vi.fn(),
-    refreshWorkspace: vi.fn(),
   };
 });
 
-import { SandboxSettingsContent } from '../SandboxSettingsPanel';
+vi.mock('@/lib/dalton/computerArchiveApi', () => ({
+  getComputerArchivePreview: (...a: unknown[]) => mockGetComputerArchivePreview(...a),
+  archiveComputerWithSnapshot: (...a: unknown[]) => mockArchiveComputerWithSnapshot(...a),
+}));
 
-describe('OverviewTab whole-computer archive confirmation dialog', () => {
+import ComputerArchiveModal from '@/components/dalton/ComputerArchiveModal';
+
+describe('ComputerArchiveModal whole-computer archive confirmation dialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetWorkspace.mockResolvedValue({
-      workspace_id: WORKSPACE_ID,
-      name: 'NVDA',
-      status: 'stopped',
-      computer_id: COMPUTER_ID,
-      dir_name: 'NVDA',
-    });
-    mockGetComputers.mockResolvedValue({
-      computers: [{
-        computer_id: COMPUTER_ID,
-        user_id: 'u1',
-        kind: 'daytona',
-        name: 'Daytona Box',
-        status: 'stopped',
-        resource_tier: 'standard',
-        is_always_on: false,
-        is_primary: true,
-        root_dir: '/home/workspace',
-      }],
-      total: 1,
-    });
   });
 
-  it('hides Archive button when archivable is false (Docker / E2B / SSH)', async () => {
-    mockGetSandboxStats.mockResolvedValue({
-      state: 'stopped',
-      sandbox_id: 'sbx-docker',
-      provider: 'docker',
-      archivable: false,
-      resources: {},
-    });
-    renderWithProviders(<SandboxSettingsContent workspaceId={WORKSPACE_ID} />);
-    await screen.findByRole('button', { name: /start/i });
-    expect(screen.queryByRole('button', { name: /archive/i })).not.toBeInTheDocument();
-  });
-
-  it('opens confirmation dialog with snapshot, submits, and refreshes on 409 scope_changed', async () => {
+  it('loads workspace archive preview snapshot, submits, and refreshes on 409 scope_changed', async () => {
     const user = userEvent.setup();
-    mockGetSandboxStats.mockResolvedValue({
-      state: 'stopped',
-      sandbox_id: 'sbx-daytona',
-      provider: 'daytona',
-      archivable: true,
-      resources: {},
-    });
+    const onClose = vi.fn();
     const firstSnapshot = {
       computer_id: COMPUTER_ID,
       computer_name: 'Daytona Box',
@@ -117,8 +76,9 @@ describe('OverviewTab whole-computer archive confirmation dialog', () => {
       .mockRejectedValueOnce(conflictErr)
       .mockResolvedValueOnce({ workspace_id: WORKSPACE_ID, status: 'stopped', message: 'ok' });
 
-    renderWithProviders(<SandboxSettingsContent workspaceId={WORKSPACE_ID} />);
-    await user.click(await screen.findByRole('button', { name: /archive/i }));
+    renderWithProviders(
+      <ComputerArchiveModal computerId={COMPUTER_ID} workspaceId={WORKSPACE_ID} onClose={onClose} />,
+    );
 
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('NVDA')).toBeInTheDocument();
@@ -127,7 +87,9 @@ describe('OverviewTab whole-computer archive confirmation dialog', () => {
 
     // First confirm hits 409 scope_changed -> shows message and refreshes preview
     await user.click(within(dialog).getByRole('button', { name: /confirm archive/i }));
-    expect(await within(dialog).findByText('情况已变化，请重新发起')).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Computer workspaces changed. Please review and try again.'),
+    ).toBeInTheDocument();
     expect(await within(dialog).findByText('MSFT')).toBeInTheDocument();
     expect(mockArchiveWorkspaceWithSnapshot).toHaveBeenCalledWith(WORKSPACE_ID, {
       expected_computer_id: COMPUTER_ID,
@@ -142,6 +104,41 @@ describe('OverviewTab whole-computer archive confirmation dialog', () => {
         expected_workspaces: refreshedSnapshot.expected_workspaces,
       }),
     );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses computer archive preview and snapshot submit when opened without workspaceId', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const snapshot = {
+      computer_id: COMPUTER_ID,
+      computer_name: 'Daytona Box',
+      computer_kind: 'daytona',
+      computer_status: 'stopped',
+      archivable: true,
+      expected_workspaces: [
+        { workspace_id: WORKSPACE_ID, name: 'NVDA', dir_name: 'NVDA', status: 'stopped', is_stand_in: false },
+      ],
+    };
+    mockGetComputerArchivePreview.mockResolvedValueOnce(snapshot);
+    mockArchiveComputerWithSnapshot.mockResolvedValueOnce({
+      computer_id: COMPUTER_ID,
+      status: 'stopped',
+      message: 'Archived',
+    });
+
+    renderWithProviders(<ComputerArchiveModal computerId={COMPUTER_ID} onClose={onClose} />);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('NVDA')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /confirm archive/i }));
+    await waitFor(() =>
+      expect(mockArchiveComputerWithSnapshot).toHaveBeenCalledWith(COMPUTER_ID, {
+        expected_computer_id: COMPUTER_ID,
+        expected_workspaces: snapshot.expected_workspaces,
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -197,7 +194,7 @@ describe('SecretaryConfirmCard archive_workspace 4-state card and settlement', (
         }}
       />,
     );
-    expect(screen.getByText('情况已变化，请重新发起')).toBeInTheDocument();
+    expect(screen.getByText('Conditions changed. Please start again.')).toBeInTheDocument();
 
     // Approved state
     rerender(

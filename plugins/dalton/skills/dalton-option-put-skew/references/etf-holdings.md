@@ -14,7 +14,7 @@
 
 ## 3. 用第三方补齐可核验的快照
 
-1. 官方数值未取得时，用 `WebSearch(query="<TICKER> ETF holdings", time_range="month")` 定位公开持仓页，再用 `WebFetch` 打开正文，因为换来源比反复引用同一空表更能补齐证据。
+1. 官方数值未取得时，用 `WebSearch(query="<TICKER> ETF holdings", time_range="m")` 定位公开持仓页，再用 `WebFetch` 打开正文，因为换来源比反复引用同一空表更能补齐证据。
 2. 美股可先读取 `https://stockanalysis.com/etf/<小写ticker>/holdings/`，再打开搜索返回的 MarketBeat、Morningstar 或 ETF.com 页面核对公司与权重，因为至少两个展示页能帮助发现漏行、代码变更与日期差异。
 3. 同时检查底层数据商、持股数量和日期；若两个页面沿用相同数据，只标为一致性检查，不称独立验证，因为重复分发不能提高原始数据的独立性。
 4. 优先采用明确标注持仓截止日的一整张表，不混合各站最新百分比或取平均，因为差异可能只是快照时间不同。

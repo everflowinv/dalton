@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from unittest.mock import create_autospec
 
 import httpx
@@ -15,14 +14,15 @@ from src.dalton.web_search.formatting import (
 )
 from src.dalton.web_search.gemini_grounding import (
     GeminiGroundingClient,
+    GeminiGroundingSearchAdapter,
     UNAVAILABLE_MESSAGE,
-    build_web_search_tool,
 )
 from src.dalton.web_search.redirects import (
     GROUNDING_REDIRECT_HOST,
     is_grounding_redirect,
     resolve_grounding_redirects,
 )
+from src.tools.web.types import SearchRequest, WebErrorType, WebToolError
 
 GROUNDING_URL = (
     f"https://{GROUNDING_REDIRECT_HOST}/grounding-api-redirect/Ae%3D%3D"
@@ -32,23 +32,8 @@ SOURCE_URL = "https://www.reuters.com/markets/deals/nvidia-quarter"
 
 def _ok_raw() -> dict:
     return {
-        "ok": True,
-        "provider": "gemini",
-        "result": {
-            "content": [
-                {
-                    "type": "text",
-                    "text": json.dumps(
-                        {
-                            "kind": "answer",
-                            "provider": "gemini",
-                            "content": "NVIDIA beat estimates.",
-                            "citations": [{"title": "Reuters", "url": SOURCE_URL}],
-                        }
-                    ),
-                }
-            ]
-        },
+        "answer": "NVIDIA beat estimates.",
+        "citations": [{"title": "Reuters", "url": SOURCE_URL}],
     }
 
 
@@ -62,9 +47,9 @@ class TestEmptyGenerationClassification:
             OpenClawSearchEmptyGenerationError(),
             _ok_raw(),
         ]
-        tool = build_web_search_tool(max_results=5, client=client)
-        content, artifact = await tool.coroutine(query="NVDA quarter")
-        assert artifact.get("answer")
+        adapter = GeminiGroundingSearchAdapter(client=client)
+        response = await adapter.search(SearchRequest(query="NVDA quarter", max_results=5), {})
+        assert response.ui.get("answer")
         assert client.raw_results.await_count == 2
 
     @pytest.mark.asyncio
@@ -76,12 +61,14 @@ class TestEmptyGenerationClassification:
             OpenClawSearchEmptyGenerationError(),
             OpenClawSearchEmptyGenerationError(),
         ]
-        tool = build_web_search_tool(max_results=5, client=client)
-        content, artifact = await tool.coroutine(query="NVDA quarter")
-        assert content == EMPTY_GENERATION_MESSAGE
-        assert "换个说法" in content
-        assert UNAVAILABLE_MESSAGE not in content
-        assert artifact["code"] == "empty_generation"
+        adapter = GeminiGroundingSearchAdapter(client=client)
+        with pytest.raises(WebToolError) as raised:
+            await adapter.search(SearchRequest(query="NVDA quarter", max_results=5), {})
+        assert raised.value.error.type is WebErrorType.EMPTY
+        assert raised.value.error.message == EMPTY_GENERATION_MESSAGE
+        assert "换个说法" in raised.value.error.message
+        assert UNAVAILABLE_MESSAGE not in raised.value.error.message
+        assert raised.value.error.native_kind == "empty_generation"
         assert client.raw_results.await_count == 2
 
 
@@ -115,14 +102,12 @@ class TestGroundingRedirectResolution:
             return httpx.Response(302, headers={"location": SOURCE_URL})
 
         rows = [{"type": "page", "title": "Reuters", "url": GROUNDING_URL, "content": ""}]
-        cards = [{"title": "Reuters", "url": GROUNDING_URL, "favicon": "", "snippet": ""}]
         await resolve_grounding_redirects(
-            rows, cards, transport=_mock_transport(handler)
+            rows, transport=_mock_transport(handler)
         )
         assert rows[0]["url"] == SOURCE_URL
         assert rows[0]["redirect_url"] == GROUNDING_URL
         assert "url_unresolved" not in rows[0]
-        assert cards[0]["url"] == SOURCE_URL
         assert source_requests == []
 
     @pytest.mark.asyncio
@@ -135,7 +120,7 @@ class TestGroundingRedirectResolution:
             return httpx.Response(302, headers={"location": second_hop})
 
         rows = [{"type": "page", "title": "Reuters", "url": GROUNDING_URL, "content": ""}]
-        await resolve_grounding_redirects(rows, [], transport=_mock_transport(handler))
+        await resolve_grounding_redirects(rows, transport=_mock_transport(handler))
         assert rows[0]["url"] == SOURCE_URL
         assert rows[0]["redirect_url"] == GROUNDING_URL
 
@@ -158,7 +143,7 @@ class TestGroundingRedirectResolution:
         loop = asyncio.get_event_loop()
         started = loop.time()
         await resolve_grounding_redirects(
-            rows, [], timeout_s=0.3, transport=_mock_transport(handler)
+            rows, timeout_s=0.3, transport=_mock_transport(handler)
         )
         elapsed = loop.time() - started
         never_lands.set()
@@ -190,7 +175,7 @@ class TestGroundingRedirectResolution:
             ]
             task = asyncio.ensure_future(
                 resolve_grounding_redirects(
-                    rows, [], timeout_s=5.0, transport=_mock_transport(handler)
+                    rows, timeout_s=5.0, transport=_mock_transport(handler)
                 )
             )
             await started.wait()
@@ -213,9 +198,8 @@ class TestGroundingRedirectResolution:
             return httpx.Response(302, headers={"location": SOURCE_URL})
 
         rows = [{"type": "page", "title": "Reuters", "url": GROUNDING_URL, "content": ""}]
-        cards: list[dict] = []
         await resolve_grounding_redirects(
-            rows, cards, timeout_s=0.05, transport=_mock_transport(handler)
+            rows, timeout_s=0.05, transport=_mock_transport(handler)
         )
         assert rows[0]["url"] == GROUNDING_URL
         assert rows[0]["url_unresolved"] is True
@@ -228,7 +212,7 @@ class TestGroundingRedirectResolution:
 
         rows = [{"type": "page", "title": "Evil", "url": GROUNDING_URL, "content": ""}]
         await resolve_grounding_redirects(
-            rows, [], transport=_mock_transport(handler)
+            rows, transport=_mock_transport(handler)
         )
         assert rows[0]["url"] == GROUNDING_URL
         assert rows[0]["url_unresolved"] is True
@@ -240,7 +224,7 @@ class TestGroundingRedirectResolution:
 
         rows = [{"type": "page", "title": "Reuters", "url": SOURCE_URL, "content": ""}]
         await resolve_grounding_redirects(
-            rows, [], transport=_mock_transport(handler)
+            rows, transport=_mock_transport(handler)
         )
         assert rows[0]["url"] == SOURCE_URL
         assert "url_unresolved" not in rows[0]
@@ -269,7 +253,7 @@ class TestGroundingRedirectResolution:
             {"type": "page", "title": "B", "url": GROUNDING_URL + "2", "content": ""},
         ]
         await resolve_grounding_redirects(
-            rows, [], timeout_s=4.0, transport=_mock_transport(handler)
+            rows, timeout_s=4.0, transport=_mock_transport(handler)
         )
         assert all(row["url"] == SOURCE_URL for row in rows)
         assert not any(row.get("url_unresolved") for row in rows)

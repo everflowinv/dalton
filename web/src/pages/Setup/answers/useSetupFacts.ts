@@ -30,9 +30,10 @@ import type { SetupStatus } from '@/api/setup';
 import { useSetupStatus } from '@/hooks/useServerSetup';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { isDaltonSetupProviderAllowed } from '@/config/daltonSetup';
+import { WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 import { afterSetupPathFor } from './afterSetup';
 import { useDaltonTeamModelsAvailable } from './useTeamModelsAvailable';
-import { effectiveModelsAnswer, isDaltonCuratedEmpty, nextSetupPath, nextSetupStep, readAnswers, resolveDaltonCuratedProviders, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
+import { effectiveModelsAnswer, isDaltonCuratedEmpty, nextSetupPath, nextSetupStep, readAnswers, resolveDaltonCuratedProviders, setupFinished, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
 
 /**
  * The server's own step, from its setup status: owed while it says the step is,
@@ -60,7 +61,8 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
   // DALTON-HOOK(dalton-setup): read entry-safe Dalton team-model availability while setup runs on answers
   const rawAnswers = readAnswers(progress);
   const afterSetup = afterSetupPathFor(useServerPacks());
-  const running = !!rawAnswers && !progress?.setup_completed_at;
+  const done = setupFinished(progress);
+  const running = !!rawAnswers && !done;
   const { providers, byokEnabled, isLoading: providersLoading, unread: providersUnread } = useConfiguredProviders({ enabled: running });
   const { policy } = useAccount();
   const team = useDaltonTeamModelsAvailable(running, providers, byokEnabled, providersLoading, providersUnread, policy);
@@ -160,7 +162,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     lastStep: progress?.setup_step ?? null,
   };
 
-  const next = facts && !isLoading && !factsFailed ? (progress?.setup_completed_at ? 'done' as const : nextSetupStep(facts)) : null;
+  const next = facts && !isLoading && !factsFailed ? (done ? 'done' as const : nextSetupStep(facts)) : null;
   return {
     progress,
     progressFailed,
@@ -178,6 +180,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     // DALTON-HOOK(team-model-catalog): pass teamModelsEmpty so /setup/model stays on the rail when curated models are empty
     rail: answers ? setupRail(answers, server, team.available, teamModelsEmpty) : [],
     next,
+    hasWelcome: afterSetup === WELCOME_PATH,
     /** Where setup goes from here, what follows it once it is done; null while unknown. */
     nextPath: next === null ? null : next === 'done' ? afterSetup : nextSetupPath(next),
   };

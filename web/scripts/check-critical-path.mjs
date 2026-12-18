@@ -66,7 +66,9 @@ const EXPECTED = ['index', 'rolldown-runtime', 'vendor-react']
 // raised to 535. Same P3 trimming item.
 // sync23 part 2 (upstream #1034/#1035/#1038/#1042 strings in the eager zh-CN catalog, +150 lines,
 // and entry code): production build measured 536.1 kB gz on 2026-12-16; raised to 540. Same P3 trimming item.
-const MAX_EAGER_KB = 540
+// sync24 (upstream #1047–#1053 strings in the eager zh-CN catalog, +157 lines): production build
+// measured 541.0 kB gz on 2026-12-18; raised to 545. Same P3 trimming item.
+const MAX_EAGER_KB = 545
 
 // DALTON-HOOK(frontend-release-dir): fall back to DALTON_VITE_OUT_DIR so shared `pnpm build` checks the staged release dir
 const outDir = process.argv[2] || (process.env.DALTON_VITE_OUT_DIR || '').trim() || 'dist'

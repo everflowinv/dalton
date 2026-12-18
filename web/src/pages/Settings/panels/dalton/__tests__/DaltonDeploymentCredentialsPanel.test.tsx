@@ -4256,6 +4256,69 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       click('whisper-advanced-toggle');
       expect(visibleControls(container)).toEqual(CORE_CONTROLS);
     });
+
+    it('renders dynamic backend web_search providers (e.g. Perplexity) without hardcoded frontend list', async () => {
+      const fieldsWithPerplexity: DeploymentSettingField[] = [
+        ...makeBatch2Fields(),
+        {
+          name: 'PERPLEXITY_API_KEY',
+          section: 'web_search',
+          label_zh: 'Perplexity 网页搜索 API 密钥',
+          label_en: 'Perplexity Search API Key',
+          secret: true,
+          credential_group: 'perplexity',
+          pair_with: null,
+          input_kind: 'secret',
+          requires_restart: 'next_turn',
+          test_kind: 'perplexity',
+          owner: { kind: 'web_provider', provider: 'perplexity' },
+          configured: false,
+          source: 'unset',
+          readonly: false,
+          updated_at: null,
+        },
+      ];
+      mocks.fetchMock.mockResolvedValueOnce(
+        makeResponse({
+          profile: 'core',
+          fields: fieldsWithPerplexity,
+          search_routing: {
+            configured_search_api: 'tavily',
+            primary_provider: 'perplexity',
+            primary_display_name: 'Perplexity',
+            providers: {
+              perplexity: {
+                display_name: 'Perplexity',
+                primary: true,
+                selectable: true,
+                status: 'primary',
+              },
+            },
+          },
+        }),
+      );
+      mocks.testMock.mockResolvedValueOnce({
+        ok: true,
+        network_reachable: true,
+        credentials_valid: true,
+        verdict: 'valid',
+        detail_code: 'vendor_verified',
+      });
+
+      renderPanel();
+      expect(await screen.findByTestId('search-provider-row-PERPLEXITY_API_KEY')).toBeInTheDocument();
+      expect(screen.getByTestId('search-route-badge-PERPLEXITY_API_KEY')).toBeInTheDocument();
+      const input = screen.getByTestId('input-PERPLEXITY_API_KEY');
+      fireEvent.change(input, { target: { value: 'pplx-test-key-0001' } });
+      fireEvent.click(screen.getByTestId('test-PERPLEXITY_API_KEY-btn'));
+      await waitFor(() => {
+        expect(mocks.testMock).toHaveBeenCalledWith(
+          'perplexity',
+          { PERPLEXITY_API_KEY: 'pplx-test-key-0001' },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+      });
+    });
   });
 });
 

@@ -161,6 +161,7 @@ SERPER_API_KEY = "SERPER_API_KEY"
 EXA_API_KEY = "EXA_API_KEY"
 BOCHA_API_KEY = "BOCHA_API_KEY"
 PARALLEL_API_KEY = "PARALLEL_API_KEY"
+PERPLEXITY_API_KEY = "PERPLEXITY_API_KEY"
 FIRECRAWL_API_KEY = "FIRECRAWL_API_KEY"
 
 MAX_FIRECRAWL_WEB_POOL_SIZE = 16
@@ -387,6 +388,12 @@ CREDENTIAL_GROUP_SPECS: dict[str, CredentialGroupSpec] = {
     "parallel": CredentialGroupSpec(
         group="parallel",
         keys=(PARALLEL_API_KEY,),
+        pair_required=False,
+        vault_fallback=False,
+    ),
+    "perplexity": CredentialGroupSpec(
+        group="perplexity",
+        keys=(PERPLEXITY_API_KEY,),
         pair_required=False,
         vault_fallback=False,
     ),
@@ -778,6 +785,14 @@ _WEB_PROVIDER_FIELD_OVERLAYS: Mapping[str, _WebProviderFieldOverlay] = MappingPr
             input_kind="secret",
             requires_restart="next_turn",
             test_kind="parallel",
+        ),
+        "perplexity": _WebProviderFieldOverlay(
+            label_zh="Perplexity 网页搜索 API 密钥",
+            label_en="Perplexity Search API Key",
+            credential_group="perplexity",
+            input_kind="secret",
+            requires_restart="next_turn",
+            test_kind="perplexity",
         ),
         "firecrawl": _WebProviderFieldOverlay(
             label_zh="Firecrawl 网页抓取密钥池",
@@ -2813,6 +2828,7 @@ def secret_field_names() -> frozenset[str]:
             EXA_API_KEY,
             BOCHA_API_KEY,
             PARALLEL_API_KEY,
+            PERPLEXITY_API_KEY,
             FIRECRAWL_API_KEY,
         }
     )

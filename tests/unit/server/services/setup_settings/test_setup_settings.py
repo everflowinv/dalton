@@ -523,6 +523,29 @@ class TestWebDist:
         assert roots - {""} <= web_dist._BACKEND_ROOTS
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, status, error",
+    [
+        ("BOCHA_API_KEY", 403, "The key's plan has run out or does not include this"),
+        ("BOCHA_API_KEY", 401, "The key was refused"),
+        ("SERPER_API_KEY", 403, "The key was refused"),
+    ],
+)
+async def test_a_key_test_tells_an_empty_balance_from_a_refused_key(monkeypatch, name, status, error):
+    """Bocha answers an exhausted balance with 403, which other vendors use for a bad key."""
+    from functools import partial
+
+    import httpx
+
+    from src.server.services.setup_settings import key_test
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(status))
+    monkeypatch.setattr(key_test.httpx, "AsyncClient", partial(real, transport=transport))
+    assert await key_test.try_key(name, "sk-test") == {"ok": False, "error": error}
+
+
 # DALTON-HOOK(deployment-credentials): Batch 1 Dalton setup_settings hooks & snapshot tests
 class TestDaltonDeploymentSettingsHooks:
     @pytest.fixture(autouse=True)

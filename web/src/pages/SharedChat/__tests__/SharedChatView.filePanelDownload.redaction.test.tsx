@@ -59,10 +59,6 @@ vi.mock('../../ChatAgent/components/FilePanelMemo', () => ({
   MemoDiffModal: () => null,
 }));
 
-vi.mock('../../ChatAgent/components/SandboxSettingsPanel', () => ({
-  SandboxSettingsContent: () => null,
-}));
-
 vi.mock('@/components/ui/use-toast', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/ui/use-toast')>();
   return {

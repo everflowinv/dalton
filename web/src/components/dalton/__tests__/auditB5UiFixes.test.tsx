@@ -8,22 +8,17 @@ import filePanelEn from '@/locales/filePanel/en-US.json';
 import filePanelZh from '@/locales/filePanel/zh-CN.json';
 import { threadFileScenes } from '@/pages/Onboarding/engine/introScenes/threadFiles';
 import { FrozenSceneTime, SceneClock } from '@/pages/Onboarding/engine/introScenes/clock';
-import { StorageTab } from '@/pages/ChatAgent/components/sandbox/StorageTab';
-import { ToolsTab } from '@/pages/ChatAgent/components/sandbox/ToolsTab';
-import { PackagesTab } from '@/pages/ChatAgent/components/sandbox/PackagesTab';
-import type { SandboxStats } from '@/pages/ChatAgent/components/sandbox/sandboxTypes';
+import zhMain from '@/locales/zh-CN.json';
+import { PackageManager, RefreshTools, WorkspaceStats } from '@/pages/ChatAgent/components/WorkspaceControls';
+import type { getSandboxStats } from '@/pages/ChatAgent/utils/api/sandbox';
 
-const statsFixture: SandboxStats = {
-  sandbox_id: 'sbx-1',
-  state: 'running',
+const statsFixture: Awaited<ReturnType<typeof getSandboxStats>> = {
   provider: 'daytona',
-  resources: { cpu: 2, memory: 4, disk: 20, gpu: 0 },
-  disk_usage: { used: '1.2G', available: '18.8G', total: '20G', use_percent: '6%' },
+  disk_usage: { used: '1.2G', available: '18.8G', total: '20G' },
   directory_breakdown: [{ path: 'results', size: '12M' }],
   mcp_servers: [],
   skills: [],
   packages: [],
-  default_packages: [],
 };
 
 describe('Audit B-5 UI fixes (B-14, B-18)', () => {
@@ -82,28 +77,34 @@ describe('Audit B-5 UI fixes (B-14, B-18)', () => {
     expect(onRender.container.querySelectorAll('.lucide-hard-drive').length).toBe(2);
   });
 
-  it('B-18: localizes StorageTab, ToolsTab, and PackagesTab in zh-CN', async () => {
+  it('B-18: localizes WorkspaceControls (RefreshTools, WorkspaceStats, PackageManager) in zh-CN', async () => {
     await i18n.changeLanguage('zh-CN');
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(queryKeys.computers.workspaceStats('comp-1', 'ws-1'), statsFixture);
 
     const { rerender } = render(
-      <ToolsTab stats={statsFixture} refreshing={false} refreshResult={null} onRefresh={vi.fn()} />,
+      <QueryClientProvider client={qc}>
+        <RefreshTools id="comp-1" workspaceId="ws-1" />
+      </QueryClientProvider>,
     );
-    expect(screen.getByText(filePanelZh.sandboxSettings.tools.connectedMcp)).toBeInTheDocument();
-    expect(screen.getByText(filePanelZh.sandboxSettings.tools.noMcp)).toBeInTheDocument();
-    expect(screen.getByText(filePanelZh.sandboxSettings.tools.syncButton)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: zhMain.computer.options.refreshTools })).toBeInTheDocument();
 
     rerender(
-      <StorageTab stats={statsFixture} showDirBreakdown={false} onToggleBreakdown={vi.fn()} />,
+      <QueryClientProvider client={qc}>
+        <WorkspaceStats id="comp-1" workspaceId="ws-1" />
+      </QueryClientProvider>,
     );
-    expect(screen.getByText('已用 1.2G')).toBeInTheDocument();
-    expect(screen.getByText('可用 18.8G')).toBeInTheDocument();
-    expect(screen.getByText('明细（1 个目录）')).toBeInTheDocument();
+    expect(screen.getByText(zhMain.computer.options.usage)).toBeInTheDocument();
+    expect(screen.getByText(zhMain.computer.options.freeSpace)).toBeInTheDocument();
+    expect(screen.getByText('18.8G')).toBeInTheDocument();
 
     rerender(
-      <PackagesTab workspaceId="ws-1" packages={[]} defaultPackages={[]} onInstalled={vi.fn()} />,
+      <QueryClientProvider client={qc}>
+        <PackageManager id="comp-1" workspaceId="ws-1" />
+      </QueryClientProvider>,
     );
-    expect(screen.getByPlaceholderText(filePanelZh.sandboxSettings.packages.filterPlaceholder)).toBeInTheDocument();
-    expect(screen.getByText(filePanelZh.sandboxSettings.packages.noneInstalled)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: filePanelZh.sandboxSettings.packages.install })).toBeInTheDocument();
+    expect(screen.getByText(zhMain.computer.options.installHeading)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(zhMain.computer.options.filterPackages)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: zhMain.computer.options.installAction })).toBeInTheDocument();
   });
 });

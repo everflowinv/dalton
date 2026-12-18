@@ -5345,10 +5345,10 @@ dalton_community.x_timeline(
 
 ### 2d. 公开新闻（`WebSearch`）
 
-按 `queries.web_news` 调用默认 Serper 新闻检索（省略 `topic` 参数）：
+按 `queries.web_news` 调用默认新闻检索：
 
 ```python
-WebSearch(query=QUERY, search_type="news", start_date=START_DATE, end_date=END_DATE)
+WebSearch(query=QUERY, topic="news", start_date=START_DATE, end_date=END_DATE)
 ```
 
 收录逐条可核查来源的标题与 `https://` 链接，核对发布时间后写入 `published_at`；`source` 写 `"web_news"`，`source_id` 写规范化 URL 或文章唯一编号。
@@ -12848,7 +12848,7 @@ AlphaEngine：`dalton_alphaengine.search_library(query=..., start=..., end=..., 
 
 Guidepoint：`dalton_guidepoint.search_library(query=..., start=..., end=..., limit=30, params={"keywords": [...], "recency_bias": 50})`。三个角度：价格与批价、单店与单位经济性、渠道与竞争。优先本周，否则最近 2 周并标背景，再没有就写「本周无相关新增访谈」。逐字引用不超过 20 个英文词，并附 source attribution。不写专家姓名。
 
-网页：`WebSearch(query=..., start_date=START, end_date=END, time_range="week")`。`topic` 可以不传。
+网页：`WebSearch(query=..., start_date=START, end_date=END)`。`topic` 可以不传。
 
 公告：`dalton_cnhk.filings(ticker=..., start=..., end=...)`。社区：`dalton_community.xueqiu(operation="search", query=...)` 或 `dalton_community.last30days(operation="search", query=..., days=7, plan={"subqueries": [{"search_query": "...", "ranking_query": "..."}]})`。社区内容只作发现，销量、价格和份额用一手来源。
 
@@ -13077,7 +13077,7 @@ channel_data:
 web_search:
   provider: WebSearch
   rules:
-    - 一周窗口用 time_range="week"，或用 start_date / end_date（YYYY-MM-DD）
+    - 一周窗口用 start_date / end_date（YYYY-MM-DD）
     - topic 可传 news 或 finance，当前实现会忽略 topic，结果还要再核对发布日期
     - 域名约束写进 query
   named_media:
@@ -28713,7 +28713,7 @@ description: "评估卖出看跌期权（put）应选 ETF 还是成分股、开�
 
 ## 3. 用第三方补齐可核验的快照
 
-1. 官方数值未取得时，用 `WebSearch(query="<TICKER> ETF holdings", time_range="month")` 定位公开持仓页，再用 `WebFetch` 打开正文，因为换来源比反复引用同一空表更能补齐证据。
+1. 官方数值未取得时，用 `WebSearch(query="<TICKER> ETF holdings", time_range="m")` 定位公开持仓页，再用 `WebFetch` 打开正文，因为换来源比反复引用同一空表更能补齐证据。
 2. 美股可先读取 `https://stockanalysis.com/etf/<小写ticker>/holdings/`，再打开搜索返回的 MarketBeat、Morningstar 或 ETF.com 页面核对公司与权重，因为至少两个展示页能帮助发现漏行、代码变更与日期差异。
 3. 同时检查底层数据商、持股数量和日期；若两个页面沿用相同数据，只标为一致性检查，不称独立验证，因为重复分发不能提高原始数据的独立性。
 4. 优先采用明确标注持仓截止日的一整张表，不混合各站最新百分比或取平均，因为差异可能只是快照时间不同。
@@ -32926,7 +32926,7 @@ dalton_alphaengine.get_document(params={"doc_id": "DOC_ID", "content_field": "or
 
 Guidepoint 不是每周必扫。只有需要专家库时才用：`dalton_guidepoint.search_library(query=..., start=..., end=..., limit=30, params={"keywords": [...], "recency_bias": 50})`。逐字引用不超过 20 个英文词，并写来源属性。不写专家姓名。
 
-网页：`WebSearch(query=QUERY, start_date=START, end_date=END, time_range="week")`。不传 `country`、`language`、`domain_filter`。用来补财报日历、目标价新闻和池外亮点。
+网页：`WebSearch(query=QUERY, start_date=START, end_date=END)`。不传 `country`、`language`、`domain_filter`。用来补财报日历、目标价新闻和池外亮点。
 
 社区默认关闭。用户点名某家口碑时才用 `dalton_community.xueqiu(operation="search", query=QUERY)` 或 `dalton_community.last30days(operation="search", query=QUERY, days=7)`。社区内容只作发现。
 
@@ -33187,7 +33187,7 @@ layers:
     - 重点是口径和假设变了什么，以及上修或下修，不写评级本身
     - 预测修正是文本口径，必须写机构名和日期
   web:
-    - WebSearch(query=..., start_date=..., end_date=..., time_range="week")
+    - WebSearch(query=..., start_date=..., end_date=...)
     - 不传 country、language、domain_filter
     - 用来补财报日历、目标价调整新闻、池外亮点
   community:

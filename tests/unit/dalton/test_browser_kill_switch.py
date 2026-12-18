@@ -295,6 +295,8 @@ async def test_browser_settings_everyday_provisioning_and_routes_blocked_under_d
     monkeypatch.setattr(browser_everyday, "ask_running", ask_running_stub)
 
     assert await browser_settings.apply_now(comp) is False
+    assert await browser_view_module.browser_installation(comp, start=False) == "unavailable"
+    assert await browser_view_module.browser_installation(comp, start=True) == "unavailable"
     assert await browser_everyday.sources(comp) == BrowserSigninSourcesResponse(reason="unavailable")
     assert await browser_everyday.bring(comp, "chrome", "Default") == BrowserSigninBringResponse(
         done=False, reason="unavailable"
@@ -317,20 +319,38 @@ async def test_browser_settings_everyday_provisioning_and_routes_blocked_under_d
     get_comp_prov.assert_not_awaited()
 
     # All computers_browser routes refuse with 409 without saving or reaching the machine.
-    mac_comp = _computer(kind="ssh", ssh={"host": "127.0.0.1", "helper": {"platform": "darwin"}})
+    mac_comp = _computer(
+        kind="ssh",
+        ssh={"host": "127.0.0.1", "helper": {"platform": "darwin"}},
+    )
+    mac_comp["provider_config"] = {
+        "host": "127.0.0.1",
+        "username": "me",
+        "os": "Linux",
+        "runtime_profile": "minimal",
+    }
     monkeypatch.setattr(
         computers_module,
         "get_computer",
         create_autospec(computers_module.get_computer, return_value=mac_comp),
     )
+    from src.server.services import ssh_computer_info
+
+    monkeypatch.setattr(
+        ssh_computer_info,
+        "profiles_available",
+        create_autospec(ssh_computer_info.profiles_available, return_value=True),
+    )
     save_stub = create_autospec(browser_settings.save)
     apply_now_stub = create_autospec(browser_settings.apply_now)
     sources_stub = create_autospec(browser_everyday.sources)
     bring_stub = create_autospec(browser_everyday.bring)
+    install_view_stub = create_autospec(browser_view_module.browser_installation)
     monkeypatch.setattr(browser_settings, "save", save_stub)
     monkeypatch.setattr(browser_settings, "apply_now", apply_now_stub)
     monkeypatch.setattr(browser_everyday, "sources", sources_stub)
     monkeypatch.setattr(browser_everyday, "bring", bring_stub)
+    monkeypatch.setattr(browser_view_module, "browser_installation", install_view_stub)
 
     app = create_test_app(computers_browser_module.router)
     base = f"/api/v1/computers/{_COMPUTER_ID}"
@@ -344,14 +364,26 @@ async def test_browser_settings_everyday_provisioning_and_routes_blocked_under_d
             f"{base}/browser-signins/bring",
             json={"browser": "chrome", "profile": "Default"},
         )
+        get_runtime_browser = await client.get(f"{base}/ssh/runtime/browser")
+        post_runtime_browser = await client.post(f"{base}/ssh/runtime/browser")
 
-    for resp in (patch_quality, patch_signins, patch_window, post_quality, get_sources, post_bring):
+    for resp in (
+        patch_quality,
+        patch_signins,
+        patch_window,
+        post_quality,
+        get_sources,
+        post_bring,
+        get_runtime_browser,
+        post_runtime_browser,
+    ):
         assert resp.status_code == 409
         assert resp.json() == {"detail": "This computer has no browser."}
     save_stub.assert_not_awaited()
     apply_now_stub.assert_not_awaited()
     sources_stub.assert_not_awaited()
     bring_stub.assert_not_awaited()
+    install_view_stub.assert_not_awaited()
 
 
 @pytest.mark.asyncio

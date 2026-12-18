@@ -60,7 +60,6 @@ export interface TreeColumnProps {
   /** Set while a file is being sent; the upload button becomes its cancel. */
   onCancelUpload: (() => void) | null;
   onOpenSettings: (() => void) | null;
-  workspaceName?: string;
   /** The backup restore did not finish, so the listing may be short. */
   filesRestoreIncomplete: boolean;
   /** Set when the listing was cut (the folder holds more files than one listing brings back): the number of files it did bring. */
@@ -256,7 +255,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 <button
                   className="file-panel-icon-btn tap-target"
                   onClick={props.onOpenSettings}
-                  title={props.workspaceName || t('chat.workspaceSettings')}
+                  aria-label={t('chat.computerSettings')}
+                  title={t('chat.computerSettings')}
                 >
                   <Settings className="h-4 w-4" />
                 </button>

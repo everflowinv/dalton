@@ -1,8 +1,9 @@
+// DALTON-HOOK(watchlist): Dalton MarketView route tests (returnTo reveal across timeframe and tab switches, layout/comment landing)
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { localAuthMock } from '@/test/mocks/auth'; // DALTON-HOOK(test-isolation)
 vi.mock('@/contexts/AuthContext', (importOriginal) => localAuthMock(importOriginal)); // DALTON-HOOK(test-isolation)
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type React from 'react';
 import type { Library } from '@/packs/finance/marketLayouts/useMarketLayouts';
@@ -88,7 +89,21 @@ vi.mock('../components/MarketChart', () => ({
     );
   },
 }));
-vi.mock('../components/MarketChatPanel', () => ({ default: () => <div data-testid="market-chat-panel" /> }));
+vi.mock('../components/MarketChatPanel', () => ({
+  default: ({
+    hidden,
+    onReturnToChat,
+  }: {
+    hidden?: boolean;
+    onReturnToChat?: () => void;
+  }) => (
+    <div
+      data-testid="market-chat-panel"
+      data-hidden={String(Boolean(hidden))}
+      data-has-return={String(Boolean(onReturnToChat))}
+    />
+  ),
+}));
 vi.mock('../components/quoteList/QuoteList', () => ({ QuoteList: () => <div data-testid="quote-list" /> }));
 vi.mock('../components/quoteList/QuoteListDrawer', () => ({ QuoteListDrawer: () => null }));
 vi.mock('../components/CompanyOverviewPanel', () => ({ default: () => null }));
@@ -138,7 +153,19 @@ import MarketView from '../MarketView';
 
 function LocationProbe() {
   const loc = useLocation();
-  return <div data-testid="location-search">{loc.search}</div>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <div data-testid="location-search">{loc.search}</div>
+      <button
+        type="button"
+        data-testid="switch-tab-aapl-same-return"
+        onClick={() => navigate('/market?symbol=AAPL&returnTo=%2Fchat%2Fws-1')}
+      >
+        AAPL tab
+      </button>
+    </>
+  );
 }
 
 function renderAt(initialEntry: string) {
@@ -220,5 +247,55 @@ describe('MarketView layout selection with persisted Dalton tf param', () => {
     const params = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '');
     expect(params.has('layout')).toBe(false);
     expect(params.has('comment')).toBe(false);
+  });
+
+  it('does not re-expand a hidden chat when changing timeframe on a route with persisted returnTo', async () => {
+    localStorage.removeItem('market-prefs');
+    renderAt('/market?symbol=NVDA&returnTo=%2Fchat%2Fws-1');
+
+    // Landing on a returnTo route shows chat and wires the return path.
+    const chatPanel = screen.getByTestId('market-chat-panel');
+    expect(chatPanel).toHaveAttribute('data-hidden', 'false');
+    expect(chatPanel).toHaveAttribute('data-has-return', 'true');
+
+    // User hides chat via the toolbar toggle button.
+    const hideBtn = document.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+    expect(hideBtn).not.toBeNull();
+    fireEvent.click(hideBtn!);
+    await waitFor(() => {
+      expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-hidden', 'true');
+    });
+
+    // Switching timeframe updates ?tf= in URL while keeping returnTo persisted;
+    // chat must remain hidden and return path must remain intact.
+    fireEvent.click(screen.getByTestId('switch-1hour'));
+    await waitFor(() => {
+      const params = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '');
+      expect(params.get('tf')).toBe('1hour');
+      expect(params.get('returnTo')).toBe('/chat/ws-1');
+    });
+    expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-hidden', 'true');
+    expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-has-return', 'true');
+  });
+
+  it('re-expands chat when switching to another ticker tab carrying the same returnTo', async () => {
+    localStorage.removeItem('market-prefs');
+    renderAt('/market?symbol=NVDA&returnTo=%2Fchat%2Fws-1');
+
+    // User hides chat on the NVDA tab.
+    const hideBtn = document.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+    expect(hideBtn).not.toBeNull();
+    fireEvent.click(hideBtn!);
+    await waitFor(() => {
+      expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-hidden', 'true');
+    });
+
+    // Switching to another MarketView tab (AAPL) that carries the same returnTo reveals chat.
+    fireEvent.click(screen.getByTestId('switch-tab-aapl-same-return'));
+    await waitFor(() => {
+      expect(screen.getByTestId('market-chart')).toHaveAttribute('data-symbol', 'AAPL');
+      expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-hidden', 'false');
+    });
+    expect(screen.getByTestId('market-chat-panel')).toHaveAttribute('data-has-return', 'true');
   });
 });

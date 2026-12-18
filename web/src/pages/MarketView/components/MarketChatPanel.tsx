@@ -101,6 +101,8 @@ interface ActionCommandLike {
 }
 
 interface MarketChatPanelProps {
+  hidden?: boolean;
+  onShowChat?: () => void;
   readLayout?: () => string | null | undefined;
   symbol: string;
   /** Current chart interval — tells the agent which timeframe to annotate. */
@@ -231,6 +233,8 @@ interface ChatBodyProps extends MarketChatPanelProps {
 function ChatBody(props: ChatBodyProps): React.ReactElement {
   const {
     symbol,
+    hidden,
+    onShowChat,
     readLayout,
     interval,
     scope,
@@ -279,7 +283,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // ChatInput handle — lets edit/regenerate/retry read the current model picker.
   const chatInputRef = useRef<ChatInputHandle>(null);
   // The chart's "ask about this layer" lands in this composer as a pill.
-  useChartAskHandler((req) => chatInputRef.current?.addContext(layerAskContext(req)));
+  useChartAskHandler((req) => {
+    onShowChat?.();
+    chatInputRef.current?.addContext(layerAskContext(req));
+  });
   const { collectViews } = useChartComposer();
   // Set when the user stops a running turn, so the input placeholder reflects it.
   const [wasStopped, setWasStopped] = useState(false);
@@ -431,7 +438,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const { data: activeWorkspace } = useWorkspace(activeWorkspaceId);
   const teamReadOnly = useTeamReadOnly(activeWorkspaceId, activeWorkspace);
   const canMarkSeen = !isDaltonAuth || Boolean(activeWorkspaceId && activeWorkspace && !teamReadOnly.isReadOnly);
-  useActiveThreadPublisher(threadId, { canMarkSeen });
+  useActiveThreadPublisher(hidden ? null : threadId, { canMarkSeen });
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
@@ -525,6 +532,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     workspaceId: activeWorkspaceId,
     running: isLoading,
     watch: chat.watchCommentSends,
+    chatCovered: () => !!hidden,
     sendToChat: (artifactComments) => whenTaken((onTaken) => {
       const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
       return handleSendMessage('', market.contexts, null, {
@@ -1054,7 +1062,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         notices={notices}
       />
 
-      <MarketDetailDialog payload={dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
     </div>
   );
 }

@@ -21,14 +21,15 @@ from src.tools.web.manifest import (
 class TestManifestLoading:
     def test_loads_known_providers(self):
         providers = get_web_providers()
-        assert {"tavily", "serper", "bocha", "exa", "parallel", "deepseek", "firecrawl", "inhouse"} <= set(
-            providers
-        )
+        assert {
+            "tavily", "serper", "bocha", "exa", "parallel", "perplexity", "deepseek",
+            "firecrawl", "inhouse",
+        } <= set(providers)
 
     def test_search_capable_providers(self):
-        assert {"tavily", "serper", "bocha", "exa", "parallel", "deepseek"} == set(
-            providers_with_capability(CAPABILITY_SEARCH)
-        )
+        actual = set(providers_with_capability(CAPABILITY_SEARCH))
+        actual.discard("gemini_grounding")  # DALTON-HOOK(web-search-gemini): offered when GEMINI_API_KEY is set
+        assert {"tavily", "serper", "bocha", "exa", "parallel", "perplexity", "deepseek"} == actual
 
     def test_fetch_capable_providers_include_inhouse(self):
         fetchers = providers_with_capability(CAPABILITY_FETCH)
