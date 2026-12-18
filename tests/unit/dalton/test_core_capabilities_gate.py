@@ -3294,12 +3294,13 @@ class TestUpstreamResearchSkillsGate:
     ) -> None:
         import os
         import subprocess
-        from types import SimpleNamespace
 
         from harness.agent.middleware.skills.lock import LOCK_FILE_VERSION
         from harness.config.plugins import bundled_skill_dirs
         from harness.core.paths import SandboxLayout
-        from harness.core.sandbox.assets import (
+        from harness.core.sandbox._shared import SkillDelivery
+        from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
+        from harness.core.sandbox.skill_delivery import (
             _collect_local_skill_names,
             _prune_remote_skills,
             _upload_skills,
@@ -3311,7 +3312,7 @@ class TestUpstreamResearchSkillsGate:
         # 1. Fresh sandbox sync: local skill set excludes hidden upstream research skills & onboarding
         local_names = await _collect_local_skill_names(
             [str(d) for d in bundled_skill_dirs()],
-            disabled=frozenset(),
+            SkillDelivery(),
         )
         assert "comps-analysis" not in local_names
         assert "research-conventions" not in local_names
@@ -3327,32 +3328,35 @@ class TestUpstreamResearchSkillsGate:
             sandbox.layout = SandboxLayout(str(work_dir))
             sandbox.mcp_registry = None
 
-            class _LocalRuntime:
-                async def upload_file(self, content: bytes, dest_path: str) -> None:
-                    dest = Path(dest_path)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(content)
+            runtime = create_autospec(SandboxRuntime, instance=True)
 
-                async def exec(
-                    self,
-                    command: str,
-                    *args: Any,
-                    env: dict[str, str] | None = None,
-                    **kwargs: Any,
-                ) -> Any:
-                    proc = subprocess.run(
-                        command,
-                        shell=True,
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                        env={**os.environ, **(env or {})},
-                    )
-                    return SimpleNamespace(
-                        stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode
-                    )
+            async def _upload_file(content: bytes, dest_path: str) -> None:
+                dest = Path(dest_path)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(content)
 
-            sandbox.runtime = _LocalRuntime()
+            async def _exec(
+                command: str,
+                timeout: int = 60,
+                *,
+                env: dict[str, str] | None = None,
+            ) -> ExecResult:
+                _ = timeout
+                proc = subprocess.run(
+                    command,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**os.environ, **(env or {})},
+                )
+                return ExecResult(
+                    stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode
+                )
+
+            runtime.upload_file.side_effect = _upload_file
+            runtime.exec.side_effect = _exec
+            sandbox.runtime = runtime
 
             async def _als_directory(path: str) -> list[dict[str, Any]]:
                 base = Path(path)
@@ -3367,8 +3371,14 @@ class TestUpstreamResearchSkillsGate:
             async def _runtime_call(fn: Any, *args: Any, retry_policy: Any = None, **kwargs: Any) -> Any:
                 return await fn(*args, **kwargs)
 
-            async def _exec_call(command: str, *args: Any, **kwargs: Any) -> Any:
-                return await sandbox.runtime.exec(command, *args, **kwargs)
+            async def _exec_call(
+                command: str,
+                timeout: int = 60,
+                *,
+                env: dict[str, str] | None = None,
+                **_kwargs: Any,
+            ) -> ExecResult:
+                return await sandbox.runtime.exec(command, timeout=timeout, env=env)
 
             async def _upload_call(content: bytes, dest_path: str, **_kwargs: Any) -> None:
                 await sandbox.runtime.upload_file(content, dest_path)
@@ -3391,7 +3401,7 @@ class TestUpstreamResearchSkillsGate:
                 local_names,
                 existing_lock=unreadable_lock,
             )
-            assert failed_a == set()
+            assert failed_a == []
         assert (skills_a / "comps-analysis" / "SKILL.md").is_file()
         assert (skills_a / "onboarding" / "SKILL.md").is_file()
 
@@ -3423,7 +3433,7 @@ class TestUpstreamResearchSkillsGate:
             local_names,
             existing_lock=lock_b,
         )
-        assert failed_b == set()
+        assert failed_b == []
         assert not (skills_b / "comps-analysis").exists()
         assert (skills_b / "onboarding" / "SKILL.md").is_file()
         assert (skills_b / "research-conventions" / "SKILL.md").is_file()
@@ -3454,7 +3464,6 @@ class TestUpstreamResearchSkillsGate:
             [str(local_root)],
             manifest=mini_manifest,
             existing_lock=lock_b,
-            failed_prunes=failed_b,
         )
         assert collisions == set()
         assert merged_lock is not None
@@ -3664,11 +3673,10 @@ class TestUpstreamResearchSkillsGate:
         (skill_dir / "SKILL.md").write_text("---\nname: dalton-conventions\n---\nBody.\n")
         project = ProjectContext("ws-1", "acme-ab12")
 
-        # Attempt 1: prune fails on a hidden skill -> sync continues without raising,
-        # writes manifest with prune_failures folded in so next sync retries, and
-        # passes failed_prunes to _upload_skills so lock ownership is retained.
+        # Attempt 1: prune fails on a hidden skill -> sync continues without raising
+        # and stamps the held name into manifest collisions so next sync retries.
         sandbox._prune_remote_skills = create_autospec(
-            sandbox._prune_remote_skills, return_value={"comps-analysis"}
+            sandbox._prune_remote_skills, return_value=["comps-analysis"]
         )
         run_migrations = create_autospec(
             assets_mod.run_layout_migrations, return_value=CURRENT_LAYOUT_VERSION
@@ -3682,12 +3690,11 @@ class TestUpstreamResearchSkillsGate:
         assert "skills" in result.refreshed_modules
         sandbox._write_unified_manifest.assert_awaited_once()
         written_manifest = sandbox._write_unified_manifest.await_args.args[0]
-        assert written_manifest["modules"]["skills"]["prune_failures"] == ["comps-analysis"]
-        assert sandbox._upload_skills.await_args.kwargs["failed_prunes"] == {"comps-analysis"}
+        assert written_manifest["modules"]["skills"]["collisions"] == ["comps-analysis"]
 
-        # Attempt 2: prune succeeds on retry -> manifest is written cleanly without prune_failures
+        # Attempt 2: prune succeeds on retry -> manifest is written cleanly without collisions
         sandbox._write_unified_manifest.reset_mock()
-        sandbox._prune_remote_skills.return_value = set()
+        sandbox._prune_remote_skills.return_value = []
         with patch("harness.core.sandbox.assets.run_layout_migrations", run_migrations):
             await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
@@ -3696,4 +3703,197 @@ class TestUpstreamResearchSkillsGate:
             )
         sandbox._write_unified_manifest.assert_awaited_once()
         retry_manifest = sandbox._write_unified_manifest.await_args.args[0]
-        assert "prune_failures" not in retry_manifest["modules"]["skills"]
+        assert "collisions" not in retry_manifest["modules"]["skills"]
+
+    @pytest.mark.asyncio
+    async def test_capability_assembled_skill_not_marked_edited_on_resync(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """A capability-assembled Dalton skill hashes and uploads assembled bytes so
+        subsequent syncs (both upgrade from manifest baseline and steady-state
+        deliveredTreeHash) do not misclassify it as edited into ``.kept-*``."""
+        import os
+        import subprocess
+
+        from harness.agent.middleware.skills.lock import LOCK_FILE_VERSION
+        from harness.core.paths import SandboxLayout
+        from harness.core.sandbox import skill_delivery
+        from harness.core.sandbox._shared import SkillDelivery
+        from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
+        from harness.core.sandbox.sandbox import Sandbox
+
+        _clean_cap_env(monkeypatch, app_env="core")
+
+        work_dir = tmp_path / "box"
+        skills_shared = Path(SandboxLayout(str(work_dir)).skills)
+        skills_shared.mkdir(parents=True, exist_ok=True)
+
+        sandbox = create_autospec(Sandbox, instance=True)
+        sandbox._work_dir = str(work_dir)
+        sandbox.layout = SandboxLayout(str(work_dir))
+        sandbox.mcp_registry = None
+
+        runtime = create_autospec(SandboxRuntime, instance=True)
+
+        async def _upload_file(content: bytes, dest_path: str) -> None:
+            dest = Path(dest_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+
+        async def _exec(
+            command: str,
+            timeout: int = 60,
+            *,
+            env: dict[str, str] | None = None,
+        ) -> ExecResult:
+            _ = timeout
+            proc = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, **(env or {})},
+            )
+            return ExecResult(
+                stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode
+            )
+
+        runtime.upload_file.side_effect = _upload_file
+        runtime.exec.side_effect = _exec
+        sandbox.runtime = runtime
+
+        async def _als_directory(path: str) -> list[dict[str, Any]]:
+            base = Path(path)
+            if not base.is_dir():
+                return []
+            return [
+                {"name": p.name, "is_dir": p.is_dir(), "path": str(p)}
+                for p in sorted(base.iterdir())
+                if not p.name.startswith(".")
+            ]
+
+        async def _exec_call(
+            command: str,
+            timeout: int = 60,
+            *,
+            env: dict[str, str] | None = None,
+            **_kwargs: Any,
+        ) -> ExecResult:
+            return await sandbox.runtime.exec(command, timeout=timeout, env=env)
+
+        async def _upload_call(content: bytes, dest_path: str, **_kwargs: Any) -> None:
+            await sandbox.runtime.upload_file(content, dest_path)
+
+        sandbox.als_directory.side_effect = _als_directory
+        sandbox._exec_call.side_effect = _exec_call
+        sandbox._upload_call.side_effect = _upload_call
+
+        # Source skill with DALTON_CAP markers so raw file bytes != assembled bytes
+        local_root = tmp_path / "local_skills"
+        skill_src = local_root / "dalton-cap-sample"
+        skill_src.mkdir(parents=True)
+        v1_raw = (
+            "---\n"
+            "name: dalton-cap-sample\n"
+            "description: Capability-assembled skill v1\n"
+            "---\n"
+            "Common v1.\n"
+            "<!-- DALTON_CAP:alphaengine -->PROPRIETARY_ONLY<!-- /DALTON_CAP -->\n"
+        )
+        (skill_src / "SKILL.md").write_text(v1_raw, encoding="utf-8")
+
+        # 1. Initial delivery (v1)
+        mod_v1 = await skill_delivery._compute_skills_module(
+            sandbox, [str(local_root)], SkillDelivery()
+        )
+        merged_v1, collisions_v1 = await skill_delivery._upload_skills(
+            sandbox, [str(local_root)], manifest=mod_v1, existing_lock=None
+        )
+        assert collisions_v1 == set()
+        assert merged_v1 is not None
+        delivered_v1 = (skills_shared / "dalton-cap-sample" / "SKILL.md").read_text(encoding="utf-8")
+        assert "PROPRIETARY_ONLY" not in delivered_v1
+        assert "DALTON_CAP" not in delivered_v1
+        assert not [p for p in skills_shared.iterdir() if p.name.startswith(".kept-")]
+
+        # 2. Simulate pre-sync25 upgrade: lock entry has no deliveredTreeHash, only
+        #    the prior unified manifest holds v1's assembled file hashes.
+        legacy_lock = {
+            "dalton-cap-sample": {
+                k: v
+                for k, v in merged_v1["skills"]["dalton-cap-sample"].items()
+                if k != "deliveredTreeHash"
+            }
+        }
+        (skills_shared / "skills-lock.json").write_text(
+            json.dumps({"version": LOCK_FILE_VERSION, "skills": legacy_lock}),
+            encoding="utf-8",
+        )
+        baselines_v1 = skill_delivery._manifest_baselines(
+            {"modules": {"skills": mod_v1}}, legacy_lock
+        )
+
+        # Upgrade source to v2 and sync -> must NOT trigger .kept-*
+        v2_raw = (
+            "---\n"
+            "name: dalton-cap-sample\n"
+            "description: Capability-assembled skill v2\n"
+            "---\n"
+            "Common v2.\n"
+            "<!-- DALTON_CAP:alphaengine -->PROPRIETARY_ONLY<!-- /DALTON_CAP -->\n"
+        )
+        (skill_src / "SKILL.md").write_text(v2_raw, encoding="utf-8")
+        mod_v2 = await skill_delivery._compute_skills_module(
+            sandbox, [str(local_root)], SkillDelivery()
+        )
+        merged_v2, collisions_v2 = await skill_delivery._upload_skills(
+            sandbox,
+            [str(local_root)],
+            manifest=mod_v2,
+            existing_lock=legacy_lock,
+            baselines=baselines_v1,
+        )
+        assert collisions_v2 == set()
+        assert merged_v2 is not None
+        assert "deliveredTreeHash" in merged_v2["skills"]["dalton-cap-sample"]
+        assert "Common v2." in (skills_shared / "dalton-cap-sample" / "SKILL.md").read_text(encoding="utf-8")
+        assert not [p for p in skills_shared.iterdir() if p.name.startswith(".kept-")]
+
+        # 3. Steady-state resync (v2 -> v3 with deliveredTreeHash in lock) -> still no .kept-*
+        v3_raw = v2_raw.replace("Common v2.", "Common v3.")
+        (skill_src / "SKILL.md").write_text(v3_raw, encoding="utf-8")
+        mod_v3 = await skill_delivery._compute_skills_module(
+            sandbox, [str(local_root)], SkillDelivery()
+        )
+        merged_v3, collisions_v3 = await skill_delivery._upload_skills(
+            sandbox,
+            [str(local_root)],
+            manifest=mod_v3,
+            existing_lock=merged_v2["skills"],
+        )
+        assert collisions_v3 == set()
+        assert merged_v3 is not None
+        assert "Common v3." in (skills_shared / "dalton-cap-sample" / "SKILL.md").read_text(encoding="utf-8")
+        assert not [p for p in skills_shared.iterdir() if p.name.startswith(".kept-")]
+
+        # 4. Real on-disk edit DOES trigger .kept-* on next sync
+        (skills_shared / "dalton-cap-sample" / "SKILL.md").write_text(
+            "---\nname: dalton-cap-sample\ndescription: User edited\n---\nMy edit.\n",
+            encoding="utf-8",
+        )
+        v4_raw = v3_raw.replace("Common v3.", "Common v4.")
+        (skill_src / "SKILL.md").write_text(v4_raw, encoding="utf-8")
+        mod_v4 = await skill_delivery._compute_skills_module(
+            sandbox, [str(local_root)], SkillDelivery()
+        )
+        await skill_delivery._upload_skills(
+            sandbox,
+            [str(local_root)],
+            manifest=mod_v4,
+            existing_lock=merged_v3["skills"],
+        )
+        kept = [p.name for p in skills_shared.iterdir() if p.name.startswith(".kept-dalton-cap-sample-")]
+        assert len(kept) == 1

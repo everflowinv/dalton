@@ -719,14 +719,14 @@ async def test_skill_assembly_distinguishes_specific_and_cross_library_connector
     1. Discovering ONLY `dalton_research_all` does not leak individual connector calls
        (`dalton_sales_notes`, `dalton_tmtb`, `dalton_funda_ai`, `dalton_company_wiki`).
     2. Enabling ONLY `tmtb` keeps `dalton_tmtb` examples and omits `dalton_sales_notes`.
-    3. Sandbox skill manifest hashing & upload (`assets._compute_skills_module` / `_upload_skills`)
+    3. Sandbox skill manifest hashing & upload (`skill_delivery._compute_skills_module` / `_upload_skills`)
        pass discovered MCP servers from `sync_registry(sandbox)` into the actual read path.
     """
     import hashlib
     from unittest.mock import create_autospec
 
     from harness.core.mcp_registry import MCPRegistry
-    from harness.core.sandbox import assets as assets_mod
+    from harness.core.sandbox import skill_delivery as skill_delivery_mod
     from harness.core.sandbox import skill_sync as skill_sync_mod
     from harness.core.sandbox.sandbox import Sandbox
     from src.dalton.capabilities import CapabilityId, effective_capabilities
@@ -845,13 +845,15 @@ async def test_skill_assembly_distinguishes_specific_and_cross_library_connector
     sb.mcp_registry = reg
     sb.runtime = object()
 
-    manifest = await assets_mod._compute_skills_module(sb, [str(skill_root)])
+    manifest = await skill_delivery_mod._compute_skills_module(sb, [str(skill_root)])
 
     uploaded_blobs: dict[str, bytes] = {}
 
-    async def _fake_upload_tree(_sb: Any, entries: list[tuple[bytes, str]], *, dirs: list[str] | None = None) -> None:
+    async def _fake_upload_tree(
+        _sb: Any, entries: list[tuple[bytes, str, int]], *, dirs: list[str] | None = None
+    ) -> None:
         del _sb, dirs
-        for data, remote_path in entries:
+        for data, remote_path, _mode in entries:
             uploaded_blobs[remote_path] = data
 
     async def _fake_install_staged(
@@ -860,15 +862,18 @@ async def test_skill_assembly_distinguishes_specific_and_cross_library_connector
         _final_skills: Any,
         platform_entries: dict[str, Any],
         *,
-        base: str,
-    ) -> tuple[dict[str, Any], set[str]]:
-        del _sb, _staging, _final_skills, base
-        return {"skills": dict(platform_entries)}, set()
+        base: str | None = None,
+        readonly: Any = (),
+        baselines: Any = None,
+        incoming: Any = None,
+    ) -> tuple[dict[str, Any], list[str]]:
+        del _sb, _staging, _final_skills, base, readonly, baselines, incoming
+        return {"skills": dict(platform_entries)}, []
 
     monkeypatch.setattr(
-        assets_mod,
+        skill_delivery_mod,
         "upload_tree",
-        create_autospec(assets_mod.upload_tree, side_effect=_fake_upload_tree),
+        create_autospec(skill_delivery_mod.upload_tree, side_effect=_fake_upload_tree),
     )
     monkeypatch.setattr(
         skill_sync_mod,
@@ -876,7 +881,7 @@ async def test_skill_assembly_distinguishes_specific_and_cross_library_connector
         create_autospec(skill_sync_mod.install_staged_skills, side_effect=_fake_install_staged),
     )
 
-    await assets_mod._upload_skills(sb, [str(skill_root)], manifest=manifest)
+    await skill_delivery_mod._upload_skills(sb, [str(skill_root)], manifest=manifest)
 
     retrieval_uploaded = next(
         v for k, v in uploaded_blobs.items() if k.endswith("/dalton-earnings-preview/references/retrieval.md")

@@ -1,52 +1,20 @@
-import { bind, type Command, flagList, GLOBAL, listed, parseFor, select, synopsis } from "./commands/command.js";
+import { bind, type Command, parseFor, select, synopsis } from "./commands/command.js";
 // DALTON-HOOK(drive-kill-switch): filter CLI commands using availableCommands(env).
 import { availableCommands } from "./commands/index.js";
 import { resolveCredential } from "./credentials.js";
 import { CliError, Exit } from "./errors.js";
-import { commandHelp, commandLines } from "./help.js";
+import { commandHelp, unmatchedHelp } from "./help.js";
 import { Api, VERSION } from "./http.js";
 import { printable } from "./output.js";
 import { CLI_NAME } from "./name.js";
 import { preferPostQuantumTls } from "./tls.js";
 
-// DALTON-HOOK(drive-kill-switch): format help from the filtered availableCommands list.
-function help(commands: readonly Command[]): string {
-  // One-word commands (login, logout, whoami) stand together.
-  const group = (c: Command) => (c.words.length > 1 ? c.words[0] : "");
-  const shown = listed(commands);
-  const groups = [...new Set(shown.map(group))].map((g) => commandLines(shown.filter((c) => group(c) === g)));
-  return `langalpha ${VERSION}: LangAlpha from the command line
-
-Usage: ${CLI_NAME} <command> [options]          ${CLI_NAME} <command> --help shows its options
-       la is the short name, where your shell does not alias it to ls
-
-${groups.join("\n\n")}
-
-  WS is a workspace id, its exact name, or "home".
-
-Options:
-${flagList(GLOBAL)}
-
-Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in, not allowed, or declined in the app,
-            4 not found, 5 conflict, 6 the turn is waiting for approval,
-            7 the turn failed or was cancelled.
-`;
-}
 /** No command matched: help when asked or when a group's commands are wanted. */
+// DALTON-HOOK(drive-kill-switch): pass filtered availableCommands to unmatchedHelp.
 function unmatched(commands: readonly Command[], words: readonly string[], asked: boolean): number {
-  if (words.length === 0 || words[0] === "help") {
-    process.stdout.write(help(commands));
-    return words.length || asked ? Exit.ok : Exit.usage;
-  }
-  const group = listed(commands).filter((c) => c.words[0] === words[0]);
-  asked ||= words.includes("--help") || words.includes("-h");
-  if (group.length && (words.length === 1 || words[1]!.startsWith("-"))) {
-    (asked ? process.stdout : process.stderr).write(`${commandLines(group)}\n`);
-    return asked ? Exit.ok : Exit.usage;
-  }
-  const named = words.slice(0, group.length ? 2 : 1).join(" ");
-  process.stderr.write(`Unknown command: ${printable(named)}\n\n${group.length ? `${commandLines(group)}\n` : help(commands)}`);
-  return Exit.usage;
+  const { stream, text, code } = unmatchedHelp(words, asked, commands);
+  process[stream].write(text);
+  return code;
 }
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
@@ -54,7 +22,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   let json = argv.includes("--json");
   let command: Command | undefined;
   try {
-    const commands = availableCommands(env);
+    const commands = availableCommands(env); // DALTON-HOOK(drive-kill-switch)
     const selection = select(commands, argv);
     command = selection.command;
     const parsed = parseFor(command, selection.rest);

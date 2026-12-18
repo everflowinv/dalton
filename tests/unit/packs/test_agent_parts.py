@@ -364,7 +364,6 @@ AGENTS_OWN_SKILLS = [
     "run-workflow",
     "langalpha-doc",
     "knowledge-base",
-    "org-catalog",
     "pdf",
     "docx",
     "pptx",
@@ -524,6 +523,7 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "langalpha-doc",
         "knowledge-base",
         "org-catalog",
+        "org-admin",
         "pdf",
         "docx",
         "pptx",
@@ -573,6 +573,18 @@ def test_with_no_part_installed_the_skills_are_the_agents_own(installing):
         *_dalton_skill_names(),  # DALTON-HOOK(sync17-contract)
     ]
     assert subagent_withheld_skills() == frozenset()
+
+
+def test_the_servers_own_part_places_the_catalog_skills_after_the_knowledge_base(installing):
+    """Server product features, so the server's part gives them, not the
+    harness, where the model has always read them."""
+    installing((RUNTIME,))
+
+    names = list(builtin_skills())
+
+    assert names[names.index("knowledge-base") :][:4] == [
+        "knowledge-base", "org-catalog", "org-admin", "pdf",
+    ]
 
 
 def _placed(name: str, after: str | None) -> PlacedSkill:
