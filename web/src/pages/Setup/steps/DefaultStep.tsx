@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Navigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence, useIsPresent } from '@/lib/framer';
 import { DURATION, TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { NameTag, PayerBadge } from '@/components/model/PayerBadge';
@@ -30,7 +31,10 @@ import {
   resolveDaltonRecommendedBackgroundLabel,
 } from '@/config/daltonSetup';
 import { formatAntigravityVariantLabel, sameAntigravitySeries } from '@/lib/antigravitySeries';
+import type { OnboardingProgress } from '@/api/onboarding';
+import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell } from '@/lib/desktop';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useProviderCatalog } from '@/hooks/useProviderCatalog';
@@ -42,6 +46,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { BACKGROUND_AUTO, backgroundDefaultChoice, modelPrefs, splitPreferenceWrite } from '@/lib/modelPreferences';
 import { SetupFooter } from '../SetupFooter';
+import { setupStepRedirect } from '../answers/gate';
 import { useAnswerFlow } from '../answers/flow';
 import { defaultChoices, type DefaultChoices } from '../answers/defaultChoices';
 import { AnswersStrip, PickCard, RowButton, StepError, StepLoadFailed, StepLoading } from '../answers/parts';
@@ -49,6 +54,9 @@ import { effectiveModelsAnswer, SETUP_STEP_PATHS, type ModelsAnswer } from '../a
 import { useDaltonTeamModels, type DaltonTeamModelsState } from '../answers/useTeamModels';
 import { ProgressList, ProgressStep } from '../answers/ProgressSteps';
 import { WELCOME } from '@/pages/Onboarding/registry/welcome';
+
+const ContinueStep = lazy(() => import('../mac/ContinueStep'));
+const MacHandoffStep = lazy(() => import('../mac/MacHandoffStep'));
 
 /**
  * The models every conversation and its Background work run on, from what the
@@ -75,6 +83,8 @@ export default function DefaultStep() {
   // loading would otherwise unmount it, and with it a setup under way.
   const ready = !flow.isLoading && !isLoading && !all.unread && !(isDaltonBuild && team.isLoading) && isLoaded && !behind;
   const [shown, setShown] = useState(false);
+  const redirect = setupStepRedirect(flow.progress, isDesktopShell());
+  if (!shown && redirect) return <Navigate to={redirect} replace />;
   if (ready && !shown) setShown(true);
 
   if (!shown && !ready) {
@@ -138,6 +148,7 @@ export default function DefaultStep() {
     <DefaultForm
       key={user?.user_id ?? ''}
       flow={flow}
+      redirect={redirect}
       choices={choices}
       saved={saved}
       all={all}
@@ -153,17 +164,31 @@ type Flow = ReturnType<typeof useAnswerFlow>;
 /** A step before this one whose outcome is gone (a computer removed, a token
  *  taken off, from here or another device), which is where setup resumes, as
  *  a visit to /setup would go. */
-const stepBehind = (flow: Flow) => (flow.next === 'computer' || flow.next === 'model' ? flow.next : null);
+const stepBehind = ({ next }: Flow) => next && next !== 'default' && next !== 'done' ? next : null;
+
+// Only submit choices made for the same answers. If those changed, let
+// the wizard work out which steps the new answers require.
+function submitTarget(record: OnboardingProgress, answers: Flow['answers'], teamModelsAvailable = false) {
+  const redirect = setupStepRedirect(record, isDesktopShell());
+  if (redirect === '/') return '/';
+  // DALTON-HOOK(dalton-setup): compare normalized model answers so legacy/team-upgraded records don't loop back to /setup
+  const recordModels = record.models ? effectiveModelsAnswer(record.models, teamModelsAvailable) : null;
+  const draftModels = answers ? effectiveModelsAnswer(answers.models, teamModelsAvailable) : null;
+  if (!answers || recordModels !== draftModels || record.runs_on !== answers.runsOn) return '/setup';
+  return redirect ? 'confirm' : null;
+}
 
 /** What Continue does, in order: each is real work, ticked off as it lands. */
 const SETTING_UP = ['models', 'home', 'finish'] as const;
 /** How long finishing waits on Home, which /welcome reads again anyway. */
 const HOME_WAIT_MS = 8_000;
 type SetupPhase = (typeof SETTING_UP)[number] | 'done';
+type Submission = 'idle' | 'checking' | 'confirm' | 'taking' | 'retry' | 'failed' | SetupPhase;
 type Saved = ReturnType<typeof modelPrefs>;
 
 function DefaultForm({
   flow,
+  redirect,
   choices,
   saved,
   all,
@@ -172,6 +197,7 @@ function DefaultForm({
   effectiveMetadata,
 }: {
   flow: Flow;
+  redirect: ReturnType<typeof setupStepRedirect>;
   choices: DefaultChoices;
   saved: Saved;
   all: DaltonTeamModelsState['all'];
@@ -270,18 +296,28 @@ function DefaultForm({
   const compactionDraft = !compactionModel || routes(compactionModel, false) ? compactionModel : routing.compaction;
   const fallbackDraft = fallbackModels.filter((m) => routes(m, routing.fallbacks.includes(m)));
   const [customizing, setCustomizing] = useState(false);
-  const [phase, setPhase] = useState<SetupPhase | null>(null);
+  const navigate = useNavigate();
+  const [submission, setSubmission] = useState<Submission>('idle');
+  const checking = submission === 'checking' || submission === 'taking';
+  const confirming = submission === 'confirm' || submission === 'retry';
+  const phase = checking || confirming || submission === 'idle' || submission === 'failed' ? null : submission;
   const queryClient = useQueryClient();
-  // Still the step in hand: mounted, and not a step the wizard is animating
-  // out after the user left it.
   const present = useIsPresent();
+  // Ownership can move without changing the draft. A different pair of
+  // answers invalidates it, even when a poll arrived before confirmation.
+  const [draftAnswers] = useState(flow.answers);
+  const changed = draftAnswers?.models !== flow.answers?.models || draftAnswers?.runsOn !== flow.answers?.runsOn;
+  // Our own completion reaches the cache before the welcome animation.
+  const leaving = redirect === '/'
+    ? (phase === 'finish' || phase === 'done' ? null : '/')
+    : changed ? '/setup' : checking || confirming ? null : redirect;
   const live = useRef(true);
   useEffect(() => {
-    live.current = present;
+    live.current = present && !leaving;
     return () => {
       live.current = false;
     };
-  }, [present]);
+  }, [present, leaving]);
   // Focus follows the swap: to the panel as it opens, back to the form when
   // a failure returns it.
   const settingUpRef = useRef<HTMLDivElement>(null);
@@ -325,28 +361,61 @@ function DefaultForm({
   const onRecommended = primary === recommended.primary && background === recommendedBackground;
   // Self-hosted runs it on the token the server saved, wherever the turn is.
   const target = flow.tokenTarget;
-  // Setup finished, or taken by the other surface, is no longer this form's
-  // to save; a key or plan answer saves no setup without a model of its own.
-  // DALTON-HOOK(dalton-setup): mac_pending and browser-opened app fall back to browser; empty model pools cannot complete setup
-  const setupOn = flow.progress?.setup_on ?? null;
-  const effectiveSetupOn = isDaltonBuild && (setupOn === 'mac_pending' || (!isDesktopShell() && setupOn === 'app'))
-    ? 'browser'
-    : setupOn;
-  const held = !!flow.progress?.setup_completed_at
-    || (effectiveSetupOn !== null && effectiveSetupOn !== (isDesktopShell() ? 'app' : 'browser'))
-    || (!primary && (isDaltonBuild || effectiveModels === 'subscription_or_key'));
+  // DALTON-HOOK(dalton-setup): empty model pools cannot complete setup in Dalton; use normalized effectiveModels
+  const missingModel = !primary && (isDaltonBuild || effectiveModels === 'subscription_or_key');
   const where = effectiveModels !== 'claude_code' || !isPlatformMode ? null
     : target?.kind === 'computer'
       ? t('setup:answers.default.claudeCodeOn', { name: target.name })
       : t('setup:answers.default.claudeCodeOnCloud');
 
-  // Every step checks the form is still up: leaving setup mid-way (Back,
-  // Exit) ends the run, and no later write or navigation lands for it.
-  const setUp = async () => {
-    // DALTON-HOOK(dalton-setup): never complete setup with an empty primary pick in Dalton
-    if (!primary && isDaltonBuild) return;
+  // A poll can be up to one interval old. Check again on confirmation too,
+  // since another client can finish while the dialog is open.
+  const submit = async (takeOver: boolean) => {
+    if (missingModel) {
+      setSubmission('idle');
+      return;
+    }
+    const sameAccount = authSessionCheck();
+    const active = () => live.current && sameAccount() && !behindNow.current;
+    setSubmission(takeOver ? 'taking' : 'checking');
+    try {
+      const data = await flow.refreshProgress();
+      if (!active()) return;
+      let target = submitTarget(data, draftAnswers, team.available); // DALTON-HOOK(dalton-setup)
+      if (target === 'confirm') {
+        if (!takeOver) {
+          setSubmission('confirm');
+          return;
+        }
+        const claimed = await flow.claimHere();
+        if (!active()) return;
+        target = submitTarget(claimed, draftAnswers, team.available); // DALTON-HOOK(dalton-setup)
+        if (target === 'confirm' || (!target && !claimed.setup_on)) {
+          setSubmission('retry');
+          return;
+        }
+      }
+      if (target) {
+        navigate(target, { replace: true });
+        return;
+      }
+    } catch {
+      if (active()) setSubmission(takeOver ? 'retry' : 'failed');
+      return;
+    }
+    await setUp(sameAccount);
+  };
+
+  // A catalog refetch can change the picks during the check or takeover.
+  // Start the save with the choices the form shows now.
+  const setUp = useStableHandler(async (sameAccount: () => boolean) => {
+    if (missingModel) {
+      setSubmission('idle');
+      return;
+    }
+    const active = () => live.current && sameAccount();
     void WELCOME?.load();
-    setPhase('models');
+    setSubmission('models');
     if (primary) {
       const auto = background === BACKGROUND_AUTO;
       const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((m, i) => m === b[i]);
@@ -365,36 +434,46 @@ function DefaultForm({
             : {}),
         }));
       } catch {
-        if (live.current) setPhase(null);
+        if (active()) setSubmission('idle');
         return;
       }
     }
-    if (!live.current) return;
+    if (!active()) return;
     // Home, which /welcome hands its first turn to; one that can't be read
     // in time is read again there.
-    setPhase('home');
+    setSubmission('home');
     await Promise.race([
       queryClient.ensureQueryData(homeWorkspaceQuery(queryClient)).catch(() => {}),
       new Promise((resolve) => setTimeout(resolve, HOME_WAIT_MS)),
     ]);
-    if (!live.current) return;
+    if (!active()) return;
     if (behindNow.current) {
-      setPhase(null);
+      setSubmission('idle');
       return;
     }
-    setPhase('finish');
+    setSubmission('finish');
     const finished = await flow.finish();
-    if (!live.current) return;
+    if (!active()) return;
     if (!finished) {
-      setPhase(null);
+      setSubmission('idle');
       return;
     }
     // Long enough for the last mark to land before the page goes.
-    setPhase('done');
+    setSubmission('done');
     await new Promise((resolve) => setTimeout(resolve, DURATION.reveal * 1000));
-    if (live.current) flow.toWelcome();
-  };
+    if (active()) flow.toWelcome();
+  });
 
+  // Show the choice in place while editing so taking setup back keeps
+  // the picks. A save already in flight must stop and leave the form.
+  if (leaving && present) {
+    if (phase || leaving === '/' || leaving === '/setup') return <Navigate to={leaving} replace />;
+    return (
+      <Suspense fallback={<StepLoading />}>
+        {leaving === '/setup/continue' ? <ContinueStep inPlace /> : <MacHandoffStep inPlace />}
+      </Suspense>
+    );
+  }
   if (behind && !phase) return <Navigate to={SETUP_STEP_PATHS[behind]} replace />;
 
   if (phase) {
@@ -427,7 +506,7 @@ function DefaultForm({
   }
 
   return (
-    <div ref={formRef} tabIndex={-1} className="outline-none">
+    <div ref={formRef} tabIndex={-1} className="outline-none" inert={checking}>
       {/* DALTON-HOOK(dalton-setup): pass teamModelsAvailable so legacy answers normalize in AnswersStrip */}
       {flow.first && flow.answers && <AnswersStrip answers={flow.answers} teamModelsAvailable={team.available} />}
       <WizardStepHeader titleId={headingId} title={t('setup:answers.default.title')} helper={t('setup:answers.default.lead')} />
@@ -622,14 +701,28 @@ function DefaultForm({
           </div>
         </div>
       )}
+      {confirming && (
+        <ConfirmDialog
+          open
+          title={t('setup:answers.default.takeOverTitle')}
+          message={t(submission === 'retry' ? 'setup:answers.default.takeOverFailed' : 'setup:answers.default.takeOverMessage')}
+          confirmLabel={t('setup:continueMac.here')}
+          onConfirm={() => void submit(true)}
+          onOpenChange={(open) => {
+            // ConfirmDialog also closes itself after calling onConfirm.
+            if (!open) setSubmission((current) => current === submission ? 'idle' : current);
+          }}
+        />
+      )}
+      {submission === 'failed' && <StepError>{t('setup:answers.default.checkFailed')}</StepError>}
       {(update.isError || flow.finishFailed) && <StepError>{t('setup:answers.default.saveFailed')}</StepError>}
       <SetupFooter
         back={flow.back ? { label: t('setup:back'), onClick: flow.back } : null}
         primary={{
           label: t('setup:continue'),
-          onClick: () => void setUp(),
-          disabled: update.isPending || flow.finishing || held,
-          busy: update.isPending || flow.finishing,
+          onClick: () => void submit(false),
+          disabled: !present || checking || update.isPending || flow.finishing || missingModel,
+          busy: checking || update.isPending || flow.finishing,
         }}
       />
     </div>

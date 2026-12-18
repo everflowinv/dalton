@@ -295,7 +295,10 @@ async def test_http_sandbox_assets_manifest_and_transfer_offload_read_bytes(
     monkeypatch.setattr(assets, "_internal_package_files", lambda _s, _c: [(dummy_py, Path("a.py"))])
     monkeypatch.setattr(assets, "_compute_builtin_remote_config_hash", lambda _sb: "")
 
-    fake_server = SimpleNamespace(
+    from harness.config.core import MCPServerConfig
+
+    fake_server = MCPServerConfig(
+        name="dummy_mcp",
         enabled=True,
         transport="stdio",
         command="uv",

@@ -93,7 +93,6 @@ vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
   MemoStaleBanner: () => null,
   MemoDiffModal: () => null,
 }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('@/pages/ChatAgent/components/viewers/PdfViewer', () => ({
   default: ({ comments }: { comments?: { ui: { modeTab: string | null } } | null }) => (
     <div data-testid="pdf-viewer-stub" data-mode-tab={comments?.ui.modeTab ?? ''} />

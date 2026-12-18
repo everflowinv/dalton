@@ -142,7 +142,7 @@ def _sandbox_work_dir(tmp_path_factory) -> Path:
     import shutil
 
     from harness.core.sandbox._shared import _MCP_SHARED_RUNTIME_FILES, _internal_package_files
-    from harness.core.sandbox.assets import _MCP_SERVER_SIDECAR_FILES  # DALTON-HOOK(sec-issuer-map)
+    from src.dalton.sandbox_mcp_sidecars import MCP_SERVER_SIDECAR_FILES  # DALTON-HOOK(sec-issuer-map)
 
     work = tmp_path_factory.mktemp("sandbox")
     servers = work / "mcp_servers"
@@ -150,7 +150,7 @@ def _sandbox_work_dir(tmp_path_factory) -> Path:
     for entry in _declared_entrypoints():
         entry_path = _REPO_ROOT / entry
         shutil.copy(entry_path, servers / entry_path.name)
-        for sidecar in _MCP_SERVER_SIDECAR_FILES.get(entry_path.name, ()):  # DALTON-HOOK(sec-issuer-map)
+        for sidecar in MCP_SERVER_SIDECAR_FILES.get(entry_path.name, ()):  # DALTON-HOOK(sec-issuer-map)
             shutil.copy(entry_path.parent / sidecar, servers / sidecar)
     for name in _MCP_SHARED_RUNTIME_FILES:
         shutil.copy(_REPO_ROOT / "mcp_servers" / name, servers / name)

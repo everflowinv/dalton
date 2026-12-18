@@ -1,4 +1,4 @@
-"""Shared search result formatting, date-window resolution, and exceptions for Dalton web/X search."""
+"""Shared search result formatting, date validation, and exceptions for Dalton web/X search."""
 
 from __future__ import annotations
 
@@ -8,18 +8,28 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import urlparse
 
-from src.tools.utils.validation_utils import validate_date_format
 from src.tools.web.providers._shared import (
     SNIPPET_MAX,
-    normalize_time_range,
     result_card,
-    time_range_to_start_date,
 )
+
+_DATE_FORMAT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def validate_date_format(date_str: Optional[str]) -> Optional[str]:
+    """Validate a ``YYYY-MM-DD`` date string, returning it unchanged (``None`` passes)."""
+    if date_str is None:
+        return None
+    if not _DATE_FORMAT_RE.match(date_str):
+        raise ValueError(f"Date must be in YYYY-MM-DD format, got: {date_str}")
+    try:
+        datetime.strptime(date_str, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"Invalid date: {date_str}. {exc}") from None
+    return date_str
 
 EMPTY_RESULTS_MESSAGE = "网页搜索返回空结果"
 EMPTY_GENERATION_MESSAGE = "搜索模型这次没有给出回答，可以换个说法重试一次"
-ANSWER_ONLY_HEADING = "综合答案（无来源链接）"
-ANSWER_WITH_SOURCES_HEADING = "综合答案（来源见下）"
 
 X_RATE_LIMITED_MESSAGE = "X 搜索触发限流，请稍后重试"
 X_EMPTY_RESULTS_MESSAGE = "X 搜索返回空结果"
@@ -104,19 +114,6 @@ class OpenClawSearchEmptyGenerationError(RuntimeError):
         super().__init__(EMPTY_GENERATION_MESSAGE if not cleaned else cleaned)
 
 
-def _answer_with_sources(
-    answer: str,
-    results: List[Dict[str, Any]],
-    *,
-    only_heading: str = ANSWER_ONLY_HEADING,
-    with_sources_heading: str = ANSWER_WITH_SOURCES_HEADING,
-) -> Union[str, List[Dict[str, Any]]]:
-    """Place the synthesized answer as a leading ``answer_box`` item when results exist."""
-    if not results:
-        return f"{only_heading}\n{answer}"
-    return [{"type": "answer_box", "title": with_sources_heading, "content": answer}, *results]
-
-
 def unwrap_untrusted_text(value: Any) -> str:
     """Strip external-untrusted-content wrapper markers when present."""
     if not isinstance(value, str):
@@ -134,40 +131,6 @@ def _favicon_url(url: str) -> str:
         return f"https://www.google.com/s2/favicons?domain={domain}&sz=32" if domain else ""
     except Exception:
         return ""
-
-
-def _resolve_date_window(
-    *,
-    time_range: Optional[str],
-    default_time_range: Optional[str],
-    start_date: Optional[str],
-    end_date: Optional[str],
-    provider: str = "gemini_grounding",
-) -> tuple[Optional[str], Optional[str]]:
-    """Resolve tool time filters into ``(date_after, date_before)`` in ``YYYY-MM-DD`` format."""
-    validate_date_format(start_date)
-    validate_date_format(end_date)
-
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    if start_date or end_date:
-        date_after = start_date or "1970-01-01"
-        date_before = end_date or max(date_after, today_str)
-        if date_after > date_before:
-            raise ValueError("start_date must not be later than end_date")
-        return date_after, date_before
-
-    effective_range = normalize_time_range(
-        time_range, default_time_range, provider=provider
-    )
-    if not effective_range:
-        return None, None
-
-    computed_after = time_range_to_start_date(
-        effective_range, fmt="%Y-%m-%d", provider=provider
-    )
-    if not computed_after:
-        return None, None
-    return computed_after, max(computed_after, today_str)
 
 
 def extract_broker_payload(broker_response: Mapping[str, Any]) -> dict[str, Any]:
@@ -197,159 +160,6 @@ def extract_broker_payload(broker_response: Mapping[str, Any]) -> dict[str, Any]
         return dict(result)
 
     return dict(broker_response)
-
-
-def map_broker_response(
-    broker_response: Mapping[str, Any],
-    *,
-    query: str,
-    response_time: float = 0.0,
-    include_favicon: bool = True,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Map a normalized web search payload into ``(cleaned_results, artifact)``."""
-    payload = extract_broker_payload(broker_response)
-    provider_name = str(
-        payload.get("provider") or broker_response.get("provider") or "gemini"
-    )
-    request_id = broker_response.get("providerRequestId") or payload.get("requestId")
-    answer_text = unwrap_untrusted_text(
-        payload.get("content") or payload.get("answer") or ""
-    )
-
-    cleaned_results: List[Dict[str, Any]] = []
-    cards: List[Dict[str, str]] = []
-
-    raw_results = payload.get("results")
-    raw_citations = payload.get("citations")
-
-    if isinstance(raw_results, list) and raw_results:
-        for item in raw_results:
-            if not isinstance(item, Mapping):
-                continue
-            url = unwrap_untrusted_text(str(item.get("url") or item.get("link") or ""))
-            title = unwrap_untrusted_text(item.get("title") or item.get("name") or "")
-            item_content = unwrap_untrusted_text(
-                item.get("content")
-                or item.get("snippet")
-                or item.get("description")
-                or ""
-            )
-            raw_content = unwrap_untrusted_text(item.get("raw_content") or "")
-            if not (url or title or item_content or raw_content):
-                continue
-            try:
-                score = float(item.get("score") or 0.0)
-            except (TypeError, ValueError):
-                score = 0.0
-            published_date = (
-                item.get("published_date")
-                or item.get("publishedDate")
-                or item.get("published")
-                or item.get("date")
-            )
-            favicon = (
-                str(item.get("favicon") or "") or (_favicon_url(url) if include_favicon else "")
-            ) if include_favicon else ""
-
-            row: Dict[str, Any] = {
-                "type": "page",
-                "title": title,
-                "url": url,
-                "content": item_content,
-                "score": score,
-            }
-            if published_date:
-                row["date"] = str(published_date)
-            if raw_content:
-                row["raw_content"] = raw_content
-            cleaned_results.append(row)
-            cards.append(
-                result_card(
-                    title=title,
-                    url=url,
-                    favicon=favicon,
-                    snippet=item_content[:SNIPPET_MAX],
-                )
-            )
-
-    if not cleaned_results and isinstance(raw_citations, list) and raw_citations:
-        for citation in raw_citations:
-            if isinstance(citation, str):
-                url = unwrap_untrusted_text(citation)
-                title = ""
-                item_content = ""
-                published_date = None
-                score = 0.0
-                raw_favicon = ""
-            elif isinstance(citation, Mapping):
-                url = unwrap_untrusted_text(
-                    str(citation.get("url") or citation.get("link") or "")
-                )
-                title = unwrap_untrusted_text(
-                    citation.get("title") or citation.get("name") or ""
-                )
-                item_content = unwrap_untrusted_text(
-                    citation.get("content")
-                    or citation.get("snippet")
-                    or citation.get("description")
-                    or ""
-                )
-                published_date = (
-                    citation.get("published_date")
-                    or citation.get("publishedDate")
-                    or citation.get("date")
-                )
-                try:
-                    score = float(citation.get("score") or 0.0)
-                except (TypeError, ValueError):
-                    score = 0.0
-                raw_favicon = str(citation.get("favicon") or "")
-            else:
-                continue
-
-            if not (url or title or item_content):
-                continue
-
-            favicon = (
-                raw_favicon or (_favicon_url(url) if include_favicon else "")
-            ) if include_favicon else ""
-            row = {
-                "type": "page",
-                "title": title,
-                "url": url,
-                "content": item_content,
-                "score": score,
-            }
-            if published_date:
-                row["date"] = str(published_date)
-            cleaned_results.append(row)
-            cards.append(
-                result_card(
-                    title=title,
-                    url=url,
-                    favicon=favicon,
-                    snippet=item_content[:SNIPPET_MAX],
-                )
-            )
-
-    if not cleaned_results and not answer_text:
-        raise OpenClawSearchEmptyResultError(EMPTY_RESULTS_MESSAGE)
-
-    artifact: Dict[str, Any] = {
-        "type": "web_search",
-        "query": query,
-        "search_engine": "gemini_grounding",
-        "provider": provider_name,
-        "response_time": round(response_time, 2),
-        "total_results": len(cleaned_results),
-        "results": cards,
-    }
-    if answer_text:
-        artifact["answer"] = answer_text
-    if isinstance(request_id, str) and request_id:
-        artifact["request_id"] = request_id
-
-    return cleaned_results, artifact
 
 
 def _optional_x_bool(name: str, value: Any) -> bool | None:
@@ -732,8 +542,6 @@ def map_x_search_response(
 
 
 __all__ = [
-    "ANSWER_ONLY_HEADING",
-    "ANSWER_WITH_SOURCES_HEADING",
     "EMPTY_GENERATION_MESSAGE",
     "EMPTY_RESULTS_MESSAGE",
     "MAX_X_HANDLES",
@@ -748,18 +556,16 @@ __all__ = [
     "X_RATE_LIMITED_MESSAGE",
     "X_SUMMARY_TRUNCATED_NOTE",
     "X_UNTRUSTED_NOTICE",
-    "_answer_with_sources",
     "_extract_unique_summary_excerpt",
     "_favicon_url",
     "_normalize_handles_param",
     "_optional_x_bool",
-    "_resolve_date_window",
     "_sanitize_generated_summary",
     "_strip_quoted_spans",
     "_x_answer_with_sources",
     "decode_snowflake_date",
     "extract_broker_payload",
-    "map_broker_response",
     "map_x_search_response",
     "unwrap_untrusted_text",
+    "validate_date_format",
 ]

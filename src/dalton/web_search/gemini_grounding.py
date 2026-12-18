@@ -11,26 +11,37 @@ citation list is cut to that size.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 import httpx
-from langchain_core.tools import tool
 
 from src.dalton.web_search.cache import get_cached_search, search_cache_key, store_cached_search
 from src.dalton.web_search.formatting import (
     EMPTY_GENERATION_MESSAGE,
     OpenClawSearchEmptyGenerationError,
-    OpenClawSearchEmptyResultError,
     OpenClawSearchRequestError,
-    _answer_with_sources,
-    _resolve_date_window,
-    map_broker_response,
+    _favicon_url,
+    unwrap_untrusted_text,
 )
 from src.dalton.web_search.redirects import resolve_grounding_redirects
+from src.tools.web.providers._shared import (
+    http_status_error,
+    missing_key_error,
+    site_operators,
+    time_range_to_start_date,
+    today,
+)
+from src.tools.web.types import (
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
+    WebError,
+    WebErrorType,
+    WebToolError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +60,17 @@ _MODEL_RE_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567
 
 class GroundingUnavailable(Exception):
     """The Gemini call cannot be completed. The message is safe to show."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: Optional[int] = None,
+        missing_key: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+        self.missing_key = missing_key
 
 
 def _default_gemini_search_model() -> str:
@@ -189,40 +211,27 @@ def ordered_citations(metadata: Mapping[str, Any], *, limit: int) -> List[Dict[s
     return citations
 
 
-def to_broker_payload(
+def parse_grounding_payload(
     payload: Mapping[str, Any],
     *,
-    query: str,
     limit: int,
 ) -> Dict[str, Any]:
-    """Turn one ``generateContent`` body into the shape ``map_broker_response`` reads.
+    """Extract normalized ``answer``, ``citations``, and ``request_id`` from ``generateContent``.
 
-    No grounding metadata and no text is an empty generation (the caller
-    retries once). Metadata with nothing citable and no text falls through
-    to the mapper's empty-result error. Cards come from the grounding chunks.
+    No grounding metadata and no text is an empty generation (the caller retries once).
     """
-    text = candidate_text(payload)
+    text = unwrap_untrusted_text(candidate_text(payload))
     meta = _candidate(payload).get("groundingMetadata")
     has_meta = isinstance(meta, Mapping)
     if not has_meta and not text:
         raise OpenClawSearchEmptyGenerationError(EMPTY_GENERATION_MESSAGE)
 
     citations = ordered_citations(meta, limit=limit) if has_meta else []
-    inner: Dict[str, Any] = {
-        "provider": PROVIDER_NAME,
-        "query": query,
-        "answer": text,
-        "citations": citations,
-    }
-    envelope: Dict[str, Any] = {
-        "ok": True,
-        "provider": PROVIDER_NAME,
-        "result": {"content": [{"type": "text", "text": json.dumps(inner)}]},
-    }
+    out: Dict[str, Any] = {"answer": text, "citations": citations}
     response_id = payload.get("responseId")
     if isinstance(response_id, str) and response_id.strip():
-        envelope["providerRequestId"] = response_id.strip()
-    return envelope
+        out["request_id"] = response_id.strip()
+    return out
 
 
 def _raise_for_status(status: int, body: Any) -> None:
@@ -234,11 +243,13 @@ def _raise_for_status(status: int, body: Any) -> None:
             "Search failed: 参数错误 (HTTP 400)",
             code="INVALID_REQUEST",
         )
-    raise GroundingUnavailable(f"{UNAVAILABLE_MESSAGE} (HTTP {status})")
+    raise GroundingUnavailable(f"{UNAVAILABLE_MESSAGE} (HTTP {status})", http_status=status)
 
 
 class GeminiGroundingClient:
     """One ``generateContent`` call with Google Search grounding."""
+
+    model: str = ""
 
     def __init__(
         self,
@@ -273,9 +284,9 @@ class GeminiGroundingClient:
         date_after: Optional[str] = None,
         date_before: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """POST one grounded generation and return a broker-shaped payload."""
+        """POST one grounded generation and return ``{answer, citations, request_id?}``."""
         if not self._api_key.strip():
-            raise GroundingUnavailable(UNAVAILABLE_MESSAGE)
+            raise GroundingUnavailable("GEMINI_API_KEY is not set", missing_key=True)
         count = clamp_result_count(max_results)
         sent = augment_query(
             query, count=count, date_after=date_after, date_before=date_before
@@ -305,7 +316,7 @@ class GeminiGroundingClient:
                 _raise_for_status(status, parsed)
             if not isinstance(parsed, Mapping):
                 raise GroundingUnavailable(UNAVAILABLE_MESSAGE)
-            return to_broker_payload(parsed, query=query, limit=count)
+            return parse_grounding_payload(parsed, limit=count)
         except (OpenClawSearchRequestError, OpenClawSearchEmptyGenerationError, GroundingUnavailable):
             raise
         except httpx.HTTPError:
@@ -321,160 +332,215 @@ class GeminiGroundingClient:
             )
 
 
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-    include_favicon: bool = True,
-    client: Optional[GeminiGroundingClient] = None,
-    redirect_transport: Any = None,
-    **_unused_kwargs: Any,
-):
-    """Build a per-request Gemini grounding ``web_search`` tool."""
-    count = clamp_result_count(max_results)
+def _build_search_response(
+    citations: List[Dict[str, Any]],
+    meta: Mapping[str, Any],
+    *,
+    soft_date_hint: bool = False,
+) -> SearchResponse:
+    """Build an upstream ``SearchResponse`` directly from Gemini grounding output."""
+    results = tuple(
+        SearchResult(
+            title=unwrap_untrusted_text(str(row.get("title") or "")),
+            url=url,
+            content=unwrap_untrusted_text(str(row.get("content") or row.get("snippet") or "")),
+            published_date=(
+                str(published)
+                if (published := row.get("published_date") or row.get("date"))
+                else None
+            ),
+            favicon=_favicon_url(url) or None,
+        )
+        for row in citations
+        if (url := unwrap_untrusted_text(str(row.get("url") or "")))
+    )
+    answer = unwrap_untrusted_text(str(meta.get("answer") or ""))
+    extras: Tuple[Dict[str, Any], ...] = ()
+    if answer:
+        extras = (
+            {
+                "type": "answer_box",
+                "title": ANSWER_WITH_SOURCES_HEADING if results else ANSWER_ONLY_HEADING,
+                "content": answer,
+            },
+        )
+    ui: Dict[str, Any] = {"provider": PROVIDER_NAME}
+    if answer:
+        ui["answer"] = answer
+    request_id = meta.get("request_id")
+    if isinstance(request_id, str) and request_id:
+        ui["request_id"] = request_id
+    notes: Tuple[str, ...] = (
+        ("Date bounds are a soft preference for Gemini Grounding; verify publication dates on source pages.",)
+        if soft_date_hint
+        else ()
+    )
+    return SearchResponse(
+        results=results,
+        provider=SEARCH_ENGINE,
+        extras=extras,
+        ui=ui,
+        notes=notes,
+        billed=bool(results or extras),
+    )
 
-    def _client() -> GeminiGroundingClient:
-        if client is not None:
-            return client
+
+class GeminiGroundingSearchAdapter:
+    """Upstream ``SearchAdapter`` implementation over Gemini Google Search grounding."""
+
+    name = SEARCH_ENGINE
+    supports = frozenset({
+        "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains",
+    })
+    finest_window: Literal["h", "d"] = "d"
+    date_zone = None
+
+    def __init__(
+        self,
+        *,
+        client: Optional[GeminiGroundingClient] = None,
+        redirect_transport: Any = None,
+    ) -> None:
+        self._client = client
+        self._redirect_transport = redirect_transport
+
+    def _get_client(self) -> GeminiGroundingClient:
+        if self._client is not None:
+            return self._client
         return GeminiGroundingClient()
 
-    @tool(response_format="content_and_artifact")
-    async def web_search(
-        query: str,
-        time_range: Optional[Literal["day", "week", "month", "year", "d", "w", "m", "y"]] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        topic: Optional[Literal["general", "news", "finance"]] = "general",
-    ) -> Tuple[Union[List[Dict[str, Any]], str], Dict[str, Any]]:
-        """Search the web for current information, news, and facts.
+    async def search(
+        self, req: SearchRequest, native_params: Dict[str, Any]
+    ) -> SearchResponse:
+        _ = native_params
+        count = clamp_result_count(req.max_results)
+        # Upstream build_request already validated and normalized dates/time_range.
+        date_after = req.start_date or time_range_to_start_date(req.time_range, fmt="%Y-%m-%d")
+        date_before = req.end_date or (today() if date_after else None)
+        sites = site_operators(req.include_domains, req.exclude_domains)
+        effective_query = f"{req.query} {sites}" if sites else req.query
+        soft_date_hint = bool(date_after or date_before)
 
-        Use when you need to:
-        - Find recent news or current events
-        - Look up facts, statistics, or real-time data
-        - Research topics beyond your knowledge cutoff
-        - Verify or update information
+        api = self._get_client()
+        model_name = api.model if isinstance(api.model, str) and api.model else configured_gemini_search_model()
+        cache_key = search_cache_key(
+            SEARCH_ENGINE,
+            {
+                "v": 3,
+                "model": model_name,
+                "query": effective_query,
+                "count": count,
+                "date_after": date_after,
+                "date_before": date_before,
+            },
+        )
+        cached = await get_cached_search(cache_key)
+        if cached is not None and isinstance(cached[0], list):
+            logger.info(
+                "web search provider=%s model=%s status=hit elapsed_ms=0",
+                PROVIDER_NAME,
+                model_name,
+            )
+            return _build_search_response(
+                cached[0], cached[1], soft_date_hint=soft_date_hint
+            )
 
-        Args:
-            query: Search query to look up. Pass preferred dates via `start_date`/`end_date` rather than putting dates in `query`.
-            time_range: Preferred recency hint - 'day'/'d' (24h), 'week'/'w' (7d),
-                'month'/'m' (30d), 'year'/'y' (365d).
-                Ignored if start_date or end_date is provided.
-            start_date: Preferred start date (YYYY-MM-DD); soft hint, not a strict filter.
-                Overrides time_range.
-            end_date: Preferred end date (YYYY-MM-DD); soft hint, not a strict filter.
-                Overrides time_range.
-            topic: Search topic - 'general' (default), 'news', or 'finance'
-                （该搜索不区分 topic，忽略该参数）
+        async def _once() -> Dict[str, Any]:
+            return await api.raw_results(
+                query=effective_query,
+                max_results=count,
+                date_after=date_after,
+                date_before=date_before,
+            )
 
-        Returns:
-            A ranked list of sources (titles, snippets, URLs) or a synthesized answer with source links — not full page text.
-
-        Verify each source's publication date on the original page or video before citing it in a report, and mark the date as unverified if it cannot be confirmed. Use a synthesized answer only to locate verifiable source links.
-        """
-        _ = (verbose, topic)
         try:
-            date_after, date_before = _resolve_date_window(
-                time_range=time_range,
-                default_time_range=default_time_range,
-                start_date=start_date,
-                end_date=end_date,
-                provider="gemini",
-            )
-            api = _client()
-            cache_key = search_cache_key(
-                SEARCH_ENGINE,
-                {
-                    "model": api.model,
-                    "query": query,
-                    "count": count,
-                    "date_after": date_after,
-                    "date_before": date_before,
-                    "include_favicon": include_favicon,
-                },
-            )
-            cached = await get_cached_search(cache_key)
-            if cached is not None:
-                logger.info(
-                    "web search provider=%s model=%s status=hit elapsed_ms=0",
-                    PROVIDER_NAME,
-                    api.model,
-                )
-                return cached
-
-            async def _once() -> Dict[str, Any]:
-                return await api.raw_results(
-                    query=query,
-                    max_results=count,
-                    date_after=date_after,
-                    date_before=date_before,
-                )
-
-            started = time.monotonic()
             try:
                 raw = await _once()
             except OpenClawSearchEmptyGenerationError:
                 logger.warning("gemini grounding empty generation; retrying once")
                 raw = await _once()
-            elapsed = time.monotonic() - started
-            cleaned, artifact = map_broker_response(
-                raw,
-                query=query,
-                response_time=elapsed,
-                include_favicon=include_favicon,
-            )
-            artifact["search_engine"] = SEARCH_ENGINE
-            artifact["provider"] = PROVIDER_NAME
-            await resolve_grounding_redirects(
-                cleaned,
-                artifact.get("results") or [],
-                transport=redirect_transport,
-            )
-            if artifact.get("answer"):
-                content: Union[List[Dict[str, Any]], str] = _answer_with_sources(
-                    artifact["answer"],
-                    cleaned,
-                    only_heading=ANSWER_ONLY_HEADING,
-                    with_sources_heading=ANSWER_WITH_SOURCES_HEADING,
+            raw_citations = raw.get("citations")
+            citations: List[Dict[str, Any]] = [
+                dict(item) for item in raw_citations if isinstance(item, Mapping)
+            ] if isinstance(raw_citations, list) else []
+            answer = unwrap_untrusted_text(str(raw.get("answer") or ""))
+            if not citations and not answer:
+                logger.warning("gemini grounding returned empty results")
+                return SearchResponse(
+                    results=(),
+                    provider=self.name,
+                    ui={"provider": PROVIDER_NAME},
+                    billed=False,
                 )
-            else:
-                content = cleaned
-            await store_cached_search(cache_key, content, artifact)
-            return content, artifact
-        except OpenClawSearchEmptyResultError as exc:
-            error_message = str(exc)
-            logger.warning("gemini grounding returned empty results")
-            return error_message, {"error": error_message, "query": query}
+            await resolve_grounding_redirects(
+                citations,
+                transport=self._redirect_transport,
+            )
+            meta: Dict[str, Any] = {}
+            if answer:
+                meta["answer"] = answer
+            if isinstance(raw.get("request_id"), str) and raw["request_id"]:
+                meta["request_id"] = raw["request_id"]
+            await store_cached_search(cache_key, citations, meta)
+            return _build_search_response(
+                citations, meta, soft_date_hint=soft_date_hint
+            )
         except OpenClawSearchEmptyGenerationError as exc:
-            error_message = str(exc)
             logger.warning("gemini grounding empty generation after retry")
-            return error_message, {
-                "error": error_message,
-                "code": "empty_generation",
-                "query": query,
-            }
+            raise WebToolError(
+                WebError(
+                    type=WebErrorType.EMPTY,
+                    message=str(exc),
+                    native_kind="empty_generation",
+                    retryable=True,
+                )
+            ) from exc
         except OpenClawSearchRequestError as exc:
-            error_message = str(exc)
             logger.warning(
                 "web search provider=%s model=%s status=%s elapsed_ms=0",
                 PROVIDER_NAME,
-                "-",
+                model_name,
                 exc.code,
             )
-            return error_message, {"error": error_message, "code": exc.code, "query": query}
+            if exc.code == "PROVIDER_RATE_LIMITED":
+                raise WebToolError(
+                    WebError(
+                        type=WebErrorType.RATE_LIMITED,
+                        message=str(exc),
+                        http_status=429,
+                    )
+                ) from exc
+            if exc.code == "INVALID_REQUEST":
+                raise WebToolError(
+                    WebError(
+                        type=WebErrorType.PROVIDER_ERROR,
+                        message=str(exc),
+                        http_status=400,
+                    )
+                ) from exc
+            raise WebToolError(
+                WebError(type=WebErrorType.PROVIDER_ERROR, message=str(exc))
+            ) from exc
         except GroundingUnavailable as exc:
-            error_message = str(exc) or UNAVAILABLE_MESSAGE
             logger.error(
                 "web search provider=%s model=%s status=unavailable elapsed_ms=0",
                 PROVIDER_NAME,
-                "-",
+                model_name,
             )
-            return error_message, {"error": error_message, "query": query}
-        except ValueError as exc:
-            error_message = f"Search failed: 参数错误 ({exc})"
-            logger.warning("gemini grounding parameter error")
-            return error_message, {"error": error_message, "query": query}
-        except Exception as exc:
-            logger.error("gemini grounding failed: %s", type(exc).__name__)
-            return UNAVAILABLE_MESSAGE, {"error": UNAVAILABLE_MESSAGE, "query": query}
+            if exc.missing_key:
+                raise WebToolError(missing_key_error(str(exc))) from exc
+            if exc.http_status in (401, 403):
+                raise WebToolError(
+                    http_status_error(exc.http_status, str(exc))
+                ) from exc
+            raise WebToolError(
+                WebError(
+                    type=WebErrorType.PROVIDER_ERROR,
+                    message=str(exc) or UNAVAILABLE_MESSAGE,
+                    http_status=exc.http_status,
+                )
+            ) from exc
 
-    return web_search
+
+search_adapter = GeminiGroundingSearchAdapter()

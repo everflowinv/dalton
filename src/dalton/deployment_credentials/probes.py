@@ -124,6 +124,7 @@ _VENDOR_KEY_PROBE_MAP: dict[str, str] = {
     "exa": "EXA_API_KEY",
     "bocha": "BOCHA_API_KEY",
     "parallel": "PARALLEL_API_KEY",
+    "perplexity": "PERPLEXITY_API_KEY",
     "firecrawl_keys": "FIRECRAWL_API_KEY",
     "daytona": "DAYTONA_API_KEY",
     "e2b": "E2B_API_KEY",
@@ -861,15 +862,19 @@ def _classify_fmp_response(response: httpx.Response) -> ProbeResult:
     )
 
 
-def _classify_bocha_response(response: httpx.Response) -> ProbeResult:
+def _classify_bocha_response(
+    response: httpx.Response,
+    *,
+    out_of_credit: frozenset[int] = frozenset(),
+) -> ProbeResult:
     status = response.status_code
-    if status in (402, 429, 432, 433):
+    if status in (402, 429, 432, 433) or status in out_of_credit:
         return ProbeResult(
             ok=False,
             network_reachable=True,
             credentials_valid=None,
             verdict="rate_limited",
-            detail_code="rate_limited",
+            detail_code="bocha_rate_limited" if status in out_of_credit else "rate_limited",
         )
     if status in (401, 403):
         return ProbeResult(
@@ -942,7 +947,11 @@ def _classify_bocha_response(response: httpx.Response) -> ProbeResult:
     )
 
 
-def _classify_standard_vendor_response(response: httpx.Response) -> ProbeResult:
+def _classify_standard_vendor_response(
+    response: httpx.Response,
+    *,
+    out_of_credit: frozenset[int] = frozenset(),
+) -> ProbeResult:
     status = response.status_code
     if status < 300:
         return ProbeResult(
@@ -952,6 +961,14 @@ def _classify_standard_vendor_response(response: httpx.Response) -> ProbeResult:
             verdict="valid",
             detail_code="vendor_verified",
         )
+    if status in (402, 429, 432, 433) or status in out_of_credit:
+        return ProbeResult(
+            ok=False,
+            network_reachable=True,
+            credentials_valid=None,
+            verdict="rate_limited",
+            detail_code="rate_limited",
+        )
     if status in (401, 403):
         return ProbeResult(
             ok=False,
@@ -959,14 +976,6 @@ def _classify_standard_vendor_response(response: httpx.Response) -> ProbeResult:
             credentials_valid=False,
             verdict="invalid_credentials",
             detail_code="invalid_credentials",
-        )
-    if status in (402, 429, 432, 433):
-        return ProbeResult(
-            ok=False,
-            network_reachable=True,
-            credentials_valid=None,
-            verdict="rate_limited",
-            detail_code="rate_limited",
         )
     if status >= 500:
         return ProbeResult(
@@ -1054,9 +1063,9 @@ async def probe_vendor_key(
     if target == "fmp":
         result = _classify_fmp_response(response)
     elif target == "bocha":
-        result = _classify_bocha_response(response)
+        result = _classify_bocha_response(response, out_of_credit=spec.out_of_credit)
     else:
-        result = _classify_standard_vendor_response(response)
+        result = _classify_standard_vendor_response(response, out_of_credit=spec.out_of_credit)
 
     logger.info(
         "Deployment credential probe finished target=%s verdict=%s detail_code=%s",

@@ -2,11 +2,12 @@ import React, { useState, useRef, useEffect, useEffectEvent, useCallback, useMem
 import { NavigationType, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Info } from 'lucide-react';
+import { Info, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
 // DALTON-HOOK(watchlist): Dalton personal watchlist route & toolbar helpers
 import * as daltonWatchlist from './components/watchlist/marketViewWatchlistHook';
+import { consumeMarketReturnReveal, marketReturnRevealKey } from '@/lib/dalton/marketReturnReveal'; // DALTON-HOOK(watchlist)
 import './MarketView.css';
 import StockHeader from './components/StockHeader';
 import { primaryInterval } from '@/packs/finance/marketLayouts/resolveLayout';
@@ -248,10 +249,18 @@ function MarketViewInner() {
     setQuickQueryPicks(pickQuickQueryIndices());
   }, []);
 
+  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref<boolean>('chatHidden', false) === true);
+  const showChat = useCallback(() => setChatHidden(false), []);
+  const toggleChat = useCallback(() => {
+    setChatHidden(!chatHidden);
+    savePref('chatHidden', !chatHidden);
+  }, [chatHidden]);
+
   // Resizable chat panel
   const [chatPanelWidth, setChatPanelWidth] = useState<number>(() =>
     parseInt(localStorage.getItem('market-chat-width') || '400') || 400
   );
+  const chatPanel = useRef<HTMLDivElement>(null);
   const isDragging = useRef<boolean>(false);
   const dragStartX = useRef<number>(0);
   const dragStartWidth = useRef<number>(0);
@@ -397,6 +406,7 @@ function MarketViewInner() {
 
   // Chat return path — captured from URL (or history entry state in Dalton) when navigating from chat DetailPanel
   const [chatReturnPath, setChatReturnPath] = useState<string | null>(() => openingRoute.returnTo);
+  const handledReturnKeyRef = useRef<string | null>(marketReturnRevealKey(openingRoute.symbol, openingRoute.returnTo)); // DALTON-HOOK(watchlist)
 
   // Handle URL parameters (symbol + returnTo from chat context, and ws when
   // opening a chart layer card from ChatAgent). Preserve
@@ -448,6 +458,7 @@ function MarketViewInner() {
       }
     }
     setChatReturnPath(route.returnTo);
+    if (consumeMarketReturnReveal(handledReturnKeyRef, route.symbol, route.returnTo)) setChatHidden(false); // DALTON-HOOK(watchlist)
     // A comment a phone opened from the chat comes forward on the chart the
     // route lands on, as one the Market chat names does.
     const commentChart = route.commentId ? chartIdFor(route.symbol, route.timeframe) : null;
@@ -740,13 +751,13 @@ function MarketViewInner() {
     daltonWatchlist.syncDaltonMarketSymbolParam(setSearchParams, nextSym, location.state);
   }, [setSearchParams, location.state]);
 
-  // The chart toolbar's own end: the watchlist and holdings, then the company overview.
   const askLayout = useCallback((explore = false) => {
     const prompt = explore ? 'marketView:layouts.explorePrompt'
       : layout ? 'marketView:layouts.refinePrompt' : 'marketView:layouts.askPrompt';
     setPrefillMessage(t(prompt));
-    setChatExpanded(true);
-  }, [layout, t]);
+    if (isMobile) setChatExpanded(true);
+    else showChat();
+  }, [layout, t, isMobile, showChat]);
   const toolbarTrail = useMemo(() => (
     <>
       <LayoutPicker library={layouts} ask={askLayout} />
@@ -759,8 +770,15 @@ function MarketViewInner() {
       >
         <Info size={14} />
       </ChartToolButton>
+      <ChartToolButton
+        onClick={toggleChat}
+        title={chatHidden ? t('marketView:showChat') : t('marketView:hideChat')}
+        aria-expanded={!chatHidden}
+      >
+        {chatHidden ? <PanelRightOpen size={14} /> : <PanelRightClose size={14} />}
+      </ChartToolButton>
     </>
-  ), [layouts, askLayout, selectedStock, handleListPick, toggleOverview, showOverview, t]);
+  ), [layouts, askLayout, selectedStock, handleListPick, toggleOverview, showOverview, toggleChat, chatHidden, t]);
 
   const handleQuickQuery = useCallback((queryText: string) => {
     // A quick query starts a new draft. Only a manual recapture can keep
@@ -784,7 +802,7 @@ function MarketViewInner() {
     e.preventDefault();
     isDragging.current = true;
     dragStartX.current = e.clientX;
-    dragStartWidth.current = chatPanelWidth;
+    dragStartWidth.current = chatPanel.current?.getBoundingClientRect().width ?? chatPanelWidth;
     document.body.classList.add('col-resizing');
   }, [chatPanelWidth]);
 
@@ -986,10 +1004,13 @@ function MarketViewInner() {
                 </ArtifactCommentSendContext>
               </div>
             </div>
-            <div className="market-resize-handle" onMouseDown={handleDragStart} />
-            <div className="market-right-panel" style={{ width: chatPanelWidth }}>
+            {!chatHidden && <div className="market-resize-handle" onMouseDown={handleDragStart} />}
+            {/* Keep the draft and any live reply mounted while the chart fills the row. */}
+            <div ref={chatPanel} className="market-right-panel" hidden={chatHidden} style={{ width: chatPanelWidth }}>
               <div className="market-right-panel-inner">
                 <MarketChatPanel
+                  hidden={chatHidden}
+                  onShowChat={showChat}
                   readLayout={readLayout}
                   symbol={selectedStock}
                   interval={visibleInterval}

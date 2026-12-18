@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react';
-import type { OnboardingSetupOn } from '@/api/onboarding';
-import { Navigate, useNavigate } from 'react-router';
+import { useId, useState } from 'react';
+import { isDesktopShell } from '@/lib/desktop';
+import { Navigate } from 'react-router';
 // DALTON-HOOK(dalton-setup): Mac handoff is disabled in Dalton builds
 import { isDaltonBuild } from '@/config/brand';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { useUser } from '@/hooks/useUser';
 import { ArtFrame } from '@/pages/ChatAgent/components/machineArt/ArtFrame';
 import { MachineArt } from '@/pages/ChatAgent/components/machineArt/MachineArt';
+import { setupFinished } from '../answers/setupSteps';
 import { SetupFooter } from '../SetupFooter';
 import { Group } from '@/components/modelAccess/parts';
 import { AccessRow } from '@/components/modelAccess/AccessRow';
@@ -21,8 +22,6 @@ import { useSetupFacts } from '../answers/useSetupFacts';
 import { ProgressList, ProgressStep } from '../answers/ProgressSteps';
 
 const T = 'setup:mac';
-/** How often the tab reads the record while the app has setup. */
-const POLL_MS = 3000;
 
 /**
  * /setup/mac, in a browser: setup continues in the Mac app, which pairs the
@@ -34,89 +33,75 @@ const POLL_MS = 3000;
  * tab saw of the app are the account's, so another account signing in here
  * starts the page over.
  */
-export default function MacHandoffStep() {
+export default function MacHandoffStep({ inPlace = false }: { inPlace?: boolean }) {
   const { user } = useUser();
+  const setup = useSetupFacts();
   // DALTON-HOOK(dalton-setup): redirect Mac handoff step out in Dalton builds
-  if (isDaltonBuild) return <Navigate to="/setup" replace />;
-  return <MacHandoff key={user?.user_id ?? ''} />;
+  if (isDaltonBuild || isDesktopShell()) return <Navigate to="/setup" replace />;
+  return <MacHandoff key={user?.user_id ?? ''} inPlace={inPlace} email={user?.email} setup={setup} />;
 }
 
-function MacHandoff() {
+function MacHandoff({ inPlace, email, setup }: {
+  inPlace: boolean;
+  email?: string | null;
+  setup: ReturnType<typeof useSetupFacts>;
+}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const headingId = useId();
-  const { user } = useUser();
-  const setup = useSetupFacts({ refetchInterval: POLL_MS });
   const { update, isUpdating } = useOnboardingProgress();
-  const [waiting, setWaiting] = useState(false);
+  const [action, setAction] = useState<'download' | 'back' | 'continue' | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const progress = setup.progress;
   const setupOn = progress?.setup_on ?? null;
 
-  // The app handing setup back ("I'll finish in the browser") is setup_on
-  // moving to browser once it read as the Mac's (mac_pending, the tab's own
-  // Get the Mac app included, or app): the app's continue prompt can hand it
-  // straight back from mac_pending. Only the tab's own browser write is no
-  // hand-back; "Continue here instead" says so with `continued`. Either way
-  // the effect alone navigates, once, to where setup resumes.
-  const [written, setWritten] = useState<OnboardingSetupOn | null>(null);
+  // A poll can see the browser's own Back write before its response.
+  // Let that choice take precedence over automatic hand-back.
+  const appHas = setupOn === 'app' || setupOn === 'mac_pending';
   const [sawApp, setSawApp] = useState(false);
-  if (!sawApp && (setupOn === 'app' || setupOn === 'mac_pending')) setSawApp(true);
-  const [continued, setContinued] = useState(false);
-  const handedBack = continued || (sawApp && setupOn === 'browser' && written !== 'browser');
-  const done = !!progress?.setup_completed_at;
-  useEffect(() => {
-    if (done) navigate('/chat', { replace: true });
-    else if (handedBack && setup.nextPath) navigate(setup.nextPath, { replace: true });
-  }, [done, handedBack, setup.nextPath, navigate]);
+  if (appHas && !sawApp) setSawApp(true);
+  if (!progress) return <StepLoading />;
+  if (setupFinished(progress)) return <Navigate to="/chat" replace />;
+  const handedBack = sawApp && setupOn === 'browser';
+  if (handedBack && isUpdating) return <StepLoading />;
+  if (!inPlace) {
+    if (action === 'back') return <Navigate to="/setup/computer" />;
+    if (action === 'continue' || handedBack) {
+      return <Navigate to={setup.nextPath ?? '/setup'} replace />;
+    }
+  }
 
-  const state = setupOn === 'app' ? 'moved' : waiting || setupOn === 'mac_pending' ? 'waiting' : 'get';
+  const state = setupOn === 'app' ? 'moved' : action === 'download' || setupOn === 'mac_pending' ? 'waiting' : 'get';
   const mac = [...setup.ownComputers]
     .filter((c) => c.ssh?.helper)
     .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0] ?? null;
 
-  const write = async (patch: { setup_on: 'mac_pending' | 'browser' }) => {
+  const choose = async (next: 'download' | 'back' | 'continue') => {
     setSaveFailed(false);
-    // Before the write, since a poll may see it land first; a refused one is
-    // not this tab's, so a later move to browser stays the app's hand-back.
-    const before = written;
-    setWritten(patch.setup_on);
+    if (next === 'download') {
+      if (!DESKTOP_DOWNLOAD_URL) return;
+      window.open(DESKTOP_DOWNLOAD_URL, '_blank', 'noopener,noreferrer');
+    }
+    if (next === 'back' && !appHas && action !== 'download') {
+      setAction('back');
+      return;
+    }
     try {
-      await update(patch);
-      return true;
+      await update({ setup_on: next === 'download' ? 'mac_pending' : 'browser' });
+      setAction(next);
     } catch {
-      setWritten(before);
       setSaveFailed(true);
-      return false;
     }
   };
-  const getApp = () => {
-    if (!DESKTOP_DOWNLOAD_URL) return;
-    window.open(DESKTOP_DOWNLOAD_URL, '_blank', 'noopener,noreferrer');
-    setWaiting(true);
-    // A write refused leaves setup the browser's: the way to get the app stays.
-    void write({ setup_on: 'mac_pending' }).then((ok) => { if (!ok) setWaiting(false); });
-  };
-  const continueHere = async () => {
-    if (await write({ setup_on: 'browser' })) setContinued(true);
-  };
-  // Back to this tab's computer step takes setup back from the app first,
-  // so the two never drive it at once; a refused write stays here and says so.
-  const back = async () => {
-    const macHas = setupOn === 'app' || setupOn === 'mac_pending' || written === 'mac_pending';
-    if (macHas && !(await write({ setup_on: 'browser' }))) return;
-    navigate('/setup/computer');
-  };
-
-  if (!progress) return <StepLoading />;
+  // The app owner alone tells us nothing about the desktop OS.
+  const appOnly = state === 'moved' && !mac && progress.this_mac !== 'paired';
 
   return (
     <div data-testid={`mac-handoff-${state}`}>
-      <StepKicker>{t(`${T}.kicker`)}</StepKicker>
+      {!appOnly && <StepKicker>{t(`${T}.kicker`)}</StepKicker>}
       <WizardStepHeader
         titleId={headingId}
-        title={t(`${T}.${state}.title`)}
-        helper={state === 'moved'
+        title={t(appOnly ? `${T}.moved.open` : `${T}.${state}.title`)}
+        helper={appOnly ? t(`${T}.moved.appNote`) : state === 'moved'
           ? (mac ? t(`${T}.moved.lead`, { name: mac.name }) : t(`${T}.moved.leadUnnamed`))
           : t(`${T}.${state}.lead`)}
       />
@@ -125,13 +110,13 @@ function MacHandoff() {
         <ProgressList>
           <ProgressStep n={1} state="active" title={t(`${T}.get.step1`)}>
             {DESKTOP_DOWNLOAD_URL && (
-              <Button type="button" size="sm" onClick={getApp} disabled={isUpdating} className="gap-1.5 self-start">
+              <Button type="button" size="sm" onClick={() => void choose('download')} disabled={isUpdating} className="gap-1.5 self-start">
                 {t(`${T}.get.download`)}
                 <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
               </Button>
             )}
           </ProgressStep>
-          <ProgressStep n={2} state="todo" title={user?.email ? t(`${T}.get.step2`, { email: user.email }) : t(`${T}.get.step2Unnamed`)} />
+          <ProgressStep n={2} state="todo" title={email ? t(`${T}.get.step2`, { email }) : t(`${T}.get.step2Unnamed`)} />
           <ProgressStep n={3} state="todo" title={t(`${T}.get.step3`)} />
         </ProgressList>
       )}
@@ -148,7 +133,7 @@ function MacHandoff() {
         </>
       )}
 
-      {state === 'moved' && (
+      {state === 'moved' && !appOnly && (
         <>
           <Group>
             <AccessRow
@@ -166,8 +151,10 @@ function MacHandoff() {
 
       {saveFailed && <StepError>{t('setup:answers.saveFailed')}</StepError>}
       <SetupFooter
-        back={{ label: t('setup:back'), onClick: () => void back(), disabled: isUpdating }}
-        skip={{ label: t(`${T}.continueHere`), onClick: () => void continueHere(), disabled: isUpdating }}
+        back={!inPlace && setup.answers?.runsOn === 'own_computer'
+          ? { label: t('setup:back'), onClick: () => void choose('back'), disabled: isUpdating }
+          : null}
+        skip={{ label: t(`${T}.continueHere`), onClick: () => void choose('continue'), disabled: isUpdating }}
       />
     </div>
   );

@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -29,6 +28,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
+from harness.core.mcp_schema import MCPToolInfo
 from harness.core.project_context import ProjectContext
 from harness.core.sandbox import assets
 from harness.core.sandbox.jobs import runner as jobs_runner
@@ -46,7 +46,12 @@ DIR = "msft-a1b2"
 WORKSPACE = "ws-msft"
 TOOLS = {
     "researchdata": [
-        SimpleNamespace(name="list_filings", input_schema={"type": "object"})
+        MCPToolInfo(
+            name="list_filings",
+            description="List recent filings.",
+            input_schema={"type": "object"},
+            server_name="researchdata",
+        )
     ]
 }
 
@@ -394,7 +399,14 @@ class TestWrapperImportHint:
         now holds only sibling B's websearch — the hint still fires."""
         sandbox_with_runtime.mcp_registry.get_all_tools = MagicMock(
             return_value={
-                "websearch": [SimpleNamespace(name="search", input_schema={})]
+                "websearch": [
+                    MCPToolInfo(
+                        name="search",
+                        description="Search the web.",
+                        input_schema={},
+                        server_name="websearch",
+                    )
+                ]
             }
         )
         failed = dataclasses.replace(
@@ -419,7 +431,14 @@ class TestWrapperImportHint:
         not."""
         sandbox_with_runtime.mcp_registry.get_all_tools = MagicMock(
             return_value={
-                "websearch": [SimpleNamespace(name="search", input_schema={})]
+                "websearch": [
+                    MCPToolInfo(
+                        name="search",
+                        description="Search the web.",
+                        input_schema={},
+                        server_name="websearch",
+                    )
+                ]
             }
         )
         failed = dataclasses.replace(

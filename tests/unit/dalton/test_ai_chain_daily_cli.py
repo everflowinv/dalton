@@ -115,9 +115,9 @@ def test_plan_derives_queries_from_universe_and_uses_serper_and_x_bounds(tmp_pat
     assert "fallback" not in q["x"]
     assert q["x"]["supplement"] == {"tool": "x_search", "from_date": "2026-12-09", "to_date": "2026-12-10"}
 
-    # WebSearch uses Serper search_type="news" and omits ignored `topic`.
-    assert q["web_news"]["search_type"] == "news"
-    assert "topic" not in q["web_news"]
+    # WebSearch uses unified topic="news" instead of removed search_type.
+    assert q["web_news"]["topic"] == "news"
+    assert "search_type" not in q["web_news"]
 
     # Price fetches >= 90 trading days (6mo) and uses yf_market earnings calendar.
     assert q["price"]["history_period"] == "6mo"

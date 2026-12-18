@@ -3651,8 +3651,7 @@ class TestUpstreamResearchSkillsGate:
         sandbox._start_internal_mcp_servers = create_autospec(sandbox._start_internal_mcp_servers, return_value=None)
         sandbox._write_unified_manifest = create_autospec(sandbox._write_unified_manifest, return_value=None)
         sandbox._cleanup_legacy_manifests = create_autospec(sandbox._cleanup_legacy_manifests, return_value=None)
-        sandbox._upload_mcp_server_files_impl = create_autospec(sandbox._upload_mcp_server_files_impl, return_value=set())
-        sandbox._prune_mcp_server_files = create_autospec(sandbox._prune_mcp_server_files, return_value=None)
+        sandbox.adownload_file_bytes = create_autospec(sandbox.adownload_file_bytes, return_value=None)
         sandbox._upload_internal_packages = create_autospec(sandbox._upload_internal_packages, return_value=None)
         sandbox._download_skills_lock = create_autospec(
             sandbox._download_skills_lock,

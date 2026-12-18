@@ -36,6 +36,7 @@ import {
   setComputerAlwaysOn,
   setComputerFilesBackup,
   setComputerSpec,
+  // DALTON-HOOK(cos-settings-tools): whole-computer archive goes through ComputerArchiveModal
   startComputer,
   stopComputer,
 } from '../utils/api';
@@ -59,7 +60,7 @@ import {
 import { isMoveShown, seedWorkspaceMove, waitForMoveEnd, watchMove, WORKSPACE_MOVE_POLL_MS } from './useWorkspaceMove';
 import { forgetDeletedWorkspace, invalidateWorkspaceMembership } from './workspaceRowActions';
 
-export type PowerAction = 'start' | 'stop';
+export type PowerAction = 'start' | 'stop'; // DALTON-HOOK(cos-settings-tools)
 
 export interface RemoveComputerVariables {
   computerId: string;
@@ -285,6 +286,7 @@ function usePowerMutation() {
   const queryClient = useQueryClient();
   // Start is lazy: the 202 says 'starting' and the status stream reports the rest.
   return useMutation({
+    // DALTON-HOOK(cos-settings-tools): whole-computer archive goes through ComputerArchiveModal
     mutationFn: ({ computerId, action }: { computerId: string; action: PowerAction }) =>
       action === 'start' ? startComputer(computerId, { lazy: true }) : stopComputer(computerId),
     onSuccess: (res) => {

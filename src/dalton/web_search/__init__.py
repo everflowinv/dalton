@@ -1,8 +1,6 @@
 """Dalton web and X search formatting and provider helpers."""
 
 from src.dalton.web_search.formatting import (
-    ANSWER_ONLY_HEADING,
-    ANSWER_WITH_SOURCES_HEADING,
     EMPTY_GENERATION_MESSAGE,
     EMPTY_RESULTS_MESSAGE,
     MAX_X_HANDLES,
@@ -19,14 +17,11 @@ from src.dalton.web_search.formatting import (
     X_UNTRUSTED_NOTICE,
     decode_snowflake_date,
     extract_broker_payload,
-    map_broker_response,
     map_x_search_response,
     unwrap_untrusted_text,
 )
 
 __all__ = [
-    "ANSWER_ONLY_HEADING",
-    "ANSWER_WITH_SOURCES_HEADING",
     "EMPTY_GENERATION_MESSAGE",
     "EMPTY_RESULTS_MESSAGE",
     "MAX_X_HANDLES",
@@ -43,7 +38,6 @@ __all__ = [
     "X_UNTRUSTED_NOTICE",
     "decode_snowflake_date",
     "extract_broker_payload",
-    "map_broker_response",
     "map_x_search_response",
     "unwrap_untrusted_text",
 ]

@@ -93,10 +93,10 @@ x_search(query=QUERY, from_date=START_DATE, to_date=END_DATE)
 
 ### 2d. 公开新闻（`WebSearch`）
 
-按 `queries.web_news` 调用默认 Serper 新闻检索（省略 `topic` 参数）：
+按 `queries.web_news` 调用默认新闻检索：
 
 ```python
-WebSearch(query=QUERY, search_type="news", start_date=START_DATE, end_date=END_DATE)
+WebSearch(query=QUERY, topic="news", start_date=START_DATE, end_date=END_DATE)
 ```
 
 收录逐条可核查来源的标题与 `https://` 链接，核对发布时间后写入 `published_at`；`source` 写 `"web_news"`，`source_id` 写规范化 URL 或文章唯一编号。

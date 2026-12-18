@@ -9,8 +9,8 @@ import pytest
 from edgar import Company, Filing, Filings
 from edgar.attachments import Attachment
 
+from harness.core.mcp_schema import parse_tool_description
 from plugins.dalton_sec import dalton_sec_mcp_server as ds
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
 
 
 def _wire_fake_filing(
@@ -291,6 +291,6 @@ class TestGetFilingAttachmentsFormat:
         assert "table" in doc.lower()
         assert "format:" in doc
         assert len(doc) <= 920
-        return_type, return_desc = ToolFunctionGenerator()._extract_return_info(doc)
-        assert return_type == "dict"
-        assert return_desc != "Tool execution result"
+        docs = parse_tool_description(doc)
+        assert docs.return_type == "dict"
+        assert docs.returns

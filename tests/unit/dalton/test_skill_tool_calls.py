@@ -14,7 +14,6 @@ from unittest.mock import create_autospec
 import pytest
 
 from src.dalton.tools import build_dalton_tools
-from src.dalton.web_search.gemini_grounding import build_web_search_tool
 from src.dalton.web_search.x_search_direct import build_direct_x_search_tool
 from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
 
@@ -154,18 +153,14 @@ def build_tool_signature_registry(*, is_automation_turn: bool = False) -> dict[s
         registry.setdefault(t.name, set()).update(fields)
 
     # 4. Direct web tools (`WebSearch` / legacy `web_search`, `x_search`, `WebFetch`)
-    from src.dalton.web_search.serper_dated import (
-        build_web_search_tool as build_serper_web_search_tool,
-    )
     from src.tools.web.fetch import web_fetch_tool
+    from src.tools.web.search import get_web_search_tool
 
-    web_search_tool = build_web_search_tool()
-    serper_search_tool = build_serper_web_search_tool()
-    for t in (web_search_tool, serper_search_tool, build_direct_x_search_tool(), web_fetch_tool):
+    web_search_tool = get_web_search_tool(max_search_results=10, provider="serper")
+    for t in (web_search_tool, build_direct_x_search_tool(), web_fetch_tool):
         fields = set(t.args_schema.model_fields.keys()) if t.args_schema else set()
         registry.setdefault(t.name, set()).update(fields)
-    # Runtime registers `web_search` under the public tool name `WebSearch` (src/tools/web/search.py:99).
-    registry["WebSearch"] = set(registry["web_search"])
+    registry["web_search"] = set(registry["WebSearch"])
 
     # 4b. Direct market tools (`get_market_overview` etc. in src/tools/market_data/tool.py)
     from langchain_core.tools import BaseTool

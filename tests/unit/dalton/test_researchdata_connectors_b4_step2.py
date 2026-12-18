@@ -1448,14 +1448,18 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
     import os
     import subprocess
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
 
     from harness.core.mcp_registry import MCPRegistry
     from harness.core.paths import SandboxLayout
+    import io
+    import tarfile
+
+    from harness.core.mcp_schema import MCPToolInfo
     from harness.core.project_context import ProjectContext
     from harness.core.sandbox import assets as assets_mod
     from harness.core.sandbox import tool_overlay as overlay_mod
     from harness.core.sandbox.asset_installer import AssetInstaller
+    from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
     from harness.core.sandbox.sandbox import Sandbox
     from harness.core.tool_generator import ToolFunctionGenerator
 
@@ -1466,6 +1470,7 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
         sb._work_dir = "/workspace"
         sb.layout = SandboxLayout(sb._work_dir)
         sb.asset_installer = AssetInstaller()
+        sb.runtime = create_autospec(SandboxRuntime, instance=True)
         sb.config = SimpleNamespace(
             mcp=SimpleNamespace(
                 servers=[
@@ -1481,7 +1486,7 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
             )
         )
         sb._builtin_servers.return_value = sb.config.mcp.servers
-        sb.runtime = SimpleNamespace(upload_files=AsyncMock(), exec=AsyncMock())
+        sb.adownload_file_bytes.return_value = None
         tool_gen = create_autospec(ToolFunctionGenerator, instance=True)
         tool_gen.compose_mcp_client_code.return_value = ""
         tool_gen.generate_client_config.return_value = {
@@ -1494,24 +1499,28 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
         tool_gen.generate_tool_module.return_value = ""
         tool_gen.generate_tool_documentation.return_value = ""
         sb.tool_generator = tool_gen
-        sb._upload_files_call = AsyncMock()
-        sb._exec_call = AsyncMock(
-            return_value=SimpleNamespace(
-                stdout=json.dumps(
-                    {
-                        "status": "ok",
-                        "unionVersion": 1,
-                        "configVersion": 1,
-                        "unionServers": ["dalton_alphaengine"],
-                    }
-                ),
-                stderr="",
-                exit_code=0,
-            )
+        sb._exec_call.return_value = ExecResult(
+            stdout=json.dumps(
+                {
+                    "status": "ok",
+                    "unionVersion": 1,
+                    "configVersion": 1,
+                    "unionServers": ["dalton_alphaengine"],
+                }
+            ),
+            stderr="",
+            exit_code=0,
         )
         reg = create_autospec(MCPRegistry, instance=True)
         reg.get_all_tools.return_value = {
-            "dalton_alphaengine": [SimpleNamespace(name="search_library", input_schema={})]
+            "dalton_alphaengine": [
+                MCPToolInfo(
+                    name="search_library",
+                    description="Search library.",
+                    input_schema={},
+                    server_name="dalton_alphaengine",
+                )
+            ]
         }
         reg.failed_builtin_remote = {}
         await overlay_mod.install_tool_modules(
@@ -1519,8 +1528,11 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
             project=ProjectContext("ws-1", "proj-1"),
             mcp_registry=reg,
         )
-        uploads = sb._upload_files_call.await_args_list[0].args[0]
-        union_args = json.loads(next(body for body, path in uploads if ".union_args." in path))
+        archive = sb._upload_call.await_args_list[0].args[0]
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+            index_fp = tar.extractfile("index.json")
+            assert index_fp is not None
+            union_args = json.loads(index_fp.read().decode("utf-8"))["args"]
         assert union_args["wsConfig"]["dalton_profile"] == exp_profile
         assert "dalton_cutover_state" not in union_args["wsConfig"]
 

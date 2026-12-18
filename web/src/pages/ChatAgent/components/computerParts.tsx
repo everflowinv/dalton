@@ -56,6 +56,7 @@ export interface MachineActions {
   filesBackupBusy: boolean;
   setFilesBackup: (enabled: boolean) => void;
   remove: () => void;
+  archive?: () => void; // DALTON-HOOK(cos-settings-tools)
   /** Set it up again on its machine, after a start that failed on its folder. */
   reinstall: () => void;
   /** Pair its machine again, after a start that could not reach or log in to it. */
@@ -154,10 +155,9 @@ interface ComputerNotesProps {
   /**
    * `card`: only the most pressing note, for a card's fixed slot, which holds
    * one at a fixed height so a change of state never resizes it. `details`:
-   * every note, with how a machine of the user's own is connected and what
-   * being primary means, where there is room for them.
+   * every note, including connection details. The overview keeps alerts.
    */
-  variant: 'card' | 'details';
+  variant: 'card' | 'details' | 'overview';
   /** Ids the preparing note, for a control it explains. */
   prepareHintId?: string;
   /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
@@ -246,7 +246,7 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
       </p>,
     );
   }
-  if (!details) {
+  if (variant === 'card') {
     // The card's slot says the connection by its badge alone, so of the
     // connection's notes it holds only a helper that keeps restarting, and
     // that only when nothing more pressing is said there. An outdated helper
@@ -257,14 +257,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
   return (
     <>
       {notes}
-      {!settingUpPython && <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake} />}
+      {!settingUpPython && (
+        <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake}
+          alertsOnly={!details && computer.status === 'running'} />
+      )}
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
       {computer.ssh?.key_line_note && (
         <p className="computer-card-note" data-testid="computer-key-line-note">{computer.ssh.key_line_note}</p>
-      )}
-      {computer.is_primary && (
-        <p className="computer-card-note">{t('computer.primaryBadgeTitle', 'New workspaces are created on this computer')}</p>
       )}
     </>
   );

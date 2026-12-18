@@ -280,10 +280,6 @@ vi.mock('../../FilePanel', () => ({
   },
   SYSTEM_DIR_PREFIXES: [],
 }));
-vi.mock('../../SandboxSettingsPanel', () => ({
-  default: () => null,
-  SandboxSettingsContent: () => null,
-}));
 
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { queryKeys } from '@/lib/queryKeys';

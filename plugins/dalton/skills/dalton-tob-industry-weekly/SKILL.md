@@ -99,7 +99,7 @@ dalton_alphaengine.get_document(params={"doc_id": "DOC_ID", "content_field": "or
 
 Guidepoint 不是每周必扫。只有需要专家库时才用：`dalton_guidepoint.search_library(query=..., start=..., end=..., limit=30, params={"keywords": [...], "recency_bias": 50})`。逐字引用不超过 20 个英文词，并写来源属性。不写专家姓名。
 
-网页：`WebSearch(query=QUERY, start_date=START, end_date=END, time_range="week")`。不传 `country`、`language`、`domain_filter`。用来补财报日历、目标价新闻和池外亮点。
+网页：`WebSearch(query=QUERY, start_date=START, end_date=END)`。不传 `country`、`language`、`domain_filter`。用来补财报日历、目标价新闻和池外亮点。
 
 社区默认关闭。用户点名某家口碑时才用 `dalton_community.xueqiu(operation="search", query=QUERY)` 或 `dalton_community.last30days(operation="search", query=QUERY, days=7)`。社区内容只作发现。
 

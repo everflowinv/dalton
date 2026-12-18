@@ -7,7 +7,7 @@ so its hook imports this module rather than `src.dalton.web_search.gemini_ground
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
@@ -84,52 +84,13 @@ def register_gemini_grounding_web_provider(
     return MappingProxyType(extended)
 
 
-def _gemini_grounding_builder(**kwargs: Any) -> Any:
-    from src.dalton.web_search.gemini_grounding import build_web_search_tool
+def resolve_dalton_search_adapter(provider: str) -> Any:
+    """Return the Dalton-owned ``SearchAdapter`` for ``provider`` when offered, else ``None``."""
+    if provider == "gemini_grounding" and _gemini_grounding_offered():
+        from src.dalton.web_search.gemini_grounding import search_adapter
 
-    return build_web_search_tool(**kwargs)
-
-
-def _serper_builder(**kwargs: Any) -> Any:
-    from src.dalton.web_search.serper_dated import build_web_search_tool
-
-    return build_web_search_tool(**kwargs)
-
-
-class _GeminiGroundingBuilderRegistry(Mapping[str, Callable[..., Any]]):
-    """Expose ``gemini_grounding`` while it is offered (see ``_gemini_grounding_offered``)
-    and route ``serper`` to the Dalton tool that accepts ``start_date``/``end_date``/``topic``."""
-
-    def __init__(self, base: Mapping[str, Callable[..., Any]]) -> None:
-        self._base = base
-
-    def _active(self) -> dict[str, Callable[..., Any]]:
-        active = dict(self._base)
-        if "serper" in active:
-            active["serper"] = _serper_builder
-        if _gemini_grounding_offered():
-            active["gemini_grounding"] = _gemini_grounding_builder
-        return active
-
-    def __getitem__(self, key: str) -> Callable[..., Any]:
-        return self._active()[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._active())
-
-    def __len__(self) -> int:
-        return len(self._active())
-
-    def __contains__(self, key: object) -> bool:
-        return key in self._active()
-
-
-def register_gemini_grounding_search_builder(
-    builders: Mapping[str, Callable[..., Any]],
-) -> Mapping[str, Callable[..., Any]]:
-    """Wrap builders so ``gemini_grounding`` is registered while it is offered and
-    ``serper`` builds the Dalton date-window tool."""
-    return _GeminiGroundingBuilderRegistry(builders)
+        return search_adapter
+    return None
 
 
 def _provider_has_credentials(
@@ -146,23 +107,21 @@ def _provider_has_credentials(
 
 def resolve_registered_search_provider(
     provider: str | None,
-    *,
-    builders: Mapping[str, Callable[..., Any]] | None = None,
 ) -> tuple[str, CapabilitySpec | None]:
-    """Normalize ``provider`` and check both runtime search registries.
+    """Normalize ``provider`` and check both manifest capability and runtime adapter availability.
 
-    Shared by ``get_web_search_tool`` and admin status ``GET`` so provider name
-    normalization and runtime registry availability always reach the same result.
+    Shared by admin status ``GET`` and availability checks so provider name
+    normalization and runtime adapter resolution always reach the same result.
     """
     name = normalize_search_provider_name(provider)
     if not name:
         return "", None
-    if builders is None:
-        from src.tools.web.search import _PROVIDER_BUILDERS
-
-        builders = _PROVIDER_BUILDERS
     cap = get_capability(name, CAPABILITY_SEARCH)
-    if cap is None or name not in builders:
+    if cap is None:
+        return name, None
+    from src.tools.web.search import _adapter
+
+    if _adapter(name) is None:
         return name, None
     return name, cap
 
@@ -170,22 +129,16 @@ def resolve_registered_search_provider(
 def resolve_available_search_provider(
     provider: str | None = None,
     *,
-    builders: Mapping[str, Callable[..., Any]] | None = None,
     fallback_any: bool = True,
     environ: Mapping[str, str] | None = None,
 ) -> str | None:
-    """Return the first search provider with a registered builder and available credentials.
+    """Return the first search provider with a registered adapter and available credentials.
 
     Checks ``provider`` (or the deployment default ``search_api``) first. When
     ``fallback_any`` is True and that provider has no credentials, scans the
     remaining manifest search providers in manifest order. Returns ``None`` if
     no search provider can currently run.
     """
-    if builders is None:
-        from src.tools.web.search import _PROVIDER_BUILDERS
-
-        builders = _PROVIDER_BUILDERS
-
     search_providers = providers_with_capability(CAPABILITY_SEARCH)
     preferred = normalize_search_provider_name(
         provider if provider is not None else _current_search_api()
@@ -200,7 +153,7 @@ def resolve_available_search_provider(
                 candidates.append(name)
 
     for name in candidates:
-        resolved_name, cap = resolve_registered_search_provider(name, builders=builders)
+        resolved_name, cap = resolve_registered_search_provider(name)
         spec = search_providers.get(resolved_name) if cap is not None else None
         if spec is None:
             continue
@@ -212,7 +165,6 @@ def resolve_available_search_provider(
 def has_available_search_provider(
     provider: str | None = None,
     *,
-    builders: Mapping[str, Callable[..., Any]] | None = None,
     fallback_any: bool = True,
     environ: Mapping[str, str] | None = None,
 ) -> bool:
@@ -220,7 +172,6 @@ def has_available_search_provider(
     return (
         resolve_available_search_provider(
             provider=provider,
-            builders=builders,
             fallback_any=fallback_any,
             environ=environ,
         )
@@ -280,8 +231,6 @@ def resolve_deployment_search_routing(
     so admin UI status matches actual runtime tool construction and never synthesizes
     unregistered providers or anticipates unapplied DB drafts.
     """
-    from src.tools.web.search import _PROVIDER_BUILDERS
-
     active_profile = resolve_profile() if profile is None else profile
     env = os.environ if environ is None else environ
     configured = (
@@ -313,10 +262,7 @@ def resolve_deployment_search_routing(
         )
         or None
     )
-    resolved_primary, primary_cap = resolve_registered_search_provider(
-        candidate_primary,
-        builders=_PROVIDER_BUILDERS,
-    )
+    resolved_primary, primary_cap = resolve_registered_search_provider(candidate_primary)
     primary_spec = search_providers.get(resolved_primary) if primary_cap is not None else None
     primary_available = bool(
         primary_cap is not None
@@ -332,7 +278,7 @@ def resolve_deployment_search_routing(
 
     providers_view: dict[str, dict[str, Any]] = {}
     for name, spec in search_providers.items():
-        _, cap = resolve_registered_search_provider(name, builders=_PROVIDER_BUILDERS)
+        _, cap = resolve_registered_search_provider(name)
         has_creds = _provider_has_credentials(spec, environ=env)
         selectable = bool(cap is not None and has_creds)
         is_primary = bool(primary == name and selectable)

@@ -11,7 +11,7 @@ import DocumentErrorBoundary from '@/pages/ChatAgent/components/viewers/Document
 import { viewerFor } from '@/pages/ChatAgent/components/filePanel/fileMeta';
 import type { FileViewerProps } from '@/pages/ChatAgent/components/filePanel/FileViewer';
 
-const ReportFileRadarEntry = React.lazy(withCopy(() => import('./ReportFileRadarEntry'), ['automation']));
+const ReportFileRadarEntry = React.lazy(withCopy(() => import('./ReportFileRadarEntry'), ['automation', 'mcp']));
 
 interface ReportFileRadarSlotProps {
   tabId: string;

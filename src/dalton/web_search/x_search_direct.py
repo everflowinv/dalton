@@ -36,8 +36,8 @@ from src.dalton.web_search.formatting import (
     _optional_x_bool,
     _x_answer_with_sources,
     map_x_search_response,
+    validate_date_format,
 )
-from src.tools.utils.validation_utils import validate_date_format
 
 logger = logging.getLogger(__name__)
 

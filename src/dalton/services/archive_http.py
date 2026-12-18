@@ -332,6 +332,29 @@ async def execute_workspace_archive_route(
         )
 
 
+async def get_computer_archive_preview_route(
+    computer_id: str,
+    user_id: str,
+):
+    """Dalton-owned implementation for ``GET /api/v1/computers/{computer_id}/archive-preview``."""
+    from harness.core.sandbox.providers import provider_supports_archive
+    from src.server.app import computers as comp_app
+    from src.server.database.computer import get_live_workspaces_for_archive_snapshot
+    from src.server.models.computer import ArchivePreviewResponse
+
+    computer = await comp_app._reached_computer(computer_id, user_id, manage=True)
+    cid = str(computer["computer_id"])
+    workspaces = await get_live_workspaces_for_archive_snapshot(cid)
+    return ArchivePreviewResponse(
+        computer_id=cid,
+        computer_name=computer.get("name") or "",
+        computer_kind=str(computer.get("kind") or ""),
+        computer_status=str(computer.get("status") or ""),
+        archivable=provider_supports_archive(computer.get("kind")),
+        expected_workspaces=workspaces,
+    )
+
+
 async def execute_computer_archive_route(
     computer_id: str,
     request: object,

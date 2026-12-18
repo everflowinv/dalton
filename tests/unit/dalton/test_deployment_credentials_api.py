@@ -267,6 +267,7 @@ def _clean_deployment_env(monkeypatch: pytest.MonkeyPatch):
         "EXA_API_KEY",
         "BOCHA_API_KEY",
         "PARALLEL_API_KEY",
+        "PERPLEXITY_API_KEY",
         "DAYTONA_API_KEY",
         "E2B_API_KEY",
         "SANDBOX_PROVIDER",
@@ -557,10 +558,10 @@ class TestReadWriteValidationAndConflicts:
             b1_names = {s.name for s in dc_catalog.BATCH1_FIELD_SPECS}
             assert len([f for f in data0["fields"] if f["name"] in b1_names]) == 10
             # Everflow:
-            # 10 B1 (6 creds + 4 personal connector caps) + 25 B2 (excludes Core-only DALTON_INVITE_EMAIL_DOMAIN) + 13 B3
+            # 10 B1 (6 creds + 4 personal connector caps) + 26 B2 (excludes Core-only DALTON_INVITE_EMAIL_DOMAIN) + 13 B3
             # + 13 default active LLM + 1 archive cap + 8 embedding (archive default ON in Everflow)
-            # + 1 transcription cap = 71; FMP_API_KEY comes with the finance pack
-            assert len(data0["fields"]) == (71 if runs("finance") else 70)
+            # + 1 transcription cap = 72; FMP_API_KEY comes with the finance pack
+            assert len(data0["fields"]) == (72 if runs("finance") else 71)
             assert all(f["owner_enabled"] is True and isinstance(f["owner"], dict) for f in data0["fields"])
 
             # Write all 6 B1 credentials in one atomic request
@@ -2077,7 +2078,7 @@ class TestBatch2DeploymentCredentials:
         assert "DALTON_INVITE_EMAIL_DOMAIN" not in ef_names
         assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" in ef_names
         assert "DALTON_GOOGLE_OAUTH_CLIENT_ID" in ef_names
-        assert len(ef_names) == (71 if runs("finance") else 70)
+        assert len(ef_names) == (72 if runs("finance") else 71)
 
     def test_batch2_local_validators_and_apns_pem_check(
         self, monkeypatch: pytest.MonkeyPatch
@@ -2697,12 +2698,28 @@ class TestBatch2DeploymentCredentials:
         )
         assert r.json()["ok"] is False and r.json()["verdict"] == "invalid_credentials"
 
-        # 3-8. tavily, serper, exa, parallel, daytona, e2b
+        # Bocha HTTP 403 maps via upstream key_test.py out_of_credit -> rate_limited (plan/balance), not invalid_credentials
+        self._patch_probe_http_client(monkeypatch, response=httpx.Response(403, json={"msg": "balance"}))
+        r = client.post(
+            f"{ENDPOINT}/test",
+            json={"target": "bocha", "values": {"BOCHA_API_KEY": "test-bocha-probe-0001"}},
+        )
+        assert r.json()["ok"] is False and r.json()["verdict"] == "rate_limited"
+
+        self._patch_probe_http_client(monkeypatch, response=httpx.Response(401, json={"msg": "bad key"}))
+        r = client.post(
+            f"{ENDPOINT}/test",
+            json={"target": "bocha", "values": {"BOCHA_API_KEY": "test-bocha-probe-0001"}},
+        )
+        assert r.json()["ok"] is False and r.json()["verdict"] == "invalid_credentials"
+
+        # 3-9. tavily, serper, exa, parallel, perplexity, daytona, e2b
         for target, key_name in (
             ("tavily", "TAVILY_API_KEY"),
             ("serper", "SERPER_API_KEY"),
             ("exa", "EXA_API_KEY"),
             ("parallel", "PARALLEL_API_KEY"),
+            ("perplexity", "PERPLEXITY_API_KEY"),
             ("daytona", "DAYTONA_API_KEY"),
             ("e2b", "E2B_API_KEY"),
         ):
@@ -4049,7 +4066,7 @@ class TestBatch2DeploymentCredentials:
         from src.config import tool_settings
         from src.server import runtime as server_runtime
         from src.tools.web.manifest import get_web_providers
-        from src.tools.web.search import _PROVIDER_BUILDERS, get_web_search_tool
+        from src.tools.web.search import _adapter, get_web_search_tool
 
         orig_get_dict = tool_settings._get_agent_config_dict
         monkeypatch.setattr(server_runtime, "agent_config", None)
@@ -4079,11 +4096,10 @@ class TestBatch2DeploymentCredentials:
         assert routing_padded["primary_display_name"] == "Gemini Grounding"
         assert routing_padded["providers"]["gemini_grounding"]["status"] == "primary"
         assert "gemini_grounding" in get_web_providers()
-        assert "gemini_grounding" in _PROVIDER_BUILDERS
+        assert _adapter("gemini_grounding") is not None
 
         tool_padded = get_web_search_tool(max_search_results=3)
         assert tool_padded.name == "WebSearch"
-        assert "该搜索不区分 topic" in (tool_padded.description or "")
 
         # 2. Same runtime config when GEMINI_API_KEY is absent -> GET marks primary unavailable
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -4112,7 +4128,7 @@ class TestBatch2DeploymentCredentials:
         )
         get_web_providers.cache_clear()
         assert "gemini_grounding" not in get_web_providers()
-        assert "gemini_grounding" not in _PROVIDER_BUILDERS
+        assert _adapter("gemini_grounding") is None
         res_unregistered = client.get(ENDPOINT)
         assert res_unregistered.status_code == 200
         routing_unregistered = res_unregistered.json()["search_routing"]
@@ -8041,7 +8057,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
             create_autospec(_ORIG_CREATE_PROBE_HTTP_CLIENT, side_effect=_fc_probe_client),
         )
 
-        # 1. All 5 search providers + Firecrawl pool are derived from get_web_providers(); LLM keys stay out of web_search.
+        # 1. All 6 search providers + Firecrawl pool are derived from get_web_providers(); LLM keys stay out of web_search.
         g_all = client.get(ENDPOINT, headers={"Authorization": "Bearer local-jwt"})
         assert g_all.status_code == 200
         web_fields = {
@@ -8055,6 +8071,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
             "EXA_API_KEY",
             "BOCHA_API_KEY",
             "PARALLEL_API_KEY",
+            "PERPLEXITY_API_KEY",
             "FIRECRAWL_API_KEY",
         }
         assert web_fields["FIRECRAWL_API_KEY"]["input_kind"] == "secret_list"
@@ -8095,6 +8112,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
             "EXA_API_KEY",
             "BOCHA_API_KEY",
             "PARALLEL_API_KEY",
+            "PERPLEXITY_API_KEY",
         }
 
         r_put_tavily = client.put(
@@ -8234,6 +8252,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
                 "EXA_API_KEY",
                 "BOCHA_API_KEY",
                 "PARALLEL_API_KEY",
+                "PERPLEXITY_API_KEY",
                 "FIRECRAWL_API_KEY",
             ):
                 assert web_key not in names

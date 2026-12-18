@@ -20,7 +20,9 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 try:
     from _bootstrap import MCPServer
@@ -28,6 +30,7 @@ except ModuleNotFoundError:
     from mcp_servers._bootstrap import MCPServer
 
 from mcp_servers._envelope import make_error, make_response
+from mcp_servers._inputs import READ_ONLY, Ticker
 from mcp_servers._schemas import OBJECT, RECORDS, envelope_schema, output_model
 
 mcp = MCPServer("dalton_sec")
@@ -54,7 +57,7 @@ def _extended_sec_tools_enabled() -> bool:
 def _extended_sec_tool():
     """Register an extended Batch 3 SEC tool on ``mcp`` only when enabled for this profile/cutover."""
     if _extended_sec_tools_enabled():
-        return mcp.tool()
+        return mcp.tool(annotations=READ_ONLY)
 
     def _passthrough(fn):
         return fn
@@ -1329,10 +1332,10 @@ def normalize_company_facts(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_company_facts(
-    ticker: str,
-    concepts: list[str] | str,
+    ticker: Ticker,
+    concepts: Annotated[list[str] | str, Field(examples=[["Revenue"]])],
     period: str = "latest_quarter",
     restatement: str = "as_reported",
     as_of: str | None = None,
@@ -1816,9 +1819,9 @@ def _list_filings_impl(
         return {"ok": False, "status": "error", **make_error("sec_error", str(exc), symbol=ticker)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_filings(
-    ticker: str,
+    ticker: Ticker,
     forms: str = "10-K,10-Q,20-F,6-K",
     limit: int = 10,
     as_of: str | None = None,
@@ -1850,7 +1853,7 @@ def list_filings(
 if _extended_sec_tools_enabled():
 
     def _list_filings_extended(
-        ticker: str,
+        ticker: Ticker,
         forms: str = "10-K,10-Q,20-F,6-K",
         limit: int = 10,
         as_of: str | None = None,
@@ -1886,14 +1889,14 @@ if _extended_sec_tools_enabled():
         mcp.remove_tool("list_filings")
     elif hasattr(mcp, "_tool_manager") and hasattr(mcp._tool_manager, "_tools"):
         mcp._tool_manager._tools.pop("list_filings", None)
-    mcp.add_tool(_list_filings_extended, name="list_filings")
+    mcp.add_tool(_list_filings_extended, name="list_filings", annotations=READ_ONLY)
     list_filings = _list_filings_extended  # type: ignore[assignment]
 
 
 @_extended_sec_tool()
 def get_concept_facts(
-    ticker: str,
-    concept: str,
+    ticker: Ticker,
+    concept: Annotated[str, Field(examples=["us-gaap:Revenues"])],
     form: str = "10-Q",
     limit: int = 10,
     as_of: str | None = None,
@@ -1947,8 +1950,8 @@ def get_concept_facts(
 
 @_extended_sec_tool()
 def search_concepts(
-    ticker: str,
-    query: str,
+    ticker: Ticker,
+    query: Annotated[str, Field(examples=["revenue"])],
     as_of: str | None = None,
 ) -> _FactsOut:
     """Search SEC EDGAR XBRL concept IDs and labels matching a keyword.
@@ -2011,8 +2014,8 @@ def search_concepts(
 
 @_extended_sec_tool()
 def search_smart_facts(
-    ticker: str,
-    query: str,
+    ticker: Ticker,
+    query: Annotated[str, Field(examples=["revenue"])],
     form: str = "10-Q",
     limit: int = 5,
     as_of: str | None = None,
@@ -2237,7 +2240,7 @@ def _yf_ratios_fallback(ticker: str, form: str) -> dict[str, Any] | None:
 
 @_extended_sec_tool()
 def get_financials(
-    ticker: str,
+    ticker: Ticker,
     form: str = "10-Q",
     limit: int = 1,
     statement: str = "all",
@@ -2412,7 +2415,7 @@ def _extract_statement_value(stmt: Any, *label_patterns: str) -> float | None:
 
 @_extended_sec_tool()
 def get_ratios(
-    ticker: str,
+    ticker: Ticker,
     form: str = "10-Q",
     limit: int = 1,
     as_of: str | None = None,
@@ -2560,8 +2563,8 @@ def get_ratios(
 
 @_extended_sec_tool()
 def search_filing_text(
-    ticker: str,
-    query: str,
+    ticker: Ticker,
+    query: Annotated[str, Field(examples=["guidance"])],
     form: str = "10-Q",
     limit: int = 1,
     window: int = 500,
@@ -2696,8 +2699,8 @@ def search_filing_text(
 
 @_extended_sec_tool()
 def read_filing_item(
-    ticker: str,
-    item: str,
+    ticker: Ticker,
+    item: Annotated[str, Field(examples=["1A"])],
     form: str = "10-Q",
     max_chars: int = 15000,
     as_of: str | None = None,
@@ -2833,7 +2836,7 @@ def _is_binary_attachment(att: Any) -> bool:
 
 @_extended_sec_tool()
 def get_filing_attachments(
-    ticker: str,
+    ticker: Ticker,
     form: str = "10-Q",
     accession: str | None = None,
     document: str | None = None,
@@ -3040,7 +3043,7 @@ def get_filing_attachments(
 
 @_extended_sec_tool()
 def list_eight_k_events(
-    ticker: str,
+    ticker: Ticker,
     limit: int = 3,
     as_of: str | None = None,
 ) -> _FilingsOut:
@@ -3135,7 +3138,7 @@ def list_eight_k_events(
 
 @_extended_sec_tool()
 def list_insider_transactions(
-    ticker: str,
+    ticker: Ticker,
     limit: int = 5,
     as_of: str | None = None,
 ) -> _FilingsOut:

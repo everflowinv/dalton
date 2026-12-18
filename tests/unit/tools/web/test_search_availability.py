@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from src.config.core import clear_config_cache
-from src.tools.web.manifest import get_web_providers
-from src.tools.web.search import (
+from src.dalton.web_search_spec import (  # DALTON-HOOK(standalone-core)
     has_available_search_provider,
     resolve_available_search_provider,
 )
+from src.tools.web.manifest import get_web_providers
 
 _SEARCH_ENV_KEYS = (
     "TAVILY_API_KEY",
@@ -17,6 +17,7 @@ _SEARCH_ENV_KEYS = (
     "BOCHA_API_KEY",
     "EXA_API_KEY",
     "PARALLEL_API_KEY",
+    "PERPLEXITY_API_KEY",  # DALTON-HOOK(standalone-core)
     "DEEPSEEK_API_KEY",
     "GEMINI_API_KEY",
 )
@@ -99,18 +100,18 @@ def test_core_profile_offers_gemini_grounding_only_when_selected(
 ) -> None:
     """In the core profile a set GEMINI_API_KEY alone does not register Gemini Grounding;
     it is registered when ``search_api`` selects it."""
-    from src.tools.web.search import _PROVIDER_BUILDERS
+    from src.tools.web.search import _adapter
 
     _clear_search_env(monkeypatch, app_env="core")
     monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
     get_web_providers.cache_clear()
     assert "gemini_grounding" not in get_web_providers()
-    assert "gemini_grounding" not in _PROVIDER_BUILDERS
+    assert _adapter("gemini_grounding") is None
 
     monkeypatch.setattr("src.config.tool_settings.get_search_api", lambda: "gemini_grounding")
     get_web_providers.cache_clear()
     assert "gemini_grounding" in get_web_providers()
-    assert "gemini_grounding" in _PROVIDER_BUILDERS
+    assert _adapter("gemini_grounding") is not None
 
 
 @pytest.fixture(autouse=True)

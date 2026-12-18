@@ -52,6 +52,7 @@ _SEARCH_ENV_KEYS = (
     "BOCHA_API_KEY",
     "EXA_API_KEY",
     "PARALLEL_API_KEY",
+    "PERPLEXITY_API_KEY",  # DALTON-HOOK(standalone-core)
     "DEEPSEEK_API_KEY",
     "GEMINI_API_KEY",
 )

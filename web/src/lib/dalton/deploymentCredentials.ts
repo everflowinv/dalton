@@ -139,11 +139,6 @@ export type StaticProbeTarget =
   | 'google_oauth'
   | 'feishu_app'
   | 'fmp'
-  | 'tavily'
-  | 'serper'
-  | 'exa'
-  | 'bocha'
-  | 'parallel'
   | 'firecrawl_keys'
   | 'daytona'
   | 'e2b'
@@ -152,7 +147,7 @@ export type StaticProbeTarget =
   | 'embedding'
   | 'whisper_asr';
 
-export type ProbeTarget = StaticProbeTarget | `${string}_llm`;
+export type ProbeTarget = StaticProbeTarget | `${string}_llm` | (string & {});
 
 export type ProbeVerdict =
   | 'valid'

@@ -1169,7 +1169,7 @@ def cmd_plan(args):
               cnhk_lane,
               {"lane": "全网实时检索",
                "tool": "WebSearch",
-               "call": "WebSearch(query=..., start_date=..., end_date=..., time_range=\"week\")"},
+               "call": "WebSearch(query=..., start_date=..., end_date=...)"},
               comm_lane,
           ],
           "queries": [{"key": s["key"], "name_cn": s["name_cn"],

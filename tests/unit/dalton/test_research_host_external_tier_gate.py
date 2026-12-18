@@ -2867,46 +2867,54 @@ async def test_external_user_and_shared_workspace_omit_discord_history_from_comp
     assert ext_composite.get_tool_info("dalton_discord_history", "research") is None
 
     # 3. Asset sync (`install_tool_modules`) uploads NO wrapper, NO doc, and NO config entry for dalton_discord_history
-    uploaded_files: dict[str, bytes] = {}
-
-    class _FakeRuntime:
-        async def upload_files(self, items: list[tuple[bytes, str]]) -> None:
-            for data, dest in items:
-                uploaded_files[dest] = data
-
-        async def exec(self, *_a: Any, **_kw: Any) -> Any:
-            return SimpleNamespace(
-                exit_code=0,
-                stdout=json.dumps({"status": "ok", "unionServers": ["dalton_sec"]}),
-                stderr="",
-            )
-
-    async def _runtime_call(fn: Any, *args: Any, **_kw: Any) -> Any:
-        return await fn(*args)
-
-    fake_rt = _FakeRuntime()
-
-    async def _upload_files_call(items: list[tuple[bytes, str]], **_kw: Any) -> None:
-        await fake_rt.upload_files(items)
-
-    async def _exec_call(command: str, *_a: Any, **_kw: Any) -> Any:
-        return await fake_rt.exec(command)
+    import io
+    import tarfile
 
     from harness.core.paths import SandboxLayout
     from harness.core.sandbox.asset_installer import AssetInstaller
+    from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
+    from harness.core.sandbox.sandbox import Sandbox
 
-    fake_sandbox = SimpleNamespace(
-        _work_dir="/home/workspace",
-        layout=SandboxLayout("/home/workspace"),
-        asset_installer=AssetInstaller(),
-        config=base_cfg.model_copy(
-            update={"mcp": base_cfg.mcp.model_copy(update={"servers": list(ext_resolved.servers)})}
-        ),
-        tool_generator=ToolFunctionGenerator(),
-        runtime=fake_rt,
-        _runtime_call=_runtime_call,
-        _upload_files_call=_upload_files_call,
-        _exec_call=_exec_call,
+    uploaded_files: dict[str, bytes] = {}
+    args_blobs: list[dict[str, Any]] = []
+
+    async def _record_archive(
+        content: bytes,
+        dest_path: str,
+        *,
+        retry_policy: Any,
+        total_timeout: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        del dest_path, retry_policy, total_timeout, kwargs
+        with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                extracted = tar.extractfile(member)
+                if extracted is None:
+                    continue
+                payload = extracted.read()
+                if member.name == "index.json":
+                    index = json.loads(payload.decode("utf-8"))
+                    if isinstance(index.get("args"), dict):
+                        args_blobs.append(index["args"])
+                else:
+                    uploaded_files[f"/home/workspace/{member.name}"] = payload
+
+    fake_sandbox = create_autospec(Sandbox, instance=True)
+    fake_sandbox._work_dir = "/home/workspace"
+    fake_sandbox.layout = SandboxLayout("/home/workspace")
+    fake_sandbox.asset_installer = AssetInstaller()
+    fake_sandbox.runtime = create_autospec(SandboxRuntime, instance=True)
+    fake_sandbox.config = base_cfg.model_copy(
+        update={"mcp": base_cfg.mcp.model_copy(update={"servers": list(ext_resolved.servers)})}
+    )
+    fake_sandbox.tool_generator = ToolFunctionGenerator()
+    fake_sandbox.adownload_file_bytes.return_value = None
+    fake_sandbox._upload_call.side_effect = _record_archive
+    fake_sandbox._exec_call.return_value = ExecResult(
+        stdout=json.dumps({"status": "ok", "unionServers": ["dalton_sec"]}),
+        stderr="",
+        exit_code=0,
     )
 
     await tool_overlay.install_tool_modules(
@@ -2924,11 +2932,6 @@ async def test_external_user_and_shared_workspace_omit_discord_history_from_comp
     assert len(client_py_blobs) == 1
     assert "dalton_discord_history" not in client_py_blobs[0]
     assert secret_token not in client_py_blobs[0]
-    args_blobs = [
-        json.loads(data.decode("utf-8"))
-        for p, data in uploaded_files.items()
-        if ".union_args." in p
-    ]
     assert len(args_blobs) == 1
     assert "dalton_discord_history" not in args_blobs[0]["servers"]
     assert "dalton_discord_history" not in args_blobs[0]["wsDocsKeep"]

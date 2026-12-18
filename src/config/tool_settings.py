@@ -85,14 +85,21 @@ def _get_tool_config(key_path: str, default: Any = None) -> Any:
 # =============================================================================
 
 def get_search_api(default: str = "tavily") -> str:
-    """The deployment's default search engine; a per-user preference overrides it."""
-    value = str(_get_tool_config('search_api', default))
+    """The deployment's default search engine; a per-user preference overrides it.
+    A null or empty ``search_api`` is the default, as the agent runtime reads it."""
+    value = str(_get_tool_config('search_api') or default)
     if value.strip().lower() == "openclaw":  # DALTON-HOOK(web-search-gemini)
         raise ValueError(
             "search_api: 'openclaw' is no longer supported after OpenClaw retirement; "
             "configure 'gemini_grounding' or another supported provider."
         )
     return value
+
+
+def get_search_depth(default: str = "standard") -> str:
+    """The deployment's default search depth, the level its default engine runs
+    at when a preference does not set one."""
+    return str(_get_tool_config('search_depth') or default)
 
 
 # =============================================================================
