@@ -56,13 +56,20 @@ function stampedTurn(message: TurnLike): number | null {
  * takes the number it was given, so giving it one would set two messages on
  * the same turn. It neither takes a turn nor moves the count.
  */
-export function projectTurns<M extends TurnLike>(messages: readonly M[]): ProjectedMessage<M>[] {
+// DALTON-HOOK(perf-streaming): allow projecting a tail/chunk slice from (startRawIndex, startCounter) and handing out the ending counter using the single upstream turn numbering rules
+export function projectTurns<M extends TurnLike>(
+  messages: readonly M[],
+  startRawIndex = 0,
+  startCounter = 0,
+  outCounter?: { next: number },
+): ProjectedMessage<M>[] {
   const projected = new Array<ProjectedMessage<M>>(messages.length);
-  let c = 0;
+  let c = startCounter;
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
+    const rawIndex = startRawIndex + i;
     if (message.unadmitted === true) {
-      projected[i] = { message, rawIndex: i, turnIndex: null };
+      projected[i] = { message, rawIndex, turnIndex: null };
       continue;
     }
     const stamp = stampedTurn(message);
@@ -83,8 +90,10 @@ export function projectTurns<M extends TurnLike>(messages: readonly M[]): Projec
       // own and ride the turn they were inserted into.
       turnIndex = c;
     }
-    projected[i] = { message, rawIndex: i, turnIndex };
+    projected[i] = { message, rawIndex, turnIndex };
   }
+  // DALTON-HOOK(perf-streaming): expose ending counter for chunk continuation without duplicating turn numbering rules
+  if (outCounter) outCounter.next = c;
   return projected;
 }
 

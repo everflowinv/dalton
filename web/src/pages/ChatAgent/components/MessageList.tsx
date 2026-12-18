@@ -44,6 +44,8 @@ import { turnFilesByTurn } from '../utils/turnFiles';
 import { useCloudTurnFiles } from '../hooks/useCloudTurnFiles';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import type { FeedbackResult, MessageRecord } from './messageList/types';
+// DALTON-HOOK(perf-streaming): append-only chunked MessageList wrapper lives in web/src/lib/dalton/
+import { createSplitMessageList, type MessageListSliceConfig } from '@/lib/dalton/SplitMessageList';
 
 const NO_QUIET_ENDS: ReadonlyMap<number, QuietEnd> = new Map();
 const NO_STOPPED_TURNS: ReadonlySet<number> = new Set();
@@ -168,29 +170,8 @@ interface MessageListProps {
   onCountedRows?: (ids: ReadonlySet<string> | null) => void;
 }
 
-interface HeldTranscript {
-  messages: MessageRecord[];
-  plans?: ReadonlyMap<string, ShownPlan>;
-  forkDivider?: ForkDividerEvent | null;
-}
-
-function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows }: MessageListProps): React.ReactElement | null {
-  // A history load writes the transcript an event at a time as its response
-  // arrives. Drawn as it went, a finished turn showed its work open above no
-  // answer and then folded it away once the answer and its end landed. The
-  // list keeps what it drew before the load until the load ends, whose last
-  // commit holds the whole transcript (loadConversationHistory's reveal). A
-  // list that mounts mid-load (main shown again while the thread loads) drew
-  // nothing before it, and what the load has written so far is the half it
-  // must not show, so it holds nothing, which draws the skeleton. The plans
-  // and a fork's divider are held with it, since they are read off the
-  // replay that is rewriting the messages.
-  const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [] } : null));
-  if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider });
-  if (!isLoadingHistory && held !== null) setHeld(null);
-  const messages = isLoadingHistory ? held?.messages ?? latest : latest;
-  const plans = isLoadingHistory && held ? held.plans : latestPlans;
-  const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
+// DALTON-HOOK(perf-streaming): internal slice renderer wrapped by SplitMessageList
+function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans, holding, holdLine, forkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, _slice }: MessageListProps & { _slice?: MessageListSliceConfig }): React.ReactElement | null {
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -200,8 +181,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // Session memory, never auto-cleared: a fold the reader opened stays open
   // until they close it or reload. Only the turn they touched is addressed, so
   // a new turn arriving cannot snap an older one shut under them.
-  const [expandedTurns, setExpandedTurns] = React.useState<Set<number>>(() => new Set());
-  const toggleTurn = React.useCallback((turnIndex: number) => {
+  const [ownExpandedTurns, setExpandedTurns] = React.useState<Set<number>>(() => new Set());
+  const ownToggleTurn = React.useCallback((turnIndex: number) => {
     setExpandedTurns((prev) => {
       const next = new Set(prev);
       if (next.has(turnIndex)) next.delete(turnIndex);
@@ -209,12 +190,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       return next;
     });
   }, []);
+  // DALTON-HOOK(perf-streaming): share expandedTurns across prefix and tail slices
+  const expandedTurns = _slice ? _slice.expandedTurns : ownExpandedTurns;
+  const toggleTurn = _slice ? _slice.toggleTurn : ownToggleTurn;
 
   // ONE raw projection pass carries the turn semantics (edit/regenerate/
   // feedback all address backend turns); orphan filtering and the regenerate
   // tail then run over the VISIBLE list, so a hidden bubble never steals an
   // affordance from a painted one.
-  const projected = React.useMemo(() => projectTurns(messages), [messages]);
+  // DALTON-HOOK(perf-streaming): reuse pre-projected slice when split
+  const projected = React.useMemo(() => (_slice ? _slice.projected : projectTurns(messages)), [_slice, messages]);
   // What a report row draws for its turn (a chart's layers) is drawn there for
   // the whole turn, so every projection of that turn's messages leaves it out,
   // with the same set, or the projection cache would answer one reader with
@@ -285,15 +270,19 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   const hiddenTurns = React.useMemo(() => hiddenOpenerTurns(turned), [turned]);
   // Retry re-runs the thread's latest attempt and replaces everything from
   // its reply on, so only a reply nothing was sent after offers it.
+  // DALTON-HOOK(perf-streaming): clear settled chunk latestReplyId once a later chunk holds a visible non-notification message
+  const hidePrefixLatestReply = !!_slice?.hasTailNonNotification;
   const latestReplyId = React.useMemo(() => {
+    if (hidePrefixLatestReply) return undefined;
     const last = visible.findLast(({ message }) => message.role !== 'notification')?.message;
     return last?.role === 'assistant' ? last.id : undefined;
-  }, [visible]);
+  }, [visible, hidePrefixLatestReply]);
   // Each hand-off on screen with the report that answers it, so its slip can
   // link down to that report rather than away to the thread. Kept while it
   // says the same: the list rebuilds on every streamed frame, and a new map
   // each time would redraw every slip with it.
-  const placeEntries = useStableArray(React.useMemo(() => placeHandoffs(visible), [visible]), samePlaces);
+  // DALTON-HOOK(perf-streaming): parent provides HandoffPlacesContext when split
+  const placeEntries = useStableArray(React.useMemo(() => (_slice ? [] : placeHandoffs(visible)), [_slice, visible]), samePlaces);
   const places = React.useMemo(() => new Map(placeEntries), [placeEntries]);
 
   // The deliverables strip reads the RAW projection: a turn's files are named
@@ -313,13 +302,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // Read from the raw projection: in that same gap a bubble whose blocks so
   // far are all hidden tools is not painted, and the visible list would hand
   // the running turn's liveness to the one before it.
+  // DALTON-HOOK(perf-streaming): settled chunk has no newest turn once a later chunk holds an assistant turn
+  const hidePrefixNewestTurn = !!_slice?.tailHasAssistant;
   const newestTurn = React.useMemo(() => {
+    if (hidePrefixNewestTurn) return -1;
     let newest = -1;
     for (const { message, turnIndex } of turned) {
       if ((message.role as string) === 'assistant' && turnIndex > newest) newest = turnIndex;
     }
     return newest;
-  }, [turned]);
+  }, [turned, hidePrefixNewestTurn]);
 
   const live = React.useMemo(
     () => liveTurns(turned, newestTurn, !!isLoading, (message) => project(message).hasPinnedLive),
@@ -337,7 +329,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   const [wasHeld, setWasHeld] = React.useState<ReadonlySet<number>>(() => new Set());
   if (heldTurn !== null && !wasHeld.has(heldTurn)) setWasHeld(new Set([...wasHeld, heldTurn]));
 
-  const [typing] = React.useState(() => new ProseTyping());
+  const [ownTyping] = React.useState(() => new ProseTyping());
+  // DALTON-HOOK(perf-streaming): share ProseTyping across prefix and tail slices
+  const typing = _slice?.typing ?? ownTyping;
   const { running, ranHere } = useTurnPresentation(live, turned, typing, rememberedRanHere);
   const [collapseClock] = React.useState(() => new CollapseClock());
 
@@ -447,22 +441,27 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   );
   // The item a fork's divider goes above: the first of its own turns, or past
   // the last while it has none. -1 without one.
+  // DALTON-HOOK(perf-streaming): emit ForkDivider in whichever chunk owns it (never duplicated)
+  const sliceForkDivider = _slice?.dividerInPrefix ? null : forkDivider;
+  const omitTrailingDivider = !!_slice?.omitTrailingDivider;
   const dividerAt = React.useMemo(() => {
-    if (!forkDivider) return -1;
+    if (!sliceForkDivider) return -1;
     const at = items.findIndex((item) => {
       const turn = item.kind === 'quiet' ? item.checks[0].turnIndex : visible[item.index].turnIndex;
-      return turn !== null && turn >= forkDivider.turn_base;
+      return turn !== null && turn >= sliceForkDivider.turn_base;
     });
-    return at === -1 ? items.length : at;
-  }, [forkDivider, items, visible]);
+    return at === -1 ? (omitTrailingDivider ? -1 : items.length) : at;
+  }, [sliceForkDivider, items, visible, omitTrailingDivider]);
   // In a shared workspace's thread, the entries that carry on another
   // member's run of messages, read against the entry drawn just above. A
   // plan drawn under a message ends the run, since it sits between.
   const sharedView = React.useContext(SharedThreadContext);
+  const initialAbove = _slice?.initialAbove;
   const continuing = React.useMemo(() => {
     const runs = new Set<number>();
     if (!sharedView) return runs;
-    let above: BubbleSender | undefined;
+    // DALTON-HOOK(perf-streaming): carry sender continuity across the prefix/tail boundary
+    let above: BubbleSender | undefined = initialAbove;
     for (const [at, item] of items.entries()) {
       // A fork's divider sits between too.
       if (at === dividerAt) above = undefined;
@@ -476,7 +475,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       above = plans?.has(message.id as string) ? undefined : sender;
     }
     return runs;
-  }, [items, visible, sharedView, plans, dividerAt]);
+  }, [items, visible, sharedView, plans, dividerAt, initialAbove]);
 
   // How each turn draws, in either kind of chat (`planTurns`). Only a bot's
   // feet read the live plan and the wait, so a thread replans on neither.
@@ -531,7 +530,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // Empty state - show when no messages exist (hidden in subagent view). A
   // fork with nothing of its own yet and none of its source's to show still
   // draws its divider, which says why.
-  if (messages.length === 0 && !forkDivider) {
+  // DALTON-HOOK(perf-streaming): an empty tail slice with no divider draws nothing
+  if (_slice && messages.length === 0 && !sliceForkDivider) return null;
+  if (messages.length === 0 && !sliceForkDivider) {
     if (isSubagentView || starting) return null;
     if (isLoadingHistory) {
       return (
@@ -580,13 +581,14 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // otherwise replace the gap below it.
   // A fork's divider joins the rows at its place under a key of its own, so
   // its arrival leaves every row the element it was.
+  // DALTON-HOOK(perf-streaming): use sliceForkDivider so ForkDivider renders once across prefix/tail slices, and extract renderedRows for split fragment return
   const arrange = (drawn: React.ReactElement[]): React.ReactElement[] => {
     // `dividerAt` counts items, and a run of messages is one row for several.
-    const slot = forkDivider && dividerAt >= 0 ? rows.findIndex(({ entry }) => entry.item >= dividerAt) : null;
+    const slot = sliceForkDivider && dividerAt >= 0 ? rows.findIndex(({ entry }) => entry.item >= dividerAt) : null;
     const forkAt = slot === -1 ? drawn.length : slot;
     const out: React.ReactElement[] = [];
     for (let at = 0; at <= drawn.length; at++) {
-      if (at === forkAt && forkDivider) out.push(<ForkDivider key="fork-divider" divider={forkDivider} />);
+      if (at === forkAt && sliceForkDivider) out.push(<ForkDivider key="fork-divider" divider={sliceForkDivider} />);
       if (at === drawn.length) break;
       const time = rows[at].dividerAt;
       if (time !== null) out.push(<BotTimeDivider key={`time-${drawn[at].key}`} time={time} />);
@@ -606,13 +608,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     </div>,
     turnIndex,
   );
-  const list = (
-    <ProseTypingContext value={typing}>
-    <CollapseClockContext value={collapseClock}>
-    {/* Measured, so the cards lay out for this column: a desktop chat panel
-        beside a chart is narrower than any phone layout assumes. */}
-    <CardColumn className={`font-content md:sibling-space-y-6 ${bot ? 'sibling-space-y-3' : 'sibling-space-y-4'}`}>
-      {arrange(rows.map(({ entry }) => {
+  // DALTON-HOOK(perf-streaming): hoist rendered rows so split slices can return a flat fragment
+  const renderedRows = arrange(rows.map(({ entry }) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
           return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
@@ -644,7 +641,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         const shape = reportShape(message);
         const report = shape && reportOf(message);
         if (report) {
-          const prev = visible[i - 1]?.message;
+          // DALTON-HOOK(perf-streaming): preserve ReportRow.together across prefix/tail boundary
+          const prev = i > 0 ? visible[i - 1]?.message : _slice?.prevVisibleMessage;
           // Steered messages that came in together: the row stands for each.
           const members = entry.run?.flatMap((at) => {
             const provenance = steeredAgentMessage(visible[at].message);
@@ -736,7 +734,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
             {plan && drawPlan(plan, turnIndex)}
           </div>
         );
-      }))}
+      }));
+  // DALTON-HOOK(perf-streaming): return flat fragment inside parent wrapper when rendering a split slice
+  if (_slice) return <>{renderedRows}</>;
+  const list = (
+    <ProseTypingContext value={typing}>
+    <CollapseClockContext value={collapseClock}>
+    {/* Measured, so the cards lay out for this column: a desktop chat panel
+        beside a chart is narrower than any phone layout assumes. */}
+    <CardColumn className={`font-content md:sibling-space-y-6 ${bot ? 'sibling-space-y-3' : 'sibling-space-y-4'}`}>
+      {renderedRows}
     </CardColumn>
     </CollapseClockContext>
     </ProseTypingContext>
@@ -747,6 +754,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     </RunModelCatalog>
   );
 }
+
+// DALTON-HOOK(perf-streaming): wrap MessageListCore in append-only chunked SplitMessageList
+const MessageList = createSplitMessageList(MessageListCore);
 
 /**
  * The list as of the latest streamed chunk. A component of its own so that a

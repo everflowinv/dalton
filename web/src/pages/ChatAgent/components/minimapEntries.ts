@@ -99,7 +99,8 @@ export function entriesEqual(prev: TurnEntry[], next: TurnEntry[]): boolean {
  * below it answers the last message that was actually delivered. It is never
  * pending either, since the turn still running is the one above it.
  */
-const failedSend = (m: MessageRecord): boolean => !!(m as { queueError?: unknown }).queueError;
+// DALTON-HOOK(perf-streaming): export failedSend so minimapEntriesCache reuses the single queueError predicate
+export const failedSend = (m: MessageRecord): boolean => !!(m as { queueError?: unknown }).queueError;
 
 type Draft = { id: string; prompts: string[]; reply: string; answered: boolean; failed: boolean };
 

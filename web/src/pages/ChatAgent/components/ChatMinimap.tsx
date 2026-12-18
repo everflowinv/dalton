@@ -4,16 +4,14 @@ import { Loader } from '@/components/ui/loader';
 import { useStableArray } from '@/hooks/useStableArray';
 import { NEAR_BOTTOM_PX, isNearBottom } from '../utils/scrollHelpers';
 import { resolveScrollContent, resolveScrollViewport } from '../utils/scrollDom';
-import type { MessageRecord } from './messageList/types';
-import { useLiveMessages, type LiveMessages } from '../session/stream/liveMessages';
+import type { LiveMessages } from '../session/stream/liveMessages';
 import type { ChatMessage } from '@/types/chat';
-import { buildEntries, entriesEqual } from './minimapEntries';
-import { conversationVoice } from './messageList/conversationMessage';
-import { projectTurns } from './messageList/turnProjection';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import type { PinTarget } from './chatView/useChatScroll';
 import './ChatMinimap.css';
 import { prefersReducedMotion } from '@/lib/reducedMotion';
+// DALTON-HOOK(perf-streaming): skip full minimap entry rebuilds on streaming text-only chunks
+import { useMinimapEntries } from '@/lib/dalton/minimapEntriesCache';
 
 interface ChatMinimapProps {
   /** Subscribed here rather than read off the view, so a streamed chunk renders the minimap alone. */
@@ -99,25 +97,23 @@ const Tick = memo(function Tick({
 });
 
 export default function ChatMinimap({ store, scrollAreaRef, turnInFlight, pinToMessage, pinTargetRef }: ChatMinimapProps) {
-  const messages: MessageRecord[] = useLiveMessages(store);
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
+  // Pointer and keyboard each own a slot: leaving with the mouse must not
+  // dismiss the card a focused tick is showing.
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
 
   // A bot's conversation previews what its replies said as the chat shows
   // them (`conversationVoice`). Read off the live messages, where the list
   // reads the transcript it holds through a history load, so each reads its
   // own.
   const { conversation } = useBotChatMode();
-  const entries = useStableArray(
-    useMemo(() => {
-      const all = messages ?? [];
-      return buildEntries(all, turnInFlight, conversation ? conversationVoice(projectTurns(all)).said : undefined);
-    }, [messages, turnInFlight, conversation]),
-    entriesEqual,
-  );
+  // DALTON-HOOK(perf-streaming): derive minimap entries incrementally; skip assistant text-only chunks while no card is open
+  const entries = useMinimapEntries(store, turnInFlight, conversation, (hoverId ?? focusId) !== null);
   // Ids alone drive the observers: the reply text changes on every streamed
   // chunk, and the scroll bookkeeping must not tear down for that.
   const ids = useStableArray(
@@ -126,10 +122,6 @@ export default function ChatMinimap({ store, scrollAreaRef, turnInFlight, pinToM
   );
 
   const [activeId, setActiveId] = useState<string | null>(null);
-  // Pointer and keyboard each own a slot: leaving with the mouse must not
-  // dismiss the card a focused tick is showing.
-  const [hoverId, setHoverId] = useState<string | null>(null);
-  const [focusId, setFocusId] = useState<string | null>(null);
   const [railHeight, setRailHeight] = useState(0);
 
   // Scrollspy: the active turn is whichever one the reader pinned, else the

@@ -58,7 +58,11 @@ export function useCachedSelectorModelContext(): {
     () => buildSeriesCatalog(data?.antigravity_series),
     [data?.antigravity_series],
   );
-  return { metadata, rawMetadata, seriesCatalog, customModels };
+  // DALTON-HOOK(perf-streaming): memoize catalog context object so RunModelCatalog never churns RunModelLabel subscribers per chunk
+  return useMemo(
+    () => ({ metadata, rawMetadata, seriesCatalog, customModels }),
+    [metadata, rawMetadata, seriesCatalog, customModels],
+  );
 }
 
 function useCachedModels() {
