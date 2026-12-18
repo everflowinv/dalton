@@ -1593,9 +1593,9 @@ async def test_muse_ember_client_wire_payload_contributor_zero_and_tool_calling(
 
 # Compiled catalog normalizes Antigravity Carbon variants to "<Series> · <Effort>".
 _CARBON_BY_EFFORT = {
-    "low": "Gemini 4 Carbon · Low",
-    "medium": "Gemini 4 Carbon · Medium",
-    "high": "Gemini 4 Carbon · High",
+    "low": "Gemini Carbon · Low",
+    "medium": "Gemini Carbon · Medium",
+    "high": "Gemini Carbon · High",
 }
 # 2M prompt with 1M cached, plus 1M output: fresh input $2, cache $0.10, output $10.
 _CARBON_USAGE = {
@@ -1813,7 +1813,7 @@ def test_gemini_4_hydrogen_catalog_xhigh_request_and_official_notional_price(mon
         from src.dalton.llm.antigravity_series import format_effort_display_label
 
         assert surfaced.get("display_name") == (
-            f"Gemini 4 Hydrogen · {format_effort_display_label(effort)}"
+            f"Gemini Hydrogen · {format_effort_display_label(effort)}"
         )
         assert family_of(key) == "google-gemini"
         assert is_text_only(key) is False

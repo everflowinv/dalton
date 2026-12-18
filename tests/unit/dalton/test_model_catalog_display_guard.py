@@ -60,15 +60,20 @@ def test_factory_compiled_expected_display_names():
     cfg = compiled.model_config.llm_config
 
     # Antigravity reasoning-tier variants use "<Series> · <Effort>"
-    assert cfg["gemini-4-carbon-low-oauth"]["display_name"] == "Gemini 4 Carbon · Low"
-    assert cfg["gemini-4-carbon-medium-oauth"]["display_name"] == "Gemini 4 Carbon · Medium"
-    assert cfg["gemini-4-carbon-high-oauth"]["display_name"] == "Gemini 4 Carbon · High"
-    assert cfg["gemini-4-hydrogen-xhigh-oauth"]["display_name"] == "Gemini 4 Hydrogen · Extra High"
-    assert cfg["gemini-4-neon-xhigh-oauth"]["display_name"] == "Gemini 4 Neon · Extra High"
+    assert cfg["gemini-4-carbon-low-oauth"]["display_name"] == "Gemini Carbon · Low"
+    assert cfg["gemini-4-carbon-medium-oauth"]["display_name"] == "Gemini Carbon · Medium"
+    assert cfg["gemini-4-carbon-high-oauth"]["display_name"] == "Gemini Carbon · High"
+    assert cfg["gemini-4-hydrogen-xhigh-oauth"]["display_name"] == "Gemini Hydrogen · Extra High"
+    assert cfg["gemini-4-neon-xhigh-oauth"]["display_name"] == "Gemini Neon · Extra High"
     assert cfg["claude-opus-5-5-medium-oauth"]["display_name"] == "Claude Opus 5.5 · Medium"
     assert cfg["claude-sonnet-5-5-high-oauth"]["display_name"] == "Claude Sonnet 5.5 · High"
     assert cfg["gemini-2.5-pro-oauth"]["display_name"] == "Gemini 2.5 Pro"
     assert cfg["gemini-2.5-pro-oauth"]["visible"] is False
+
+    # Gemini API models also drop "4" via native_overlay.json model_overrides
+    assert cfg["gemini-4-carbon"]["display_name"] == "Gemini Carbon"
+    assert cfg["gemini-4-neon"]["display_name"] == "Gemini Neon"
+    assert cfg["gemini-4-hydrogen"]["display_name"] == "Gemini Hydrogen"
 
     # Muse visible & hidden
     assert cfg["muse-wonder-full-1.0-oauth"]["display_name"] == "Muse Wonder Full 1.0"
@@ -195,7 +200,7 @@ def test_card_model_and_channel_notice_preserve_pre_refactor_payload_and_compile
             "id": "gemini-4-carbon-low-oauth",
             "provider": "antigravity-oauth",
             "effort": "low",
-            "display_name": "Gemini 4 Carbon",
+            "display_name": "Gemini Carbon",
         }
         assert card_model({}, None, "glm-5.3-plan") == {
             "id": "glm-5.3-plan",
@@ -217,7 +222,7 @@ def test_card_model_and_channel_notice_preserve_pre_refactor_payload_and_compile
             "display_name": "Gemini 2.5 Pro",
         }
         assert _resolve_model_display_name("gemini-4-hydrogen-high-oauth") == (
-            "Gemini 4 Hydrogen · High"
+            "Gemini Hydrogen · High"
         )
         assert _resolve_model_display_name("grok-build-0.1") == "Grok Build 0.1"
 

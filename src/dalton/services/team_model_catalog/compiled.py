@@ -456,13 +456,20 @@ def _normalize_compiled_models(
     *,
     series_overrides: Mapping[str, Any] | None = None,
     dalton_meta: Mapping[str, Any] | None = None,
+    default_display_names: Mapping[str, str] | None = None,
 ) -> None:
     """Compute ``display_name`` for every catalog entry, marking derived names."""
     from src.dalton.llm.antigravity_series import (
         DERIVED_DISPLAY_NAME_MARKER,
         derive_catalog_model_display_name,
+        load_series_default_display_names,
     )
 
+    resolved_defaults = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names()
+    )
     snapshot = {
         k: dict(v) for k, v in llm_config.items() if isinstance(v, Mapping)
     }
@@ -481,6 +488,7 @@ def _normalize_compiled_models(
                 snapshot,
                 series_overrides=series_overrides,
                 dalton_meta=dalton_meta,
+                default_display_names=resolved_defaults,
                 include_effort=True,
             )
             entry[DERIVED_DISPLAY_NAME_MARKER] = True
@@ -731,10 +739,25 @@ def compile_catalog_from_payload(
         if isinstance(db_layer.get("series_overrides"), Mapping)
         else {}
     )
+    raw_default_series_names = (
+        native_overlay.get("antigravity_series_display_names")
+        if isinstance(native_overlay, Mapping)
+        else None
+    )
+    default_series_display_names: dict[str, str] = (
+        {
+            str(k).strip(): str(v).strip()
+            for k, v in raw_default_series_names.items()
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
+        }
+        if isinstance(raw_default_series_names, Mapping)
+        else {}
+    )
     _normalize_compiled_models(
         llm_config,
         series_overrides=series_overrides,
         dalton_meta=dalton_meta,
+        default_display_names=default_series_display_names,
     )
 
     # Build ModelConfig directly from compiled dicts (bypassing disk overlay re-merge)
@@ -775,6 +798,7 @@ def compile_catalog_from_payload(
             compiled_mc,
             series_overrides=series_overrides,
             dalton_meta=dalton_meta,
+            default_display_names=default_series_display_names,
         )
         if oauth_on
         else []

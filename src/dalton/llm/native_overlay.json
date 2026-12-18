@@ -1004,6 +1004,7 @@
   },
   "model_overrides": {
     "gemini-4-neon": {
+      "display_name": "Gemini Neon",
       "compaction_profile": "expansive",
       "intelligence": 4,
       "plain_language": 5
@@ -1019,10 +1020,12 @@
       }
     },
     "gemini-4-carbon": {
+      "display_name": "Gemini Carbon",
       "compaction_profile": "expansive",
       "plain_language": 5
     },
     "gemini-4-hydrogen": {
+      "display_name": "Gemini Hydrogen",
       "compaction_profile": "expansive"
     },
     "claude-opus-5-5": {
@@ -1223,6 +1226,17 @@
         "claude-fable-5-2": {
           "context_window": 1000000,
           "max_output": 128000
+        }
+      },
+      "gemini": {
+        "gemini-4-hydrogen": {
+          "name": "Gemini Hydrogen"
+        },
+        "gemini-4-neon": {
+          "name": "Gemini Neon"
+        },
+        "gemini-4-carbon": {
+          "name": "Gemini Carbon"
         }
       }
     }
@@ -1743,6 +1757,11 @@
       "tool_calling": true,
       "comment": "Subscription cash cost is 0. Gemini 4 Neon became generally available on 2026-11-18 (Gemini API release notes); list price $3 input / $0.15 cached input / $15 output per million tokens, flat across the 1,048,576-token context window; output defaults to 65,536 tokens. Four thinking levels (low, medium, high, xhigh), all listed by the Antigravity subscription on 2026-11-19."
     }
+  },
+  "antigravity_series_display_names": {
+    "gemini-4-neon": "Gemini Neon",
+    "gemini-4-carbon": "Gemini Carbon",
+    "gemini-4-hydrogen": "Gemini Hydrogen"
   },
   "curated_setup_defaults": [
     "gemini-4-neon-high-oauth",

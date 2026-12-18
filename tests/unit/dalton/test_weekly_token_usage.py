@@ -1256,7 +1256,7 @@ def test_s5_series_merge_preserves_totals_source_subtotals_unpriced_and_effort_c
     # claude-opus-5-5 (local Anthropic independent!), muse-wonder-full-1.0, GPT-OSS 120B (Antigravity)
     by_model = {r["model"]: r for r in merged_rows}
     assert set(by_model.keys()) == {
-        "Gemini 4 Neon",
+        "Gemini Neon",
         "Claude Opus 5.5 (Antigravity)",
         "claude-opus-5-5-oauth",
         "claude-opus-5-5",
@@ -1271,7 +1271,7 @@ def test_s5_series_merge_preserves_totals_source_subtotals_unpriced_and_effort_c
     assert "series_id" not in by_model["claude-opus-5-5"]
 
     # Neon effort breakdown: medium, high, xhigh, unknown (in canonical order)
-    neon = by_model["Gemini 4 Neon"]
+    neon = by_model["Gemini Neon"]
     assert neon["series_id"] == "antigravity-oauth:gemini-4-neon"
     assert list(neon["effort_breakdown"].keys()) == ["medium", "high", "xhigh", "unknown"]
     assert neon["effort_breakdown"]["unknown"]["total_tokens"] == 105_000
@@ -1457,7 +1457,7 @@ def test_s5_input_json_offline_uses_embedded_series_and_falls_back_for_legacy_sn
         assert tracker.main() == 0
     out_legacy = json.loads(capsys.readouterr().out)
     legacy_models = {r["model"] for r in out_legacy["top10"] + out_legacy["tail"]}
-    assert "Gemini 4 Neon" in legacy_models
+    assert "Gemini Neon" in legacy_models
     assert "Claude Opus 5.5 (Antigravity)" in legacy_models
     assert "claude-opus-5-5-oauth" in legacy_models
 
