@@ -60,6 +60,9 @@ import { EMPTY_OBJ } from './types';
 import { CapturedImagesContext } from '../../contexts/CapturedImagesContext';
 import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, ToolCallProcessRecord } from './types';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
+// DALTON-HOOK(perf-streaming): decouple settled bubble loading state into leaf LoadingGate
+import { useSessionLoadingStoreContext } from '@/lib/dalton/sessionLoadingStore';
+import { LoadingGate } from '@/lib/dalton/LoadingGate';
 
 // --- MessageBubble ---
 
@@ -195,7 +198,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // member's keep the start.
   const atEnd = isUser && !theirs;
   const homeFallback = isUser ? (message.homeFallback as HomeFallback | undefined) : undefined;
-  const sendNowId = sendNowTarget(message, { isSubagentView, theirs, held, readOnly, running: !!isTurnLive || !!isLoading });
+  // DALTON-HOOK(perf-streaming): read session loading store ref without subscribing the whole bubble
+  const sessionLoadingStore = useSessionLoadingStoreContext();
+  const sendNowCandidate = sendNowTarget(message, { isSubagentView, theirs, held, readOnly, running: true });
 
   // Edit mode lives in the host's draft store, so a reload that remounts the
   // bubble reopens the box with what was typed in it.
@@ -313,51 +318,50 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // does not exist yet. `isLoading` stays in the condition on its own account:
   // it hides every other turn's controls while the session loads.
   const turnSettled = canShowActions && !turnLive;
-  const showActions = turnSettled && !isLoading;
   // The actions on a turn of the thread's own. A turn a fork borrowed is the
   // original's, shown from there: it keeps the Copy button, and is changed,
   // rated and forked from only in the original. Fork needs only `ownTurn`;
   // the rest also wait out the session's running turn (`ownActions`).
   const ownTurn = turnSettled && !borrowedFrom;
-  const ownActions = ownTurn && !isLoading;
-  // Retry reruns the thread's latest attempt. A rule's refusal gets the same
-  // answer however often it is sent, so it has none.
-  const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
   const planStop = !!failure && !!planStopOf(failure);
-  // What a plan's stop offers, on its card: retry now, or on a model picked first.
-  const planActions = canRetry && planStop && onRetry
-    ? { retry: onRetry, otherModel: onRetryOnPickedModel }
-    : undefined;
+  // DALTON-HOOK(perf-streaming): parameterize loading-sensitive affordances so leaf subscribers update without re-rendering settled bubbles
+  const canRetryFor = (loading: boolean) => (
+    ownTurn && !loading && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite
+  );
   // The footer buttons this bubble draws. The row shows, takes the focus and
   // shows its time only when one is drawn.
-  const offered = {
-    // Steering bubbles get no edit pencil: they're injected mid-turn and have
-    // no turn checkpoint of their own, so an edit fork would target the NEXT
-    // turn and leave the original steering text in the agent's context. Nor
-    // does a send of file comments: an edit sends text, and the comments it
-    // carried are no longer queued to go again. Nor another member's
-    // message, which the server keeps theirs to rewrite (`canRewrite` already
-    // says so for their turn).
-    // DALTON-HOOK(chat-large-upload): hide edit pencil on failed steers and unadmitted attachment sends
-    edit: ownActions && isUser && !!onEditMessage && !isSteering && !artifactComments && !message.queueError && !(message.unadmitted && hasAttachments) && shared.canRewrite && !theirs,
-    // Both roles (a user bubble falls back to message.content).
-    copy: showActions,
-    thumbUp: ownActions && isAssistant && !hasError && !!onThumbUp,
-    thumbDown: ownActions && isAssistant && !hasError && !!onThumbDown,
-    // One regenerate per backend turn, on the turn's last bubble:
-    // regenerating re-runs the whole turn from its input checkpoint (mid-run
-    // steering can't be replayed), so the affordance sits at the end of the
-    // full response. A turn that opened hidden has none: that checkpoint
-    // lacks the words its context carried.
-    regenerate: ownActions && isAssistant && (!hasError || unloaded) && !!onRegenerate && !!isTurnTail && canRegenerate && shared.canRewrite,
-    // A plan's stop offers it on its card, beside another model.
-    retry: canRetry && !planStop,
-    // The conversation through this reply, copied into a new chat. On the
-    // turn's last bubble, as regenerate is, since it copies the whole turn.
-    // It changes nothing here, so a running turn holds back only its own
-    // reply, and the thread's turns need not be the viewer's to rewrite.
-    // A bot has one conversation, so its chat offers none.
-    fork: !bot && ownTurn && isAssistant && !!isTurnTail && !!onForkFromTurn && turnIndex !== null && (!hasError || hasBody) && !unloaded,
+  const offeredFor = (loading: boolean) => {
+    const showActions = turnSettled && !loading;
+    const ownActions = ownTurn && !loading;
+    return {
+      // Steering bubbles get no edit pencil: they're injected mid-turn and have
+      // no turn checkpoint of their own, so an edit fork would target the NEXT
+      // turn and leave the original steering text in the agent's context. Nor
+      // does a send of file comments: an edit sends text, and the comments it
+      // carried are no longer queued to go again. Nor another member's
+      // message, which the server keeps theirs to rewrite (`canRewrite` already
+      // says so for their turn).
+      // DALTON-HOOK(chat-large-upload): hide edit pencil on failed steers and unadmitted attachment sends
+      edit: ownActions && isUser && !!onEditMessage && !isSteering && !artifactComments && !message.queueError && !(message.unadmitted && hasAttachments) && shared.canRewrite && !theirs,
+      // Both roles (a user bubble falls back to message.content).
+      copy: showActions,
+      thumbUp: ownActions && isAssistant && !hasError && !!onThumbUp,
+      thumbDown: ownActions && isAssistant && !hasError && !!onThumbDown,
+      // One regenerate per backend turn, on the turn's last bubble:
+      // regenerating re-runs the whole turn from its input checkpoint (mid-run
+      // steering can't be replayed), so the affordance sits at the end of the
+      // full response. A turn that opened hidden has none: that checkpoint
+      // lacks the words its context carried.
+      regenerate: ownActions && isAssistant && (!hasError || unloaded) && !!onRegenerate && !!isTurnTail && canRegenerate && shared.canRewrite,
+      // A plan's stop offers it on its card, beside another model.
+      retry: canRetryFor(loading) && !planStop,
+      // The conversation through this reply, copied into a new chat. On the
+      // turn's last bubble, as regenerate is, since it copies the whole turn.
+      // It changes nothing here, so a running turn holds back only its own
+      // reply, and the thread's turns need not be the viewer's to rewrite.
+      // A bot has one conversation, so its chat offers none.
+      fork: !bot && ownTurn && isAssistant && !!isTurnTail && !!onForkFromTurn && turnIndex !== null && (!hasError || hasBody) && !unloaded,
+    };
   };
   // A touch reveals a bot's turn: a tap its line, a long press its actions.
   const { revealed, handlers: touchHandlers } = useTouchReveal(bot);
@@ -443,7 +447,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
 
   // A running turn holds the chat, so the edit waits in its box until it ends.
   const handleSubmitEdit = () => {
-    if (isLoading) return;
+    // DALTON-HOOK(perf-streaming): read live session loading state from store when in split prefix
+    if (sessionLoadingStore ? sessionLoadingStore.getLive() : isLoading) return;
     const trimmed = editContent.trim();
     // Closed first: an edit the session cannot take yet reopens the box.
     closeEdit();
@@ -479,7 +484,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // hiding them, so screen readers don't announce "Copy, Thumbs up, ..." for
   // every streaming message. `visible` is what is offered, less what a bot's
   // foot carries on its own line (`botTurnEnd`).
-  const actionsRow = (visible: typeof offered): React.ReactNode => {
+  const actionsRow = (visible: ReturnType<typeof offeredFor>): React.ReactNode => {
     if (!canShowActions || isEditing) return null;
     const rowShown = Object.values(visible).some(Boolean);
     return (
@@ -680,7 +685,19 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           its reply. A turn that produced nothing has the card for its reply. */}
       {failure && (!bot || failureKeepsCard(failure) || !!botTurn?.workOpen) && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          <TurnErrorCard err={failure} planActions={planActions} />
+          {/* DALTON-HOOK(perf-streaming): subscribe plan-stop retry actions via LoadingGate */}
+          {planStop && onRetry ? (
+            <LoadingGate store={sessionLoadingStore} fallback={!!isLoading}>
+              {(loading) => (
+                <TurnErrorCard
+                  err={failure}
+                  planActions={canRetryFor(loading) ? { retry: onRetry, otherModel: onRetryOnPickedModel } : undefined}
+                />
+              )}
+            </LoadingGate>
+          ) : (
+            <TurnErrorCard err={failure} />
+          )}
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
               <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />
@@ -765,17 +782,22 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
                 >
                   {t('common.cancel')}
                 </button>
-                <button
-                  onClick={handleSubmitEdit}
-                  disabled={isLoading}
-                  className="press px-4 py-1.5 rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                  style={{
-                    color: 'var(--color-btn-primary-text)',
-                    backgroundColor: 'var(--color-btn-primary-bg)',
-                  }}
-                >
-                  {t('common.save')}
-                </button>
+                {/* DALTON-HOOK(perf-streaming): subscribe edit Save button disabled state via LoadingGate */}
+                <LoadingGate store={sessionLoadingStore} fallback={!!isLoading}>
+                  {(loading) => (
+                    <button
+                      onClick={handleSubmitEdit}
+                      disabled={loading}
+                      className="press px-4 py-1.5 rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{
+                        color: 'var(--color-btn-primary-text)',
+                        backgroundColor: 'var(--color-btn-primary-bg)',
+                      }}
+                    >
+                      {t('common.save')}
+                    </button>
+                  )}
+                </LoadingGate>
               </div>
             </div>
           </div>
@@ -788,7 +810,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
               {bubbleContent}
             </UserBubble>
             {homeFallback && <HomeTurnBadge fallback={homeFallback} />}
-            {sendNowId && onSendNow && <SendNowAction key={sendNowId} id={sendNowId} onSendNow={onSendNow} />}
+            {/* DALTON-HOOK(perf-streaming): subscribe SendNowAction via LoadingGate */}
+            {sendNowCandidate && onSendNow && (
+              <LoadingGate key={sendNowCandidate} store={sessionLoadingStore} fallback={!!isLoading}>
+                {(loading) => (!!isTurnLive || loading ? <SendNowAction id={sendNowCandidate} onSendNow={onSendNow} /> : null)}
+              </LoadingGate>
+            )}
           </>
         ) : (
           <div
@@ -834,7 +861,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             busy={typing}
             failure={failure}
             stopped={message.stopped as TurnStop | undefined}
-            offered={offered}
+            offered={offeredFor(!!isLoading)}
             onRetry={onRetry}
             onRegenerate={onRegenerate ? () => onRegenerate(messageId) : undefined}
             sources={sourceCount}
@@ -848,7 +875,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             sources={isSubagentView ? 0 : sourceCount}
             turnLive={!!turnLive}
             belowFiles={showTurnFiles}
-            actions={actionsRow(offered)}
+            // DALTON-HOOK(perf-streaming): subscribe assistant action bar via LoadingGate
+            actions={canShowActions && !isEditing ? (
+              <LoadingGate store={sessionLoadingStore} fallback={!!isLoading}>
+                {(loading) => actionsRow(offeredFor(loading))}
+              </LoadingGate>
+            ) : null}
             onOpenSources={() => onOpenSources?.(messageId)}
           />
         ))}
@@ -889,7 +921,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         </>
         )}
 
-        {isUser && actionsRow(offered)}
+        {/* DALTON-HOOK(perf-streaming): subscribe user action bar via LoadingGate */}
+        {isUser && canShowActions && !isEditing && (
+          <LoadingGate store={sessionLoadingStore} fallback={!!isLoading}>
+            {(loading) => actionsRow(offeredFor(loading))}
+          </LoadingGate>
+        )}
 
         {/* ThumbDown feedback modal */}
         {showThumbDownModal && (

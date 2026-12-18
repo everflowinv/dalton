@@ -42,6 +42,8 @@ import TableScroller from './markdown/TableScroller';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 // DALTON-HOOK(share-redaction): redacted image placeholder, HAST resource stripper, and shared diagram-render context
 import { RedactedImage, rehypeStripResourceStyles, useSharedRedaction } from '@/components/dalton/RedactedSharePlaceholders';
+// DALTON-HOOK(perf-streaming): throttle re-parsing of large (>50-row) streaming tables
+import { useThrottledLargeTableBlock } from '@/lib/dalton/streamingTableThrottle';
 
 // Sanitize schema: GitHub-style defaults plus the cite-bubble custom element
 // and <mark>. Raw HTML in a reply or a file keeps no `style` or `class`, so it
@@ -704,16 +706,23 @@ interface MarkdownBlockProps {
 // fence highlights only its typing line per tick (CodeBlock).
 const MarkdownBlock = React.memo(function MarkdownBlock({ source, components, live, fresh, rehypeAfter, blockPass, allowDiagramRender = true }: MarkdownBlockProps) {
   const { lineKey, openFence } = useMemo(() => scanStreamingBlock(source), [source]);
+  // DALTON-HOOK(perf-streaming): throttle re-parsing and keep key stable for large (>50-row) tables across live and settled renders
+  const { source: shownSource, fresh: shownFresh, keepStableKey } = useThrottledLargeTableBlock(source, fresh, live, openFence);
+  const effectiveLineKey = keepStableKey ? -1 : lineKey;
   // DALTON-HOOK(share-redaction): switch to REDACTED_REHYPE_PLUGINS when allowDiagramRender is false
   const rehypePlugins = useMemo(() => {
-    const passes = withPostSanitizePasses(fresh, rehypeAfter, allowDiagramRender);
+    const passes = withPostSanitizePasses(shownFresh, rehypeAfter, allowDiagramRender);
     return blockPass ? [...passes, blockPass] : passes;
-  }, [fresh, rehypeAfter, blockPass, allowDiagramRender]);
+  }, [shownFresh, rehypeAfter, blockPass, allowDiagramRender]);
+  // DALTON-HOOK(perf-streaming): memoize ReactMarkdown element so throttled renders skip remark/rehype parsing
+  const rendered = useMemo(() => (
+    <ReactMarkdown key={effectiveLineKey} remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
+      {shownSource}
+    </ReactMarkdown>
+  ), [effectiveLineKey, rehypePlugins, components, shownSource]);
   return (
     <LiveFence.Provider value={live ? openFence : -1}>
-      <ReactMarkdown key={lineKey} remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
-        {source}
-      </ReactMarkdown>
+      {rendered}
     </LiveFence.Provider>
   );
 });

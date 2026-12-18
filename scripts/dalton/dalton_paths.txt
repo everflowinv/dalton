@@ -356,3 +356,4 @@ src/data_client/yfinance_options.py
 tests/unit/server/test_steer_turn_sender_token.py
 # Lane 549 (三-50 r3): guarded text write pinned-parent shell tests (DALTON-HOOK(write-pinned-parent)).
 tests/unit/core/sandbox/test_text_write_pinned_parent.py
+web/perf/
