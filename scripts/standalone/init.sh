@@ -51,9 +51,10 @@ Usage: bash scripts/standalone/init.sh [OPTIONS]
 
 Options:
   --non-interactive          Do not prompt; use defaults / flags / existing .env values.
-  --domain <host>            localhost, 127.0.0.1 or ::1 (loopback passwordless trial, default),
-                             or a public/LAN domain (automatically enables DALTON_AUTH_MODE=local
-                             and VITE_DALTON_AUTH=local).
+  --domain <host>            localhost, 127.0.0.1 or ::1 (loopback HTTP, default), or a public/LAN
+                             domain. Public/LAN domains and new installs use local account login
+                             (DALTON_AUTH_MODE=local, VITE_DALTON_AUTH=local); a loopback install
+                             with an existing .env keeps its auth values.
   --tls-mode <mode>          Override edge TLS mode: loopback | internal | auto | custom.
                              Default is loopback (HTTP 127.0.0.1:8088) for loopback hosts,
                              auto (ACME HTTPS) for public domains, internal for private/LAN hosts;
