@@ -9,6 +9,7 @@
  */
 import type { RunModel, SubagentTaskRecord } from '@/types/chat';
 import { resolveSubagentDisplayModel } from '../../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
+import { resolveSubagentRowReason, type SubagentFailureContext } from '@/lib/dalton/subagentFailure'; // DALTON-HOOK(subagent-upstream-failure)
 import { CREDIT_STOP_ERROR_TYPE } from '@/types/sse';
 import { formatClock, formatTook, type TFn } from '@/lib/elapsed';
 import type { SubagentTelemetry } from '../../../session/subagents/resolveSubagentTelemetry';
@@ -126,6 +127,7 @@ function memberDetail(
   telemetry: SubagentTelemetry | undefined,
   root: string | null | undefined,
   t: TFn,
+  failureCtx?: SubagentFailureContext, // DALTON-HOOK(subagent-upstream-failure)
 ): RowDetail {
   switch (kind) {
     case 'working':
@@ -150,7 +152,7 @@ function memberDetail(
     case 'stopped': {
       // A credit stop is told by the notice at the foot of the message;
       // saying it here too would make the notice look optional.
-      const reason = telemetry?.stopReason;
+      const reason = resolveSubagentRowReason(telemetry, t, failureCtx); // DALTON-HOOK(subagent-upstream-failure)
       return { text: reason && telemetry?.stopReasonType !== CREDIT_STOP_ERROR_TYPE ? clampReason(reason) : '' };
     }
     case 'refused': {
@@ -167,12 +169,13 @@ function memberDetail(
 export function describeMember(
   member: SubagentRunMember,
   telemetry: SubagentTelemetry | undefined,
-  { pausing, followed = true, root, t }: {
+  { pausing, followed = true, root, t, failureCtx }: { // DALTON-HOOK(subagent-upstream-failure)
     pausing: boolean;
     followed?: boolean;
     /** The computer's root folder, so a path under it reads as relative. */
     root?: string | null;
     t: TFn;
+    failureCtx?: SubagentFailureContext; // DALTON-HOOK(subagent-upstream-failure)
   },
 ): SubagentRowView | null {
   const { task } = member;
@@ -201,7 +204,7 @@ export function describeMember(
     rawStatus: task.status,
     title: summarize(task.description || task.prompt) || t('chat.subagentCard.titleFallback'),
     fullTitle: task.description || task.prompt,
-    detail: memberDetail(kind, task, telemetry, root, t),
+    detail: memberDetail(kind, task, telemetry, root, t, failureCtx), // DALTON-HOOK(subagent-upstream-failure)
     startMs,
     endMs: ran && !live ? telemetry?.finishedAtMs : undefined,
     live,

@@ -7,7 +7,7 @@
 import { llmProviderArt } from '@/lib/providerArt';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, screen, within } from '@testing-library/react'; // DALTON-HOOK(subagent-upstream-failure)
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
@@ -37,6 +37,9 @@ function inLiveRegion(element: Element | null): boolean {
   }
   return false;
 }
+
+const testQueryClient = new QueryClient(); // DALTON-HOOK(subagent-upstream-failure)
+const render = (node: React.ReactElement) => rtlRender(node, { wrapper: ({ children }) => <QueryClientProvider client={testQueryClient}>{children}</QueryClientProvider> }); // DALTON-HOOK(subagent-upstream-failure)
 
 const NOW = Date.UTC(2026, 9, 21, 14, 0, 0);
 const ZERO = { input: 0, output: 0, total: 0 };

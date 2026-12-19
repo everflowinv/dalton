@@ -12,6 +12,7 @@
  */
 
 import type { RunModel } from '@/types/chat';
+import { noteTaskRunId, readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { parseFinalModel, parseRunModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
 
 /** One run of a task, as far as it is known. */
@@ -28,6 +29,7 @@ export interface TaskRun {
   model?: RunModel;
   // DALTON-HOOK(subagent-actual-model): confirmed final executed model (absent when no model call occurred).
   finalModel?: RunModel;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
 }
 
 /** What a writer learned of a run, its task aside. */
@@ -43,18 +45,21 @@ export function taskRunFromWire(p: {
   model?: unknown;
   final_model?: unknown; // DALTON-HOOK(subagent-actual-model)
   final_model_key?: unknown; // DALTON-HOOK(subagent-actual-model)
+  error_frame?: unknown; // DALTON-HOOK(subagent-upstream-failure)
 }): TaskRunFacts {
   const model = parseRunModel(p.model);
   const finalModel = parseFinalModel(p.final_model, p.final_model_key);
+  const errorFrame = readSubagentErrorFrame(p.error_frame); // DALTON-HOOK(subagent-upstream-failure)
   return {
     ...(typeof p.started_ms === 'number' ? { startedAtMs: p.started_ms } : {}),
     ...(typeof p.finished_ms === 'number' ? { finishedAtMs: p.finished_ms } : {}),
     ...(model ? { model } : {}),
     ...(finalModel ? { finalModel } : {}),
+    ...(errorFrame ? { errorFrame } : {}), // DALTON-HOOK(subagent-upstream-failure)
   };
 }
 
-const FACT_KEYS = ['launchToolCallId', 'startedAtMs', 'finishedAtMs', 'model', 'finalModel'] as const;
+const FACT_KEYS = ['launchToolCallId', 'startedAtMs', 'finishedAtMs', 'model', 'finalModel', 'errorFrame'] as const; // DALTON-HOOK(subagent-upstream-failure)
 
 const sameModel = (a: RunModel | undefined, b: RunModel | undefined): boolean =>
   a === b || (!!a && !!b && a.id === b.id && a.provider === b.provider && a.effort === b.effort && a.displayName === b.displayName);
@@ -79,6 +84,7 @@ export function putTaskRun(index: TaskRunIndex, runId: string, patch: TaskRun): 
     if (!same) next = { ...next, [key]: value };
   }
   if (next === prev || (!prev && FACT_KEYS.every((key) => next[key] === undefined))) return index;
+  noteTaskRunId(next, runId); // DALTON-HOOK(subagent-upstream-failure)
   return new Map(index).set(runId, next);
 }
 

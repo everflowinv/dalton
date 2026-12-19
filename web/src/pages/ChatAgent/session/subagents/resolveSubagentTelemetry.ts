@@ -18,6 +18,7 @@ import { isTerminalStatus, normalizeWireStatus } from './subagentStatus';
 import { ZERO_USAGE, type SubagentTokenUsage } from '../../utils/tokenUsage';
 import type { RunModel } from '@/types/chat';
 import { latestRun, type TaskRun } from './taskRuns';
+import { resolveSubagentFailureReason } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 
 export interface SubagentTelemetry {
   toolCalls: number;
@@ -27,6 +28,7 @@ export interface SubagentTelemetry {
   /** That reason's machine spelling, so a surface can offer the remedy for the
    *  one kind of stop that has one. */
   stopReasonType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   /** When the run started and settled, from the run ledger (epoch ms), not
    *  from when this view happened to see it. `finishedAtMs` is absent while
    *  the run is live. */
@@ -69,6 +71,7 @@ export interface SubagentDataLike {
   tokenUsage?: SubagentTokenUsage;
   error?: string;
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   status?: string;
 }
 
@@ -78,6 +81,7 @@ export interface SubagentHistoryLike {
   toolCalls?: number;
   error?: string;
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   status?: string;
 }
 
@@ -239,29 +243,12 @@ export function resolveSubagentTelemetry(
   const sdMessages = subagentData?.messages;
   const sdTokenUsage = subagentData?.tokenUsage;
 
-  // The reason has its own precedence, deliberately unlike the numbers: those
-  // pick a source and read it whole, but only one of the two writers ever
-  // holds a reason for a given task — the live error frame stamps the card,
-  // replay stamps history from the ledger — so the reason takes whichever has
-  // one rather than whichever won the count.
-  const reason = ((): Pick<SubagentTelemetry, 'stopReason' | 'stopReasonType'> => {
-    // One source for both fields, picked once. Read independently they can
-    // pair a reason from the card with a type from history, and the type is
-    // what decides whether a stop is offered back to the user with plan
-    // links — so a mismatch does not garble the copy, it changes what the
-    // surface claims happened.
-    const source = subagentData?.error ? subagentData : history;
-    const error = source?.error;
-    if (!error) return {};
-    const errorType = source?.errorType;
-    return { stopReason: error, ...(errorType ? { stopReasonType: errorType } : {}) };
-  })();
-
   // The run's own fields: its bounds and model from the ledger, its current
   // call from the card the stream writes, whichever source the numbers below
   // come from.
   const run = runOfLaunch(runs, launchId);
   const owned = runWindow(runs, run);
+  const reason = resolveSubagentFailureReason(subagentData, history, run, owned); // DALTON-HOOK(subagent-upstream-failure)
   // Live only while no run of the task started after it (a drawn run whose
   // own start is not known yet counts as the newest), and by the card's
   // status when there is a card; with history alone, by the status the ledger

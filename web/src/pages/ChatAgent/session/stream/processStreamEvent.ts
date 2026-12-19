@@ -78,6 +78,7 @@ import { dispatchResultFields } from '../../utils/dispatchResult';
 import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
 import { stampReplyTurn } from './settledTurn';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
+import { buildSubagentErrorCardPatch } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
 
@@ -930,9 +931,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
             taskId,
             rt.t(stopped ? 'chat.taskStoppedNotification' : 'chat.taskErrorNotification'),
             errMsg || undefined,
-            errMsg
-              ? { error: errMsg, ...(event.error_type ? { errorType: event.error_type } : {}) }
-              : undefined,
+            buildSubagentErrorCardPatch(errMsg, event.error_type, event.error_frame), // DALTON-HOOK(subagent-upstream-failure)
           );
         }
       }
@@ -1183,7 +1182,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // one alone is undone by the other. The ledger agrees on the next
           // reload, where the task's latest run is the resumed one and carries
           // no failure at all.
-          rt.subagentHistory.patchEntry(agentId, { error: undefined, errorType: undefined });
+          rt.subagentHistory.patchEntry(agentId, { error: undefined, errorType: undefined, errorFrame: undefined }); // DALTON-HOOK(subagent-upstream-failure)
           if (rt.updateSubagentCard) {
             // Prefer preserving the original spawn description (already on the card).
             // But after reconnect the card may have been wiped + recreated without a
@@ -1204,6 +1203,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
               // actively working.
               error: undefined,
               errorType: undefined,
+              errorFrame: undefined, // DALTON-HOOK(subagent-upstream-failure)
               ...(historyDesc ? { description: historyDesc } : {}),
               ...(historyPrompt ? { prompt: historyPrompt } : {}),
             });

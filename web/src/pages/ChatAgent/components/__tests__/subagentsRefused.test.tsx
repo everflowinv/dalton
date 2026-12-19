@@ -8,6 +8,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(subagent-upstream-failure)
 import '@testing-library/jest-dom';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 import { ProjectedSegments } from '../messageList/__tests__/projected';
@@ -43,6 +44,7 @@ function renderCard(record: Partial<SubagentTaskRecord>, onOpen = vi.fn()) {
         />
       </MessageActionsProvider>
     </WorkflowRunContext.Provider>,
+    { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> }, // DALTON-HOOK(subagent-upstream-failure)
   );
   return onOpen;
 }

@@ -318,6 +318,7 @@ interface SubagentHistoryEntry {
   error?: string;
   /** That reason's machine spelling (``credit_stop``, ``transport_lost``, …). */
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   toolCalls: number;
   tokenUsage: SubagentTokenUsage;
   currentTool: string;
@@ -379,6 +380,7 @@ interface SubagentHistoryData {
   error?: string;
   /** The reason's machine spelling (``credit_stop``, ``transport_lost``, …). */
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   /** Owning workflow run's agent id, for a workflow child whose owner is
    *  known from elsewhere: its own transcript never names it. */
   ownerTaskId?: string;

@@ -11,10 +11,11 @@ import {
 } from '../../session/subagents/subagentStatus';
 import { type SubagentTokenUsage, ZERO_USAGE } from '../../utils/tokenUsage';
 import { useTaskTelemetry } from '../SubagentTelemetryContext';
-import { taskRunFromWire } from '../../session/subagents/taskRuns';
+import { latestRun, taskRunFromWire } from '../../session/subagents/taskRuns'; // DALTON-HOOK(subagent-upstream-failure)
 import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import { getSubagentTaskStatus } from '../../utils/api';
 import { taskIdFromAgentId } from '../../utils/agentId';
+import { subagentStatusErrorFramePatch } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import type { useCardState } from '../../hooks/useCardState';
 import type { useChatMessages } from '../../hooks/useChatMessages';
 import type { ChatTabSpec } from '../filePanel/types';
@@ -146,6 +147,7 @@ export function useSubagentTabs({
       : (history?.status || overrides.status || 'completed');
     const finalError = history?.error || overrides.error;
     const finalErrorType = history?.errorType || overrides.errorType;
+    const finalErrorFrame = history?.errorFrame ?? overrides.errorFrame; // DALTON-HOOK(subagent-upstream-failure)
 
     // Check if card is currently live (active with an open stream). A card
     // whose own status already settled is not live however its flag reads.
@@ -174,6 +176,7 @@ export function useSubagentTabs({
       updateData.currentTool = '';
       if (finalError) updateData.error = finalError;
       if (finalErrorType) updateData.errorType = finalErrorType;
+      if (finalErrorFrame) updateData.errorFrame = finalErrorFrame; // DALTON-HOOK(subagent-upstream-failure)
     }
     if (history) {
       updateData.messages = (history.messages || []) as SubagentMessage[];
@@ -196,6 +199,8 @@ export function useSubagentTabs({
   // card. The existing messages ride along so the inactive-card guard treats
   // this as a content update — authoritative terminal truth must not be dropped
   // just because the card already settled non-terminally.
+  const readTaskRuns = useStableHandler((id: string) => getTaskRuns?.(id) ?? []); // DALTON-HOOK(subagent-upstream-failure)
+
   const hydrateTaskStatusIfStale = useCallback(async (agentId: string) => {
     const tid = resolvedThreadIdRef.current || threadId;
     if (!tid || tid === '__default__') return;
@@ -219,12 +224,14 @@ export function useSubagentTabs({
       const s = normalizeWireStatus(res?.status);
       if (!isTerminalStatus(s)) return;
       // The task's latest run, which the stream may never have opened here.
+      const errorFramePatch = subagentStatusErrorFramePatch(res, latestRun(readTaskRuns(agentId))); // DALTON-HOOK(subagent-upstream-failure)
       if (res.run_id) putTaskRun?.(res.run_id, { taskId: agentId, ...taskRunFromWire(res) });
       updateSubagentCard(agentId, {
         agentId,
         taskId: agentId,
         status: s,
         ...(res.error ? { error: res.error } : {}),
+        ...errorFramePatch, // DALTON-HOOK(subagent-upstream-failure)
         // It settled unseen: age it from the ledger's time, not this click.
         ...(typeof res.last_activity_ms === 'number' ? { lastActivityMs: res.last_activity_ms } : {}),
         // Ride along the existing content so the inactive-card guard admits
@@ -237,7 +244,7 @@ export function useSubagentTabs({
       // Best-effort: a failed hydration leaves the card as-is (a full thread
       // reload still corrects it via replay stamping).
     }
-  }, [threadId, resolvedThreadIdRef, getSubagentHistory, cards, updateSubagentCard, putTaskRun]);
+  }, [threadId, resolvedThreadIdRef, getSubagentHistory, cards, updateSubagentCard, putTaskRun, readTaskRuns]); // DALTON-HOOK(subagent-upstream-failure)
 
   // A stream close or failed load can leave a status-only card. Reopening
   // retries its transcript. A known outcome lets the fetch start immediately,
