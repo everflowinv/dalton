@@ -137,8 +137,8 @@ def _is_subscription_model(
     return is_sub
 
 
-def _call_pricing_failed(call: dict[str, Any], token_usage: dict[str, Any]) -> bool:
-    """Return True when a `per_call_costs` entry represents a cash pricing lookup failure."""
+def call_pricing_failed(call: Mapping[str, Any], token_usage: Mapping[str, Any]) -> bool:
+    """Return True when a ``per_call_costs`` entry represents a cash pricing lookup failure."""
     if call.get("pricing_failed") is True:
         return True
     if token_usage.get("pricing_failed") is True:
@@ -146,7 +146,7 @@ def _call_pricing_failed(call: dict[str, Any], token_usage: dict[str, Any]) -> b
         # instead of retroactively flagging succeeded calls that share the same model name.
         per_call = token_usage.get("per_call_costs")
         if isinstance(per_call, list) and any(
-            isinstance(c, dict) and c.get("pricing_failed") is True for c in per_call
+            isinstance(c, Mapping) and c.get("pricing_failed") is True for c in per_call
         ):
             return False
         if (
@@ -159,6 +159,26 @@ def _call_pricing_failed(call: dict[str, Any], token_usage: dict[str, Any]) -> b
             return str(call.get("model_name") or "") in failed_models
         return True
     return False
+
+
+def is_by_model_pricing_failed(
+    token_usage: Mapping[str, Any],
+    model_name: str,
+    stats: Mapping[str, Any],
+) -> bool:
+    """Return True when a legacy ``by_model`` entry (without ``per_call_costs``) failed pricing."""
+    if token_usage.get("pricing_failed") is not True:
+        return False
+    raw_failed = token_usage.get("pricing_failed_models")
+    if isinstance(raw_failed, list) and raw_failed:
+        return str(model_name) in raw_failed
+    raw_total_cost = stats.get("total_cost")
+    total_cost = (
+        Decimal(str(raw_total_cost))
+        if raw_total_cost not in (None, "")
+        else Decimal("0")
+    )
+    return total_cost == Decimal("0")
 
 
 def compute_subscription_notional_usd(token_usage_rows: list[dict[str, Any]]) -> Decimal:
@@ -176,7 +196,7 @@ def compute_subscription_notional_usd(token_usage_rows: list[dict[str, Any]]) ->
                     continue
                 if str(c.get("credential_scope") or "team").strip().lower() != "team":
                     continue
-                if _call_pricing_failed(c, tu):
+                if call_pricing_failed(c, tu):
                     continue
                 m_name = str(c.get("model_name") or "unknown")
                 b_type = str(c.get("billing_type") or "platform")
@@ -217,20 +237,11 @@ def compute_subscription_notional_usd(token_usage_rows: list[dict[str, Any]]) ->
         by_model = tu.get("by_model")
         if not isinstance(by_model, dict):
             continue
-        failed_models = (
-            set(tu.get("pricing_failed_models") or [])
-            if tu.get("pricing_failed") is True
-            and isinstance(tu.get("pricing_failed_models"), list)
-            else set()
-        )
         for model_name, stats in by_model.items():
             if not isinstance(stats, dict):
                 continue
             m_name = str(model_name)
-            if tu.get("pricing_failed") is True and (
-                (failed_models and m_name in failed_models)
-                or (not failed_models and float(stats.get("total_cost") or 0.0) == 0.0)
-            ):
+            if is_by_model_pricing_failed(tu, m_name, stats):
                 continue
             rates_list = stats.get("rates") or []
             has_oauth_rate = any(
@@ -354,7 +365,7 @@ def compute_provider_breakdown(
                 b_type = str(c.get("billing_type") or "platform")
                 stamped_id = c.get("pricing_model_id")
                 stamped_provider = c.get("pricing_provider")
-                is_pricing_failed = _call_pricing_failed(c, tu)
+                is_pricing_failed = call_pricing_failed(c, tu)
                 is_sub = (
                     False
                     if is_pricing_failed

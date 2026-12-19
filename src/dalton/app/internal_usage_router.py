@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,7 +12,9 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from src.dalton.app.channels_router import require_channel_service_token
+from src.dalton.budget.service import call_pricing_failed, is_by_model_pricing_failed
 from src.dalton.llm.antigravity_series import build_antigravity_usage_series_catalog
+from src.dalton.llm.client_identity import is_unpriced_call_marker
 from src.dalton.timeparse import parse_iso_utc
 from src.llms.llm import LLM
 from src.server.database import pool
@@ -23,103 +27,55 @@ internal_usage_router = APIRouter(
     tags=["Dalton Internal Usage"],
 )
 
-BY_MODEL_AGGREGATION_SQL = """
-WITH filtered AS (
-    SELECT
-        u.conversation_usage_id,
-        u.token_usage->'by_model' AS by_model
-    FROM conversation_usages u
-    WHERE u.created_at >= %(from_dt)s
-      AND u.created_at < %(to_dt)s
-      AND jsonb_typeof(u.token_usage->'by_model') = 'object'
-),
-per_model AS (
-    SELECT
-        m.key AS model,
-        COALESCE(SUM(COALESCE((m.value->>'call_count')::bigint, 0)), 0)::bigint AS calls,
-        COALESCE(
-            SUM(
-                GREATEST(
-                    COALESCE((m.value->>'input_tokens')::bigint, 0)
-                    - COALESCE((m.value->>'cached_tokens')::bigint, 0),
-                    0
-                )
-            ),
-            0
-        )::bigint AS fresh_input,
-        COALESCE(SUM(COALESCE((m.value->>'cached_tokens')::bigint, 0)), 0)::bigint AS cache_read,
-        COALESCE(SUM(COALESCE((m.value->>'cache_write_tokens')::bigint, 0)), 0)::bigint AS cache_write,
-        COALESCE(SUM(COALESCE((m.value->>'output_tokens')::bigint, 0)), 0)::bigint AS output,
-        COALESCE(SUM(COALESCE((m.value->>'total_tokens')::bigint, 0)), 0)::bigint AS total_tokens,
-        COUNT(DISTINCT f.conversation_usage_id)::bigint AS runs
-    FROM filtered f,
-         jsonb_each(f.by_model) AS m
-    GROUP BY m.key
-)
+# Project only the JSON fields needed for per-call / legacy aggregation rather than
+# transferring the full `token_usage` column. Bucket dates are evaluated in UTC so
+# daily aggregates align with prices.json `effective_from` and weekly report buckets.
+BY_MODEL_RAW_ROWS_SQL = """
 SELECT
-    pm.model,
-    pm.calls,
-    pm.fresh_input,
-    pm.cache_read,
-    pm.cache_write,
-    pm.output,
-    pm.total_tokens,
-    pm.runs,
-    (SELECT COUNT(DISTINCT conversation_usage_id)::bigint FROM filtered) AS total_runs
-FROM per_model pm
-ORDER BY pm.total_tokens DESC, pm.model ASC
-"""
-
-# Bucket by UTC calendar date so daily aggregates align with prices.json effective_from
-# and model_usage_cost_cli._date_for_timestamp (both interpret timestamps in UTC).
-BY_MODEL_DAILY_AGGREGATION_SQL = """
-WITH filtered AS (
-    SELECT
-        u.conversation_usage_id,
-        ((u.created_at AT TIME ZONE 'UTC')::date)::text AS bucket_date,
-        u.token_usage->'by_model' AS by_model
-    FROM conversation_usages u
-    WHERE u.created_at >= %(from_dt)s
-      AND u.created_at < %(to_dt)s
-      AND jsonb_typeof(u.token_usage->'by_model') = 'object'
-),
-per_model AS (
-    SELECT
-        f.bucket_date AS date,
-        m.key AS model,
-        COALESCE(SUM(COALESCE((m.value->>'call_count')::bigint, 0)), 0)::bigint AS calls,
-        COALESCE(
-            SUM(
-                GREATEST(
-                    COALESCE((m.value->>'input_tokens')::bigint, 0)
-                    - COALESCE((m.value->>'cached_tokens')::bigint, 0),
-                    0
-                )
-            ),
-            0
-        )::bigint AS fresh_input,
-        COALESCE(SUM(COALESCE((m.value->>'cached_tokens')::bigint, 0)), 0)::bigint AS cache_read,
-        COALESCE(SUM(COALESCE((m.value->>'cache_write_tokens')::bigint, 0)), 0)::bigint AS cache_write,
-        COALESCE(SUM(COALESCE((m.value->>'output_tokens')::bigint, 0)), 0)::bigint AS output,
-        COALESCE(SUM(COALESCE((m.value->>'total_tokens')::bigint, 0)), 0)::bigint AS total_tokens,
-        COUNT(DISTINCT f.conversation_usage_id)::bigint AS runs
-    FROM filtered f,
-         jsonb_each(f.by_model) AS m
-    GROUP BY f.bucket_date, m.key
-)
-SELECT
-    pm.date,
-    pm.model,
-    pm.calls,
-    pm.fresh_input,
-    pm.cache_read,
-    pm.cache_write,
-    pm.output,
-    pm.total_tokens,
-    pm.runs,
-    (SELECT COUNT(DISTINCT conversation_usage_id)::bigint FROM filtered) AS total_runs
-FROM per_model pm
-ORDER BY pm.date ASC, pm.total_tokens DESC, pm.model ASC
+    u.conversation_usage_id::text AS conversation_usage_id,
+    ((u.created_at AT TIME ZONE 'UTC')::date)::text AS bucket_date,
+    CASE
+        WHEN jsonb_typeof(u.token_usage->'per_call_costs') = 'array'
+             AND jsonb_array_length(u.token_usage->'per_call_costs') > 0
+        THEN NULL
+        ELSE u.token_usage->'by_model'
+    END AS by_model,
+    u.token_usage->'pricing_failed' AS pricing_failed,
+    u.token_usage->'pricing_failed_models' AS pricing_failed_models,
+    CASE
+        WHEN jsonb_typeof(u.token_usage->'per_call_costs') = 'array'
+             AND jsonb_array_length(u.token_usage->'per_call_costs') > 0
+        THEN (
+            SELECT COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'model_name', p->'model_name',
+                        'input_tokens', p->'input_tokens',
+                        'output_tokens', p->'output_tokens',
+                        'cached_tokens', p->'cached_tokens',
+                        'cache_write_tokens',
+                        COALESCE(
+                            (p->>'cache_write_tokens')::numeric,
+                            COALESCE((p->'breakdown'->'cache_5m_creation'->>'tokens')::numeric, 0)
+                                + COALESCE((p->'breakdown'->'cache_1h_creation'->>'tokens')::numeric, 0)
+                        ),
+                        'cost', p->'cost',
+                        'notional_cost', p->'notional_cost',
+                        'pricing_failed', p->'pricing_failed',
+                        'unpriced', p->'unpriced',
+                        'billing_type', p->'billing_type'
+                    )
+                ),
+                '[]'::jsonb
+            )
+            FROM jsonb_array_elements(u.token_usage->'per_call_costs') AS p
+            WHERE jsonb_typeof(p) = 'object'
+        )
+        ELSE NULL
+    END AS per_call_costs
+FROM conversation_usages u
+WHERE u.created_at >= %(from_dt)s
+  AND u.created_at < %(to_dt)s
 """
 
 
@@ -132,6 +88,9 @@ class ModelUsageAggregate(BaseModel):
     output: int
     total_tokens: int
     runs: int
+    date: str | None = None
+    app_cost_usd: float | None = None
+    app_unpriced_tokens: int | None = None
 
 
 class UsageAggregateTotals(BaseModel):
@@ -169,24 +128,151 @@ def _parse_iso_utc(raw: str, *, field_name: str) -> datetime:
     return dt
 
 
-async def fetch_usage_by_model(
-    conn: Any,
-    *,
-    from_dt: datetime,
-    to_dt: datetime,
-    bucket: str = "total",
-) -> dict[str, Any]:
-    """Run the single-SQL per-model aggregation on ``conversation_usages`` for [from_dt, to_dt)."""
-    if bucket not in ("total", "day"):
-        raise ValueError(f"Unsupported usage bucket: {bucket}")
-    sql = BY_MODEL_DAILY_AGGREGATION_SQL if bucket == "day" else BY_MODEL_AGGREGATION_SQL
+def _to_int(raw: Any) -> int:
+    if raw is None or isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(raw, 0)
+    try:
+        dec = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return 0
+    if not dec.is_finite() or dec <= 0:
+        return 0
+    return int(dec)
 
-    async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            sql,
-            {"from_dt": from_dt, "to_dt": to_dt},
-        )
-        rows = await cur.fetchall()
+
+def _to_decimal(raw: Any) -> Decimal:
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return Decimal("0")
+    try:
+        dec = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal("0")
+    if not dec.is_finite() or dec <= 0:
+        return Decimal("0")
+    return dec
+
+
+def _recorded_cost_usd(entry: Mapping[str, Any], fallback_key: str) -> Decimal:
+    """Select the single recorded USD amount for one usage entry.
+
+    Subscription calls record ``notional_cost``; pay-as-you-go calls record the
+    fallback field (``cost`` per call, ``total_cost`` on legacy ``by_model``
+    entries). Never sum both.
+    """
+    notional = _to_decimal(entry.get("notional_cost"))
+    return notional if notional > Decimal("0") else _to_decimal(entry.get(fallback_key))
+
+
+def _aggregate_usage_rows(
+    rows: list[Mapping[str, Any]],
+    *,
+    bucket: str,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    buckets: dict[tuple[str | None, str], dict[str, Any]] = {}
+    all_run_ids: set[str] = set()
+
+    def _get_bucket(bucket_date: str | None, model: str) -> dict[str, Any]:
+        key = (bucket_date if bucket == "day" else None, model)
+        entry = buckets.get(key)
+        if entry is None:
+            entry = {
+                "date": bucket_date if bucket == "day" else None,
+                "model": model,
+                "calls": 0,
+                "fresh_input": 0,
+                "cache_read": 0,
+                "cache_write": 0,
+                "output": 0,
+                "total_tokens": 0,
+                "run_ids": set(),
+                "has_priced_calls": False,
+                "priced_cost_usd": Decimal("0"),
+                "app_unpriced_tokens": 0,
+            }
+            buckets[key] = entry
+        return entry
+
+    for row_idx, row in enumerate(rows):
+        run_id = str(row.get("conversation_usage_id") or f"row:{row_idx}")
+        all_run_ids.add(run_id)
+        raw_date = row.get("bucket_date")
+        bucket_date = str(raw_date)[:10] if raw_date is not None else ""
+        token_usage = {
+            "by_model": row.get("by_model"),
+            "per_call_costs": row.get("per_call_costs"),
+            "pricing_failed": row.get("pricing_failed"),
+            "pricing_failed_models": row.get("pricing_failed_models"),
+        }
+
+        per_call = token_usage["per_call_costs"]
+        if isinstance(per_call, list) and per_call:
+            for call in per_call:
+                if not isinstance(call, Mapping):
+                    continue
+                model = str(call.get("model_name") or "").strip() or "unknown"
+                input_tokens = _to_int(call.get("input_tokens"))
+                cache_read = _to_int(call.get("cached_tokens"))
+                cache_write = _to_int(call.get("cache_write_tokens"))
+                output = _to_int(call.get("output_tokens"))
+                fresh_input = max(input_tokens - cache_read - cache_write, 0)
+                call_tokens = fresh_input + cache_read + cache_write + output
+
+                b = _get_bucket(bucket_date, model)
+                b["calls"] += 1
+                b["fresh_input"] += fresh_input
+                b["cache_read"] += cache_read
+                b["cache_write"] += cache_write
+                b["output"] += output
+                b["total_tokens"] += call_tokens
+                b["run_ids"].add(run_id)
+
+                if call_pricing_failed(call, token_usage) or is_unpriced_call_marker(call):
+                    b["app_unpriced_tokens"] += call_tokens
+                else:
+                    b["has_priced_calls"] = True
+                    b["priced_cost_usd"] += _recorded_cost_usd(call, "cost")
+            continue
+
+        by_model = token_usage["by_model"]
+        if not isinstance(by_model, Mapping):
+            continue
+        for raw_model, stats in by_model.items():
+            if not isinstance(stats, Mapping):
+                continue
+            model = str(raw_model or "").strip() or "unknown"
+            input_tokens = _to_int(stats.get("input_tokens"))
+            cache_read = _to_int(stats.get("cached_tokens"))
+            cache_write = _to_int(stats.get("cache_write_tokens"))
+            output = _to_int(stats.get("output_tokens"))
+            fresh_input = max(input_tokens - cache_read - cache_write, 0)
+            entry_tokens = fresh_input + cache_read + cache_write + output
+            calls = _to_int(stats.get("call_count"))
+
+            b = _get_bucket(bucket_date, model)
+            b["calls"] += calls
+            b["fresh_input"] += fresh_input
+            b["cache_read"] += cache_read
+            b["cache_write"] += cache_write
+            b["output"] += output
+            b["total_tokens"] += entry_tokens
+            b["run_ids"].add(run_id)
+
+            if is_by_model_pricing_failed(token_usage, model, stats):
+                b["app_unpriced_tokens"] += entry_tokens
+            else:
+                b["has_priced_calls"] = True
+                b["priced_cost_usd"] += _recorded_cost_usd(stats, "total_cost")
+
+    ordered = sorted(
+        buckets.values(),
+        key=(
+            (lambda b: (b["date"] or "", -b["total_tokens"], b["model"]))
+            if bucket == "day"
+            else (lambda b: (-b["total_tokens"], b["model"]))
+        ),
+    )
 
     models: list[dict[str, Any]] = []
     tot_calls = 0
@@ -195,38 +281,64 @@ async def fetch_usage_by_model(
     tot_cache_write = 0
     tot_output = 0
     tot_total = 0
-    distinct_runs: int | None = None
 
-    for row in rows:
-        calls = int(row.get("calls") or 0)
-        fresh_input = int(row.get("fresh_input") or 0)
-        cache_read = int(row.get("cache_read") or 0)
-        cache_write = int(row.get("cache_write") or 0)
-        output = int(row.get("output") or 0)
-        total_tokens = int(row.get("total_tokens") or 0)
-        runs = int(row.get("runs") or 0)
-        if row.get("total_runs") is not None:
-            distinct_runs = int(row["total_runs"])
-
+    for b in ordered:
         item: dict[str, Any] = {
-            "model": str(row.get("model") or ""),
-            "calls": calls,
-            "fresh_input": fresh_input,
-            "cache_read": cache_read,
-            "cache_write": cache_write,
-            "output": output,
-            "total_tokens": total_tokens,
-            "runs": runs,
+            "model": b["model"],
+            "calls": int(b["calls"]),
+            "fresh_input": int(b["fresh_input"]),
+            "cache_read": int(b["cache_read"]),
+            "cache_write": int(b["cache_write"]),
+            "output": int(b["output"]),
+            "total_tokens": int(b["total_tokens"]),
+            "runs": len(b["run_ids"]),
         }
-        if row.get("date") is not None:
-            item["date"] = str(row["date"])[:10]
+        if bucket == "day" and b["date"]:
+            item["date"] = b["date"]
+        if b["has_priced_calls"]:
+            item["app_cost_usd"] = float(b["priced_cost_usd"])
+        if b["app_unpriced_tokens"] > 0:
+            item["app_unpriced_tokens"] = int(b["app_unpriced_tokens"])
         models.append(item)
-        tot_calls += calls
-        tot_fresh += fresh_input
-        tot_cache_read += cache_read
-        tot_cache_write += cache_write
-        tot_output += output
-        tot_total += total_tokens
+
+        tot_calls += item["calls"]
+        tot_fresh += item["fresh_input"]
+        tot_cache_read += item["cache_read"]
+        tot_cache_write += item["cache_write"]
+        tot_output += item["output"]
+        tot_total += item["total_tokens"]
+
+    totals = {
+        "calls": tot_calls,
+        "fresh_input": tot_fresh,
+        "cache_read": tot_cache_read,
+        "cache_write": tot_cache_write,
+        "output": tot_output,
+        "total_tokens": tot_total,
+        "runs": len(all_run_ids),
+    }
+    return models, totals
+
+
+async def fetch_usage_by_model(
+    conn: Any,
+    *,
+    from_dt: datetime,
+    to_dt: datetime,
+    bucket: str = "total",
+) -> dict[str, Any]:
+    """Fetch projected usage rows for [from_dt, to_dt) and aggregate per model in Python."""
+    if bucket not in ("total", "day"):
+        raise ValueError(f"Unsupported usage bucket: {bucket}")
+
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            BY_MODEL_RAW_ROWS_SQL,
+            {"from_dt": from_dt, "to_dt": to_dt},
+        )
+        rows = await cur.fetchall()
+
+    models, totals = _aggregate_usage_rows(rows, bucket=bucket)
 
     payload: dict[str, Any] = {
         "from": from_dt.isoformat().replace("+00:00", "Z"),
@@ -235,15 +347,7 @@ async def fetch_usage_by_model(
         "input_includes_cached": True,
         "models": models,
         "antigravity_series": build_antigravity_usage_series_catalog(LLM.get_model_config()),
-        "totals": {
-            "calls": tot_calls,
-            "fresh_input": tot_fresh,
-            "cache_read": tot_cache_read,
-            "cache_write": tot_cache_write,
-            "output": tot_output,
-            "total_tokens": tot_total,
-            "runs": distinct_runs if distinct_runs is not None else sum(m["runs"] for m in models),
-        },
+        "totals": totals,
     }
     if bucket == "day":
         payload["timezone"] = USAGE_BUCKET_TIMEZONE

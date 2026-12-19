@@ -42,7 +42,17 @@ bash scripts/run.sh self-test --json
 
 关联到网关后使用完成时间；历史只有请求开始时间的记录保留并以 `request_start_time_records` 单列。跨窗口扫描保留相邻一天证据，只在最终输出按目标时间窗筛选。
 
-价格按 `(provider,model)` 与记录时间（`effective_from <= 记录日期` 的最新一条）从自有价格表 `references/prices.json` 读取。Dalton 生产来源模型名先去掉 `-oauth` 后缀，再尝试去掉 `-high`/`-medium`/`-low` 等思考档位匹配价格。`input` 为 `null` 表示无公开价，不计入总成本并在报告中单列；若带 `reference_only`，附带「参考价估算」并注明仅供参考。手动 Claude 可使用相同模型的 Claude gateway 对照价；Muse 原生与 gateway 使用同一 Muse 模型 catalog 参考价。单响应按输入上下文选择分档计价（支持 `from` / `min_prompt_tokens`）；缺拆分的上层汇总按基础档估算。
+价格按来源分四级独立匹配（不做跨层合并）：
+- **Dalton 生产记录（`dalton-prod`）**：
+  1. **参数覆盖层**（`config/overrides/skills/model-usage-cost/references/prices.json`）：管理员按条目维护的覆盖价，命中后优先于应用已记成本与自带价格表。
+  2. **应用已记成本**：直接采用内部用量接口按逐次调用汇总返回的原始未舍入金额（`app_cost_usd`，包含价格卡为 0 的有效 `$0` 调用）；仅记账标记为查价失败或未定价的调用把 token 经 `app_unpriced_tokens` 记入未定价统计，不抹掉同桶其他已定价调用金额。
+  3. **自带价格表**（`references/prices.json`）：仅当应用侧未算出有效金额时作为兜底，按 `(provider,model)` 与记录时间（`effective_from <= 记录日期` 的最新一条）匹配（模型名先去掉 `-oauth` 后缀，再尝试去掉 `-high`/`-medium`/`-low` 等思考档位后缀）。
+  4. **无公开价**：仍未命中（或前层显式 `input` 为 `null`）时记入 `unpriced_tokens`，不计入总成本并在报告中单列；若带 `reference_only`，附带「参考价估算」并注明仅供参考。
+- **本机来源**：参数覆盖层 → 自带价格表 → 服务端回报费用（不与覆盖层、应用已记成本混淆）→ 无公开价。
+
+生产模型默认优先使用应用已记成本（尤其适用于按时段或按渠道分档计价的生产模型）；自带价格表用于本机来源以及应用算不出价的生产记录（同时保留历史生效价、无公开价及有意采用不同口径的条目）。CLI JSON 与统计合计保留原始未舍入金额，舍入只在最终卡片与文本渲染时做；周报页脚按来源分别披露命中覆盖层与命中应用已记成本的模型清单。
+
+新鲜输入已扣除缓存读取与缓存写入，缓存写入单独按价格条目的 `cacheWrite` 费率计价（分档条目未单写 `cacheWrite` 时沿用基础条目的 `cacheWrite`，顶层条目未提供时按 `0.0` 处理）。手动客户端可使用同渠道网关对照价；单响应按输入上下文选择分档计价（支持 `from` / `min_prompt_tokens`），缺拆分的上层汇总按基础档估算。
 
 金额称“当前 catalog 参考成本”，订阅实付以账单为准。缺公开价的 Tokens 保留在总量并单列；不要为补历史价格将退役模型重新加入可选目录。缓存指标称“Prompt 缓存读取占比（按 Token 加权）”，不推断成调用命中率或成本节省率。
 

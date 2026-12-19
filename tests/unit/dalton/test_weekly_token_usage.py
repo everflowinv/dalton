@@ -18,8 +18,8 @@ from psycopg import AsyncConnection, AsyncCursor
 
 from scripts.dalton.research_runtime.host_runner.helpers import resolve_host_run_command_spec
 from src.dalton.app.internal_usage_router import (
-    BY_MODEL_AGGREGATION_SQL,
-    BY_MODEL_DAILY_AGGREGATION_SQL,
+    BY_MODEL_RAW_ROWS_SQL,
+    ModelUsageAggregate,
     fetch_usage_by_model,
 )
 from src.dalton.app.router import router as dalton_api_router
@@ -107,26 +107,107 @@ def test_t1_usage_endpoint_rejects_window_over_31_days(monkeypatch: pytest.Monke
 async def test_t1_fetch_usage_by_model_sql_and_row_mapping() -> None:
     fake_rows = [
         {
-            "model": "gemini-4-argon-high-oauth",
-            "calls": 120,
-            "fresh_input": 800_000,
-            "cache_read": 200_000,
-            "cache_write": 0,
-            "output": 50_000,
-            "total_tokens": 1_050_000,
-            "runs": 42,
-            "total_runs": 50,
+            "conversation_usage_id": "run-1",
+            "bucket_date": "2026-11-10",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "gemini-4-argon-high-oauth",
+                    "billing_type": "oauth",
+                    "input_tokens": 1_000_000,
+                    "cached_tokens": 200_000,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 50_000,
+                    "cost": 0.0,
+                    "notional_cost": 1.2345678,
+                },
+                {
+                    "model_name": "claude-opus-5-5",
+                    "billing_type": "platform",
+                    "input_tokens": 500_000,
+                    "cached_tokens": 300_000,
+                    "cache_write_tokens": 100_000,
+                    "output_tokens": 20_000,
+                    "cost": 1.66,
+                    "notional_cost": 0.0,
+                },
+            ],
         },
         {
-            "model": "claude-opus-5-5",
-            "calls": 30,
-            "fresh_input": 100_000,
-            "cache_read": 400_000,
-            "cache_write": 0,
-            "output": 20_000,
-            "total_tokens": 520_000,
-            "runs": 15,
-            "total_runs": 50,
+            "conversation_usage_id": "run-2",
+            "bucket_date": "2026-11-11",
+            "by_model": None,
+            "pricing_failed": True,
+            "pricing_failed_models": ["deepseek-flash"],
+            "per_call_costs": [
+                {
+                    "model_name": "deepseek-flash",
+                    "billing_type": "byok",
+                    "input_tokens": 1000,
+                    "cached_tokens": 200,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 300,
+                    "cost": 0.00051234,
+                    "notional_cost": 0.0,
+                },
+                {
+                    "model_name": "deepseek-flash",
+                    "billing_type": "byok",
+                    "input_tokens": 2000,
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 500,
+                    "cost": 0.0,
+                    "notional_cost": 0.0,
+                    "pricing_failed": True,
+                },
+                {
+                    # Single subscription call where tracking/core.py copied cost into notional_cost:
+                    # must be counted ONCE, never doubled.
+                    "model_name": "glm-5.3-plan",
+                    "billing_type": "platform",
+                    "input_tokens": 4000,
+                    "cached_tokens": 1000,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 500,
+                    "cost": 0.00876543,
+                    "notional_cost": 0.00876543,
+                },
+                {
+                    # Priced $0.0 card (no pricing_failed/unpriced) -> app_cost_usd == 0.0, 0 unpriced
+                    "model_name": "free-zero-model",
+                    "billing_type": "platform",
+                    "input_tokens": 500,
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 100,
+                    "cost": 0.0,
+                    "notional_cost": 0.0,
+                },
+                {
+                    # Personal BYOK unpriced=True marker -> no app_cost_usd, tokens in app_unpriced_tokens
+                    "model_name": "personal-unpriced-model",
+                    "billing_type": "byok",
+                    "input_tokens": 300,
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 100,
+                    "cost": 0.0,
+                    "notional_cost": 0.0,
+                    "unpriced": True,
+                },
+            ],
+        },
+        {
+            # Zero-model-call usage row (`by_model: {}`) MUST still count in totals["runs"]
+            "conversation_usage_id": "run-empty-by-model",
+            "bucket_date": "2026-11-12",
+            "by_model": {},
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": None,
         },
     ]
     conn, captured = _make_autospec_conn(fake_rows)
@@ -135,38 +216,90 @@ async def test_t1_fetch_usage_by_model_sql_and_row_mapping() -> None:
 
     result = await fetch_usage_by_model(conn, from_dt=from_dt, to_dt=to_dt)
 
-    assert "jsonb_each" in str(captured["sql"])
-    assert captured["sql"] == BY_MODEL_AGGREGATION_SQL
+    assert captured["sql"] == BY_MODEL_RAW_ROWS_SQL
+    # SQL must project only needed JSON fields, never select the whole token_usage column.
+    assert "u.token_usage," not in str(captured["sql"])
+    assert "u.token_usage AS" not in str(captured["sql"])
     assert captured["params"] == {"from_dt": from_dt, "to_dt": to_dt}
     assert result["input_includes_cached"] is True
-    assert len(result["models"]) == 2
-    assert result["models"][0]["model"] == "gemini-4-argon-high-oauth"
-    assert result["models"][0]["fresh_input"] == 800_000
-    assert result["totals"] == {
-        "calls": 150,
-        "fresh_input": 900_000,
-        "cache_read": 600_000,
-        "cache_write": 0,
-        "output": 70_000,
-        "total_tokens": 1_570_000,
-        "runs": 50,
-    }
+
+    by_m = {m["model"]: m for m in result["models"]}
+    assert by_m["gemini-4-argon-high-oauth"]["fresh_input"] == 800_000
+    assert abs(by_m["gemini-4-argon-high-oauth"]["app_cost_usd"] - 1.2345678) < 1e-9
+
+    # Cache writes subtracted from fresh_input and reported separately
+    assert by_m["claude-opus-5-5"]["fresh_input"] == 100_000
+    assert by_m["claude-opus-5-5"]["cache_read"] == 300_000
+    assert by_m["claude-opus-5-5"]["cache_write"] == 100_000
+    assert by_m["claude-opus-5-5"]["total_tokens"] == 520_000
+    assert abs(by_m["claude-opus-5-5"]["app_cost_usd"] - 1.66) < 1e-9
+
+    # Partial failure preserves priced call's cost and reports failed call's tokens
+    assert abs(by_m["deepseek-flash"]["app_cost_usd"] - 0.00051234) < 1e-9
+    assert by_m["deepseek-flash"]["app_unpriced_tokens"] == 2500
+
+    # Equal cost & notional_cost on same call counted once
+    assert abs(by_m["glm-5.3-plan"]["app_cost_usd"] - 0.00876543) < 1e-9
+    assert "app_unpriced_tokens" not in by_m["glm-5.3-plan"]
+
+    # Priced $0.0 card stays priced at 0.0; personal unpriced marker goes to app_unpriced_tokens
+    assert by_m["free-zero-model"]["app_cost_usd"] == 0.0
+    assert "app_unpriced_tokens" not in by_m["free-zero-model"]
+    assert "app_cost_usd" not in by_m["personal-unpriced-model"]
+    assert by_m["personal-unpriced-model"]["app_unpriced_tokens"] == 400
+
+    # Pydantic model accepts optional app_cost_usd & app_unpriced_tokens
+    validated = ModelUsageAggregate(**by_m["deepseek-flash"])
+    assert validated.app_unpriced_tokens == 2500
+    assert abs((validated.app_cost_usd or 0.0) - 0.00051234) < 1e-9
+
+    # Includes run-1, run-2, AND run-empty-by-model (`by_model: {}`)
+    assert result["totals"]["runs"] == 3
+    assert result["totals"]["calls"] == 7
+    assert result["totals"]["cache_write"] == 100_000
 
 
 def test_t1_endpoint_returns_mapped_payload_via_pool(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", VALID_SERVICE_TOKEN)
     fake_rows = [
         {
-            "model": "deepseek-flash",
-            "calls": 5,
-            "fresh_input": 1000,
-            "cache_read": 500,
-            "cache_write": 0,
-            "output": 250,
-            "total_tokens": 1750,
-            "runs": 2,
-            "total_runs": 2,
-        }
+            "conversation_usage_id": "run-1",
+            "bucket_date": "2026-11-10",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "deepseek-flash",
+                    "billing_type": "byok",
+                    "input_tokens": 1500,
+                    "cached_tokens": 500,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 250,
+                    "cost": 0.00123,
+                    "notional_cost": 0.0,
+                }
+            ],
+        },
+        {
+            "conversation_usage_id": "run-2",
+            "bucket_date": "2026-11-11",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "deepseek-flash",
+                    "billing_type": "byok",
+                    "input_tokens": 1500,
+                    "cached_tokens": 500,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 250,
+                    "cost": 0.00123,
+                    "notional_cost": 0.0,
+                }
+            ],
+        },
     ]
     conn, _ = _make_autospec_conn(fake_rows)
 
@@ -183,6 +316,7 @@ def test_t1_endpoint_returns_mapped_payload_via_pool(monkeypatch: pytest.MonkeyP
     assert resp.status_code == 200
     body = resp.json()
     assert body["models"][0]["model"] == "deepseek-flash"
+    assert abs(body["models"][0]["app_cost_usd"] - 0.00246) < 1e-9
     assert body["totals"]["runs"] == 2
     assert "user_id" not in json.dumps(body)
 
@@ -191,28 +325,42 @@ def test_t1_endpoint_returns_mapped_payload_via_pool(monkeypatch: pytest.MonkeyP
 async def test_r3_bucket_day_sql_and_endpoint_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_rows = [
         {
-            "date": "2026-11-30",
-            "model": "gemini-4-argon-high-oauth",
-            "calls": 10,
-            "fresh_input": 1_000_000,
-            "cache_read": 0,
-            "cache_write": 0,
-            "output": 0,
-            "total_tokens": 1_000_000,
-            "runs": 4,
-            "total_runs": 7,
+            "conversation_usage_id": "run-nov30",
+            "bucket_date": "2026-11-30",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "gemini-4-argon-high-oauth",
+                    "billing_type": "oauth",
+                    "input_tokens": 1_000_000,
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 0,
+                    "cost": 0.0,
+                    "notional_cost": 2.0,
+                }
+            ],
         },
         {
-            "date": "2026-12-01",
-            "model": "gemini-4-argon-high-oauth",
-            "calls": 15,
-            "fresh_input": 1_000_000,
-            "cache_read": 0,
-            "cache_write": 0,
-            "output": 0,
-            "total_tokens": 1_000_000,
-            "runs": 3,
-            "total_runs": 7,
+            "conversation_usage_id": "run-dec01",
+            "bucket_date": "2026-12-01",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "gemini-4-argon-high-oauth",
+                    "billing_type": "oauth",
+                    "input_tokens": 1_000_000,
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 0,
+                    "cost": 0.0,
+                    "notional_cost": 4.0,
+                }
+            ],
         },
     ]
     conn, captured = _make_autospec_conn(fake_rows)
@@ -220,12 +368,12 @@ async def test_r3_bucket_day_sql_and_endpoint_validation(monkeypatch: pytest.Mon
     to_dt = datetime(2026, 12, 5, 4, 0, tzinfo=timezone.utc)
 
     result = await fetch_usage_by_model(conn, from_dt=from_dt, to_dt=to_dt, bucket="day")
-    assert captured["sql"] == BY_MODEL_DAILY_AGGREGATION_SQL
+    assert captured["sql"] == BY_MODEL_RAW_ROWS_SQL
     assert "AT TIME ZONE 'UTC'" in str(captured["sql"])
     assert result["bucket"] == "day"
     assert result["timezone"] == "UTC"
     assert [m["date"] for m in result["models"]] == ["2026-11-30", "2026-12-01"]
-    assert result["totals"]["runs"] == 7
+    assert result["totals"]["runs"] == 2
 
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", VALID_SERVICE_TOKEN)
 
@@ -876,28 +1024,33 @@ async def test_s5_internal_usage_endpoint_exposes_antigravity_series_and_keeps_r
 ) -> None:
     fake_rows = [
         {
-            "date": "2026-11-18",
-            "model": "gemini-4-neon-high-oauth",
-            "calls": 100,
-            "fresh_input": 500_000,
-            "cache_read": 200_000,
-            "cache_write": 0,
-            "output": 40_000,
-            "total_tokens": 740_000,
-            "runs": 20,
-            "total_runs": 35,
-        },
-        {
-            "date": "2026-11-18",
-            "model": "gemini-4-neon-medium-oauth",
-            "calls": 50,
-            "fresh_input": 250_000,
-            "cache_read": 100_000,
-            "cache_write": 0,
-            "output": 20_000,
-            "total_tokens": 370_000,
-            "runs": 15,
-            "total_runs": 35,
+            "conversation_usage_id": "run-neon-1",
+            "bucket_date": "2026-11-18",
+            "by_model": None,
+            "pricing_failed": False,
+            "pricing_failed_models": None,
+            "per_call_costs": [
+                {
+                    "model_name": "gemini-4-neon-high-oauth",
+                    "billing_type": "oauth",
+                    "input_tokens": 700_000,
+                    "cached_tokens": 200_000,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 40_000,
+                    "cost": 0.0,
+                    "notional_cost": 2.13,
+                },
+                {
+                    "model_name": "gemini-4-neon-medium-oauth",
+                    "billing_type": "oauth",
+                    "input_tokens": 350_000,
+                    "cached_tokens": 100_000,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 20_000,
+                    "cost": 0.0,
+                    "notional_cost": 1.065,
+                },
+            ],
         },
     ]
     conn, _ = _make_autospec_conn(fake_rows)
@@ -1758,7 +1911,8 @@ def test_r4_card_series_and_effort_breakdown_usd_are_strictly_self_consistent(
         c.close()
         return str(p)
 
-    # Case A1: 5,000 fresh + 2 cr (high) + 1 cr (medium) -> total $0.01500045 -> row $0.015 -> card series $0.01, high $0.01, medium $0.00
+    # Case A1: 5,000 fresh + 2 cr (high, $0.0150003) + 1 cr (medium, $0.00000015) ->
+    # unrounded total $0.01500045 -> renders $0.02 (high $0.02, medium $0.00)
     e_a1 = usage_sources.Evidence(since_ts, until_ts)
     roots_a1 = {k: [] for k in usage_sources.ROOTS}
     roots_a1["agy-db"] = [
@@ -1773,13 +1927,12 @@ def test_r4_card_series_and_effort_breakdown_usd_are_strictly_self_consistent(
     snap_a1["collector_status"] = {"ok": True, "fresh": True}
     stats_a1 = tracker.process_usage_stats(snap_a1)
     card_a1 = tracker.build_card(stats_a1)
-    assert_card_series_breakdown_consistent(card_a1, expected_series_usd="$0.01")
+    assert_card_series_breakdown_consistent(card_a1, expected_series_usd="$0.02")
     card_a1_text = json.dumps(card_a1, ensure_ascii=False)
-    assert "high 5.0K (1 次, $0.01)" in card_a1_text
+    assert "high 5.0K (1 次, $0.02)" in card_a1_text
     assert "medium 1 (1 次, $0.00)" in card_a1_text
-    assert "$0.02" not in card_a1_text
 
-    # Case A2: high 5,000 fresh + 2 other tiers (medium 1 cr + low 1 cr -> total $0.0150003 -> row $0.015 -> card $0.01)
+    # Case A2: high 5,000 fresh ($0.015) + 2 other tiers (medium 1 cr + low 1 cr -> unrounded $0.0150003 -> card $0.02)
     e_a2 = usage_sources.Evidence(since_ts, until_ts)
     roots_a2 = {k: [] for k in usage_sources.ROOTS}
     roots_a2["agy-db"] = [
@@ -1794,7 +1947,7 @@ def test_r4_card_series_and_effort_breakdown_usd_are_strictly_self_consistent(
     snap_a2["dalton_prod"] = {"ok": True, "error": None, "runs": 0, "calls": 0, "models": 0}
     snap_a2["collector_status"] = {"ok": True, "fresh": True}
     card_a2 = tracker.build_card(tracker.process_usage_stats(snap_a2))
-    assert_card_series_breakdown_consistent(card_a2, expected_series_usd="$0.01")
+    assert_card_series_breakdown_consistent(card_a2, expected_series_usd="$0.02")
 
     # Part B: Sub-cent carry cases across multiple Dalton prod tiers (3x$0.004=$0.012->$0.01; 2x$0.014=$0.028->$0.03; $0.075+$0.06+$0.03=$0.165->$0.16)
     series_cat = usage_sources.load_antigravity_series_catalog()
@@ -2079,3 +2232,176 @@ def test_weekly_card_footer_lists_override_hit_models_and_corrupt_warning() -> N
     footer = card["body"]["elements"][-1]["content"]
     assert "覆盖层命中模型：override-hit-model" in footer
     assert "价格覆盖文件异常，已回退自带价格表" in footer
+
+
+def test_weekly_card_footer_lists_app_cost_models_and_partial_unpriced() -> None:
+    tracker = _load_tracker()
+    snap = {
+        "version": "3.1.0",
+        "price_catalog": {
+            "generated": "2026-12-19",
+            "effective_notes": [],
+            "override_applied": True,
+            "override_rel_path": "config/overrides/skills/model-usage-cost/references/prices.json",
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 5, "calls": 12, "models": 2},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-12T00:00:00+00:00",
+                "to": "2026-12-19T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": "Dalton 生产（订阅）",
+                        "provider": "openai",
+                        "model": "override-hit-model",
+                        "dalton_prod": True,
+                        "records": 1,
+                        "calls": 4,
+                        "runs": 2,
+                        "fresh": 1_000_000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 0,
+                        "cost_usd": 3.0,
+                        "unpriced_tokens": 0,
+                        "price_sources": ["override"],
+                        "estimated_split": False,
+                    },
+                    {
+                        "source": "Dalton 生产（订阅）",
+                        "provider": "deepseek",
+                        "model": "deepseek-flash",
+                        "dalton_prod": True,
+                        "records": 3,
+                        "calls": 8,
+                        "runs": 3,
+                        "fresh": 400_000,
+                        "cache_write": 0,
+                        "cache_read": 100_000,
+                        "output": 50_000,
+                        "cost_usd": 0.085,
+                        "unpriced_tokens": 25_000,
+                        "price_sources": ["app_cost"],
+                        "provider_reported_cost_records": 0,
+                        "estimated_split": False,
+                    },
+                ],
+                "totals": {
+                    "fresh": 1_400_000,
+                    "cache_write": 0,
+                    "cache_read": 100_000,
+                    "output": 50_000,
+                    "tokens": 1_550_000,
+                    "records": 4,
+                    "calls": 12,
+                    "priced_cost_usd": 3.085,
+                    "unpriced_tokens": 25_000,
+                    "provider_reported_cost_records": 0,
+                    "override_models": ["override-hit-model"],
+                    "app_cost_models": ["deepseek-flash"],
+                },
+            }
+        ],
+    }
+    stats = tracker.process_usage_stats(snap)
+    assert stats["override_models"] == ["override-hit-model"]
+    assert stats["app_cost_models"] == ["deepseek-flash"]
+    assert stats["unpriced_tokens"] == 25_000
+    assert stats["provider_reported_cost_records"] == 0
+    assert any(
+        item["model"] == "deepseek-flash" and item["unpriced_tokens"] == 25_000
+        for item in stats["unpriced_models"]
+    )
+    card = tracker.build_card(stats)
+    footer = card["body"]["elements"][-1]["content"]
+    assert "覆盖层命中模型：override-hit-model" in footer
+    assert "应用已记成本命中模型：deepseek-flash" in footer
+
+
+def test_unrounded_cli_json_to_tracker_renders_two_0024998_prod_records_as_zero_cents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two prod model records of $0.0024998 each sum to $0.0049996 and render as $0.00 (not $0.01)."""
+    monkeypatch.syspath_prepend(str(SKILL_SCRIPTS_DIR))
+    import model_usage_cost_cli as cli
+    import usage_sources as s
+
+    tracker = _load_tracker()
+    until_ts = datetime(2026, 12, 19, 4, 0, tzinfo=timezone.utc).timestamp()
+    since_ts = until_ts - 7 * 86400
+
+    mock_fetch = create_autospec(
+        s.fetch_dalton_prod_by_model,
+        return_value={
+            "bucket": "day",
+            "timezone": "UTC",
+            "models": [
+                {
+                    "date": "2026-12-18",
+                    "model": "deepseek-flash",
+                    "calls": 1,
+                    "fresh_input": 1000,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "output": 100,
+                    "total_tokens": 1100,
+                    "runs": 1,
+                    "app_cost_usd": 0.0024998,
+                },
+                {
+                    "date": "2026-12-18",
+                    "model": "glm-5.3",
+                    "calls": 1,
+                    "fresh_input": 1000,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "output": 100,
+                    "total_tokens": 1100,
+                    "runs": 1,
+                    "app_cost_usd": 0.0024998,
+                },
+            ],
+            "totals": {
+                "calls": 2,
+                "runs": 2,
+                "fresh_input": 2000,
+                "cache_read": 0,
+                "cache_write": 0,
+                "output": 200,
+                "total_tokens": 2200,
+            },
+        },
+    )
+    e = s.Evidence(since_ts, until_ts)
+    with patch.dict(
+        "os.environ",
+        {"DALTON_BACKEND_URL": "http://127.0.0.1:8000", "INTERNAL_SERVICE_TOKEN": "tok"},
+    ), patch.object(s, "fetch_dalton_prod_by_model", mock_fetch):
+        assert s.scan_dalton_prod(e, window_days=7.0, window_since=since_ts, window_until=until_ts)
+
+    records, held = s.reconcile(e)
+    assert not held
+    prices = cli.load_prices()
+    window = cli.window_result(records, until_ts, 7, prices, by_model=True)
+    # CLI JSON preserves exact unrounded floats per model and in totals
+    by_m = {r["model"]: r for r in window["rows"]}
+    assert abs(by_m["deepseek-flash"]["cost_usd"] - 0.0024998) < 1e-12
+    assert abs(by_m["glm-5.3"]["cost_usd"] - 0.0024998) < 1e-12
+    assert abs(window["totals"]["priced_cost_usd"] - 0.0049996) < 1e-12
+
+    snap = {
+        "ok": True,
+        "version": cli.VERSION,
+        "price_catalog": {"generated": "2026-12-19", "effective_notes": []},
+        "dalton_prod": e.dalton_prod,
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [window],
+    }
+    stats = tracker.process_usage_stats(snap)
+    assert abs(stats["total_cost"] - 0.0049996) < 1e-12
+    card = tracker.build_card(stats)
+    overview = card["body"]["elements"][0]["content"]
+    assert "已定价参考成本 **$0.00**" in overview
+    assert "$0.01" not in overview
