@@ -787,10 +787,8 @@ def build_benched_refusal(
             if frozen_refusal.reason == "plan_limit":
                 until_dt = frozen_refusal.until
                 expires_at = until_dt.timestamp() if until_dt is not None else None
-                msg = (
-                    format_quota_cooldown_message(primary_name, expires_at)
-                    if expires_at is not None
-                    else f"{primary_name} 的订阅额度已用完，请换用其他模型或稍后重试"
+                msg = format_cooldown_refusal_message(
+                    primary_name, expires_at, reason="plan_limit"
                 )
                 return (
                     _RemoteQuotaExhaustedError(
@@ -826,10 +824,8 @@ def build_benched_refusal(
         eff_status = status if isinstance(status, int) else 429
         until_dt = frozen_refusal.until
         exp_ts = until_dt.timestamp() if until_dt is not None else None
-        msg = (
-            format_quota_cooldown_message(primary_name, exp_ts)
-            if exp_ts is not None
-            else f"{primary_name} 的订阅额度已用完，请换用其他模型或稍后重试"
+        msg = format_cooldown_refusal_message(
+            primary_name, exp_ts, reason="plan_limit"
         )
         return (
             _RemoteQuotaExhaustedError(
@@ -858,6 +854,27 @@ def build_benched_refusal(
     return orig_exc, status
 
 
+def _stamp_trace_billing(exc: BaseException, primary_client: Any) -> None:
+    """Record the primary client's billing metadata on ``__model_resilience__``."""
+    trace = getattr(exc, "__model_resilience__", None)
+    if not isinstance(trace, dict) or primary_client is None:
+        return
+    billing_type = _stamped(primary_client, "billing_type")
+    pricing_provider = _stamped(primary_client, "pricing_provider")
+    if billing_type is None:
+        from src.dalton.llm.oauth_refresh import oauth_rebuild_spec
+
+        spec = oauth_rebuild_spec(primary_client)
+        if spec is not None:
+            billing_type = "oauth"
+            if pricing_provider is None and spec.provider:
+                pricing_provider = spec.provider
+    if billing_type is not None:
+        trace["billing_type"] = billing_type
+    if pricing_provider is not None:
+        trace["pricing_provider"] = pricing_provider
+
+
 def raise_run_exhausted(
     mw: Any,
     records: list[Any],
@@ -869,42 +886,51 @@ def raise_run_exhausted(
     raised: Exception | None = None,
 ) -> NoReturn:
     """The total-exhaustion raise, quota-aware."""
-    if not records and mw._quota_exhausted and candidates:
-        primary_name, primary_client = candidates[0]
-        eff_primary = request.model if primary_client is None else primary_client
-        primary_scope = mw._quota_scope_key(primary_name, eff_primary)
-        remembered = mw._quota_exhausted.get(primary_scope)
-        if remembered is None:
-            remembered = next(iter(mw._quota_exhausted.values()))
-        refusal, status = mw._build_benched_refusal(primary_name, remembered)
-        primary = attempt_record_cls(primary_name, refusal, status, 0)
-        return mw._raise_exhausted([primary])
-    if (
-        raised is None
-        and records
-        and _is_antigravity_capacity_error(records[-1].exc)
-        and (
-            has_streamed_output(records[-1].exc)
-            or model_call_has_emitted_output()
-        )
-    ):
-        raised = records[-1].exc
-    if records and candidates:
-        primary_name, primary_client = candidates[0]
-        was_skipped = (
-            primary_skipped
-            if primary_skipped is not None
-            else not any(r.model == primary_name for r in records)
-        )
-        if was_skipped:
-            eff_primary = request.model if primary_client is None else primary_client
+    primary_client = (
+        request.model
+        if not candidates or candidates[0][1] is None
+        else candidates[0][1]
+    )
+    try:
+        if not records and mw._quota_exhausted and candidates:
+            primary_name, cand_client = candidates[0]
+            eff_primary = request.model if cand_client is None else cand_client
             primary_scope = mw._quota_scope_key(primary_name, eff_primary)
-            benched = mw._quota_exhausted.get(primary_scope)
-            if benched is not None and mw._quota_skipped(primary_name, eff_primary):
-                refusal, status = mw._build_benched_refusal(primary_name, benched)
-                primary = attempt_record_cls(primary_name, refusal, status, 0)
-                return mw._raise_exhausted([primary, *records], raised)
-    return mw._raise_exhausted(records, raised)
+            remembered = mw._quota_exhausted.get(primary_scope)
+            if remembered is None:
+                remembered = next(iter(mw._quota_exhausted.values()))
+            refusal, status = mw._build_benched_refusal(primary_name, remembered)
+            primary = attempt_record_cls(primary_name, refusal, status, 0)
+            return mw._raise_exhausted([primary])
+        if (
+            raised is None
+            and records
+            and _is_antigravity_capacity_error(records[-1].exc)
+            and (
+                has_streamed_output(records[-1].exc)
+                or model_call_has_emitted_output()
+            )
+        ):
+            raised = records[-1].exc
+        if records and candidates:
+            primary_name, cand_client = candidates[0]
+            was_skipped = (
+                primary_skipped
+                if primary_skipped is not None
+                else not any(r.model == primary_name for r in records)
+            )
+            if was_skipped:
+                eff_primary = request.model if cand_client is None else cand_client
+                primary_scope = mw._quota_scope_key(primary_name, eff_primary)
+                benched = mw._quota_exhausted.get(primary_scope)
+                if benched is not None and mw._quota_skipped(primary_name, eff_primary):
+                    refusal, status = mw._build_benched_refusal(primary_name, benched)
+                    primary = attempt_record_cls(primary_name, refusal, status, 0)
+                    return mw._raise_exhausted([primary, *records], raised)
+        return mw._raise_exhausted(records, raised)
+    except BaseException as exc:
+        _stamp_trace_billing(exc, primary_client)
+        raise
 
 
 def credit_gate_exhausted() -> bool:
@@ -1288,7 +1314,24 @@ def apply_remote_quota_state(
         status_code=status_code,
         expires_at=exp_ts if (has_provider_reset or legacy_unstructured) else None,
     )
-    msg = str(data.get("message") or format_quota_cooldown_message(name, exp_ts))
+    refusal_until_ts = (
+        provider_refusal.until.timestamp()
+        if getattr(provider_refusal, "until", None) is not None
+        else None
+    )
+    msg_ts = (
+        refusal_until_ts
+        if provider_refusal.reason == "plan_limit"
+        else (exp_ts if isinstance(expires_at, (int, float)) else None)
+    )
+    msg = str(
+        data.get("message")
+        or format_cooldown_refusal_message(
+            name,
+            msg_ts,
+            reason=provider_refusal.reason,
+        )
+    )
     refusal = _RemoteQuotaExhaustedError(
         msg,
         status_code,

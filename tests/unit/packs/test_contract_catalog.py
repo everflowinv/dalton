@@ -88,6 +88,8 @@ _DALTON_CONTRACT_DELTAS: frozenset[tuple[str, str, str | None, str | None]] = fr
         None,
         "harness.agent.subagents.definition.SubagentDefinition.bundled_plugin: field #22 bool = False",
     ),
+    # subagent-upstream-failure: optional Host.failure_frames protocol for structured subagent error_frame.
+    ("public modules", "added", None, "harness.agent.host.FailureFrames"),
     # toolless-reviewer: the host lends the bundled packages' subagent policies.
     ("public modules", "added", None, "harness.agent.host.SubagentPolicies"),
     ("public modules", "added", None, "harness.config.plugins.BundledDeploymentBlueprint"),
