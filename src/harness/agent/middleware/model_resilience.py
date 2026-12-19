@@ -100,7 +100,6 @@ from src.dalton.llm.model_resilience_dalton import (
     _extract_exc_provider_reset_state as _extract_exc_provider_reset_state,
     _extract_exc_refusal_reason as _extract_exc_refusal_reason,
     _extract_payload_provider_reset_at as _extract_payload_provider_reset_at,
-    _format_cooldown_refusal_message as _format_cooldown_refusal_message,
     _is_antigravity_capacity_error,
     _is_cancellation_or_turn_timeout,
     _merge_quota_redis_payload as _merge_quota_redis_payload,
