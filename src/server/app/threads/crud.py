@@ -106,7 +106,8 @@ def _refuse_bot_conversation(meta: Optional[dict]) -> None:
 async def list_threads(
     principal: ReadPrincipal,
     workspace_id: Optional[str] = Query(None, description="Filter by workspace ID"),
-    limit: int = Query(20, ge=1, le=100, description="Max threads per page"),
+    # DALTON-HOOK(thread-list-limit): the nav "show more" re-fetches the whole shown prefix, which passes 100 in busy workspaces.
+    limit: int = Query(20, ge=1, le=1000, description="Max threads per page"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     sort_by: str = Query(
         "updated_at", description="Sort field (created_at, updated_at)"
