@@ -132,7 +132,7 @@ describe('ChatView: screenshots count toward MAX_FILES (10)', () => {
     expect(mocks.toast).toHaveBeenCalledWith(
       expect.objectContaining({
         variant: 'destructive',
-        title: `chat.attachmentsTooMany:${MAX_FILES}`,
+        title: `chatView:chat.attachmentsTooMany:${MAX_FILES}`,
       }),
     );
   });

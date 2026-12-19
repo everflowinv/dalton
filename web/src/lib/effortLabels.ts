@@ -36,3 +36,14 @@ export const EFFORT_ORDER: readonly string[] = [
 export function effortLabelFor(t: (key: string) => string, level: string | null): string | null {
   return level && EFFORT_LABELS[level] ? t(EFFORT_LABELS[level]) : null;
 }
+
+/** DALTON-HOOK(antigravity-series): kept beside EFFORT_ORDER so entry code stays off modelTuning.ts */
+export function resolveEffort(requested: string, offered: readonly string[]): string | null {
+  if (offered.length === 0) return null;
+  if (offered.includes(requested)) return requested;
+  const ceiling = EFFORT_ORDER.indexOf(requested);
+  if (ceiling < 0) return null;
+  const ladder = EFFORT_ORDER.filter((lv) => offered.includes(lv));
+  const atOrBelow = ladder.filter((lv) => EFFORT_ORDER.indexOf(lv) <= ceiling);
+  return atOrBelow.length > 0 ? atOrBelow[atOrBelow.length - 1] : ladder[0];
+}

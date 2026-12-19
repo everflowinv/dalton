@@ -37,7 +37,7 @@ export function KeyRow({ p, place, onManage, notAllowed = false, badge }: { // D
       unverified={p.access_type !== 'local' && !!p.base_url && isKnownEndpoint(p.base_url, knownHosts) === false}
       detail={keyDetail(p, t)}
       status={status}
-      action={<Button type="button" variant="ghost" size="sm" onClick={onManage}>{t('modelAccess.manage')}</Button>}
+      action={<Button type="button" variant="ghost" size="sm" onClick={onManage}>{t('models:modelAccess.manage')}</Button>}
     />
   );
 }

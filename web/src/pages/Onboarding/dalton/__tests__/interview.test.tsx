@@ -53,7 +53,7 @@ describe('daltonInterviewKickoff & DaltonOnboardingRedirect', () => {
     const t = ((key: string) => key) as unknown as Parameters<typeof daltonInterviewKickoff>[0];
     const kickoff = daltonInterviewKickoff(t);
 
-    expect(kickoff.initialMessage).toBe('onboarding.kickoff.noBrokerage');
+    expect(kickoff.initialMessage).toBe('welcome:onboarding.kickoff.noBrokerage');
     expect(kickoff.additionalContext).toEqual([
       {
         type: 'skills',

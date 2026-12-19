@@ -354,7 +354,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     renderCard();
 
-    expect(await screen.findByText('dalton.discordChannels.empty')).toBeInTheDocument();
+    expect(await screen.findByText('dalton:discordChannels.empty')).toBeInTheDocument();
   });
 
   it('hides legacy guild/channel keys from registered list, shows legacy count note, and deduplicates by channel ID', async () => {
@@ -401,7 +401,7 @@ describe('DaltonDiscordChannelsCard', () => {
     expect(await screen.findByText('Semi Desk')).toBeInTheDocument();
     expect(screen.queryByText('Gateway Thread Format')).not.toBeInTheDocument();
     expect(screen.getByTestId('dalton-discord-channels-legacy-note')).toHaveTextContent(
-      'dalton.discordChannels.legacyBindingsNote:{"count":1}',
+      'dalton:discordChannels.legacyBindingsNote:{"count":1}',
     );
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
@@ -409,7 +409,7 @@ describe('DaltonDiscordChannelsCard', () => {
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      'dalton.discordChannels.alreadyAdded',
+      'dalton:discordChannels.alreadyAdded',
     );
     expect(h.verifyChannel).not.toHaveBeenCalled();
 
@@ -478,7 +478,7 @@ describe('DaltonDiscordChannelsCard', () => {
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      'dalton.discordChannels.dmLinkNotAllowed',
+      'dalton:discordChannels.dmLinkNotAllowed',
     );
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
@@ -486,7 +486,7 @@ describe('DaltonDiscordChannelsCard', () => {
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      'dalton.discordChannels.invalidChannelId',
+      'dalton:discordChannels.invalidChannelId',
     );
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
@@ -497,7 +497,7 @@ describe('DaltonDiscordChannelsCard', () => {
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      `dalton.discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
+      `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
 
     fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230'));
@@ -507,7 +507,7 @@ describe('DaltonDiscordChannelsCard', () => {
     );
     fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      `dalton.discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
+      `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
 
     expect(h.verifyChannel).not.toHaveBeenCalled();
@@ -580,7 +580,7 @@ describe('DaltonDiscordChannelsCard', () => {
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      `dalton.discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
+      `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
 
     // 4. Rename to 256 emojis is rejected client-side
@@ -591,7 +591,7 @@ describe('DaltonDiscordChannelsCard', () => {
     );
     fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
-      `dalton.discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
+      `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
     expect(h.mutateDiscordChannel).toHaveBeenCalledTimes(2);
   });
@@ -619,8 +619,8 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     const row = await screen.findByTestId('dalton-discord-channel-row-1528743490555740230');
-    expect(row).toHaveTextContent('dalton.discordChannels.missingBindingBadge');
-    expect(row).not.toHaveTextContent('dalton.discordChannels.registeredBadge');
+    expect(row).toHaveTextContent('dalton:discordChannels.missingBindingBadge');
+    expect(row).not.toHaveTextContent('dalton:discordChannels.registeredBadge');
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
       target: { value: '1528743490555740230' },
@@ -705,7 +705,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     expect(
       await screen.findByTestId('dalton-discord-channels-no-token-notice'),
-    ).toHaveTextContent('dalton.discordChannels.noTokenNotice');
+    ).toHaveTextContent('dalton:discordChannels.noTokenNotice');
     expect(h.mutateDiscordChannel).toHaveBeenCalledTimes(1);
   });
 
@@ -764,7 +764,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     expect(
       await screen.findByTestId('dalton-discord-channels-version-conflict'),
-    ).toHaveTextContent('dalton.discordChannels.versionConflict');
+    ).toHaveTextContent('dalton:discordChannels.versionConflict');
     expect(h.mutateDiscordChannel).toHaveBeenCalledTimes(1);
   });
 
@@ -960,7 +960,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('dalton-discord-channel-add-btn')).toHaveTextContent(
-        'dalton.discordChannels.addButton',
+        'dalton:discordChannels.addButton',
       ),
     );
     expect(screen.getByTestId('dalton-discord-channel-add-btn')).toBeDisabled();
@@ -1167,7 +1167,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     // Residual personal-only channel preserves missingBindingBadge & disabled test button
     const residualRow = screen.getByTestId(`dalton-discord-channel-row-${residualPersonalId}`);
-    expect(residualRow).toHaveTextContent('dalton.discordChannels.missingBindingBadge');
+    expect(residualRow).toHaveTextContent('dalton:discordChannels.missingBindingBadge');
     expect(screen.getByTestId(`dalton-discord-channel-test-${residualPersonalId}`)).toBeDisabled();
 
     // Click Remove -> confirm dialog -> calls action='remove' with version='v1'

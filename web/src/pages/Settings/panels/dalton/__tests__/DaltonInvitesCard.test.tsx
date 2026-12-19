@@ -298,7 +298,7 @@ describe('DaltonInvitesCard', () => {
     const generateBtn = await screen.findByTestId('dalton-invites-generate');
 
     fireEvent.click(generateBtn);
-    expect(await screen.findByText('dalton.common.saveFailed')).toBeInTheDocument();
+    expect(await screen.findByText('dalton:common.saveFailed')).toBeInTheDocument();
     expect(screen.queryByText('Internal validation trace')).toBeNull();
 
     fireEvent.click(generateBtn);

@@ -323,7 +323,7 @@ export function useFileAttachments({
         if (currentCount + planned.length >= maxFiles) break;
         if (file.size <= 0) {
           toast({
-            title: t('chat.attachmentEmpty', { name: file.name }),
+            title: t('chatView:chat.attachmentEmpty', { name: file.name }),
             variant: 'destructive',
           });
           continue;
@@ -331,7 +331,7 @@ export function useFileAttachments({
         if (file.size > MAX_CHAT_UPLOAD_FILE_SIZE) {
           // DALTON-HOOK(attachment-native-cap): say so instead of dropping it silently
           toast({
-            title: t('chat.attachmentTooLarge', {
+            title: t('chatView:chat.attachmentTooLarge', {
               name: file.name,
               max: MAX_CHAT_UPLOAD_FILE_SIZE / (1024 * 1024),
             }),
@@ -342,7 +342,7 @@ export function useFileAttachments({
         // DALTON-HOOK(attachment-native-cap): cap the message's total attachment bytes
         if (acceptedTotalBytes + file.size > MAX_TOTAL_CHAT_UPLOAD_BYTES) {
           toast({
-            title: t('chat.attachmentsTotalTooLarge', {
+            title: t('chatView:chat.attachmentsTotalTooLarge', {
               name: file.name,
               max: MAX_TOTAL_CHAT_UPLOAD_BYTES / (1024 * 1024),
             }),

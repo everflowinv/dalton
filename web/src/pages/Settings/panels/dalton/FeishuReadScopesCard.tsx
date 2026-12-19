@@ -122,7 +122,7 @@ export function FeishuReadScopesCard({
 
   const isLoading = scopesQuery.isLoading || spacesQuery.isLoading;
   const loadErr = spacesQuery.error ?? scopesQuery.error;
-  const loadErrorMsg = loadErr ? formatApiErrorDetail(loadErr) || t('dalton.common.loadFailed') : null;
+  const loadErrorMsg = loadErr ? formatApiErrorDetail(loadErr) || t('dalton:common.loadFailed') : null;
 
   return (
     <DaltonSettingsCard
@@ -166,7 +166,7 @@ export function FeishuReadScopesCard({
           )}
           {saveMutation.isError && (
             <DaltonInlineNotice tone="error">
-              {formatApiErrorDetail(saveMutation.error) || t('dalton.common.saveFailed')}
+              {formatApiErrorDetail(saveMutation.error) || t('dalton:common.saveFailed')}
             </DaltonInlineNotice>
           )}
         </div>
@@ -174,7 +174,7 @@ export function FeishuReadScopesCard({
     >
       {isLoading ? (
         <div className="p-4">
-          <DaltonLoadingRow label={t('dalton.common.loading')} />
+          <DaltonLoadingRow label={t('dalton:common.loading')} />
         </div>
       ) : loadErrorMsg ? (
         <div className="p-4">

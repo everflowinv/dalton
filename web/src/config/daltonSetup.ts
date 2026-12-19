@@ -15,7 +15,7 @@ import {
   type AntigravitySeriesCatalog,
   type SelectableAntigravitySeries,
 } from '@/lib/antigravitySeries';
-import { EFFORT_ORDER, resolveEffort } from '@/lib/modelTuning';
+import { EFFORT_ORDER, resolveEffort } from '@/lib/effortLabels';
 
 /** Recommended primary series for Dalton onboarding. */
 export const DALTON_DEFAULT_SERIES = 'antigravity-oauth:gemini-4-neon';

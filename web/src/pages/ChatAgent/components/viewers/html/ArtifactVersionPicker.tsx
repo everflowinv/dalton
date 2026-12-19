@@ -55,8 +55,8 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
   if (latestSeq < 1) return null;
   const label = version === null
     ? visitorsAt > 0
-      ? t('artifact.publishedVersion', { seq: visitorsAt })
-      : shared ? t('publish:published') : t('artifact.unsharedVersion', { seq: latestSeq })
+      ? t('filePanel:artifact.publishedVersion', { seq: visitorsAt })
+      : shared ? t('publish:published') : t('filePanel:artifact.unsharedVersion', { seq: latestSeq })
     : announcing
       ? t('filePanel:pageUpdated', { seq: version })
       : t('filePanel:pageVersion', { seq: version });
@@ -68,20 +68,20 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
       ? (visitorsAt > 0 || shared ? 'published' : 'unshared')
       : null;
   const compactStatusText = compactStatus === 'updated'
-    ? t('artifact.compactUpdated')
+    ? t('filePanel:artifact.compactUpdated')
     : compactStatus === 'published'
-      ? t('artifact.compactPublished')
+      ? t('filePanel:artifact.compactPublished')
       : compactStatus === 'unshared'
-        ? t('artifact.compactUnshared')
+        ? t('filePanel:artifact.compactUnshared')
         : null;
   const versionTag = t('filePanel:pageVersion', { seq: compactSeq });
   const displayLabel = isMobile
     ? (compactStatusText ? `${compactStatusText} ${versionTag}` : versionTag)
     : label;
-  const name = version === null ? t('artifact.liveName') : t('filePanel:pageVersionName', { seq: version });
+  const name = version === null ? t('filePanel:artifact.liveName') : t('filePanel:pageVersionName', { seq: version });
   // DALTON-HOOK(mobile-web): keep full accessible name on phones — live views state both live status & published/unshared version, snapshots use "Version N"
   const mobileAriaLabel = version === null
-    ? t('artifact.liveStatusName', { status: label })
+    ? t('filePanel:artifact.liveStatusName', { status: label })
     : announcing
       ? label
       : name;
@@ -170,8 +170,8 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
             <DropdownMenuRadioItem value={LIVE} className="items-start">
               <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ opacity: version === null ? 1 : 0 }} aria-hidden="true" />
               <span className="flex min-w-0 flex-col">
-                <span>{t('artifact.live')}</span>
-                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('artifact.liveHint')}</span>
+                <span>{t('filePanel:artifact.live')}</span>
+                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:artifact.liveHint')}</span>
               </span>
             </DropdownMenuRadioItem>
             {list.length > 0 && <DropdownMenuSeparator />}

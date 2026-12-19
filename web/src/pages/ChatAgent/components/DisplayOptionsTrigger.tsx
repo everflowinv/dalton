@@ -4,9 +4,11 @@ import { SlidersHorizontal } from 'lucide-react';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import type { DisplayLimit, NavOrderBy } from '../utils/navPrefs';
 
-const LazySectionDisplayOptionsPopover = lazy(() =>
+import { withCopy } from '@/i18n'; // DALTON-HOOK(i18n)
+const LazySectionDisplayOptionsPopover = lazy(withCopy(() =>
   import('./DisplayOptionsPopover').then((m) => ({ default: m.SectionDisplayOptionsPopover })),
-);
+  ['workspaces'],
+));
 
 export interface DisplayOptionsButtonProps extends Omit<ComponentProps<'button'>, 'type'> {
   triggerTestId?: string;

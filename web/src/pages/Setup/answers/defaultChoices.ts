@@ -29,7 +29,7 @@ import {
   type AntigravitySeriesCatalog,
   type SelectableAntigravitySeries,
 } from '@/lib/antigravitySeries';
-import { resolveEffort } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 import type { ModelsAnswer } from './setupSteps';
 
 /** How many models the step lists; the rest are in Settings. */

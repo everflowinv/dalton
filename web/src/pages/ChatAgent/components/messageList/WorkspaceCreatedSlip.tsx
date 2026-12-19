@@ -37,7 +37,7 @@ export function WorkspaceCreatedSlip({
   const metaId = useId();
   const title = <span className={cn(RUN_TITLE, 'block')}>{name}</span>;
   const computerLabel = bootstrapCloudPrimary
-    ? t('chat.createWorkspaceCard.newCloudComputer')
+    ? t('chatView:chat.createWorkspaceCard.newCloudComputer')
     : computerName;
 
   return (
@@ -58,7 +58,7 @@ export function WorkspaceCreatedSlip({
           </button>
         ) : title}
         <span id={metaId} className={RUN_DETAIL}>
-          <RunStatus words={t('chat.createWorkspaceCard.createdStatus')} />
+          <RunStatus words={t('chatView:chat.createWorkspaceCard.createdStatus')} />
           {/* DALTON-HOOK(cos-settings-tools): show target computer name on preapproved slip */}
           {computerLabel && (
             <RunPart><span title={computerLabel} className="min-w-0 truncate">{computerLabel}</span></RunPart>

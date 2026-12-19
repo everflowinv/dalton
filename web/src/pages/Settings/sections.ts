@@ -331,7 +331,7 @@ const BASE_SETTINGS = {
   language: { section: 'general', anchor: 'language', labelKey: 'settings:locale', descKey: 'settings:localeDesc' },
   timezone: { section: 'general', anchor: 'timezone', labelKey: 'settings:timezone', descKey: 'settings:timezoneDesc' },
   linkTarget: { section: 'general', anchor: 'link-target', labelKey: 'settings:shareLinkOpen', descKey: 'settings:shareLinkOpenDesc', desktopOnly: true },
-  guides: { section: 'general', anchor: 'guides', labelKey: 'onboarding.settings.sectionTitle', descKey: 'onboarding.settings.description' },
+  guides: { section: 'general', anchor: 'guides', labelKey: 'welcome:onboarding.settings.sectionTitle', descKey: 'welcome:onboarding.settings.description' },
   theme: { section: 'general', anchor: 'theme', labelKey: 'settings:themeMode', descKey: 'settings:themeDesc', alsoKeys: ['settings:theme'] },
   fontSize: { section: 'general', anchor: 'font-size', labelKey: 'settings:fontSize', descKey: 'settings:fontSizeDesc' },
   // DALTON-HOOK(settings-reorg): surface page_tabs toggle in General > Display while Experiments stays hidden
@@ -348,7 +348,6 @@ const BASE_SETTINGS = {
   notifyStarted: { section: 'general', anchor: 'notify-started', labelKey: 'settings:desktop.notifyStarted', descKey: 'settings:desktop.notifyStartedDesc', desktopOnly: true, alsoKeys: ['settings:desktop.notificationsGroup', 'settings:desktop.badge'] },
   menubarIcon: { section: 'general', anchor: 'menubar-icon', labelKey: 'settings:desktop.menubarIcon', descKey: 'settings:desktop.menubarIconDesc', desktopOnly: true, alsoKeys: ['settings:desktop.shortcut', 'settings:desktop.keepRunning', 'settings:desktop.openAtLogin'] },
   panelSections: { section: 'general', anchor: 'panel-sections', labelKey: 'settings:desktop.panelSections', descKey: 'settings:desktop.panelSectionsDesc', desktopOnly: true, alsoKeys: ['settings:desktop.panelGroup'] },
-
   turnDisplay: { section: 'chat', anchor: 'stream-reasoning', labelKey: 'settings:turnDisplay', descKey: 'settings:turnDisplayDesc' },
   streamingMode: { section: 'chat', anchor: 'response-delivery', labelKey: 'settings:streamingMode', descKey: 'settings:streamingModeDesc' },
   toolCallLayout: { section: 'chat', anchor: 'tool-calls', labelKey: 'settings:toolCallLayout', descKey: 'settings:toolCallLayoutDesc' },
@@ -378,19 +377,19 @@ const BASE_SETTINGS = {
     section: 'computers',
     anchor: 'computers',
     labelKey: 'settings:computers.list',
-    descKey: 'computer.computersDesc',
+    descKey: 'computers:computer.computersDesc',
     alsoKeys: [
       'computer.card.spec',
-      'computer.card.storage',
-      'computer.alwaysOn',
-      'computer.filesBackup.label',
-      'computer.browserQuality.label',
-      'computer.makePrimary.button',
-      'computer.rename',
+      'computers:computer.card.storage',
+      'computers:computer.alwaysOn',
+      'computers:computer.filesBackup.label',
+      'computers:computer.browserQuality.label',
+      'computers:computer.makePrimary.button',
+      'computers:computer.rename',
     ],
   },
   newComputer: { section: 'computers', anchor: 'new-computer', labelKey: 'computer.newComputer' },
-  modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'modelAccess.description' },
+  modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'models:modelAccess.description' },
   defaultModels: { section: 'model', anchor: 'default-models', labelKey: 'settings:defaultModels', descKey: 'settings:defaultModelsDesc', keywords: '系统默认模型 默认模型 default models' },
   defaultModelScope: { section: 'model', anchor: 'default-model-scope', labelKey: 'settings:defaultModelChange.scopeLabel', descKey: 'settings:defaultModelChange.scopeDesc' },
   quickAccess: { section: 'model', anchor: 'quick-access', labelKey: 'settings:starredModels', descKey: 'settings:starredModelsDesc' },
@@ -441,7 +440,7 @@ const BASE_SETTINGS = {
   daltonProviders: { section: 'teamModels', anchor: 'dalton-providers', labelKey: 'settings:dalton.providersLabel', descKey: 'settings:dalton.providersDesc', keywords: '团队凭据 模型与数据源状态 团队共享凭据 供应商 team credentials provider status' },
   // DALTON-HOOK(team-model-catalog): advanced deployment model policies (disabled providers & assist fallback models) under Team Management -> Models & Providers
   daltonTeamModelAdvanced: { section: 'teamModels', anchor: 'dalton-team-model-advanced', labelKey: 'settings:dalton.teamModelAdvancedLabel', descKey: 'settings:dalton.teamModelAdvancedDesc', keywords: '禁用供应商 全局熔断 辅助任务兜底模型 兜底模型 disabled providers assist fallback models' },
-  daltonNativeModels: { section: 'teamModels', anchor: 'dalton-native-models', labelKey: 'dalton.nativeModels.title', descKey: 'dalton.nativeModels.footnote', keywords: '模型目录同步 同步模型 退役模型 model catalog sync', capability: 'native_oauth_sync' },
+  daltonNativeModels: { section: 'teamModels', anchor: 'dalton-native-models', labelKey: 'dalton:nativeModels.title', descKey: 'dalton:nativeModels.footnote', keywords: '模型目录同步 同步模型 退役模型 model catalog sync', capability: 'native_oauth_sync' },
 
   // DALTON-HOOK(settings-section): admin-only team member tier & daily limit management card
   ...DALTON_MEMBERS_SEARCH_ENTRIES,

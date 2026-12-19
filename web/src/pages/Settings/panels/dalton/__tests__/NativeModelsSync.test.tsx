@@ -225,25 +225,25 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
     );
 
     expect(
-      await screen.findByText('dalton.nativeModels.providerOk:count=12'),
+      await screen.findByText('dalton:nativeModels.providerOk:count=12'),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('native-models-view-diff'));
     fireEvent.click(screen.getByRole('switch', { name: 'Legacy M' }));
 
     const retireBtn = screen.getByTestId('native-models-retire-btn');
-    expect(retireBtn).toHaveTextContent('dalton.nativeModels.retireSelected:count=1');
+    expect(retireBtn).toHaveTextContent('dalton:nativeModels.retireSelected:count=1');
     fireEvent.click(retireBtn);
 
     const confirmBtns = await screen.findAllByRole('button', {
-      name: 'dalton.nativeModels.retireConfirm',
+      name: 'dalton:nativeModels.retireConfirm',
     });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
 
     await waitFor(() => expect(h.retireMutate).toHaveBeenCalledWith({ keys: ['legacy/m'] }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(
-      'dalton.nativeModels.retireInUseItem:model=legacy/m,roles=lead',
+      'dalton:nativeModels.retireInUseItem:model=legacy/m,roles=lead',
     );
   });
 
@@ -285,17 +285,17 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
     fireEvent.click(screen.getByTestId('native-models-retire-btn'));
 
     const confirmBtns = await screen.findAllByRole('button', {
-      name: 'dalton.nativeModels.retireConfirm',
+      name: 'dalton:nativeModels.retireConfirm',
     });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('dalton.nativeModels.retireDone:count=1');
+    expect(alert).toHaveTextContent('dalton:nativeModels.retireDone:count=1');
     expect(alert).toHaveTextContent(
-      'dalton.nativeModels.retireInUseItem:model=busy/m,roles=lead, audit',
+      'dalton:nativeModels.retireInUseItem:model=busy/m,roles=lead, audit',
     );
     expect(alert).toHaveTextContent(
-      'dalton.nativeModels.retireNotDeprecatedItem:model=keep/m',
+      'dalton:nativeModels.retireNotDeprecatedItem:model=keep/m',
     );
   });
 
@@ -314,7 +314,7 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
       />,
     );
 
-    const diffDialog = screen.getByRole('dialog', { name: 'dalton.nativeModels.diffTitle' });
+    const diffDialog = screen.getByRole('dialog', { name: 'dalton:nativeModels.diffTitle' });
     expect(container.contains(diffDialog)).toBe(false);
     expect(document.body.contains(diffDialog)).toBe(true);
     expect(diffDialog).not.toHaveAttribute('inert');
@@ -323,7 +323,7 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
     fireEvent.click(screen.getByTestId('native-models-retire-btn'));
 
     const confirmDialog = await screen.findByRole('dialog', {
-      name: 'dalton.nativeModels.retireConfirmTitle',
+      name: 'dalton:nativeModels.retireConfirmTitle',
     });
     expect(container.contains(confirmDialog)).toBe(false);
     expect(document.body.contains(confirmDialog)).toBe(true);
@@ -333,7 +333,7 @@ describe('NativeSyncDiffDialog & NativeModelsCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: 'dalton.nativeModels.retireConfirmTitle' }),
+        screen.queryByRole('dialog', { name: 'dalton:nativeModels.retireConfirmTitle' }),
       ).toBeNull(),
     );
     expect(diffDialog).not.toHaveAttribute('inert');

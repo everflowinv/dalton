@@ -310,21 +310,21 @@ describe('publicConfig runtime loading and fallback', () => {
     await i18n.changeLanguage('en-US');
     publicConfig.syncDocumentTitle(brand.getBrandName(), true);
     expect(document.title).toBe('InitialBrand');
-    expect(i18n.t('workspace.welcomeTitle')).toBe('Welcome to InitialBrand');
+    expect(i18n.t('workspaces:workspace.welcomeTitle')).toBe('Welcome to InitialBrand');
 
     // Runtime update (e.g. from useCapabilities().brandName) updates title and {{brand}} interpolation.
     publicConfig.setRuntimeBrandName('UpdatedBrand');
     publicConfig.syncDocumentTitle('UpdatedBrand');
     expect(brand.BRAND_NAME).toBe('UpdatedBrand');
     expect(document.title).toBe('UpdatedBrand');
-    expect(i18n.t('workspace.welcomeTitle')).toBe('Welcome to UpdatedBrand');
+    expect(i18n.t('workspaces:workspace.welcomeTitle')).toBe('Welcome to UpdatedBrand');
 
     // Custom route title (e.g. SharePage) stays untouched on non-forced sync.
     document.title = 'Q3 report';
     publicConfig.setRuntimeBrandName('LaterBrand');
     publicConfig.syncDocumentTitle('LaterBrand');
     expect(document.title).toBe('Q3 report');
-    expect(i18n.t('workspace.welcomeTitle')).toBe('Welcome to LaterBrand');
+    expect(i18n.t('workspaces:workspace.welcomeTitle')).toBe('Welcome to LaterBrand');
   });
 
   it('reads build-time VITE_* fallback on every call when public-config is not loaded', async () => {
@@ -730,11 +730,11 @@ describe('publicConfig user-locale default and onboarding auto-start', () => {
 
     publicConfig.applyDaltonPublicConfig({ brand_name: 'Acme', bot_name: '' });
     expect(brand.getBotName()).toBe('Acme');
-    expect(i18n.t('dalton.feishuGroups.empty')).toContain('the Acme bot');
+    expect(i18n.t('dalton:feishuGroups.empty')).toContain('the Acme bot');
 
     publicConfig.setRuntimeBrandName('Renamed');
     expect(brand.getBotName()).toBe('Renamed');
-    expect(i18n.t('dalton.feishuGroups.empty')).toContain('the Renamed bot');
+    expect(i18n.t('dalton:feishuGroups.empty')).toContain('the Renamed bot');
 
     publicConfig.applyDaltonPublicConfig({ brand_name: 'Everflow', bot_name: 'Dalton' });
     expect(brand.getBotName()).toBe('Dalton');

@@ -259,6 +259,7 @@ NOTICE
 web/src/locales/monitors/
 # Dalton-only deferred copy namespace for Dalton personal integrations copy (loaded via withCopy beside Settings).
 web/src/locales/daltonIntegrations/
+web/src/locales/dalton/
 # Shared chats replay inline widgets (DALTON-HOOK(shared-widgets)).
 web/src/pages/SharedChat/__tests__/SharedChatView.widgets.test.tsx
 web/src/pages/ChatAgent/components/viewers/__tests__/InlineWidget.exports.test.tsx

@@ -71,7 +71,7 @@ function tuningRows(
   const persistent = offered && offersPersistent(meta, payer)
     ? {
       label: t(EFFORT_LABELS[PERSISTENT]),
-      hint: t('chat.modelSelector.persistentHint'),
+      hint: t('chatView:chat.modelSelector.persistentHint'),
       blocked: offered.blocked,
     }
     : null;
@@ -85,8 +85,8 @@ function tuningRows(
   const relative = costsRelativeTo(taskCost, defaultEffort);
   const speeds = isCodexModel(meta) && onFastModeChange
     ? [
-      { id: 'standard', fast: false, label: t('chat.modelSelector.speedStandard'), hint: undefined },
-      { id: 'fast', fast: true, label: t('chat.modelSelector.speedFast'), hint: t('chat.modelSelector.speedFastHint') },
+      { id: 'standard', fast: false, label: t('chatView:chat.modelSelector.speedStandard'), hint: undefined },
+      { id: 'fast', fast: true, label: t('chatView:chat.modelSelector.speedFast'), hint: t('chatView:chat.modelSelector.speedFastHint') },
     ]
     : [];
   return {
@@ -189,7 +189,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
       {hasMenu ? (
         <Menu
           ref={menuRef}
-          aria-label={t('chat.modelSelector.reasoning')}
+          aria-label={t('chatView:chat.modelSelector.reasoning')}
           aria-describedby={showCosts ? noteId : undefined}
           className="min-h-0 flex-1 overflow-y-auto p-1 outline-hidden"
         >
@@ -201,9 +201,9 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
               className={MENU_SECTION}
             >
               <Header className={cn(SECTION_HEADER, 'flex items-center justify-between gap-2')}>
-                {t('chat.modelSelector.reasoning')}
+                {t('chatView:chat.modelSelector.reasoning')}
                 {/* Over the figures, which end each row at its edge. */}
-                {showCosts && <TaskCostHeading note={t('chat.modelSelector.taskCostNote')} />}
+                {showCosts && <TaskCostHeading note={t('chatView:chat.modelSelector.taskCostNote')} />}
               </Header>
               {/* An action, not a selection change: a thread pinned to the level
                   that has since become the default shows it checked, and picking
@@ -225,7 +225,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
                       <span className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className="truncate">{row.label}</span>
                         {isSelected && <ChosenCheck />}
-                        {row.isDefault && <NameTag>{t('chat.modelSelector.defaultBadge')}</NameTag>}
+                        {row.isDefault && <NameTag>{t('chatView:chat.modelSelector.defaultBadge')}</NameTag>}
                       </span>
                       {showCosts && <CostBar cost={row.absolute} range={range} />}
                       {showCosts && <TaskCostFigure cost={row.relative ?? null} className="min-w-7 text-right" />}
@@ -267,7 +267,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
               onSelectionChange={onSpeed}
               className={MENU_SECTION}
             >
-              <Header className={SECTION_HEADER}>{t('chat.modelSelector.speed')}</Header>
+              <Header className={SECTION_HEADER}>{t('chatView:chat.modelSelector.speed')}</Header>
               {speeds.map((row) => (
                 <MenuItem
                   key={row.id}
@@ -296,18 +296,18 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
           data-readonly="true"
           className="flex flex-1 flex-col gap-1 px-3 py-3 text-xs text-(--color-text-tertiary)"
         >
-          <span>{t('chat.modelSelector.reasoning')}</span>
+          <span>{t('chatView:chat.modelSelector.reasoning')}</span>
           <span className="font-medium text-(--color-text-secondary)">{effortLabelFor(t, reasoningEffort)}</span>
         </div>
       ) : (
-        <p className="flex-1 px-3 py-3 text-xs text-(--color-text-tertiary)">{t('chat.modelSelector.nothingToTune')}</p>
+        <p className="flex-1 px-3 py-3 text-xs text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.nothingToTune')}</p>
       )}
-      {showCosts && <span id={noteId} hidden>{t('chat.modelSelector.taskCostNote')}</span>}
+      {showCosts && <span id={noteId} hidden>{t('chatView:chat.modelSelector.taskCostNote')}</span>}
       {price && (
         <div className="rule-t flex flex-none flex-col gap-0.5 px-3 py-2 text-xs">
           {/* DALTON-HOOK(team-model-catalog): show official / estimated / third-party badge beside API price line */}
           <div className="flex items-center justify-between gap-1.5">
-            <span className="text-(--color-text-tertiary)">{t('chat.modelSelector.apiPrice')}</span>
+            <span className="text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.apiPrice')}</span>
             {priceSourceKind && (
               <DaltonStatusBadge
                 tone={priceSourceBadgeTone(priceSourceKind)}
@@ -318,7 +318,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
             )}
           </div>
           <span className="tabular-nums text-(--color-text-secondary)">
-            {t('chat.modelSelector.apiPriceValue', { input: formatTokenPrice(price.input, locale), output: formatTokenPrice(price.output, locale) })}
+            {t('chatView:chat.modelSelector.apiPriceValue', { input: formatTokenPrice(price.input, locale), output: formatTokenPrice(price.output, locale) })}
           </span>
         </div>
       )}
@@ -372,7 +372,7 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
         data-readonly="true"
         className="rule-t flex flex-none items-center justify-between gap-2 px-3 py-2 text-xs text-(--color-text-tertiary)"
       >
-        <span>{t('chat.modelSelector.reasoning')}</span>
+        <span>{t('chatView:chat.modelSelector.reasoning')}</span>
         <span className="font-medium text-(--color-text-secondary)">{readOnlyLabel}</span>
       </div>
     );
@@ -380,7 +380,7 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
   const persistentOn = selectedLevel === PERSISTENT;
   const defaultLabel = levels.find((row) => row.isDefault)?.label;
   const costLine = (cost: TaskCost | undefined) => cost && t(
-    cost.measured ? 'chat.modelSelector.taskCostVsDefault' : 'chat.modelSelector.taskCostVsDefaultAtMost',
+    cost.measured ? 'chatView:chat.modelSelector.taskCostVsDefault' : 'chatView:chat.modelSelector.taskCostVsDefaultAtMost',
     { value: formatCostMultiple(cost.value, locale) },
   );
 
@@ -389,13 +389,13 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
       {levels.length > 0 && (
         <>
           <div className="flex items-center justify-between gap-2 text-xs text-(--color-text-tertiary)">
-            <span>{t('chat.modelSelector.reasoning')}</span>
-            {defaultLabel && <span className="truncate">{t('chat.modelSelector.defaultLevel', { level: defaultLabel })}</span>}
+            <span>{t('chatView:chat.modelSelector.reasoning')}</span>
+            {defaultLabel && <span className="truncate">{t('chatView:chat.modelSelector.defaultLevel', { level: defaultLabel })}</span>}
           </div>
           {/* The group takes no focus handler of its own. */}
           <div className="contents" onFocus={toCheckedSegment}>
           <ToggleButtonGroup
-            aria-label={t('chat.modelSelector.reasoning')}
+            aria-label={t('chatView:chat.modelSelector.reasoning')}
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={selectedLevel ? [selectedLevel] : []}
@@ -443,10 +443,10 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
       )}
       {speeds.length > 0 && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-(--color-text-tertiary)">{t('chat.modelSelector.speed')}</span>
+          <span className="text-xs text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.speed')}</span>
           <div className="contents" onFocus={toCheckedSegment}>
           <ToggleButtonGroup
-            aria-label={t('chat.modelSelector.speed')}
+            aria-label={t('chatView:chat.modelSelector.speed')}
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={speed === null ? [] : [speed]}

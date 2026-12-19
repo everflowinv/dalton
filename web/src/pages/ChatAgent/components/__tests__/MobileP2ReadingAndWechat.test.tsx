@@ -123,13 +123,13 @@ describe('Mobile P2 reading, table, HEIC, and WeChat details', () => {
         running={false}
       />,
     );
-    const infoBtn = screen.getByRole('button', { name: i18n.t('chat.statusBar.computerPanel') });
+    const infoBtn = screen.getByRole('button', { name: i18n.t('chatView:chat.statusBar.computerPanel') });
     expect(infoBtn.className).toContain('tap-target');
     await user.click(infoBtn);
     const popover = document.querySelector('[data-slot="popover-content"]') ?? document.querySelector('[data-slot="popover"]');
     expect(popover).not.toBeNull();
     expect(popover).toBeVisible();
-    expect(popover).toHaveTextContent(i18n.t('chat.workspaceStateStartingTitle'));
+    expect(popover).toHaveTextContent(i18n.t('chatView:chat.workspaceStateStartingTitle'));
   });
 
   it('Markdown CodeBlock scrolls horizontally without wrapping long lines on mobile and keeps wrap on desktop', () => {

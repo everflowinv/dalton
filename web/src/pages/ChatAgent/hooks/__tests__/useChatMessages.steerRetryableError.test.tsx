@@ -15,16 +15,11 @@ import ChatInput, { type ChatInputHandle } from '@/components/ui/chat-input';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { attachmentSendParts } from '../../utils/fileUpload';
 import type { ComposerSend } from '@/components/ui/chat-input.types';
-import zhCN from '@/locales/zh-CN.json';
+import { lookupKey } from '@/test/catalogs';
 
 function lookupZh(key: string): string {
-  const parts = key.split('.');
-  let cur: unknown = zhCN;
-  for (const p of parts) {
-    if (!cur || typeof cur !== 'object') return key;
-    cur = (cur as Record<string, unknown>)[p];
-  }
-  return typeof cur === 'string' ? cur : key;
+  const value = lookupKey('zh-CN', key);
+  return typeof value === 'string' ? value : key;
 }
 
 vi.mock('react-i18next', async (importOriginal) => {

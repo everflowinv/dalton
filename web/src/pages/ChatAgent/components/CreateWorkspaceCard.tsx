@@ -52,40 +52,40 @@ function CreateWorkspaceCard({ proposalData, onApprove, onReject }: CreateWorksp
     !duplicate && proposalData.duplicate_check_unavailable === true;
   // DALTON-HOOK(cos-settings-tools): resolve snapshot target computer label and 4-state settled copy
   const computerLabel = proposalData.bootstrap_cloud_primary
-    ? t('chat.createWorkspaceCard.newCloudComputer')
+    ? t('chatView:chat.createWorkspaceCard.newCloudComputer')
     : proposalData.computer_name || null;
   const settledLabel =
     status === 'approved'
       ? computerLabel
-        ? t('chat.createWorkspaceCard.createdOnComputer', { name: workspace_name, computer: computerLabel })
-        : t('chat.createWorkspaceCard.created', { name: workspace_name })
+        ? t('chatView:chat.createWorkspaceCard.createdOnComputer', { name: workspace_name, computer: computerLabel })
+        : t('chatView:chat.createWorkspaceCard.created', { name: workspace_name })
       : status === 'failed'
         ? proposalData.failure_code === 'scope_changed'
-          ? t('chat.createWorkspaceCard.scopeChanged')
+          ? t('chatView:chat.createWorkspaceCard.scopeChanged')
           : proposalData.failure_error
-            ? t('chat.createWorkspaceCard.failedWithReason', { reason: proposalData.failure_error })
-            : t('chat.createWorkspaceCard.failed')
-        : t('chat.createWorkspaceCard.declined');
+            ? t('chatView:chat.createWorkspaceCard.failedWithReason', { reason: proposalData.failure_error })
+            : t('chatView:chat.createWorkspaceCard.failed')
+        : t('chatView:chat.createWorkspaceCard.declined');
 
   return (
     <ProposalCard
       icon={FolderPlus}
-      title={t('chat.createWorkspaceCard.title')}
+      title={t('chatView:chat.createWorkspaceCard.title')}
       status={status}
       settledLabel={settledLabel}
       approveLabel={
         status === 'submitting'
-          ? t('chat.createWorkspaceCard.creating')
-          : t('chat.createWorkspaceCard.create')
+          ? t('chatView:chat.createWorkspaceCard.creating')
+          : t('chatView:chat.createWorkspaceCard.create')
       }
-      rejectLabel={t('chat.createWorkspaceCard.decline')}
+      rejectLabel={t('chatView:chat.createWorkspaceCard.decline')}
       onApprove={onApprove}
       onReject={onReject}
       // DALTON-HOOK(team-sharing): no handlers in read-only mode, so no buttons at all
       // DALTON-HOOK(cos-settings-tools): hide "Always allow" for user's own machines
       approveAlways={(onApprove || onReject) && !proposalData.computer_is_own_machine ? {
-        label: t('chat.createWorkspaceCard.alwaysApprove'),
-        hint: t('chat.createWorkspaceCard.alwaysApproveHint'),
+        label: t('chatView:chat.createWorkspaceCard.alwaysApprove'),
+        hint: t('chatView:chat.createWorkspaceCard.alwaysApproveHint'),
         onClick: () => approveAlways(() => onApprove?.()),
       } : undefined}
       busy={saving || status === 'submitting'}
@@ -100,7 +100,7 @@ function CreateWorkspaceCard({ proposalData, onApprove, onReject }: CreateWorksp
       )}
       {computerLabel && (
         <div className="text-sm mt-1.5 break-words min-w-0" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('chat.createWorkspaceCard.targetComputer', { computer: computerLabel })}
+          {t('chatView:chat.createWorkspaceCard.targetComputer', { computer: computerLabel })}
         </div>
       )}
       {(duplicate || duplicateUnknown) && (
@@ -109,8 +109,8 @@ function CreateWorkspaceCard({ proposalData, onApprove, onReject }: CreateWorksp
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--color-warning)' }} />
           <span>
             {duplicate
-              ? t('chat.createWorkspaceCard.duplicateExists', { duplicate })
-              : t('chat.createWorkspaceCard.duplicateUnknown')}
+              ? t('chatView:chat.createWorkspaceCard.duplicateExists', { duplicate })
+              : t('chatView:chat.createWorkspaceCard.duplicateUnknown')}
           </span>
         </div>
       )}

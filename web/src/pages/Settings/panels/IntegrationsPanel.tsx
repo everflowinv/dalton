@@ -46,7 +46,7 @@ export function IntegrationsPanel() {
   const chatApps = copy(SETTINGS.chatApps);
 
   if (capsLoading) {
-    return <DaltonLoadingRow label={t('dalton.common.loading')} />;
+    return <DaltonLoadingRow label={t('dalton:common.loading')} />;
   }
 
   return (

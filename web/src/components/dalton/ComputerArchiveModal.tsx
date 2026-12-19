@@ -69,7 +69,7 @@ export default function ComputerArchiveModal({
         setPreview(data);
       } catch (err) {
         if (reqId !== previewReqRef.current) return;
-        setError(formatApiErrorDetail(err) || t('computer.overview.archiveDialog.loadFailed'));
+        setError(formatApiErrorDetail(err) || t('computers:computer.overview.archiveDialog.loadFailed'));
       } finally {
         if (reqId === previewReqRef.current) setPreviewLoading(false);
       }
@@ -107,7 +107,7 @@ export default function ComputerArchiveModal({
       } else {
         await archiveComputerWithSnapshot(computerId, snapshot);
       }
-      toast({ title: t('computer.overview.state.archived') });
+      toast({ title: t('computers:computer.overview.state.archived') });
       patchComputerStatusInCaches(queryClient, computerId, 'stopped');
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.all });
       invalidateMachineStorage(queryClient, computerId);
@@ -116,7 +116,7 @@ export default function ComputerArchiveModal({
       const status = apiErrorStatus(err);
       const detailObj = apiErrorObject(err);
       if (status === 409 && detailObj?.code === 'scope_changed') {
-        setError(t('computer.overview.archiveDialog.scopeChanged'));
+        setError(t('computers:computer.overview.archiveDialog.scopeChanged'));
         void loadPreview(true);
       } else {
         setError(denialMessage(err, t));
@@ -133,7 +133,7 @@ export default function ComputerArchiveModal({
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.overview.archiveDialog.title')}
+      title={t('computers:computer.overview.archiveDialog.title')}
       onClose={handleClose}
       closeDisabled={submitting}
       width="narrow"
@@ -148,7 +148,7 @@ export default function ComputerArchiveModal({
             disabled={submitting}
             className="min-h-9"
           >
-            {t('computer.overview.archiveDialog.cancel')}
+            {t('computers:computer.overview.archiveDialog.cancel')}
           </Button>
           <Button
             type="button"
@@ -158,29 +158,29 @@ export default function ComputerArchiveModal({
             className="min-h-9"
           >
             {submitting
-              ? t('computer.overview.archiveDialog.archiving')
-              : t('computer.overview.archiveDialog.confirm')}
+              ? t('computers:computer.overview.archiveDialog.archiving')
+              : t('computers:computer.overview.archiveDialog.confirm')}
           </Button>
         </div>
       )}
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('computer.overview.archiveDialog.description')}
+        {t('computers:computer.overview.archiveDialog.description')}
       </p>
       {previewLoading && !preview && (
         <p className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <Loader size={12} style={{ color: 'var(--color-accent-primary)' }} />
-          {t('computer.overview.archiveDialog.loading')}
+          {t('computers:computer.overview.archiveDialog.loading')}
         </p>
       )}
       {preview && (
         <div className="flex flex-col gap-2 text-sm min-w-0">
           <div className="break-words min-w-0" style={{ color: 'var(--color-text-primary)' }}>
-            <span className="font-medium">{t('computer.overview.archiveDialog.computerLabel')}</span>{' '}
+            <span className="font-medium">{t('computers:computer.overview.archiveDialog.computerLabel')}</span>{' '}
             <span>{preview.computer_name || preview.computer_id}</span>
           </div>
           <div className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.overview.archiveDialog.affectedTitle', { count: visibleWorkspaces.length })}
+            {t('computers:computer.overview.archiveDialog.affectedTitle', { count: visibleWorkspaces.length })}
           </div>
           {visibleWorkspaces.length > 0 && (
             <ul
@@ -207,8 +207,8 @@ export default function ComputerArchiveModal({
               style={{ color: 'var(--color-text-tertiary)' }}
             >
               {expanded
-                ? t('computer.overview.archiveDialog.collapseWorkspaces')
-                : t('computer.overview.archiveDialog.expandWorkspaces', { count: visibleWorkspaces.length })}
+                ? t('computers:computer.overview.archiveDialog.collapseWorkspaces')
+                : t('computers:computer.overview.archiveDialog.expandWorkspaces', { count: visibleWorkspaces.length })}
             </button>
           )}
         </div>

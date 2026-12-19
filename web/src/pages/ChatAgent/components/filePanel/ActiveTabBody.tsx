@@ -19,14 +19,14 @@ import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
 // The gallery also loads the file panel, without the chat message tree.
-const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', 'mcp', 'plugins', ...__PACK_COPY_CHAT__]));
+const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', 'dalton', 'mcp', 'models', 'plugins', ...__PACK_COPY_CHAT__])); // DALTON-HOOK(i18n)
 // Tool results draw market-data cards, and those carry the chart stack, so
 // they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation', 'mcp']));
-const SourcesPanel = React.lazy(withCopy(() => import('../SourcesPanel'), ['mcp'])); // DALTON-HOOK(i18n)
+const SourcesPanel = React.lazy(withCopy(() => import('../SourcesPanel'), ['dalton', 'mcp'])); // DALTON-HOOK(i18n)
 const ReceivedMessageDetail = React.lazy(() => import('../agentMessages/ReceivedMessageDetail').then((m) => ({ default: m.ReceivedMessageDetail })));
 // A group chat's message and its files: drawn only where a group chat hosts the panel.
-const PostTabBody = React.lazy(withCopy(() => import('../groupChats/PostTabBody'), ['bots']));
+const PostTabBody = React.lazy(withCopy(() => import('../groupChats/PostTabBody'), ['bots', 'models']));
 const PostFileTabBody = React.lazy(withCopy(() => import('../groupChats/PostFileTabBody'), ['bots']));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
 const DriveTab = React.lazy(withCopy(() => import('@/pages/Drive/DriveTab'), ['drive', 'mcp', 'pageViewer']));
@@ -266,7 +266,7 @@ function MessageTabBody({ transcript, messageId }: {
   if (!message) {
     return (
       <p className="px-6 py-10 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('chat.messageSlip.gone')}
+        {t('chatView:chat.messageSlip.gone')}
       </p>
     );
   }

@@ -289,7 +289,7 @@ function resolveDiscordTestErrorMessage(
   if (status === 503) {
     return t('settings:dalton.discordChannelsTestServiceUnavailable');
   }
-  return t('dalton.notifyTargets.testFailed');
+  return t('dalton:notifyTargets.testFailed');
 }
 
 /** Admin-only Discord channels registration, rename & test card aligned with DaltonFeishuGroupsCard. */
@@ -416,14 +416,14 @@ export function DaltonDiscordChannelsCard() {
       if (isVersionConflictError(err, code)) {
         setNotice({
           tone: 'warning',
-          message: t('dalton.discordChannels.versionConflict'),
+          message: t('dalton:discordChannels.versionConflict'),
           testId: 'dalton-discord-channels-version-conflict',
         });
         return false;
       }
       setNotice({
         tone: 'error',
-        message: formatChannelSettingsError(err, t('dalton.discordChannels.saveFailed')),
+        message: formatChannelSettingsError(err, t('dalton:discordChannels.saveFailed')),
         testId: 'dalton-discord-channels-error',
       });
       return false;
@@ -443,8 +443,8 @@ export function DaltonDiscordChannelsCard() {
         tone: 'error',
         message:
           parsed.reason === 'dm_link'
-            ? t('dalton.discordChannels.dmLinkNotAllowed')
-            : t('dalton.discordChannels.invalidChannelId'),
+            ? t('dalton:discordChannels.dmLinkNotAllowed')
+            : t('dalton:discordChannels.invalidChannelId'),
         testId: 'dalton-discord-channels-error',
       });
       return;
@@ -454,7 +454,7 @@ export function DaltonDiscordChannelsCard() {
     if (registeredChannelIds.has(extractedId)) {
       setNotice({
         tone: 'error',
-        message: t('dalton.discordChannels.alreadyAdded'),
+        message: t('dalton:discordChannels.alreadyAdded'),
         testId: 'dalton-discord-channels-error',
       });
       return;
@@ -464,7 +464,7 @@ export function DaltonDiscordChannelsCard() {
     if (codePointLength(trimmedName) > MAX_DISCORD_CHANNEL_NAME_LENGTH) {
       setNotice({
         tone: 'error',
-        message: t('dalton.discordChannels.nameTooLong', {
+        message: t('dalton:discordChannels.nameTooLong', {
           max: MAX_DISCORD_CHANNEL_NAME_LENGTH,
         }),
         testId: 'dalton-discord-channels-error',
@@ -480,7 +480,7 @@ export function DaltonDiscordChannelsCard() {
       setSubmitting(false);
       setNotice({
         tone: 'error',
-        message: formatApiErrorDetail(err) || t('dalton.discordChannels.verifyFailed'),
+        message: formatApiErrorDetail(err) || t('dalton:discordChannels.verifyFailed'),
         testId: 'dalton-discord-channels-error',
       });
       return;
@@ -490,7 +490,7 @@ export function DaltonDiscordChannelsCard() {
       setSubmitting(false);
       setNotice({
         tone: 'error',
-        message: verifyRes.detail || t('dalton.discordChannels.verifyFailed'),
+        message: verifyRes.detail || t('dalton:discordChannels.verifyFailed'),
         testId: 'dalton-discord-channels-error',
       });
       return;
@@ -505,7 +505,7 @@ export function DaltonDiscordChannelsCard() {
       !verifyRes.verified && verifyRes.reason === 'no_token'
         ? {
             tone: 'warning',
-            message: t('dalton.discordChannels.noTokenNotice'),
+            message: t('dalton:discordChannels.noTokenNotice'),
             testId: 'dalton-discord-channels-no-token-notice',
           }
         : null;
@@ -533,7 +533,7 @@ export function DaltonDiscordChannelsCard() {
     if (!trimmedName) {
       setNotice({
         tone: 'error',
-        message: t('dalton.discordChannels.nameRequired'),
+        message: t('dalton:discordChannels.nameRequired'),
         testId: 'dalton-discord-channels-error',
       });
       return;
@@ -541,7 +541,7 @@ export function DaltonDiscordChannelsCard() {
     if (codePointLength(trimmedName) > MAX_DISCORD_CHANNEL_NAME_LENGTH) {
       setNotice({
         tone: 'error',
-        message: t('dalton.discordChannels.nameTooLong', {
+        message: t('dalton:discordChannels.nameTooLong', {
           max: MAX_DISCORD_CHANNEL_NAME_LENGTH,
         }),
         testId: 'dalton-discord-channels-error',
@@ -578,7 +578,7 @@ export function DaltonDiscordChannelsCard() {
     }
     if (submitting || removingChannelId !== null || !bindingsQuery.data) return;
 
-    const displayTitle = item.name || t('dalton.discordChannels.unnamedChannel');
+    const displayTitle = item.name || t('dalton:discordChannels.unnamedChannel');
     setNotice(null);
     setInUseByChannelId((prev) => {
       if (!(item.channelId in prev)) return prev;
@@ -640,13 +640,13 @@ export function DaltonDiscordChannelsCard() {
       } else if (isVersionConflictError(err, code)) {
         setNotice({
           tone: 'warning',
-          message: t('dalton.discordChannels.versionConflict'),
+          message: t('dalton:discordChannels.versionConflict'),
           testId: 'dalton-discord-channels-version-conflict',
         });
       } else {
         setNotice({
           tone: 'error',
-          message: formatChannelSettingsError(err, t('dalton.discordChannels.saveFailed')),
+          message: formatChannelSettingsError(err, t('dalton:discordChannels.saveFailed')),
           testId: 'dalton-discord-channels-error',
         });
       }
@@ -690,8 +690,8 @@ export function DaltonDiscordChannelsCard() {
     <DaltonSettingsCard
       id="dalton-discord-channels"
       testId="dalton-discord-channels-card"
-      title={t('dalton.discordChannels.title')}
-      description={t('dalton.discordChannels.description')}
+      title={t('dalton:discordChannels.title')}
+      description={t('dalton:discordChannels.description')}
       layout="padded"
       bodyClassName="space-y-4"
       action={
@@ -703,9 +703,9 @@ export function DaltonDiscordChannelsCard() {
       }
     >
       {bindingsQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : bindingsQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.discordChannels.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:discordChannels.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           <form onSubmit={(e) => void handleAdd(e)} className="flex flex-wrap items-center gap-2">
@@ -713,8 +713,8 @@ export function DaltonDiscordChannelsCard() {
               value={channelInput}
               onChange={(e) => setChannelInput(e.target.value)}
               disabled={submitting || !canWriteChannels}
-              aria-label={t('dalton.discordChannels.channelIdPlaceholder')}
-              placeholder={t('dalton.discordChannels.channelIdPlaceholder')}
+              aria-label={t('dalton:discordChannels.channelIdPlaceholder')}
+              placeholder={t('dalton:discordChannels.channelIdPlaceholder')}
               data-testid="dalton-discord-channel-id-input"
               className="h-9 md:h-8 w-full md:w-72 text-xs font-mono"
             />
@@ -722,8 +722,8 @@ export function DaltonDiscordChannelsCard() {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               disabled={submitting || !canWriteChannels}
-              aria-label={t('dalton.discordChannels.namePlaceholder')}
-              placeholder={t('dalton.discordChannels.namePlaceholder')}
+              aria-label={t('dalton:discordChannels.namePlaceholder')}
+              placeholder={t('dalton:discordChannels.namePlaceholder')}
               data-testid="dalton-discord-channel-name-input"
               className="h-9 md:h-8 w-full md:w-48 text-xs"
             />
@@ -738,8 +738,8 @@ export function DaltonDiscordChannelsCard() {
               <Plus className="h-3.5 w-3.5" />
               <span>
                 {submitting
-                  ? t('dalton.discordChannels.adding')
-                  : t('dalton.discordChannels.addButton')}
+                  ? t('dalton:discordChannels.adding')
+                  : t('dalton:discordChannels.addButton')}
               </span>
             </Button>
           </form>
@@ -761,13 +761,13 @@ export function DaltonDiscordChannelsCard() {
 
           <DaltonKeyValueList
             isEmpty={channels.length === 0}
-            empty={t('dalton.discordChannels.empty')}
+            empty={t('dalton:discordChannels.empty')}
           >
             {channels.map((item) => {
               const isEditing = editingAddr === item.chatAddress;
               const isRemoving = removingChannelId === item.channelId;
               const inUseRefs = inUseByChannelId[item.channelId];
-              const displayTitle = item.name || t('dalton.discordChannels.unnamedChannel');
+              const displayTitle = item.name || t('dalton:discordChannels.unnamedChannel');
               const test = testStates[item.channelId];
               const target = `discord:channel:${item.channelId}`;
 
@@ -778,7 +778,7 @@ export function DaltonDiscordChannelsCard() {
                   title={displayTitle}
                   meta={
                     <span className="font-mono max-md:break-all">
-                      {t('dalton.discordChannels.channelIdLabel')}: {item.channelId}
+                      {t('dalton:discordChannels.channelIdLabel')}: {item.channelId}
                     </span>
                   }
                   trailing={
@@ -789,15 +789,15 @@ export function DaltonDiscordChannelsCard() {
                         size="sm"
                         className="h-8 gap-1 text-xs tap-target"
                         disabled={test?.sending === true || !item.hasSharedBinding}
-                        aria-label={`${t('dalton.notifyTargets.testButton')} ${displayTitle}`}
+                        aria-label={`${t('dalton:notifyTargets.testButton')} ${displayTitle}`}
                         onClick={() => void handleSendTest(item.channelId)}
                         data-testid={`dalton-discord-channel-test-${item.channelId}`}
                       >
                         <Send className="h-3.5 w-3.5" />
                         <span>
                           {test?.sending === true
-                            ? t('dalton.notifyTargets.testing')
-                            : t('dalton.notifyTargets.testButton')}
+                            ? t('dalton:notifyTargets.testing')
+                            : t('dalton:notifyTargets.testButton')}
                         </span>
                       </Button>
                       <Button
@@ -814,7 +814,7 @@ export function DaltonDiscordChannelsCard() {
                         data-testid={`dalton-discord-channel-rename-${item.channelId}`}
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                        <span>{t('dalton.discordChannels.renameButton')}</span>
+                        <span>{t('dalton:discordChannels.renameButton')}</span>
                       </Button>
                       {!isOssMode && (
                         <DaltonActionConfirmButton
@@ -847,13 +847,13 @@ export function DaltonDiscordChannelsCard() {
                         <DaltonStatusBadge
                           dot
                           tone="success"
-                          label={t('dalton.discordChannels.registeredBadge')}
+                          label={t('dalton:discordChannels.registeredBadge')}
                         />
                       ) : (
                         <DaltonStatusBadge
                           dot
                           tone="warning"
-                          label={t('dalton.discordChannels.missingBindingBadge')}
+                          label={t('dalton:discordChannels.missingBindingBadge')}
                         />
                       )}
                     </div>
@@ -865,8 +865,8 @@ export function DaltonDiscordChannelsCard() {
                         value={editingName}
                         onChange={(e) => setEditingName(e.target.value)}
                         disabled={submitting || !canWriteChannels}
-                        aria-label={t('dalton.discordChannels.namePlaceholder')}
-                        placeholder={t('dalton.discordChannels.namePlaceholder')}
+                        aria-label={t('dalton:discordChannels.namePlaceholder')}
+                        placeholder={t('dalton:discordChannels.namePlaceholder')}
                         data-testid={`dalton-discord-channel-rename-input-${item.channelId}`}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -888,7 +888,7 @@ export function DaltonDiscordChannelsCard() {
                         onClick={() => void handleRenameSubmit(item)}
                         data-testid={`dalton-discord-channel-rename-save-${item.channelId}`}
                       >
-                        {t('dalton.common.save')}
+                        {t('dalton:common.save')}
                       </Button>
                       <Button
                         type="button"
@@ -930,7 +930,7 @@ export function DaltonDiscordChannelsCard() {
                       tone="success"
                       testId={`dalton-discord-channel-test-ok-${item.channelId}`}
                     >
-                      {t('dalton.notifyTargets.testSuccess', { target })}
+                      {t('dalton:notifyTargets.testSuccess', { target })}
                     </DaltonInlineNotice>
                   )}
                   {test?.ok === false && (
@@ -938,7 +938,7 @@ export function DaltonDiscordChannelsCard() {
                       tone="error"
                       testId={`dalton-discord-channel-test-err-${item.channelId}`}
                     >
-                      {test.errorMessage || t('dalton.notifyTargets.testFailed')}
+                      {test.errorMessage || t('dalton:notifyTargets.testFailed')}
                     </DaltonInlineNotice>
                   )}
                 </DaltonItemRow>
@@ -951,7 +951,7 @@ export function DaltonDiscordChannelsCard() {
               className="text-xs text-muted-foreground"
               data-testid="dalton-discord-channels-legacy-note"
             >
-              {t('dalton.discordChannels.legacyBindingsNote', { count: legacyBindingCount })}
+              {t('dalton:discordChannels.legacyBindingsNote', { count: legacyBindingCount })}
             </p>
           )}
         </>

@@ -43,7 +43,7 @@ export function GridRowView({ r, cells, columns, showFormulas, selLeft, selRight
         tabIndex={-1}
         data-r={r}
         className={`excel-row-num${selLeft > 0 ? ' is-active' : ''}`}
-        title={t('excelViewer.selectRow', { n: r })}
+        title={t('pageViewer:excelViewer.selectRow', { n: r })}
       >
         {r}
       </th>
@@ -90,7 +90,7 @@ export function GridRowView({ r, cells, columns, showFormulas, selLeft, selRight
         }
         const displayText = showFormulas && effectiveCell.formula ? withEquals(effectiveCell.formula) : effectiveCell.text;
         const title = !effectiveCell.calculated
-          ? t('excelViewer.noCachedValue')
+          ? t('pageViewer:excelViewer.noCachedValue')
           : (effectiveCell.hyperlink ?? (displayText || undefined));
         // DALTON-HOOK(excel-preview-overflow): extend eligible text cells across contiguous empty cells to the right
         const overflow = computeCellOverflow(cells, ci, displayText, columns, DEFAULT_COL_WIDTH_PX);

@@ -7,8 +7,9 @@
  */
 import type { CompactionProfileName, NativeCompactionKind } from '@/hooks/useAllModels';
 
+// DALTON-HOOK(antigravity-series): resolveEffort lives in effortLabels.ts so entry code stays off modelTuning.ts
 export { EFFORT_LABELS, EFFORT_ORDER, effortLabelFor } from './effortLabels';
-import { EFFORT_LABELS, EFFORT_ORDER, PERSISTENT } from './effortLabels';
+import { EFFORT_LABELS, EFFORT_ORDER, PERSISTENT, resolveEffort } from './effortLabels';
 
 /** The levels the composer's model picker lists: those it has a word for. */
 export function tuningMenuLevels(efforts: readonly string[]): string[] {
@@ -66,16 +67,6 @@ export function persistentClosed(
 ): boolean {
   return meta?.reasoning_persistent === 'hosted'
     && turns.some((turn) => turn.id !== model || turn.effort !== PERSISTENT);
-}
-
-export function resolveEffort(requested: string, offered: readonly string[]): string | null {
-  if (offered.length === 0) return null;
-  if (offered.includes(requested)) return requested;
-  const ceiling = EFFORT_ORDER.indexOf(requested);
-  if (ceiling < 0) return null;
-  const ladder = EFFORT_ORDER.filter((lv) => offered.includes(lv));
-  const atOrBelow = ladder.filter((lv) => EFFORT_ORDER.indexOf(lv) <= ceiling);
-  return atOrBelow.length > 0 ? atOrBelow[atOrBelow.length - 1] : ladder[0];
 }
 
 /** The levels an effort control lists, weakest first. A stored level the
@@ -152,8 +143,8 @@ export const DEFAULT_GUIDANCE: GuidanceLevel = 'detailed';
 /** Speed reads the same words in the composer menu and the settings matrix, so
  *  the two resolve one vocabulary rather than each naming the keys by hand. */
 export const SPEED_LABELS: Record<'standard' | 'fast', string> = {
-  standard: 'chat.modelSelector.speedStandard',
-  fast: 'chat.modelSelector.speedFast',
+  standard: 'chatView:chat.modelSelector.speedStandard',
+  fast: 'chatView:chat.modelSelector.speedFast',
 };
 
 /** What a field falls back to when the profile is silent. Never null for the

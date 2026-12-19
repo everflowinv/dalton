@@ -1027,7 +1027,7 @@ describe('model selection in MoreOptions and AutomationInlineForm', () => {
       'Gemini 4 Neon',
     ]);
     const effortSelect = screen.getByLabelText(
-      `${label('automation:detailModel')} ${label('chat.modelSelector.reasoningEffort')}`,
+      `${label('automation:detailModel')} ${label('chatView:chat.modelSelector.reasoningEffort')}`,
     ) as HTMLSelectElement;
     expect(effortSelect.value).toBe('medium');
 
@@ -1125,7 +1125,7 @@ describe('model selection in MoreOptions and AutomationInlineForm', () => {
     const modelSelect = screen.getByLabelText(label('automation:detailModel')) as HTMLSelectElement;
     fireEvent.change(modelSelect, { target: { value: 'claude-opus-5-5-oauth' } });
 
-    const effortSelect = screen.getByLabelText(label('chat.modelSelector.reasoningEffort')) as HTMLSelectElement;
+    const effortSelect = screen.getByLabelText(label('chatView:chat.modelSelector.reasoningEffort')) as HTMLSelectElement;
     // DALTON-HOOK(automation-effort): verify create mode omits untouched effort and sends explicit null when selected
     expect(effortSelect.value).toBe('');
 
@@ -1152,7 +1152,7 @@ describe('model selection in MoreOptions and AutomationInlineForm', () => {
 
     // Switching to Antigravity hides standalone effort dropdown and clears reasoning_effort
     fireEvent.change(modelSelect, { target: { value: 'gemini-4-neon-high-oauth' } });
-    expect(screen.queryByLabelText(label('chat.modelSelector.reasoningEffort'))).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(label('chatView:chat.modelSelector.reasoningEffort'))).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: label('common.create') }));
     await waitFor(() => expect(createSubs).toHaveLength(4));
     expect(createSubs[3].payload.llm_model).toBe('gemini-4-neon-high-oauth');

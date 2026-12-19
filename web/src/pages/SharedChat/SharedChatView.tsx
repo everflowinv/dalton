@@ -464,7 +464,7 @@ export default function SharedChatView({
 
   const handleDownloadForbidden = useStableHandler(() => {
     onPermissionForbidden?.();
-    toast({ description: t('share.downloadNotPermitted'), variant: 'destructive' });
+    toast({ description: t('filePanel:share.downloadNotPermitted'), variant: 'destructive' });
   });
 
   const guardFileRead = useCallback(
@@ -889,7 +889,7 @@ export default function SharedChatView({
             </h1>
             {loading && (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('chat.loadingHistory')}
+                {t('chatView:chat.loadingHistory')}
               </span>
             )}
           </div>
@@ -905,8 +905,8 @@ export default function SharedChatView({
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
                 style={{ color: 'var(--color-text-primary)' }}
                 // DALTON-HOOK(i18n): localize workspace files toggle title and aria-label
-                title={t('chat.workspaceFiles')}
-                aria-label={t('chat.workspaceFiles')}
+                title={t('chatView:chat.workspaceFiles')}
+                aria-label={t('chatView:chat.workspaceFiles')}
               >
                 <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
@@ -968,7 +968,7 @@ export default function SharedChatView({
                                 color: 'var(--color-text-secondary)',
                               }}
                             >
-                              {loadingOlder ? t('chat.loadingOlderHistory') : t('share.loadEarlierMessages')}
+                              {loadingOlder ? t('chatView:chat.loadingOlderHistory') : t('filePanel:share.loadEarlierMessages')}
                             </button>
                           </div>
                         )}

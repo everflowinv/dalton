@@ -18,11 +18,11 @@ import {
 } from '@/components/dalton/primitives';
 
 const ROLE_LABELS: Record<string, string> = {
-  lead: 'dalton.providers.roles.lead',
-  background: 'dalton.providers.roles.background',
-  assist: 'dalton.providers.roles.assist',
-  audit: 'dalton.providers.roles.audit',
-  reviewer: 'dalton.providers.roles.reviewer',
+  lead: 'dalton:providers.roles.lead',
+  background: 'dalton:providers.roles.background',
+  assist: 'dalton:providers.roles.assist',
+  audit: 'dalton:providers.roles.audit',
+  reviewer: 'dalton:providers.roles.reviewer',
 };
 
 function billingLabel(
@@ -30,8 +30,8 @@ function billingLabel(
   t: (key: string) => string,
 ): string {
   return billing === 'subscription'
-    ? t('dalton.providers.subscriptionBadge')
-    : t('dalton.providers.cashBadge');
+    ? t('dalton:providers.subscriptionBadge')
+    : t('dalton:providers.cashBadge');
 }
 
 function deriveProviderState(item: DaltonProviderStatusItem): {
@@ -39,12 +39,12 @@ function deriveProviderState(item: DaltonProviderStatusItem): {
   labelKey: string;
 } {
   if (!item.enabled || !item.configured || item.credential.token_expired) {
-    return { tone: 'neutral', labelKey: 'dalton.providers.unconfiguredBadge' };
+    return { tone: 'neutral', labelKey: 'dalton:providers.unconfiguredBadge' };
   }
   if (item.errors_24h > 0 || item.warnings.length > 0 || item.credential.reconnect_required) {
-    return { tone: 'warning', labelKey: 'dalton.providers.degradedBadge' };
+    return { tone: 'warning', labelKey: 'dalton:providers.degradedBadge' };
   }
-  return { tone: 'success', labelKey: 'dalton.providers.configuredBadge' };
+  return { tone: 'success', labelKey: 'dalton:providers.configuredBadge' };
 }
 
 function formatResetTimestamp(
@@ -89,7 +89,7 @@ export function ProviderRow({
     probe.isError && probe.variables?.provider === item.provider
       ? probe.error instanceof Error && probe.error.message
         ? probe.error.message
-        : t('dalton.common.loadFailed')
+        : t('dalton:common.loadFailed')
       : null;
   // Team-shared mode manages team subscriptions on Team Management -> Models & Providers (#team-model-access).
   const bindAccountPath =
@@ -117,7 +117,7 @@ export function ProviderRow({
           {item.tos_risk === 'high' && (
             <DaltonStatusBadge
               tone="warning"
-              label={t('dalton.providers.tosRiskBadge')}
+              label={t('dalton:providers.tosRiskBadge')}
             />
           )}
         </span>
@@ -138,7 +138,7 @@ export function ProviderRow({
               {subsUsage?.window?.used_percent != null && subsUsage?.weekly?.used_percent != null && ' · '}
               {subsUsage?.weekly?.used_percent != null && (
                 <span>
-                  {t('dalton.providers.modelColQuota')}: {Math.round(subsUsage.weekly.used_percent)}%
+                  {t('dalton:providers.modelColQuota')}: {Math.round(subsUsage.weekly.used_percent)}%
                   {formatResetTimestamp(subsUsage.weekly.resets_at, locale)
                     ? ` (${formatResetTimestamp(subsUsage.weekly.resets_at, locale)})`
                     : ''}
@@ -148,7 +148,7 @@ export function ProviderRow({
           )}
           {quota?.credit_usage_percent != null && (
             <div className="tabular-nums">
-              {t('dalton.providers.modelColQuota')}: {Math.round(quota.credit_usage_percent)}%
+              {t('dalton:providers.modelColQuota')}: {Math.round(quota.credit_usage_percent)}%
             </div>
           )}
           {item.used_by_roles.length > 0 && (
@@ -186,7 +186,7 @@ export function ProviderRow({
               style={{ color: 'var(--color-accent-primary)' }}
               data-testid={`dalton-provider-connect-${item.provider}`}
             >
-              {t('dalton.providers.goBindAccount')}
+              {t('dalton:providers.goBindAccount')}
             </Link>
           )}
           <Button
@@ -201,8 +201,8 @@ export function ProviderRow({
             <Wifi className="h-3.5 w-3.5" />
             <span>
               {isProbing
-                ? t('dalton.providers.probing')
-                : t('dalton.providers.probeButton')}
+                ? t('dalton:providers.probing')
+                : t('dalton:providers.probeButton')}
             </span>
           </Button>
           {hasDetail && (
@@ -231,7 +231,7 @@ export function ProviderRow({
       )}
       {probeErrorMessage && (
         <DaltonInlineNotice tone="error" testId={`dalton-provider-probe-error-${item.provider}`}>
-          {t('dalton.providers.probeFailed', { error: probeErrorMessage })}
+          {t('dalton:providers.probeFailed', { error: probeErrorMessage })}
         </DaltonInlineNotice>
       )}
 

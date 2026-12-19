@@ -660,7 +660,7 @@ function MarketViewInner() {
     if (!chartImage && (mobileChatInputRef.current?.getAttachmentCount() ?? 0) >= MAX_FILES) {
       toast({
         variant: 'destructive',
-        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+        title: t('chatView:chat.attachmentsTooMany', { max: MAX_FILES }),
       });
       return;
     }
@@ -686,7 +686,7 @@ function MarketViewInner() {
     if (countContextAttachments(contexts as Record<string, unknown>[]) > MAX_FILES) {
       toast({
         variant: 'destructive',
-        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+        title: t('chatView:chat.attachmentsTooMany', { max: MAX_FILES }),
       });
       return false;
     }

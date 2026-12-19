@@ -29,7 +29,7 @@ export function DuplicateCompanyNotice({
     if (primary.unbound_unit) {
       summaryText = primary.lead_analyst_name
         ? t(
-          'workspace.duplicateCompany.summaryUnboundUnitWithLead',
+          'workspaces:workspace.duplicateCompany.summaryUnboundUnitWithLead',
           '"{{company}}" is already registered as a team coverage company (lead: {{lead}}) with no workspace bound yet.',
           {
             company: requestedName,
@@ -37,14 +37,14 @@ export function DuplicateCompanyNotice({
           },
         )
         : t(
-          'workspace.duplicateCompany.summaryUnboundUnit',
+          'workspaces:workspace.duplicateCompany.summaryUnboundUnit',
           '"{{company}}" is already registered as a team coverage company with no workspace bound yet.',
           { company: requestedName },
         );
     } else if (primary.can_read) {
       summaryText = primary.lead_analyst_name
         ? t(
-          'workspace.duplicateCompany.summaryReadableWithLead',
+          'workspaces:workspace.duplicateCompany.summaryReadableWithLead',
           '{{company}} already has a workspace "{{workspace}}" (owner: {{owner}}, lead: {{lead}}). Continue there, or confirm to create another.',
           {
             company: requestedName,
@@ -54,7 +54,7 @@ export function DuplicateCompanyNotice({
           },
         )
         : t(
-          'workspace.duplicateCompany.summaryReadable',
+          'workspaces:workspace.duplicateCompany.summaryReadable',
           '{{company}} already has a workspace "{{workspace}}" (owner: {{owner}}). Continue there, or confirm to create another.',
           {
             company: requestedName,
@@ -64,7 +64,7 @@ export function DuplicateCompanyNotice({
         );
     } else {
       summaryText = t(
-        'workspace.duplicateCompany.summaryUnreadable',
+        'workspaces:workspace.duplicateCompany.summaryUnreadable',
         '{{company}} already has a workspace "{{workspace}}" (owner: {{owner}}). You do not have access yet — ask {{owner}} to share it, or confirm to create another.',
         {
           company: requestedName,
@@ -75,7 +75,7 @@ export function DuplicateCompanyNotice({
     }
   } else {
     summaryText = t(
-      'workspace.duplicateCompany.summaryFallback',
+      'workspaces:workspace.duplicateCompany.summaryFallback',
       'A workspace for "{{company}}" already exists. Confirm to create another.',
       { company: requestedName },
     );
@@ -114,7 +114,7 @@ export function DuplicateCompanyNotice({
                   <div className="cwm-dup-item-meta">
                     {!match.unbound_unit && match.owner_name && (
                       <span>
-                        {t('workspace.duplicateCompany.ownerLabel', 'Owner: {{owner}}', {
+                        {t('workspaces:workspace.duplicateCompany.ownerLabel', 'Owner: {{owner}}', {
                           owner: match.owner_name,
                         })}
                       </span>
@@ -122,7 +122,7 @@ export function DuplicateCompanyNotice({
                     {match.can_read && match.lead_analyst_name && (
                       <span>
                         {!match.unbound_unit && match.owner_name ? ' · ' : ''}
-                        {t('workspace.duplicateCompany.leadLabel', 'Lead: {{lead}}', {
+                        {t('workspaces:workspace.duplicateCompany.leadLabel', 'Lead: {{lead}}', {
                           lead: match.lead_analyst_name,
                         })}
                       </span>
@@ -132,7 +132,7 @@ export function DuplicateCompanyNotice({
                 <div className="cwm-dup-item-action">
                   {match.unbound_unit ? (
                     <span className="cwm-dup-unreadable">
-                      {t('workspace.duplicateCompany.unboundUnit', 'No workspace bound yet')}
+                      {t('workspaces:workspace.duplicateCompany.unboundUnit', 'No workspace bound yet')}
                     </span>
                   ) : match.can_read && match.workspace_id ? (
                     <Button
@@ -147,11 +147,11 @@ export function DuplicateCompanyNotice({
                         )
                       }
                     >
-                      {t('workspace.duplicateCompany.openWorkspace', 'Open this workspace')}
+                      {t('workspaces:workspace.duplicateCompany.openWorkspace', 'Open this workspace')}
                     </Button>
                   ) : (
                     <span className="cwm-dup-unreadable">
-                      {t('workspace.duplicateCompany.askOwnerShare', 'Ask the owner to share access')}
+                      {t('workspaces:workspace.duplicateCompany.askOwnerShare', 'Ask the owner to share access')}
                     </span>
                   )}
                 </div>
@@ -169,7 +169,7 @@ export function DuplicateCompanyNotice({
           disabled={disabled}
           onClick={() => onCreateAnyway(requestedName)}
         >
-          {t('workspace.duplicateCompany.createAnyway', 'Create anyway')}
+          {t('workspaces:workspace.duplicateCompany.createAnyway', 'Create anyway')}
         </Button>
       </div>
     </div>

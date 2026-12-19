@@ -39,7 +39,7 @@ export function AntigravityConnect({
   const cancelled = useRef(false);
   useEffect(() => () => { cancelled.current = true; }, []);
 
-  const ns = `modelAccess.${subscriptionKey(provider)}`;
+  const ns = `models:modelAccess.${subscriptionKey(provider)}`;
 
   const finish = useCallback(async () => {
     cancelled.current = true;

@@ -61,8 +61,8 @@ export function DaltonFeishuGroupsCard() {
     <DaltonSettingsCard
       id="dalton-feishu-groups"
       testId="dalton-feishu-groups-card"
-      title={t('dalton.feishuGroups.title')}
-      description={t('dalton.feishuGroups.description')}
+      title={t('dalton:feishuGroups.title')}
+      description={t('dalton:feishuGroups.description')}
       layout="padded"
       action={
         <DaltonRefreshButton
@@ -73,13 +73,13 @@ export function DaltonFeishuGroupsCard() {
       }
     >
       {groupsQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : groupsQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.feishuGroups.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:feishuGroups.loadFailed')}</DaltonInlineNotice>
       ) : (
         <DaltonKeyValueList
           isEmpty={groups.length === 0}
-          empty={t('dalton.feishuGroups.empty')}
+          empty={t('dalton:feishuGroups.empty')}
         >
           {groups.map((group) => {
             const test = testStates[group.chat_id];
@@ -88,10 +88,10 @@ export function DaltonFeishuGroupsCard() {
               <DaltonItemRow
                 key={group.chat_id}
                 testId={`dalton-feishu-group-row-${group.chat_id}`}
-                title={group.name || t('dalton.feishuGroups.unnamedGroup')}
+                title={group.name || t('dalton:feishuGroups.unnamedGroup')}
                 meta={
                   <span className="font-mono max-md:break-all">
-                    {t('dalton.feishuGroups.chatIdLabel')}: {group.chat_id}
+                    {t('dalton:feishuGroups.chatIdLabel')}: {group.chat_id}
                   </span>
                 }
                 trailing={
@@ -102,21 +102,21 @@ export function DaltonFeishuGroupsCard() {
                       size="sm"
                       className="h-8 gap-1 text-xs"
                       disabled={test?.sending === true}
-                      aria-label={`${t('dalton.notifyTargets.testButton')} ${group.name || group.chat_id}`}
+                      aria-label={`${t('dalton:notifyTargets.testButton')} ${group.name || group.chat_id}`}
                       onClick={() => void handleSendTest(group.chat_id)}
                       data-testid={`dalton-feishu-group-test-${group.chat_id}`}
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>
                         {test?.sending === true
-                          ? t('dalton.notifyTargets.testing')
-                          : t('dalton.notifyTargets.testButton')}
+                          ? t('dalton:notifyTargets.testing')
+                          : t('dalton:notifyTargets.testButton')}
                       </span>
                     </Button>
                     <DaltonStatusBadge
                       dot
                       tone="success"
-                      label={t('dalton.feishuGroups.memberBadge')}
+                      label={t('dalton:feishuGroups.memberBadge')}
                     />
                   </div>
                 }
@@ -126,7 +126,7 @@ export function DaltonFeishuGroupsCard() {
                     tone="success"
                     testId={`dalton-feishu-group-test-ok-${group.chat_id}`}
                   >
-                    {t('dalton.notifyTargets.testSuccess', { target })}
+                    {t('dalton:notifyTargets.testSuccess', { target })}
                   </DaltonInlineNotice>
                 )}
                 {test?.ok === false && (
@@ -134,7 +134,7 @@ export function DaltonFeishuGroupsCard() {
                     tone="error"
                     testId={`dalton-feishu-group-test-err-${group.chat_id}`}
                   >
-                    {test.detail || t('dalton.notifyTargets.testFailed')}
+                    {test.detail || t('dalton:notifyTargets.testFailed')}
                   </DaltonInlineNotice>
                 )}
               </DaltonItemRow>

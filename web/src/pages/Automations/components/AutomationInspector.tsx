@@ -364,7 +364,7 @@ export default function AutomationInspector({
           {/* DALTON-HOOK(automation-effort): display configured reasoning_effort when set */}
           {a.reasoning_effort && (
             <>
-              <dt>{t('chat.modelSelector.reasoningEffort')}</dt>
+              <dt>{t('chatView:chat.modelSelector.reasoningEffort')}</dt>
               <dd>{effortLabelFor(t, a.reasoning_effort) ?? a.reasoning_effort}</dd>
             </>
           )}

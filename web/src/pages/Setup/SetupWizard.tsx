@@ -31,22 +31,22 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 const MethodStep = React.lazy(() => import('./steps/MethodStep'));
 const ProviderStep = React.lazy(() => import('./steps/ProviderStep'));
 const ConnectStep = React.lazy(() => import('./steps/ConnectStep'));
-const ClaudeCodeStep = React.lazy(withCopy(() => import('./steps/ClaudeCodeStep'), ['filePanel', 'settings']));
+const ClaudeCodeStep = React.lazy(withCopy(() => import('./steps/ClaudeCodeStep'), ['chatView', 'computers', 'filePanel', 'org', 'settings']));
 // DALTON-HOOK(personal-credentials): ModelPickStep renders UnpricedNoCapBadge ('settings') with TagBadge from McpPrimitives ('mcp')
 const ModelPickStep = React.lazy(withCopy(() => import('./steps/ModelPickStep'), ['mcp', 'settings']));
-const DefaultsStep = React.lazy(withCopy(() => import('./steps/DefaultsStep'), ['settings']));
-const DoneStep = React.lazy(withCopy(() => import('./steps/DoneStep'), ['settings']));
+const DefaultsStep = React.lazy(withCopy(() => import('./steps/DefaultsStep'), ['chatView', 'settings']));
+const DoneStep = React.lazy(withCopy(() => import('./steps/DoneStep'), ['settings', 'welcome']));
 const UseStep = React.lazy(() => import('./steps/UseStep'));
 // DALTON-HOOK(i18n): ServerStep reaches McpPrimitives ('mcp') in Dalton chunk graph
-const ServerStep = React.lazy(withCopy(() => import('./steps/ServerStep'), ['mcp', 'settings']));
-const ComputerStep = React.lazy(withCopy(() => import('./steps/ComputerStep'), ['filePanel']));
-const SshStep = React.lazy(() => import('./steps/SshStep'));
+const ServerStep = React.lazy(withCopy(() => import('./steps/ServerStep'), ['computers', 'dalton', 'mcp', 'settings', 'welcome']));
+const ComputerStep = React.lazy(withCopy(() => import('./steps/ComputerStep'), ['chatView', 'computers', 'filePanel']));
+const SshStep = React.lazy(withCopy(() => import('./steps/SshStep'), ['computers']));
 // DALTON-HOOK(standalone-core): ModelStep shows CapabilitiesUnread, which reaches the mcp copy namespace.
 const ModelStep = React.lazy(withCopy(() => import('./steps/ModelStep'), ['mcp']));
-const DefaultStep = React.lazy(withCopy(() => import('./steps/DefaultStep'), ['settings']));
+const DefaultStep = React.lazy(withCopy(() => import('./steps/DefaultStep'), ['chatView', 'settings']));
 // The Mac route's pages.
 const MacHandoffStep = React.lazy(() => import('./mac/MacHandoffStep'));
-const ThisMacStep = React.lazy(() => import('./mac/ThisMacStep'));
+const ThisMacStep = React.lazy(withCopy(() => import('./mac/ThisMacStep'), ['computers']));
 const ContinueStep = React.lazy(() => import('./mac/ContinueStep'));
 
 /** Macro stepper i18n keys (4 dots for user clarity) */

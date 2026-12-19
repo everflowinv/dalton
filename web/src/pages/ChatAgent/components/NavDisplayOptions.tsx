@@ -3,9 +3,11 @@ import { lazy, Suspense, useState } from 'react';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { DisplayOptionsButton } from './DisplayOptionsTrigger';
 
-const LazyNavDisplayOptionsPopover = lazy(() =>
+import { withCopy } from '@/i18n'; // DALTON-HOOK(i18n)
+const LazyNavDisplayOptionsPopover = lazy(withCopy(() =>
   import('./DisplayOptionsPopover').then((m) => ({ default: m.NavDisplayOptionsPopover })),
-);
+  ['workspaces'],
+));
 
 export default function NavDisplayOptions() {
   const [mounted, setMounted] = useState(false);

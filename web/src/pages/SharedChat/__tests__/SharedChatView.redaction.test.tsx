@@ -1024,7 +1024,7 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
       ).toBeInTheDocument();
       expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: i18n.t('chat.workspaceFiles') }),
+        screen.getByRole('button', { name: i18n.t('chatView:chat.workspaceFiles') }),
       ).toBeInTheDocument();
       expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
 
@@ -1038,7 +1038,7 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
       ).toBeInTheDocument();
       expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: i18n.t('chat.workspaceFiles') }),
+        screen.getByRole('button', { name: i18n.t('chatView:chat.workspaceFiles') }),
       ).toBeInTheDocument();
       expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
     } finally {

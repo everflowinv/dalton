@@ -146,6 +146,22 @@ AUDIT_EXEMPT_FILES = {
     # preset labels (presetsLabel, presetCreate) in the bots namespace; no inline markers possible.
     "web/src/locales/bots/en-US.json",
     "web/src/locales/bots/zh-CN.json",
+    # sync27a (#1066): upstream moved lazy copy into new locales/<ns>/ folders; Dalton keys
+    # and copy overrides follow into them.
+    "web/src/locales/chatView/en-US.json",
+    "web/src/locales/chatView/zh-CN.json",
+    "web/src/locales/commandPalette/en-US.json",
+    "web/src/locales/commandPalette/zh-CN.json",
+    "web/src/locales/computers/en-US.json",
+    "web/src/locales/computers/zh-CN.json",
+    "web/src/locales/models/en-US.json",
+    "web/src/locales/models/zh-CN.json",
+    "web/src/locales/org/en-US.json",
+    "web/src/locales/org/zh-CN.json",
+    "web/src/locales/welcome/en-US.json",
+    "web/src/locales/welcome/zh-CN.json",
+    "web/src/locales/workspaces/en-US.json",
+    "web/src/locales/workspaces/zh-CN.json",
 }
 
 def is_dalton_owned(rel: str) -> bool:

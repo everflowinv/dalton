@@ -733,7 +733,7 @@ export function DaltonCoverageCard() {
         message:
           unit.kind === 'sector'
             ? t('dalton.coverage.boundHintSector')
-            : t('dalton.common.saved'),
+            : t('dalton:common.saved'),
       });
       invalidate();
     },
@@ -745,7 +745,7 @@ export function DaltonCoverageCard() {
   const unbindMutation = useMutation({
     mutationFn: (unitId: string) => unbindDaltonCoverageUnit(unitId),
     onSuccess: () => {
-      setNotice({ tone: 'success', message: t('dalton.common.saved') });
+      setNotice({ tone: 'success', message: t('dalton:common.saved') });
       invalidate();
     },
     onError: (err) => {
@@ -756,7 +756,7 @@ export function DaltonCoverageCard() {
   const archiveMutation = useMutation({
     mutationFn: (unitId: string) => archiveDaltonCoverageUnit(unitId),
     onSuccess: () => {
-      setNotice({ tone: 'success', message: t('dalton.common.saved') });
+      setNotice({ tone: 'success', message: t('dalton:common.saved') });
       invalidate();
     },
     onError: (err) => {
@@ -777,7 +777,7 @@ export function DaltonCoverageCard() {
         description={t('dalton.coverage.description')}
         layout="padded"
       >
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       </DaltonSettingsCard>
     );
   }

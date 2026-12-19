@@ -59,7 +59,7 @@ export function AutoIngestToggle({
       const next = await updateAutoIngest(workspaceId, !enabled);
       setEnabled(next);
     } catch {
-      setError(t('dalton.autoIngest.error'));
+      setError(t('dalton:autoIngest.error'));
     } finally {
       setBusy(false);
     }
@@ -77,10 +77,10 @@ export function AutoIngestToggle({
         'press cursor-pointer hover:bg-(--color-bg-subtle)',
       )}
       style={toolbarChipStyle(enabled ? 'success' : 'neutral')}
-      title={enabled ? t('dalton.autoIngest.enabledHint') : t('dalton.autoIngest.disabledHint')}
+      title={enabled ? t('dalton:autoIngest.enabledHint') : t('dalton:autoIngest.disabledHint')}
     >
       <Inbox className="h-3.5 w-3.5 shrink-0" />
-      <span>{enabled ? t('dalton.autoIngest.on') : t('dalton.autoIngest.off')}</span>
+      <span>{enabled ? t('dalton:autoIngest.on') : t('dalton:autoIngest.off')}</span>
       {error ? <span style={{ color: 'var(--color-loss)' }}>{error}</span> : null}
     </button>
   );

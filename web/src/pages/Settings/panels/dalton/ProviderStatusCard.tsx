@@ -28,8 +28,8 @@ export function ProviderStatusCard() {
       <DaltonSettingsCard
         id="dalton-providers"
         testId="dalton-providers-card"
-        title={t('dalton.providers.title')}
-        description={t('dalton.providers.description')}
+        title={t('dalton:providers.title')}
+        description={t('dalton:providers.description')}
         layout="padded"
         bodyClassName="space-y-4"
         action={
@@ -41,10 +41,10 @@ export function ProviderStatusCard() {
         }
       >
         {statusQuery.isLoading ? (
-          <DaltonLoadingRow label={t('dalton.common.loading')} />
+          <DaltonLoadingRow label={t('dalton:common.loading')} />
         ) : statusQuery.isError ? (
           <DaltonInlineNotice tone="error">
-            {t('dalton.providers.loadFailed')}
+            {t('dalton:providers.loadFailed')}
           </DaltonInlineNotice>
         ) : (
           <>
@@ -60,7 +60,7 @@ export function ProviderStatusCard() {
 
             <DaltonKeyValueList
               isEmpty={providers.length === 0}
-              empty={t('dalton.providers.emptyProviders')}
+              empty={t('dalton:providers.emptyProviders')}
             >
               {providers.map((item) => (
                 <ProviderRow key={item.provider} item={item} isAdmin={isAdmin} />
@@ -69,8 +69,8 @@ export function ProviderStatusCard() {
 
             <DaltonInlineNotice tone="info">
               {isAdmin
-                ? t('dalton.providers.configAdminNote')
-                : t('dalton.providers.configMemberNote')}
+                ? t('dalton:providers.configAdminNote')
+                : t('dalton:providers.configMemberNote')}
             </DaltonInlineNotice>
           </>
         )}

@@ -58,7 +58,7 @@ export function useSubagentFailureContext(): SubagentFailureContext {
  * Compact one-line summary for an inline subagent row:
  * - plan limit / Claude Code plan stop -> `planStopCopy(t, stop, clock).text`
  * - upstream model error -> `upstreamFailureCopy(err, t, modelName).headline`
- * - internal error -> `t('chat.errorInternalHeadline')`
+ * - internal error -> `t('chatView:chat.errorInternalHeadline')`
  * - non-plan `claude_code_off` refusal -> localized `err.message`
  */
 export function subagentRowFailureText(
@@ -80,7 +80,7 @@ export function subagentRowFailureText(
   const stop = planStopOf(structured);
   if (stop) return planStopCopy(t, stop, clock).text;
   if (structured.kind === 'upstream') return upstreamFailureCopy(structured, t, modelName).headline;
-  if (structured.kind === 'internal') return t('chat.errorInternalHeadline');
+  if (structured.kind === 'internal') return t('chatView:chat.errorInternalHeadline');
   return structured.message || undefined;
 }
 

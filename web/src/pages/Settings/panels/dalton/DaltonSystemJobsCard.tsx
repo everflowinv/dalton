@@ -34,14 +34,14 @@ function jobStatusLabel(
   item: DaltonSystemJobItem,
   t: (k: string) => string,
 ): string {
-  if (item.running) return t('dalton.systemJobs.statusRunning');
-  if (item.status === 'on') return t('dalton.systemJobs.statusSuccess');
-  if (item.status === 'partial') return t('dalton.systemJobs.statusFailed');
-  return t('dalton.systemJobs.statusIdle');
+  if (item.running) return t('dalton:systemJobs.statusRunning');
+  if (item.status === 'on') return t('dalton:systemJobs.statusSuccess');
+  if (item.status === 'partial') return t('dalton:systemJobs.statusFailed');
+  return t('dalton:systemJobs.statusIdle');
 }
 
 function scopeLabel(scope: DaltonSystemJobScope, t: (k: string, opts?: Record<string, unknown>) => string): string {
-  return t(`dalton.systemJobs.scopeLabels.${scope}`, { defaultValue: scope });
+  return t(`dalton:systemJobs.scopeLabels.${scope}`, { defaultValue: scope });
 }
 
 /**
@@ -116,14 +116,14 @@ export function DaltonSystemJobsCard({
                 {job.schedule && <span>{job.schedule}</span>}
                 <span>
                   {job.last_run_at
-                    ? t('dalton.systemJobs.lastRun', {
+                    ? t('dalton:systemJobs.lastRun', {
                         time: formatTimestamp(job.last_run_at, locale),
                       })
-                    : t('dalton.systemJobs.neverRun')}
+                    : t('dalton:systemJobs.neverRun')}
                 </span>
                 {job.next_run_at && (
                   <span>
-                    {t('dalton.systemJobs.nextRun', {
+                    {t('dalton:systemJobs.nextRun', {
                       time: formatTimestamp(job.next_run_at, locale),
                     })}
                   </span>
@@ -147,8 +147,8 @@ export function DaltonSystemJobsCard({
                     )}
                     <span>
                       {logOpen
-                        ? t('dalton.systemJobs.hideLogs')
-                        : t('dalton.systemJobs.showLogs')}
+                        ? t('dalton:systemJobs.hideLogs')
+                        : t('dalton:systemJobs.showLogs')}
                     </span>
                   </Button>
                 )}
@@ -179,15 +179,15 @@ export function DaltonSystemJobsCard({
     <DaltonSettingsCard
       id="dalton-system-jobs"
       testId="dalton-system-jobs-card"
-      title={t('dalton.systemJobs.title')}
-      description={t('dalton.systemJobs.description')}
+      title={t('dalton:systemJobs.title')}
+      description={t('dalton:systemJobs.description')}
       layout="padded"
       bodyClassName="space-y-5"
       action={
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <DaltonNavButton
             to="/automations"
-            label={t('dalton.systemJobs.openAutomations')}
+            label={t('dalton:systemJobs.openAutomations')}
             testId="dalton-system-jobs-automations-link"
           />
           <DaltonRefreshButton
@@ -199,21 +199,21 @@ export function DaltonSystemJobsCard({
       }
     >
       {jobsQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : jobsQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.systemJobs.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:systemJobs.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           <div className="space-y-2" data-testid="dalton-system-jobs-team-section">
             <div>
               <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                {t('dalton.systemJobs.teamSectionTitle')}
+                {t('dalton:systemJobs.teamSectionTitle')}
               </h4>
               <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('dalton.systemJobs.teamSectionDesc')}
+                {t('dalton:systemJobs.teamSectionDesc')}
               </p>
             </div>
-            {renderJobList(teamJobs, t('dalton.systemJobs.empty'))}
+            {renderJobList(teamJobs, t('dalton:systemJobs.empty'))}
           </div>
 
           {isAdmin && opsJobs.length > 0 && (
@@ -224,13 +224,13 @@ export function DaltonSystemJobsCard({
             >
               <div>
                 <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                  {t('dalton.systemJobs.opsSectionTitle')}
+                  {t('dalton:systemJobs.opsSectionTitle')}
                 </h4>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.systemJobs.opsSectionDesc')}
+                  {t('dalton:systemJobs.opsSectionDesc')}
                 </p>
               </div>
-              {renderJobList(opsJobs, t('dalton.systemJobs.empty'))}
+              {renderJobList(opsJobs, t('dalton:systemJobs.empty'))}
             </div>
           )}
         </>

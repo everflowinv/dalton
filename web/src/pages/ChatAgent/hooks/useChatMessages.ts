@@ -1210,7 +1210,7 @@ export function useChatMessages(
   // Stable handlers, as the recovery below is built once: each reads the
   // language shown when its refusal comes.
   const staleForkMessage = useStableHandler((kind: ForkCut['kind']): StructuredError => ({
-    message: t(kind === 'edit' ? 'chat.forkStaleEdit' : 'chat.forkStaleRegenerate'),
+    message: t(kind === 'edit' ? 'chatView:chat.forkStaleEdit' : 'chatView:chat.forkStaleRegenerate'),
     kind: 'notice',
   }));
   const busyRefusalMessage = useStableHandler((code: BusyCode): StructuredError => ({
@@ -1220,11 +1220,11 @@ export function useChatMessages(
   // Shown only in a shared workspace's thread, where the server refuses a
   // rewrite that would replace another member's turn.
   const othersTurnMessage = useStableHandler((kind: ForkCut['kind']): StructuredError => ({
-    message: t(kind === 'edit' ? 'sharedWorkspace.rewrite.edit' : kind === 'resume' ? 'sharedWorkspace.rewrite.answer' : 'sharedWorkspace.rewrite.redo'),
+    message: t(kind === 'edit' ? 'workspaces:sharedWorkspace.rewrite.edit' : kind === 'resume' ? 'workspaces:sharedWorkspace.rewrite.answer' : 'workspaces:sharedWorkspace.rewrite.redo'),
     kind: 'notice',
   }));
   const resendMessage = useStableHandler((givenBack: boolean): StructuredError => ({
-    message: t(givenBack ? 'chat.resendRequired' : 'chat.resendLastMessage'),
+    message: t(givenBack ? 'chatView:chat.resendRequired' : 'chatView:chat.resendLastMessage'),
     kind: 'notice',
   }));
   // Reloads the thread, once a stream has let go of it.
@@ -2335,7 +2335,7 @@ export function useChatMessages(
       // so saying nothing would leave the two sides silently diverged. The
       // remaining no-op states genuinely had nothing left to stop.
       if (!outcome || outcome.state === 'another_run_active') {
-        toast({ description: t('chat.stopFailed'), variant: 'destructive' });
+        toast({ description: t('chatView:chat.stopFailed'), variant: 'destructive' });
       }
       // DALTON-HOOK(composer-drafts): keep unsent steers that restore via full ComposerDraft or have no draft lifecycle
       giveBackStoppedSteers(
@@ -2486,7 +2486,7 @@ export function useChatMessages(
     // DALTON-HOOK(chat-large-upload): transient steer storage/upstream errors surface as retryable notices
     if (errorInfo?.retryable === true || errorInfo?.is_recoverable === true) {
       return {
-        banner: { message: t('chat.steerTemporaryRetry'), kind: 'notice' },
+        banner: { message: t('chatView:chat.steerTemporaryRetry'), kind: 'notice' },
         answered: false,
         holdsDraft: false,
         reread: null,
@@ -2904,7 +2904,7 @@ export function useChatMessages(
     else if (!refusedKey || !sideChatOptions?.onRefused(refusedKey)) return false;
     heldRetriesRef.current.delete(bubbles.assistantId);
     setMessages((prev) => prev.filter((m) => m.id !== bubbles.userId && m.id !== bubbles.assistantId));
-    setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chat.sendReturned')));
+    setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chatView:chat.sendReturned')));
     return true;
   };
 
@@ -3998,7 +3998,7 @@ export function useChatMessages(
   useEffect(() => subscribeThreadCompactions(({ threadId, originalMessageCount, summaryText }) => {
     if (threadId !== threadIdRef.current) return;
     if (isStreamingRef.current || historyLoadingRef.current || isLoadingRef.current) return;
-    landCompaction({ notice: t('chat.compactedNotification', { from: originalMessageCount }), detail: summaryText || undefined });
+    landCompaction({ notice: t('chatView:chat.compactedNotification', { from: originalMessageCount }), detail: summaryText || undefined });
   }), [landCompaction, t]);
 
   // =====================================================================
@@ -4053,7 +4053,7 @@ export function useChatMessages(
   const abandonForkPreflight = (cut: ForkCut) => {
     setIsLoading(false);
     setMessages([...cut.transcript]);
-    setMessageError(t('chat.requestFailed'));
+    setMessageError(t('chatView:chat.requestFailed'));
     if (cut.draft) returnEditDraft(cut.draft);
     historyWindow.release();
     releaseStreamOwnership();
@@ -4561,8 +4561,8 @@ export function useChatMessages(
         wasStoppedRef,
         sessionEpochRef,
         threadIdRef,
-        failedText: t('chat.errorInternalHeadline'),
-        exhaustedText: t('chat.autoRetryExhausted'),
+        failedText: t('chatView:chat.errorInternalHeadline'),
+        exhaustedText: t('chatView:chat.autoRetryExhausted'),
       },
       notice,
       bubbleId,
@@ -4618,7 +4618,7 @@ export function useChatMessages(
     // them; this guards every other caller.
     const editTarget = transcript[msgIndex];
     if (isSteeringUserMessage(editTarget)) {
-      setMessageError(t('chat.steeringNotEditable'));
+      setMessageError(t('chatView:chat.steeringNotEditable'));
       return;
     }
 

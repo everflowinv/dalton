@@ -36,7 +36,7 @@ export interface ModelAccessViewConfig {
   showAddButtons: boolean;
   showAddLocalButton: boolean;
   showCustomEndpointLink: boolean;
-  customEndpointLabelKey: 'settings:modelAccess.customProvider' | 'modelAccess.customProvider';
+  customEndpointLabelKey: 'settings:modelAccess.customProvider' | 'models:modelAccess.customProvider';
   showTeamManagedNotice: boolean;
   allowRowWrite: boolean;
 }
@@ -81,7 +81,7 @@ export function resolveModelAccessView({
     showAddButtons: showTeamGroups && !teamManagedByAdmin,
     showAddLocalButton: !isPlatformMode,
     showCustomEndpointLink: scope !== 'team',
-    customEndpointLabelKey: 'modelAccess.customProvider',
+    customEndpointLabelKey: 'models:modelAccess.customProvider',
     showTeamManagedNotice: teamManagedByAdmin,
     allowRowWrite: allowDisconnect,
   };
@@ -142,7 +142,7 @@ export function PersonalEmptyNotice({
   const { t } = useTranslation();
   if (!isEmpty) return null;
   if (showSubscriptionsGroup && statusError) {
-    return <QuietNote>{t('modelAccess.status.unknownLong')}</QuietNote>;
+    return <QuietNote>{t('models:modelAccess.status.unknownLong')}</QuietNote>;
   }
   if (statusLoading) return null;
   return <QuietNote>{t('settings:modelAccess.personalEmptyHint')}</QuietNote>;

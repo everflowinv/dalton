@@ -82,7 +82,7 @@ export function priceSourceBadgeTone(kind: PriceSourceKind): DaltonStatusTone {
  * lazy-loading dependencies.
  */
 export function priceSourceLabelKey(kind: PriceSourceKind): string {
-  if (kind === 'official') return 'dalton.priceSource.official';
-  if (kind === 'estimated') return 'dalton.priceSource.estimated';
-  return 'dalton.priceSource.thirdParty';
+  if (kind === 'official') return 'dalton:priceSource.official';
+  if (kind === 'estimated') return 'dalton:priceSource.estimated';
+  return 'dalton:priceSource.thirdParty';
 }

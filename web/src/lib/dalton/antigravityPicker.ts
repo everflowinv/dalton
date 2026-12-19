@@ -200,7 +200,7 @@ export function resolveHandoffAntigravity(input: HandoffAntigravityInput): Hando
   }
 
   const displayLevelLabel = selection.effort
-    ? t('chat.analystCard.atEffort', { effort: effortLabelFor(t, selection.effort) ?? selection.effort })
+    ? t('chatView:chat.analystCard.atEffort', { effort: effortLabelFor(t, selection.effort) ?? selection.effort })
     : levelLabel;
 
   return {

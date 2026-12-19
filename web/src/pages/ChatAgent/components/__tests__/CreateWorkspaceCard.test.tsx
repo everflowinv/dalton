@@ -37,7 +37,7 @@ describe('CreateWorkspaceCard: pending', () => {
     );
     expect(screen.getAllByText('New Workspace')[0]).toBeInTheDocument();
     expect(screen.getByText('A fresh workspace')).toBeInTheDocument();
-    expect(screen.getByText('chat.createWorkspaceCard.create')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.create')).toBeInTheDocument();
   });
 
   it('approves on Create with no overrides', () => {
@@ -45,7 +45,7 @@ describe('CreateWorkspaceCard: pending', () => {
     renderWithProviders(
       <CreateWorkspaceCard proposalData={PENDING} onApprove={onApprove} onReject={vi.fn()} />,
     );
-    fireEvent.click(screen.getByText('chat.createWorkspaceCard.create'));
+    fireEvent.click(screen.getByText('chatView:chat.createWorkspaceCard.create'));
     expect(onApprove).toHaveBeenCalledWith();
   });
 });
@@ -56,7 +56,7 @@ describe('CreateWorkspaceCard: always allow', () => {
     const card = () => <CreateWorkspaceCard proposalData={PENDING} onApprove={onApprove} onReject={vi.fn()} />;
     const { rerender } = renderWithProviders(card());
 
-    fireEvent.click(screen.getByText('chat.createWorkspaceCard.alwaysApprove'));
+    fireEvent.click(screen.getByText('chatView:chat.createWorkspaceCard.alwaysApprove'));
 
     expect(approveAlways.fn).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith();
@@ -64,9 +64,9 @@ describe('CreateWorkspaceCard: always allow', () => {
     approveAlways.saving = true;
     rerender(card());
 
-    expect(screen.getByText('chat.createWorkspaceCard.create').closest('button')).toBeDisabled();
-    expect(screen.getByText('chat.createWorkspaceCard.alwaysApprove').closest('button')).toBeDisabled();
-    expect(screen.getByText('chat.createWorkspaceCard.decline').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.create').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.alwaysApprove').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.decline').closest('button')).toBeDisabled();
   });
 });
 
@@ -86,10 +86,10 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
       />,
     );
 
-    expect(screen.getByText('chat.createWorkspaceCard.targetComputer')).toBeInTheDocument();
-    expect(screen.queryByText('chat.createWorkspaceCard.alwaysApprove')).not.toBeInTheDocument();
-    expect(screen.getByText('chat.createWorkspaceCard.create')).toBeInTheDocument();
-    expect(screen.getByText('chat.createWorkspaceCard.decline')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.targetComputer')).toBeInTheDocument();
+    expect(screen.queryByText('chatView:chat.createWorkspaceCard.alwaysApprove')).not.toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.create')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.decline')).toBeInTheDocument();
   });
 
   it('keeps buttons disabled in submitting state until tool result settles', () => {
@@ -106,9 +106,9 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
       />,
     );
 
-    expect(screen.getByText('chat.createWorkspaceCard.creating').closest('button')).toBeDisabled();
-    expect(screen.getByText('chat.createWorkspaceCard.alwaysApprove').closest('button')).toBeDisabled();
-    expect(screen.getByText('chat.createWorkspaceCard.decline').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.creating').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.alwaysApprove').closest('button')).toBeDisabled();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.decline').closest('button')).toBeDisabled();
   });
 
   it('renders approved, rejected, and failed (scope_changed) settled states distinctly', () => {
@@ -122,7 +122,7 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
       />,
     );
     expect(screen.getByTestId('proposal-settled')).toBeInTheDocument();
-    expect(screen.getByText('chat.createWorkspaceCard.createdOnComputer')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.createdOnComputer')).toBeInTheDocument();
 
     rerender(
       <CreateWorkspaceCard
@@ -133,7 +133,7 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
         }}
       />,
     );
-    expect(screen.getByText('chat.createWorkspaceCard.declined')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.declined')).toBeInTheDocument();
 
     rerender(
       <CreateWorkspaceCard
@@ -146,7 +146,7 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
         }}
       />,
     );
-    expect(screen.getByText('chat.createWorkspaceCard.scopeChanged')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.scopeChanged')).toBeInTheDocument();
   });
 
   it('uses newCloudComputer label when bootstrap_cloud_primary is true', () => {
@@ -159,6 +159,6 @@ describe('CreateWorkspaceCard: target computer & 4-state lifecycle', () => {
         }}
       />,
     );
-    expect(screen.getByText('chat.createWorkspaceCard.createdOnComputer')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.createWorkspaceCard.createdOnComputer')).toBeInTheDocument();
   });
 });

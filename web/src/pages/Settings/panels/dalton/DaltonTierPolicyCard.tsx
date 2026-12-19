@@ -872,22 +872,22 @@ export function DaltonTierPolicyCard(): React.ReactElement {
                   </div>
                   <div className="flex flex-wrap gap-2 text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
                     <span>
-                      {t('chat.watchlistConfirm.summary.create', {
+                      {t('chatView:chat.watchlistConfirm.summary.create', {
                         count: pendingPreview.preview.task_summary.create_count ?? 0,
                       })}
                     </span>
                     <span>
-                      {t('chat.watchlistConfirm.summary.update', {
+                      {t('chatView:chat.watchlistConfirm.summary.update', {
                         count: pendingPreview.preview.task_summary.update_count ?? 0,
                       })}
                     </span>
                     <span>
-                      {t('chat.watchlistConfirm.summary.resume', {
+                      {t('chatView:chat.watchlistConfirm.summary.resume', {
                         count: pendingPreview.preview.task_summary.resume_count ?? 0,
                       })}
                     </span>
                     <span>
-                      {t('chat.watchlistConfirm.summary.pause', {
+                      {t('chatView:chat.watchlistConfirm.summary.pause', {
                         count: pendingPreview.preview.task_summary.pause_count ?? 0,
                       })}
                     </span>

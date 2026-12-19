@@ -161,20 +161,20 @@ export function MobileHtmlOverflowMenu({
 
   const versionFaceLabel = viewingVersion === null
     ? visitorsAt > 0
-      ? t('artifact.publishedVersion', { seq: visitorsAt })
-      : shared ? t('publish:published') : t('artifact.unsharedVersion', { seq: latestSeq })
+      ? t('filePanel:artifact.publishedVersion', { seq: visitorsAt })
+      : shared ? t('publish:published') : t('filePanel:artifact.unsharedVersion', { seq: latestSeq })
     : announcing
       ? t('filePanel:pageUpdated', { seq: viewingVersion })
       : t('filePanel:pageVersion', { seq: viewingVersion });
   const baseVersionAria = viewingVersion === null
-    ? t('artifact.liveStatusName', { status: versionFaceLabel })
+    ? t('filePanel:artifact.liveStatusName', { status: versionFaceLabel })
     : announcing
       ? versionFaceLabel
       : t('filePanel:pageVersionName', { seq: viewingVersion });
   const versionStatusNote = refused
-    ? t('artifact.legacyRefused')
+    ? t('filePanel:artifact.legacyRefused')
     : changed
-      ? t('artifact.changedSince')
+      ? t('filePanel:artifact.changedSince')
       : null;
   const versionStatusFullNote = refused
     ? t('publish:legacyRefused')
@@ -347,7 +347,7 @@ export function MobileHtmlOverflowMenu({
                 >
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" style={refused ? { color: 'var(--color-warning)' } : undefined} />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span>{t('artifact.update')}</span>
+                    <span>{t('filePanel:artifact.update')}</span>
                     {versionStatusNote && (
                       <span
                         className="truncate text-xs"
@@ -402,8 +402,8 @@ export function MobileHtmlOverflowMenu({
                         <DropdownMenuRadioItem value={MOBILE_LIVE_VERSION} className="items-start">
                           <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ opacity: viewingVersion === null ? 1 : 0 }} aria-hidden="true" />
                           <span className="flex min-w-0 flex-col">
-                            <span>{t('artifact.live')}</span>
-                            <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('artifact.liveHint')}</span>
+                            <span>{t('filePanel:artifact.live')}</span>
+                            <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:artifact.liveHint')}</span>
                           </span>
                         </DropdownMenuRadioItem>
                         {versionList.length > 0 && <DropdownMenuSeparator />}
@@ -446,7 +446,7 @@ export function MobileHtmlOverflowMenu({
           {!isLinkedDoc && actions.showPublish && openPublish && (
             <DropdownMenuItem disabled={isPendingHtmlDoc} onSelect={() => openPublish(selectedFile)} data-testid="file-header-mobile-publish">
               <Link2 className="h-3.5 w-3.5" />
-              {actions.showOwnerArtifactMenu && (menu.artifact?.shared || menu.hasPublicMonitor) ? t('artifact.manage') : t('artifact.publishEllipsis')}
+              {actions.showOwnerArtifactMenu && (menu.artifact?.shared || menu.hasPublicMonitor) ? t('filePanel:artifact.manage') : t('filePanel:artifact.publishEllipsis')}
             </DropdownMenuItem>
           )}
           {!isLinkedDoc && actions.showOwnerArtifactMenu && menu.goesLine && (
@@ -471,13 +471,13 @@ export function MobileHtmlOverflowMenu({
               onSelect={menu.onUnbind}
             >
               <PinOff className="h-3.5 w-3.5" />
-              {t('artifact.unbind')}
+              {t('filePanel:artifact.unbind')}
             </DropdownMenuItem>
           )}
           {!isLinkedDoc && actions.showUnshareOnly && openUnshareOnly && (
             <DropdownMenuItem disabled={isPendingHtmlDoc} onSelect={() => openUnshareOnly(selectedFile)} data-testid="file-header-mobile-unshare">
               <Link2Off className="h-3.5 w-3.5" />
-              {t('artifact.unshareOnly')}
+              {t('filePanel:artifact.unshareOnly')}
             </DropdownMenuItem>
           )}
           {hasOwnerPublishSection && hasSecondarySection && <DropdownMenuSeparator />}

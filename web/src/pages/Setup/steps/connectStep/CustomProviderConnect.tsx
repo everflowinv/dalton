@@ -49,7 +49,7 @@ export function CustomProviderConnect({ state }: { state: LocationState }) {
     return (
       <div>
         <WizardStepHeader titleId={headingId} title={t('setup:addCustomProvider')} />
-        <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>
+        <QuietNote>{t('models:modelAccess.teamManagedByAdmin')}</QuietNote>
         <SetupFooter back={{ label: t('setup:back'), onClick: () => navigate('/setup/provider', { state: { method } }) }} primary={null} />
       </div>
     );

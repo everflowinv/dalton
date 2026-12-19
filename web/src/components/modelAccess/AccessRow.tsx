@@ -70,7 +70,7 @@ export function AccessRow({
       <span className="min-w-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
       {badge && <span className="max-w-full min-w-0 break-words">{badge}</span>} {/* DALTON-HOOK(personal-credentials) */}
       {tag && <span className="shrink-0 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{tag}</span>}
-      {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('modelAccess.unverifiedTag')}</span>}
+      {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('models:modelAccess.unverifiedTag')}</span>}
     </span>
   );
   // A masked key reads as one in the code face; an account or URL does not.

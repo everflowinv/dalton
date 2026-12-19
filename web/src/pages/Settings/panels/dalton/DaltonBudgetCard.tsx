@@ -331,9 +331,9 @@ export function DaltonBudgetCard() {
       }
     >
       {budgetQuery.isLoading && todayQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : budgetQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           <DaltonKeyValueGrid
@@ -572,7 +572,7 @@ export function DaltonBudgetCard() {
                 onClick={() => void handleSaveBudget()}
                 data-testid="dalton-budget-save"
               >
-                {updateBudget.isPending ? t('dalton.common.saving') : t('dalton.common.save')}
+                {updateBudget.isPending ? t('dalton:common.saving') : t('dalton:common.save')}
               </Button>
             </div>
           </div>
@@ -664,7 +664,7 @@ export function DaltonBudgetCard() {
                             confirmMessage={t('settings:dalton.budget.removeCapConfirm', {
                               name: displayName,
                             })}
-                            confirmLabel={t('dalton.common.delete')}
+                            confirmLabel={t('dalton:common.delete')}
                             busy={deleteCap.isPending}
                             onConfirm={() => handleDeleteCap(cap.scope_id)}
                             testId={`dalton-budget-cap-delete-${cap.scope_id}`}

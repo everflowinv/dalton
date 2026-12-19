@@ -43,18 +43,18 @@ import {
 } from '@/components/dalton/primitives';
 
 const REASON_LABEL_KEYS: Record<DaltonWeixinAdminUnbindReason, string> = {
-  离职交接: 'dalton.weixinBot.reasonOffboarding',
-  手机遗失应急: 'dalton.weixinBot.reasonLostPhone',
-  误绑微信号: 'dalton.weixinBot.reasonWrongWechat',
-  其他原因: 'dalton.weixinBot.reasonOther',
+  离职交接: 'dalton:weixinBot.reasonOffboarding',
+  手机遗失应急: 'dalton:weixinBot.reasonLostPhone',
+  误绑微信号: 'dalton:weixinBot.reasonWrongWechat',
+  其他原因: 'dalton:weixinBot.reasonOther',
 };
 
 const PENDING_STAGE_LABEL_KEYS: Record<string, string> = {
-  starting: 'dalton.weixinBot.stageStarting',
-  wait: 'dalton.weixinBot.stageWait',
-  scaned: 'dalton.weixinBot.stageScaned',
-  scaned_but_redirect: 'dalton.weixinBot.stageScaned',
-  verify_code: 'dalton.weixinBot.stageVerifyCode',
+  starting: 'dalton:weixinBot.stageStarting',
+  wait: 'dalton:weixinBot.stageWait',
+  scaned: 'dalton:weixinBot.stageScaned',
+  scaned_but_redirect: 'dalton:weixinBot.stageScaned',
+  verify_code: 'dalton:weixinBot.stageVerifyCode',
 };
 
 function memberStatusBadge(
@@ -62,39 +62,39 @@ function memberStatusBadge(
   t: (key: string) => string,
 ): { tone: DaltonStatusTone; label: string } {
   if (member.status === 'active') {
-    return { tone: 'success', label: t('dalton.weixinBot.memberStatusActive') };
+    return { tone: 'success', label: t('dalton:weixinBot.memberStatusActive') };
   }
   if (member.status === 'pending_verification') {
-    return { tone: 'accent', label: t('dalton.weixinBot.memberStatusPendingVerification') };
+    return { tone: 'accent', label: t('dalton:weixinBot.memberStatusPendingVerification') };
   }
   if (member.status === 'login_pending') {
-    return { tone: 'accent', label: t('dalton.weixinBot.memberStatusLoginPending') };
+    return { tone: 'accent', label: t('dalton:weixinBot.memberStatusLoginPending') };
   }
   if (member.status === 'expired') {
-    return { tone: 'warning', label: t('dalton.weixinBot.memberStatusExpired') };
+    return { tone: 'warning', label: t('dalton:weixinBot.memberStatusExpired') };
   }
   if (member.status === 'disabled') {
     if (member.disabled_reason === 'external_access_disabled') {
-      return { tone: 'warning', label: t('dalton.weixinBot.memberStatusExternalPaused') };
+      return { tone: 'warning', label: t('dalton:weixinBot.memberStatusExternalPaused') };
     }
     if (member.disabled_reason === 'member_not_in_roster') {
-      return { tone: 'neutral', label: t('dalton.weixinBot.memberStatusRemoved') };
+      return { tone: 'neutral', label: t('dalton:weixinBot.memberStatusRemoved') };
     }
-    return { tone: 'neutral', label: t('dalton.weixinBot.memberStatusDisabled') };
+    return { tone: 'neutral', label: t('dalton:weixinBot.memberStatusDisabled') };
   }
   return { tone: 'neutral', label: member.status };
 }
 
 function tierLabel(tier: string, t: (key: string) => string): string {
-  if (tier === 'admin') return t('dalton.weixinBot.tierAdmin');
-  if (tier === 'internal') return t('dalton.weixinBot.tierInternal');
-  if (tier === 'external') return t('dalton.weixinBot.tierExternal');
+  if (tier === 'admin') return t('dalton:weixinBot.tierAdmin');
+  if (tier === 'internal') return t('dalton:weixinBot.tierInternal');
+  if (tier === 'external') return t('dalton:weixinBot.tierExternal');
   return tier;
 }
 
 function pendingStageLabel(stage: string | null | undefined, t: (key: string) => string): string {
   const key = stage ? PENDING_STAGE_LABEL_KEYS[stage] : undefined;
-  return key ? t(key) : t('dalton.weixinBot.stageWait');
+  return key ? t(key) : t('dalton:weixinBot.stageWait');
 }
 
 function shortUserId(userId: string): string {
@@ -184,24 +184,24 @@ export function DaltonWeixinBotCard() {
       if (res.disabled_count > 0) {
         setActionNotice({
           tone: 'success',
-          message: t('dalton.weixinBot.configSavedPaused', { count: res.disabled_count }),
+          message: t('dalton:weixinBot.configSavedPaused', { count: res.disabled_count }),
         });
       } else if (res.restored_count > 0) {
         setActionNotice({
           tone: 'success',
-          message: t('dalton.weixinBot.configSavedRestored', { count: res.restored_count }),
+          message: t('dalton:weixinBot.configSavedRestored', { count: res.restored_count }),
         });
       } else {
         setActionNotice({
           tone: 'success',
-          message: t('dalton.weixinBot.configSaved'),
+          message: t('dalton:weixinBot.configSaved'),
         });
       }
     },
     onError: () => {
       setActionNotice({
         tone: 'error',
-        message: t('dalton.weixinBot.configSaveFailed'),
+        message: t('dalton:weixinBot.configSaveFailed'),
       });
     },
   });
@@ -223,10 +223,10 @@ export function DaltonWeixinBotCard() {
       setActionNotice({
         tone: 'success',
         message: vars.member.account_id
-          ? t('dalton.weixinBot.unbindSuccess', {
+          ? t('dalton:weixinBot.unbindSuccess', {
               member: vars.member.user_name || vars.member.user_email || vars.member.user_id,
             })
-          : t('dalton.weixinBot.revokeSuccess', {
+          : t('dalton:weixinBot.revokeSuccess', {
               member: vars.member.user_name || vars.member.user_email || vars.member.user_id,
             }),
       });
@@ -234,7 +234,7 @@ export function DaltonWeixinBotCard() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.channelBindings() });
     },
     onError: () => {
-      setDialogError(t('dalton.weixinBot.unbindFailed'));
+      setDialogError(t('dalton:weixinBot.unbindFailed'));
     },
   });
 
@@ -263,8 +263,8 @@ export function DaltonWeixinBotCard() {
     <DaltonSettingsCard
       id="dalton-weixin-bot"
       testId="dalton-weixin-bot-card"
-      title={t('dalton.weixinBot.title')}
-      description={t('dalton.weixinBot.description')}
+      title={t('dalton:weixinBot.title')}
+      description={t('dalton:weixinBot.description')}
       layout="padded"
       bodyClassName="space-y-4"
       action={
@@ -276,8 +276,8 @@ export function DaltonWeixinBotCard() {
               tone={overview.enabled ? 'success' : 'warning'}
               label={
                 overview.enabled
-                  ? t('dalton.weixinBot.channelOnBadge')
-                  : t('dalton.weixinBot.channelPausedBadge')
+                  ? t('dalton:weixinBot.channelOnBadge')
+                  : t('dalton:weixinBot.channelPausedBadge')
               }
             />
           )}
@@ -289,13 +289,13 @@ export function DaltonWeixinBotCard() {
       }
     >
       {overviewQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : overviewQuery.isError || !overview ? (
-        <DaltonInlineNotice tone="error">{t('dalton.weixinBot.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:weixinBot.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <ManageOwnWeixinLink label={t('dalton.weixinBot.manageOwnLink')} />
+            <ManageOwnWeixinLink label={t('dalton:weixinBot.manageOwnLink')} />
             {overview.gateway_lease && (
               <DaltonStatusBadge
                 dot
@@ -303,8 +303,8 @@ export function DaltonWeixinBotCard() {
                 tone={overview.gateway_lease.active ? 'success' : 'warning'}
                 label={
                   overview.gateway_lease.active
-                    ? t('dalton.weixinBot.gatewayLeaseActive')
-                    : t('dalton.weixinBot.gatewayLeaseInactive')
+                    ? t('dalton:weixinBot.gatewayLeaseActive')
+                    : t('dalton:weixinBot.gatewayLeaseInactive')
                 }
               />
             )}
@@ -314,25 +314,25 @@ export function DaltonWeixinBotCard() {
             columns={3}
             items={[
               {
-                label: t('dalton.weixinBot.statConnected'),
+                label: t('dalton:weixinBot.statConnected'),
                 value: `${overview.connected_count} / ${totalConnected}`,
                 hint: overview.enabled
-                  ? t('dalton.weixinBot.statConnectedHintActive')
-                  : t('dalton.weixinBot.statConnectedHintPaused'),
+                  ? t('dalton:weixinBot.statConnectedHintActive')
+                  : t('dalton:weixinBot.statConnectedHintPaused'),
                 testId: 'dalton-weixin-stat-connected',
               },
               {
-                label: t('dalton.weixinBot.statPendingExpired'),
+                label: t('dalton:weixinBot.statPendingExpired'),
                 value: `${overview.pending_verification_count} / ${overview.expired_count}`,
-                hint: t('dalton.weixinBot.statAttentionHint'),
+                hint: t('dalton:weixinBot.statAttentionHint'),
                 testId: 'dalton-weixin-stat-attention',
               },
               {
-                label: t('dalton.weixinBot.statSlots'),
+                label: t('dalton:weixinBot.statSlots'),
                 value: `${overview.active_poller_count} / ${overview.max_concurrent_accounts}`,
                 hint: overview.enabled
-                  ? t('dalton.weixinBot.statSlotsHint')
-                  : t('dalton.weixinBot.statSlotsPausedHint'),
+                  ? t('dalton:weixinBot.statSlotsHint')
+                  : t('dalton:weixinBot.statSlotsPausedHint'),
                 testId: 'dalton-weixin-stat-slots',
               },
             ]}
@@ -347,12 +347,12 @@ export function DaltonWeixinBotCard() {
           >
             <SettingRow
               id="dalton-weixin-admin-enabled"
-              label={t('dalton.weixinBot.channelSwitchLabel')}
-              description={t('dalton.weixinBot.channelSwitchDesc')}
+              label={t('dalton:weixinBot.channelSwitchLabel')}
+              description={t('dalton:weixinBot.channelSwitchDesc')}
             >
               <ToggleSwitch
                 id="dalton-weixin-admin-enabled-switch"
-                ariaLabel={t('dalton.weixinBot.channelSwitchLabel')}
+                ariaLabel={t('dalton:weixinBot.channelSwitchLabel')}
                 checked={overview.enabled}
                 disabled={configMutation.isPending}
                 onChange={() => configMutation.mutate({ enabled: !overview.enabled })}
@@ -361,12 +361,12 @@ export function DaltonWeixinBotCard() {
 
             <SettingRow
               id="dalton-weixin-admin-allow-external"
-              label={t('dalton.weixinBot.externalSwitchLabel')}
-              description={t('dalton.weixinBot.externalSwitchDesc')}
+              label={t('dalton:weixinBot.externalSwitchLabel')}
+              description={t('dalton:weixinBot.externalSwitchDesc')}
             >
               <ToggleSwitch
                 id="dalton-weixin-admin-allow-external-switch"
-                ariaLabel={t('dalton.weixinBot.externalSwitchLabel')}
+                ariaLabel={t('dalton:weixinBot.externalSwitchLabel')}
                 checked={overview.allow_external}
                 disabled={configMutation.isPending}
                 onChange={() =>
@@ -390,12 +390,12 @@ export function DaltonWeixinBotCard() {
               className="text-xs font-medium"
               style={{ color: 'var(--color-text-primary)' }}
             >
-              {t('dalton.weixinBot.membersHeading', { count: overview.accounts.length })}
+              {t('dalton:weixinBot.membersHeading', { count: overview.accounts.length })}
             </h4>
 
             <DaltonKeyValueList
               isEmpty={overview.accounts.length === 0}
-              empty={t('dalton.weixinBot.emptyMembers')}
+              empty={t('dalton:weixinBot.emptyMembers')}
             >
               {overview.accounts.map((member) => {
                 const statusBadge = memberStatusBadge(member, t);
@@ -434,7 +434,7 @@ export function DaltonWeixinBotCard() {
                         {member.account_id && member.has_pending_login && (
                           <DaltonStatusBadge
                             tone="accent"
-                            label={t('dalton.weixinBot.rescanningBadge')}
+                            label={t('dalton:weixinBot.rescanningBadge')}
                           />
                         )}
                       </>
@@ -442,14 +442,14 @@ export function DaltonWeixinBotCard() {
                     subtitle={
                       isPendingOnly ? (
                         <span>
-                          {t('dalton.weixinBot.pendingLoginDetail', {
+                          {t('dalton:weixinBot.pendingLoginDetail', {
                             stage: pendingStageLabel(member.pending_login_status, t),
                           })}
                         </span>
                       ) : (
                         <span className="inline-flex flex-wrap items-center gap-2">
                           <span>
-                            {member.ilink_username || t('dalton.weixinBind.unnamedWechat')}
+                            {member.ilink_username || t('dalton:weixinBind.unnamedWechat')}
                           </span>
                           {member.masked_ilink_user_id && (
                             <code
@@ -469,14 +469,14 @@ export function DaltonWeixinBotCard() {
                       <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5">
                         {member.last_inbound_at && (
                           <span>
-                            {t('dalton.weixinBot.lastInboundMeta', {
+                            {t('dalton:weixinBot.lastInboundMeta', {
                               time: formatTimestamp(member.last_inbound_at, locale),
                             })}
                           </span>
                         )}
                         {member.updated_at && (
                           <span>
-                            {t('dalton.weixinBot.updatedMeta', {
+                            {t('dalton:weixinBot.updatedMeta', {
                               time: formatTimestamp(member.updated_at, locale),
                             })}
                           </span>
@@ -495,8 +495,8 @@ export function DaltonWeixinBotCard() {
                         data-testid={`dalton-weixin-admin-unbind-${member.user_id}`}
                       >
                         {isPendingOnly
-                          ? t('dalton.weixinBot.revokePendingAction')
-                          : t('dalton.weixinBot.unbindAction')}
+                          ? t('dalton:weixinBot.revokePendingAction')
+                          : t('dalton:weixinBot.unbindAction')}
                       </Button>
                     }
                   />
@@ -518,7 +518,7 @@ export function DaltonWeixinBotCard() {
                 className="cursor-pointer font-medium select-none"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                {t('dalton.weixinBot.auditLogsSummary', {
+                {t('dalton:weixinBot.auditLogsSummary', {
                   count: overview.audit_logs.length,
                 })}
               </summary>
@@ -536,11 +536,11 @@ export function DaltonWeixinBotCard() {
                       </div>
                       <div style={{ color: 'var(--color-text-tertiary)' }}>
                         {entry.target_user_id
-                          ? t('dalton.weixinBot.auditActorTarget', {
+                          ? t('dalton:weixinBot.auditActorTarget', {
                               operator: resolveAuditUser(entry.operator_user_id),
                               target: resolveAuditUser(entry.target_user_id),
                             })
-                          : t('dalton.weixinBot.auditActorOnly', {
+                          : t('dalton:weixinBot.auditActorOnly', {
                               operator: resolveAuditUser(entry.operator_user_id),
                             })}
                       </div>
@@ -574,19 +574,19 @@ export function DaltonWeixinBotCard() {
           <DialogHeader>
             <DialogTitle style={{ color: 'var(--color-text-primary)' }}>
               {unbindTarget?.account_id
-                ? t('dalton.weixinBot.unbindDialogTitle')
-                : t('dalton.weixinBot.revokeDialogTitle')}
+                ? t('dalton:weixinBot.unbindDialogTitle')
+                : t('dalton:weixinBot.revokeDialogTitle')}
             </DialogTitle>
             <p className="text-xs leading-5" style={{ color: 'var(--color-text-secondary)' }}>
               {unbindTarget?.account_id
-                ? t('dalton.weixinBot.unbindDialogDesc', {
+                ? t('dalton:weixinBot.unbindDialogDesc', {
                     member:
                       unbindTarget.user_name ||
                       unbindTarget.user_email ||
                       unbindTarget.user_id,
                     masked: unbindTarget.masked_ilink_user_id || '-',
                   })
-                : t('dalton.weixinBot.revokeDialogDesc', {
+                : t('dalton:weixinBot.revokeDialogDesc', {
                     member:
                       unbindTarget?.user_name ||
                       unbindTarget?.user_email ||
@@ -602,7 +602,7 @@ export function DaltonWeixinBotCard() {
               className="block text-xs font-medium"
               style={{ color: 'var(--color-text-primary)' }}
             >
-              {t('dalton.weixinBot.reasonLabel')}
+              {t('dalton:weixinBot.reasonLabel')}
             </label>
             <Select
               id="dalton-weixin-admin-unbind-reason"
@@ -613,7 +613,7 @@ export function DaltonWeixinBotCard() {
                 setSelectedReason(e.target.value as DaltonWeixinAdminUnbindReason | '')
               }
             >
-              <option value="">{t('dalton.weixinBot.reasonPlaceholder')}</option>
+              <option value="">{t('dalton:weixinBot.reasonPlaceholder')}</option>
               {DALTON_WEIXIN_ADMIN_UNBIND_REASONS.map((reason) => (
                 <option key={reason} value={reason}>
                   {t(REASON_LABEL_KEYS[reason])}
@@ -648,8 +648,8 @@ export function DaltonWeixinBotCard() {
               data-testid="dalton-weixin-admin-unbind-confirm"
             >
               {unbindMutation.isPending
-                ? t('dalton.weixinBot.unbinding')
-                : t('dalton.weixinBot.confirmUnbind')}
+                ? t('dalton:weixinBot.unbinding')
+                : t('dalton:weixinBot.confirmUnbind')}
             </Button>
           </DialogFooter>
         </DialogContent>

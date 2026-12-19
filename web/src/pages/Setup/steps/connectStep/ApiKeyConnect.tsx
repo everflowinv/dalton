@@ -117,12 +117,12 @@ function KeyStep({ state, form, fields, option, place }: {
       {/* DALTON-HOOK(team-credentials): team-shared credentials hint */}
       {isDaltonAuth && isTeamShared && !teamManagedByAdmin && (
         <p className="text-xs -mt-3 mb-4" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.teamSharedCredentialsHint')}
+          {t('models:modelAccess.teamSharedCredentialsHint')}
         </p>
       )}
       {teamManagedByAdmin && (
         <p className="text-xs -mt-3 mb-4" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.teamManagedByAdmin')}
+          {t('models:modelAccess.teamManagedByAdmin')}
         </p>
       )}
       {/* DALTON-HOOK(team-credentials): hide API key inputs and save action for non-PM members under team sharing */}

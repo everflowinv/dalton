@@ -112,7 +112,7 @@ function ConnectedSummary({
           {t('setup:providersConnected', { count: providers.length })}
         </span>
         <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('modelAccess.manage')}
+          {t('models:modelAccess.manage')}
           {expanded
             ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
             : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
@@ -289,12 +289,12 @@ export default function MethodStep() {
       {/* DALTON-HOOK(team-credentials): team-shared credentials hint */}
       {isDaltonAuth && isTeamShared && !teamManagedByAdmin && (
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.teamSharedCredentialsHint')}
+          {t('models:modelAccess.teamSharedCredentialsHint')}
         </p>
       )}
       {teamManagedByAdmin && (
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.teamManagedByAdmin')}
+          {t('models:modelAccess.teamManagedByAdmin')}
         </p>
       )}
       {/* DALTON-HOOK(dalton-setup): prompt to contact admin & retry when team sharing has no available models */}

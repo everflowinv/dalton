@@ -33,7 +33,7 @@ export function KeySheet({ option, group, configured, onSaved, onCancel, onBack 
   const { isShared: isTeamShared, canManage } = useTeamCredentials();
   const teamManagedByAdmin = isTeamCredentialWriteBlocked(useCredentialScope(), isTeamShared, canManage, isDaltonAuth); // DALTON-HOOK(personal-credentials)
   if (teamManagedByAdmin) {
-    return <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>; // DALTON-HOOK(team-credentials)
+    return <QuietNote>{t('models:modelAccess.teamManagedByAdmin')}</QuietNote>; // DALTON-HOOK(team-credentials)
   }
   return (
     <RegionKeyForm start={option} group={group} configured={configured}>
@@ -56,7 +56,7 @@ export function KeySheet({ option, group, configured, onSaved, onCancel, onBack 
                 if (saved) onSaved(saved, fresh);
               }}
             >
-              {form.saving ? t('modelAccess.apiKey.saving') : form.saved ? t('modelAccess.apiKey.update') : t('modelAccess.apiKey.save')}
+              {form.saving ? t('models:modelAccess.apiKey.saving') : form.saved ? t('models:modelAccess.apiKey.update') : t('models:modelAccess.apiKey.save')}
             </Button>
           </>
         );

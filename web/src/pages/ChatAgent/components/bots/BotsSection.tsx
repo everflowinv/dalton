@@ -32,7 +32,8 @@ import '@/components/Sidebar/Sidebar.css';
 import '../NavigationPanel.css';
 
 // Off first load: it opens only from the section's "+" or its empty row.
-const CreateBotDialog = lazy(withCopy(() => import('./CreateBotDialog'), ['bots', 'settings']));
+// DALTON-HOOK(i18n): CreateBotDialog reaches priceSource.ts ('dalton')
+const CreateBotDialog = lazy(withCopy(() => import('./CreateBotDialog'), ['bots', 'chatView', 'dalton', 'models', 'org', 'settings', 'workspaces']));
 
 /** Handed-off threads shown under a bot before "Show N more". */
 export const BOT_THREADS_SHOWN = 3;

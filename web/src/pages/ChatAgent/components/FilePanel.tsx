@@ -32,7 +32,7 @@ import { useCanCommentInOwnWorkspace, useDaltonCommentSurface } from '@/lib/dalt
 import { CommentSurfaceContext } from './viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
 import './FilePanel.css';
 
-const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'mcp', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
+const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'dalton', 'mcp', 'models', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__])); // DALTON-HOOK(i18n)
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 // DALTON-HOOK(external-share-guard): the external member's stop-only dialog.
 // DALTON-HOOK(monitors): PublishDialog reads the monitors copy namespace

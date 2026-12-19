@@ -114,7 +114,7 @@ export function DaltonHomeTeamMemoryCard({
       setSaveError(
         isForbiddenError(err) && apiErrorDetail(err) != null
           ? formatApiErrorDetail(err)
-          : t('dalton.common.saveFailed'),
+          : t('dalton:common.saveFailed'),
       );
     },
   });
@@ -163,8 +163,8 @@ export function DaltonHomeTeamMemoryCard({
             dot
             label={
               enabled
-                ? t('dalton.homeTeamMemoryCard.enabledBadge')
-                : t('dalton.homeTeamMemoryCard.disabledBadge')
+                ? t('dalton:homeTeamMemoryCard.enabledBadge')
+                : t('dalton:homeTeamMemoryCard.disabledBadge')
             }
           />
         ) : undefined
@@ -177,28 +177,28 @@ export function DaltonHomeTeamMemoryCard({
             </DaltonInlineNotice>
           )}
           <DaltonInlineNotice tone="info">
-            {t('dalton.homeTeamMemoryCard.notice')}
+            {t('dalton:homeTeamMemoryCard.notice')}
           </DaltonInlineNotice>
         </div>
       }
     >
       {isLoading ? (
         <div className="p-4">
-          <DaltonLoadingRow label={t('dalton.common.loading')} />
+          <DaltonLoadingRow label={t('dalton:common.loading')} />
         </div>
       ) : error ? (
         <div className="p-4">
-          <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+          <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
         </div>
       ) : (
         <SettingRow
           id="dalton-home-team-memory-toggle"
-          label={t('dalton.homeTeamMemoryCard.toggleLabel')}
-          description={t('dalton.homeTeamMemoryCard.toggleDesc')}
+          label={t('dalton:homeTeamMemoryCard.toggleLabel')}
+          description={t('dalton:homeTeamMemoryCard.toggleDesc')}
         >
           <ToggleSwitch
             id="dalton-home-team-memory-toggle-switch"
-            ariaLabel={t('dalton.homeTeamMemoryCard.toggleLabel')}
+            ariaLabel={t('dalton:homeTeamMemoryCard.toggleLabel')}
             checked={enabled}
             disabled={!canEdit || mutation.isPending}
             onChange={() => handleToggle(!enabled)}

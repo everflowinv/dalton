@@ -41,34 +41,34 @@ const ACTION_CONFIG: Record<SecretaryActionType, {
 }> = {
   delete_workspace: {
     icon: Trash2,
-    titleKey: 'chat.secretaryConfirm.deleteWorkspace.title',
-    approvedKey: 'chat.secretaryConfirm.deleteWorkspace.approved',
-    rejectedKey: 'chat.secretaryConfirm.deleteWorkspace.rejected',
-    idLabelKey: 'chat.secretaryConfirm.workspaceLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.workspaceLabel',
     idField: 'workspace_id',
   },
   stop_workspace: {
     icon: Square,
-    titleKey: 'chat.secretaryConfirm.stopWorkspace.title',
-    approvedKey: 'chat.secretaryConfirm.stopWorkspace.approved',
-    rejectedKey: 'chat.secretaryConfirm.stopWorkspace.rejected',
-    idLabelKey: 'chat.secretaryConfirm.workspaceLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.stopWorkspace.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.stopWorkspace.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.stopWorkspace.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.workspaceLabel',
     idField: 'workspace_id',
   },
   delete_thread: {
     icon: MessageSquareX,
-    titleKey: 'chat.secretaryConfirm.deleteThread.title',
-    approvedKey: 'chat.secretaryConfirm.deleteThread.approved',
-    rejectedKey: 'chat.secretaryConfirm.deleteThread.rejected',
-    idLabelKey: 'chat.secretaryConfirm.threadLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.deleteThread.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.deleteThread.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.deleteThread.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.threadLabel',
     idField: 'thread_id',
   },
   archive_workspace: {
     icon: Archive,
-    titleKey: 'chat.secretaryConfirm.archiveWorkspace.title',
-    approvedKey: 'chat.secretaryConfirm.archiveWorkspace.approved',
-    rejectedKey: 'chat.secretaryConfirm.archiveWorkspace.rejected',
-    idLabelKey: 'chat.secretaryConfirm.workspaceLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.archiveWorkspace.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.archiveWorkspace.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.archiveWorkspace.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.workspaceLabel',
     idField: 'workspace_id',
   },
 };
@@ -100,7 +100,7 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
       typeof proposalData.archived_workspace_count === 'number'
         ? proposalData.archived_workspace_count
         : visibleWorkspaces.length;
-    const computerLabel = proposalData.computer_name || proposalData.computer_id || t('chat.secretaryConfirm.unknownId');
+    const computerLabel = proposalData.computer_name || proposalData.computer_id || t('chatView:chat.secretaryConfirm.unknownId');
     const shownWorkspaces = expandedWorkspaces
       ? visibleWorkspaces
       : visibleWorkspaces.slice(0, ARCHIVE_VISIBLE_LIMIT);
@@ -108,28 +108,28 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
 
     const settledLabel =
       status === 'approved'
-        ? t('chat.secretaryConfirm.archiveWorkspace.approved', {
+        ? t('chatView:chat.secretaryConfirm.archiveWorkspace.approved', {
             computer: computerLabel,
             count: totalCount,
           })
         : status === 'failed'
           ? proposalData.failure_code === 'scope_changed'
-            ? t('chat.secretaryConfirm.archiveWorkspace.scopeChanged')
+            ? t('chatView:chat.secretaryConfirm.archiveWorkspace.scopeChanged')
             : proposalData.failure_error
-              ? t('chat.secretaryConfirm.archiveWorkspace.failedWithReason', {
+              ? t('chatView:chat.secretaryConfirm.archiveWorkspace.failedWithReason', {
                   reason: proposalData.failure_error,
                 })
-              : t('chat.secretaryConfirm.archiveWorkspace.failed')
-          : t('chat.secretaryConfirm.archiveWorkspace.rejected');
+              : t('chatView:chat.secretaryConfirm.archiveWorkspace.failed')
+          : t('chatView:chat.secretaryConfirm.archiveWorkspace.rejected');
 
     const detail = (
       <div className="flex flex-col gap-2 text-sm min-w-0">
         <div className="break-words min-w-0" style={{ color: 'var(--color-text-primary)' }}>
-          <span className="font-medium">{t('chat.secretaryConfirm.archiveWorkspace.computerLabel')}</span>{' '}
+          <span className="font-medium">{t('chatView:chat.secretaryConfirm.archiveWorkspace.computerLabel')}</span>{' '}
           <span>{computerLabel}</span>
         </div>
         <div className="text-xs break-words min-w-0" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('chat.secretaryConfirm.archiveWorkspace.affectedHint', { count: visibleWorkspaces.length })}
+          {t('chatView:chat.secretaryConfirm.archiveWorkspace.affectedHint', { count: visibleWorkspaces.length })}
         </div>
         {visibleWorkspaces.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs min-w-0" style={{ color: 'var(--color-text-secondary)' }}>
@@ -151,8 +151,8 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
             style={{ color: 'var(--color-text-tertiary)' }}
           >
             {expandedWorkspaces
-              ? t('chat.secretaryConfirm.archiveWorkspace.collapseWorkspaces')
-              : t('chat.secretaryConfirm.archiveWorkspace.expandWorkspaces', { count: visibleWorkspaces.length })}
+              ? t('chatView:chat.secretaryConfirm.archiveWorkspace.collapseWorkspaces')
+              : t('chatView:chat.secretaryConfirm.archiveWorkspace.expandWorkspaces', { count: visibleWorkspaces.length })}
           </button>
         )}
       </div>
@@ -166,10 +166,10 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
         settledLabel={settledLabel}
         approveLabel={
           status === 'submitting'
-            ? t('chat.secretaryConfirm.archiveWorkspace.archiving')
-            : t('chat.secretaryConfirm.archiveWorkspace.confirm')
+            ? t('chatView:chat.secretaryConfirm.archiveWorkspace.archiving')
+            : t('chatView:chat.secretaryConfirm.archiveWorkspace.confirm')
         }
-        rejectLabel={t('chat.secretaryConfirm.archiveWorkspace.decline')}
+        rejectLabel={t('chatView:chat.secretaryConfirm.archiveWorkspace.decline')}
         onApprove={onApprove}
         onReject={onReject}
         busy={status === 'submitting'}
@@ -181,7 +181,7 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
   }
   // --- DALTON-HOOK(cos-settings-tools): end ---
 
-  const targetId = proposalData[config.idField] || t('chat.secretaryConfirm.unknownId');
+  const targetId = proposalData[config.idField] || t('chatView:chat.secretaryConfirm.unknownId');
   const shortId = targetId.length > 12 ? `${targetId.slice(0, 8)}...` : targetId;
   const targetName = config.idField === 'workspace_id' ? proposalData.workspace_name : null;
   // The card has room only for the start of a bare id; the settled row opens
@@ -201,8 +201,8 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
       title={t(config.titleKey)}
       status={status}
       settledLabel={t(status === 'approved' ? config.approvedKey : config.rejectedKey)}
-      approveLabel={t('chat.secretaryConfirm.confirm')}
-      rejectLabel={t('chat.secretaryConfirm.decline')}
+      approveLabel={t('chatView:chat.secretaryConfirm.confirm')}
+      rejectLabel={t('chatView:chat.secretaryConfirm.decline')}
       onApprove={onApprove}
       onReject={onReject}
       settledDetail={target(targetId)}

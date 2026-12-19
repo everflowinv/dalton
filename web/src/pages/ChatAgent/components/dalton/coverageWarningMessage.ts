@@ -36,12 +36,12 @@ export function formatCoverageUnitWarning(t: TFunction, workspace: Workspace): s
     const params = detail.params ?? {};
     if (detail.code === 'ticker_conflict' && !params.ticker) {
       return t(
-        'workspace.coverage.warnings.ticker_conflict_no_ticker',
+        'workspaces:workspace.coverage.warnings.ticker_conflict_no_ticker',
         'This ticker is already registered to another coverage unit. The workspace was created without auto-registering a coverage unit.',
       );
     }
     const fallback = FALLBACK_BY_CODE[detail.code] ?? workspace.coverage_unit_warning ?? FALLBACK_BY_CODE.registration_failed;
-    return t(`workspace.coverage.warnings.${detail.code}`, fallback, params);
+    return t(`workspaces:workspace.coverage.warnings.${detail.code}`, fallback, params);
   }
   return workspace.coverage_unit_warning ?? null;
 }

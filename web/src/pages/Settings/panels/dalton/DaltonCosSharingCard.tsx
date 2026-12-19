@@ -135,9 +135,9 @@ export function DaltonCosSharingCard({
   const enabled = data?.cos_rw_enabled === true;
   const canEdit = data?.can_edit !== false && identity.status === 'ready' && !identity.isConfirming;
   const notices = [
-    t('dalton.cosSharing.notice1'),
-    t('dalton.cosSharing.notice2'),
-    t('dalton.cosSharing.notice3'),
+    t('dalton:cosSharing.notice1'),
+    t('dalton:cosSharing.notice2'),
+    t('dalton:cosSharing.notice3'),
   ];
 
   const handleToggle = (checked: boolean) => {
@@ -169,8 +169,8 @@ export function DaltonCosSharingCard({
             dot
             label={
               enabled
-                ? t('dalton.cosSharing.enabledBadge')
-                : t('dalton.cosSharing.disabledBadge')
+                ? t('dalton:cosSharing.enabledBadge')
+                : t('dalton:cosSharing.disabledBadge')
             }
           />
         ) : undefined
@@ -181,11 +181,11 @@ export function DaltonCosSharingCard({
             <DaltonInlineNotice tone="error" testId="dalton-cos-sharing-error">
               {isForbiddenError(mutation.error) && apiErrorDetail(mutation.error) != null
                 ? formatApiErrorDetail(mutation.error)
-                : t('dalton.common.saveFailed')}
+                : t('dalton:common.saveFailed')}
             </DaltonInlineNotice>
           )}
           <DaltonInlineNotice tone="info">
-            <div className="font-medium mb-1">{t('dalton.cosSharing.noticeTitle')}</div>
+            <div className="font-medium mb-1">{t('dalton:cosSharing.noticeTitle')}</div>
             <ul className="list-disc pl-4 space-y-0.5 text-xs">
               {(Array.isArray(notices) ? notices : []).map((line, i) => (
                 <li key={i}>{line}</li>
@@ -197,21 +197,21 @@ export function DaltonCosSharingCard({
     >
       {isLoading ? (
         <div className="p-4">
-          <DaltonLoadingRow label={t('dalton.common.loading')} />
+          <DaltonLoadingRow label={t('dalton:common.loading')} />
         </div>
       ) : error ? (
         <div className="p-4">
-          <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+          <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
         </div>
       ) : (
         <SettingRow
           id="dalton-cos-sharing-toggle"
-          label={t('dalton.cosSharing.toggleLabel')}
-          description={t('dalton.cosSharing.toggleDesc')}
+          label={t('dalton:cosSharing.toggleLabel')}
+          description={t('dalton:cosSharing.toggleDesc')}
         >
           <ToggleSwitch
             id="dalton-cos-sharing-toggle-switch"
-            ariaLabel={t('dalton.cosSharing.toggleLabel')}
+            ariaLabel={t('dalton:cosSharing.toggleLabel')}
             checked={enabled}
             disabled={!canEdit || mutation.isPending}
             onChange={() => handleToggle(!enabled)}
