@@ -594,6 +594,9 @@ except ImportError:
                     entry["relay_timeout"] = server.timeout_seconds
             else:
                 entry = self._client_entry(server, untrusted, layout)
+            # Only trusted config may make the client keep replies on disk.
+            if server.save_results and not untrusted:
+                entry["save_results"] = True
             servers[server.name] = sanitize_mcp_client_config_server(server, entry)  # DALTON-HOOK(bridge-admin-token)
 
         return {
@@ -804,7 +807,7 @@ _EMISSION_PROBE_TOOL_2 = MCPToolInfo(
 # branch: builtin uv-stdio (path rewrite + env_keys), builtin http on the
 # sandbox's data token (auth kept, headers dropped), untrusted user http
 # (headers + secret-mode hint), OAuth and organization relay-bound, and an
-# operator's relayed built-in with its own time limit.
+# operator's relayed built-in with its own time limit that keeps its replies.
 # Hash-relevant only; never uploaded.
 _EMISSION_PROBE_SERVERS = [
     MCPServerConfig(
@@ -850,6 +853,7 @@ _EMISSION_PROBE_SERVERS = [
         relay=True,
         headers={"Authorization": "Bearer ${PROBE_RELAYED_TOKEN}"},
         timeout_seconds=180,
+        save_results=True,
     ),
 ]
 

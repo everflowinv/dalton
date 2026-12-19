@@ -1259,6 +1259,21 @@
       "url": null
     },
     {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "monid",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:7782/mcp"
+    },
+    {
       "args": [
         "run",
         "python",
