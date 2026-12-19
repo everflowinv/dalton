@@ -73,7 +73,9 @@ export function TermCard({
         // A link on the card goes where it says, a tag says what it says in
         // its tooltip, and a drag that selected figures was copying them, not
         // asking for the panel.
-        if ((e.target as Element).closest('a, button, input, [tabindex]')) return;
+        // DALTON-HOOK(term-card-dialog-click): only controls inside the card count; a dialog around it carries tabindex="-1".
+        const control = (e.target as Element).closest('a, button, input, [tabindex]');
+        if (control && e.currentTarget.contains(control)) return;
         if (window.getSelection()?.toString()) return;
         onClick();
       }
