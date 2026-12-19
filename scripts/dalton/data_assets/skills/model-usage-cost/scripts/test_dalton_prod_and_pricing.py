@@ -30,18 +30,18 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         ts_dec01 = dt.datetime(2026, 12, 1, 0, 0, tzinfo=s.UTC).timestamp()
 
         v = (1_000_000, 0, 0, 0)
-        c_nov = cli.cost_of(prices, "google", "gemini-4-argon", v, {"unit": "model-invocation"}, ts=ts_nov30)
-        c_dec = cli.cost_of(prices, "google", "gemini-4-argon", v, {"unit": "model-invocation"}, ts=ts_dec01)
+        c_nov, _, _, _ = cli.resolve_record_cost(None, prices, "google", "gemini-4-argon", v, {"unit": "model-invocation"}, ts=ts_nov30)
+        c_dec, _, _, _ = cli.resolve_record_cost(None, prices, "google", "gemini-4-argon", v, {"unit": "model-invocation"}, ts=ts_dec01)
         self.assertAlmostEqual(c_nov, 2.0)
         self.assertAlmostEqual(c_dec, 4.0)
 
         out_v = (0, 0, 0, 1_000_000)
         self.assertAlmostEqual(
-            cli.cost_of(prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_nov30),
+            cli.resolve_record_cost(None, prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_nov30)[0],
             10.0,
         )
         self.assertAlmostEqual(
-            cli.cost_of(prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_dec01),
+            cli.resolve_record_cost(None, prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_dec01)[0],
             20.0,
         )
 
@@ -53,27 +53,32 @@ class TestDaltonProdAndPricing(unittest.TestCase):
             cli.model_price_candidates("gemini-4-argon-high-oauth"),
             ["gemini-4-argon-high-oauth", "gemini-4-argon-high", "gemini-4-argon"],
         )
-        pr = cli.price_for(
+        _, _, _, pr = cli.resolve_record_cost(
+            None,
             prices,
             "google",
             "gemini-4-argon-high-oauth",
+            (1_000_000, 0, 0, 0),
+            {"strip_oauth": True},
             ts=ts_nov30,
-            strip_oauth=True,
         )
         self.assertIsNotNone(pr)
         self.assertAlmostEqual(pr["input"], 2.0)
 
-        pr_med = cli.price_for(
+        _, _, _, pr_med = cli.resolve_record_cost(
+            None,
             prices,
             "claude-cli-gateway",
             "claude-opus-5-5-medium-oauth",
+            (1_000_000, 0, 0, 0),
+            {"strip_oauth": True},
             ts=ts_nov30,
-            strip_oauth=True,
         )
         self.assertIsNotNone(pr_med)
         self.assertAlmostEqual(pr_med["input"], 4.0)
 
-        cost = cli.cost_of(
+        cost, _, _, _ = cli.resolve_record_cost(
+            None,
             prices,
             "google",
             "gemini-4-argon-low-oauth",
@@ -108,8 +113,8 @@ class TestDaltonProdAndPricing(unittest.TestCase):
     def test_grok_min_prompt_tokens_tier_is_loaded(self):
         prices = cli.load_prices()
         now = dt.datetime(2026, 11, 20, 12, 0, tzinfo=s.UTC).timestamp()
-        low = cli.cost_of(prices, "xai", "grok-4.7-build", (100_000, 0, 0, 0), {"unit": "model-response"}, ts=now)
-        high = cli.cost_of(prices, "xai", "grok-4.7-build", (250_000, 0, 0, 0), {"unit": "model-response"}, ts=now)
+        low, _, _, _ = cli.resolve_record_cost(None, prices, "xai", "grok-4.7-build", (100_000, 0, 0, 0), {"unit": "model-response"}, ts=now)
+        high, _, _, _ = cli.resolve_record_cost(None, prices, "xai", "grok-4.7-build", (250_000, 0, 0, 0), {"unit": "model-response"}, ts=now)
         self.assertAlmostEqual(low, 0.4)
         self.assertAlmostEqual(high, 1.5)
 
@@ -719,6 +724,202 @@ class TestDaltonProdAndPricing(unittest.TestCase):
              patch.object(s, "fetch_dalton_prod_by_model", mock_fetch):
             self.assertTrue(s.scan_dalton_prod(e, window_days=1.0, window_since=now - 86400, window_until=now))
         self.assertEqual(e.antigravity_series, custom_series)
+
+    def test_layered_override_precedence_is_reported_and_reference_cost(self):
+        import price_catalog_schema as schema
+
+        prices = cli.load_prices()
+        now = dt.datetime(2026, 11, 20, 12, 0, tzinfo=s.UTC).timestamp()
+
+        # Build workspace override with:
+        # 1) New model NOT in bundled catalog -> must NOT count as provider_reported_cost_records
+        # 2) Existing bundled model marked explicit input: null with custom reference_only -> overrides bundled priced entry & reference_cost_of
+        # 3) Existing bundled model with future effective_from -> falls through to bundled catalog before that date
+        ws = self.tmp / "ws-override"
+        override_path = schema.resolve_prices_override_path(ws)
+        override_path.parent.mkdir(parents=True, exist_ok=True)
+        override_doc = {
+            "schema_version": 1,
+            "prices": [
+                {
+                    "provider": "openai",
+                    "model": "override-only-model",
+                    "effective_from": None,
+                    "input": 3.0,
+                    "cacheWrite": 0.0,
+                    "cacheRead": 0.3,
+                    "output": 12.0,
+                },
+                {
+                    "provider": "muse-cli-gateway",
+                    "model": "muse-wonder-full-1.0",
+                    "effective_from": None,
+                    "input": None,
+                    "note": "override no-public",
+                    "reference_only": {
+                        "model": "override-ref-model",
+                        "input": 5.0,
+                        "cacheWrite": 0.0,
+                        "cacheRead": 0.5,
+                        "output": 20.0,
+                    },
+                },
+                {
+                    "provider": "google",
+                    "model": "gemini-4-argon",
+                    "effective_from": "2026-12-15",
+                    "input": 9.0,
+                    "cacheWrite": 0.0,
+                    "cacheRead": 0.9,
+                    "output": 30.0,
+                },
+            ],
+        }
+        override_path.write_text(json.dumps(override_doc), encoding="utf-8")
+
+        override_prices, ov_meta = cli.load_price_override(ws)
+        self.assertIsNotNone(override_prices)
+        self.assertTrue(ov_meta["override_applied"])
+        self.assertIsNone(ov_meta["override_warning"])
+
+        e = s.Evidence(now - 86400, now)
+        e.put("openclaw", "ov1", now - 300, "openai", "override-only-model", "openclaw", (1_000_000, 0, 0, 500_000), unit="model-response")
+        e.put("muse", "ov2", now - 200, "muse-cli-gateway", "muse-wonder-full-1.0", "muse-cli(手动)", (1_000_000, 0, 0, 0), unit="model-response")
+        e.put("dalton-prod", "ov3", now - 100, "google", "gemini-4-argon", s.DALTON_PROD_CHANNEL, (1_000_000, 0, 0, 0), calls=1, runs=1, dalton_prod=True, strip_oauth=True)
+
+        w = cli.window_result(list(e.records.values()), now, 1, prices, by_model=True, override_prices=override_prices)
+        by_m = {r["model"]: r for r in w["rows"]}
+
+        # (1) Override-only model: priced by override ($3 + $6 = $9), NOT provider_reported
+        self.assertAlmostEqual(by_m["override-only-model"]["cost_usd"], 9.0)
+        self.assertEqual(by_m["override-only-model"]["provider_reported_cost_records"], 0)
+        self.assertEqual(by_m["override-only-model"]["price_sources"], ["override"])
+        self.assertEqual(w["totals"]["provider_reported_cost_records"], 0)
+        self.assertIn("override-only-model", w["totals"]["override_models"])
+
+        # (2) Override input: null with reference_only beats bundled reference_only and records override hit layer
+        self.assertIsNone(by_m["muse-wonder-full-1.0"]["cost_usd"])
+        self.assertTrue(by_m["muse-wonder-full-1.0"]["no_public_price"])
+        self.assertEqual(by_m["muse-wonder-full-1.0"]["price_sources"], ["override"])
+        self.assertIn("muse-wonder-full-1.0", w["totals"]["override_models"])
+        self.assertEqual(by_m["muse-wonder-full-1.0"]["reference_model"], "override-ref-model")
+        self.assertAlmostEqual(by_m["muse-wonder-full-1.0"]["reference_cost_usd"], 5.0)
+        ref_usd, ref_model, ref_note = cli.reference_cost_of(
+            prices,
+            "muse-cli-gateway",
+            "muse-wonder-full-1.0",
+            (1_000_000, 0, 0, 0),
+            ts=now,
+            override_prices=override_prices,
+        )
+        self.assertAlmostEqual(ref_usd, 5.0)
+        self.assertEqual(ref_model, "override-ref-model")
+        self.assertEqual(ref_note, "override no-public")
+
+        # (3) Future effective_from in override falls through to bundled catalog ($2 on 2026-11-20)
+        self.assertAlmostEqual(by_m["gemini-4-argon"]["cost_usd"], 2.0)
+        self.assertEqual(by_m["gemini-4-argon"]["price_sources"], ["catalog"])
+        # On 2026-12-20 the override entry takes effect ($9)
+        ts_dec20 = dt.datetime(2026, 12, 20, 12, 0, tzinfo=s.UTC).timestamp()
+        cost_dec20, _, src_dec20, _ = cli.resolve_record_cost(
+            override_prices,
+            prices,
+            "google",
+            "gemini-4-argon",
+            (1_000_000, 0, 0, 0),
+            {"strip_oauth": True},
+            ts=ts_dec20,
+        )
+        self.assertAlmostEqual(cost_dec20, 9.0)
+        self.assertEqual(src_dec20, "override")
+
+    def test_corrupt_or_symlink_override_falls_back_with_warning(self):
+        import price_catalog_schema as schema
+
+        # Corrupt JSON
+        ws_bad = self.tmp / "ws-bad"
+        bad_file = schema.resolve_prices_override_path(ws_bad)
+        bad_file.parent.mkdir(parents=True, exist_ok=True)
+        bad_file.write_text("{corrupt", encoding="utf-8")
+        ov, meta = cli.load_price_override(ws_bad)
+        self.assertIsNone(ov)
+        self.assertFalse(meta["override_applied"])
+        self.assertIsNotNone(meta["override_warning"])
+        self.assertIn(schema.PRICES_OVERRIDE_REL_PATH, meta["override_warning"])
+
+        # Missing input key in override
+        ws_missing = self.tmp / "ws-missing-input"
+        m_file = schema.resolve_prices_override_path(ws_missing)
+        m_file.parent.mkdir(parents=True, exist_ok=True)
+        m_file.write_text(json.dumps({"prices": [{"provider": "openai", "model": "x", "output": 1.0}]}), encoding="utf-8")
+        ov2, meta2 = cli.load_price_override(ws_missing)
+        self.assertIsNone(ov2)
+        self.assertIn("input", meta2["override_warning"])
+
+        # Symlink override rejected safely
+        ws_sym = self.tmp / "ws-sym"
+        sym_file = schema.resolve_prices_override_path(ws_sym)
+        sym_file.parent.mkdir(parents=True, exist_ok=True)
+        target = self.tmp / "outside.json"
+        target.write_text(json.dumps({"prices": [{"provider": "openai", "model": "x", "input": 1.0, "output": 2.0}]}), encoding="utf-8")
+        sym_file.symlink_to(target)
+        ov3, meta3 = cli.load_price_override(ws_sym)
+        self.assertIsNone(ov3)
+        self.assertIn("symlink", meta3["override_warning"])
+
+    def test_oversized_int_rate_override_is_corrupt_and_falls_back(self):
+        import price_catalog_schema as schema
+
+        ws_huge = self.tmp / "ws-huge-int"
+        huge_file = schema.resolve_prices_override_path(ws_huge)
+        huge_file.parent.mkdir(parents=True, exist_ok=True)
+        huge_file.write_text(
+            json.dumps(
+                {
+                    "prices": [
+                        {
+                            "provider": "openai",
+                            "model": "huge-int-rate",
+                            "input": 10**400,
+                            "output": 1.0,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        ov, meta = cli.load_price_override(ws_huge)
+        self.assertIsNone(ov)
+        self.assertFalse(meta["override_applied"])
+        self.assertIsNotNone(meta["override_warning"])
+        self.assertIn(schema.PRICES_OVERRIDE_REL_PATH, meta["override_warning"])
+
+    def test_null_input_with_negative_tier_threshold_is_corrupt_and_falls_back(self):
+        import price_catalog_schema as schema
+
+        ws_neg_tier = self.tmp / "ws-null-neg-tier"
+        neg_file = schema.resolve_prices_override_path(ws_neg_tier)
+        neg_file.parent.mkdir(parents=True, exist_ok=True)
+        neg_file.write_text(
+            json.dumps(
+                {
+                    "prices": [
+                        {
+                            "provider": "openai",
+                            "model": "null-input-neg-tier",
+                            "input": None,
+                            "tiers": [{"from": -100, "input": 1.0}],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        ov, meta = cli.load_price_override(ws_neg_tier)
+        self.assertIsNone(ov)
+        self.assertFalse(meta["override_applied"])
+        self.assertIsNotNone(meta["override_warning"])
+        self.assertIn(schema.PRICES_OVERRIDE_REL_PATH, meta["override_warning"])
 
 
 if __name__ == "__main__":

@@ -1021,6 +1021,9 @@ tasks:
       DALTON_BACKEND_URL: "http://127.0.0.1:8000"
     secret_names:
       - "INTERNAL_SERVICE_TOKEN"
+    overridable_assets:
+      - asset_key: "prices"
+        validator: "model_usage_prices"
     freeze_paths: []
     notify_enabled: false
     enabled: false

@@ -122,7 +122,7 @@ class Accounting(unittest.TestCase):
         reread=self.e();s.persist(reread,path);self.assertEqual(len(reread.records),1);self.assertEqual(s.summed(list(reread.records.values())),(100,0,0,20))
     def test_prices_stay_provider_qualified(self):
         rates={('a','same'):{'input':1,'cacheWrite':0,'cacheRead':0,'output':1},('b','same'):{'input':5,'cacheWrite':0,'cacheRead':0,'output':5}}
-        self.assertEqual(cli.cost_of(rates,'a','same',(1000000,0,0,0)),1);self.assertEqual(cli.cost_of(rates,'b','same',(1000000,0,0,0)),5);self.assertIsNone(cli.cost_of(rates,'c','same',(1,0,0,0)))
+        self.assertEqual(cli.resolve_record_cost(None,rates,'a','same',(1000000,0,0,0))[0],1);self.assertEqual(cli.resolve_record_cost(None,rates,'b','same',(1000000,0,0,0))[0],5);self.assertIsNone(cli.resolve_record_cost(None,rates,'c','same',(1,0,0,0))[0])
     def test_top_and_by_model_preserve_complete_totals_and_unpriced(self):
         e=self.e();e.put('x','a',NOW-1,'p','a','s',(100,0,0,2));e.put('x','b',NOW-2,'p','b','s',(200,0,0,4))
         rates={('p','a'):{'input':1,'cacheWrite':0,'cacheRead':0,'output':1}}

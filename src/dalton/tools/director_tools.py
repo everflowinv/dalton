@@ -440,13 +440,14 @@ def _build_system_jobs_description(
     notify_clause = " and `notify_routes`" if channel_gateway_enabled else ""
     data_detail_block = (
         "\nFor `data:<job_key>` (Chief of Staff + internal/admin only),\n"
-        f"`update`/`enable`/`disable` also support modifying schedule (`cron_expr`, `timezone`){notify_clause}, and `rollback` restores the previous version."
+        f"`update`/`enable`/`disable` also support modifying schedule (`cron_expr`, `timezone`){notify_clause}, and `rollback` restores the previous version. "
+        "Admins in a web session may also inspect, upsert, or remove a declared parameter override entry (`read_override`, `upsert_override_entry`, `delete_override_entry`)."
         if data_jobs_enabled
         else ""
     )
     ops_prefix = "Ops jobs (`ops-*`) are strictly read-only. " if ops_jobs_enabled else ""
     action_desc = (
-        '`"list"` (all jobs), `"status"` (single job by `key`), `"enable"`, `"disable"`, `"update"`, `"rollback"`, `"run_now"`, or `"get_cash_fallback_cap"`.'
+        '`"list"` (all jobs), `"status"` (single job by `key`), `"enable"`, `"disable"`, `"update"`, `"rollback"`, `"run_now"`, `"read_override"`, `"upsert_override_entry"`, `"delete_override_entry"`, or `"get_cash_fallback_cap"`.'
         if data_jobs_enabled
         else '`"list"` (all jobs), `"status"` (single job by `key`), `"enable"`, `"disable"`, `"run_now"`, or `"get_cash_fallback_cap"`.'
     )
@@ -466,6 +467,12 @@ def _build_system_jobs_description(
             data_args_lines.append(
                 "\n    notify_routes: Optional list of notification target strings when updating a `data:<job_key>` task."
             )
+        data_args_lines.extend(
+            [
+                "\n    asset_key: Optional declared asset key for override actions (defaults to the task's sole declared asset).",
+                "\n    override_entry: Single entry object to upsert (or selector to remove) for override actions.",
+            ]
+        )
     data_args_block = "".join(data_args_lines)
     version_clause = " config version details," if data_jobs_enabled else ""
 
@@ -2067,11 +2074,14 @@ def build_director_tools(
         cron_expr: str | None = None,
         timezone: str | None = None,
         notify_routes: list[str] | None = None,
+        asset_key: str | None = None,
+        override_entry: dict[str, Any] | None = None,
         config: RunnableConfig = None,
     ) -> str:
         from src.dalton.autonomy.system_jobs import (
             classify_system_job_key,
             get_system_job_status,
+            is_pm_user_async,
             list_system_jobs,
             rollback_data_task_config,
             run_system_job_now,
@@ -2083,6 +2093,11 @@ def build_director_tools(
         )
 
         act = str(action or "").strip().lower()
+        override_actions = (
+            "read_override",
+            "upsert_override_entry",
+            "delete_override_entry",
+        )
         if act not in (
             "list",
             "status",
@@ -2093,12 +2108,13 @@ def build_director_tools(
             "run_now",
             "get_cash_fallback_cap",
             "set_cash_fallback_cap",
+            *override_actions,
         ):
             return json.dumps(
                 {
                     "ok": False,
                     "error": "invalid_action",
-                    "message": "action 必须为 list、status、enable、disable、update、rollback、run_now 或 get_cash_fallback_cap",
+                    "message": "action 必须为 list、status、enable、disable、update、rollback、run_now、read_override、upsert_override_entry、delete_override_entry 或 get_cash_fallback_cap",
                 },
                 ensure_ascii=False,
             )
@@ -2107,6 +2123,117 @@ def build_director_tools(
         user_id = str(configurable.get("user_id") or "").strip()
         if not user_id:
             raise ValueError("user_id is required")
+
+        if act in override_actions:
+            if not has_capability(CapabilityId.DATA_JOBS):
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "capability_disabled",
+                        "message": "数据任务能力未启用。",
+                    },
+                    ensure_ascii=False,
+                )
+            if role != "chief_of_staff":
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "forbidden_role",
+                        "message": "仅研究总监角色可操作数据任务参数覆盖。",
+                    },
+                    ensure_ascii=False,
+                )
+            if not await is_pm_user_async(user_id):
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "forbidden_admin_only",
+                        "message": "仅管理员可读取或修改数据任务参数覆盖。",
+                    },
+                    ensure_ascii=False,
+                )
+            if act in ("upsert_override_entry", "delete_override_entry"):
+                from src.dalton.turn_origin import is_web_session_turn
+
+                if not is_web_session_turn(config):
+                    return json.dumps(
+                        {
+                            "ok": False,
+                            "error": "web_session_required",
+                            "message": "仅允许管理员本人的网页登录会话修改或删除数据任务参数覆盖。",
+                        },
+                        ensure_ascii=False,
+                    )
+
+            raw_override_key = str(key or "").strip()
+            if not raw_override_key:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "missing_key",
+                        "message": f"执行 {act} 时必须提供数据任务 key（如 data:<job_key>）。",
+                    },
+                    ensure_ascii=False,
+                )
+            try:
+                ov_scope, ov_target = classify_system_job_key(raw_override_key)
+            except ValueError as exc:
+                return json.dumps(
+                    {"ok": False, "error": "invalid_key", "message": str(exc)},
+                    ensure_ascii=False,
+                )
+            if ov_scope != "data":
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "unsupported_scope",
+                        "message": "仅公司公共数据任务（data:*）支持参数覆盖操作。",
+                    },
+                    ensure_ascii=False,
+                )
+            if act in ("upsert_override_entry", "delete_override_entry") and not isinstance(
+                override_entry, Mapping
+            ):
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "invalid_override_entry",
+                        "message": f"执行 {act} 时必须提供 override_entry 对象。",
+                    },
+                    ensure_ascii=False,
+                )
+
+            from src.dalton.data_jobs.overrides import (
+                OverrideError,
+                delete_task_override_entry,
+                read_task_override,
+                upsert_task_override_entry,
+            )
+
+            try:
+                if act == "read_override":
+                    ov_res = read_task_override(ov_target, asset_key=asset_key)
+                elif act == "upsert_override_entry":
+                    assert isinstance(override_entry, Mapping)
+                    ov_res = upsert_task_override_entry(
+                        ov_target, override_entry, asset_key=asset_key
+                    )
+                else:
+                    assert isinstance(override_entry, Mapping)
+                    ov_res = delete_task_override_entry(
+                        ov_target, override_entry, asset_key=asset_key
+                    )
+                return json.dumps(ov_res, ensure_ascii=False, default=str)
+            except OverrideError as exc:
+                return json.dumps(
+                    {"ok": False, "error": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+            except Exception as exc:
+                return json.dumps(
+                    {"ok": False, "error": "system_job_error", "message": str(exc)},
+                    ensure_ascii=False,
+                )
 
         if act in ("get_cash_fallback_cap", "set_cash_fallback_cap"):
             if role != "chief_of_staff":

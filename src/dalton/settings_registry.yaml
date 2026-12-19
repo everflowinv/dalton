@@ -1286,6 +1286,14 @@ settings:
     capability: data_jobs
     note: 公司数据任务（data:<job_key>）由内部成员及管理员在研究总监角色下修改
 
+  - key: dalton.system_jobs.overrides
+    stored_in: var/dalton/openclaw-data/config/overrides/（按任务清单 overridable_assets 声明的参数覆盖文件）
+    web_entry: 仅研究总监工具维护（无单独网页设置页）
+    cos: tool:dalton_system_jobs
+    profiles: [everflow]
+    capability: data_jobs
+    note: 仅管理员在研究总监角色下可按单条目读取（read_override）、增改（upsert_override_entry）或删除（delete_override_entry）任务清单声明的参数覆盖；写入与删除仅接受管理员本人的网页登录会话轮次
+
   - key: dalton.monitors.settings
     stored_in: dalton_monitors（title / category / visibility / keep_updated）与 dalton_monitor_members
     web_entry: 侧栏「监控面板」→ 面板设置

@@ -28,6 +28,11 @@ def is_unattended_automation_turn(config: Mapping[str, Any] | None) -> bool:
 #: (a principal that is not ``unlimited``); absent for a web session or the server.
 TURN_SENDER_TOKEN_KEY = "turn_sender_token"
 
+#: Configurable-only key marking a turn initiated directly from a verified web login
+#: session (never persisted into ``run_meta`` so background/service continuations
+#: cannot inherit it).
+WEB_SESSION_TURN_KEY = "dalton_web_session_turn"
+
 
 def _non_empty_token(value: Any) -> str | None:
     if isinstance(value, str):
@@ -87,6 +92,40 @@ def apply_turn_sender_token(
         return extra_cfg
     run_meta[TURN_SENDER_TOKEN_KEY] = token
     return {**(extra_cfg or {}), TURN_SENDER_TOKEN_KEY: token}
+
+
+def apply_web_session_turn(
+    extra_cfg: dict[str, Any] | None,
+    principal: Any,
+    raw_request: Any,
+) -> dict[str, Any] | None:
+    """Stamp ``dalton_web_session_turn=True`` on ``extra_cfg`` iff the request is a verifiable web login session."""
+    if principal is None or raw_request is None:
+        return extra_cfg
+    from src.dalton.services.report_delivery import check_verifiable_web_login_session
+
+    ok, _reason = check_verifiable_web_login_session(principal, raw_request)
+    if not ok:
+        if extra_cfg and WEB_SESSION_TURN_KEY in extra_cfg:
+            cleaned = dict(extra_cfg)
+            cleaned.pop(WEB_SESSION_TURN_KEY, None)
+            return cleaned or None
+        return extra_cfg
+    return {**(extra_cfg or {}), WEB_SESSION_TURN_KEY: True}
+
+
+def apply_turn_origin_tags(
+    run_meta: dict[str, Any],
+    extra_cfg: dict[str, Any] | None,
+    principal: Any,
+    request: Any = None,
+    raw_request: Any = None,
+) -> dict[str, Any] | None:
+    """Apply both non-web token provenance and verified web-session turn tags."""
+    updated = apply_turn_sender_token(run_meta, extra_cfg, principal, request)
+    if resolve_turn_sender_token(principal, request) is not None:
+        return updated
+    return apply_web_session_turn(updated, principal, raw_request)
 
 
 def carry_turn_sender_token(target: dict[str, Any], source: Any) -> None:
@@ -155,3 +194,11 @@ def is_user_started_turn(config: Mapping[str, Any] | None) -> bool:
         return False
     meta = config.get("metadata")
     return isinstance(meta, Mapping) and meta.get("origin") == "user"
+
+
+def is_web_session_turn(config: Mapping[str, Any] | None) -> bool:
+    """True only when this turn is user-started AND verified as a real web login session."""
+    if not is_user_started_turn(config):
+        return False
+    cfg = config.get("configurable") if isinstance(config, Mapping) else None
+    return isinstance(cfg, Mapping) and cfg.get(WEB_SESSION_TURN_KEY) is True

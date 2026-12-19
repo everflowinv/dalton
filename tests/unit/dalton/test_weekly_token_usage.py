@@ -2018,3 +2018,64 @@ def test_unpriced_reference_cost_rounds_after_series_merge_across_efforts() -> N
         assert sum(parse_cents(u) for u in bucket_refs) == parse_cents(expected_series_usd), (
             f"Series {expected_series_usd} != buckets {bucket_refs} in {series_el}"
         )
+
+
+def test_weekly_card_footer_lists_override_hit_models_and_corrupt_warning() -> None:
+    tracker = _load_tracker()
+    snap = {
+        "version": "3.1.0",
+        "price_catalog": {
+            "generated": "2026-11-21",
+            "effective_notes": [],
+            "override_applied": True,
+            "override_rel_path": "config/overrides/skills/model-usage-cost/references/prices.json",
+            "override_warning": "config/overrides/skills/model-usage-cost/references/prices.json: invalid UTF-8 JSON",
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 1, "calls": 2, "models": 1},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-11-14T00:00:00+00:00",
+                "to": "2026-11-21T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": "dalton-prod",
+                        "provider": "openai",
+                        "model": "override-hit-model",
+                        "dalton_prod": True,
+                        "records": 1,
+                        "calls": 2,
+                        "runs": 1,
+                        "fresh": 1_000_000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 0,
+                        "cost_usd": 3.0,
+                        "unpriced_tokens": 0,
+                        "price_sources": ["override"],
+                        "estimated_split": False,
+                    }
+                ],
+                "totals": {
+                    "fresh": 1_000_000,
+                    "cache_write": 0,
+                    "cache_read": 0,
+                    "output": 0,
+                    "tokens": 1_000_000,
+                    "records": 1,
+                    "calls": 2,
+                    "priced_cost_usd": 3.0,
+                    "unpriced_tokens": 0,
+                    "override_models": ["override-hit-model"],
+                },
+            }
+        ],
+    }
+    stats = tracker.process_usage_stats(snap)
+    assert stats["override_models"] == ["override-hit-model"]
+    assert "invalid UTF-8 JSON" in (stats["override_warning"] or "")
+    card = tracker.build_card(stats)
+    footer = card["body"]["elements"][-1]["content"]
+    assert "覆盖层命中模型：override-hit-model" in footer
+    assert "价格覆盖文件异常，已回退自带价格表" in footer

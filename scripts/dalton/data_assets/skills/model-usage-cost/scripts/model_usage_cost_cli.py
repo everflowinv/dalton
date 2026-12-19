@@ -15,12 +15,14 @@ import unittest
 import usage_sources as sources
 from codex_devloop_usage import scan_codex_devloop
 from grok_usage import scan_grok
+import price_catalog_schema as price_schema
 from usage_state import resolve_usage_state_dir
 from usage_v3 import scan_compactions, scan_muse
 from zcode_usage import scan_zcode
 
 VERSION = '3.1.0'
-DEFAULT_PRICES_FILE = Path(__file__).resolve().parent.parent / 'references' / 'prices.json'
+DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_PRICES_FILE = DEFAULT_WORKSPACE_ROOT / price_schema.PRICES_REL_ASSET_PATH
 DEFAULT_SPLIT = (0.005, 0.065, 0.93)
 THINKING_SUFFIXES = ('-low', '-medium', '-high', '-xhigh', '-max', '-minimal')
 NOTES = [
@@ -55,128 +57,25 @@ def default_prices_path():
 DEFAULT_LEDGER = default_ledger_path()
 
 
-def _parse_tier(tier, base_rate, idx):
-    bound = tier.get('from')
-    if bound is None:
-        bound = tier.get('min_prompt_tokens')
-    if bound is None and isinstance(tier.get('range'), list) and tier['range']:
-        bound = tier['range'][0]
-    if isinstance(bound, bool) or not isinstance(bound, (int, float)) or not math.isfinite(bound) or bound < 0:
-        raise ValueError(f'invalid tier threshold at index {idx}')
-    item = {}
-    for k in ('input', 'cacheWrite', 'cacheRead', 'output'):
-        val = tier.get(k)
-        val = base_rate[k] if val is None else float(val)
-        if not math.isfinite(val) or val < 0:
-            raise ValueError(f'invalid tier rate for {k}')
-        item[k] = val
-    item['from'] = bound
-    return item
-
-
-def _parse_price_entry(entry, idx):
-    provider = str(entry.get('provider') or '').strip()
-    model = str(entry.get('model') or '').strip()
-    if not provider or not model:
-        raise ValueError(f'missing provider/model at price index {idx}')
-
-    eff_raw = entry.get('effective_from')
-    if eff_raw is None or (isinstance(eff_raw, str) and not eff_raw.strip()):
-        effective_from = None
-    else:
-        effective_from = str(eff_raw).strip()
-
-    note = entry.get('note')
-    note_str = str(note).strip() if isinstance(note, str) and note.strip() else None
-
-    ref_spec = None
-    if isinstance(entry.get('reference_only'), dict):
-        raw_ref = entry['reference_only']
-        ref_rates = {}
-        for k in ('input', 'cacheWrite', 'cacheRead', 'output'):
-            val = float(raw_ref.get(k) or 0.0)
-            if not math.isfinite(val) or val < 0:
-                raise ValueError(f'invalid reference_only rate for {provider}/{model}')
-            ref_rates[k] = val
-        ref_model = str(raw_ref.get('model') or '').strip() or None
-        ref_spec = {**ref_rates, 'model': ref_model}
-
-    if entry.get('input') is None:
-        return provider, model, {
-            'effective_from': effective_from,
-            'public_price': False,
-            'input': None,
-            'cacheWrite': None if entry.get('cacheWrite') is None else float(entry.get('cacheWrite') or 0.0),
-            'cacheRead': None if entry.get('cacheRead') is None else float(entry.get('cacheRead') or 0.0),
-            'output': None if entry.get('output') is None else float(entry.get('output') or 0.0),
-            'note': note_str,
-            'reference_only': ref_spec,
-        }
-
-    rate = {}
-    for k in ('input', 'cacheWrite', 'cacheRead', 'output'):
-        raw_val = entry.get(k)
-        val = 0.0 if raw_val is None else float(raw_val)
-        if not math.isfinite(val) or val < 0:
-            raise ValueError(f'invalid rate {k} for {provider}/{model}')
-        rate[k] = val
-
-    tiers = [_parse_tier(t, rate, tidx) for tidx, t in enumerate(entry.get('tiers') or [])]
-    out = {
-        **rate,
-        'effective_from': effective_from,
-        'public_price': True,
-        'note': note_str,
-    }
-    if tiers:
-        out['tiers'] = sorted(tiers, key=lambda x: x['from'])
-    if ref_spec is not None:
-        out['reference_only'] = ref_spec
-    return provider, model, out
-
-
 def load_price_catalog(path=None):
     target = default_prices_path() if path is None else Path(os.path.expanduser(str(path)))
-    with open(target, encoding='utf-8') as f:
-        cfg = json.load(f)
-    if not isinstance(cfg, dict) or not isinstance(cfg.get('prices'), list):
-        raise ValueError('prices.json must contain a top-level prices list')
-
-    grouped = collections.defaultdict(list)
-    effective_notes = []
-    seen_notes = set()
-    for idx, entry in enumerate(cfg['prices']):
-        if not isinstance(entry, dict):
-            raise ValueError(f'invalid price entry at index {idx}')
-        provider, model, parsed = _parse_price_entry(entry, idx)
-        grouped[(provider, model)].append((idx, parsed))
-        if parsed.get('effective_from') and parsed.get('note'):
-            label = f"{model} ({parsed['effective_from']} 起): {parsed['note']}"
-            if label not in seen_notes:
-                seen_notes.add(label)
-                effective_notes.append(label)
-
-    prices = {}
-    for key, items in grouped.items():
-        items.sort(key=lambda pair: (pair[1].get('effective_from') or '', pair[0]))
-        prices[key] = [pair[1] for pair in items]
-    if not prices:
-        raise ValueError('no model prices in price catalog')
-
-    meta = {
-        'generated': str(cfg.get('generated') or ''),
-        'currency': str(cfg.get('currency') or 'USD'),
-        'unit': str(cfg.get('unit') or 'per_1m_tokens'),
-        'note': str(cfg.get('note') or ''),
-        'effective_notes': effective_notes,
-        'path': str(target),
-    }
+    prices, meta = price_schema.parse_price_catalog_bytes(
+        target.read_bytes(),
+        allow_empty=False,
+    )
+    meta['path'] = str(target)
     return prices, meta
 
 
 def load_prices(path=None):
     prices, _ = load_price_catalog(path)
     return prices
+
+
+def load_price_override(workspace=None):
+    """Load optional parameter override catalog under ``workspace`` (never raises on bad override)."""
+    ws = DEFAULT_WORKSPACE_ROOT if workspace is None else Path(workspace)
+    return price_schema.load_prices_override(ws)
 
 
 def model_price_candidates(model, *, strip_oauth=True):
@@ -254,20 +153,6 @@ def match_price_entry(prices, provider, model, *, ts=None, as_date=None, strip_o
     return None
 
 
-def price_for(prices, provider, model, ts=None, *, as_date=None, strip_oauth=False):
-    pr = match_price_entry(
-        prices,
-        provider,
-        model,
-        ts=ts,
-        as_date=as_date,
-        strip_oauth=strip_oauth,
-    )
-    if pr is None or pr.get('public_price') is False or pr.get('input') is None:
-        return None
-    return pr
-
-
 def reported_cost(meta):
     c = (meta or {}).get('reported_cost_usd')
     return float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0 else None
@@ -277,17 +162,10 @@ def _compute_usd_from_rate(rate, v):
     return sum(v[i] * rate[k] for i, k in enumerate(('input', 'cacheWrite', 'cacheRead', 'output'))) / 1e6
 
 
-def cost_of(prices, provider, model, v, meta=None, ts=None):
-    strip_oauth = bool((meta or {}).get('strip_oauth'))
-    pr = price_for(prices, provider, model, ts=ts, strip_oauth=strip_oauth)
-    if pr is None:
-        raw_entry = match_price_entry(prices, provider, model, ts=ts, strip_oauth=strip_oauth)
-        if raw_entry is not None and raw_entry.get('public_price') is False:
-            return None
-        return reported_cost(meta)
+def _compute_entry_usd(pr, v, meta=None):
     parts = (meta or {}).get('billing_parts')
     if parts and tuple(sum(p[i] for p in parts) for i in range(4)) == tuple(v):
-        return sum(cost_of(prices, provider, model, p, {'unit': 'model-response', 'strip_oauth': strip_oauth}, ts=ts) for p in parts)
+        return sum(_compute_entry_usd(pr, p, {'unit': 'model-response'}) for p in parts)
     rate = pr
     if meta is None or meta.get('unit') == 'model-response':
         for tier in pr.get('tiers', []):
@@ -296,9 +174,63 @@ def cost_of(prices, provider, model, v, meta=None, ts=None):
     return _compute_usd_from_rate(rate, v)
 
 
-def reference_cost_of(prices, provider, model, v, meta=None, ts=None):
+def resolve_record_cost(override_prices, catalog_prices, provider, model, v, meta=None, ts=None):
+    """Layered pricing lookup: override -> bundled catalog -> provider_reported -> unpriced.
+
+    Each layer matches independently via ``match_price_entry`` (no cross-layer merge).
+    Returns ``(cost_usd, unpriced_tokens, price_source, matched_entry)`` where
+    ``price_source`` is the matched layer (``'override'``, ``'catalog'``,
+    ``'provider_reported'``, or ``'unpriced'``).
+    """
     strip_oauth = bool((meta or {}).get('strip_oauth'))
-    entry = match_price_entry(prices, provider, model, ts=ts, strip_oauth=strip_oauth)
+    total_tokens = sum(v)
+
+    for layer_name, layer_prices in (('override', override_prices), ('catalog', catalog_prices)):
+        if not layer_prices:
+            continue
+        entry = match_price_entry(
+            layer_prices,
+            provider,
+            model,
+            ts=ts,
+            strip_oauth=strip_oauth,
+        )
+        if entry is None:
+            continue
+        if entry.get('public_price') is False:
+            return None, total_tokens, layer_name, entry
+        usd = _compute_entry_usd(entry, v, meta=meta)
+        return usd, 0, layer_name, entry
+
+    rep = reported_cost(meta)
+    if rep is not None:
+        return rep, 0, 'provider_reported', None
+
+    return None, total_tokens, 'unpriced', None
+
+
+def reference_cost_of(
+    prices,
+    provider,
+    model,
+    v,
+    meta=None,
+    ts=None,
+    *,
+    override_prices=None,
+    matched_entry=None,
+):
+    entry = matched_entry
+    if entry is None:
+        _, _, _, entry = resolve_record_cost(
+            override_prices,
+            prices,
+            provider,
+            model,
+            v,
+            meta=meta,
+            ts=ts,
+        )
     if not entry or entry.get('public_price') is not False:
         return None, None, None
     ref = entry.get('reference_only')
@@ -347,7 +279,7 @@ def _allocate_micro_usd(target_usd, items):
     return {k: round(v / 1_000_000, 6) for k, v in floors.items()}
 
 
-def window_result(records, now, days, prices, top=0, by_model=False):
+def window_result(records, now, days, prices, top=0, by_model=False, *, override_prices=None):
     cut = now - days * 86400
     groups = {}
     total = [0] * 4
@@ -359,6 +291,7 @@ def window_result(records, now, days, prices, top=0, by_model=False):
     time_estimates = 0
     tier_unknown = 0
     reported = 0
+    override_hit_models = set()
 
     for r in records:
         if r['kind'] == 'dalton-prod' and r['meta'].get('window_days') is not None:
@@ -369,16 +302,23 @@ def window_result(records, now, days, prices, top=0, by_model=False):
         provider, model = r['provider'], r['model']
         v = r['v']
         meta = r['meta']
-        strip_oauth = bool(meta.get('strip_oauth'))
-        c = cost_of(prices, provider, model, v, meta, ts=r['ts'])
+        c, rec_unpriced, price_source, matched_entry = resolve_record_cost(
+            override_prices, prices, provider, model, v, meta, ts=r['ts']
+        )
         if meta.get('time_basis') == 'request-start':
             time_estimates += 1
-        pr = price_for(prices, provider, model, ts=r['ts'], strip_oauth=strip_oauth) or {}
-        raw_entry = match_price_entry(prices, provider, model, ts=r['ts'], strip_oauth=strip_oauth)
-        is_no_public = bool(raw_entry is not None and raw_entry.get('public_price') is False)
-        is_reported = not pr and not is_no_public and c is not None
-        reported += is_reported
-        if pr.get('tiers') and meta.get('unit') != 'model-response' and not meta.get('billing_parts'):
+        is_no_public = matched_entry is not None and c is None
+        is_reported = price_source == 'provider_reported'
+        reported += int(is_reported)
+        if price_source == 'override':
+            override_hit_models.add(model)
+        if (
+            matched_entry
+            and not is_no_public
+            and matched_entry.get('tiers')
+            and meta.get('unit') != 'model-response'
+            and not meta.get('billing_parts')
+        ):
             tier_unknown += 1
 
         is_dalton = bool(
@@ -403,6 +343,7 @@ def window_result(records, now, days, prices, top=0, by_model=False):
                 estimated_split_records=0,
                 provider_reported_cost_records=0,
                 units=collections.Counter(),
+                price_sources=set(),
                 no_public_price=False,
                 reference_cost_usd=0.0,
                 has_reference_cost=False,
@@ -418,8 +359,9 @@ def window_result(records, now, days, prices, top=0, by_model=False):
         b['calls'] += rec_calls
         total_calls += rec_calls
         b['runs'] += rec_runs
-        b['provider_reported_cost_records'] += is_reported
+        b['provider_reported_cost_records'] += int(is_reported)
         b['units'][meta.get('unit', 'unknown')] += 1
+        b['price_sources'].add(price_source)
         for i in range(4):
             b['v'][i] += v[i]
             total[i] += v[i]
@@ -427,11 +369,20 @@ def window_result(records, now, days, prices, top=0, by_model=False):
         ref_model = None
         ref_note = None
         if c is None:
-            b['unpriced_tokens'] += sum(v)
-            unpriced_tokens += sum(v)
+            b['unpriced_tokens'] += rec_unpriced
+            unpriced_tokens += rec_unpriced
             if is_no_public:
                 b['no_public_price'] = True
-                ref_usd, ref_model, ref_note = reference_cost_of(prices, provider, model, v, meta, ts=r['ts'])
+                ref_usd, ref_model, ref_note = reference_cost_of(
+                    prices,
+                    provider,
+                    model,
+                    v,
+                    meta,
+                    ts=r['ts'],
+                    override_prices=override_prices,
+                    matched_entry=matched_entry,
+                )
                 if ref_usd is not None:
                     b['reference_cost_usd'] += ref_usd
                     b['has_reference_cost'] = True
@@ -441,6 +392,9 @@ def window_result(records, now, days, prices, top=0, by_model=False):
         else:
             b['cost_usd'] += c
             known_cost += c
+            if rec_unpriced:
+                b['unpriced_tokens'] += rec_unpriced
+                unpriced_tokens += rec_unpriced
         if meta.get('estimated'):
             b['estimated_split_records'] += 1
             estimates += 1
@@ -498,6 +452,7 @@ def window_result(records, now, days, prices, top=0, by_model=False):
         has_ref = b.pop('has_reference_cost')
         raw_efforts = b.pop('_efforts')
         b['source'] = '|'.join(sorted(b['source']))
+        b['price_sources'] = sorted(b['price_sources'])
         b.update(dict(zip(('fresh', 'cache_write', 'cache_read', 'output'), v)))
         b['tokens'] = sum(v)
         b['priced_cost_usd'] = round(b['cost_usd'], 6)
@@ -577,6 +532,7 @@ def window_result(records, now, days, prices, top=0, by_model=False):
             request_start_time_records=time_estimates,
             tier_context_unknown_records=tier_unknown,
             provider_reported_cost_records=reported,
+            override_models=sorted(override_hit_models),
         ),
     )
 
@@ -697,6 +653,18 @@ def command(args):
             }
         else:
             prices, catalog_meta = load_price_catalog(args.prices)
+            override_prices, override_meta = load_price_override()
+            catalog_meta = dict(catalog_meta)
+            catalog_meta['override_applied'] = override_meta['override_applied']
+            catalog_meta['override_warning'] = override_meta['override_warning']
+            catalog_meta['override_rel_path'] = override_meta['override_rel_path']
+            catalog_meta['override_entry_count'] = override_meta['entry_count']
+            if override_meta.get('effective_notes'):
+                merged_notes = list(catalog_meta.get('effective_notes') or [])
+                for note in override_meta['effective_notes']:
+                    if note not in merged_notes:
+                        merged_notes.append(note)
+                catalog_meta['effective_notes'] = merged_notes
             records, held = sources.reconcile(e)
             records = [r for r in records if e.since <= r['ts'] < e.until]
             held = [r for r in held if e.since <= r['ts'] < e.until]
@@ -712,7 +680,18 @@ def command(args):
                 'price_catalog': catalog_meta,
                 'antigravity_series': antigravity_series,
                 'dalton_prod': e.dalton_prod or {'ok': False, 'error': 'not queried', 'models': 0, 'runs': 0, 'calls': 0},
-                'windows': [window_result(records, e.until, w, prices, args.top, args.by_model) for w in windows],
+                'windows': [
+                    window_result(
+                        records,
+                        e.until,
+                        w,
+                        prices,
+                        args.top,
+                        args.by_model,
+                        override_prices=override_prices,
+                    )
+                    for w in windows
+                ],
                 'coverage': {
                     'status': 'partial' if e.issues or held or any(v == 0 for v in e.inventory.values()) else 'local-observations-only',
                     'complete': False,
