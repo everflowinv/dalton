@@ -2094,6 +2094,25 @@ def get_dalton_channel_gateway_url(host: str | None = None) -> str:
     return f"http://{default_host}:{port}"
 
 
+def sync_upstream_channel_gateway_env() -> None:
+    """Point upstream's ``env.CHANNEL_GATEWAY_URL`` at the Dalton-resolved gateway at boot.
+
+    Upstream's messaging tools read that module value directly; Dalton resolves the
+    gateway (default host gateway, loopback rewrite in containers) in
+    ``get_dalton_channel_gateway_url``. Copying the result keeps one source of truth.
+    When the channel gateway capability is off the upstream value is left as is.
+    """
+    from src.config import env
+
+    try:
+        resolved = get_dalton_channel_gateway_url()
+    except ValueError as exc:  # malformed URL (e.g. bad port): keep the upstream value, as its own URL check only warns
+        logger.warning("channel gateway URL not synced: %s", exc)
+        return
+    if resolved:
+        env.CHANNEL_GATEWAY_URL = resolved
+
+
 def get_feishu_doc_grant_chat_id() -> str:
     """Return ``DALTON_FEISHU_DOC_GRANT_CHAT_ID`` (a Feishu ``oc_`` chat id).
 

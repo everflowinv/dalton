@@ -125,6 +125,10 @@ class TestEdgarIdentityCompat:
             clear_cache_mock,
         )
 
+        from src.config import env as config_env
+
+        # Boot now copies the gateway URL into upstream's module value; restore it after the test.
+        monkeypatch.setattr(config_env, "CHANNEL_GATEWAY_URL", config_env.CHANNEL_GATEWAY_URL)
         try:
             await server_lifespan._boot_credentials_and_normalize_sec_identity()
 
