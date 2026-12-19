@@ -14,6 +14,29 @@
           "instruction": "Use 5-digit HK tickers (e.g. 00700) or 6-digit A-share tickers (e.g. 600519) for `filings` and `quote`; use natural language questions for `ask`."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "cn_hk",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_cnhk"],
+      "research_connector": {
+        "route_id": "cnhk",
+        "required_any_tools": ["filings", "ask", "quote"]
+      },
+      "data_map": {
+        "id": "cn-hk",
+        "category": "finance",
+        "title": "港A股财务公告",
+        "rules": "operation=ask|filings|quote",
+        "description": "`filings` 覆盖 A 股和港股的法定公告（巨潮转载），港股约有 5% 的缺口，主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`；港 A 股财务、估值、资金面（`ask`，公司和日期写进问题）；`quote` 仅作 `get_quote` 的备用报价。",
+        "include_in_all": false,
+        "order": 100,
+        "probe": {
+          "operation": "filings",
+          "args": { "ticker": "300750", "limit": 1 },
+          "window_days": 30
+        }
+      }
     }
   }
 }

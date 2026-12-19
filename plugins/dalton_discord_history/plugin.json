@@ -16,6 +16,24 @@
           "instruction": "Read-only Discord channel history for allowlisted channels. Use `research(route='discord-history', operation='list_messages', channel_id='...', after='...', limit=100)` to paginate messages or refresh expired attachment URLs."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "channel_discord",
+      "connector_tier": "direct",
+      "trusted_provenance_servers": ["dalton_discord_history"],
+      "required_any_tools": ["research"],
+      "data_map": {
+        "id": "discord-history",
+        "category": "research",
+        "title": "Discord 频道历史",
+        "rules": "operation=list_messages,只读白名单频道",
+        "description": "只读 Discord 白名单频道历史消息翻页与附件链接刷新。",
+        "include_in_all": false,
+        "order": 210,
+        "probe": {
+          "unprobed_reason": "Discord 历史不探测"
+        }
+      }
     }
   }
 }

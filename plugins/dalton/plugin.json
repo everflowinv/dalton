@@ -22,6 +22,10 @@
       "skills": {
         "dalton-portfolio-diagnosis": { "needs_own_data": true }
       }
+    },
+    "ai.dalton": {
+      "capability": null,
+      "connector_tier": "direct"
     }
   }
 }
