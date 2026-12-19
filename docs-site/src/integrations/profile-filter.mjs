@@ -14,6 +14,8 @@
  *   blocks), and normalizes frontmatter brand/proprietary strings with YAML-safe quoting.
  */
 
+import { rewriteCjkStrong } from './cjk-strong.mjs';
+
 export const CORE_OVERVIEW_SLUG = 'get-started/overview';
 export const EVERFLOW_OVERVIEW_SLUG = 'get-started/what-is-everflow';
 
@@ -383,13 +385,19 @@ export function daltonDocsProfileVitePlugin({
       const cleanId = id.split('?')[0].replace(/\\/g, '/');
       if (!cleanId.includes('/src/content/docs/')) return null;
       if (!/\.(md|mdx)$/i.test(cleanId)) return null;
-      const transformed = transformDocSource(code, {
+      let transformed = transformDocSource(code, {
         isCore,
         brandName,
         siteOrigin,
         mcpEndpointUrl,
         filePath: normalizeDocRelPath(cleanId),
       });
+      // Bold fix-up runs after the profile filter, which removes {/* DALTON_DOC */} markers that would otherwise sit next to `**`.
+      const fm = transformed.match(FRONTMATTER_RE);
+      const head = fm ? fm[0] : '';
+      const body = transformed.slice(head.length);
+      const fixedBody = body.includes('**') ? rewriteCjkStrong(body) : body;
+      transformed = fixedBody === body ? transformed : `${head}${fixedBody}`;
       if (transformed === code) return null;
       return { code: transformed, map: null };
     },

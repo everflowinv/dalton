@@ -1,7 +1,7 @@
 ---
 title: 独立核心安装与部署
 description: 这页介绍独立核心安装形态（Core）的架构、初始化与启动步骤、HTTPS 接入、本地账号自举、模型配置、数据存储，以及在线备份、恢复与平滑升级方法。
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-19
 ---
 
 这页面向在自有 Linux（开源类 Unix 操作系统）服务器上独立部署与维护系统的管理员，介绍**独立核心安装（Standalone Core）**的能力边界、从零初始化与启动步骤、安全访问与日常运维方法。
@@ -62,7 +62,21 @@ env -u VITE_DALTON_AUTH docker compose -p <项目名> -f docker-compose.yml -f d
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -f deploy/standalone/docker-compose.tls.yml --env-file .env up -d
 ```
 
-服务就绪后，按顺序完成以下两步初始化：
+### 3. 启动后检查
+
+执行以下命令查看当前实例全部容器的运行状态（HTTPS 模式一并加上 `-f deploy/standalone/docker-compose.tls.yml`）：
+
+```bash
+docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env ps -a
+```
+
+正常启动后，各容器状态如下：
+
+- **健康（`healthy`）**：`backend`、`postgres`、`redis`、`minio`、`research-host`；
+- **运行中（`Up`）**：`edge`、`crawler`；
+- **正常退出（`Exited 0`）**：一次性初始化容器 `migrate`、`minio-init`。
+
+全部容器就绪后，按顺序完成以下两步初始化：
 
 1. **创建首位管理员（`/setup/admin`）**：打开站点进入 `/setup/admin`，输入 `.env` 中的一次性自举口令 `BOOTSTRAP_SETUP_TOKEN`（自服务启动写入数据库起 24 小时内有效），设置首位管理员的账号密码。创建成功后自举入口永久关闭。
 2. **接入首个模型（`/setup/model`）**：登录管理员账号后进入 `/setup/model`，配置至少一把模型 **API 密钥（应用程序编程接口密钥）** 或自定义网关即可开始使用。
@@ -105,6 +119,17 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 1. **在线一致性备份（`backup.sh`）**：服务运行期间即可执行，打包 PostgreSQL 自定义格式转储（并校验可读性）、MinIO 对象归档与清单以及 `SHA256SUMS` 校验清单，支持 `--retain` 自动清理旧备份。只有传入 `--env-passphrase-file` 备份口令文件时，才会一并生成加密配置备份 `env.enc`。使用 `custom` 自有 TLS 证书模式时，证书与私钥需另行单独备份。
 2. **空机恢复（`restore.sh`）**：在新主机解压同版本发行包后，使用备份目录恢复数据库与对象存储；恢复到空机时须保有原 `.env` 文件，或同时持有 `env.enc` 与对应口令文件（若使用自有证书则同时还原证书与私钥），恢复完成后执行引用完整性校验。
 3. **原地平滑升级（`upgrade.sh`）**：先对现有实例做升级前备份，排空非空闲数据库连接后依次执行数据库迁移、镜像更新与健康检查；支持 `--unlock-web-settings` 将历史版本写入 `.env` 的通用项平稳交回网页「集成凭据」管理。
+
+## 七、卸载 / 清理
+
+如需停机并移除当前实例的容器与数据卷，先确认所需数据已完成备份，再在部署目录执行下面的清理命令（HTTPS 模式在 Compose 命令里一并加上 `-f deploy/standalone/docker-compose.tls.yml`）。
+
+研究工作区的沙箱容器由后端按需启动，接在本实例的沙箱网络上（网络名默认是 `<项目名>_sandbox`；`.env` 设了 `SANDBOX_DOCKER_NETWORK` 时用该值）。先删除接在这个网络上的全部容器（含沙箱），再执行 Compose 清理，网络才能一并移除：
+
+```bash
+docker ps -aq --filter network=<项目名>_sandbox | xargs -r docker rm -f
+docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env down -v
+```
 
 ## 下一步
 
