@@ -2,7 +2,7 @@
  "schema_version": 1,
  "currency": "USD",
  "unit": "per_1m_tokens",
- "generated": "2026-11-14",
+ "generated": "2026-12-19",
  "note": "Dalton 自有价格表（美元 / 百万 token）。effective_from 为空表示一直有效；同一模型多条时取统计时点适用的最新一条；input 为 null 表示无公开价。",
  "prices": [
   {
@@ -40,6 +40,15 @@
    "cacheWrite": 0.0,
    "cacheRead": 0.1,
    "output": 10.0
+  },
+  {
+   "provider": "claude-cli-gateway",
+   "model": "claude-fable-5-2",
+   "effective_from": null,
+   "input": 8.0,
+   "cacheWrite": 16.0,
+   "cacheRead": 0.2,
+   "output": 40.0
   },
   {
    "provider": "claude-cli-gateway",
