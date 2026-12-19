@@ -358,6 +358,8 @@ class TurnContextMiddleware(AgentMiddleware):
             more, naming the folder, after one that said the copy was not done.
         forked: On a forked thread's first turn, what the fork carried;
             stated on that turn's row.
+        message_ref: What the agent may call the message that opened the turn,
+            in a conversation whose messages it can quote.
         is_subagent: Whether this stack belongs to a subagent.
     """
 
@@ -379,6 +381,7 @@ class TurnContextMiddleware(AgentMiddleware):
         home_back: dict[str, Any] | None = None,
         forked: ForkNotice | None = None,
         persistent: PersistentTurn | None = None,
+        message_ref: str | None = None,
         is_subagent: bool = False,
         # DALTON-HOOK(team-memory-toggle): per-turn conversation_search availability for durable toggle notices
         conversation_search_enabled: bool | None = None,
@@ -402,6 +405,7 @@ class TurnContextMiddleware(AgentMiddleware):
         self._home_away = home_away
         self._home_back = home_back
         self._forked = None if is_subagent else forked
+        self._message_ref = None if is_subagent else message_ref
         self._is_subagent = is_subagent
         self._persistent = None if is_subagent else persistent
         self._conversation_search_enabled = conversation_search_enabled
@@ -739,6 +743,7 @@ class TurnContextMiddleware(AgentMiddleware):
             "persistent": (
                 persistent_paragraph(self._persistent, zone) if self._persistent else None
             ),
+            "message_ref": self._message_ref,
             # DALTON-HOOK(colleague-access): distinguish cross-user requester from workspace owner
             "is_cross_user": False if self._is_subagent else self._is_cross_user,
         }

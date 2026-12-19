@@ -602,6 +602,7 @@ class TestReadEndpointsAllowColleagues:
             sort_order="desc",
             platform_prefix=None,
             archived=False,
+            group_chats=False,
         )
         assert list_resp.total == 1
         assert list_resp.threads[0].thread_id == thread_id

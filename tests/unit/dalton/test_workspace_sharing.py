@@ -781,6 +781,8 @@ class TestWebChannelEndpoints:
                 offset=0,
                 sort_by="updated_at",
                 sort_order="desc",
+                archived=False,
+                group_chats=False,
             )
         assert exc_threads.value.status_code == 404
 

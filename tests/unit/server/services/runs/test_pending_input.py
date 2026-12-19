@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(colleague-dispatch)
 
 import pytest
 from fastapi import HTTPException
@@ -464,6 +464,11 @@ async def test_retry_route_reruns_a_pending_input_and_replays_otherwise(
     auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
 
     with as_owner("src.server.app.threads.messaging"), \
+         patch.object(  # DALTON-HOOK(colleague-dispatch): retry_thread reads thread meta to route colleague writes
+             messaging,
+             "get_thread_auth_meta",
+             create_autospec(messaging.get_thread_auth_meta, return_value={"user_id": "u-1", "workspace_id": "ws-1"}),
+         ), \
          patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
          patch.object(messaging, "_handle_send_message", new=send), \
          patch(
@@ -530,6 +535,11 @@ async def test_a_retry_runs_as_whoever_sent_the_turn(pending, stored, origin):
     auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
 
     with as_owner("src.server.app.threads.messaging"), \
+         patch.object(  # DALTON-HOOK(colleague-dispatch): retry_thread reads thread meta to route colleague writes
+             messaging,
+             "get_thread_auth_meta",
+             create_autospec(messaging.get_thread_auth_meta, return_value={"user_id": "u-1", "workspace_id": "ws-1"}),
+         ), \
          patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
          patch.object(messaging, "_handle_send_message", new=send), \
          patch(
@@ -573,6 +583,11 @@ async def test_retry_route_on_a_cancelled_run(metadata, runs_again):
     auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
 
     with as_owner("src.server.app.threads.messaging"), \
+         patch.object(  # DALTON-HOOK(colleague-dispatch): retry_thread reads thread meta to route colleague writes
+             messaging,
+             "get_thread_auth_meta",
+             create_autospec(messaging.get_thread_auth_meta, return_value={"user_id": "u-1", "workspace_id": "ws-1"}),
+         ), \
          patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
          patch.object(messaging, "_handle_send_message", new=send), \
          patch(

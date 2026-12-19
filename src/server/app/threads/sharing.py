@@ -160,21 +160,24 @@ def _record_share_change(
     )
 
 
-async def _authorize_thread_share(thread_id: str, user_id: str):
+async def _authorize_thread_share(
+    thread_id: str, user_id: str, *, for_write: bool = False
+):
     """Bridge Dalton thread ownership checks and upstream shared-workspace access."""
     # --- DALTON-HOOK(colleague-dispatch): begin ---
     from src.server.database.shared_workspaces import is_holder
     from src.server.services.membership import teams_door_open
     from src.server.services.shared_workspaces.access import Access
 
+    check = shared_access.turn_access if for_write else shared_access.thread_access
     if not _is_multiuser_auth_active():
-        return await shared_access.thread_access(thread_id, user_id)
+        return await check(thread_id, user_id)
     if teams_door_open():
         from src.server.database.conversation import get_thread_auth_meta
 
         meta = await get_thread_auth_meta(thread_id)
         if meta is not None and is_holder(meta["user_id"]):
-            return await shared_access.thread_access(thread_id, user_id, meta=meta)
+            return await check(thread_id, user_id, meta=meta)
     await auth_api.require_thread_owner(thread_id, user_id)
     return Access(user_id)
     # --- DALTON-HOOK(colleague-dispatch): end ---
@@ -191,7 +194,8 @@ async def update_thread_share(
     ``public_links`` governs only a link that opens to anyone; the members
     audience is asked of the owner's account instead, and only when chosen.
     """
-    access = await _authorize_thread_share(thread_id, x_user_id)
+    # A group chat has no link: its members read it in the app.
+    access = await _authorize_thread_share(thread_id, x_user_id, for_write=True)  # DALTON-HOOK(colleague-dispatch)
     owner_id = access.owner_id
     await refuse_link_change(access)
 

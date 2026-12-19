@@ -7,6 +7,7 @@ import type { ApiAdapter, PanelTarget, PackTarget } from './types';
 import type { BrowserViewSession } from './browserStream';
 import type { FileTab, FileTabsApi } from './useFileTabs';
 import type { CommentUi } from '../viewers/html/comments/useCommentUi';
+import { CommentStoreContext, type CommentStore } from '../viewers/html/comments/commentStore';
 import { BrowserViewer } from '../viewers/BrowserViewer';
 import { StoreTab } from './StoreTab';
 import { PACK_TAB_BODIES } from './tabKinds';
@@ -24,6 +25,9 @@ const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automat
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation', 'mcp']));
 const SourcesPanel = React.lazy(withCopy(() => import('../SourcesPanel'), ['mcp'])); // DALTON-HOOK(i18n)
 const ReceivedMessageDetail = React.lazy(() => import('../agentMessages/ReceivedMessageDetail').then((m) => ({ default: m.ReceivedMessageDetail })));
+// A group chat's message and its files: drawn only where a group chat hosts the panel.
+const PostTabBody = React.lazy(withCopy(() => import('../groupChats/PostTabBody'), ['bots']));
+const PostFileTabBody = React.lazy(withCopy(() => import('../groupChats/PostFileTabBody'), ['bots']));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
 const DriveTab = React.lazy(withCopy(() => import('@/pages/Drive/DriveTab'), ['drive', 'mcp', 'pageViewer']));
 
@@ -52,6 +56,8 @@ interface ActiveTabBodyProps {
   browserComputer: string | null;
   /** The owner's comment controls; null where the reader keeps no comments. */
   commentUi: CommentUi | null;
+  /** Where a file tab's comments are kept, where not the owner's records (`FilePanel`). */
+  fileCommentStore?: CommentStore | null;
   /** The panel is the one in front. */
   active: boolean;
 }
@@ -60,7 +66,7 @@ interface ActiveTabBodyProps {
 export function ActiveTabBody({
   activeTab, tabs, workspaceId, apiAdapter, target, onTargetMemoryHandled,
   onOpenFile, onOpenSubagentTask, transcript, onAddContext,
-  onOpenPage, file, onPageCount, canUpload, browser, browserComputer, commentUi, active,
+  onOpenPage, file, onPageCount, canUpload, browser, browserComputer, commentUi, fileCommentStore = null, active,
 }: ActiveTabBodyProps): React.ReactNode {
   switch (activeTab.kind) {
     case 'chat':
@@ -115,10 +121,23 @@ export function ActiveTabBody({
       return <MessageTabBody transcript={transcript} messageId={activeTab.messageId} />;
     case 'sources':
       return <SourcesTabBody transcript={transcript} messageId={activeTab.messageId} onOpenFile={onOpenFile} />;
+    case 'post':
+      return (
+        <Suspense fallback={null}>
+          {/* A message of its own each time: its list, draft and focus start over. */}
+          <PostTabBody key={`${activeTab.threadId}:${activeTab.postId}`} tab={activeTab} tabs={tabs} />
+        </Suspense>
+      );
+    case 'postFile':
+      return (
+        <Suspense fallback={null}>
+          <PostFileTabBody key={`${activeTab.postId}:${activeTab.file.file_id}`} tab={activeTab} tabs={tabs} />
+        </Suspense>
+      );
     case 'file': {
       const path = activeTab.path;
-      return (
-        // DALTON-HOOK(watchlist): "Add to Radar (N)" over an open Markdown / HTML file
+      // DALTON-HOOK(watchlist): "Add to Radar (N)" over an open Markdown / HTML file
+      const viewer = (
         <ReportFileRadarSlot tabId={activeTab.id} path={path} file={file}>
           <FileViewer
             {...file}
@@ -129,6 +148,7 @@ export function ActiveTabBody({
           />
         </ReportFileRadarSlot>
       );
+      return fileCommentStore ? <CommentStoreContext value={fileCommentStore}>{viewer}</CommentStoreContext> : viewer;
     }
     case 'empty':
       return <EmptyTab canUpload={canUpload} />;

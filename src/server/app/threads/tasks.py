@@ -8,7 +8,7 @@ from fastapi import Header, Path, Query, Request
 from fastapi.responses import StreamingResponse
 
 from src.server.dependencies.principal import ReadUserId, RunUserId
-from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.models.chat import SubagentMessageRequest
 
 
@@ -194,7 +194,7 @@ async def send_subagent_message(
     from src.server.services.forks.service import check_colleague_workspace_write
 
     meta = await get_thread_auth_meta(thread_id)
-    access = await thread_access(thread_id, x_user_id, meta=meta)
+    access = await turn_access(thread_id, x_user_id, meta=meta)
     await check_colleague_workspace_write(meta, x_user_id)
     written_by = None
     if access.is_shared:
@@ -230,7 +230,7 @@ async def send_subagent_message_now(
     from src.server.services.forks.service import check_colleague_workspace_write
 
     meta = await get_thread_auth_meta(thread_id)
-    await thread_access(thread_id, x_user_id, meta=meta)
+    await turn_access(thread_id, x_user_id, meta=meta)
     await check_colleague_workspace_write(meta, x_user_id)
     from src.server.services.report_back.task_steer import send_task_message_now
 

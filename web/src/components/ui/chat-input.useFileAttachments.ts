@@ -58,8 +58,11 @@ export function useFileAttachments({
   workspaceIdRef,
   workspaceId = null,
   largeUploadWorkspaceId = null,
+  maxFiles = MAX_FILES,
 }: {
   disabled?: boolean;
+  /** Files one message takes; more are left out as they come. */
+  maxFiles?: number;
   /** Where the message is going as it stands when a file starts uploading. */
   workspaceIdRef?: { readonly current: string | null };
   /** The same, for a render: a large file is checked again when it changes. */
@@ -317,7 +320,7 @@ export function useFileAttachments({
       let acceptedSmallBytes = currentSmallBytes;
 
       for (const file of fileArray) {
-        if (currentCount + planned.length >= MAX_FILES) break;
+        if (currentCount + planned.length >= maxFiles) break;
         if (file.size <= 0) {
           toast({
             title: t('chat.attachmentEmpty', { name: file.name }),
@@ -382,7 +385,7 @@ export function useFileAttachments({
         }
       }
     },
-    [disabled, effectiveWorkspace, commit, upload, startServerUpload, t, toast],
+    [disabled, maxFiles, effectiveWorkspace, commit, upload, startServerUpload, t, toast],
   );
 
   /** Sends a failed file again. */
@@ -422,7 +425,7 @@ export function useFileAttachments({
   // DALTON-HOOK(composer-drafts): upstream's draft restore (tile ids, re-upload) beside the chunked-upload restore
   const restoreFiles = useCallback((files: ReadonlyArray<HeldFile & Pick<ReadyAttachment, 'uploadId'>>) => {
     const fresh = files.filter((f) => !f.id || !filesRef.current.some((t) => t.id === f.id));
-    const room = Math.max(0, MAX_FILES - filesRef.current.length);
+    const room = Math.max(0, maxFiles - filesRef.current.length);
     for (const f of fresh.slice(room)) {
       if (f.attachmentId) discardAttachment(f.attachmentId);
       if (f.uploadId) void cancelChatUpload(f.uploadId);
@@ -469,7 +472,7 @@ export function useFileAttachments({
       else if (tile.uploadWorkspaceKey) startServerUpload(tile.id, tile.file, tile.uploadWorkspaceKey);
       else void upload(tile.id, tile.file);
     }
-  }, [commit, keepStaged, upload, startServerUpload, effectiveWorkspace]);
+  }, [maxFiles, commit, keepStaged, upload, startServerUpload, effectiveWorkspace]);
 
   // DALTON-HOOK(chat-large-upload): abort in-flight upload and delete unsent server state on remove
   const removeFile = useCallback((id: string) => {

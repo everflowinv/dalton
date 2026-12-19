@@ -43,7 +43,7 @@ type FieldProps = Omit<
  * held) is the caller's; Shift+Enter, an input method's Enter and Enter with
  * an on-screen keyboard up are new lines (`enterKey`).
  */
-export function CommentField({ ref, value, onChange, onEnter, held, inline, ...field }: FieldProps & {
+export function CommentField({ ref, value, onChange, onEnter, onKeyFirst, held, inline, ...field }: FieldProps & {
   ref: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
   onChange: (value: string) => void;
@@ -52,6 +52,8 @@ export function CommentField({ ref, value, onChange, onEnter, held, inline, ...f
   held: boolean;
   /** One line tall, in a well under a card or in the list; else two, as the box over the page. */
   inline: boolean;
+  /** A key the caller takes before Enter is read, as an open `@` menu takes its arrows and Enter; true when taken. */
+  onKeyFirst?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }): React.ReactElement {
   useLayoutEffect(() => {
     const el = ref.current;
@@ -69,6 +71,7 @@ export function CommentField({ ref, value, onChange, onEnter, held, inline, ...f
       readOnly={held}
       onKeyDown={(e) => {
         if (isImeComposing(e)) return;
+        if (onKeyFirst?.(e)) return;
         // DALTON-HOOK(mobile-web): plain Enter inserts a newline on coarse-pointer devices; submit via button
         if (isCoarsePointer() && e.key === 'Enter' && !e.metaKey && !e.ctrlKey) return;
         const enter = enterKey(e, onScreenKeyboardUp());

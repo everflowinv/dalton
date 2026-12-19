@@ -1960,7 +1960,12 @@ async def lock_run_workspace(
     request: Any = None,
     run_metadata: Optional[dict] = None,
 ) -> bool:
-    """Serialize admission with deletion and moves across workers until START commits."""
+    """Serialize admission with deletion and moves across workers until START
+    commits. A group chat is refused here, whatever the route checked: no
+    path may leave it a run, and a thread never becomes one once made."""
+    from src.server.contracts.group_chat import refuse_turn
+    from src.server.database.conversation._sql import group_chat
+
     # DALTON-HOOK(colleague-access): cross-user analyst START updates workspaces.config in _on_start;
     # acquire FOR NO KEY UPDATE directly instead of FOR SHARE to avoid FOR SHARE -> FOR NO KEY UPDATE upgrade deadlocks.
     from src.dalton.settings import is_dalton_sharing_auth_enabled
@@ -1978,6 +1983,7 @@ async def lock_run_workspace(
             SELECT w.workspace_id, w.user_id, w.status, w.name,
                    COALESCE(t.user_id, w.user_id) AS thread_user_id,
                    t.metadata AS thread_metadata,
+                   {group_chat('t')} AS group_chat,
                    {ATTACHED_PARENT_SQL} AS side_parent
             FROM workspaces w
             JOIN conversation_threads t ON t.workspace_id = w.workspace_id
@@ -1991,6 +1997,7 @@ async def lock_run_workspace(
             return False
         if workspace["status"] == "deleted":
             raise ValueError("Cannot start work in a deleted workspace")
+        refuse_turn(workspace)  # DALTON-HOOK(colleague-dispatch)
         if parent := workspace["side_parent"]:
             await lock_side_chat_parent(cur, thread_id, parent)
     # Its own statement: one that waited on a move's claim for the row lock

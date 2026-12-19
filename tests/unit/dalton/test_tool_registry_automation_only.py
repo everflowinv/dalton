@@ -380,7 +380,9 @@ async def _run_ptc_with_real_origin_classification(
         ptc_run.BackgroundRegistryStore,
         instance=True,
     )
-    registry_store_instance.get_or_create_registry.return_value = SimpleNamespace()
+    registry_store_instance.get_or_create_registry.return_value = SimpleNamespace(
+        report_inbox=None
+    )
     registry_store_cls = create_autospec(ptc_run.BackgroundRegistryStore)
     registry_store_cls.get_instance.return_value = registry_store_instance
 
@@ -395,6 +397,8 @@ async def _run_ptc_with_real_origin_classification(
     inputs_mock = create_autospec(AgentInputs, instance=True)
     inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
     inputs_mock.direct_mcp = None
+    inputs_mock.bot = None
+    inputs_mock.own_chat.return_value = None
     inputs_mock.build_kwargs.return_value = {}
 
     with ExitStack() as stack:

@@ -200,7 +200,7 @@ async def _run_ptc_through_graph_config(
     ws_manager_cls.get_instance.return_value = ws_manager_instance
 
     registry_store_instance = create_autospec(ptc_run.BackgroundRegistryStore, instance=True)
-    registry_store_instance.get_or_create_registry.return_value = SimpleNamespace()
+    registry_store_instance.get_or_create_registry.return_value = SimpleNamespace(report_inbox=None)
     registry_store_cls = create_autospec(ptc_run.BackgroundRegistryStore)
     registry_store_cls.get_instance.return_value = registry_store_instance
 
@@ -222,6 +222,8 @@ async def _run_ptc_through_graph_config(
     inputs_mock = create_autospec(AgentInputs, instance=True)
     inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
     inputs_mock.direct_mcp = None
+    inputs_mock.bot = None
+    inputs_mock.own_chat.return_value = None
     inputs_mock.build_kwargs.return_value = {}
     take_over = take_over_mock or create_autospec(
         automation_settlement.take_over_firing, return_value=None
@@ -1067,7 +1069,7 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
         ws_manager_cls = create_autospec(WorkspaceManager)
         ws_manager_cls.get_instance.return_value = ws_manager_instance
         registry_store_instance = create_autospec(ptc_run.BackgroundRegistryStore, instance=True)
-        registry_store_instance.get_or_create_registry.return_value = SimpleNamespace()
+        registry_store_instance.get_or_create_registry.return_value = SimpleNamespace(report_inbox=None)
         registry_store_cls = create_autospec(ptc_run.BackgroundRegistryStore)
         registry_store_cls.get_instance.return_value = registry_store_instance
         setup_mock = SimpleNamespace(
@@ -1077,6 +1079,8 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
         inputs_mock = create_autospec(AgentInputs, instance=True)
         inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
         inputs_mock.direct_mcp = None
+        inputs_mock.bot = None
+        inputs_mock.own_chat.return_value = None
         inputs_mock.build_kwargs.return_value = {}
         config = _make_test_agent_config()
         def _capture_cfg(*args, **kwargs):

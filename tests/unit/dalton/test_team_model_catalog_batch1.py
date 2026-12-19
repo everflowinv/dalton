@@ -7122,8 +7122,20 @@ class TestR8Fixes:
         )
         monkeypatch.setattr(
             messaging,
-            "thread_access",
-            create_autospec(messaging.thread_access, return_value=Access("u-r9-retry")),
+            "get_thread_auth_meta",
+            create_autospec(
+                messaging.get_thread_auth_meta,
+                return_value={
+                    "user_id": "u-r9-retry",
+                    "workspace_id": "ws-r9",
+                    "workspace_owner_id": "u-r9-retry",
+                },
+            ),
+        )
+        monkeypatch.setattr(
+            messaging,
+            "turn_access",
+            create_autospec(messaging.turn_access, return_value=Access("u-r9-retry")),
         )
         monkeypatch.setattr(
             messaging,
@@ -7214,18 +7226,6 @@ class TestR8Fixes:
         # Part B: _handle_send_message resolves checkpoint owner via resolve_checkpoint_resume_run_id
         # when retry_checkpoint_id is set, and validates failed run when omitted.
         monkeypatch.setattr(messaging, "_handle_send_message", orig_handle_send)
-        monkeypatch.setattr(
-            messaging,
-            "get_thread_auth_meta",
-            create_autospec(
-                messaging.get_thread_auth_meta,
-                return_value={
-                    "user_id": "u-r9-retry",
-                    "workspace_id": "ws-r9",
-                    "workspace_owner_id": "u-r9-retry",
-                },
-            ),
-        )
         monkeypatch.setattr(
             messaging,
             "_settle_against_branch",
