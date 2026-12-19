@@ -28,8 +28,8 @@ import { parseFragment, type FileLocation, type OpenFileHandler } from '../utils
 import FileHeaderActions from './FileHeaderActions';
 import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
-import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(artifact-publishing-off)
-import { CommentSurfaceContext, type CommentSurface } from './viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
+import { useCanCommentInOwnWorkspace, useDaltonCommentSurface } from '@/lib/dalton/useCanCommentInOwnWorkspace'; // DALTON-HOOK(external-share-guard)
+import { CommentSurfaceContext } from './viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
 import './FilePanel.css';
 
 const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'mcp', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
@@ -399,22 +399,10 @@ function FilePanel({
     if (isActive === false) setContextMenu(null);
   }, [isActive, setContextMenu]);
   const commentUi = useCommentUi(onAddContext ? askAboutWords : null);
-  // DALTON-HOOK(artifact-publishing-off): gate file comment write/pick entries and point-and-click
-  // mode on deployment artifact_publishing while preserving historical comment reads and delete cleanup.
-  const daltonCapabilities = useCapabilities();
-  const artifactCommentsEnabled = daltonCapabilities.artifactCommentsEnabled !== false;
-  const commentSurface = useMemo<CommentSurface>(
-    () => (artifactCommentsEnabled ? {} : { readOnly: true, allowCleanup: true }),
-    [artifactCommentsEnabled],
-  );
-  const { modeTab: commentModeTab, setMode: setCommentMode } = commentUi;
-  useEffect(() => {
-    if (!artifactCommentsEnabled && commentModeTab) setCommentMode(commentModeTab, false);
-  }, [artifactCommentsEnabled, commentModeTab, setCommentMode]);
-  // DALTON-HOOK(team-sharing): no comment layer, docked comment box or publish
-  // entry beside a read-only thread (teamReadOnly covers a colleague's
-  // workspace; threadReadOnly a colleague's dispatched thread in it).
-  const comments = access.kind === 'owner' && !threadReadOnly ? commentUi : undefined;
+  // DALTON-HOOK(artifact-publishing-off): comments read-only (cleanup allowed) and pick mode off while artifact_publishing is off
+  const commentSurface = useDaltonCommentSurface(commentUi);
+  // DALTON-HOOK(external-share-guard): single own-workspace comment gate (publish/share/auto-update stay on access.kind === 'owner')
+  const comments = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly, callerTier, readOnly: Boolean(servePrefix || readOnly || threadReadOnly || !workspaceId) }) ? commentUi : undefined;
 
   const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript);
   useEffect(() => {
@@ -541,6 +529,8 @@ function FilePanel({
     ui: comments,
     // DALTON-HOOK(monitors): decoupled monitor publishing permission
     canPublishMonitor,
+    // DALTON-HOOK(external-share-guard): version update crumbs and kept dashboard pin stay owner-tier only
+    ownerArtifactActions: access.kind === 'owner',
     // DALTON-HOOK(mobile-web): disable desktop Update button and callback while HTML doc state is pending
     updateDisabled: isHtmlDocPending,
     threadId,
@@ -1126,7 +1116,8 @@ function FilePanel({
                       tabId: activeTab.id,
                       ui: comments,
                       threadId,
-                      versionView: fileComments.view?.versionView ?? null,
+                      // DALTON-HOOK(external-share-guard): withhold version/update controls for external members
+                      versionView: access.kind === 'owner' ? (fileComments.view?.versionView ?? null) : null,
                       modeDisabled: fileComments.view?.versionView.version !== null || htmlView.source,
                       readAt: readAt ?? null,
                     }
@@ -1193,7 +1184,7 @@ function FilePanel({
             <div className={`file-panel-content${selectedFile ? ' font-content' : ''}`} ref={contentWrapperRef}>
               {/* DALTON-HOOK(mobile-web): tag portaled ImageReply and SelectionQuote with mobileOverlayActive so only this active mobile FilePanel's overlays elevate */}
               {/* DALTON-HOOK(artifact-publishing-off): comment mode cannot pause ImageReply when artifact comments are disabled */}
-              <ImageReply surfaceRef={contentWrapperRef} enabled={!!onAddContext && isActive !== false} paused={!!selectionTooltip || (artifactCommentsEnabled && commentUi.modeTab === activeTab.id)} mobileOverlay={mobileOverlayActive} agentName={agentName} onAddContext={onAddContext} />
+              <ImageReply surfaceRef={contentWrapperRef} enabled={!!onAddContext && isActive !== false} paused={!!selectionTooltip || (!commentSurface.readOnly && commentUi.modeTab === activeTab.id)} mobileOverlay={mobileOverlayActive} agentName={agentName} onAddContext={onAddContext} />
               {selectionTooltip && selectedFile && (
                 <SelectionQuote
                   key={selectionTooltip.id}

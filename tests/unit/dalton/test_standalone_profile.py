@@ -347,7 +347,7 @@ class TestCoreAndEverflowOverlayParity:
             mode="json"
         )
         assert role_cfg_empty["llm"]["name"] == "claude-opus-5-5-oauth"
-        assert role_cfg_empty["subagents"]["definitions"]["research"]["model"] == "grok-4.7-oauth"
+        assert role_cfg_empty["subagents"]["definitions"]["research"]["model"] == "gemini-helium-high-oauth"
 
 
 class TestSecUserAgentSettings:

@@ -50,6 +50,7 @@ class DaltonModelsConfig(BaseModel):
     assist_model: str = ""
     assist_fallback_model: str | list[str] = Field(default_factory=list)
     probe_models: dict[str, str] = Field(default_factory=dict)
+    new_account_favorites: list[str] = Field(default_factory=list)
 
 
 class DaltonWebSearchConfig(BaseModel):

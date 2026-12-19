@@ -72,6 +72,21 @@ models:
     z-ai: "glm-5.3-flash"
     openai: "gpt-6-luna"
     gemini: "gemini-4-neon"
+  # Default favorite models seeded once when a brand-new account creates its
+  # initial user_preferences row (existing accounts are never modified).
+  # Entries missing or retired in the active catalog are skipped at write time.
+  new_account_favorites:
+    - "gemini-4-carbon-medium-oauth"
+    - "gemini-helium-high-oauth"
+    - "gemini-4-neon-high-oauth"
+    - "gpt-6.3-astra-oauth"
+    - "gpt-6.2-sol-oauth"
+    - "gpt-6.1-terra-oauth"
+    - "claude-fable-5-2-oauth"
+    - "claude-opus-5-5-oauth"
+    - "claude-sonnet-5-5-oauth"
+    - "grok-4.7-oauth"
+    - "deepseek-flash"
 
 web_search:
   x_search_model: "grok-4.3"

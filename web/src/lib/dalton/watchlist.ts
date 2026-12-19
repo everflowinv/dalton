@@ -776,14 +776,16 @@ export function flattenWatchlistCompanies(
   });
 }
 
+/** One definition of the personal watchlist query, shared by every reader. */
+export const personalWatchlistQuery = {
+  queryKey: queryKeys.dalton.watchlist(),
+  queryFn: fetchPersonalWatchlist,
+  staleTime: 30_000,
+  retry: 1,
+} as const;
+
 export function usePersonalWatchlist(enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.dalton.watchlist(),
-    queryFn: fetchPersonalWatchlist,
-    enabled: enabled && isDaltonBuild,
-    staleTime: 30_000,
-    retry: 1,
-  });
+  return useQuery({ ...personalWatchlistQuery, enabled: enabled && isDaltonBuild });
 }
 
 const PENDING_POLL_INTERVAL_MS = 3_000;

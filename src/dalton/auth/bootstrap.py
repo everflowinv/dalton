@@ -755,6 +755,9 @@ async def bootstrap_first_admin(
                     (user_id, clean_email, display_name, default_tz, db_now, db_now, db_now),
                 )
                 # 1b. default user_preferences row
+                from src.dalton.user_defaults import build_new_account_other_preference
+
+                initial_other_pref = build_new_account_other_preference(_DEFAULT_OTHER_PREFERENCE)
                 await cur.execute(
                     """
                     INSERT INTO user_preferences (
@@ -764,7 +767,7 @@ async def bootstrap_first_admin(
                     VALUES (gen_random_uuid(), %s, %s::jsonb, %s, %s)
                     ON CONFLICT (user_id) DO NOTHING
                     """,
-                    (user_id, Json(_DEFAULT_OTHER_PREFERENCE), db_now, db_now),
+                    (user_id, Json(initial_other_pref), db_now, db_now),
                 )
                 # 2. dalton_local_credentials
                 await cur.execute(

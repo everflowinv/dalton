@@ -36,6 +36,8 @@ interface FileCommentsOptions {
   ui: CommentUi | undefined;
   /** DALTON-HOOK(monitors): independently enables monitor publishing in own workspace (incl. external members). */
   canPublishMonitor?: boolean;
+  /** DALTON-HOOK(external-share-guard): enables version/update crumbs and kept dashboard pinning (false for external members). */
+  ownerArtifactActions?: boolean;
   /** DALTON-HOOK(mobile-web): disables desktop ArtifactCrumbs Update button & callback while framed HTML doc is pending. */
   updateDisabled?: boolean;
   /** The thread beside the panel, where a dashboard set from here is edited. */
@@ -75,9 +77,10 @@ export interface FileComments {
  * (`useArtifactVersionView`).
  */
 // DALTON-HOOK(monitors): accept optional canPublishMonitor override for non-owner publish
+// DALTON-HOOK(external-share-guard): accept ownerArtifactActions to keep publish/version/pin actions off external comment UI
 // DALTON-HOOK(mobile-web): forward updateDisabled to desktop ArtifactCrumbs while framed HTML doc is pending
 export function useFileComments({
-  workspaceId, tabId, file, commentViewer, source, active, readAt, ui, canPublishMonitor, updateDisabled = false, threadId = null, dismissSelection,
+  workspaceId, tabId, file, commentViewer, source, active, readAt, ui, canPublishMonitor, ownerArtifactActions = true, updateDisabled = false, threadId = null, dismissSelection,
 }: FileCommentsOptions): FileComments {
   const { t } = useTranslation();
   const pageActions = pageActionsFor(useServerPacks());
@@ -113,7 +116,7 @@ export function useFileComments({
   return {
     path,
     doc: path && ui ? ui.docOf(tabId, artifactPathKey(path, root)) : null,
-    crumbs: path && openPublish && (
+    crumbs: path && openPublish && ownerArtifactActions && (
       <ArtifactCrumbs view={versionView} onReview={() => openPublish(path)} readAt={readAt} updateDisabled={updateDisabled} />
     ),
     tools: target ? (
@@ -136,7 +139,8 @@ export function useFileComments({
           // A version is read only, and the markup has no spots to pick.
           modeDisabled={versionView.version !== null || source}
         />
-        {pageActions.map(({ key, Action }) => <Action key={key} workspaceId={workspaceId} path={path} threadId={threadId} />)}
+        {/* DALTON-HOOK(external-share-guard): page actions are owner-only */}
+        {ownerArtifactActions && pageActions.map(({ key, Action }) => <Action key={key} workspaceId={workspaceId} path={path} threadId={threadId} />)}
       </>
     ),
     view: path && ui ? { tabId, ui, active, versionView } : null,

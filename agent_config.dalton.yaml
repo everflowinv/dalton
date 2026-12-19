@@ -85,11 +85,11 @@ mcp:
 subagents:
   definitions:
     research:
-      model: "grok-4.7-oauth"
+      model: "gemini-helium-high-oauth"
     data-prep:
-      model: "grok-4.7-oauth"
+      model: "gemini-helium-medium-oauth"
     general-purpose:
-      model: "grok-4.7-oauth"
+      model: "gemini-helium-high-oauth"
 
 # Default web search: Serper (Google results). The key is SERPER_API_KEY, saved in the
 # admin deployment settings. Gemini grounding stays available as a member choice while

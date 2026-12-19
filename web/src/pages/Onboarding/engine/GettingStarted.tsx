@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { isDesktopShell } from '@/lib/desktop';
+import { useDaltonTaskNavigate } from '@/lib/dalton/onboardingMarket'; // DALTON-HOOK(onboarding-market)
 import { cn, safeLocalStorage } from '@/lib/utils';
 import { STAMP_WAIT_MS } from '../consoleHandOff';
 import { useOnboarding, type GettingStartedTaskState } from '../OnboardingProvider';
@@ -208,6 +209,7 @@ export function GettingStartedSection({
 export function GettingStartedLauncher() {
   const { gettingStarted } = useOnboarding();
   const navigate = useNavigate();
+  const navigateTask = useDaltonTaskNavigate(navigate); // DALTON-HOOK(onboarding-market)
   const { tasks, doneCount, dismiss, completeTask } = gettingStarted;
 
   const select = (def: GettingStartedTaskDef) => {
@@ -216,7 +218,7 @@ export function GettingStartedLauncher() {
     if (!targetUrl) return;
     if (!def.external) {
       def.open?.();
-      navigate(targetUrl);
+      navigateTask(def, targetUrl); // DALTON-HOOK(onboarding-market)
       return;
     }
     // A task with its own signal is done by that, not by the visit.

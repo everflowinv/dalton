@@ -34,7 +34,22 @@ const h = vi.hoisted(() => ({
     latest_seq: 1,
   },
   monitor: null as MonitorSummary | null,
+  // DALTON-HOOK(external-share-guard): test state for version view & comment surface switch
+  version: null as number | null,
+  artifactCommentsEnabled: true,
 }));
+
+// DALTON-HOOK(artifact-publishing-off): mock deployment comment switch
+vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useCapabilities')>();
+  return {
+    ...actual,
+    useCapabilities: () => ({
+      ...actual.useCapabilities(),
+      artifactCommentsEnabled: h.artifactCommentsEnabled,
+    }),
+  };
+});
 
 vi.mock('@/hooks/useCallerIdentity', () => ({
   useCallerIdentity: (): CallerIdentity => ({
@@ -66,7 +81,13 @@ vi.mock('../../ChatAgent/components/PublishDialog', () => ({
 vi.mock('../../ChatAgent/components/filePanel/useArtifactVersionView', () => ({
   useArtifactVersionView: () => ({
     record: h.record,
-    version: null,
+    version: h.version, // DALTON-HOOK(external-share-guard)
+    entry: h.version === null ? null : { seq: h.version, entry_path: 'results/report.html' },
+    missing: false,
+    failed: false,
+    retry: vi.fn(),
+    updatedTo: null,
+    pick: vi.fn(),
     versions: [],
     onView: vi.fn(),
   }),
@@ -79,16 +100,32 @@ vi.mock('../../ChatAgent/components/viewers/HtmlViewer', () => ({
   ),
 }));
 
-vi.mock('../../ChatAgent/components/viewers/html/ArtifactFrames', () => ({
-  ArtifactFrames: () => <div data-testid="owner-artifact-frames" />,
-}));
+vi.mock('../../ChatAgent/components/viewers/html/ArtifactFrames', async () => {
+  // DALTON-HOOK(external-share-guard): capture versionView and CommentSurfaceContext
+  const { useCommentSurface } = await import('../../ChatAgent/components/viewers/html/comments/commentSurface');
+  return {
+    ArtifactFrames: ({ view }: { view?: { versionView?: { version: number | null } } }) => {
+      const surface = useCommentSurface();
+      return (
+        <div
+          data-testid="owner-artifact-frames"
+          data-version={view?.versionView?.version == null ? 'live' : String(view.versionView.version)}
+          data-surface-readonly={String(Boolean(surface.readOnly))}
+          data-surface-cleanup={String(Boolean(surface.allowCleanup))}
+        />
+      );
+    },
+  };
+});
 
 vi.mock('../../ChatAgent/components/viewers/html/ArtifactVersionPicker', () => ({
   ArtifactVersionPicker: () => <div data-testid="artifact-version-picker" />,
 }));
 
 vi.mock('../../ChatAgent/components/viewers/html/comments/CommentTools', () => ({
-  CommentTools: () => <div data-testid="comment-tools" />,
+  CommentTools: ({ modeDisabled }: { modeDisabled?: boolean }) => (
+    <div data-testid="comment-tools" data-mode-disabled={String(Boolean(modeDisabled))} />
+  ),
 }));
 
 import OwnerArtifactView from '../OwnerArtifactView';
@@ -119,6 +156,8 @@ describe('OwnerArtifactView permissions', () => {
       latest_seq: 1,
     };
     h.monitor = null;
+    h.version = null; // DALTON-HOOK(external-share-guard)
+    h.artifactCommentsEnabled = true; // DALTON-HOOK(artifact-publishing-off)
     setIdentity({
       tier: 'internal',
       status: 'ready',
@@ -139,7 +178,9 @@ describe('OwnerArtifactView permissions', () => {
     expect(screen.queryByTestId('readonly-html-viewer')).toBeNull();
   });
 
-  it('hides CommentTools and renders read-only HtmlViewer frame for external members', () => {
+  // DALTON-HOOK(external-share-guard): external owner sees live file + CommentTools, no version picker / ?v=N / Publish
+  it('renders live-only ArtifactFrames and CommentTools while hiding version picker and Publish for external members even on ?v=N', () => {
+    h.version = 2;
     setIdentity({
       tier: 'external',
       status: 'ready',
@@ -150,13 +191,22 @@ describe('OwnerArtifactView permissions', () => {
       canActAsOwner: false,
     });
     renderWithProviders(<OwnerArtifactView code="c1" metadata={METADATA} />);
-    expect(screen.queryByTestId('comment-tools')).toBeNull();
-    expect(screen.queryByTestId('owner-artifact-frames')).toBeNull();
+    expect(screen.getByTestId('comment-tools')).toHaveAttribute('data-mode-disabled', 'false');
+    expect(screen.getByTestId('owner-artifact-frames')).toHaveAttribute('data-version', 'live');
     expect(screen.queryByTestId('artifact-version-picker')).toBeNull();
-    expect(screen.getByTestId('readonly-html-viewer')).toHaveAttribute(
-      'data-serve-prefix',
-      '/api/v1/wsfiles/g/grant-1/',
-    );
+    expect(screen.queryByRole('button', { name: /^Publish$/i })).toBeNull();
+    expect(screen.queryByTestId('readonly-html-viewer')).toBeNull();
+  });
+
+  // DALTON-HOOK(artifact-publishing-off): comment switch off keeps ArtifactFrames with read-only cleanup surface
+  it('keeps ArtifactFrames with a read-only cleanup CommentSurfaceContext when artifact comments are disabled', () => {
+    h.artifactCommentsEnabled = false;
+    renderWithProviders(<OwnerArtifactView code="c1" metadata={METADATA} />);
+    expect(screen.getByTestId('comment-tools')).toBeInTheDocument();
+    const frames = screen.getByTestId('owner-artifact-frames');
+    expect(frames).toHaveAttribute('data-surface-readonly', 'true');
+    expect(frames).toHaveAttribute('data-surface-cleanup', 'true');
+    expect(screen.queryByTestId('readonly-html-viewer')).toBeNull();
   });
 
   it('hides CommentTools and renders read-only HtmlViewer frame while identity is unknown/loading', () => {

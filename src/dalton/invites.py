@@ -1072,6 +1072,9 @@ async def _redeem_invite_token_local(
                         (user_id, email, normalized_username, default_tz, db_now, db_now),
                     )
                     # 2. user_preferences
+                    from src.dalton.user_defaults import build_new_account_other_preference
+
+                    initial_other_pref = build_new_account_other_preference(_DEFAULT_OTHER_PREFERENCE)
                     await cur.execute(
                         """
                         INSERT INTO user_preferences (
@@ -1081,7 +1084,7 @@ async def _redeem_invite_token_local(
                         VALUES (gen_random_uuid(), %s, %s::jsonb, %s, %s)
                         ON CONFLICT (user_id) DO NOTHING
                         """,
-                        (user_id, Json(_DEFAULT_OTHER_PREFERENCE), db_now, db_now),
+                        (user_id, Json(initial_other_pref), db_now, db_now),
                     )
                     # 3. dalton_local_credentials
                     await cur.execute(

@@ -6,8 +6,7 @@
 import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import { useTranslation } from 'react-i18next';
-import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
-import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(artifact-publishing-off)
+import { useCanCommentInOwnWorkspace } from '@/lib/dalton/useCanCommentInOwnWorkspace'; // DALTON-HOOK(external-share-guard)
 import { useTeamReadOnly } from '@/pages/ChatAgent/components/dalton/TeamSharing'; // DALTON-HOOK(team-sharing)
 import { ChartComments, type ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { CommentTools } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
@@ -50,17 +49,9 @@ export function useChartComments(
   },
 ): ChartCommentsWiring {
   const { t } = useTranslation();
-  // DALTON-HOOK(artifact-publishing-off): chart comments ride the deployment's
-  // file-comments switch and reuse file-comment caller identity and workspace
-  // ownership checks (external/unconfirmed callers and colleague workspaces get no entry).
-  const { artifactCommentsEnabled } = useCapabilities();
-  const identity = useCallerIdentity(); // DALTON-HOOK(external-share-guard)
   const teamReadOnly = useTeamReadOnly(workspaceId, workspace); // DALTON-HOOK(team-sharing)
-  const canComment =
-    artifactCommentsEnabled
-    && identity.canActAsOwner
-    && !identity.isConfirming
-    && !teamReadOnly.isColleague;
+  // DALTON-HOOK(external-share-guard): single own-workspace comment gate (internal + external own workspace, switch-gated)
+  const canComment = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly.isColleague, requireCommentsSwitch: true });
   const comments = canComment ? host : null;
   const mode = isCustom && !!comments && comments.ui.modeTab === comments.tabId;
   const { setMode } = host?.ui ?? {};

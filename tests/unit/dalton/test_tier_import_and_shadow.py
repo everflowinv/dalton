@@ -849,7 +849,11 @@ async def test_invite_redemption_does_not_create_user_and_first_sync_writes_pref
     assert resp.user.user_id == NEW_INVITEE_ID
     assert db.users[NEW_INVITEE_ID]["timezone"] == "America/New_York"
     assert db.users[NEW_INVITEE_ID]["auth_provider"] == "google"
-    assert db.preferences[NEW_INVITEE_ID] == {"auto_approve_handoffs": True}
+    prefs = db.preferences[NEW_INVITEE_ID]
+    assert prefs["auto_approve_handoffs"] is True
+    # A new account also starts with the deployment's configured favorites.
+    assert prefs["favorites_starred_only"] is True
+    assert prefs["starred_models"]
 
     # Role seeded by exact UUID match and pending entry consumed
     assert db.roles[NEW_INVITEE_ID]["tier"] == "admin"

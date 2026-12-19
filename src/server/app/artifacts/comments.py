@@ -26,6 +26,7 @@ from src.server.app.artifacts.models import (
     QueuedCommentResponse,
     UpdateCommentRequest,
 )
+from src.dalton import auth_guards as dalton_auth_guards  # DALTON-HOOK(external-share-guard)
 from src.server.app.artifacts.records import db_errors, not_found, path_id, reached
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact
@@ -52,14 +53,6 @@ def _refuse_comments_disabled() -> None:
             status_code=403,
             detail={"code": "artifact_publishing_disabled"},
         )
-
-
-# DALTON-HOOK(external-share-guard): external members cannot create, reply to,
-# or update artifact comments under Dalton multi-user auth.
-async def _require_non_external_for_comments(user_id: str) -> None:
-    from src.server.app.share_links import require_non_external_for_share
-
-    await require_non_external_for_share(user_id)
 
 
 async def _shown(
@@ -164,8 +157,8 @@ async def create_comment(
     artifact_id: str, body: CreateCommentRequest, x_user_id: CurrentUserId
 ) -> CommentResponse:
     _refuse_comments_disabled()  # DALTON-HOOK(artifact-publishing-off)
-    await _require_non_external_for_comments(x_user_id)  # DALTON-HOOK(external-share-guard)
     artifact, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     owner_id = access.owner_id
     body.check_against(artifact.kind)
     file_sha256, title = body.file_fields(artifact.kind)
@@ -203,8 +196,8 @@ async def add_comment_message(
 ) -> CommentResponse:
     """The owner writes again on a comment, which reopens it if resolved."""
     _refuse_comments_disabled()  # DALTON-HOOK(artifact-publishing-off)
-    await _require_non_external_for_comments(x_user_id)  # DALTON-HOOK(external-share-guard)
     artifact, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     owner_id = access.owner_id
     comment_id = path_id(comment_id, "Comment")
     with db_errors():
@@ -238,8 +231,8 @@ async def edit_comment_message(
     """The owner rewrites words no send has taken yet: a note's or a queued
     comment's. Refused as ``comment_sent`` once a send has them."""
     _refuse_comments_disabled()  # DALTON-HOOK(artifact-publishing-off)
-    await _require_non_external_for_comments(x_user_id)  # DALTON-HOOK(external-share-guard)
     artifact, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     owner_id = access.owner_id
     comment_id = path_id(comment_id, "Comment")
     message_id = path_id(message_id, "Comment")
@@ -267,8 +260,8 @@ async def update_comment(
     """Queue a comment for a thread, drop it back to a note, move it to another
     thread's queue, resolve or reopen it."""
     _refuse_comments_disabled()  # DALTON-HOOK(artifact-publishing-off)
-    await _require_non_external_for_comments(x_user_id)  # DALTON-HOOK(external-share-guard)
     artifact, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     owner_id = access.owner_id
     comment_id = path_id(comment_id, "Comment")
     with db_errors():
@@ -338,6 +331,7 @@ async def delete_comment(
 ) -> Response:
     """Delete the comment, its replies, and the pictures it was saved with."""
     artifact, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     owner_id = access.owner_id
     comment_id = path_id(comment_id, "Comment")
     deleted = await artifacts_db.delete_comment(

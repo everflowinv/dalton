@@ -145,6 +145,20 @@ async def require_admin_member(
         raise_admin_required(message)
 
 
+async def require_non_external_for_comments(user_id: str, access: Any) -> None:
+    """Allow external members to comment, delete comments, or bind/unbind only in their own workspaces.
+
+    In a colleague or shared workspace (``access.is_shared`` or ``access.owner_id != user_id``),
+    delegates to ``require_non_external_for_share`` (403 ``external_member_forbidden`` for external
+    members under Dalton multi-user auth).
+    """
+    if not getattr(access, "is_shared", False) and getattr(access, "owner_id", None) == user_id:
+        return
+    from src.server.app.share_links import require_non_external_for_share
+
+    await require_non_external_for_share(user_id)
+
+
 __all__ = [
     "ADMIN_REQUIRED_CODE",
     "ARTIFACT_PUBLISHING_DISABLED_CODE",
@@ -161,4 +175,5 @@ __all__ = [
     "raise_forbidden",
     "raise_invites_disabled_in_oss",
     "require_admin_member",
+    "require_non_external_for_comments",
 ]

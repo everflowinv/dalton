@@ -19,11 +19,31 @@ from unittest.mock import create_autospec, patch
 import psycopg
 import pytest
 
+from src.dalton.user_defaults import (
+    build_new_account_other_preference,
+    resolve_new_account_favorites,
+)
+from src.dalton import settings as dalton_settings_mod
+from src.llms.llm import ModelConfig
 from src.server.database import user as user_db
 from src.server.database.user import (
     DEFAULT_OTHER_PREFERENCE,
     DEFAULT_USER_TIMEZONE,
 )
+
+EXPECTED_EVERFLOW_FAVORITES = [
+    "gemini-4-carbon-medium-oauth",
+    "gemini-helium-high-oauth",
+    "gemini-4-neon-high-oauth",
+    "gpt-6.3-astra-oauth",
+    "gpt-6.2-sol-oauth",
+    "gpt-6.1-terra-oauth",
+    "claude-fable-5-2-oauth",
+    "claude-opus-5-5-oauth",
+    "claude-sonnet-5-5-oauth",
+    "grok-4.7-oauth",
+    "deepseek-flash",
+]
 
 _ROW = {"user_id": "u1", "timezone": "x"}
 
@@ -71,17 +91,19 @@ def _seed(calls: list[tuple[str, tuple]]) -> tuple[str, tuple]:
 
 
 def test_a_user_inserted_by_this_login_gets_the_seeded_default():
+    expected = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
     calls = _run(
         user_db.create_user_from_auth,
         [{**_ROW, "inserted_now": True}],
         user_id="u1",
     )
     sql, params = _seed(calls)
-    # The fresh row carries the default, and a conflicting blank row from a
-    # concurrent login would get it merged in (DO UPDATE under WHERE true).
+    # The fresh row carries the default (including configured new-account favorites),
+    # and a conflicting blank row from a concurrent login would get it merged in.
     assert "ON CONFLICT (user_id) DO UPDATE" in sql
-    assert params[1].obj == DEFAULT_OTHER_PREFERENCE == {"auto_approve_handoffs": True}
-    assert params[2].obj == DEFAULT_OTHER_PREFERENCE
+    assert params[1].obj == expected
+    assert params[2].obj == expected
+    assert params[1].obj["auto_approve_handoffs"] is True
     assert params[3] is True
 
 
@@ -112,6 +134,7 @@ def test_the_upsert_reports_which_side_it_landed_on():
 def test_create_user_always_seeds_the_default():
     """``create_user`` is insert-only (it refuses an existing user), so every
     row it writes is new."""
+    expected = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
     calls = _run(
         user_db.create_user,
         [None, _ROW],
@@ -119,7 +142,63 @@ def test_create_user_always_seeds_the_default():
     )
     sql, params = _seed(calls)
     assert "other_preference" in sql
-    assert params[-1].obj == DEFAULT_OTHER_PREFERENCE
+    assert params[-1].obj == expected
+
+
+def test_new_account_favorites_seeded_for_everflow_and_skips_missing_or_retired(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Everflow seeds the 11 configured models with favorites_starred_only=True,
+    skipping entries missing, retired, or hidden in the active deployment catalog."""
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    dalton_settings_mod.get_dalton_config.cache_clear()
+    try:
+        full = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
+        assert full == {
+            "auto_approve_handoffs": True,
+            "starred_models": EXPECTED_EVERFLOW_FAVORITES,
+            "favorites_starred_only": True,
+        }
+
+        # Simulate retired/missing/unlisted models using ModelConfig.listed_models()
+        # (covers both explicit visible=False and unlistable providers)
+        excluded = {"gpt-6.1-terra-oauth", "grok-4.7-oauth", "claude-fable-5-2-oauth"}
+        fake_mc = create_autospec(ModelConfig, instance=True)
+        fake_mc.listed_models.return_value = [
+            (m, {"visible": True}) for m in EXPECTED_EVERFLOW_FAVORITES if m not in excluded
+        ]
+        filtered = resolve_new_account_favorites(model_config=fake_mc)
+        assert filtered == [m for m in EXPECTED_EVERFLOW_FAVORITES if m not in excluded]
+        fake_mc.listed_models.assert_called_once_with()
+
+        # When every configured entry is absent/unlisted, do not lock favorites_starred_only
+        empty_mc = create_autospec(ModelConfig, instance=True)
+        empty_mc.listed_models.return_value = []
+        assert build_new_account_other_preference(
+            DEFAULT_OTHER_PREFERENCE, model_config=empty_mc
+        ) == {"auto_approve_handoffs": True}
+
+        # Existing accounts (inserted_now=False) receive the blank seed
+        assert (
+            build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE, inserted_now=False) == {}
+        )
+    finally:
+        dalton_settings_mod.get_dalton_config.cache_clear()
+
+
+def test_new_account_favorites_empty_in_core_profile(monkeypatch: pytest.MonkeyPatch):
+    """Core installation sets new_account_favorites: [] and keeps upstream behavior."""
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("APP_ENV", "core")
+    dalton_settings_mod.get_dalton_config.cache_clear()
+    try:
+        assert resolve_new_account_favorites() == []
+        assert build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE) == {
+            "auto_approve_handoffs": True
+        }
+    finally:
+        dalton_settings_mod.get_dalton_config.cache_clear()
 
 
 # --- Concurrent first logins ----------------------------------------------------
@@ -213,7 +292,8 @@ async def test_a_concurrent_blank_seed_still_leaves_the_default_in_place():
         a_may_seed.set()
         await first
 
-    assert db.prefs["u1"] == {"auto_approve_handoffs": True}
+    expected = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
+    assert db.prefs["u1"] == expected
     # Exactly one writer inserted the user, and it is the one whose seed merged.
     users_events = [e for e in db.log if e[0] == "users"]
     assert [(e[1], e[2]) for e in users_events] == [("u1", True), ("u1", False)]
