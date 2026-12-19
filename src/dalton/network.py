@@ -137,8 +137,10 @@ async def fake_ip_block_reason(
     """
     if not any(is_fake_ip_exempt(ipaddress.ip_address(ip)) for ip in addresses):
         return None, None
+    from src.utils.egress_guard import _candidate
+
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(_candidate(host.strip()))
     except ValueError:
         pass
     else:
@@ -296,12 +298,42 @@ async def verify_resolved_public_ips_async(
     return False, list(dict.fromkeys(addresses))
 
 
+async def verify_pinned_ips(
+    host: str,
+    ips: list[str],
+    allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (),
+) -> list[str]:
+    """Verify real addresses via DoH when ``pin_public_url`` resolved a configured fake-IP.
+
+    Returns ``ips`` unchanged when ``network.fake_ip_cidrs`` is empty or none of
+    ``ips`` hit a configured fake-IP range outside the caller's
+    ``allowed_networks`` (an operator-listed range is trusted as listed). Only
+    fake-IP ranges the strict resolver admits as public (such as 28.0.0.0/8)
+    reach here; a non-global range like 198.18.0.0/15 is already refused
+    upstream. When a fake-IP matches, returns the
+    DoH-verified real public addresses to pin instead, or raises
+    ``EgressBlockedError`` when any real address is non-public, DoH lookup fails,
+    or ``host`` is a fake-IP literal.
+    """
+    if not ips or not get_fake_ip_networks():
+        return ips
+    from src.utils.egress_guard import _listed
+
+    if not any(
+        is_fake_ip_exempt(addr) and not _listed(addr, allowed_networks)
+        for addr in (ipaddress.ip_address(str(ip).strip().strip("[]")) for ip in ips)
+    ):
+        return ips
+    _, real_ips = await verify_resolved_public_ips_async(host, ips)
+    return real_ips
+
+
 def verify_resolved_public_ips_sync(
     host: str,
     addresses: list[str],
 ) -> tuple[bool, list[str]]:
     """Verify resolved IP list under the single shared public+fake-IP rule (sync)."""
-    from src.utils.egress_guard import EgressBlockedError
+    from src.utils.egress_guard import EgressBlockedError, _candidate
 
     _reject_localhost(host)
     if not addresses:
@@ -312,7 +344,7 @@ def verify_resolved_public_ips_sync(
     )
     if hits_fake_ip:
         try:
-            ipaddress.ip_address(host.strip().strip("[]"))
+            ipaddress.ip_address(_candidate(host.strip()))
         except ValueError:
             pass
         else:
