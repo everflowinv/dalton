@@ -21,10 +21,9 @@ from src.config.core import clear_config_cache
 from src.config.features import FeatureGate, SystemFlag
 from src.dalton.app import dalton_router
 from src.dalton.capabilities import (
-    BUNDLED_PLUGIN_CAPABILITY_MAP,
     CAPABILITY_SPECS,
-    CORE_CAPABILITY,
     get_capabilities_payload,
+    is_bundled_plugin_enabled_by_capability,
 )
 from src.dalton.plugin_loader import load_declared_bot_presets
 from src.dalton.settings import get_dalton_config
@@ -102,7 +101,7 @@ def test_everflow_loads_bilingual_research_director_preset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
-    assert BUNDLED_PLUGIN_CAPABILITY_MAP["dalton-presets"] is CORE_CAPABILITY
+    assert is_bundled_plugin_enabled_by_capability("dalton-presets") is True
 
     presets = load_declared_bot_presets()
     assert len(presets) == 1
@@ -276,6 +275,7 @@ def test_extra_plugin_uses_single_bundles_on_disk_pass_and_respects_dedup(
             "name": "shadow-presets",
             "extensions": {
                 "ai.dalton": {
+                    "enabled_env": "DALTON_TEST_SHADOW_PRESETS_ENABLED",
                     "everflow_default": True,
                     "bot_presets": [_valid_preset(id="shadow-bot", handle="shadow-bot")],
                 }
@@ -291,6 +291,7 @@ def test_extra_plugin_uses_single_bundles_on_disk_pass_and_respects_dedup(
             "name": "extra-presets",
             "extensions": {
                 "ai.dalton": {
+                    "enabled_env": "DALTON_TEST_EXTRA_PRESETS_ENABLED",
                     "everflow_default": True,
                     "bot_presets": [_valid_preset(id="extra-bot", handle="extra-bot")],
                 }
@@ -321,7 +322,7 @@ def test_core_profile_capabilities_returns_empty_presets_in_full_repo(
 ) -> None:
     _clean_env(monkeypatch, app_env=app_env, dalton_profile=dalton_profile)
 
-    assert BUNDLED_PLUGIN_CAPABILITY_MAP["dalton-presets"] is CORE_CAPABILITY
+    assert is_bundled_plugin_enabled_by_capability("dalton-presets") is True
     # In Core profile, bots defaults off so capabilities payload exposes no presets.
     assert get_capabilities_payload()["bot_presets"] == []
 

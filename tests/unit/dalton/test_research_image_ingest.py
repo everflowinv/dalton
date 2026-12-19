@@ -18,6 +18,13 @@ from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNTIME_SCRIPTS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts"
+_EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+
+
+@pytest.fixture(autouse=True)
+def _mount_extra_plugins_for_everflow_images(monkeypatch: pytest.MonkeyPatch) -> None:
+    if _EXTRA_PLUGINS_DIR.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(_EXTRA_PLUGINS_DIR))
 
 if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))

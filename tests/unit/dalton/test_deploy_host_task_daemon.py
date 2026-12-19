@@ -1112,6 +1112,7 @@ def test_check_bridge_sh_never_probes_legacy_bridge_port(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("DALTON_BRIDGE_PORT", "abc")  # leftover invalid value must not matter
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
     seen_urls = _run_check_bridge_embedded(tmp_path, monkeypatch, daemon_loaded=True)
     assert not any(":8960/" in u for u in seen_urls)
     assert "http://127.0.0.1:8951/healthz" in seen_urls

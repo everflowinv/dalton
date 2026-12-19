@@ -582,8 +582,8 @@ class TestPluginToggleThreeWayConsistency:
             assert "dalton-sec" in by_name
             assert by_name["dalton-sec"]["enabled"] is True
 
-            # Toggling retired dalton-data or capability-disabled dalton-guidepoint returns 404
-            for hidden_plugin in ("dalton-data", "dalton-guidepoint"):
+            # Toggling retired dalton-data or capability-disabled dalton-discord-history returns 404
+            for hidden_plugin in ("dalton-data", "dalton-discord-history"):
                 assert (
                     await client.patch(
                         f"/api/v1/plugins/{hidden_plugin}/enabled", json={"enabled": False}
@@ -601,13 +601,13 @@ class TestPluginToggleThreeWayConsistency:
             assert "dalton_sec" in active_names
 
             # Even with a disable row present, PATCH capability-disabled plugin enabled=true stays 404 in Core
-            store.disables.add((user_id, "bundle", "dalton-guidepoint"))
+            store.disables.add((user_id, "bundle", "dalton-discord-history"))
             assert (
                 await client.patch(
-                    "/api/v1/plugins/dalton-guidepoint/enabled", json={"enabled": True}
+                    "/api/v1/plugins/dalton-discord-history/enabled", json={"enabled": True}
                 )
             ).status_code == 404
-            store.disables.discard((user_id, "bundle", "dalton-guidepoint"))
+            store.disables.discard((user_id, "bundle", "dalton-discord-history"))
 
             # 1) Legacy pre-split disable: ('bundle', 'dalton-data') in DB, no d045 override
             store.disables.add((user_id, "bundle", "dalton-data"))
@@ -877,9 +877,9 @@ class TestMcpConfigMergeFiltering:
                 "servers": [
                     # Full definition injected by YAML must still be filtered out when capability is off
                     {
-                        "name": "dalton_guidepoint",
+                        "name": "dalton_discord_history",
                         "transport": "http",
-                        "url": "http://127.0.0.1:8951/mcp/guidepoint",
+                        "url": "http://127.0.0.1:8962/mcp",
                         "enabled": True,
                     },
                     {"name": "price_data", "enabled": True},
@@ -887,7 +887,7 @@ class TestMcpConfigMergeFiltering:
             }
         )
         names = {s.name for s in cfg.servers}
-        assert "dalton_guidepoint" not in names
+        assert "dalton_discord_history" not in names
         assert "researchdata" not in names
         assert "dalton_sec" in names
         # price_data ships with the finance pack's market-data bundle.

@@ -8808,6 +8808,10 @@ async def test_build_dalton_tools_check_done_uses_workspace_discovery_view(
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(Path(__file__).resolve().parents[3] / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
 
     _patch_knowledge(monkeypatch, [])
     _patch_verdicts(

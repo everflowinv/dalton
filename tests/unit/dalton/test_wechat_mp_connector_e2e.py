@@ -25,7 +25,7 @@ from src.dalton.capabilities import (
 from src.dalton.content_assembly import decide_topic_research_internal_memory
 from src.dalton.data_map import builder as data_map_builder
 from src.dalton.data_map import health as data_map_health
-from src.dalton.plugin_loader import load_extra_plugin_dalton_specs
+from src.dalton.plugin_loader import load_plugin_index
 from src.dalton.profile import DeploymentProfile
 from src.dalton.provenance.declared_sources import expand_declared_sources
 from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime, create_app
@@ -757,7 +757,7 @@ def test_unmounted_or_disabled_leaves_core_unchanged(
     baseline_routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=baseline_caps)
     baseline_md = data_map_builder.render_data_map_markdown(catalog_routes=None, capabilities=baseline_caps)
 
-    assert load_extra_plugin_dalton_specs() == ()
+    assert load_plugin_index().valid_declarations(extra_only=True) == ()
     assert extra_research_connector_specs() == ()
     assert extra_data_map_specs() == ()
     assert extra_trusted_provenance_servers() == frozenset()

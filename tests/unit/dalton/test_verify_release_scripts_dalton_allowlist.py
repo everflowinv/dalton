@@ -348,10 +348,9 @@ def test_core_kept_skill_files_auto_traverse_zero_leak() -> None:
     from src.dalton import content_assembly as ca_mod
     from src.dalton.capabilities import (
         CapabilityId,
-        MCP_SERVER_CAPABILITY_MAP,
         effective_capabilities,
-        is_capability_requirement_satisfied,
     )
+    from src.dalton.plugin_loader import evaluate_declaration_switch, load_plugin_index
     from src.dalton.profile import DeploymentProfile
 
     exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
@@ -388,11 +387,21 @@ def test_core_kept_skill_files_auto_traverse_zero_leak() -> None:
             for c in (declared_frontmatter.get(skill_dir.name, {}).get("requires_capabilities") or ())
         )
         effective_skill_caps = core_caps | req_caps
+        extra_plugins_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+        index_env = {"DALTON_EXTRA_PLUGINS_DIR": str(extra_plugins_dir)} if extra_plugins_dir.is_dir() else {}
+        plugin_idx = load_plugin_index(environ=index_env)
         skill_disabled_connectors = tuple(
             sorted(
                 server
-                for server, req in MCP_SERVER_CAPABILITY_MAP.items()
-                if not is_capability_requirement_satisfied(req, effective_skill_caps)
+                for server, owner in plugin_idx.by_mcp_server.items()
+                if owner.has_dalton_extension
+                and owner.capability_declared
+                and not evaluate_declaration_switch(
+                    owner,
+                    active_capabilities=effective_skill_caps,
+                    profile=DeploymentProfile.CORE,
+                    environ={},
+                )
             )
         )
         for file_path in sorted(skill_dir.rglob("*")):

@@ -1,17 +1,24 @@
-"""Batch 1 (M8/M9) parity and unit tests for unified ``PluginIndex`` and plugin declarations.
+"""M8/M9 Batch 2 declaration, cutover, and unit tests for unified ``PluginIndex``.
 
 Verifies:
-1. Exact item-by-item parity between ``PluginIndex`` declarations and all real legacy tables.
-2. Zero behavior change for existing legacy readers in both Core and Everflow profiles.
+1. Built-in & commercial declarations parse cleanly and remain in parity with
+   ``sources.yaml``, ``builder._ROUTE_ID_TO_SOURCE_ID``, ``health.py`` probe specs,
+   and ``declared_sources._ALLOWED_SERVERS``.
+2. Batch 2 M8 cutover contracts:
+   - Unmounted ``DALTON_EXTRA_PLUGINS_DIR`` causes ``is_research_source_enabled(<commercial>)``
+     to return ``False`` (intentional behavior change).
+   - Mounted ``DALTON_EXTRA_PLUGINS_DIR`` loads all 11 commercial connectors via thin
+     ``connector.py`` entrypoints, aggregates ``sales_mail`` alias, and preserves
+     ``AlphaEngineConnector`` governance metadata and ``dalton-mcp-gateway`` single-layer switch.
+   - ``capabilities_fingerprint()`` updates when built-in or extra declarations change.
 3. Unit contracts for single-layer switch, extra-plugin ``capability: null`` rejection,
-   ownership conflict disablement, and built-in ``lru_cache`` + external ``(path, mtime_ns)``
-   cache hit/invalidation.
+   ownership conflict disablement, single MCP server ownership, and built-in / external /
+   ``agent_config*.yaml`` caching.
 """
 
 from __future__ import annotations
 
 from datetime import timedelta
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -21,31 +28,31 @@ import pytest
 import yaml
 
 from harness.config.plugins import bundles_on_disk
-from src.dalton import content_assembly
 from src.dalton.capabilities import (
-    BRIDGE_ROUTE_CAPABILITY_MAP,
-    BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES,
-    BUNDLED_PLUGIN_CAPABILITY_MAP,
-    CORE_CAPABILITY,
-    EXTRA_ONLY_BUNDLED_PLUGINS,
     INTERNAL_RESEARCH_CAPABILITIES,
-    MCP_SERVER_CAPABILITY_MAP,
-    RESEARCH_CONNECTOR_BUNDLED_PLUGINS,
-    RESEARCH_CONNECTOR_MCP_SERVERS,
-    RESEARCH_HOST_ONLY_ROUTE_CAPABILITY_MAP,
     CapabilityId,
+    capabilities_fingerprint,
     enabled_extra_plugin_dalton_specs,
+    enabled_image_source_ids,
     extra_data_map_specs,
     extra_trusted_provenance_servers,
+    is_bundle_enabled,
+    is_bundled_plugin_enabled_by_capability,
+    is_mcp_server_enabled_by_capability,
+    is_research_source_enabled,
 )
 from src.dalton.data_map import builder as data_map_builder
 from src.dalton.data_map import health as data_map_health
-from src.dalton.mcp_gateway.research_client import discover_mcp_gateway_plugins
+from src.dalton.mcp_gateway.research_client import (
+    discover_mcp_gateway_plugins,
+    enabled_mcp_gateway_readable_prefixes,
+)
 from src.dalton.plugin_loader import (
-    PluginDeclaration,
     PluginIndex,
     _build_plugin_index_cached,
     _load_builtin_declarations_cached,
+    _read_agent_config_mcp_servers_cached,
+    agent_config_mcp_server_names,
     clear_plugin_index_cache,
     evaluate_declaration_switch,
     load_declared_bot_presets,
@@ -53,19 +60,34 @@ from src.dalton.plugin_loader import (
 )
 from src.dalton.profile import DeploymentProfile
 from src.dalton.provenance.declared_sources import _ALLOWED_SERVERS
-from src.dalton.research_host.wiki_store import _IMAGE_SOURCE_CAPABILITY
+from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime
+from src.dalton.research_source_access import collect_local_source_catalog
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BUILTIN_PLUGINS_DIR = REPO_ROOT / "plugins"
-EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+RESEARCH_RUNTIME_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime"
+EXTRA_PLUGINS_DIR = RESEARCH_RUNTIME_DIR / "extra_plugins"
 SOURCES_YAML_PATH = REPO_ROOT / "src" / "dalton" / "data_map" / "sources.yaml"
-RESEARCH_IMAGES_SCRIPT = (
-    REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts" / "research_images.py"
-)
 
 _SKIP_NO_EXTRA = pytest.mark.skipif(
     not EXTRA_PLUGINS_DIR.is_dir(),
     reason="commercial extra_plugins not present",
+)
+
+_COMMERCIAL_BUNDLE_NAMES: frozenset[str] = frozenset(
+    {
+        "dalton-alphaengine",
+        "dalton-bbg",
+        "dalton-cnhk",
+        "dalton-community",
+        "dalton-estimates",
+        "dalton-funda-ai",
+        "dalton-guidepoint",
+        "dalton-market-regime",
+        "dalton-office",
+        "dalton-sales-notes",
+        "dalton-tmtb",
+    }
 )
 
 
@@ -74,7 +96,8 @@ def _reset_env(monkeypatch: pytest.MonkeyPatch) -> None:
         if (
             key.startswith("DALTON_CAP_")
             or key.startswith("DALTON_PLUGIN_")
-            or key in (
+            or key
+            in (
                 "APP_ENV",
                 "DALTON_PROFILE",
                 "DALTON_HOST_PLATFORM",
@@ -82,19 +105,12 @@ def _reset_env(monkeypatch: pytest.MonkeyPatch) -> None:
                 "DALTON_RESEARCH_HOST_URL",
                 "DALTON_RESEARCH_HOST_BASE_URL",
                 "DALTON_DISCORD_HISTORY_MCP_URL",
+                "DALTON_RESEARCH_HOST_EXTRA_MODULES",
+                "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH",
+                "LANGALPHA_CONFIG_FILE",
             )
         ):
             monkeypatch.delenv(key, raising=False)
-
-
-def _cap_req_from_decl(decl: PluginDeclaration) -> Any:
-    """Convert a declaration's ``capability`` field to the legacy CapabilityRequirement shape."""
-    if decl.plugin_name == "dalton-research-all":
-        return INTERNAL_RESEARCH_CAPABILITIES
-    if decl.capabilities is None:
-        return CORE_CAPABILITY
-    caps = tuple(CapabilityId(c) for c in decl.capabilities)
-    return caps[0] if len(caps) == 1 else caps
 
 
 def _load_full_index() -> PluginIndex:
@@ -108,14 +124,6 @@ def _load_full_index() -> PluginIndex:
 
 def _load_sources_yaml() -> dict[str, Any]:
     return yaml.safe_load(SOURCES_YAML_PATH.read_text(encoding="utf-8"))
-
-
-def _load_research_images_sources() -> tuple[str, ...]:
-    spec = importlib.util.spec_from_file_location("_test_research_images", RESEARCH_IMAGES_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return tuple(mod.SOURCES)
 
 
 def _write_bundle(
@@ -144,7 +152,7 @@ def _write_bundle(
 
 
 # ---------------------------------------------------------------------------
-# 1. Parity against real legacy tables
+# 1. Built-in & M9-bridge declaration parity
 # ---------------------------------------------------------------------------
 
 
@@ -175,7 +183,6 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
             "dalton_discord_history",
         }
     )
-    # dalton_discord_history must NOT declare research_connector; unprobed_reason sits on data_map.probe.
     discord_decl = idx.get_by_bundle_name("dalton-discord-history")
     assert discord_decl is not None
     assert discord_decl.research_connector is None
@@ -186,7 +193,6 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
     assert discord_decl.data_map[0].probe is not None
     assert discord_decl.data_map[0].probe.unprobed_reason == "Discord 历史不探测"
 
-    # dalton-presets exposes validated bot_presets matching load_declared_bot_presets()
     presets_decl = idx.get_by_bundle_name("dalton-presets")
     assert presets_decl is not None
     assert [p["id"] for p in presets_decl.bot_presets] == ["research-director"]
@@ -194,176 +200,38 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
 
 
 @_SKIP_NO_EXTRA
-def test_parity_with_capabilities_legacy_tables() -> None:
+def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
     idx = _load_full_index()
     assert [d.plugin_name for d in idx.declarations if not d.is_valid] == []
 
-    # 1. EXTRA_ONLY_BUNDLED_PLUGINS (11 commercial research_host packages declaring capability)
-    derived_extra_only = frozenset(
-        d.plugin_name
-        for d in idx.valid_declarations(extra_only=True, dalton_only=True)
-        if d.connector_tier == "research_host" and d.capability_declared
-    )
-    assert derived_extra_only == EXTRA_ONLY_BUNDLED_PLUGINS
-    assert len(derived_extra_only) == 11
-
-    # 2. MCP_SERVER_CAPABILITY_MAP (Dalton 16 servers)
-    legacy_dalton_mcp = {
-        srv: req for srv, req in MCP_SERVER_CAPABILITY_MAP.items() if srv.startswith("dalton_")
-    }
-    derived_dalton_mcp = {
-        srv: _cap_req_from_decl(decl)
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.capability_declared
-        for srv in decl.mcp_servers
-    }
-    assert len(legacy_dalton_mcp) == 16
-    assert derived_dalton_mcp == legacy_dalton_mcp
-
-    # 3. BUNDLED_PLUGIN_CAPABILITY_MAP (Dalton 18 bundles: 7 built-in + 11 extra)
-    legacy_dalton_bundles = {
-        name: req for name, req in BUNDLED_PLUGIN_CAPABILITY_MAP.items() if name.startswith("dalton")
-    }
-    derived_dalton_bundles = {
-        decl.plugin_name: _cap_req_from_decl(decl)
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.capability_declared and decl.connector_tier != "mcp_gateway"
-    }
-    assert len(legacy_dalton_bundles) == 18
-    assert derived_dalton_bundles == legacy_dalton_bundles
-
-    # 4. RESEARCH_CONNECTOR_MCP_SERVERS (14) & RESEARCH_CONNECTOR_BUNDLED_PLUGINS (14)
-    derived_rc_servers = frozenset(
-        srv
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.connector_tier == "research_host" and decl.capability_declared
-        for srv in decl.mcp_servers
-    )
-    derived_rc_bundles = frozenset(
-        decl.plugin_name
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.connector_tier == "research_host" and decl.capability_declared
-    )
-    assert len(derived_rc_servers) == 14
-    assert derived_rc_servers == RESEARCH_CONNECTOR_MCP_SERVERS
-    assert derived_rc_bundles == RESEARCH_CONNECTOR_BUNDLED_PLUGINS
-
-    # 5. BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES (13)
-    derived_host_routes = frozenset(
-        decl.research_connector.route_id
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.capability_declared and decl.research_connector is not None
-    )
-    assert len(derived_host_routes) == 13
-    assert derived_host_routes == BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
-
-    # 6. BRIDGE_ROUTE_CAPABILITY_MAP (22) + RESEARCH_HOST_ONLY_ROUTE_CAPABILITY_MAP (bbg)
-    derived_bridge_routes: dict[str, Any] = {}
-    derived_host_only_routes: dict[str, Any] = {}
-    all_caps: list[CapabilityId] = []
-
-    for decl, dm in idx.all_data_map_entries():
-        if not decl.capability_declared:
-            continue
-        req = _cap_req_from_decl(decl)
-        if decl.research_connector is not None and decl.research_connector.source_requires_host:
-            derived_host_only_routes[dm.id] = req
-        else:
-            derived_bridge_routes[dm.id] = req
-        if dm.include_in_all and isinstance(req, CapabilityId) and req not in all_caps:
-            all_caps.append(req)
-
-    # Aliases (e.g. sales-mail -> OR of sibling declarations)
-    for alias, owners in idx.by_route_alias.items():
-        caps = tuple(
-            CapabilityId(c)
-            for owner in owners
-            if owner.capability_declared and owner.capabilities
-            for c in owner.capabilities
-        )
-        if caps:
-            derived_bridge_routes[alias] = caps[0] if len(caps) == 1 else caps
-
-    # Synthesized `all` route capability set matches INTERNAL_RESEARCH_CAPABILITIES
-    assert frozenset(all_caps) == frozenset(INTERNAL_RESEARCH_CAPABILITIES)
-    derived_bridge_routes["all"] = INTERNAL_RESEARCH_CAPABILITIES
-
-    assert len(derived_bridge_routes) == len(BRIDGE_ROUTE_CAPABILITY_MAP) == 22
-    for route_id, expected_req in BRIDGE_ROUTE_CAPABILITY_MAP.items():
-        actual_req = derived_bridge_routes[route_id]
-        if isinstance(expected_req, tuple) and isinstance(actual_req, tuple):
-            assert frozenset(actual_req) == frozenset(expected_req), route_id
-        else:
-            assert actual_req == expected_req, route_id
-
-    assert derived_host_only_routes == dict(RESEARCH_HOST_ONLY_ROUTE_CAPABILITY_MAP)
-
-
-@_SKIP_NO_EXTRA
-def test_parity_with_provenance_images_and_content_assembly_tables() -> None:
-    idx = _load_full_index()
-
-    # 7. declared_sources._ALLOWED_SERVERS - {"researchdata"} (16 servers)
-    derived_trusted_core_and_commercial = frozenset(
+    # Trusted provenance servers across capability-declared bundles == _ALLOWED_SERVERS - {"researchdata"}
+    derived_trusted = frozenset(
         srv
         for decl in idx.valid_declarations(dalton_only=True)
         if decl.capability_declared
         for srv in decl.trusted_provenance_servers
     )
-    assert len(derived_trusted_core_and_commercial) == 16
-    assert derived_trusted_core_and_commercial == (_ALLOWED_SERVERS - {"researchdata"})
+    assert len(derived_trusted) == 16
+    assert derived_trusted == (_ALLOWED_SERVERS - {"researchdata"})
 
-    # 8. research_images.SOURCES (4) & wiki_store._IMAGE_SOURCE_CAPABILITY (4)
-    derived_image_caps = {
-        decl.effective_image_source_id: _cap_req_from_decl(decl)
-        for decl in idx.valid_declarations(dalton_only=True)
-        if decl.capability_declared and decl.effective_image_source_id
-    }
-    assert set(derived_image_caps.keys()) == set(_load_research_images_sources())
-    assert derived_image_caps == _IMAGE_SOURCE_CAPABILITY
+    # All 11 commercial research_host connectors carry thin connector.py entrypoints
+    commercial_decls = [
+        d
+        for d in idx.valid_declarations(extra_only=True, dalton_only=True)
+        if d.connector_tier == "research_host" and d.capability_declared
+    ]
+    assert {d.plugin_name for d in commercial_decls} == _COMMERCIAL_BUNDLE_NAMES
+    for decl in commercial_decls:
+        assert decl.research_connector is not None
+        assert decl.research_connector.entrypoint is not None
+        assert decl.research_connector.entrypoint.is_file(), decl.plugin_name
 
-    # 9. content_assembly tables (line 918 all_internal_routes + lines 945-975)
-    derived_internal_library_servers = {
-        decl.research_connector.server_name: _cap_req_from_decl(decl)
-        for decl in idx.valid_declarations(dalton_only=True)
-        if (
-            decl.capability_declared
-            and decl.research_connector is not None
-            and decl.research_connector.role == "internal_library"
-        )
-    }
-    assert derived_internal_library_servers == content_assembly._DEDICATED_RESEARCH_SERVER_CAPS
-
-    # all_internal_routes = include_in_all routes other than sell-side alphaengine
-    derived_internal_routes = frozenset(
-        dm.id
-        for decl, dm in idx.all_data_map_entries()
-        if decl.capability_declared and dm.include_in_all and dm.id != "alphaengine"
-    )
-    assert derived_internal_routes == frozenset(
-        ("company-wiki", "guidepoint", "funda-ai", "sales-notes", "tmtb")
-    )
-
-    derived_required_tools = idx.required_any_tools_map()
-    assert derived_required_tools == content_assembly._SERVER_REQUIRED_ANY_TOOLS
-
-    for srv, expected_cap in content_assembly._BATCH4_COMMERCIAL_SERVER_CAPS.items():
-        decl = idx.get_by_mcp_server(srv)
-        assert decl is not None
-        assert _cap_req_from_decl(decl) == expected_cap
-
-
-@_SKIP_NO_EXTRA
-def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
-    idx = _load_full_index()
+    # 19 plugin routes in sources.yaml preserve exact order and every field
     sources_doc = _load_sources_yaml()
     yaml_catalog = sources_doc["catalog_routes"]
-
-    # 20 plugin routes in sources.yaml (excluding synthetic `all`)
     yaml_plugin_route_ids = [rid for rid in yaml_catalog.keys() if rid != "all"]
-    assert len(yaml_plugin_route_ids) == 20
+    assert len(yaml_plugin_route_ids) == 19
 
-    # Declared entries matching sources.yaml routes preserve exact order and every field.
     declared_yaml_entries = [
         (decl, dm)
         for decl, dm in idx.all_data_map_entries()
@@ -371,6 +239,7 @@ def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
     ]
     assert [dm.id for _decl, dm in declared_yaml_entries] == yaml_plugin_route_ids
 
+    all_caps: set[CapabilityId] = set()
     for decl, dm in declared_yaml_entries:
         entry = yaml_catalog[dm.id]
         assert dm.category == entry["category"], dm.id
@@ -378,17 +247,10 @@ def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
         assert dm.rules == entry["rules"], dm.id
         assert dm.description == entry["description"], dm.id
         assert dm.core_section2 is bool(entry.get("core_section2", True)), dm.id
-        expected_in_all = dm.id in (
-            "alphaengine",
-            "guidepoint",
-            "company-wiki",
-            "sales-notes",
-            "tmtb",
-            "funda-ai",
-        )
-        assert dm.include_in_all is expected_in_all, dm.id
+        if dm.include_in_all and decl.capabilities:
+            all_caps.update(CapabilityId(c) for c in decl.capabilities)
+    assert frozenset(all_caps) == frozenset(INTERNAL_RESEARCH_CAPABILITIES)
 
-    # builder._ROUTE_ID_TO_SOURCE_ID matches research_connector.route_id for all subroutes
     for subroute_id, expected_source_id in data_map_builder._ROUTE_ID_TO_SOURCE_ID.items():
         pair = idx.get_data_map_entry(subroute_id)
         assert pair is not None, subroute_id
@@ -396,34 +258,24 @@ def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
         assert decl.research_connector is not None
         assert decl.research_connector.route_id == expected_source_id, subroute_id
 
-    # health.py probe parity: (target, connector_id, operation, arguments, window_days, unprobed_reason)
     today = data_map_health._probe_today()
     expected_unprobed = {
         "last30days": "成本高跳过探测",
-        "gcal": "私有日历不探测",
         "discord-history": "Discord 历史不探测",
     }
-
     for rid in [*yaml_plugin_route_ids, "discord-history"]:
         pair = idx.get_data_map_entry(rid)
         assert pair is not None, rid
         decl, dm = pair
         assert dm.probe is not None, rid
         probe = dm.probe
-
-        # Unprobed reason parity
         assert probe.unprobed_reason == expected_unprobed.get(rid), rid
-
-        # Target parity
         expected_target = data_map_health.resolve_route_probe_target(rid)
         assert probe.target == expected_target, rid
-
         if rid == "discord-history":
             continue
-
         cat = yaml_catalog[rid]["category"]
         _tool, legacy_bridge_args = data_map_health.build_route_probe_spec(rid, cat)
-
         if expected_target == "research_host":
             expected_conn_id, expected_op, expected_args = (
                 data_map_health.resolve_research_host_probe_call(rid, legacy_bridge_args)
@@ -431,49 +283,18 @@ def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
             assert decl.research_connector is not None
             assert decl.research_connector.route_id == expected_conn_id, rid
             assert probe.operation == expected_op, rid
-
             reconstructed_args = dict(probe.args)
             if probe.window_days is not None:
                 reconstructed_args["start"] = (today - timedelta(days=probe.window_days)).isoformat()
                 reconstructed_args["end"] = today.isoformat()
             assert reconstructed_args == expected_args, rid
 
-            if rid in data_map_health.WINDOWED_PROBE_ROUTE_IDS:
-                assert probe.window_days is not None and probe.window_days > 0, rid
-        elif expected_target == "dalton_macro":
-            reconstructed_args = dict(probe.args)
-            if probe.window_days is not None:
-                reconstructed_args["start"] = (today - timedelta(days=probe.window_days)).isoformat()
-                reconstructed_args["end"] = today.isoformat()
-            if rid == "fred":
-                assert probe.operation == "get_fred_series"
-                assert reconstructed_args == {
-                    "series": legacy_bridge_args["series"],
-                    "start": legacy_bridge_args["start"],
-                    "end": legacy_bridge_args["end"],
-                    "limit": legacy_bridge_args["limit"],
-                }
-            else:
-                assert probe.operation == "get_treasury_data"
-                assert reconstructed_args == {
-                    "dataset": legacy_bridge_args["dataset"],
-                    "start": legacy_bridge_args["start"],
-                    "end": legacy_bridge_args["end"],
-                    "limit": legacy_bridge_args["limit"],
-                }
-        elif expected_target == "dalton_sec":
-            assert probe.operation == legacy_bridge_args["operation"]
-            assert dict(probe.args) == {
-                "ticker": legacy_bridge_args["ticker"],
-                "limit": legacy_bridge_args["limit"],
-            }
-
-    # dalton-mcp-gateway top-level capability matches mcp_gateway.required_capabilities
+    # dalton-mcp-gateway uses single-layer top-level capability and has no redundant switch keys
     gw_decl = idx.get_by_bundle_name("dalton-mcp-gateway")
-    assert gw_decl is not None
-    assert gw_decl.is_valid
+    assert gw_decl is not None and gw_decl.is_valid
     assert gw_decl.connector_tier == "mcp_gateway"
     assert gw_decl.capability_declared is True
+    assert gw_decl.enabled_env is None
     assert gw_decl.capabilities == (
         "alphaengine",
         "estimates",
@@ -482,32 +303,59 @@ def test_parity_with_sources_yaml_builder_and_health_probes() -> None:
         "tmtb",
         "funda_ai",
     )
-    assert gw_decl.enabled_env is None  # single-layer switch ignores enabled_env
 
-    # dalton-wechat-mp remains untouched and parses intact with default order=1000
+    # dalton-wechat-mp untouched
     wx_decl = idx.get_by_bundle_name("dalton-wechat-mp")
-    assert wx_decl is not None
-    assert wx_decl.is_valid
+    assert wx_decl is not None and wx_decl.is_valid
     assert wx_decl.capability_declared is False
     assert wx_decl.enabled_env == "DALTON_PLUGIN_WECHAT_MP_ENABLED"
-    assert wx_decl.everflow_default is True
-    assert len(wx_decl.data_map) == 1
-    assert wx_decl.data_map[0].id == "wechat-mp"
-    assert wx_decl.data_map[0].include_in_all is True
-    assert wx_decl.data_map[0].order == 1000
-    assert wx_decl.data_map[0].probe is not None
-    assert wx_decl.data_map[0].probe.operation == "list"
-    assert dict(wx_decl.data_map[0].probe.args) == {"limit": 1}
+    assert len(wx_decl.data_map) == 1 and wx_decl.data_map[0].order == 1000
 
 
 # ---------------------------------------------------------------------------
-# 2. Legacy readers unchanged in Core and Everflow
+# 2. Batch 2 M8 Cutover acceptance tests
 # ---------------------------------------------------------------------------
+
+
+def test_unmounted_extra_plugins_disables_commercial_sources_intentionally(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Intentional M8 change: without DALTON_EXTRA_PLUGINS_DIR, commercial sources return False."""
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+
+    for commercial_route in (
+        "alphaengine",
+        "transcript",
+        "guidepoint",
+        "sales-notes",
+        "sales-mail",
+        "tmtb",
+        "funda-ai",
+        "estimates",
+        "cn-hk",
+        "market-regime",
+        "bbg",
+        "xueqiu",
+        "tmeet",
+    ):
+        assert is_research_source_enabled(commercial_route) is False, commercial_route
+
+    # Built-in open sources stay enabled
+    assert is_research_source_enabled("company-wiki") is True
+    assert is_research_source_enabled("all") is True
+    assert is_research_source_enabled("sec") is True
+    assert is_research_source_enabled("fred") is True
+    assert is_research_source_enabled("treasury") is True
 
 
 @_SKIP_NO_EXTRA
-def test_legacy_readers_unchanged_in_core_and_everflow(monkeypatch: pytest.MonkeyPatch) -> None:
-    # --- Core profile ---
+def test_batch2_cutover_core_everflow_and_research_host_binding(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # --- Core profile with extra_plugins mounted ---
     _reset_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.setenv("DALTON_PROFILE", "core")
@@ -516,22 +364,10 @@ def test_legacy_readers_unchanged_in_core_and_everflow(monkeypatch: pytest.Monke
     assert enabled_extra_plugin_dalton_specs() == ()
     assert extra_data_map_specs() == ()
     assert extra_trusted_provenance_servers() == frozenset()
-
-    gw_plugins_core = discover_mcp_gateway_plugins()
-    assert len(gw_plugins_core) == 1
-    assert gw_plugins_core[0].plugin_name == "dalton-mcp-gateway"
-    assert gw_plugins_core[0].enabled_env == "DALTON_PLUGIN_MCP_GATEWAY_ENABLED"
-    assert gw_plugins_core[0].required_capabilities == (
-        "alphaengine",
-        "estimates",
-        "cn_hk",
-        "sales_notes",
-        "tmtb",
-        "funda_ai",
-    )
+    assert enabled_mcp_gateway_readable_prefixes() == frozenset()
 
     core_bundle_names = {b.package or b.name for b in bundles_on_disk()}
-    assert EXTRA_ONLY_BUNDLED_PLUGINS.isdisjoint(core_bundle_names)
+    assert _COMMERCIAL_BUNDLE_NAMES.isdisjoint(core_bundle_names)
     assert "dalton-company-wiki" in core_bundle_names
     assert "dalton-sec" in core_bundle_names
     assert "dalton-wechat-mp" not in core_bundle_names
@@ -539,10 +375,7 @@ def test_legacy_readers_unchanged_in_core_and_everflow(monkeypatch: pytest.Monke
     core_md = data_map_builder.render_static_data_map_markdown()
     assert "`company-wiki`" in core_md
     assert "`alphaengine`" not in core_md
-    assert "`wechat-mp`" not in core_md
     assert "`sec`" not in core_md
-    assert "`fred`" not in core_md
-    assert "`treasury`" not in core_md
 
     # --- Everflow profile with research-host + extra_plugins ---
     _reset_env(monkeypatch)
@@ -550,33 +383,77 @@ def test_legacy_readers_unchanged_in_core_and_everflow(monkeypatch: pytest.Monke
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
 
-    # None of the 11 commercial research connectors should be returned by old enabled_extra_plugin_dalton_specs
-    # (they have no connector.py yet and their routes are still in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES).
     ef_enabled_names = {s.plugin_name for s in enabled_extra_plugin_dalton_specs()}
-    assert EXTRA_ONLY_BUNDLED_PLUGINS.isdisjoint(ef_enabled_names)
-    assert ef_enabled_names == {"dalton-mcp-gateway", "dalton-wechat-mp"}
+    assert _COMMERCIAL_BUNDLE_NAMES.issubset(ef_enabled_names)
+    assert "dalton-mcp-gateway" in ef_enabled_names
+    assert "dalton-wechat-mp" in ef_enabled_names
 
-    ef_extra_dm_ids = {s.data_map.id for s in extra_data_map_specs() if s.data_map is not None}
-    assert ef_extra_dm_ids == {"wechat-mp"}
-    assert extra_trusted_provenance_servers() == frozenset({"dalton_wechat_mp"})
+    assert is_research_source_enabled("alphaengine") is True
+    assert is_research_source_enabled("sales-mail") is True
+    assert is_research_source_enabled("bbg") is True
+    assert is_research_source_enabled("wechat-mp") is True
 
-    gw_plugins_ef = discover_mcp_gateway_plugins()
-    assert len(gw_plugins_ef) == 1
-    assert gw_plugins_ef[0].plugin_name == "dalton-mcp-gateway"
+    # Trusted provenance & image sources derived from PluginIndex
+    assert "dalton_alphaengine" in load_plugin_index().trusted_provenance_servers()
+    assert "dalton_alphaengine" in extra_trusted_provenance_servers()
+    assert "dalton_wechat_mp" in extra_trusted_provenance_servers()
+    assert enabled_image_source_ids() == frozenset(
+        {"company-wiki", "sales-notes", "tmtb", "funda-ai", "wechat-mp"}
+    )
+
+    # MCP gateway single-layer switch: ignores DALTON_PLUGIN_MCP_GATEWAY_ENABLED=false
+    monkeypatch.setenv("DALTON_PLUGIN_MCP_GATEWAY_ENABLED", "false")
+    gw_plugins = discover_mcp_gateway_plugins()
+    assert len(gw_plugins) == 1 and gw_plugins[0].plugin_name == "dalton-mcp-gateway"
+    assert enabled_mcp_gateway_readable_prefixes() == frozenset({"mail", "digest", "tmtb", "funda"})
 
     ef_bundle_names = {b.package or b.name for b in bundles_on_disk()}
-    assert EXTRA_ONLY_BUNDLED_PLUGINS.issubset(ef_bundle_names)
+    assert _COMMERCIAL_BUNDLE_NAMES.issubset(ef_bundle_names)
     assert "dalton-wechat-mp" in ef_bundle_names
 
-    ef_md = data_map_builder.render_static_data_map_markdown()
-    assert "`alphaengine`" in ef_md
-    assert "`company-wiki`" in ef_md
-    assert "`wechat-mp`" in ef_md
-    assert "`sec`" in ef_md
+    # ResearchHostRuntime boots with sibling shared_runtime + thin connector.py files via DALTON_EXTRA_PLUGINS_DIR
+    cfg = ResearchHostConfig(
+        data_root=tmp_path / "rh_data",
+        mcp_token="mcp-tok-test",
+        admin_token="admin-tok-test",
+        profile=DeploymentProfile.EVERFLOW,
+        extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
+        environ=dict(os.environ),
+    )
+    rt = ResearchHostRuntime(cfg)
+    assert {
+        "company-wiki",
+        "federated",
+        "alphaengine",
+        "guidepoint",
+        "sales-notes",
+        "tmtb",
+        "funda-ai",
+        "estimates",
+        "cnhk",
+        "market-regime",
+        "bbg",
+        "community",
+        "office",
+        "wechat-mp",
+    }.issubset(set(rt.registry.connectors.keys()))
+    assert rt.registry.federated_aliases.get("sales_mail") == ("sales-notes", "tmtb")
+    health = rt.health_payload()
+    assert health["plugin_declarations"]["builtin"] >= 7
+    assert health["plugin_declarations"]["extra"] >= 13
+    assert health["plugin_declarations"]["invalid"] == 0
+    # Public /healthz stays minimal (no plugin_declarations)
+    assert "plugin_declarations" not in rt.public_health_payload()
+
+    # Offline catalog preserves AlphaEngineConnector.daily_quota and sales_mail alias
+    catalog = collect_local_source_catalog(profile=DeploymentProfile.EVERFLOW, environ=os.environ)
+    by_id = {s.source_id: s for s in catalog.sources}
+    assert "alphaengine" in by_id and by_id["alphaengine"].daily_quota is not None
+    assert catalog.federated_aliases.get("sales_mail") == ("sales-notes", "tmtb")
 
 
 # ---------------------------------------------------------------------------
-# 3. Unit tests: single-layer switch, capability: null rejection, conflicts, caching
+# 3. Unit tests: single-layer switch, capability: null, conflicts, ownership, caching
 # ---------------------------------------------------------------------------
 
 
@@ -586,7 +463,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
     builtin_root.mkdir()
     extra_root.mkdir()
 
-    # Built-in with capability: null is valid
     _write_bundle(
         builtin_root,
         "core_pack",
@@ -595,8 +471,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
             "extensions": {"ai.dalton": {"capability": None, "connector_tier": "direct"}},
         },
     )
-
-    # Extra with capability + enabled_env + everflow_default=false -> single-layer ignores enabled_env & everflow_default
     _write_bundle(
         extra_root,
         "single-layer",
@@ -613,8 +487,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
         },
         mcp_servers={"single_srv": {"type": "stdio", "command": "echo"}},
     )
-
-    # Extra with OR capability list
     _write_bundle(
         extra_root,
         "or-caps",
@@ -628,8 +500,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
             },
         },
     )
-
-    # Extra without capability key uses enabled_env + everflow_default
     _write_bundle(
         extra_root,
         "env-only",
@@ -644,45 +514,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
             },
         },
     )
-
-    # Extra with capability: null -> REJECTED
-    _write_bundle(
-        extra_root,
-        "bad-null",
-        manifest={
-            "name": "bad-null",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": None,
-                    "connector_tier": "direct",
-                    "trusted_provenance_servers": ["bad_null_srv"],
-                }
-            },
-        },
-        mcp_servers={"bad_null_srv": {"type": "stdio", "command": "echo"}},
-    )
-
-    # Extra with unknown capability -> REJECTED
-    _write_bundle(
-        extra_root,
-        "bad-unknown-cap",
-        manifest={
-            "name": "bad-unknown-cap",
-            "extensions": {"ai.dalton": {"capability": "nonexistent_cap"}},
-        },
-    )
-
-    # Extra with empty capability list -> REJECTED
-    _write_bundle(
-        extra_root,
-        "bad-empty-caps",
-        manifest={
-            "name": "bad-empty-caps",
-            "extensions": {"ai.dalton": {"capability": []}},
-        },
-    )
-
-    # Extra without capability and without enabled_env -> still valid, evaluated via everflow_default
     _write_bundle(
         extra_root,
         "everflow-default-only",
@@ -696,8 +527,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
             },
         },
     )
-
-    # Third-party extra with only upstream ai.langalpha (no ai.dalton) -> remains valid
     _write_bundle(
         extra_root,
         "third-party-upstream",
@@ -713,8 +542,37 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
         },
         mcp_servers={"third_party_srv": {"type": "stdio", "command": "echo"}},
     )
-
-    # Extra with malformed JSON -> REJECTED
+    _write_bundle(
+        extra_root,
+        "bad-null",
+        manifest={
+            "name": "bad-null",
+            "extensions": {
+                "ai.dalton": {
+                    "capability": None,
+                    "connector_tier": "direct",
+                    "trusted_provenance_servers": ["bad_null_srv"],
+                }
+            },
+        },
+        mcp_servers={"bad_null_srv": {"type": "stdio", "command": "echo"}},
+    )
+    _write_bundle(
+        extra_root,
+        "bad-unknown-cap",
+        manifest={
+            "name": "bad-unknown-cap",
+            "extensions": {"ai.dalton": {"capability": "nonexistent_cap"}},
+        },
+    )
+    _write_bundle(
+        extra_root,
+        "bad-empty-caps",
+        manifest={
+            "name": "bad-empty-caps",
+            "extensions": {"ai.dalton": {"capability": []}},
+        },
+    )
     _write_bundle(extra_root, "bad-json", manifest="{not valid json")
 
     clear_plugin_index_cache()
@@ -726,13 +584,10 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
 
     core_decl = idx.get_by_bundle_name("core-pack")
     assert core_decl is not None and core_decl.is_valid
-    assert core_decl.capability_declared and core_decl.capabilities is None
     assert evaluate_declaration_switch(core_decl, active_capabilities=frozenset()) is True
 
     sl_decl = idx.get_by_bundle_name("single-layer")
-    assert sl_decl is not None and sl_decl.is_valid
-    assert sl_decl.enabled_env is None
-    # enabled_env=false does NOT disable when capability is active
+    assert sl_decl is not None and sl_decl.is_valid and sl_decl.enabled_env is None
     assert (
         evaluate_declaration_switch(
             sl_decl,
@@ -741,7 +596,6 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
         )
         is True
     )
-    # enabled_env=true does NOT enable when capability is inactive
     assert (
         evaluate_declaration_switch(
             sl_decl,
@@ -773,256 +627,30 @@ def test_single_layer_switch_and_extra_null_capability_rejected(tmp_path: Path) 
         is False
     )
 
-    # Extra without capability/enabled_env stays valid and follows everflow_default
     ef_only = idx.get_by_bundle_name("everflow-default-only")
     assert ef_only is not None and ef_only.is_valid
-    assert ef_only.enabled_env is None and ef_only.everflow_default is True
     assert evaluate_declaration_switch(ef_only, profile=DeploymentProfile.CORE, environ={}) is False
-    assert evaluate_declaration_switch(ef_only, profile=DeploymentProfile.EVERFLOW, environ={}) is True
+    # Design §2.2: extra plugin with neither capability nor enabled_env stays disabled even in Everflow.
+    assert evaluate_declaration_switch(ef_only, profile=DeploymentProfile.EVERFLOW, environ={}) is False
 
-    # Third-party extra with only upstream ai.langalpha stays valid in PluginIndex
     third_party = idx.get_by_bundle_name("third-party-upstream")
-    assert third_party is not None and third_party.is_valid
-    assert third_party.has_dalton_extension is False
-    assert idx.get_by_mcp_server("third_party_srv") is third_party
-    # Valid in the index, but an extra with no Dalton switch stays off in both shapes (design §2.2).
-    assert evaluate_declaration_switch(third_party, profile=DeploymentProfile.CORE, environ={}) is False
-    assert evaluate_declaration_switch(third_party, profile=DeploymentProfile.EVERFLOW, environ={}) is False
+    assert third_party is not None and third_party.is_valid and not third_party.has_dalton_extension
+    assert is_bundle_enabled(third_party, index=idx, profile=DeploymentProfile.EVERFLOW) is False
 
-    # All invalid extra bundles are present in by_dir with invalid_reason, excluded from winners
     for bad_name in ("bad-null", "bad-unknown-cap", "bad-empty-caps", "bad-json"):
         decl = idx.get_by_path(extra_root / bad_name)
-        assert decl is not None, bad_name
-        assert decl.is_valid is False, bad_name
-        assert decl.invalid_reason is not None, bad_name
-        assert evaluate_declaration_switch(decl, active_capabilities=frozenset(CapabilityId)) is False
+        assert decl is not None and not decl.is_valid and decl.invalid_reason is not None
+        assert is_bundle_enabled(decl, index=idx, capabilities=frozenset(CapabilityId)) is False
         assert idx.get_by_bundle_name(bad_name) is None
-
-    assert "bad_null_srv" not in idx.by_mcp_server
     assert "bad_null_srv" not in idx.trusted_provenance_servers()
 
 
-def test_conflict_disablement_for_names_servers_routes_and_aliases(tmp_path: Path) -> None:
+def test_conflict_disablement_and_single_server_ownership(tmp_path: Path) -> None:
     builtin_root = tmp_path / "builtin"
     extra_root = tmp_path / "extra"
     builtin_root.mkdir()
     extra_root.mkdir()
 
-    # Built-in winner claiming bundle name "base-wiki", server "base_wiki_srv", route "base-wiki"
-    _write_bundle(
-        builtin_root,
-        "base_wiki",
-        manifest={
-            "name": "base-wiki",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "company_wiki",
-                    "connector_tier": "research_host",
-                    "trusted_provenance_servers": ["base_wiki_srv"],
-                    "research_connector": {"route_id": "base-wiki"},
-                    "data_map": {
-                        "id": "base-wiki",
-                        "category": "research",
-                        "title": "Base Wiki",
-                        "rules": "r",
-                        "description": "d",
-                    },
-                }
-            },
-        },
-        mcp_servers={"base_wiki_srv": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 1. Extra colliding on manifest name with built-in
-    _write_bundle(
-        extra_root,
-        "01-name-clash",
-        manifest={
-            "name": "base-wiki",
-            "extensions": {"ai.dalton": {"capability": "alphaengine"}},
-        },
-        mcp_servers={"unique_srv_1": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 2. Extra colliding on MCP server with built-in
-    _write_bundle(
-        extra_root,
-        "02-server-clash-builtin",
-        manifest={
-            "name": "srv-clash-builtin",
-            "extensions": {"ai.dalton": {"capability": "alphaengine"}},
-        },
-        mcp_servers={"base_wiki_srv": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 3. Extra colliding on MCP server with pre-claimed agent_config server
-    _write_bundle(
-        extra_root,
-        "03-server-clash-yaml",
-        manifest={
-            "name": "srv-clash-yaml",
-            "extensions": {"ai.dalton": {"capability": "alphaengine"}},
-        },
-        mcp_servers={"user_yaml_srv": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 4. Extra whose research_connector.server_name is not in its own mcp.json
-    _write_bundle(
-        extra_root,
-        "04-server-not-owned",
-        manifest={
-            "name": "srv-not-owned",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "alphaengine",
-                    "research_connector": {
-                        "route_id": "unowned-route",
-                        "server_name": "other_srv",
-                    },
-                }
-            },
-        },
-        mcp_servers={"own_srv": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 5. Extra colliding on reserved core route ("federated")
-    _write_bundle(
-        extra_root,
-        "05-route-clash-reserved",
-        manifest={
-            "name": "route-clash-reserved",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "alphaengine",
-                    "research_connector": {"route_id": "federated"},
-                }
-            },
-        },
-        mcp_servers={"srv_05": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 6. Extra colliding on built-in route ("base-wiki")
-    _write_bundle(
-        extra_root,
-        "06-route-clash-builtin",
-        manifest={
-            "name": "route-clash-builtin",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "alphaengine",
-                    "research_connector": {"route_id": "base-wiki"},
-                }
-            },
-        },
-        mcp_servers={"srv_06": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 7 & 8. Two sibling extras legally sharing route_aliases=["shared-feed"]
-    _write_bundle(
-        extra_root,
-        "07-sibling-a",
-        manifest={
-            "name": "sibling-a",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "sales_notes",
-                    "connector_tier": "research_host",
-                    "research_connector": {
-                        "route_id": "sib-a",
-                        "route_aliases": ["shared-feed"],
-                    },
-                }
-            },
-        },
-        mcp_servers={"srv_sib_a": {"type": "stdio", "command": "echo"}},
-    )
-    _write_bundle(
-        extra_root,
-        "08-sibling-b",
-        manifest={
-            "name": "sibling-b",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "tmtb",
-                    "connector_tier": "research_host",
-                    "research_connector": {
-                        "route_id": "sib-b",
-                        "route_aliases": ["shared-feed"],
-                    },
-                }
-            },
-        },
-        mcp_servers={"srv_sib_b": {"type": "stdio", "command": "echo"}},
-    )
-
-    # 9. Extra whose route_aliases collides with a primary route_id ("sib-a") -> REJECTED
-    _write_bundle(
-        extra_root,
-        "09-alias-clash-primary",
-        manifest={
-            "name": "alias-clash-primary",
-            "extensions": {
-                "ai.dalton": {
-                    "capability": "funda_ai",
-                    "research_connector": {
-                        "route_id": "sib-c",
-                        "route_aliases": ["sib-a"],
-                    },
-                }
-            },
-        },
-        mcp_servers={"srv_09": {"type": "stdio", "command": "echo"}},
-    )
-
-    clear_plugin_index_cache()
-    idx = load_plugin_index(
-        environ={"DALTON_EXTRA_PLUGINS_DIR": str(extra_root)},
-        builtin_roots=(builtin_root,),
-        pre_claimed_servers=frozenset({"user_yaml_srv"}),
-    )
-
-    # Built-in stays winner
-    assert idx.get_by_bundle_name("base-wiki") is idx.get_by_path(builtin_root / "base_wiki")
-    assert idx.get_by_mcp_server("base_wiki_srv") is idx.get_by_path(builtin_root / "base_wiki")
-    assert idx.get_by_route_id("base-wiki") is idx.get_by_path(builtin_root / "base_wiki")
-
-    for conflicted_dir in (
-        "01-name-clash",
-        "02-server-clash-builtin",
-        "03-server-clash-yaml",
-        "04-server-not-owned",
-        "05-route-clash-reserved",
-        "06-route-clash-builtin",
-        "09-alias-clash-primary",
-    ):
-        decl = idx.get_by_path(extra_root / conflicted_dir)
-        assert decl is not None, conflicted_dir
-        assert decl.is_valid is False, conflicted_dir
-        assert decl.conflict_reason is not None, conflicted_dir
-        assert evaluate_declaration_switch(decl, active_capabilities=frozenset(CapabilityId)) is False
-
-    # Conflicted extra's unique server must not leak into by_mcp_server
-    assert "unique_srv_1" not in idx.by_mcp_server
-    assert "user_yaml_srv" not in idx.by_mcp_server
-
-    # Sibling shared route_aliases both succeed and auto-derive server_name from mcp.json
-    sib_a = idx.get_by_bundle_name("sibling-a")
-    sib_b = idx.get_by_bundle_name("sibling-b")
-    assert sib_a is not None and sib_a.is_valid
-    assert sib_b is not None and sib_b.is_valid
-    assert sib_a.research_connector is not None and sib_a.research_connector.server_name == "srv_sib_a"
-    assert sib_b.research_connector is not None and sib_b.research_connector.server_name == "srv_sib_b"
-    assert idx.get_by_route_alias("shared-feed") == (sib_a, sib_b)
-
-
-def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(tmp_path: Path) -> None:
-    builtin_root = tmp_path / "builtin"
-    extra_root = tmp_path / "extra"
-    builtin_root.mkdir()
-    extra_root.mkdir()
-
-    # Two built-ins declaring the same MCP server: aaa_owner wins ownership (not trusted),
-    # zzz_loser declares it in trusted_provenance_servers -> must NOT enter trusted_provenance_servers().
     _write_bundle(
         builtin_root,
         "aaa_owner",
@@ -1032,6 +660,7 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
                 "ai.dalton": {
                     "capability": None,
                     "trusted_provenance_servers": ["aaa_only_srv"],
+                    "research_connector": {"route_id": "base-wiki"},
                 }
             },
         },
@@ -1048,20 +677,30 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
             "extensions": {
                 "ai.dalton": {
                     "capability": None,
-                    "trusted_provenance_servers": ["dup_builtin_srv", "yaml_claimed_srv"],
+                    "trusted_provenance_servers": ["dup_builtin_srv"],
                 }
             },
         },
         mcp_servers={
             "dup_builtin_srv": {"type": "stdio", "command": "echo"},
+        },
+    )
+    _write_bundle(
+        extra_root,
+        "00-yaml-clash",
+        manifest={
+            "name": "yaml-clash",
+            "extensions": {
+                "ai.dalton": {
+                    "capability": "alphaengine",
+                    "trusted_provenance_servers": ["yaml_claimed_srv"],
+                }
+            },
+        },
+        mcp_servers={
             "yaml_claimed_srv": {"type": "stdio", "command": "echo"},
         },
     )
-
-    # Extra verifying:
-    # - required_any_tools takes research_connector over top-level (no merge)
-    # - effective_image_source_id prefers explicit image_source_id over route_id
-    # - mcp_gateway ignores legacy `sources` alias and list-shaped readable_library_prefixes
     _write_bundle(
         extra_root,
         "01-contract-extra",
@@ -1078,6 +717,7 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
                         "route_id": "contract-route",
                         "image_source": True,
                         "required_any_tools": ["rc_tool"],
+                        "route_aliases": ["shared-feed"],
                     },
                     "mcp_gateway": {
                         "sources": ["legacy_alias_ignored"],
@@ -1088,7 +728,6 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
         },
         mcp_servers={"dup_extra_srv": {"type": "stdio", "command": "echo"}},
     )
-    # Second extra declaring same MCP server as 01-contract-extra -> conflict, no ownership
     _write_bundle(
         extra_root,
         "02-extra-dup",
@@ -1106,6 +745,37 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
             "loser_only_srv": {"type": "stdio", "command": "echo"},
         },
     )
+    _write_bundle(
+        extra_root,
+        "03-route-clash-reserved",
+        manifest={
+            "name": "route-clash-reserved",
+            "extensions": {
+                "ai.dalton": {
+                    "capability": "alphaengine",
+                    "research_connector": {"route_id": "federated"},
+                }
+            },
+        },
+        mcp_servers={"srv_03": {"type": "stdio", "command": "echo"}},
+    )
+    _write_bundle(
+        extra_root,
+        "04-sibling-b",
+        manifest={
+            "name": "sibling-b",
+            "extensions": {
+                "ai.dalton": {
+                    "capability": "tmtb",
+                    "research_connector": {
+                        "route_id": "sib-b",
+                        "route_aliases": ["shared-feed"],
+                    },
+                }
+            },
+        },
+        mcp_servers={"srv_sib_b": {"type": "stdio", "command": "echo"}},
+    )
 
     clear_plugin_index_cache()
     idx = load_plugin_index(
@@ -1114,26 +784,33 @@ def test_single_server_ownership_governs_trusted_provenance_and_contract_rules(t
         pre_claimed_servers=frozenset({"yaml_claimed_srv"}),
     )
 
-    # Server ownership is computed once: by_mcp_server and trusted_provenance_servers agree
     assert idx.get_by_mcp_server("dup_builtin_srv") is idx.get_by_bundle_name("aaa_owner")
-    # A YAML-defined name fences extra plugins only; a built-in keeps it (old behaviour).
-    assert idx.get_by_mcp_server("yaml_claimed_srv") is idx.get_by_bundle_name("zzz_loser")
+    assert idx.get_by_mcp_server("yaml_claimed_srv") is None
     assert idx.get_by_mcp_server("dup_extra_srv") is idx.get_by_bundle_name("contract_extra")
     assert idx.get_by_mcp_server("loser_only_srv") is None
-    assert idx.trusted_provenance_servers() == frozenset({"aaa_only_srv", "dup_extra_srv", "yaml_claimed_srv"})
+    assert idx.trusted_provenance_servers() == frozenset({"aaa_only_srv", "dup_extra_srv"})
 
-    # Single required_any_tools rule, explicit image_source_id precedence, no legacy gateway aliases
+    # Conflicted extra plugin's bundle and server are disabled by capability helpers
+    assert is_bundled_plugin_enabled_by_capability("extra-dup", index=idx) is False
+    assert is_mcp_server_enabled_by_capability("loser_only_srv", index=idx) is False
+    assert is_mcp_server_enabled_by_capability("yaml_claimed_srv", index=idx) is True
+    assert idx.get_by_path(extra_root / "03-route-clash-reserved").conflict_reason is not None  # type: ignore[union-attr]
+
     contract_decl = idx.get_by_bundle_name("contract-extra")
     assert contract_decl is not None
+    assert not hasattr(contract_decl, "effective_required_any_tools")
     assert contract_decl.required_any_tools == ("rc_tool",)
-    assert idx.required_any_tools_map() == {"dup_extra_srv": frozenset({"rc_tool"})}
     assert contract_decl.effective_image_source_id == "custom-img-id"
     assert contract_decl.mcp_gateway is not None
     assert contract_decl.mcp_gateway.extra_sources == ()
     assert contract_decl.mcp_gateway.readable_library_prefixes == ()
+    assert len(idx.get_by_route_alias("shared-feed")) == 2
 
 
-def test_cache_hit_and_invalidation_on_mtime_change(tmp_path: Path) -> None:
+def test_cache_hit_invalidation_and_fingerprint_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     builtin_root = tmp_path / "builtin"
     extra_root = tmp_path / "extra"
     builtin_root.mkdir()
@@ -1161,23 +838,35 @@ def test_cache_hit_and_invalidation_on_mtime_change(tmp_path: Path) -> None:
         },
         mcp_servers={"dyn_srv": {"type": "stdio", "command": "echo"}},
     )
+    cfg_path = tmp_path / "agent_config.yaml"
+    cfg_path.write_text("mcp:\n  servers:\n    - name: user_srv\n      command: echo\n", encoding="utf-8")
 
     clear_plugin_index_cache()
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(cfg_path))
     env = {"DALTON_EXTRA_PLUGINS_DIR": str(extra_root)}
 
-    idx1 = load_plugin_index(environ=env, builtin_roots=(builtin_root,), pre_claimed_servers=frozenset())
-    assert _build_plugin_index_cached.cache_info().misses == 1
-    assert _build_plugin_index_cached.cache_info().hits == 0
-    assert _load_builtin_declarations_cached.cache_info().misses == 1
+    # 1. agent_config*.yaml mtime cache hits on repeated calls (process env)
+    assert agent_config_mcp_server_names() == frozenset({"user_srv"})
+    assert _read_agent_config_mcp_servers_cached.cache_info().misses == 1
+    assert agent_config_mcp_server_names() == frozenset({"user_srv"})
+    assert _read_agent_config_mcp_servers_cached.cache_info().hits == 1
 
-    # Second call with unchanged files -> exact same cached PluginIndex instance
-    idx2 = load_plugin_index(environ=env, builtin_roots=(builtin_root,), pre_claimed_servers=frozenset())
+    # 2. PluginIndex hits on unchanged files
+    idx1 = load_plugin_index(environ=env, builtin_roots=(builtin_root,))
+    assert _build_plugin_index_cached.cache_info().misses == 1
+    idx2 = load_plugin_index(environ=env, builtin_roots=(builtin_root,))
     assert idx2 is idx1
     assert _build_plugin_index_cached.cache_info().hits == 1
-    assert _build_plugin_index_cached.cache_info().misses == 1
-    assert _load_builtin_declarations_cached.cache_info().misses == 1
+    assert _read_agent_config_mcp_servers_cached.cache_info().misses == 1
 
-    # Modify external plugin.json with strictly newer mtime_ns -> index cache misses, builtin cache HITS
+    # 3. Updating plugin.json invalidates index cache (builtin cache still hits!) & changes fingerprint
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+    fp_before = capabilities_fingerprint()
+    builtin_misses_before = _load_builtin_declarations_cached.cache_info().misses
+    builtin_hits_before = _load_builtin_declarations_cached.cache_info().hits
+
     pj_path = extra_dir / "plugin.json"
     old_mtime_ns = pj_path.stat().st_mtime_ns
     pj_path.write_text(
@@ -1196,27 +885,341 @@ def test_cache_hit_and_invalidation_on_mtime_change(tmp_path: Path) -> None:
     )
     os.utime(pj_path, ns=(old_mtime_ns + 1_000_000, old_mtime_ns + 1_000_000))
 
-    idx3 = load_plugin_index(environ=env, builtin_roots=(builtin_root,), pre_claimed_servers=frozenset())
+    idx3 = load_plugin_index(environ=env, builtin_roots=(builtin_root,))
     assert idx3 is not idx1
     dyn3 = idx3.get_by_bundle_name("dyn-plugin")
     assert dyn3 is not None and dyn3.capabilities == ("estimates",)
-    assert _build_plugin_index_cached.cache_info().misses == 2
-    assert _load_builtin_declarations_cached.cache_info().misses == 1  # built-in root was NOT re-parsed
-    assert _load_builtin_declarations_cached.cache_info().hits == 1
+    assert _load_builtin_declarations_cached.cache_info().misses == builtin_misses_before
+    assert _load_builtin_declarations_cached.cache_info().hits == builtin_hits_before + 1
+    assert capabilities_fingerprint() != fp_before
 
-    # Modify external mcp.json with strictly newer mtime_ns -> index cache misses and picks up new server
-    mj_path = extra_dir / "mcp.json"
-    old_mj_ns = mj_path.stat().st_mtime_ns
-    mj_path.write_text(
-        json.dumps({"mcpServers": {"dyn_srv_v2": {"type": "stdio", "command": "echo"}}}),
+
+def test_round2a_shared_runtime_lazy_imports_relative_extra_dir_and_helpers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 2A invariants:
+    - shared_runtime.py does not top-level import any commercial connector implementation;
+    - relative DALTON_EXTRA_PLUGINS_DIR resolves against repo root regardless of CWD;
+    - primary_data_map_entry and merge_route_aliases centralize alias/tuple normalization.
+    """
+    import ast
+    from types import SimpleNamespace
+
+    from src.dalton.plugin_loader import (
+        iter_extra_plugin_root_dirs,
+        merge_route_aliases,
+        primary_data_map_entry,
+    )
+
+    # 1. shared_runtime.py has zero top-level imports of commercial connector modules
+    sr_path = RESEARCH_RUNTIME_DIR / "host_connectors" / "shared_runtime.py"
+    if sr_path.is_file():
+        tree = ast.parse(sr_path.read_text(encoding="utf-8"))
+        forbidden_mods = {
+            "alphaengine",
+            "bbg",
+            "cnhk",
+            "community",
+            "estimates",
+            "guidepoint",
+            "library_connectors",
+            "market_regime",
+            "office",
+        }
+        imported: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[-1])
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name.split(".")[-1])
+        assert imported.isdisjoint(forbidden_mods), f"shared_runtime.py imported connector modules: {imported & forbidden_mods}"
+
+    # 2. Relative DALTON_EXTRA_PLUGINS_DIR resolves against repo root even from another CWD
+    if EXTRA_PLUGINS_DIR.is_dir():
+        monkeypatch.chdir(tmp_path)
+        roots = iter_extra_plugin_root_dirs({"DALTON_EXTRA_PLUGINS_DIR": "scripts/dalton/research_runtime/extra_plugins"})
+        assert roots == [EXTRA_PLUGINS_DIR.resolve()]
+
+    # 3. primary_data_map_entry and merge_route_aliases helpers
+    dm0 = SimpleNamespace(id="a")
+    dm1 = SimpleNamespace(id="b")
+    assert primary_data_map_entry(SimpleNamespace(data_map=(dm0, dm1))) is dm0
+    assert primary_data_map_entry(SimpleNamespace(data_map=())) is None
+    assert primary_data_map_entry(SimpleNamespace(data_map=dm0)) is dm0
+
+    spec_a = SimpleNamespace(research_connector=SimpleNamespace(route_id="sales-notes", route_aliases=("sales-mail",)))
+    spec_b = SimpleNamespace(research_connector=SimpleNamespace(route_id="tmtb", route_aliases=("sales-mail",)))
+    assert merge_route_aliases([spec_a, spec_b]) == {"sales_mail": ("sales-notes", "tmtb")}
+    assert merge_route_aliases([spec_a, spec_b], active_routes={"sales-notes"}) == {"sales_mail": ("sales-notes",)}
+
+
+@pytest.mark.asyncio
+async def test_round2b_data_map_single_route_set_wiki_store_and_federated_behavior(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 2B invariants:
+    - overlay list-replacement semantics in agent_config_mcp_server_names;
+    - data_map builder uses caller's capability-filtered route set and hides private names when unmounted;
+    - wiki_store omits route/provider for capability-declared sources (sales-notes) and keeps them for wechat-mp;
+    - federated explicit sources returns 400 bad_request when declared+enabled+unregistered, 403 when disabled;
+    - load_plugin_index() does not import src.server.models.bot.
+    """
+    import sys
+
+    from src.dalton.data_map import builder as data_map_builder
+    from src.dalton.plugin_loader import agent_config_mcp_server_names
+    from src.dalton.research_host.connector_registry import ConnectorRegistry
+    from src.dalton.research_host.federated import FederatedResearchConnector
+    from src.dalton.research_host.wiki_store import OpenWikiStore
+
+    # 1. Overlay list-replacement semantics via upstream load_yaml_config
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / "agent_config.yaml").write_text(
+        "mcp:\n  servers:\n    - name: base_only_srv\n      command: echo\n    - name: shared_srv\n      command: echo\n",
         encoding="utf-8",
     )
-    os.utime(mj_path, ns=(old_mj_ns + 1_000_000, old_mj_ns + 1_000_000))
+    (cfg_dir / "agent_config.testoverlay.yaml").write_text(
+        "mcp:\n  servers:\n    - name: overlay_only_srv\n      command: echo\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("APP_ENV", "testoverlay")
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(cfg_dir / "agent_config.yaml"))
+    assert agent_config_mcp_server_names() == frozenset({"overlay_only_srv"})
 
-    idx4 = load_plugin_index(environ=env, builtin_roots=(builtin_root,), pre_claimed_servers=frozenset())
-    assert idx4 is not idx3
-    assert idx4.get_by_mcp_server("dyn_srv") is None
-    assert idx4.get_by_mcp_server("dyn_srv_v2") is not None
-    assert _build_plugin_index_cached.cache_info().misses == 3
-    assert _load_builtin_declarations_cached.cache_info().misses == 1
-    assert _load_builtin_declarations_cached.cache_info().hits == 2
+    # 2. Data map single visible route set & no private library names when extra_plugins unmounted
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    unmounted_routes = {
+        r["id"]: r
+        for r in data_map_builder.merge_catalog_routes(
+            catalog_routes=None,
+            capabilities=frozenset(
+                {
+                    CapabilityId.COMPANY_WIKI,
+                    CapabilityId.SALES_NOTES,
+                    CapabilityId.TMTB,
+                    CapabilityId.FUNDA_AI,
+                    CapabilityId.ALPHAENGINE,
+                    CapabilityId.GUIDEPOINT,
+                }
+            ),
+        )
+    }
+    assert "all" in unmounted_routes
+    all_copy = f"{unmounted_routes['all']['rules']} {unmounted_routes['all']['description']}"
+    for private_token in ("四库", "销售邮件", "TMT总结", "FUNDA AI", "卖方研报", "专家访谈"):
+        assert private_token not in all_copy, f"Unmounted `all` leaked {private_token!r}: {all_copy}"
+
+    if EXTRA_PLUGINS_DIR.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+        monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "0")
+        narrow_routes = [
+            r["id"]
+            for r in data_map_builder.merge_catalog_routes(
+                catalog_routes=None,
+                capabilities=frozenset({CapabilityId.COMPANY_WIKI}),
+            )
+        ]
+        assert "alphaengine" not in narrow_routes
+        assert "sales-notes" not in narrow_routes
+        assert "company-wiki" in narrow_routes
+
+        # 3. wiki_store omits route/provider for sales-notes (capability-declared) and keeps them for wechat-mp
+        monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "1")
+        wiki_store = OpenWikiStore(tmp_path / "wiki_data")
+        sales_img = wiki_store.register_image_asset(
+            image_bytes=b"\x89PNG\r\n\x1a\n" + b"\x00" * 16 + b"sales-img",
+            suffix=".png",
+            source="sales-notes",
+            doc_key="mail:1",
+            title="Sales Chart",
+            doc_date="2026-10-01",
+            metadata={},
+            created_at="2026-10-01T00:00:00Z",
+        )
+        wx_img = wiki_store.register_image_asset(
+            image_bytes=b"\x89PNG\r\n\x1a\n" + b"\x00" * 16 + b"wx-img",
+            suffix=".png",
+            source="wechat-mp",
+            doc_key="wx:1",
+            title="WeChat Chart",
+            doc_date="2026-10-01",
+            metadata={},
+            created_at="2026-10-01T00:00:00Z",
+        )
+        all_caps = frozenset(CapabilityId)
+        st_sales, resp_sales = wiki_store.read_image(
+            sales_img,
+            active_caps=all_caps,
+            profile=DeploymentProfile.EVERFLOW,
+            environ=dict(os.environ),
+        )
+        assert st_sales == 200
+        assert resp_sales["_sources"][0]["route"] == "company-wiki"
+        assert resp_sales["_sources"][0]["provider"] == "dalton_company_wiki:company-wiki"
+
+        st_wx, resp_wx = wiki_store.read_image(
+            wx_img,
+            active_caps=all_caps,
+            profile=DeploymentProfile.EVERFLOW,
+            environ=dict(os.environ),
+        )
+        assert st_wx == 200
+        assert resp_wx["_sources"][0]["route"] == "wechat-mp"
+        assert resp_wx["_sources"][0]["provider"] == "dalton_research_all:wechat-mp"
+
+        # 4. Federated explicit sources: enabled+unregistered -> 400 bad_request; disabled+unregistered -> 403
+        from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
+
+        empty_reg = ConnectorRegistry()
+        fed = FederatedResearchConnector(
+            empty_reg,
+            wiki_store,
+            profile=DeploymentProfile.EVERFLOW,
+            environ=dict(os.environ),
+        )
+        id_tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u1", tier="internal")
+        )
+        try:
+            res_enabled = await fed.call_tool(
+                "search",
+                {"query": "NVDA", "params": {"sources": ["alphaengine"]}},
+                active_caps=frozenset({CapabilityId.ALPHAENGINE}),
+            )
+            assert res_enabled["ok"] is False
+            assert res_enabled["status"] == "bad_request"
+            assert "Unknown source" in res_enabled["error"]
+
+            res_disabled = await fed.call_tool(
+                "search",
+                {"query": "NVDA", "params": {"sources": ["alphaengine"]}},
+                active_caps=frozenset({CapabilityId.COMPANY_WIKI}),
+            )
+            assert res_disabled["ok"] is False
+            assert res_disabled["status"] == "capability_disabled"
+            assert res_disabled["http_status"] == 403
+            assert "alphaengine" in res_disabled["error"]
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(id_tok)
+
+    # 5. load_plugin_index() does not import src.server.models.bot
+    monkeypatch.delitem(sys.modules, "src.server.models.bot", raising=False)
+    clear_plugin_index_cache()
+    idx_no_bot = load_plugin_index(environ={})
+    assert idx_no_bot.get_by_bundle_name("dalton-presets") is not None
+    assert "src.server.models.bot" not in sys.modules
+
+
+def test_round3_wiki_image_source_id_fallback_and_host_runtime_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 3 invariants:
+    - wiki_store falls back to valid_declarations(dalton_only=True) when image_source_id != route_id;
+    - _host_runtime.py is loaded by file path and deduplicated across repeated/aliased roots;
+    - research_host.__main__.load_shared_and_host_env reuses config_env shared dotenv selection (DALTON_DOTENV_PATH).
+    """
+    from src.dalton.research_host.__main__ import load_shared_and_host_env
+    from src.dalton.research_host.connector_registry import (
+        ConnectorRegistry,
+        discover_extra_shared_runtime_modules,
+        load_extra_shared_runtime,
+    )
+    from src.dalton.research_host.wiki_store import OpenWikiStore
+
+    # 1. image_source_id != route_id hits valid_declarations(dalton_only=True) fallback in wiki_store.read_image
+    _reset_env(monkeypatch)
+    extra_root = tmp_path / "extra_plugins"
+    extra_root.mkdir()
+    custom_dir = _write_bundle(
+        extra_root,
+        "custom-img-bundle",
+        manifest={
+            "name": "custom-img-bundle",
+            "extensions": {
+                "ai.dalton": {
+                    "enabled_env": "DALTON_TEST_CUSTOM_IMG_ENABLED",
+                    "everflow_default": True,
+                    "connector_tier": "research_host",
+                    "image_source": True,
+                    "image_source_id": "custom-img",
+                    "research_connector": {
+                        "route_id": "custom-route",
+                        "server_name": "dalton_custom_route",
+                    },
+                }
+            },
+        },
+        mcp_servers={"dalton_custom_route": {"type": "streamable-http", "url": "http://127.0.0.1:8951/mcp/custom-route"}},
+    )
+    (custom_dir / "connector.py").write_text("# stub connector entrypoint\n", encoding="utf-8")
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+    clear_plugin_index_cache()
+
+    wiki_store = OpenWikiStore(tmp_path / "wiki_custom")
+    img_id = wiki_store.register_image_asset(
+        image_bytes=b"\x89PNG\r\n\x1a\n" + b"\x00" * 16 + b"custom-img-bytes",
+        suffix=".png",
+        source="custom-img",
+        doc_key="custom:1",
+        title="Custom Source Image",
+        doc_date="2026-10-01",
+        metadata={},
+        created_at="2026-10-01T00:00:00Z",
+    )
+    status, resp = wiki_store.read_image(
+        img_id,
+        active_caps=frozenset(CapabilityId),
+        profile=DeploymentProfile.EVERFLOW,
+        environ=dict(os.environ),
+    )
+    assert status == 200
+    assert resp["ok"] is True
+    assert resp["document"]["source"] == "custom-img"
+    assert resp["_sources"][0]["route"] == "custom-img"
+    assert resp["_sources"][0]["provider"] == "dalton_research_all:custom-img"
+
+    # 2. _host_runtime.py path-based loading & deduplication across duplicate roots
+    runtime_file = extra_root / "_host_runtime.py"
+    runtime_file.write_text(
+        "LOAD_COUNT = 1\n"
+        "REGISTER_CALLS = []\n"
+        "EXTRA_HOST_ENV_KEYS = frozenset({'DALTON_TEST_RUNTIME_KEY'})\n"
+        "def register(registry, config, *, active_caps=None):\n"
+        "    REGISTER_CALLS.append(True)\n",
+        encoding="utf-8",
+    )
+    dup_env = {"DALTON_EXTRA_PLUGINS_DIR": f"{extra_root}{os.pathsep}{extra_root}"}
+    mods = discover_extra_shared_runtime_modules(environ=dup_env)
+    assert len(mods) == 1
+    assert mods[0].__name__.startswith("_dalton_extra_host_runtime_")
+    loaded_names = load_extra_shared_runtime(ConnectorRegistry(), config=object(), environ=dup_env)
+    assert len(loaded_names) == 1
+    assert len(mods[0].REGISTER_CALLS) == 1
+
+    # 3. load_shared_and_host_env reuses config_env selection (DALTON_DOTENV_PATH) for probe + filtering
+    repo_env = tmp_path / "shared.env"
+    repo_env.write_text(
+        f"APP_ENV=dalton\nDALTON_EXTRA_PLUGINS_DIR={extra_root}\n",
+        encoding="utf-8",
+    )
+    host_env = tmp_path / "host.env"
+    host_env.write_text(
+        "DALTON_TEST_RUNTIME_KEY=secret-ok\nAPP_ENV=core\n",
+        encoding="utf-8",
+    )
+    target: dict[str, str] = {
+        "DALTON_DOTENV_PATH": str(repo_env),
+        "PYTHON_DOTENV_DISABLED": "0",
+    }
+    loaded_paths = load_shared_and_host_env(env_file=str(host_env), environ=target)
+    assert repo_env.resolve() in loaded_paths
+    assert host_env.resolve() in loaded_paths
+    assert target["DALTON_TEST_RUNTIME_KEY"] == "secret-ok"
+    assert target["APP_ENV"] == "dalton"

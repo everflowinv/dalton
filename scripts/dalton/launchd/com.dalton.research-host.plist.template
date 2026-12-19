@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   LaunchAgent template for Everflow host research service `com.dalton.research-host` (127.0.0.1:8951).
-  Loads public `src.dalton.research_host` plus private Everflow connectors (`host_connectors`)
-  and shares persistent Guidepoint ownership (`handoff-journal.json`) and `.env` capability config.
+  Loads public `src.dalton.research_host` plus Everflow commercial connector plugins
+  and sibling shared runtime discovered from `DALTON_EXTRA_PLUGINS_DIR`, sharing persistent Guidepoint ownership (`handoff-journal.json`) and `.env` capability config.
 -->
 <plist version="1.0">
 <dict>
@@ -41,10 +41,10 @@
         <string>127.0.0.1</string>
         <key>DALTON_RESEARCH_HOST_PORT</key>
         <string>8951</string>
-        <key>DALTON_RESEARCH_HOST_EXTRA_MODULES</key>
-        <string>host_connectors</string>
         <key>DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH</key>
         <string>__REPO__/scripts/dalton/research_runtime</string>
+        <key>DALTON_EXTRA_PLUGINS_DIR</key>
+        <string>__REPO__/scripts/dalton/research_runtime/extra_plugins</string>
         <key>DALTON_GUIDEPOINT_OWNERSHIP_FILE</key>
         <string>__GUIDEPOINT_OWNERSHIP_FILE__</string>
         <key>GUIDEPOINT_TOKENS_FILE</key>

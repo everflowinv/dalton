@@ -459,6 +459,7 @@ def test_thesis_delta_skill_config_contract_consistency_with_wechat_mp_supplemen
                 "version": "0.1.0",
                 "extensions": {
                     "ai.dalton": {
+                        "enabled_env": "DALTON_TEST_ACME_NOTES_ENABLED",
                         "everflow_default": True,
                         "research_connector": {
                             "route_id": "acme-notes",

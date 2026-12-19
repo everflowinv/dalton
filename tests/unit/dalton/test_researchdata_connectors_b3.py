@@ -38,12 +38,8 @@ import pytest
 import yaml
 
 import src.dalton.settings as dalton_settings
-from src.dalton.capabilities import (
-    BUNDLED_PLUGIN_CAPABILITY_MAP,
-    EXTRA_ONLY_BUNDLED_PLUGINS,
-    MCP_SERVER_CAPABILITY_MAP,
-    CapabilityId,
-)
+from src.dalton.capabilities import CapabilityId
+from src.dalton.plugin_loader import load_plugin_index
 from src.dalton.content_assembly import read_assembled_text
 from src.dalton.data_map import builder as dm_builder
 from src.dalton.profile import DeploymentProfile
@@ -1264,6 +1260,9 @@ def test_provenance_allows_all_batch3_servers_and_data_map_renders_core_wiki(
             ]
         }
     )
+    extra_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_dir))
+    plugin_idx = load_plugin_index(environ={"DALTON_EXTRA_PLUGINS_DIR": str(extra_dir)})
     for srv in (
         "dalton_sec",
         "dalton_macro",
@@ -1274,7 +1273,7 @@ def test_provenance_allows_all_batch3_servers_and_data_map_renders_core_wiki(
         "dalton_tmtb",
         "dalton_funda_ai",
     ):
-        assert srv in MCP_SERVER_CAPABILITY_MAP
+        assert srv in plugin_idx.by_mcp_server
         entries = expand_declared_sources(srv, "search", body, timestamp="2026-08-10T00:00:00Z")
         assert len(entries) == 1
         assert entries[0].identifier == "doc:1"
@@ -1318,10 +1317,15 @@ def test_package_release_allowlist_and_docker_compose_core_research_host() -> No
         for p in (REPO_ROOT / "plugins").iterdir()
         if p.is_dir() and (p / "plugin.json").is_file()
     }
-    assert EXTRA_ONLY_BUNDLED_PLUGINS.isdisjoint(public_plugin_names)
+    extra_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    plugin_idx = load_plugin_index(environ={"DALTON_EXTRA_PLUGINS_DIR": str(extra_dir)})
+    extra_plugin_names = {
+        d.plugin_name for d in plugin_idx.valid_declarations(extra_only=True)
+    }
+    assert extra_plugin_names.isdisjoint(public_plugin_names)
     for pub in ("dalton-sec", "dalton-macro", "dalton-company-wiki", "dalton-research-all"):
         assert pub in public_plugin_names
-        assert pub in BUNDLED_PLUGIN_CAPABILITY_MAP
+        assert plugin_idx.get_by_bundle_name(pub) is not None
 
     compose_raw = (REPO_ROOT / "docker-compose.core.yml").read_text(encoding="utf-8")
     cleaned = compose_raw.replace("!reset ", "").replace("!override", "")
@@ -2879,6 +2883,10 @@ async def test_r6_core_isolation_error_copy_sec_yfinance_and_default_core_health
 
     # 3. Research host HTTP 500 error copy on wiki_tools & ingest_tools
     _clean_profile_env(monkeypatch, profile="everflow")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "host-adm")
     orig_client = httpx.AsyncClient
@@ -3167,8 +3175,13 @@ async def test_r7_wiki_pause_writes_shared_dotenv_interpolation_host_allowlist_a
                     mcp_token="tok-nogp-mcp",
                     admin_token="tok-nogp-adm",
                     profile=DeploymentProfile.EVERFLOW,
-                    extra_modules=["host_connectors"],
                     extra_python_paths=[str(REPO_ROOT / "scripts" / "dalton" / "research_runtime")],
+                    environ={
+                        **os.environ,
+                        "DALTON_EXTRA_PLUGINS_DIR": str(
+                            REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+                        ),
+                    },
                 ),
                 capabilities_provider=lambda: frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.SALES_NOTES}),
             )
@@ -4000,6 +4013,10 @@ async def test_bz3_discovered_tool_selection_unimportable_wrapper_health_missing
     #     (NOT legacy `researchdata_bridge`). When only legacy `researchdata` is discovered,
     #     workflow.js skips `internal-memory.md` and never instructs calling undiscovered connectors.
     _clean_profile_env(monkeypatch, profile="everflow")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
     wf_ef_legacy_only = read_assembled_text(
         wf_path,
@@ -4587,6 +4604,10 @@ async def test_r3_internal_memory_decision_forged_and_snapshot_write_failure_ref
     # 1. Everflow: strips caller-supplied fields and recomputes `internal_memory_decision`
     #    from server-side `mcp_registry` discovery (no longer bypassing via `researchdata_bridge`).
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.delenv("DALTON_CAPABILITIES", raising=False)
     monkeypatch.delenv("DALTON_CAPABILITIES_DISABLE", raising=False)
 

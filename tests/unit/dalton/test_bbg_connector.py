@@ -16,10 +16,7 @@ import pytest
 
 from src.config.core import clear_config_cache
 from src.dalton.capabilities import (
-    BUNDLED_PLUGIN_CAPABILITY_MAP,
     CAPABILITY_SPECS,
-    EXTRA_ONLY_BUNDLED_PLUGINS,
-    MCP_SERVER_CAPABILITY_MAP,
     CapabilityId,
     effective_capabilities,
     get_capabilities_payload,
@@ -99,13 +96,14 @@ def _make_host_client(
     environ: dict[str, str] | None = None,
     capabilities_provider: Any = None,
 ) -> TestClient:
+    eff_env = dict(environ or {"APP_ENV": "dalton"})
+    eff_env.setdefault("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     cfg = ResearchHostConfig(
         data_root=tmp_path,
         mcp_token=MCP_TOKEN,
         admin_token=ADMIN_TOKEN,
-        extra_modules=["host_connectors"],
         extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
-        environ=dict(environ or {"APP_ENV": "dalton"}),
+        environ=eff_env,
     )
     async def _empty_overrides() -> dict[str, bool]:
         return {}
@@ -417,6 +415,7 @@ def test_bbg_core_default_off_everflow_default_on_plugin_and_data_map(
 ) -> None:
     # 1. Core profile: CapabilityId.BBG defaults off; plugin, MCP server, and data map exclude it
     _clean_env(monkeypatch, app_env="core")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     assert has_capability(CapabilityId.BBG) is False
     assert CapabilityId.BBG not in effective_capabilities()
     assert "bbg" not in get_capabilities_payload()["capabilities"]
@@ -431,12 +430,10 @@ def test_bbg_core_default_off_everflow_default_on_plugin_and_data_map(
     #    capabilities endpoint, has_capability(BBG), data map, route checks, MCP server,
     #    and plugin all exclude `bbg`.
     _clean_env(monkeypatch, app_env="dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     assert has_capability(CapabilityId.BBG) is False
     assert CapabilityId.BBG not in effective_capabilities()
     assert "bbg" not in get_capabilities_payload()["capabilities"]
-    assert "dalton-bbg" in EXTRA_ONLY_BUNDLED_PLUGINS
-    assert BUNDLED_PLUGIN_CAPABILITY_MAP["dalton-bbg"] is CapabilityId.BBG
-    assert MCP_SERVER_CAPABILITY_MAP["dalton_bbg"] is CapabilityId.BBG
     assert is_research_source_enabled("bbg") is False
     assert is_mcp_server_enabled_by_capability("dalton_bbg") is False
     assert is_bundled_plugin_enabled_by_capability("dalton-bbg") is False
@@ -591,7 +588,8 @@ async def test_bbg_health_check_and_status_recording(
         assert http_spy.call_count == 0
     _clean_env(monkeypatch, app_env="dalton")
 
-    # 2. With DALTON_RESEARCH_HOST_URL set, `bbg` IS probed via research-host
+    # 2. With DALTON_RESEARCH_HOST_URL + DALTON_EXTRA_PLUGINS_DIR set, `bbg` IS probed via research-host
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
 
     for bad_status, warn_text in (
@@ -745,6 +743,7 @@ async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
     assert any("无有效观测值" in w for w in all_na_payload["warnings"])
 
     _clean_env(monkeypatch, app_env="dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://host.docker.internal:8951")
 
     from unittest.mock import create_autospec

@@ -115,6 +115,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import os
+
+    from src.dalton.capabilities import load_deployment_capability_env
+    from src.dalton.research_host.__main__ import ALLOWED_HOST_ENV_KEYS
+
+    host_env = (
+        str(os.environ.get("DALTON_RESEARCH_HOST_ENV_FILE") or "").strip()
+        or str(Path.home() / ".config" / "dalton" / "research-host.env")
+    )
+    merged = load_deployment_capability_env(
+        service_env_file=host_env,
+        environ=os.environ,
+        allowed_service_keys=ALLOWED_HOST_ENV_KEYS,
+    )
+    for key, val in merged.items():
+        os.environ.setdefault(key, val)
+
     parser = build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     return asyncio.run(_cli_async(args))

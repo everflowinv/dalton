@@ -137,14 +137,15 @@ def _make_host_app(
     admin_token: str = "host-admin-secret",
     environ: dict[str, str] | None = None,
 ) -> Any:
+    env_map = dict(os.environ) if environ is None else dict(environ)
+    env_map.setdefault("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
     cfg = ResearchHostConfig(
         data_root=tmp_path / "data",
         mcp_token=mcp_token,
         admin_token=admin_token,
         profile=DeploymentProfile.EVERFLOW,
-        extra_modules=["host_connectors"],
         extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
-        environ=dict(os.environ) if environ is None else dict(environ),
+        environ=env_map,
     )
     return create_app(cfg)
 

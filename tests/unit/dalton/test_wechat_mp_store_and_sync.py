@@ -1073,12 +1073,12 @@ def test_real_image_worker_entry_accepts_wechat_mp_without_research_connector(
 ) -> None:
     from PIL import Image
 
-    from src.dalton.capabilities import extra_image_source_ids, extra_research_connector_specs
+    from src.dalton.capabilities import enabled_image_source_ids, extra_research_connector_specs
 
     _enable_real_wechat_mp_plugin(monkeypatch, tmp_path)
 
     # 1. Plugin declares both image_source and research_connector
-    assert "wechat-mp" in extra_image_source_ids()
+    assert "wechat-mp" in enabled_image_source_ids()
     assert any(spec.plugin_name == "dalton-wechat-mp" for spec in extra_research_connector_specs())
 
     # 2. Enqueue a real wechat-mp image job and run the real research_images.py main() worker entrypoint

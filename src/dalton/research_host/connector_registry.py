@@ -1,8 +1,8 @@
 """Pluggable connector registry for ``dalton-research-host``.
 
 The open-source package registers only public connectors (``company-wiki`` and
-``federated``). Optional host-side connector extensions are registered externally
-via ``DALTON_RESEARCH_HOST_EXTRA_MODULES`` so the Core release package stays
+``federated``). Optional host-side connector extensions and shared runtime hooks
+are discovered from ``DALTON_EXTRA_PLUGINS_DIR`` so the Core release package stays
 self-contained and free of external host-only modules.
 """
 
@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import hashlib
-import importlib
 import importlib.util
 import inspect
 import logging
+from pathlib import Path
 import re
 import sys
 from dataclasses import dataclass, field
@@ -348,25 +348,88 @@ class ConnectorRegistry:
         self.wiki_post_ingest_hooks.append(callback)
 
 
-def load_extra_connector_modules(
+def ensure_extra_plugin_runtime_paths(
+    environ: Mapping[str, str] | None = None,
+) -> list[Path]:
+    """Ensure each sibling runtime directory beside ``DALTON_EXTRA_PLUGINS_DIR`` is on ``sys.path``."""
+    from src.dalton.plugin_loader import iter_extra_plugin_root_dirs
+
+    runtime_dirs: list[Path] = []
+    seen: set[Path] = set()
+    for extra_root in iter_extra_plugin_root_dirs(environ):
+        runtime_dir = extra_root.parent
+        if not runtime_dir.is_dir() or runtime_dir in seen:
+            continue
+        seen.add(runtime_dir)
+        runtime_dirs.append(runtime_dir)
+        runtime_str = str(runtime_dir)
+        if runtime_str not in sys.path:
+            sys.path.insert(0, runtime_str)
+    return runtime_dirs
+
+
+EXTRA_HOST_RUNTIME_FILENAME = "_host_runtime.py"
+
+
+def _extra_host_runtime_module_name(runtime_file: Path) -> str:
+    resolved = str(runtime_file.resolve())
+    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    stem = "".join(ch if ch.isalnum() else "_" for ch in runtime_file.parent.name).strip("_") or "extra"
+    return f"_dalton_extra_host_runtime_{stem}_{digest}"
+
+
+def discover_extra_shared_runtime_modules(
+    environ: Mapping[str, str] | None = None,
+) -> list[Any]:
+    """Load ``_host_runtime.py`` from each ``DALTON_EXTRA_PLUGINS_DIR`` root when present."""
+    from src.dalton.plugin_loader import iter_extra_plugin_root_dirs
+
+    ensure_extra_plugin_runtime_paths(environ)
+    modules: list[Any] = []
+    seen_files: set[Path] = set()
+    for extra_root in iter_extra_plugin_root_dirs(environ):
+        runtime_file = (extra_root / EXTRA_HOST_RUNTIME_FILENAME).resolve()
+        if not runtime_file.is_file() or runtime_file in seen_files:
+            continue
+        seen_files.add(runtime_file)
+        mod_name = _extra_host_runtime_module_name(runtime_file)
+        existing = sys.modules.get(mod_name)
+        if existing is not None:
+            modules.append(existing)
+            continue
+        spec = importlib.util.spec_from_file_location(mod_name, str(runtime_file))
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot create module spec for host runtime file: {runtime_file}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except Exception:
+            sys.modules.pop(mod_name, None)
+            raise
+        modules.append(mod)
+    return modules
+
+
+def load_extra_shared_runtime(
     registry: ConnectorRegistry,
-    module_names: list[str],
     *,
     config: Any,
     active_caps: frozenset[CapabilityId] | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """Import each module in `module_names` and invoke its `register(registry, config)` hook."""
+    """Discover and register ``_host_runtime.py`` hooks under ``DALTON_EXTRA_PLUGINS_DIR``."""
     loaded: list[str] = []
-    for raw_name in module_names:
-        mod_name = raw_name.strip()
-        if not mod_name:
+    seen_registered: set[Path | int] = set()
+    for mod in discover_extra_shared_runtime_modules(environ=environ):
+        mod_file = getattr(mod, "__file__", None)
+        dedup_key: Path | int = Path(mod_file).resolve() if mod_file else id(mod)
+        if dedup_key in seen_registered:
             continue
-        mod = importlib.import_module(mod_name)
+        seen_registered.add(dedup_key)
         register_fn = getattr(mod, "register", None)
         if not callable(register_fn):
-            raise RuntimeError(
-                f"Extra research-host connector module {mod_name!r} does not define callable register(registry, config)"
-            )
+            continue
         try:
             sig = inspect.signature(register_fn)
             accepts_caps = "active_caps" in sig.parameters
@@ -376,8 +439,9 @@ def load_extra_connector_modules(
             register_fn(registry, config, active_caps=active_caps)
         else:
             register_fn(registry, config)
+        mod_name = str(getattr(mod, "__name__", EXTRA_HOST_RUNTIME_FILENAME))
         loaded.append(mod_name)
-        logger.info("Loaded research-host connector module: %s", mod_name)
+        logger.info("Loaded research-host shared runtime module: %s", mod_name)
     return loaded
 
 
@@ -486,17 +550,36 @@ def load_extra_plugin_connectors(
 ) -> list[str]:
     """Bind ``connector.py`` -> ``register(registry, config)`` for enabled extra research plugins."""
     from src.dalton.capabilities import (
-        BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES,
         clear_extra_plugin_registration_conflicts,
         extra_research_connector_specs,
         mark_extra_plugin_registration_conflict,
     )
-    from src.dalton.plugin_loader import iter_extra_plugin_dirs
+    from src.dalton.plugin_loader import (
+        iter_extra_plugin_dirs,
+        load_plugin_index,
+        merge_route_aliases,
+    )
 
+    ensure_extra_plugin_runtime_paths(environ)
     clear_extra_plugin_registration_conflicts(iter_extra_plugin_dirs(environ))
-    reserved_routes = BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
+    index = load_plugin_index(environ=environ)
+    reserved_routes = frozenset(
+        {"all", "federated"}
+        | {
+            d.research_connector.route_id
+            for d in index.valid_declarations(builtin_only=True, dalton_only=True)
+            if d.research_connector is not None and d.research_connector.route_id
+        }
+    )
+    enabled_specs = extra_research_connector_specs(
+        capabilities=active_caps,
+        profile=profile,
+        environ=environ,
+        research_host_configured=True,
+    )
     loaded: list[str] = []
-    for spec in extra_research_connector_specs(profile=profile, environ=environ):
+    loaded_specs: list[Any] = []
+    for spec in enabled_specs:
         rc = spec.research_connector
         if rc is None or not rc.route_id or rc.route_id in reserved_routes:
             continue
@@ -554,6 +637,7 @@ def load_extra_plugin_connectors(
                 continue
             _commit_staged_registry(registry, staging)
             loaded.append(rc.route_id)
+            loaded_specs.append(spec)
             logger.info("Loaded extra plugin research-host connector: %s (%s)", rc.route_id, entry_path)
         except Exception as exc:
             _restore_sys_module(mod_name, had_prev_mod=had_prev_mod, prev_mod=prev_mod)
@@ -563,4 +647,13 @@ def load_extra_plugin_connectors(
                 rc.route_id,
                 entry_path,
             )
+
+    # Aggregate federated route_aliases once across loaded plugins so sibling plugins never collide.
+    active_fed_routes = set(registry.federated_sources) | set(registry.federated_search_legs)
+    for alias_name, members in merge_route_aliases(
+        loaded_specs, active_routes=active_fed_routes
+    ).items():
+        if alias_name not in registry.federated_aliases:
+            registry.register_federated_alias(alias_name, members)
+
     return loaded

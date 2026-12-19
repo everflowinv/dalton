@@ -5203,6 +5203,10 @@ def test_ae_capability_disabled_skips_alphaengine_cleanly(
     _patch_consensus(monkeypatch, _consensus_ok)
 
     # 3) 沙箱上传装配路径：assemble_json_text 在 Everflow 全开时原样返回，在 alphaengine 关闭时注入 sources.alphaengine=false
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     everflow_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
     no_ae_caps = everflow_caps - {CapabilityId.ALPHAENGINE}
@@ -5627,6 +5631,10 @@ def test_bullbear_config_pruning_by_connector_capabilities_and_sec_preserved(
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     everflow_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
     no_ae_caps = everflow_caps - {CapabilityId.ALPHAENGINE}
@@ -5738,6 +5746,10 @@ def test_ae_disabled_commit_preserves_covered_until_and_resumes_when_reenabled(
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     src_cfg = skill_dir / "config" / "MSFT.json"
     raw_cfg = src_cfg.read_text(encoding="utf-8")
@@ -6241,6 +6253,10 @@ def test_content_assembly_filters_disabled_bridge_routes_preserving_order(
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     all_on_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
     no_tmtb_caps = all_on_caps - {CapabilityId.TMTB}
@@ -6301,6 +6317,10 @@ def test_bridge_disabled_two_days_preserves_internal_sec_x_and_ae_resume_positio
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     src_cfg = skill_dir / "config" / "MSFT.json"
     raw_cfg = src_cfg.read_text(encoding="utf-8")
@@ -6658,6 +6678,10 @@ def test_bridge_reopen_sec_x_timeout_preserves_resume_and_fresh_bridge_off_no_fa
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     src_cfg = skill_dir / "config" / "MSFT.json"
     raw_cfg = src_cfg.read_text(encoding="utf-8")
@@ -6816,6 +6840,10 @@ def test_single_disabled_internal_route_preserves_retry_since_until_reopened(
     from src.dalton.capabilities import CapabilityId
     from src.dalton.content_assembly import assemble_json_text
 
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker"
     src_cfg = skill_dir / "config" / "MSFT.json"
     raw_cfg = src_cfg.read_text(encoding="utf-8")

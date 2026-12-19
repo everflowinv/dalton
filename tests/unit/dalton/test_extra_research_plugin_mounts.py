@@ -16,12 +16,11 @@ import pytest
 
 from src.dalton import access_tiers, plugin_loader
 from src.dalton.capabilities import (
-    BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES,
     CapabilityId,
     capabilities_fingerprint,
     effective_capabilities,
     extra_data_map_specs,
-    extra_image_source_ids,
+    enabled_image_source_ids,
     extra_internal_library_servers,
     extra_research_connector_specs,
     extra_trusted_provenance_servers,
@@ -32,7 +31,7 @@ from src.dalton.capabilities import (
 from src.dalton.content_assembly import decide_topic_research_internal_memory
 from src.dalton.data_map import builder as data_map_builder
 from src.dalton.data_map import health as data_map_health
-from src.dalton.plugin_loader import load_extra_plugin_dalton_specs
+from src.dalton.plugin_loader import load_plugin_index
 from src.dalton.profile import DeploymentProfile
 from src.dalton.provenance.declared_sources import expand_declared_sources
 from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime, create_app
@@ -273,14 +272,14 @@ class TestExtraPluginEnablementAndCapabilities:
         monkeypatch.setenv("APP_ENV", "dalton")
 
         assert not hasattr(plugin_loader, "is_extra_plugin_enabled")
-        assert load_extra_plugin_dalton_specs() == ()
+        assert load_plugin_index().valid_declarations(extra_only=True) == ()
         assert extra_trusted_provenance_servers() == frozenset()
         assert extra_internal_library_servers() == ()
         assert extra_research_connector_specs() == ()
         assert extra_data_map_specs() == ()
-        assert extra_image_source_ids() == frozenset()
+        assert enabled_image_source_ids() == frozenset()
         assert is_research_source_enabled("acme-notes") is False
-        assert "company-wiki" in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
+        assert load_plugin_index().get_by_route_id("company-wiki") is not None
 
     def test_everflow_and_core_gating_and_fingerprint(
         self,
@@ -305,7 +304,7 @@ class TestExtraPluginEnablementAndCapabilities:
 
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
 
-        specs = load_extra_plugin_dalton_specs()
+        specs = load_plugin_index().valid_declarations(extra_only=True, dalton_only=True)
         assert len(specs) == 1
         assert specs[0].plugin_name == "acme-notes"
         assert specs[0].research_connector is not None
@@ -408,21 +407,8 @@ class TestExtraPluginEnablementAndCapabilities:
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "0")
 
         # Built-in routes stay reserved regardless of extra plugin state; spoof-wiki is refused.
-        for builtin_route in (
-            "company-wiki",
-            "guidepoint",
-            "sales-notes",
-            "tmtb",
-            "funda-ai",
-            "federated",
-            "alphaengine",
-            "office",
-            "estimates",
-            "cnhk",
-            "market-regime",
-            "community",
-        ):
-            assert builtin_route in BUILTIN_RESEARCH_HOST_CONNECTOR_ROUTES
+        assert load_plugin_index().get_by_route_id("company-wiki") is not None
+        assert load_plugin_index().get_by_route_id("federated") is not None
         assert is_bundled_plugin_enabled_by_capability("spoof-wiki") is False
         assert is_mcp_server_enabled_by_capability("dalton_spoof_wiki") is False
 
@@ -474,13 +460,13 @@ class TestExtraPluginProvenanceAndContentAssembly:
         #   - its own server ("dalton_acme_notes") -> allowed
         #   - another plugin's server ("dalton_beta_notes") -> rejected (cross-plugin)
         #   - built-in server without declaring in mcp.json ("firecrawl") -> rejected
-        #   - built-in server while ALSO spoofing it in mcp.json ("yf_price") -> rejected
+        #   - built-in server without declaring in mcp.json ("yf_price") -> rejected
         _write_acme_plugin(
             extra_root,
             dir_name="a-acme-notes",
             plugin_name="acme-notes",
             server_name="dalton_acme_notes",
-            mcp_servers=["dalton_acme_notes", "yf_price"],
+            mcp_servers=["dalton_acme_notes"],
             trusted_provenance_servers=[
                 "dalton_acme_notes",
                 "dalton_beta_notes",
@@ -489,7 +475,8 @@ class TestExtraPluginProvenanceAndContentAssembly:
             ],
             enabled_env="DALTON_PLUGIN_ACME_NOTES_ENABLED",
         )
-        # Plugin B owns "dalton_beta_notes" (does not trust it) and also tries to hijack "dalton_acme_notes".
+        # Plugin B owns "dalton_beta_notes" (does not trust it) and also tries to hijack "dalton_acme_notes"
+        # in its mcp.json -> whole plugin is disabled by MCP server conflict.
         _write_acme_plugin(
             extra_root,
             dir_name="b-beta-notes",
@@ -500,8 +487,20 @@ class TestExtraPluginProvenanceAndContentAssembly:
             trusted_provenance_servers=["dalton_acme_notes"],
             enabled_env="DALTON_PLUGIN_BETA_NOTES_ENABLED",
         )
+        # Plugin C tries to spoof a built-in server ("yf_price") in mcp.json -> whole plugin is disabled.
+        _write_acme_plugin(
+            extra_root,
+            dir_name="c-spoof-notes",
+            plugin_name="spoof-notes",
+            route_id="spoof-notes",
+            server_name="dalton_spoof_notes",
+            mcp_servers=["dalton_spoof_notes", "yf_price"],
+            trusted_provenance_servers=["dalton_spoof_notes", "yf_price"],
+            enabled_env="DALTON_PLUGIN_SPOOF_NOTES_ENABLED",
+        )
         monkeypatch.setenv("APP_ENV", "core")
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+        monkeypatch.setenv("DALTON_PLUGIN_SPOOF_NOTES_ENABLED", "1")
 
         payload = json.dumps(
             {
@@ -520,14 +519,14 @@ class TestExtraPluginProvenanceAndContentAssembly:
             }
         )
 
-        # Disabled in Core by default -> rejected.
-        assert expand_declared_sources("dalton_acme_notes", "search", payload) == []
+        # Disabled in Core by default -> rejected (warnings emitted once when PluginIndex parses).
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert expand_declared_sources("dalton_acme_notes", "search", payload) == []
 
         # Enable Plugin A only -> only its own non-colliding server is trusted; spoofed/cross-plugin ignored & logged.
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
-        caplog.clear()
-        with caplog.at_level(logging.WARNING):
-            trusted = extra_trusted_provenance_servers()
+        trusted = extra_trusted_provenance_servers()
         assert trusted == frozenset({"dalton_acme_notes"})
         warn_text = "\n".join(rec.getMessage() for rec in caplog.records)
         assert "dalton_beta_notes" in warn_text
@@ -824,21 +823,21 @@ class TestExtraPluginFederatedAndImages:
         img_mod = _load_research_images_module()
         # 1. DALTON_EXTRA_PLUGINS_DIR unset -> MUST NOT scan default code_root/extra_plugins.
         assert "acme-notes" not in img_mod.allowed_sources(code_root=tmp_path)
-        assert extra_image_source_ids() == frozenset()
+        assert enabled_image_source_ids() == frozenset({"company-wiki"})
 
         # 2. DALTON_EXTRA_PLUGINS_DIR set, but plugin disabled in Core -> NOT in whitelist, ImageStore.add rejects.
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
-        assert extra_image_source_ids() == frozenset()
+        assert enabled_image_source_ids() == frozenset({"company-wiki"})
         assert "acme-notes" not in img_mod.allowed_sources(code_root=tmp_path)
         img_store = img_mod.ImageStore(tmp_path / "img_data", code_root=tmp_path)
         with pytest.raises(ValueError, match="未知来源"):
             img_store.add(b"not-checked", "acme-notes", "acme:101", "p1", {})
 
-        # 3. Enable in Core -> whitelist and extra_image_source_ids agree.
+        # 3. Enable in Core -> whitelist and enabled_image_source_ids agree.
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
-        assert extra_image_source_ids() == frozenset({"acme-notes"})
+        assert enabled_image_source_ids() == frozenset({"company-wiki", "acme-notes"})
         assert "acme-notes" in img_mod.allowed_sources(code_root=tmp_path)
-        assert "acme-notes" not in img_mod.SOURCES
+        assert not hasattr(img_mod, "SOURCES")
 
         # Seed an image row owned by `acme-notes` and verify OpenWikiStore.read_image gating + attribution.
         data_root = tmp_path / "data_root"
@@ -1215,32 +1214,35 @@ class TestResearchHostStartupBindingHTTP:
 
         caplog.clear()
         with caplog.at_level(logging.WARNING):
-            specs = load_extra_plugin_dalton_specs()
+            idx = load_plugin_index()
+            specs = [d for d in idx.declarations if not d.is_builtin]
             enabled_rc = extra_research_connector_specs()
             trusted = extra_trusted_provenance_servers()
 
         by_name = {s.plugin_name: s for s in specs}
-        assert by_name["acme-notes"].server_name_conflict is False
-        assert by_name["spoof-builtin"].server_name_conflict is True
-        assert by_name["spoof-user"].server_name_conflict is True
-        assert by_name["spoof-peer"].server_name_conflict is True
+        assert by_name["acme-notes"].conflict_reason is None
+        assert by_name["spoof-builtin"].conflict_reason is not None
+        assert by_name["spoof-user"].conflict_reason is not None
+        assert by_name["spoof-peer"].conflict_reason is not None
+        assert by_name["no-mcp-json"].conflict_reason is not None
 
-        # Legitimate plugin A remains enabled; all three colliding plugins are disabled end-to-end.
+        # Legitimate plugin A remains enabled; all colliding / non-mcp.json plugins are disabled end-to-end.
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is True
         assert is_research_source_enabled("acme-notes") is True
         for bad_name, bad_route in (
             ("spoof-builtin", "spoof-builtin"),
             ("spoof-user", "spoof-user"),
             ("spoof-peer", "spoof-peer"),
+            ("no-mcp-json", "no-mcp-json"),
         ):
             assert is_bundled_plugin_enabled_by_capability(bad_name) is False
             assert is_research_source_enabled(bad_route) is False
-        assert {s.plugin_name for s in enabled_rc} == {"acme-notes", "no-mcp-json"}
-        assert {s.data_map.id for s in extra_data_map_specs() if s.data_map is not None} == {"acme-notes", "no-mcp-json"}
-        assert "spoof-builtin" not in extra_image_source_ids()
-        assert "spoof-user" not in extra_image_source_ids()
-        assert "spoof-peer" not in extra_image_source_ids()
-        assert extra_internal_library_servers() == ("dalton_acme_notes", "workspace_only_mcp")
+        assert {s.plugin_name for s in enabled_rc} == {"acme-notes"}
+        assert {dm.id for s in extra_data_map_specs() for dm in s.data_map} == {"acme-notes"}
+        assert "spoof-builtin" not in enabled_image_source_ids()
+        assert "spoof-user" not in enabled_image_source_ids()
+        assert "spoof-peer" not in enabled_image_source_ids()
+        assert extra_internal_library_servers() == ("dalton_acme_notes",)
 
         # User's own agent_config MCP server must NOT be disabled by the spoofing plugin.
         assert is_mcp_server_enabled_by_capability("user_custom_mcp") is True
@@ -1427,9 +1429,9 @@ def register(registry: Any, config: Any) -> None:
             assert is_research_source_enabled(bad_name) is False
 
         assert {s.plugin_name for s in extra_research_connector_specs()} == {"acme-notes"}
-        assert {s.data_map.id for s in extra_data_map_specs() if s.data_map is not None} == {"acme-notes"}
+        assert {dm.id for s in extra_data_map_specs() for dm in s.data_map} == {"acme-notes"}
         assert extra_trusted_provenance_servers() == frozenset({"dalton_acme_notes"})
-        assert extra_image_source_ids() == frozenset({"acme-notes"})
+        assert enabled_image_source_ids() == frozenset({"company-wiki", "acme-notes"})
 
         from harness.config.plugins import bundled_mcp_servers
 
@@ -1891,3 +1893,18 @@ def register(registry: Any, config: Any) -> None:
                 assert "boom-notes" not in health["connectors"]
 
         asyncio.run(_exercise())
+
+
+@pytest.mark.parametrize(("dir_name", "stays_valid"), [("some_upstream", True), ("dalton_example", False)])
+def test_builtin_unreadable_manifest_keeps_upstream_servers_but_not_dalton_ones(
+    tmp_path: Path, dir_name: str, stays_valid: bool
+) -> None:
+    bundle = tmp_path / dir_name
+    bundle.mkdir()
+    (bundle / "plugin.json").write_bytes(b"\xff\xfe not json")
+    (bundle / "mcp.json").write_text(json.dumps({"mcpServers": {"srv": {"command": "x"}}}), encoding="utf-8")
+
+    decl = plugin_loader._parse_plugin_declaration(bundle, is_builtin=True, valid_caps=frozenset())
+
+    assert decl.mcp_servers == ("srv",)
+    assert (decl.invalid_reason is None) is stays_valid

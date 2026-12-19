@@ -1512,3 +1512,26 @@ class FundaAiConnector:
             )
         except Exception as exc:
             return {"ok": False, "status": "error", "error": str(exc)}
+
+
+_SHARED_MARKET_DIGEST_STORES: dict[tuple[Path, Path], MarketDigestPartitionStore] = {}
+
+
+def get_shared_market_digest_store(
+    data_root: Path | str,
+    *,
+    code_root: Path | str | None = None,
+) -> MarketDigestPartitionStore:
+    """Return a cached ``MarketDigestPartitionStore`` keyed by ``(data_root, code_root)``."""
+    resolved_data = Path(data_root).expanduser().resolve()
+    resolved_code = (
+        Path(code_root).expanduser().resolve()
+        if code_root is not None
+        else _SCRIPTS_DIR.parent.resolve()
+    )
+    key = (resolved_data, resolved_code)
+    store = _SHARED_MARKET_DIGEST_STORES.get(key)
+    if store is None:
+        store = MarketDigestPartitionStore(resolved_data, code_root=resolved_code)
+        _SHARED_MARKET_DIGEST_STORES[key] = store
+    return store

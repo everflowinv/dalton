@@ -1270,6 +1270,8 @@ async def test_external_sandbox_tools_plugins_and_data_map_hide_unreadable_sourc
     from types import SimpleNamespace
     from src.dalton import research_source_access as rsa
 
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     cache = rsa.get_backend_external_access_cache()
     cache.update_overrides({})
 
@@ -1344,6 +1346,10 @@ async def test_external_sandbox_tools_plugins_and_data_map_hide_unreadable_sourc
         }
     )
     monkeypatch.setenv("DALTON_BATCH3_CONNECTORS_ENABLED", "true")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
 
     ext_md = dm_builder.render_data_map_markdown(
         capabilities=all_caps,
@@ -1736,6 +1742,8 @@ async def test_federated_and_connector_manifests_healthz_builtin_mcp_and_empty_s
         create_autospec(mcp_reg_mod.get_global_registry, return_value=_FakeGlobalRegistry()),
     )
 
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     real_get_tier = access_tiers.get_user_tier
     monkeypatch.setattr(access_tiers, "get_user_tier", create_autospec(real_get_tier, return_value="external"))
 
@@ -1779,6 +1787,8 @@ async def test_shared_workspace_filters_tools_by_turn_member_tier_not_holder(
     from src.dalton import research_source_access as rsa
     from src.server.database import shared_workspaces
 
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     cache = rsa.get_backend_external_access_cache()
     cache.update_overrides({})
 
@@ -1947,6 +1957,8 @@ async def test_write_overrides_aborts_on_decrypt_failure_and_office_copy_mention
             environ={
                 "APP_ENV": "dalton",
                 "DALTON_PROFILE": "everflow",
+                "DALTON_RESEARCH_HOST_URL": "http://127.0.0.1:8951",
+                "DALTON_EXTRA_PLUGINS_DIR": "scripts/dalton/research_runtime/extra_plugins",
             },
             fetch_live=False,
         )
@@ -2070,13 +2082,7 @@ async def test_r5_separation_core_empty_or_core_only_everflow_parity_and_live_fa
     )
     assert core_sources_off == []
 
-    # Also when host_connectors directory is absent on disk, Everflow profile lists only core company-wiki
-    real_default_rt_dir = rsa._default_extra_connector_runtime_dir
-    monkeypatch.setattr(
-        rsa,
-        "_default_extra_connector_runtime_dir",
-        create_autospec(real_default_rt_dir, return_value=None),
-    )
+    # When DALTON_EXTRA_PLUGINS_DIR is unset, Everflow profile lists only core company-wiki
     _rev, no_runtime_sources = await rsa.list_research_sources_with_overrides(
         profile=DeploymentProfile.EVERFLOW,
         environ={
@@ -2087,15 +2093,15 @@ async def test_r5_separation_core_empty_or_core_only_everflow_parity_and_live_fa
         fetch_live=False,
     )
     assert [s.source_id for s in no_runtime_sources] == ["company-wiki"]
-    monkeypatch.setattr(rsa, "_default_extra_connector_runtime_dir", real_default_rt_dir)
 
-    # 20c. Everflow deployment: exact 12 sources + defaults + bilingual copy match previous behavior
+    # 20c. Everflow deployment with DALTON_EXTRA_PLUGINS_DIR (wechat-mp off): exact 12 sources + defaults + bilingual copy
     everflow_env = {
         "APP_ENV": "dalton",
         "DALTON_PROFILE": "everflow",
         "DALTON_RESEARCH_HOST_URL": "http://127.0.0.1:8951",
         "DALTON_BATCH3_CONNECTORS_ENABLED": "true",
-        "DALTON_EXTRA_PLUGINS_DIR": "",
+        "DALTON_EXTRA_PLUGINS_DIR": "scripts/dalton/research_runtime/extra_plugins",
+        "DALTON_PLUGIN_WECHAT_MP_ENABLED": "false",
     }
     _rev, ef_sources = await rsa.list_research_sources_with_overrides(
         profile=DeploymentProfile.EVERFLOW,
@@ -2234,7 +2240,6 @@ async def test_r5_separation_core_empty_or_core_only_everflow_parity_and_live_fa
     #      undeclared research-host MCP servers fail closed (hidden from external users).
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("APP_ENV", "core")
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_MODULES", "")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", HOST_ADMIN_TOKEN)
@@ -2392,7 +2397,8 @@ async def test_discord_history_hidden_for_external_users_without_changing_settin
             "DALTON_PROFILE": "everflow",
             "DALTON_HOST_PLATFORM": "macos",
             "DALTON_RESEARCH_HOST_URL": "http://127.0.0.1:8951",
-            "DALTON_EXTRA_PLUGINS_DIR": "",
+            "DALTON_EXTRA_PLUGINS_DIR": "scripts/dalton/research_runtime/extra_plugins",
+            "DALTON_PLUGIN_WECHAT_MP_ENABLED": "false",
         },
         fetch_live=False,
     )

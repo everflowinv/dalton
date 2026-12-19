@@ -257,11 +257,13 @@ async def probe_health(user_id: str | None = None) -> dict[str, Any]:
     this no longer calls the broker.
     """
     from src.dalton.access_tiers import is_admin_user
+    from src.dalton.plugin_loader import load_plugin_index
 
     git_sha, git_dirty = get_startup_git_info()
     caller_is_pm = bool(
         user_id and await is_admin_user(user_id, include_config_defaults=True)
     )
+    plugin_idx = load_plugin_index()
     return {
         "status": "ok",
         "git_sha": git_sha,
@@ -269,6 +271,11 @@ async def probe_health(user_id: str | None = None) -> dict[str, Any]:
         "user_id": user_id,
         "is_pm": caller_is_pm,
         "deployment": _DEPLOYMENT_MODE,
+        "plugin_declarations": {
+            "builtin": len(plugin_idx.valid_declarations(builtin_only=True)),
+            "extra": len(plugin_idx.valid_declarations(extra_only=True)),
+            "invalid": sum(1 for d in plugin_idx.declarations if not d.is_valid),
+        },
     }
 
 

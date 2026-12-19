@@ -357,9 +357,9 @@ def _info(
         logger.warning("bundled plugin: %s has no usable name", bundle.path)
         return None
     # DALTON-HOOK(standalone-core): omit capability-disabled bundles from plugin listing
-    from src.dalton.capabilities import is_bundled_plugin_enabled_by_capability
+    from src.dalton.capabilities import is_bundle_enabled
 
-    if not is_bundled_plugin_enabled_by_capability(name):
+    if not is_bundle_enabled(bundle):
         return None
     components = _components(bundle)
     shown = [c for c in components if c.name not in withheld.get(c.kind, ())]

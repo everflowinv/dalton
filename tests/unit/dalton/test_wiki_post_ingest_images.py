@@ -37,8 +37,7 @@ for _p in (str(RUNTIME_ROOT), str(RUNTIME_SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import host_connectors  # noqa: E402
-from host_connectors import wiki_images  # noqa: E402
+from host_connectors import shared_runtime, wiki_images  # noqa: E402
 import research_images  # noqa: E402
 
 
@@ -541,11 +540,11 @@ def test_host_connectors_registers_wiki_post_ingest_only_when_company_wiki_enabl
     )
 
     reg_disabled = ConnectorRegistry()
-    host_connectors.register(reg_disabled, cfg, active_caps=frozenset())
+    shared_runtime.register(reg_disabled, cfg, active_caps=frozenset())
     assert reg_disabled.wiki_post_ingest_hooks == []
 
     reg_enabled = ConnectorRegistry()
-    host_connectors.register(reg_enabled, cfg, active_caps=frozenset({CapabilityId.COMPANY_WIKI}))
+    shared_runtime.register(reg_enabled, cfg, active_caps=frozenset({CapabilityId.COMPANY_WIKI}))
     assert len(reg_enabled.wiki_post_ingest_hooks) == 1
 
 
@@ -777,10 +776,12 @@ def test_research_host_runtime_pdf_ingest_triggers_wiki_images_hook(
     cfg = ResearchHostConfig(
         data_root=tmp_path,
         code_root=RUNTIME_ROOT,
-        extra_modules=["host_connectors"],
         extra_python_paths=[str(RUNTIME_ROOT)],
         profile=DeploymentProfile.EVERFLOW,
-        environ={"APP_ENV": "dalton"},
+        environ={
+            "APP_ENV": "dalton",
+            "DALTON_EXTRA_PLUGINS_DIR": str(RUNTIME_ROOT / "extra_plugins"),
+        },
         host_env_file=host_env_file,
     )
     runtime = ResearchHostRuntime(

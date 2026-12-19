@@ -26,32 +26,54 @@ MODEL='gemini-embedding-2-preview'  # index label; rows store it, keep as is
 API_MODEL='gemini-embedding-2'
 DIMS=3072
 SCHEMA_VERSION='image-only-v1'
-SOURCES=('company-wiki','sales-notes','tmtb','funda-ai')
 MAX_BYTES=20*1024*1024
 
 
-def _extra_image_sources(code_root=None):
-    _ = code_root
-    if not os.environ.get('DALTON_EXTRA_PLUGINS_DIR', '').strip():
-        return ()
+def _load_plugin_index_for_images():
     try:
-        from src.dalton.capabilities import extra_image_source_ids
+        from src.dalton.plugin_loader import load_plugin_index
     except ImportError:
         repo_root = Path(__file__).resolve().parents[4]
-        if not (repo_root / 'src' / 'dalton' / 'capabilities.py').is_file():
-            return ()
+        if not (repo_root / 'src' / 'dalton' / 'plugin_loader.py').is_file():
+            return None
         if str(repo_root) not in sys.path:
             sys.path.insert(0, str(repo_root))
         try:
-            from src.dalton.capabilities import extra_image_source_ids
+            from src.dalton.plugin_loader import load_plugin_index
         except ImportError:
-            return ()
-    return tuple(sorted(s for s in extra_image_source_ids() if s not in SOURCES))
+            return None
+    return load_plugin_index()
+
+
+def _email_parent_image_sources():
+    idx = _load_plugin_index_for_images()
+    if idx is None:
+        return frozenset()
+    return frozenset(
+        decl.effective_image_source_id
+        for decl in idx.valid_declarations(dalton_only=True)
+        if decl.effective_image_source_id
+        and decl.research_connector is not None
+        and 'mail' in decl.research_connector.prefixes
+    )
 
 
 def allowed_sources(code_root=None):
-    extra = _extra_image_sources(code_root)
-    return SOURCES + extra if extra else SOURCES
+    _ = code_root
+    try:
+        from src.dalton.capabilities import enabled_image_source_ids
+    except ImportError:
+        repo_root = Path(__file__).resolve().parents[4]
+        if not (repo_root / 'src' / 'dalton' / 'capabilities.py').is_file():
+            return ('company-wiki',)
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        try:
+            from src.dalton.capabilities import enabled_image_source_ids
+        except ImportError:
+            return ('company-wiki',)
+    ids = enabled_image_source_ids(research_host_configured=True)
+    return tuple(sorted(ids)) if ids else ('company-wiki',)
 
 
 def now():return datetime.now(timezone.utc).isoformat()
@@ -200,7 +222,7 @@ class ImageStore:
     def metadata(self,row):
         m=json.loads(row['metadata'])
         parent=m.get('parent_document_id')
-        if not parent and row['source']=='sales-notes':
+        if not parent and row['source'] in _email_parent_image_sources():
             key=row['doc_key']
             if key not in self._parents:
                 path=self.root/'skills/market-digest/vectors.db'

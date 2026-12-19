@@ -24,10 +24,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.dalton.capabilities import (
-    BRIDGE_ROUTE_CAPABILITY_MAP,
     INTERNAL_RESEARCH_CAPABILITIES,
     CapabilityId,
+    is_bundle_enabled,
 )
+from src.dalton.plugin_loader import load_plugin_index
 from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY
 from src.dalton.research_host.connector_registry import (
     ConnectorRegistry,
@@ -129,9 +130,9 @@ class FederatedResearchConnector:
         leg = self.registry.federated_search_legs.get(source_id)
         if leg is not None:
             return leg[0]
-        req = BRIDGE_ROUTE_CAPABILITY_MAP.get(source_id)
-        if isinstance(req, CapabilityId):
-            return req
+        decl = load_plugin_index(environ=self._environ).get_by_route_id(source_id)
+        if decl is not None and decl.capability_declared and decl.capabilities and len(decl.capabilities) == 1:
+            return CapabilityId(decl.capabilities[0])
         return None
 
     def _source_prefixes(self, source_id: str) -> tuple[str, ...]:
@@ -359,16 +360,15 @@ class FederatedResearchConnector:
         )
         if not is_registered:
             return False
-        from src.dalton.capabilities import is_extra_plugin_enabled
-        from src.dalton.plugin_loader import find_extra_plugin_by_route_id
-
-        extra_spec = find_extra_plugin_by_route_id(norm_id, environ=self._environ)
-        if extra_spec is None:
+        decl = load_plugin_index(environ=self._environ).get_by_route_id(norm_id)
+        if decl is None:
             return False
-        return is_extra_plugin_enabled(
-            extra_spec,
+        return is_bundle_enabled(
+            decl,
+            capabilities=active_caps,
             profile=self._profile,
             environ=self._environ,
+            research_host_configured=True,
         )
 
     def _is_source_in_default_fanout(
@@ -381,14 +381,8 @@ class FederatedResearchConnector:
             return False
         if cap is not None:
             return True
-        from src.dalton.plugin_loader import find_extra_plugin_by_route_id
-
-        extra_spec = find_extra_plugin_by_route_id(source_id, environ=self._environ)
-        return bool(
-            extra_spec is not None
-            and extra_spec.data_map is not None
-            and extra_spec.data_map.include_in_all
-        )
+        decl = load_plugin_index(environ=self._environ).get_by_route_id(source_id)
+        return bool(decl is not None and any(dm.include_in_all for dm in decl.data_map))
 
     def _enabled_sources(self, active_caps: frozenset[CapabilityId]) -> list[str]:
         enabled: list[str] = []
@@ -939,22 +933,34 @@ class FederatedResearchConnector:
                         s_clean in self.registry.federated_sources
                         or s_clean in self.registry.federated_search_legs
                     )
-                    is_builtin = isinstance(BRIDGE_ROUTE_CAPABILITY_MAP.get(s_clean), CapabilityId)
-                    if not is_registered and not is_builtin:
-                        from src.dalton.plugin_loader import find_extra_plugin_by_route_id
-
-                        if find_extra_plugin_by_route_id(s_clean, environ=self._environ) is not None:
+                    if not is_registered:
+                        decl = load_plugin_index(environ=self._environ).get_by_route_id(s_clean)
+                        if decl is not None:
                             if not is_internal and not self._is_source_external_readable(
                                 s_clean, overrides=external_overrides
                             ):
                                 continue
-                            return {
-                                "ok": False,
-                                "status": "capability_disabled",
-                                "error_code": "capability_disabled",
-                                "http_status": 403,
-                                "error": f"Capability '{s_clean}' for requested source '{s_clean}' is disabled.",
-                            }
+                            cap = self._source_capability(s_clean)
+                            decl_enabled = (
+                                (cap in active_caps)
+                                if cap is not None
+                                else is_bundle_enabled(
+                                    decl,
+                                    capabilities=active_caps,
+                                    profile=self._profile,
+                                    environ=self._environ,
+                                    research_host_configured=True,
+                                )
+                            )
+                            if not decl_enabled:
+                                cap_label = cap.value if cap is not None else s_clean
+                                return {
+                                    "ok": False,
+                                    "status": "capability_disabled",
+                                    "error_code": "capability_disabled",
+                                    "http_status": 403,
+                                    "error": f"Capability '{cap_label}' for requested source '{s_clean}' is disabled.",
+                                }
                         return {"ok": False, "status": "bad_request", "error": f"Unknown source: {s_clean}"}
                     if not is_internal and not self._is_source_external_readable(
                         s_clean, overrides=external_overrides

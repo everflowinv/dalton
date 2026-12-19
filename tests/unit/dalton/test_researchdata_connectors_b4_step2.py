@@ -76,6 +76,7 @@ def _set_profile_env(monkeypatch: pytest.MonkeyPatch, profile: str = "everflow")
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "DALTON_DISCORD_BRIDGE_MCP_URL",
         "DALTON_DISCORD_HISTORY_MCP_URL",
+        "DALTON_EXTRA_PLUGINS_DIR",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -90,6 +91,10 @@ def _set_profile_env(monkeypatch: pytest.MonkeyPatch, profile: str = "everflow")
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(SCRIPTS_DALTON / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.setenv("DALTON_RESEARCH_HOST_BASE_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "test-host-token-redacted")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "test-admin-token-redacted")
@@ -506,8 +511,13 @@ def test_old_sandbox_reconnect_and_server_gating_everflow_and_core(
         assert cap_mod.is_mcp_server_enabled_by_capability(srv) is False
     assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is True
 
-    # 3. Core default -> all 6 commercial servers OFF
+    # 3. Core default -> all 6 commercial servers OFF when extra_plugins mounted; discord_history always OFF
     _set_profile_env(monkeypatch, "core")
+    assert cap_mod.is_mcp_server_enabled_by_capability("dalton_discord_history") is False
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(SCRIPTS_DALTON / "research_runtime" / "extra_plugins"),
+    )
     for srv in b4_servers:
         assert cap_mod.is_mcp_server_enabled_by_capability(srv) is False
 
@@ -969,6 +979,8 @@ async def test_r2_item6_alphaengine_host_workspace_bucket_rate_limit_and_timeout
 
     admin_secret = "item6-admin-secret"
     mcp_token = "item6-mcp-token"
+    # Register a custom stubbed AlphaEngineConnector directly (disable auto-discovery of extra_plugins)
+    monkeypatch.delenv("DALTON_EXTRA_PLUGINS_DIR", raising=False)
     cfg = ResearchHostConfig(
         data_root=tmp_path / "host_root",
         mcp_token=mcp_token,
@@ -1151,10 +1163,21 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
     assert kept_skill_dirs
 
     from harness.agent.middleware.skills.dalton_registry import loaded_dalton_skill_frontmatter
-    from src.dalton.capabilities import (
-        MCP_SERVER_CAPABILITY_MAP,
-        is_capability_requirement_satisfied,
+    from src.dalton.plugin_loader import evaluate_declaration_switch, load_plugin_index
+    from src.dalton.profile import DeploymentProfile
+
+    plugin_idx = load_plugin_index(
+        environ={
+            "DALTON_EXTRA_PLUGINS_DIR": str(
+                REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+            )
+        }
     )
+    server_decls = {
+        srv: decl
+        for srv, decl in plugin_idx.by_mcp_server.items()
+        if decl.has_dalton_extension and decl.capabilities
+    }
 
     non_everflow_caps = frozenset(
         cap for cap in CapabilityId if cap.value not in exclusions.EVERFLOW_ONLY_CAPABILITIES
@@ -1162,16 +1185,17 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
     everflow_only_connectors = tuple(
         sorted(
             server
-            for server, req in MCP_SERVER_CAPABILITY_MAP.items()
-            if not is_capability_requirement_satisfied(req, non_everflow_caps)
+            for server, decl in server_decls.items()
+            if not evaluate_declaration_switch(
+                decl,
+                active_capabilities=non_everflow_caps,
+                profile=DeploymentProfile.CORE,
+                environ={},
+            )
         )
     )
-    discord_history_cap = MCP_SERVER_CAPABILITY_MAP["dalton_discord_history"]
-    base_core_caps = (
-        core_caps - {discord_history_cap}
-        if isinstance(discord_history_cap, CapabilityId)
-        else core_caps
-    )
+    discord_history_decl = server_decls["dalton_discord_history"]
+    base_core_caps = core_caps - {CapabilityId(c) for c in discord_history_decl.capabilities}
 
     declared_frontmatter = loaded_dalton_skill_frontmatter(skills_root)
     doc_suffixes = {".md", ".mdx", ".txt", ".yaml", ".yml", ".json"}
@@ -1184,8 +1208,13 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
         forbidden_tokens = tuple(
             sorted(
                 server
-                for server, req in MCP_SERVER_CAPABILITY_MAP.items()
-                if not is_capability_requirement_satisfied(req, skill_allowed_caps)
+                for server, decl in server_decls.items()
+                if not evaluate_declaration_switch(
+                    decl,
+                    active_capabilities=skill_allowed_caps,
+                    profile=DeploymentProfile.CORE,
+                    environ={},
+                )
             )
         )
         for p in sorted(skill_dir.rglob("*")):

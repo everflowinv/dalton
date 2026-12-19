@@ -23,6 +23,13 @@ from harness.agent.prompts.loader import PromptLoader
 import src.tools.market_data.implementations as market_impl
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+
+
+@pytest.fixture(autouse=True)
+def _mount_extra_plugins_for_everflow_data_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    if _EXTRA_PLUGINS_DIR.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(_EXTRA_PLUGINS_DIR))
 
 FIXED_HANDOFF_ROUTES: frozenset[str] = frozenset(
     {

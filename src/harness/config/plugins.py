@@ -296,19 +296,16 @@ def bundles_on_disk() -> list[Bundle]:
     still does not move, because its caller composes it once at startup.
     """
     # DALTON-HOOK(standalone-core): exclude bundled plugins whose required capability is disabled
-    from src.dalton.capabilities import is_bundled_plugin_enabled_by_capability
+    from src.dalton.capabilities import is_bundle_enabled
+    from src.dalton.plugin_loader import load_plugin_index
 
+    plugin_index = load_plugin_index()  # DALTON-HOOK(standalone-core)
     out: list[Bundle] = []
     for path in _bundle_dirs():
+        if not is_bundle_enabled(path, index=plugin_index):  # DALTON-HOOK(standalone-core)
+            continue
         manifest, manifest_ok = _read_json(path / "plugin.json")
         manifest = manifest or {}
-        cap_key = (
-            manifest.get("name")
-            if isinstance(manifest.get("name"), str) and manifest.get("name")
-            else path.name
-        )
-        if not is_bundled_plugin_enabled_by_capability(cap_key):
-            continue
         declared, servers_ok = _read_json(path / "mcp.json")
         entries = (declared or {}).get("mcpServers")
         out.append(
@@ -789,11 +786,6 @@ def bundled_deployment_blueprints(
     export can still recognize blueprints belonging to currently disabled
     plugins without reading ``mcp.json`` transport secrets.
     """
-    from src.dalton.capabilities import (
-        is_bundled_plugin_enabled_by_capability,
-        is_mcp_server_enabled_by_capability,
-    )
-
     collected: list[BundledDeploymentBlueprint] = []
     if include_disabled:
         raw_bundles: list[Bundle] = []
@@ -815,21 +807,20 @@ def bundled_deployment_blueprints(
     else:
         raw_bundles = bundles()
 
-    for bundle in raw_bundles:
+    # DALTON-HOOK(standalone-core): filter bundles and servers once via shared PluginIndex.
+    from src.dalton.capabilities import filter_bundled_blueprint_entries
+
+    for bundle, enabled_servers in filter_bundled_blueprint_entries(  # DALTON-HOOK(standalone-core)
+        raw_bundles, include_disabled=include_disabled
+    ):
         plugin_name = (
             bundle.manifest.get("name").strip()
             if isinstance(bundle.manifest.get("name"), str)
             and bundle.manifest.get("name").strip()
             else bundle.name
         )
-        if not include_disabled and not is_bundled_plugin_enabled_by_capability(plugin_name):
-            continue
         metas = _server_metas(bundle.namespace, bundle.name)
-        for key, entry in bundle.servers.items():
-            if not isinstance(key, str) or not isinstance(entry, dict):
-                continue
-            if not include_disabled and not is_mcp_server_enabled_by_capability(key):
-                continue
+        for key, _entry in enabled_servers:
             meta = metas.get(key)
             if meta is None or not meta.deployment_blueprints:
                 continue
