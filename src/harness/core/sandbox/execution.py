@@ -35,6 +35,7 @@ from harness.core.sandbox._shared import (
     ALLOWED_SERVERS_ENV,
     EXCEPTION_FILE_ENV,
     SANDBOX_TIMEOUT,
+    TOOL_RESULTS_ENV,
     TURN_CWD_ENV,
     WORKSPACE_CONFIG_ENV,
     command_env,
@@ -282,8 +283,9 @@ def _job_env(
     (``job_outbox``) and its end's report reads back, and the call it runs
     for.
 
-    Chart snapshots go to the thread's folder rather than the job's state,
-    which is dropped when the job ends, so the agent can still read them."""
+    Chart snapshots and saved replies go to the thread's folders rather than
+    the job's state, which is dropped when the job ends, so the agent can
+    still read them."""
     env = {
         **context.env,
         "MCP_TRACE_FILE": ref.trace_path,
@@ -303,6 +305,9 @@ def _job_env(
     if context.thread_id:
         env[SNAPSHOT_DIR_ENV] = sandbox.workspace().join(
             f"{_THREADS}/{context.thread_id}/charts"
+        )
+        env[TOOL_RESULTS_ENV] = sandbox.workspace().join(
+            WorkspaceLayout.tool_results_subdir(context.thread_id)
         )
     if context.allowed_servers is not None:
         env[ALLOWED_SERVERS_ENV] = _allowed_servers_value(context.allowed_servers)

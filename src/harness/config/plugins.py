@@ -85,6 +85,7 @@ class ServerMeta(BaseModel):
     host_arguments: dict[str, str] = Field(default_factory=dict)
     audience: MCPAudience | None = None
     identity_headers: dict[str, str] = Field(default_factory=dict)
+    save_results: bool = False
 
     # DALTON-HOOK(plugin-meta-tolerant): ignore unknown keys in extensions["ai.langalpha"] server metadata so rolling deploys tolerate newer plugin.json fields, while still requiring a valid tools allowlist whenever auth is declared
     model_config = {"extra": "ignore"}
@@ -403,6 +404,7 @@ def _server(
         "host_arguments": dict(meta.host_arguments),
         "audience": meta.audience,
         "identity_headers": dict(meta.identity_headers),
+        "save_results": meta.save_results,
     }
     # DALTON-HOOK(standalone-core): delegate profile-aware connector expansion & SEC env injection to Dalton
     from src.dalton.plugin_loader import build_bundled_server_transport_kwargs

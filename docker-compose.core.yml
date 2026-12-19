@@ -422,6 +422,10 @@ services:
     profiles: ["dev-disabled"]
     ports: !reset []
 
+  # Optional Monid alternative-data adapter disabled by default (`--profile monid` opts in).
+  monid-adapter:
+    profiles: ["monid"]
+
 networks:
   core_internal:
     ipam:

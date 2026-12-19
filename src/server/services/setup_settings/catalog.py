@@ -25,6 +25,7 @@ SANDBOX_NAMESPACES = {
 }
 
 FMP_KEY = "FMP_API_KEY"
+MONID_KEY = "MONID_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,12 @@ def _build_key_specs(web_providers: Mapping[str, Any]) -> tuple[KeySpec, ...]:
         KeySpec(name=key, group="sandbox", provider=kind)
         for kind, key in SANDBOX_KEYS.items()
     )
-    base = (KeySpec(name=FMP_KEY, group="data", provider="fmp"), *web, *sandbox)
+    base = (
+        KeySpec(name=FMP_KEY, group="data", provider="fmp"),
+        KeySpec(name=MONID_KEY, group="data", provider="monid"),
+        *web,
+        *sandbox,
+    )
     # DALTON-HOOK(deployment-credentials): merge Dalton deployment credential KeySpecs before first snapshot
     from src.dalton.deployment_credentials.catalog import merge_dalton_key_specs
 

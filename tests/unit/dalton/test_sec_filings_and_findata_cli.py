@@ -322,7 +322,9 @@ async def test_sandbox_assets_syncs_and_hashes_sec_issuer_map_json(tmp_path: Pat
 
     from harness.core.sandbox import assets
 
-    sec_server = SimpleNamespace(
+    from harness.config.core import MCPServerConfig
+
+    sec_server = MCPServerConfig(
         name="dalton_sec",
         enabled=True,
         transport="stdio",

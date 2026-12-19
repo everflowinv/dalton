@@ -1150,6 +1150,7 @@ MCP_SERVER_CAPABILITY_MAP: Mapping[str, CapabilityRequirement] = MappingProxyTyp
         "x_api": CORE_CAPABILITY,
         "scrape": CORE_CAPABILITY,
         "firecrawl": CORE_CAPABILITY,
+        "monid": CORE_CAPABILITY,
     }
 )
 
@@ -1182,6 +1183,7 @@ BUNDLED_PLUGIN_CAPABILITY_MAP: Mapping[str, CapabilityRequirement] = MappingProx
         "langalpha-market-data": CORE_CAPABILITY,
         "langalpha-research": CapabilityId.UPSTREAM_RESEARCH_SKILLS,
         "langalpha-service": CORE_CAPABILITY,
+        "monid": CORE_CAPABILITY,
         "yfinance": CORE_CAPABILITY,
     }
 )

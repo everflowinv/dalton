@@ -78,6 +78,10 @@ services:
   cli:
     profiles: ["cli-disabled"]
 
+  # Optional Monid alternative-data adapter disabled by default (`--profile monid` opts in).
+  monid-adapter:
+    profiles: ["monid"]
+
   # P6b: scrapling's browser tiers (Chromium/Camoufox) fetch here instead of
   # inside the 4 GB backend container, whose ceiling a runaway crawl could hit
   # (2026-10-31: browser tree ~3.2 GiB, container 4095.96/4096 MiB) and take

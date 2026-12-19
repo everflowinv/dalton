@@ -619,7 +619,7 @@
 代码扫描中还存在以下由程序自身维护或专供自动化测试使用的变量，它们属于内部运行时契约，单列备案备查：
 
 1. **数据库内部状态标记**：`SETUP_COMPLETED`（`src/server/services/setup_settings/catalog.py:16`，仅作为 `deployment_settings` 表内的向导完成标记行，保持在 `os.environ` 导出范围之外）。
-2. **沙箱、MCP 与宿主机桥接内部子进程传递字段**：`LANGALPHA_HELPER_DIR`（sync16 上游 #915：桌面应用浏览器宿主传给命令的共享目录，Dalton 不发桌面应用）、`PTC_WORKSPACE_CONFIG`、`PTC_ALLOWED_SERVERS`、`LANGALPHA_WORKSPACE_CONFIG`、`LANGALPHA_ALLOWED_SERVERS`、`PTC_CONFIG_FILE`、`LANGALPHA_CONFIG_FILE`（sync17 上游把 `PTC_CONFIG_FILE` 改名为它，旧名设置时后端拒绝启动）、`MCP_SUPERVISOR`、`MCP_SUPERVISOR_ROOT`、`MCP_SUPERVISOR_IDLE_S`、`MCP_TRACE_FILE`、`GINLIX_TOKEN_FILE`、`LANGALPHA_DATA_TOKEN_FILE`（sync19 上游 #973：沙箱里行情客户端读取的令牌文件路径，由宿主注入）、`FUSE_LIBRARY_NAME`、`FUSE_LIBRARY_PATH`、`MFUSEPY_CHECK_OVERRIDES`、`AGENT_BROWSER_USER_AGENT`、`AGENT_BROWSER_JSON`、`AGENT_BROWSER_PROXY_BYPASS`、`CHARTKIT_RENDER_DIR`、`LANGALPHA_LOCAL_COMPUTER`、`LANGALPHA_OWNER_SECRET`、`LANGALPHA_DESKTOP_APP`、`LANGALPHA_RELOAD`、`LANGALPHA_STDIO_OWN_PYTHON`、`LANGALPHA_DATA_HOSTED_ACCESS`、`GOOGLE_GENAI_HTTP_CLIENT`、`DALTON_BACKUP_PG_DSN`（宿主机向 `compose-backup` 容器内部交接专用 DSN 覆写）；以及宿主机研究宿主（`com.dalton.research-host`）、宿主任务守护进程（`com.dalton.host-task-daemon`）与定时数据脚本在拉起子任务时内部注入的路径/上下文变量（`DALTON_RUN_ID`、`DALTON_RUN_DIR`、`DALTON_OUTBOX_FILE`、`DALTON_SECRETS_DIR`、`DALTON_OCW_*`、`DALTON_RESEARCH_*`、`DALTON_WIKI_*`、`DALTON_MARKET_DIGEST_*`、内部兼容别名 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`）。
+2. **沙箱、MCP 与宿主机桥接内部子进程传递字段**：`LANGALPHA_HELPER_DIR`（sync16 上游 #915：桌面应用浏览器宿主传给命令的共享目录，Dalton 不发桌面应用）、`PTC_WORKSPACE_CONFIG`、`PTC_ALLOWED_SERVERS`、`LANGALPHA_WORKSPACE_CONFIG`、`LANGALPHA_ALLOWED_SERVERS`、`PTC_CONFIG_FILE`、`LANGALPHA_CONFIG_FILE`（sync17 上游把 `PTC_CONFIG_FILE` 改名为它，旧名设置时后端拒绝启动）、`MCP_SUPERVISOR`、`MCP_SUPERVISOR_ROOT`、`MCP_SUPERVISOR_IDLE_S`、`MCP_TRACE_FILE`、`GINLIX_TOKEN_FILE`、`LANGALPHA_DATA_TOKEN_FILE`（sync19 上游 #973：沙箱里行情客户端读取的令牌文件路径，由宿主注入）、`LANGALPHA_TOOL_RESULTS_DIR`（sync26 上游：沙箱里工具结果副本的保存目录，由宿主注入）、`FUSE_LIBRARY_NAME`、`FUSE_LIBRARY_PATH`、`MFUSEPY_CHECK_OVERRIDES`、`AGENT_BROWSER_USER_AGENT`、`AGENT_BROWSER_JSON`、`AGENT_BROWSER_PROXY_BYPASS`、`CHARTKIT_RENDER_DIR`、`LANGALPHA_LOCAL_COMPUTER`、`LANGALPHA_OWNER_SECRET`、`LANGALPHA_DESKTOP_APP`、`LANGALPHA_RELOAD`、`LANGALPHA_STDIO_OWN_PYTHON`、`LANGALPHA_DATA_HOSTED_ACCESS`、`GOOGLE_GENAI_HTTP_CLIENT`、`DALTON_BACKUP_PG_DSN`（宿主机向 `compose-backup` 容器内部交接专用 DSN 覆写）；以及宿主机研究宿主（`com.dalton.research-host`）、宿主任务守护进程（`com.dalton.host-task-daemon`）与定时数据脚本在拉起子任务时内部注入的路径/上下文变量（`DALTON_RUN_ID`、`DALTON_RUN_DIR`、`DALTON_OUTBOX_FILE`、`DALTON_SECRETS_DIR`、`DALTON_OCW_*`、`DALTON_RESEARCH_*`、`DALTON_WIKI_*`、`DALTON_MARKET_DIGEST_*`、内部兼容别名 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`）。
 3. **沙箱镜像配方构建常量与本机多工作树调试路径**：`Dockerfile.sandbox` 内部构建版本锁（`NODE_VERSION`、`PLAYWRIGHT_VERSION`、`PLAYWRIGHT_BROWSERS_PATH`（sync24 上游 #1046：浏览器安装检查读取的 Playwright 浏览器缓存目录，由沙箱镜像设置）、`AGENT_BROWSER_VERSION`、`AGENT_BROWSER_SHA256_*`、`SANDBOX_CPUS`）及本机并行调试 `.env` 路径钩子（`DALTON_DOTENV_PATH`、`DALTON_REPO_ENV_FILE`）。
 4. **测试与 CI（持续集成）专用超时及故障注入钩子**：`PYTEST_CURRENT_TEST`、`CODE_RUN_SLOT_TTL`、`CODE_RUN_QUEUE_TIMEOUT`、`BURST_COUNTER_TTL`、`WSFILES_TEST_PAUSE_*`、`DALTON_ASR_FAKE_*`、`DALTON_BRIDGE_TEST_*`、`FAKE_LLM_*`、`E2E_*`、`PERF_*`、`KTP_*`——仅在 `pytest` 或 Playwright 测试夹具中注入。
 5. **改名前的旧配置名（启动期严格冲突校验）**：`EGRESS_RELAY_BASE_URL`（现名 `SERVER_SANDBOX_URL`，见 §1 表）。后端启动时把旧名的值当作新名使用并记录弃用警告，新旧两名同时设置且值不同时拒绝启动；`scripts/standalone/init.sh` 先尝试改名迁移，迁移跳过而旧名仍有值时，不写入新名的默认值。
@@ -630,7 +630,7 @@
 
 ---
 
-### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 259 项）
+### 1.7 脚本覆写变量与 D6 合入增量变量归档账本（第 4 批步骤 4b 对账，共 262 项）
 
 针对 §7 复核项 2 与静态对账单测 `tests/unit/dalton/test_deployment_credentials_env_inventory.py` 中的待复核集合，本节完成全仓 `scripts/standalone/*.sh`、`scripts/standalone/*.py`、`scripts/dalton/ops/**/*.sh`、`scripts/dalton/ops/prod/export_ops_status.py`、`src/` 增量代码、渠道网关 `integrations/dalton-channel-gateway/src/` 及插件 `mcp.json` 的逐项清点归档（本节独立列于 §1.6 之后，使基线表 §1.2–§1.5 的 463 项与单测保持一致，静态单测正式计数为 259 项〔§1.7.2 186 项 + §1.7.3 73 项〕，与基线 453 项合计 712 项）。
 
@@ -655,7 +655,7 @@
    - 宿主数据任务守护进程的发布管理（`prod/deploy_main.sh --bridge`，守护进程已加载时生效）：`DALTON_HOST_TASK_DAEMON_ENV_FILE`、`DALTON_HOST_TASK_DAEMON_PLIST_FILE`、`DALTON_HOST_TASK_DAEMON_PORT`（默认 `8952`）、`DALTON_HOST_TASK_DAEMON_DRAIN_TIMEOUT`（默认 `60` 秒）、`DALTON_HOST_TASK_DAEMON_WAIT_TIMEOUT`（默认 `30` 秒）、`DALTON_HOST_TASK_DAEMON_POLL_INTERVAL`（默认 `1` 秒）。
    - 部署前等待进行中的研究任务（`prod/deploy_main.sh`：重启宿主机服务之前等待运行中的定时任务，进入后端排空之前等待长时间研究对话；`--no-wait-long-tasks` 跳过，用于紧急部署）：`DALTON_DRAIN_LONG_TASK_MIN`（默认 `30` 分钟，对话当前工作已运行超过该时长且子智能体仍在活动时先等待）、`DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN`（默认 `60` 分钟，每处等待的上限，到时照常继续）。
 
-#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 73 项）
+#### 1.7.3 r7 之后合入 `src/`、网关与 `plugins/` 的增量环境变量定类表（共 76 项）
 
 | 归档子表 | 变量名清单 | 代码读取位置与归档理由 |
 |---|---|---|
@@ -684,6 +684,7 @@
 | **A2**（+1，上游 sync21 内部服务令牌轮换） | `INTERNAL_SERVICE_ROLLOVER_TOKEN` | `src/server/utils/api.py`、`src/server/app/threads/_deps.py`、`.env.example`：上游轮换 `INTERNAL_SERVICE_TOKEN` 过渡期接受的第二个内部服务令牌（已列入 `SERVER_ONLY_CREDENTIAL_ENV_NAMES` 防沙箱注入；Dalton 登录形态暂不启用） |
 | **A6**（+2，上游 sync23 SSH 预置发行包） | `SSH_RELEASE_DIR`、`SSH_RELEASE_MIRROR` | `src/config/ssh_release.py`：运维预置 Linux SSH 计算机运行时与 helper 发行清单目录及公共 HTTPS 镜像基址（未配置时不启用预置发行包） |
 | **A6**（+1，上游 sync23 侧聊滚动升级保护） | `SIDE_CHAT_CREATION_ENABLED` | `src/config/env.py`、`src/server/app/threads/fork.py`：滚动升级期间在旧工作进程排空前暂停新建 `/btw` 侧聊的开关（默认 `true`，仅升级期运维临时设 `false`） |
+| **B4**（+3，上游 sync26 Monid 替代数据，默认关闭） | `MONID_API_KEY`、`MONID_API_BASE_URL`、`MONID_ADAPTER_LISTEN` | `src/config/env.py`、`src/server/monid_adapter/server.py`、`plugins/monid/mcp.json`、`.env.example`：Monid 按次付费替代数据服务的密钥、服务地址（缺省 `https://api.monid.ai`）与本机适配器监听地址（缺省 `127.0.0.1:7782`）；适配器容器挂在 compose profile `monid` 后面，默认不启动 |
 
 ---
 
