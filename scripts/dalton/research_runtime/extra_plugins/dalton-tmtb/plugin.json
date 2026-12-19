@@ -14,6 +14,34 @@
           "instruction": "Use `search(query=..., start=..., end=..., limit=...)`, `list(...)`, and `read(document='tmtb:<id>')` for TMTB tech commentary."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "tmtb",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_tmtb"],
+      "image_source": true,
+      "image_source_id": "tmtb",
+      "research_connector": {
+        "route_id": "tmtb",
+        "role": "internal_library",
+        "prefixes": ["tmtb"],
+        "image_source": true,
+        "route_aliases": ["sales-mail"],
+        "required_any_tools": ["search", "list", "read"]
+      },
+      "data_map": {
+        "id": "tmtb",
+        "category": "research",
+        "title": "TMT总结",
+        "rules": "转述与原件计同源",
+        "description": "TMT收盘总结与盘前盘后复盘，查科技股涨跌原因。",
+        "include_in_all": true,
+        "order": 60,
+        "probe": {
+          "operation": "list",
+          "args": { "limit": 3 }
+        }
+      }
     }
   }
 }

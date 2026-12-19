@@ -14,6 +14,35 @@
           "instruction": "Use `search(query=..., start=..., end=..., limit=...)`, `list(...)`, and `read(document='mail:<id>'|'digest:<id>')` for sell-side trading desk notes and daily digests."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "sales_notes",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_sales_notes"],
+      "image_source": true,
+      "image_source_id": "sales-notes",
+      "research_connector": {
+        "route_id": "sales-notes",
+        "role": "internal_library",
+        "prefixes": ["mail", "digest"],
+        "image_source": true,
+        "route_aliases": ["sales-mail"],
+        "required_any_tools": ["search", "list", "read"]
+      },
+      "data_map": {
+        "id": "sales-notes",
+        "category": "research",
+        "title": "销售邮件",
+        "rules": "raw独立源/digest线索",
+        "description": "交易台反馈、bogey/whisper与早报，查催化与资金。",
+        "include_in_all": true,
+        "order": 50,
+        "probe": {
+          "operation": "search",
+          "args": { "query": "NVDA", "limit": 3 },
+          "window_days": 30
+        }
+      }
     }
   }
 }

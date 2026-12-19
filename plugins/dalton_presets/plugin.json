@@ -7,6 +7,8 @@
   "license": "Proprietary",
   "extensions": {
     "ai.dalton": {
+      "capability": null,
+      "connector_tier": "direct",
       "bot_presets": [
         {
           "id": "research-director",

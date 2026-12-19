@@ -7,6 +7,14 @@
   "license": "Proprietary",
   "extensions": {
     "ai.dalton": {
+      "capability": [
+        "alphaengine",
+        "estimates",
+        "cn_hk",
+        "sales_notes",
+        "tmtb",
+        "funda_ai"
+      ],
       "enabled_env": "DALTON_PLUGIN_MCP_GATEWAY_ENABLED",
       "connector_tier": "mcp_gateway",
       "everflow_default": true,

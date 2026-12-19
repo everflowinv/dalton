@@ -14,6 +14,33 @@
           "instruction": "Use `search(query=..., start=..., end=..., limit=...)`, `list(...)`, and `read(document='funda:<id>')` for FUNDA AI research articles."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "funda_ai",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_funda_ai"],
+      "image_source": true,
+      "image_source_id": "funda-ai",
+      "research_connector": {
+        "route_id": "funda-ai",
+        "role": "internal_library",
+        "prefixes": ["funda"],
+        "image_source": true,
+        "required_any_tools": ["search", "list", "read"]
+      },
+      "data_map": {
+        "id": "funda-ai",
+        "category": "research",
+        "title": "FUNDA AI",
+        "rules": "先search再read",
+        "description": "FUNDA AI拆解与高频图，查AI算力与科技跟踪。",
+        "include_in_all": true,
+        "order": 70,
+        "probe": {
+          "operation": "list",
+          "args": { "limit": 3 }
+        }
+      }
     }
   }
 }
