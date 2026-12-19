@@ -1278,9 +1278,9 @@ async def _handle_send_message(
         if is_tail_turn:
             extra_cfg["tail_turn_no_new_work"] = True
     # DALTON-HOOK(account-defaults)
-    from src.dalton.turn_origin import apply_turn_sender_token
+    from src.dalton.turn_origin import apply_turn_origin_tags
 
-    extra_cfg = apply_turn_sender_token(run_meta, extra_cfg, principal, request)
+    extra_cfg = apply_turn_origin_tags(run_meta, extra_cfg, principal, request, raw_request)
 
     setup_over = asyncio.Event()
     gen = astream_agent_workflow(

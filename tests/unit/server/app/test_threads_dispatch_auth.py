@@ -585,7 +585,9 @@ async def test_the_run_a_report_back_sends_for_reaches_only_a_service_turns_conf
     else:
         assert seen["request"].automation_delivery is None
         assert seen["request"].automation_earlier_runs is None
-        assert seen["extra_configurable"] is None
+        from src.dalton.turn_origin import WEB_SESSION_TURN_KEY  # DALTON-HOOK(data-task-overrides)
+
+        assert not set(seen["extra_configurable"] or {}) - {WEB_SESSION_TURN_KEY}  # DALTON-HOOK(data-task-overrides)
 
 
 @pytest.mark.asyncio

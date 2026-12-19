@@ -78,11 +78,11 @@ class NewSources(unittest.TestCase):
         self.assertEqual(cli.window_result(rs,NOW-86400,1,{})['totals']['tokens'],0)
     def test_tiers_use_response_context_not_aggregate_context(self):
         rates={('p','m'):dict(input=1,cacheWrite=0,cacheRead=.1,output=2,tiers=[dict(input=3,cacheWrite=0,cacheRead=.3,output=4,**{'from':100})])}
-        self.assertAlmostEqual(cli.cost_of(rates,'p','m',(100,0,0,2),{'unit':'model-response'}),.000308)
-        self.assertAlmostEqual(cli.cost_of(rates,'p','m',(120,0,0,4),{'unit':'gateway-request','billing_parts':[[60,0,0,2],[60,0,0,2]]}),.000128)
+        self.assertAlmostEqual(cli.resolve_record_cost(None,rates,'p','m',(100,0,0,2),{'unit':'model-response'})[0],.000308)
+        self.assertAlmostEqual(cli.resolve_record_cost(None,rates,'p','m',(120,0,0,4),{'unit':'gateway-request','billing_parts':[[60,0,0,2],[60,0,0,2]]})[0],.000128)
     def test_manual_and_gateway_price_isolation_for_anthropic_via_agy(self):
         prices={('claude-cli-gateway','claude-opus-5-5'):dict(input=1,cacheWrite=0,cacheRead=0,output=1)}
-        self.assertIsNone(cli.cost_of(prices,'antigravity-cli-gateway','claude-opus-5-5',(100,0,0,1)))
+        self.assertIsNone(cli.resolve_record_cost(None,prices,'antigravity-cli-gateway','claude-opus-5-5',(100,0,0,1))[0])
     def test_old_ledger_is_upgraded_without_accumulating_new_observations(self):
         p=self.p/'ledger.db';e=self.e();e.put('agy','r',NOW-10,'antigravity-cli-gateway','agy-enum-1318','s',(10,0,0,2),conversation='c',enum=1318);s.persist(e,p)
         e=self.e();e.put('agy','r',NOW-10,'antigravity-cli-gateway','gemini-3.8-flash','s',(10,0,0,2),conversation='c',enum=1318);s.persist(e,p);s.persist(e,p)

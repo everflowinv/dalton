@@ -800,6 +800,13 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
     ]
 
     price_catalog = dict(raw_data.get("price_catalog") or {})
+    raw_override_models = expected.get("override_models") if expected else None
+    override_models = (
+        sorted({str(m).strip() for m in raw_override_models if str(m).strip()})
+        if isinstance(raw_override_models, list)
+        else []
+    )
+    override_warning = str(price_catalog.get("override_warning") or "").strip() or None
 
     return {
         "days": window["days"],
@@ -821,6 +828,8 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
         "dalton_prod": dalton_prod,
         "collector_status": inspect_collector_status(raw_data),
         "price_catalog": price_catalog,
+        "override_models": override_models,
+        "override_warning": override_warning,
         "estimated_split_records": estimated_split_records,
         "time_estimated_records": expected.get("request_start_time_records", 0) if expected else 0,
         "tier_context_unknown_records": expected.get("tier_context_unknown_records", 0) if expected else 0,
@@ -1346,6 +1355,14 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         "**覆盖与价格表说明**",
         f"· 价格表日期：{catalog_date}（来源：`references/prices.json`）；成本按每条记录的时间选择生效价格估算。",
     ]
+    override_models = stats.get("override_models") or []
+    if override_models:
+        override_rel = str(price_catalog.get("override_rel_path") or "").strip()
+        src_note = f"`{override_rel}`" if override_rel else "参数覆盖层"
+        notes.append(f"· 覆盖层命中模型：{', '.join(override_models)}（来源：{src_note}）。")
+    override_warning = stats.get("override_warning")
+    if override_warning:
+        notes.append(f"· ⚠️ 价格覆盖文件异常，已回退自带价格表：{override_warning}")
     for en in eff_notes:
         notes.append(f"· 价格生效说明：{en}")
     notes.extend([

@@ -108,6 +108,23 @@ class MailAttachmentsDecl(BaseModel):
         return self
 
 
+class OverrideAssetDecl(BaseModel):
+    """One parameter override asset declared on a data task (key + plugin validator)."""
+
+    asset_key: str = Field(min_length=1)
+    validator: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _strip_non_empty(self) -> OverrideAssetDecl:
+        self.asset_key = self.asset_key.strip()
+        self.validator = self.validator.strip()
+        if not self.asset_key:
+            raise ValueError("asset_key must not be blank")
+        if not self.validator:
+            raise ValueError("validator must not be blank")
+        return self
+
+
 class DataTaskManifestEntry(BaseModel):
     """Single deterministic data task definition loaded from ``manifest.yaml``."""
 
@@ -164,6 +181,8 @@ class DataTaskManifestEntry(BaseModel):
     outbox_contract: OutboxContractDecl | None = None
     # Read-only mail attachments prefetched into ``$DALTON_RUN_DIR/mail/`` before host dispatch.
     mail_attachments: MailAttachmentsDecl | None = None
+    # Parameter override assets editable by admins (resolved via deployment override validators).
+    overridable_assets: list[OverrideAssetDecl] = Field(default_factory=list)
     enabled: bool = False
 
     @model_validator(mode="before")
