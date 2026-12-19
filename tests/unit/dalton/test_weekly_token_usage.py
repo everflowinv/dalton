@@ -1501,7 +1501,7 @@ def test_s5_card_renders_effort_breakdown_in_top10_and_tail_including_unknown_an
 
     card = tracker.build_card(stats)
     card_text = json.dumps(card, ensure_ascii=False)
-    assert "Gemini 4 Neon" in card_text
+    assert "Gemini Neon" in card_text
     assert "Claude Opus 5.5 (Antigravity)" in card_text
     assert "claude-opus-5-5-oauth" in card_text
     assert "档位明细:" in card_text
@@ -1884,7 +1884,7 @@ def test_r2_tracker_loads_only_sibling_usage_sources_and_rejects_version_mismatc
     )
     assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
     parsed = json.loads(ok_res.stdout)
-    assert any(r["model"] == "Gemini 4 Neon" for r in parsed["top10"])
+    assert any(r["model"] == "Gemini Neon" for r in parsed["top10"])
 
     # Part B: Isolated copy with NO sibling usage_sources.py MUST fail without falling back to OPENCLAW_WORKSPACE
     isolated_dir = tmp_path / "isolated" / "scripts"

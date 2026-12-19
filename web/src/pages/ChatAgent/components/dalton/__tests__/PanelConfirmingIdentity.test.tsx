@@ -175,6 +175,10 @@ vi.mock('@/config/daltonAuth', () => ({
   isDaltonLocalAuth: true,
   isDaltonSupabaseAuth: false,
   DALTON_AUTH_MODE: 'local' as const,
+  getIsDaltonAuth: () => true,
+  getIsDaltonLocalAuth: () => true,
+  getIsDaltonSupabaseAuth: () => false,
+  getDaltonAuthMode: () => 'local' as const,
 }));
 
 vi.mock('react-i18next', () => ({
