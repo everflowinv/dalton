@@ -2052,9 +2052,10 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
     inputs_mock.project = None
     inputs_mock.direct_mcp = None
     inputs_mock.bot = None
+    inputs_mock.own_chat.return_value = None
     inputs_mock.build_kwargs.return_value = {}
     async def _fake_get_registry(_tid: str):
-        return SimpleNamespace(current_run_id=None)
+        return SimpleNamespace(current_run_id=None, report_inbox=None)
 
     async def _fake_inputs_read(*_a, **_kw):
         return inputs_mock

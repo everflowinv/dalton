@@ -19,9 +19,9 @@ import { classifyAgentPath, parseAgentPath } from '../utils/agentPaths';
 import { writtenFilePath } from '../utils/fileArtifact';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useHtmlViewMode } from './viewers/html/useHtmlViewMode';
-// DALTON-HOOK(mobile-web): unified HtmlFrameDocState tracking and CommentTools for linked desktop crumbs
+// DALTON-HOOK(mobile-web): unified HtmlFrameDocState tracking and crumb tool selection helper
 import { docStatesEqual, type HtmlFrameDocState } from './viewers/html/pageProtocol';
-import { CommentTools } from './viewers/html/comments/CommentTools';
+import { resolveFileCrumbControls } from '@/lib/dalton/fileCrumbTools';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { cn } from '@/lib/utils';
 import { parseFragment, type FileLocation, type OpenFileHandler } from '../utils/fileLocation';
@@ -74,6 +74,7 @@ import { PreviewCrumbs } from './filePanel/PreviewCrumbs';
 import { SiblingCrumbs } from './filePanel/SiblingCrumbs';
 import { PreviewPanes } from './filePanel/PreviewPanes';
 import { useFileComments } from './filePanel/useFileComments';
+import { CommentStoreContext, type CommentStore } from './viewers/html/comments/commentStore';
 import { commentViewer } from './viewers/comments/commentViewer';
 import { useBrowserView } from './filePanel/useBrowserView';
 import { useBrowserGone, useBrowserHere } from '../hooks/useBrowserHere';
@@ -188,6 +189,9 @@ interface FilePanelProps {
   /** The browser view of the workspace shown, held by the host so it follows the
    *  workspace rather than the mount. None offers no Browser tab. */
   browserView?: BrowserViewSession | null;
+  /** Where comments on the workspace's files are kept; left out, the owner's
+   *  own records. A group chat's turns each into a message (`CommentStore`). */
+  fileCommentStore?: CommentStore | null;
 }
 
 function FilePanel({
@@ -232,6 +236,7 @@ function FilePanel({
   onReturnHome = null,
   returnLabel = null,
   browserView = null,
+  fileCommentStore = null,
 }: FilePanelProps): React.ReactElement {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -524,7 +529,6 @@ function FilePanel({
         ? { kind: 'pending' }
         : null;
   const isHtmlDocPending = htmlDocState?.kind === 'pending';
-  const isHtmlDocLinked = htmlDocState?.kind === 'linked';
   const isHtmlDocUnbridged = htmlDocState?.kind === 'unbridged';
   const fileComments = useFileComments({
     workspaceId,
@@ -1004,6 +1008,12 @@ function FilePanel({
     setPageCounts((prev) => (prev[path] === pages ? prev : { ...prev, [path]: pages }));
   }, []);
 
+  // DALTON-HOOK(mobile-web): select crumb-row artifact controls and tools (mobile fold, unbridged hide, linked HTML target)
+  const { artifact: crumbArtifact, tools: crumbTools } = resolveFileCrumbControls({
+    isMobile, viewer, isEditing: edit.isEditing, htmlDocState, hasCommentsPath: Boolean(fileComments.path),
+    comments, tabId: activeTab.id, workspaceId, modeDisabled: fileComments.view?.versionView.version !== null || htmlView.source, defaultArtifact: fileComments.crumbs, defaultTools: fileComments.tools,
+  });
+
   return (
     <RouteLeaveGuardContext value={guardLeave}>
     {/* DALTON-HOOK(artifact-publishing-off): propagate cleanup-only comment surface when artifact_publishing is disabled */}
@@ -1067,28 +1077,8 @@ function FilePanel({
           chip={focus.chip && (
             <FocusChip state={focus.chip} onJump={focus.jump} onDismiss={() => { focus.dismiss(); tabs.clearLocation(activeTab.id); }} />
           )}
-          // DALTON-HOOK(mobile-web): fold HTML controls on mobile and align desktop crumbs with unified HtmlFrameDocState
-          artifact={
-            (isMobile && viewer === 'html' && !edit.isEditing) || isHtmlDocLinked || isHtmlDocUnbridged
-              ? null
-              : fileComments.crumbs
-          }
-          tools={
-            (isMobile && viewer === 'html' && !edit.isEditing) || isHtmlDocUnbridged
-              ? null
-              : htmlDocState?.kind === 'linked' && fileComments.path && comments
-                ? (
-                  <CommentTools
-                    tabId={activeTab.id}
-                    workspaceId={workspaceId}
-                    target={{ kind: 'file', path: htmlDocState.path }}
-                    ui={comments}
-                    variant="crumb"
-                    modeDisabled={fileComments.view?.versionView.version !== null || htmlView.source}
-                  />
-                )
-                : fileComments.tools
-          }
+          artifact={crumbArtifact} // DALTON-HOOK(mobile-web)
+          tools={crumbTools && fileCommentStore ? <CommentStoreContext value={fileCommentStore}>{crumbTools}</CommentStoreContext> : crumbTools}
           actions={(
             <FileHeaderActions
               selectedFile={selectedFile}
@@ -1256,6 +1246,7 @@ function FilePanel({
                 browser={browserView}
                 browserComputer={computer?.name ?? null}
                 commentUi={comments ?? null}
+                fileCommentStore={fileCommentStore}
                 active={isActive !== false}
                 tabs={tabs}
                 workspaceId={workspaceId}

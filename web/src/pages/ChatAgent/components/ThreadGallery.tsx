@@ -2,8 +2,8 @@ import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorks
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useThreadPrivacy } from './chatView/useThreadPrivacy';
-import { threadStanding } from '@/lib/sharedThreads';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
+import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ArrowLeft, Folder, FileText, Archive } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
@@ -24,34 +24,23 @@ import { useNavigate, useParams, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../../../lib/queryKeys';
-import { apiErrorReason } from '@/api/errors';
-import { patchThreadTitle } from '@/lib/threadListCache';
 import { threadGalleryQuery } from '../utils/threadGalleryQuery';
 import { useWorkspace } from '../../../hooks/useWorkspace';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import ThreadCard from './ThreadCard';
-import RenameThreadModal from './RenameThreadModal';
-import { useArchiveThreadConfirm } from './threadArchiveAction';
-import { useThreadDeleteConfirm } from './threadDeleteAction';
-import { deleteThreadRow } from '../hooks/deleteThreadRow';
-import { setThreadArchived } from '../hooks/threadRowMutations';
+import { useThreadRowActions } from './useThreadRowActions';
 import ChatInput from '../../../components/ui/chat-input';
 import type { ChatInputHandle } from '../../../components/ui/chat-input';
 import type { ComposerSend, ContextPayload, ReadyAttachment } from '../../../components/ui/chat-input.types';
 import { attachmentSendParts } from '../utils/fileUpload';
 import { navigateWithCrossPageSend, type CrossPageSendOptions } from '@/lib/dalton/crossPageSend'; // DALTON-HOOK(composer-drafts)
 import FilePanel, { SYSTEM_DIR_PREFIXES } from './FilePanel';
-import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
-import { updateThreadTitle } from '../utils/api';
+import { useSidePanelWidth } from './filePanel/useSidePanel';
+import { SidePanelColumn } from './filePanel/SidePanelColumn';
 import { isValidUuid } from '../utils/uuid';
-import { WorkspaceProvider } from '../contexts/WorkspaceContext';
-import { LinkActionsContext, NO_LINK_ACTIONS } from '../contexts/LinkActionsContext';
-import { useFeatureEnabled } from '@/hooks/useFeatures';
-import { useComputerFolders } from '../hooks/useComputerFolders';
+import { useWorkspacePanel } from './filePanel/useWorkspacePanel';
 import { useComputerFoldersReady } from '../hooks/useComputerFoldersReady'; // DALTON-HOOK(channel-links): wait for folder queries before consuming rooted ?file= deep links
-import { usePanelFiles } from './chatView/usePanelFiles';
-import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './chatView/usePanelLinks';
 import { useFileDeepLink } from './chatView/useFileDeepLink';
 import { saveChatSession } from '../hooks/utils/chatSessionRestore';
 import iconComputerLight from '../../../assets/img/icon-computer.svg';
@@ -77,7 +66,7 @@ import { WorkspaceSharingModal } from './dalton/WorkspaceSharingModal';
 import { AutoIngestToggle } from './dalton/AutoIngestToggle';
 // DALTON-HOOK(coverage-tree): sector/company affiliation bar under the header
 import { CoverageAffiliationBar } from './dalton/CoverageAffiliationBar';
-import { DURATION, EASE_OUT, TWEEN } from '@/lib/motion';
+import { TWEEN } from '@/lib/motion';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { useBrowserViews } from './filePanel/useBrowserView';
 import { draftKeys } from '@/lib/composerDrafts';
@@ -106,21 +95,6 @@ function ThreadCardSkeleton({ index }: { index: number }) {
       </div>
     </div>
   );
-}
-
-interface ThreadRecord {
-  thread_id: string;
-  title?: string;
-  current_status?: string;
-  updated_at?: string;
-  is_shared?: boolean;
-  first_query_content?: string;
-  [key: string]: unknown;
-}
-
-interface RenameModalState {
-  isOpen: boolean;
-  thread: ThreadRecord | null;
 }
 
 interface ThreadGalleryProps {
@@ -177,7 +151,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const [wasShared, setWasShared] = useState(false);
   if (sharedEntry && !wasShared) setWasShared(true);
   const me = sharedEntry ? currentUser?.user_id : undefined;
-  const canManage = !!sharedEntry?.shared.can_manage;
   // A thread started here is private unless its starter switches it.
   const { sendOptions: privacySendOptions, chip: privacyChip } = useThreadPrivacy(null, workspaceId);
 
@@ -251,30 +224,17 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   // that view: it loads as placeholders, not as "no threads".
   const isLoading = isThreadsLoading || (isPlaceholderData && threads.length === 0);
   const error = threadError && !accessDenied && !wsNotFound ? t('thread.failedLoadThreads') : null;
-  const [renameModal, setRenameModal] = useState<RenameModalState>({ isOpen: false, thread: null });
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [renameError, setRenameError] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [showFilePanel, setShowFilePanel] = useState(false);
-  const [filePanelWidth, setFilePanelWidth] = useState(850);
+  const {
+    width: filePanelWidth, setWidth: setFilePanelWidth, dragging: isDragging, containerRef,
+    fitWidth: clampPanelWidth, onDividerMouseDown: handleDividerMouseDown,
+  } = useSidePanelWidth(850);
   // Expanded, the panel lies over the whole gallery, as it does over a chat.
   // Closing the panel ends it, so the next open starts beside the cards.
   const [panelExpanded, setPanelExpanded] = useState(false);
   if (panelExpanded && (!showFilePanel || isMobile)) setPanelExpanded(false);
   const handleTogglePanelExpanded = useCallback(() => setPanelExpanded((v) => !v), []);
-  // Show system files in FilePanel (.agents/, code/, tools/, etc.)
-  const [showSystemFiles, setShowSystemFiles] = useState(
-    () => localStorage.getItem('filePanel.showSystemFiles') === 'true'
-  );
-  const isDraggingRef = useRef(false);
-  const [isDragging, setIsDragging] = useState(false);
-  // Armed for the duration of a divider drag; unmount mid-drag would otherwise
-  // strand document listeners and app-wide col-resize/no-select body styles.
-  const dragCleanupRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => dragCleanupRef.current?.(), []);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const containerWidthRef = useRef<number>(0);
-  const DIVIDER_WIDTH = 4; // px -- matches w-[4px] divider
   const chatInputRef = useRef<ChatInputHandle>(null);
   const handleAddContext = useCallback((ctx: ContextPayload) => {
     chatInputRef.current?.addContext(ctx);
@@ -292,29 +252,23 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   // Shared workspace files for the FilePanel.
   // A link in one of them can open a sibling's files read-only in their
   // place; the composer and the Files card keep listing the workspace's own.
-  const {
-    override: panelOverride,
-    setOverride: setPanelOverride,
-    shownWorkspaceId,
-    files: panelFiles,
-    truncated: panelFilesTruncated,
-    loading: panelFilesLoading,
-    error: panelFilesError,
-    refresh: refreshPanelFiles,
-    mentionFiles: ownFiles,
-    mentionFilesLoading: ownFilesLoading,
-    panelAccess,
-  } = usePanelFiles({
-    isHome,
+  const panel = useWorkspacePanel({
     workspaceId,
     workspaceName,
-    includeSystem: showSystemFiles,
+    isHome,
     // DALTON-HOOK(workspace-sharing-settings): allow file write for rw colleagues, keep colleague identity separate
     readOnly: !teamReadOnly.canWriteFiles,
     isColleague: teamReadOnly.isColleague,
     // DALTON-HOOK(external-share-guard): external and unknown-tier members cannot create public file share links
     callerTier: resolvedCallerTier,
   });
+  const { showSystemFiles, askPanel, leaveFiles, handleOpenFile } = panel;
+  const {
+    setOverride: setPanelOverride,
+    shownWorkspaceId,
+    mentionFiles: ownFiles,
+    mentionFilesLoading: ownFilesLoading,
+  } = panel.files;
   // The System filter changes the panel's query key, but the preview always
   // excludes system files. Keep its rows in place until the new listing arrives.
   const previewSource = ownFilesLoading
@@ -327,37 +281,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     .sort((a, b) => filePriority(a) - filePriority(b) || a.localeCompare(b))
     .slice(0, 2), [previewSource]);
 
-  // A path names a sibling by its folder from the workspace it was written
-  // in: the gallery's own for the link router, the shown one's for the
-  // documents the panel renders.
-  const folders = useComputerFolders(workspaceId);
   const foldersReady = useComputerFoldersReady(workspaceId); // DALTON-HOOK(channel-links): track folder query settlement for ?file= deep link routing
-  const panelFolders = useComputerFolders(shownWorkspaceId);
   const { viewFor: browserViewFor } = useBrowserViews();
-  const {
-    panelTarget,
-    askPanel,
-    handleTargetHandled,
-    handleTargetMemoryHandled,
-    handleFilesLeaveGuardChange,
-    leaveFiles,
-  } = usePanelAsks();
-  const openInPanel = usePanelOpen({
-    workspaceId,
-    override: panelOverride,
-    setOverride: setPanelOverride,
-    land: askPanel,
-    leave: leaveFiles,
-  });
-  const handleOpenFile = usePanelLinkOpen(openInPanel, folders);
-  // The panel's documents read Drive links as the chat's replies do: text where the person has no Drive.
-  const driveOn = useFeatureEnabled('drive');
-  const panelLinks = useMemo(() => ({ ...NO_LINK_ACTIONS, drive: driveOn }), [driveOn]);
-  // The gallery stays mounted from one workspace to the next, and a sibling
-  // the last one's panel showed need not be a sibling of this one.
-  useEffect(() => {
-    setPanelOverride(null);
-  }, [workspaceId, setPanelOverride]);
 
   const navigate = useNavigate();
   const { threadId: currentThreadId, workspaceId: routeWorkspaceId } = useParams();
@@ -382,21 +307,11 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     };
   }, [wsNotFound, accessDenied, navigate, wasShared, showsThisWorkspace, workspaceId]);
 
-  // Measured at the moment it opens when the observer has not reported yet:
-  // a ?file= link opens the panel from the first commit's effects, before it does.
-  const clampPanelWidth = useCallback(
-    (desired: number) =>
-      clampPanelWidthUtil(
-        desired,
-        containerWidthRef.current || containerRef.current?.offsetWidth || window.innerWidth,
-      ),
-    [],
-  );
   // The panel opens at its usual width, or stays as wide as it was left.
   const openFilePanel = useCallback(() => {
     if (!showFilePanel) setFilePanelWidth(clampPanelWidth(850));
     setShowFilePanel(true);
-  }, [showFilePanel, clampPanelWidth]);
+  }, [showFilePanel, clampPanelWidth, setFilePanelWidth]);
   // The ?file= link (a file picked in the command palette) opens the panel at it.
   const openLinkedFile = useCallback((path: string) => {
     handleOpenFile(path);
@@ -404,16 +319,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   }, [handleOpenFile, openFilePanel]);
   // DALTON-HOOK(channel-links): pass foldersReady so rooted/sibling ?file= deep links wait for folder metadata
   useFileDeepLink(true, workspaceId, openLinkedFile, foldersReady);
-  // Track container width via ResizeObserver
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver((entries: ResizeObserverEntry[]) => {
-      containerWidthRef.current = entries[0].contentRect.width;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   // Save workspace-level session on unmount so tab switching restores to this workspace
   useEffect(() => {
@@ -447,109 +352,16 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     }
   }, [onThreadSelect, workspaceId]);
 
-  /**
-   * Handles delete icon click - opens confirmation modal
-   */
-  const { requestDelete, dialog: deleteConfirmDialog } = useThreadDeleteConfirm();
-  const handleDeleteClick = useCallback((thread: Record<string, unknown>) => {
-    const { thread_id: threadId, title } = thread as ThreadRecord;
-    if (!threadId) return;
-    requestDelete(threadId, title || t('nav.untitledThread'), async () => {
-      await deleteThreadRow(queryClient, workspaceId, threadId);
-      // If the deleted thread is currently active, navigate back to thread gallery
-      if (currentThreadId === threadId) {
-        navigate(isValidUuid(workspaceId) ? `/chat/${workspaceId}` : '/chat');
-      }
-    });
-  }, [requestDelete, queryClient, workspaceId, currentThreadId, navigate, t]);
+  const openGroupChat = useCallback((threadId: string) => {
+    onThreadSelect?.(workspaceId, threadId);
+  }, [onThreadSelect, workspaceId]);
 
-  /**
-   * Handles rename icon click - opens rename modal
-   */
-  const handleRenameClick = useCallback((thread: Record<string, unknown>) => {
-    setRenameModal({ isOpen: true, thread: thread as ThreadRecord });
-    setRenameError(null);
-  }, []);
-
-  // Archive (from the active view) or unarchive (from the archived view).
-  // Either way the row leaves the CURRENT list. Optimistic so the card's exit
-  // animation IS the feedback; every other list holding the thread (the
-  // sidebar's, the recent threads, the palette's search answers) follows, the
-  // lists are read again once saved, and a failure puts the row back.
-  const handleArchiveToggle = useCallback(async (thread: Record<string, unknown>, archived: boolean) => {
-    const threadId = thread.thread_id as string | undefined;
-    if (!threadId) return;
-    await setThreadArchived(queryClient, workspaceId, threadId, archived);
-  }, [workspaceId, queryClient]);
-
-  // Stable per-direction wrappers — inline `(th) => handleArchiveToggle(...)`
-  // closures at the call site would break the ThreadCard memo every render.
-  // Archiving goes through the shared confirm (live runs ask first); unarchive
-  // is never gated.
-  const { requestArchive, dialog: archiveConfirmDialog } = useArchiveThreadConfirm();
-  const handleArchive = useCallback(
-    (thread: Record<string, unknown>) => {
-      const threadId = thread.thread_id as string | undefined;
-      if (!threadId) return;
-      requestArchive(threadId, () => { void handleArchiveToggle(thread, true); });
-    },
-    [requestArchive, handleArchiveToggle],
-  );
-  const handleUnarchive = useCallback(
-    (thread: Record<string, unknown>) => handleArchiveToggle(thread, false),
-    [handleArchiveToggle],
-  );
-
-  /**
-   * Handles confirmed thread rename
-   */
-  const handleConfirmRename = async (newTitle: string) => {
-    if (!renameModal.thread) return;
-
-    const threadToRename = renameModal.thread;
-    const threadId = threadToRename.thread_id;
-
-    if (!threadId) {
-      console.error('No thread ID found in thread object:', threadToRename);
-      setRenameError(t('thread.invalidThread'));
-      return;
-    }
-
-    setIsRenaming(true);
-    setRenameError(null);
-
-    try {
-      const updatedThread = await updateThreadTitle(threadId, newTitle) as ThreadRecord;
-
-      // Same writer the lifecycle feed uses for generated titles — every cached
-      // list holding the row, plus its detail entry. The response's updated_at
-      // versions the patch so a slower generated-title event can't undo it.
-      patchThreadTitle(
-        queryClient,
-        threadId,
-        (updatedThread.title as string | undefined) ?? newTitle,
-        updatedThread.updated_at as string | undefined,
-      );
-      queryClient.invalidateQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
-
-      // Close modal
-      setRenameModal({ isOpen: false, thread: null });
-    } catch (err: unknown) {
-      console.error('Error renaming thread:', err);
-      setRenameError(apiErrorReason(err, t) ?? t('thread.failedRenameThread'));
-      // Keep modal open so user can see the error
-    } finally {
-      setIsRenaming(false);
-    }
-  };
-
-  /**
-   * Handles canceling rename
-   */
-  const handleCancelRename = () => {
-    setRenameModal({ isOpen: false, thread: null });
-    setRenameError(null);
-  };
+  // Rename, archive and delete, as a group chat's row has them. A deleted
+  // thread that is open sends the reader back to the gallery.
+  const onRowGone = useCallback((threadId: string, how: 'archived' | 'deleted') => {
+    if (how === 'deleted' && currentThreadId === threadId) navigate(isValidUuid(workspaceId) ? `/chat/${workspaceId}` : '/chat');
+  }, [currentThreadId, navigate, workspaceId]);
+  const rows = useThreadRowActions(workspaceId, { onGone: onRowGone });
 
   /**
    * Handles sending a message from ChatInput
@@ -631,44 +443,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     }
   }, [showFilePanel, openFilePanel, setPanelOverride, leaveFiles]);
 
-  /**
-   * Handle drag panel width
-   */
-  const handleDividerMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    isDraggingRef.current = true;
-    setIsDragging(true);
-    const startX = e.clientX;
-    const startWidth = filePanelWidth;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      if (!isDraggingRef.current) return;
-      const delta = startX - moveEvent.clientX;
-      const containerW = containerWidthRef.current > 0 ? containerWidthRef.current : window.innerWidth;
-      setFilePanelWidth(clampPanelWidthUtil(startWidth + delta, containerW));
-    };
-
-    // Hoisted declarations: teardown and onMouseUp reference each other.
-    function teardown() {
-      dragCleanupRef.current = null;
-      isDraggingRef.current = false;
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    }
-
-    function onMouseUp() {
-      setIsDragging(false);
-      teardown();
-    }
-
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    dragCleanupRef.current = teardown;
-  }, [filePanelWidth]);
 
   if (error) {
     return (
@@ -899,6 +673,16 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               </div>
             </div>
 
+            {/* A shared workspace's group chats, above its tasks. */}
+            {sharedEntry && (
+              <GroupChatsSection
+                workspaceId={workspaceId}
+                workspaceName={workspaceName || sharedEntry.workspace.name || ''}
+                archived={showArchived}
+                onOpen={openGroupChat}
+              />
+            )}
+
             {/* Threads Section */}
             <div className="w-full flex flex-col gap-4 pb-8">
               <div className="flex items-center justify-between">
@@ -987,17 +771,17 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                               );
                               const canMutate = sharedEntry ? true : threadPerms.canMutateThread;
                               const canDelete = sharedEntry
-                                ? threadStanding(thread.shared, me, canManage).canDelete
+                                ? rows.canDelete(thread)
                                 : threadPerms.canMutateThread;
                               return (
                                 <ThreadCard
                                   thread={thread}
                                   onClick={handleThreadClick}
-                                  onDelete={canDelete ? handleDeleteClick : undefined}
-                                  onRename={canMutate ? handleRenameClick : undefined}
+                                  onDelete={canDelete ? rows.remove : undefined}
+                                  onRename={canMutate ? rows.rename : undefined}
                                   sharedMe={me}
-                                  onArchive={canMutate && !thread.archived_at ? handleArchive : undefined}
-                                  onUnarchive={canMutate && thread.archived_at ? handleUnarchive : undefined}
+                                  onArchive={canMutate && !thread.archived_at ? rows.archive : undefined}
+                                  onUnarchive={canMutate && thread.archived_at ? rows.unarchive : undefined}
                                 />
                               );
                             })()}
@@ -1022,91 +806,28 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
       </div>
 
       {/* Right Side: File Panel */}
-      <AnimatePresence>
-        {showFilePanel && (
-          <motion.div
-            initial={isMobile ? { x: '100%' } : { width: 0, opacity: 0 }}
-            animate={isMobile ? { x: 0 } : { width: filePanelWidth + DIVIDER_WIDTH, opacity: 1 }}
-            exit={isMobile ? { x: '100%' } : { width: 0, opacity: 0 }}
-            transition={{ duration: isDragging ? 0 : DURATION.fold, ease: EASE_OUT }}
-            className={isMobile ? 'flex overflow-hidden' : 'flex shrink-0 overflow-hidden'}
-            style={isMobile ? { position: 'absolute', inset: 0, zIndex: 30 } : undefined}
-          >
-            {!isMobile && !panelExpanded && (
-              <div
-                className="w-[4px] bg-transparent hover:bg-foreground/20 cursor-col-resize shrink-0 transition-colors"
-                onMouseDown={handleDividerMouseDown}
-              />
-            )}
-            {/* Expanded, the panel lies over the gallery while the wrapper
-                keeps its width in the row, so the panel stays the same
-                element and a running app's iframe does not reload. */}
-            <div
-              className={panelExpanded ? 'absolute inset-0 z-10' : 'shrink-0'}
-              style={panelExpanded ? undefined : { width: isMobile ? '100%' : filePanelWidth }}
-            >
-              <WorkspaceProvider workspaceId={shownWorkspaceId} downloadFile={null} folders={panelFolders}>
-              <LinkActionsContext value={panelLinks}>
-              <FilePanel
-                workspaceId={shownWorkspaceId ?? workspaceId}
-                onClose={() => setShowFilePanel(false)}
-                expanded={panelExpanded}
-                onToggleExpanded={isMobile ? null : handleTogglePanelExpanded}
-                onLeaveGuardChange={handleFilesLeaveGuardChange}
-                target={panelTarget}
-                onTargetHandled={handleTargetHandled}
-                onTargetMemoryHandled={handleTargetMemoryHandled}
-                onOpenFile={handleOpenFile}
-                persistTabs={false}
-                files={panelFiles}
-                filesTruncated={panelFilesTruncated}
-                filesLoading={panelFilesLoading}
-                filesError={panelFilesError}
-                onRefreshFiles={refreshPanelFiles}
-                onAddContext={teamReadOnly.isColleague ? null : (handleAddContext as any)} // DALTON-HOOK(workspace-sharing-settings)
-                agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
-                showSystemFiles={showSystemFiles}
-                onToggleSystemFiles={() => {
-                  setShowSystemFiles((v) => {
-                    localStorage.setItem('filePanel.showSystemFiles', String(!v));
-                    return !v;
-                  });
-                }}
-                readOnly={panelAccess.readOnly}
-                // DALTON-HOOK(team-sharing): pass teamReadOnly separately from sibling readOnly
-                teamReadOnly={panelAccess.teamReadOnly}
-                // DALTON-HOOK(external-share-guard): the caller's tier decides
-                // the publish entry — an external or unknown member is no artifact owner
-                // even in their own workspace's gallery.
-                callerTier={resolvedCallerTier}
-                singleFileMode={panelAccess.singleFileMode}
-                onReturnHome={panelAccess.onReturnHome}
-                returnLabel={panelAccess.returnLabel}
-                // The listing's backup says so here as in a thread's panel.
-                filesSource={panelAccess.filesSource}
-                browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
-              />
-              </LinkActionsContext>
-              </WorkspaceProvider>
-            </div>
-          </motion.div>
+      <SidePanelColumn
+        open={showFilePanel}
+        width={filePanelWidth}
+        dragging={isDragging}
+        cover={isMobile}
+        expanded={panelExpanded}
+        onDividerMouseDown={handleDividerMouseDown}
+      >
+        {panel.scope(
+          <FilePanel
+            {...panel.props}
+            onClose={() => setShowFilePanel(false)}
+            expanded={panelExpanded}
+            onToggleExpanded={isMobile ? null : handleTogglePanelExpanded}
+            onAddContext={teamReadOnly.isColleague ? null : (handleAddContext as any)} // DALTON-HOOK(workspace-sharing-settings)
+            agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
+            browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
+          />,
         )}
-      </AnimatePresence>
+      </SidePanelColumn>
 
-      {deleteConfirmDialog}
-
-      {/* Archive-while-running confirmation (opens only for a live thread) */}
-      {archiveConfirmDialog}
-
-      {/* Rename Thread Modal */}
-      <RenameThreadModal
-        isOpen={renameModal.isOpen}
-        currentTitle={renameModal.thread?.title || ''}
-        onConfirm={handleConfirmRename}
-        onCancel={handleCancelRename}
-        isRenaming={isRenaming}
-        error={renameError}
-      />
+      {rows.dialogs}
     </div>
   );
 }

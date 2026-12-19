@@ -2985,6 +2985,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                         "name": "Alpha",
                         "thread_user_id": user_a,
                         "thread_metadata": {},
+                        "group_chat": False,
                         "side_parent": None,
                     }
                 elif "UPDATE workspaces" in sql:

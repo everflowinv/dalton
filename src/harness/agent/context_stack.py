@@ -110,6 +110,7 @@ def build_context_middleware(
             claude_code=claude_code,  # DALTON-HOOK(team-memory-toggle)
             forked=turn.forked,
             persistent=turn.persistent,
+            message_ref=turn.message_ref,
             is_cross_user=is_cross_user,  # DALTON-HOOK(colleague-access)
         ),
         baseline=BaselineContextMiddleware(

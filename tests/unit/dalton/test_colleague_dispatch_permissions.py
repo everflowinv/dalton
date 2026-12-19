@@ -542,6 +542,7 @@ async def test_verify_server_tail_turn_and_lock_run_workspace_revocation(
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"}
                 },
                 "side_parent": None,
+                "group_chat": False,
             }
         if "AS moving" in sql:
             return {"moving": False}
@@ -1095,6 +1096,7 @@ async def test_start_task_run_skips_colleague_access_recheck_while_new_main_turn
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
                 "side_parent": None,
+                "group_chat": False,
             }
         if "INSERT INTO subagent_runs" in sql:
             return {
@@ -1559,6 +1561,7 @@ async def test_merged_wakeups_rechecked_under_start_run_lock_after_entry(
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
                 "side_parent": None,
+                "group_chat": False,
             }
         wid = params[0] if params else None
         if wid == w_web_id:
@@ -1921,6 +1924,7 @@ async def test_revocation_between_entry_and_start_lock_rechecks_tail_turn_and_tr
                 "thread_user_id": "u-internal-a",
                 "thread_metadata": thread_meta,
                 "side_parent": None,
+                "group_chat": False,
             }
         if "FROM subagent_runs sr" in sql and params and params[1] == "task-valid":
             return {"ok": 1}
@@ -2223,6 +2227,7 @@ async def test_start_lock_skips_per_notice_check_only_for_a_resumable_retry(
                     "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
                 },
                 "side_parent": None,
+                "group_chat": False,
             }
         if "AS moving" in sql:
             return {"moving": False}
@@ -2362,6 +2367,11 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
     )
     monkeypatch.setattr(
         threads_read,
+        "get_thread_auth_meta",
+        meta_mock,
+    )
+    monkeypatch.setattr(
+        threads_crud,
         "get_thread_auth_meta",
         meta_mock,
     )

@@ -366,10 +366,10 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
   const quietEnds = React.useMemo(() => {
     if (isSubagentView) return NO_QUIET_ENDS;
     const ends = quietEndsByTurn(turned, live);
-    const posted = postedTurns(turned);
+    const posted = postedTurns(turned, bot);
     for (const turn of posted) ends.delete(turn);
     return ends;
-  }, [turned, live, isSubagentView]);
+  }, [turned, live, isSubagentView, bot]);
 
   const mobile = useIsMobile();
   // Both display preferences fold finished turns. The same pass collects

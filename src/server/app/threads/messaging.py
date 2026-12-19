@@ -28,16 +28,18 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
-# DALTON-HOOK(colleague-dispatch): retain patchable thread_access fallback alongside foreign-thread write authorization
+# DALTON-HOOK(colleague-dispatch): retain Access, turn_access and thread_access for foreign-thread write authorization
 from src.server.services.shared_workspaces.access import (
     Access,
     ThreadWatch,
     thread_access,
+    turn_access,
 )
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
@@ -79,8 +81,6 @@ from ._deps import (
     router,
 )
 
-_DEFAULT_THREAD_ACCESS = thread_access  # DALTON-HOOK(colleague-dispatch)
-
 
 def _automation_configurable(request: ChatRequest) -> Optional[dict]:
     """The automation runs a report-back turn sends for, as its config carries
@@ -103,8 +103,8 @@ async def _authorize_foreign_thread_write(
     """Authorize writing/retrying an existing thread whose recorded owner differs from caller."""
     owner_id = thread_meta["user_id"]
     if is_holder(owner_id):
-        # A shared workspace's member sends into any of its threads.
-        return await thread_access(thread_id, user_id, meta=thread_meta)
+        # A shared workspace's member sends into any of its threads, except group chats.
+        return await turn_access(thread_id, user_id, meta=thread_meta)
     # --- DALTON-HOOK(workspace-sharing-settings): begin ---
     # DALTON-HOOK(colleague-dispatch): enforce thread write access and colleague_dispatch feature flag.
     from src.dalton.settings import (
@@ -760,6 +760,9 @@ async def _handle_send_message(
         )
         if owner_id is not None and owner_id != user_id:
             await _authorize_foreign_thread_write(thread_id, user_id, thread_meta)
+        # No turn of any kind (a message, a steer, an edit, an answer, a
+        # retry) runs in a group chat: refused before the send touches it.
+        refuse_group_chat_turn(thread_meta)
 
         if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
             raise HTTPException(status_code=404, detail="Side chat no longer available.")
@@ -2346,7 +2349,7 @@ async def send_steer_now(
     if meta is not None and meta["user_id"] != x_user_id:
         await _authorize_foreign_thread_write(thread_id, x_user_id, meta)
     else:
-        await thread_access(thread_id, x_user_id, meta=meta)
+        await turn_access(thread_id, x_user_id, meta=meta)
         from src.server.services.forks.service import check_colleague_workspace_write
 
         await check_colleague_workspace_write(meta, x_user_id)
@@ -2367,7 +2370,7 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -2376,7 +2379,7 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)
@@ -2465,19 +2468,16 @@ async def retry_thread(
 
     try:
         # DALTON-HOOK(colleague-dispatch): authorize foreign colleague retries via shared-workspace write check
-        if thread_access is not _DEFAULT_THREAD_ACCESS:
-            access = await thread_access(thread_id, auth.user_id)
+        thread_meta = await get_thread_auth_meta(thread_id)
+        if thread_meta is None:
+            raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
+        owner_id = thread_meta.get("user_id")
+        if owner_id is not None and owner_id != auth.user_id:
+            access = await _authorize_foreign_thread_write(
+                thread_id, auth.user_id, thread_meta
+            )
         else:
-            thread_meta = await get_thread_auth_meta(thread_id)
-            if thread_meta is None:
-                raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
-            owner_id = thread_meta.get("user_id")
-            if owner_id is not None and owner_id != auth.user_id:
-                access = await _authorize_foreign_thread_write(
-                    thread_id, auth.user_id, thread_meta
-                )
-            else:
-                access = Access(auth.user_id)
+            access = await turn_access(thread_id, auth.user_id, meta=thread_meta)
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()

@@ -2059,6 +2059,7 @@ def _build_sqlite_execution_history_db(
             created_at TEXT,
             bot_id TEXT,
             bot_role TEXT,
+            group_chat INTEGER NOT NULL DEFAULT 0,
             has_personal_integration_data INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE automation_executions (

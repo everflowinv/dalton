@@ -8,5 +8,5 @@ import { withCopy } from '@/i18n';
 export const WorkspaceGallery = preloadableLazy(withCopy(() => import('./components/WorkspaceGallery'), ['filePanel']));
 // DALTON-HOOK(monitors): ThreadGallery reaches PublishDialog ('monitors')
 export const ThreadGallery = preloadableLazy(withCopy(() => import('./components/ThreadGallery'), [
-  'filePanel', 'monitors', 'pageViewer', 'publish', 'toolArtifact', ...__PACK_COPY_THREAD_GALLERY__,
+  'bots', 'filePanel', 'monitors', 'pageViewer', 'publish', 'toolArtifact', ...__PACK_COPY_THREAD_GALLERY__,
 ]));

@@ -623,6 +623,7 @@ async def test_soft_deleted_workspace_returns_thread_only_shell_and_lists_collea
         sort_order="desc",
         platform_prefix=None,
         archived=False,
+        group_chats=False,
     )
     assert res.total == 1
     assert res.threads[0].thread_id == thread_id

@@ -1597,18 +1597,30 @@ def test_share_redaction_summary_paths_exclude_confirmed_bot_bubbles_from_tool_c
     assert _summarize_replay_facts({"legacy": {"verbatim": bubble_only_events}}, status="completed") == (0, 0, 0)
 
 
-def test_rich_share_replay_shows_bot_bubbles_and_strips_outbound_send_message_target() -> None:
+@pytest.mark.asyncio
+async def test_rich_share_replay_shows_bot_bubbles_and_strips_outbound_send_message_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """allow_files=True full replay preserves untargeted conversation bubbles (args.text +
     CONVERSATION_MESSAGE artifact) and strips outbound destinations from both args.target
     and real format_send_result / send_artifact success & failure receipts."""
     import copy
 
     from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE, MESSAGE_TOOL
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.services.bots import own_chat as own_chat_svc
     from src.server.services.share_redaction import ShareRedaction
     from src.tools.messaging.conversation import post_here
     from src.tools.messaging.tools import format_send_result, send_artifact
 
-    bubble_content, bubble_artifact = post_here("完整分享可见的 Bot 气泡回复")
+    monkeypatch.setattr(
+        own_chat_svc,
+        "post",
+        create_autospec(own_chat_svc.post, return_value=(None, None)),
+    )
+    bubble_content, bubble_artifact = await post_here(
+        OwnChat("thread-1", "bot-chat-1"), "完整分享可见的 Bot 气泡回复", key="call-bubble-1"
+    )
 
     success_receipt = {
         "status": "sent",
