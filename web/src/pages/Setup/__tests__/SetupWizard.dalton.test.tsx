@@ -181,6 +181,10 @@ vi.mock('@/hooks/useAllModels', () => ({
               'gemini-4-neon-high-oauth',
               'gemini-4-hydrogen-low-oauth',
               'gemini-4-hydrogen-high-oauth',
+              'gemini-helium-low-oauth',
+              'gemini-helium-medium-oauth',
+              'gemini-helium-high-oauth',
+              'gemini-helium-xhigh-oauth',
               'claude-opus-5-5-medium-oauth',
               'credits-only-model',
               'claude-code-sonnet',
@@ -206,6 +210,10 @@ vi.mock('@/hooks/useAllModels', () => ({
               'gemini-4-neon-high-oauth',
               'gemini-4-hydrogen-low-oauth',
               'gemini-4-hydrogen-high-oauth',
+              'gemini-helium-low-oauth',
+              'gemini-helium-medium-oauth',
+              'gemini-helium-high-oauth',
+              'gemini-helium-xhigh-oauth',
               'claude-opus-5-5-medium-oauth',
               'credits-only-model',
             ],
@@ -225,6 +233,10 @@ vi.mock('@/hooks/useAllModels', () => ({
       'gemini-4-carbon-medium-oauth': { provider: 'antigravity-oauth', intelligence: 5, speed: 3 },
       'gemini-4-hydrogen-low-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
       'gemini-4-hydrogen-high-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
+      'gemini-helium-low-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
+      'gemini-helium-medium-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
+      'gemini-helium-high-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
+      'gemini-helium-xhigh-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
       'claude-sonnet-5-5-high-oauth': { provider: 'antigravity-oauth', intelligence: 5, speed: 2 },
       'claude-opus-5-5-oauth': { display_name: 'Claude Opus 5.5', provider: 'claude-oauth', intelligence: 5, speed: 3 },
       'claude-opus-5-5-medium-oauth': { provider: 'antigravity-oauth', intelligence: 5, speed: 3 },
@@ -271,6 +283,22 @@ vi.mock('@/hooks/useAllModels', () => ({
         },
       },
       {
+        series_id: 'antigravity-oauth:gemini-helium',
+        series_prefix: 'gemini-helium',
+        display_name: 'Gemini Helium',
+        qualified_display_name: 'Gemini Helium (Antigravity)',
+        provider: 'antigravity-oauth',
+        default_effort: 'high',
+        default_model: 'gemini-helium-high-oauth',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        variants: {
+          low: 'gemini-helium-low-oauth',
+          medium: 'gemini-helium-medium-oauth',
+          high: 'gemini-helium-high-oauth',
+          xhigh: 'gemini-helium-xhigh-oauth',
+        },
+      },
+      {
         series_id: 'antigravity-oauth:claude-sonnet-5-5',
         series_prefix: 'claude-sonnet-5-5',
         display_name: 'Claude Sonnet 5.5',
@@ -306,6 +334,10 @@ vi.mock('@/hooks/useAllModels', () => ({
         'gemini-4-carbon-medium-oauth': 'subscription:antigravity-oauth',
         'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth',
         'gemini-4-hydrogen-high-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-low-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-medium-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-high-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-xhigh-oauth': 'subscription:antigravity-oauth',
         'claude-sonnet-5-5-high-oauth': 'subscription:antigravity-oauth',
         'claude-opus-5-5-oauth': 'subscription:claude-oauth',
         'claude-opus-5-5-medium-oauth': 'subscription:antigravity-oauth',
@@ -604,7 +636,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     }
   });
 
-  it('defaultChoices & DefaultStep show curated 5 with ratings, omit effort in background label, and save neon-high + hydrogen-low', async () => {
+  it('defaultChoices & DefaultStep show curated 5 with ratings, omit effort in background label, and save neon-high + helium-low', async () => {
     const result = defaultChoices({
       models: 'langalpha_models',
       offered: {
@@ -614,6 +646,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
             'gemini-4-carbon-medium-oauth',
             'gemini-4-neon-high-oauth',
             'gemini-4-hydrogen-low-oauth',
+            'gemini-helium-low-oauth',
             'credits-only-model',
             'claude-code-sonnet',
           ],
@@ -625,6 +658,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-neon-high-oauth',
         'gemini-4-carbon-medium-oauth',
         'gemini-4-hydrogen-low-oauth',
+        'gemini-helium-low-oauth',
         'claude-opus-5-5-oauth',
         'gpt-6.3-astra-oauth',
         'gpt-6.2-sol-oauth',
@@ -634,6 +668,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-neon-high-oauth': 'subscription:antigravity-oauth',
         'gemini-4-carbon-medium-oauth': 'subscription:antigravity-oauth',
         'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth',
+        'gemini-helium-low-oauth': 'subscription:antigravity-oauth',
         'claude-opus-5-5-oauth': 'subscription:claude-oauth',
         'gpt-6.3-astra-oauth': 'subscription:codex-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
@@ -645,6 +680,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-neon-high-oauth': { intelligence: 5, speed: 4 },
         'gemini-4-carbon-medium-oauth': { intelligence: 5, speed: 3 },
         'gemini-4-hydrogen-low-oauth': { intelligence: 4, speed: 5 },
+        'gemini-helium-low-oauth': { intelligence: 4, speed: 5 },
         'claude-opus-5-5-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.3-astra-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.2-sol-oauth': { intelligence: 5, speed: 3 },
@@ -669,7 +705,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect(result.recommended).toEqual({
       primary: 'gemini-4-neon-high-oauth',
       primaryWhy: 'daltonRecommended',
-      background: 'gemini-4-hydrogen-low-oauth',
+      background: 'gemini-helium-low-oauth',
       backgroundWhy: 'daltonRecommended',
     });
 
@@ -692,13 +728,13 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect(screen.getByRole('img', { name: 'Speed: 4 of 5' })).toBeInTheDocument();
     expect(screen.getAllByRole('img', { name: 'Speed: 3 of 5' }).length).toBeGreaterThanOrEqual(1);
 
-    // Customize: background dropdown selects hydrogen-low without "Low" in option text;
+    // Customize: background dropdown selects helium-low without "Low" in option text;
     // routing dropdowns list only the curated 5 in order
     await user.click(screen.getByRole('button', { name: 'Customize' }));
     const bgSelect = screen.getByLabelText(/Background model/i) as HTMLSelectElement;
-    expect(bgSelect.value).toBe('gemini-4-hydrogen-low-oauth');
-    const bgOption = [...bgSelect.options].find((o) => o.value === 'gemini-4-hydrogen-low-oauth');
-    expect(bgOption?.textContent).toContain('Gemini 4 Hydrogen');
+    expect(bgSelect.value).toBe('gemini-helium-low-oauth');
+    const bgOption = [...bgSelect.options].find((o) => o.value === 'gemini-helium-low-oauth');
+    expect(bgOption?.textContent).toContain('Gemini Helium');
     expect(bgOption?.textContent).not.toMatch(/\bLow\b/i);
     const fetchSelect = screen.getByLabelText('Web fetch model') as HTMLSelectElement;
     expect([...fetchSelect.options].map((o) => o.value).filter(Boolean)).toEqual([
@@ -715,20 +751,20 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         expect.objectContaining({
           model_preference: expect.objectContaining({
             preferred_model: 'gemini-4-neon-high-oauth',
-            preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+            preferred_background_model: 'gemini-helium-low-oauth',
           }),
         }),
       );
     });
   });
 
-  it('DefaultsStep pre-selects Neon High and Hydrogen Low with team note and no credits', () => {
+  it('DefaultsStep pre-selects Neon High and Helium Low with team note and no credits', () => {
     renderWithQuery(<DefaultsStep />);
     expect(screen.getByText(/Your team has already configured shared models/i)).toBeInTheDocument();
     expect(screen.queryByText(/credits/i)).toBeNull();
     const selects = screen.getAllByRole('combobox') as HTMLSelectElement[];
     expect(selects.map((s) => s.value)).toEqual(
-      expect.arrayContaining(['gemini-4-neon-high-oauth', 'gemini-4-hydrogen-low-oauth']),
+      expect.arrayContaining(['gemini-4-neon-high-oauth', 'gemini-helium-low-oauth']),
     );
   });
 

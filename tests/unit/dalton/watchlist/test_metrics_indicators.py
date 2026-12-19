@@ -24,6 +24,40 @@ from src.server.services.cache.quote_cache_service import QuoteCacheService
 from src.utils.cache.redis_cache import RedisCacheClient
 
 
+@pytest.fixture(autouse=True)
+def _stub_yfinance_consensus_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep WatchlistMetricsService valuation warmup off live Yahoo Finance."""
+    monkeypatch.delenv("FMP_API_KEY", raising=False)
+
+    def _fake_yf_consensus_result(
+        symbol: str,
+        *,
+        today: date | None = None,
+        last_reported_fy_end: str | None = None,
+    ) -> tuple[consensus_mod.RawConsensusRecord | None, bool]:
+        _ = (today, last_reported_fy_end)
+        return (
+            consensus_mod.RawConsensusRecord(
+                symbol=symbol, quote_currency="USD", provider="yfinance"
+            ),
+            False,
+        )
+
+    monkeypatch.setattr(
+        consensus_mod,
+        "_fetch_yfinance_consensus_result_sync",
+        create_autospec(
+            consensus_mod._fetch_yfinance_consensus_result_sync,
+            side_effect=_fake_yf_consensus_result,
+        ),
+    )
+    monkeypatch.setattr(
+        consensus_mod,
+        "_fetch_yfinance_fx_sync",
+        create_autospec(consensus_mod._fetch_yfinance_fx_sync, return_value=None),
+    )
+
+
 def test_wilder_rsi_and_symbol_metrics_from_daily_bars() -> None:
     # Insufficient bars -> RSI is None
     assert ind_mod.wilder_rsi([100.0] * 14, 14) is None
@@ -130,17 +164,6 @@ async def test_metrics_service_skips_private_and_enriches_earnings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     metrics_mod._clear_metrics_cache_for_tests()
-    monkeypatch.delenv("FMP_API_KEY", raising=False)
-    monkeypatch.setattr(
-        consensus_mod,
-        "_fetch_yfinance_consensus_sync",
-        create_autospec(
-            consensus_mod._fetch_yfinance_consensus_sync,
-            side_effect=lambda sym: consensus_mod.RawConsensusRecord(
-                symbol=sym, quote_currency="USD", provider="yfinance"
-            ),
-        ),
-    )
     monkeypatch.setattr(
         coverage_db,
         "list_coverage_rows",
@@ -225,17 +248,6 @@ async def test_r4_metrics_no_empty_bar_cache_progressive_warmup_and_watchlist_co
     """r2 Codex P1/P2: empty bars are never cached; progressive non-blocking return warms bars in background;
     WatchlistContext validates in AdditionalContext and is stripped on shared workspaces AND shared threads."""
     metrics_mod._clear_metrics_cache_for_tests()
-    monkeypatch.delenv("FMP_API_KEY", raising=False)
-    monkeypatch.setattr(
-        consensus_mod,
-        "_fetch_yfinance_consensus_sync",
-        create_autospec(
-            consensus_mod._fetch_yfinance_consensus_sync,
-            side_effect=lambda sym: consensus_mod.RawConsensusRecord(
-                symbol=sym, quote_currency="USD", provider="yfinance"
-            ),
-        ),
-    )
     monkeypatch.setattr(
         coverage_db,
         "list_coverage_rows",

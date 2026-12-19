@@ -126,12 +126,18 @@ class SubagentContext:
                     return True
                 if not self.is_byok:
                     return False
+                from src.dalton.personal_credentials import subagent_has_scoped_byok_key  # DALTON-HOOK(personal-credentials)
+                if (scoped := await subagent_has_scoped_byok_key(self.user_id, name, source, entry, mc, self.model_pref, self._byok_cache)) is not None:  # DALTON-HOOK(personal-credentials)
+                    return scoped  # DALTON-HOOK(personal-credentials)
                 found, _ = await walk_byok_candidates(
                     self.user_id, provider, mc, _byok_cache=self._byok_cache
                 )
                 return found is not None
             if provider not in self.oauth_accounts:
                 return False
+            from src.dalton.personal_credentials import subagent_has_scoped_oauth  # DALTON-HOOK(personal-credentials)
+            if (scoped := await subagent_has_scoped_oauth(self.user_id, provider, entry, mc)) is not None:  # DALTON-HOOK(personal-credentials)
+                return scoped  # DALTON-HOOK(personal-credentials)
             # The turn's client gate: a known plan off the model's list can't
             # run it, an unknown one passes and the upstream decides.
             plan = self.oauth_accounts[provider]
@@ -147,6 +153,9 @@ class SubagentContext:
             return entry["provider"] in self.oauth_accounts
         if not self.is_byok:
             return False
+        from src.dalton.personal_credentials import subagent_has_scoped_byok_key  # DALTON-HOOK(personal-credentials)
+        if (scoped := await subagent_has_scoped_byok_key(self.user_id, name, source, entry, LLM.get_model_config(), self.model_pref, self._byok_cache)) is not None:  # DALTON-HOOK(personal-credentials)
+            return scoped  # DALTON-HOOK(personal-credentials)
         found, *_ = await _resolve_custom_model_byok(
             self.user_id, name, entry, LLM.get_model_config(),
             _pref_cache=self.model_pref, _byok_cache=self._byok_cache,
@@ -383,6 +392,9 @@ async def _oauth_accounts(user_id: str) -> dict[str, str]:
         name for name, info in LLM.get_model_config().flat_providers.items()
         if info.get("access_type") == "oauth"
     ]
+    from src.dalton.personal_credentials import load_subagent_oauth_accounts  # DALTON-HOOK(personal-credentials)
+    if (scoped := await load_subagent_oauth_accounts(user_id, providers)) is not None:  # DALTON-HOOK(personal-credentials)
+        return scoped  # DALTON-HOOK(personal-credentials)
     rows = await asyncio.gather(*(get_oauth_connection(user_id, p) for p in providers))
     return {
         p: (row.get("plan_type") or "").lower()

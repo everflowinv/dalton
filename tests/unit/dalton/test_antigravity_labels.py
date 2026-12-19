@@ -73,6 +73,10 @@ def test_request_labels_identify_the_generated_request() -> None:
         ("gemini-4-neon-medium", "MODEL_PLACEHOLDER_M533", "false", "false"),
         ("gemini-4-neon-high", "MODEL_PLACEHOLDER_M532", "false", "false"),
         ("gemini-4-neon-xhigh", "MODEL_PLACEHOLDER_M535", "false", "false"),
+        ("gemini-helium-low", "MODEL_PLACEHOLDER_M558", "false", "false"),
+        ("gemini-helium-medium", "MODEL_PLACEHOLDER_M557", "false", "false"),
+        ("gemini-helium-high", "MODEL_PLACEHOLDER_M556", "false", "false"),
+        ("gemini-helium-xhigh", "MODEL_PLACEHOLDER_M559", "false", "false"),
     ],
 )
 def test_observed_models_emit_full_model_enum_and_current_model_labels(

@@ -675,7 +675,10 @@ def test_tail_turn_no_new_work_trims_spawning_tools_and_preserves_readers(
         filesystem=FilesystemConfig(enable_path_validation=False),
     )
     ptc = AgentBuilder(cfg)
-    sandbox = create_autospec(Sandbox(cfg.to_core_config()), instance=True)
+    from harness.core.sandbox.asset_gate import AssetGate
+
+    sandbox = create_autospec(Sandbox, instance=True)
+    sandbox.assets = AssetGate()
     sandbox.config = cfg.to_core_config()
     sandbox.working_dir = "/home/daytona"
     sandbox.layout = SandboxLayout("/home/daytona")
@@ -1985,7 +1988,10 @@ async def test_revocation_between_entry_and_start_lock_rechecks_tail_turn_and_tr
         filesystem=FilesystemConfig(enable_path_validation=False),
     )
     ptc = AgentBuilder(cfg)
-    sandbox = create_autospec(Sandbox(cfg.to_core_config()), instance=True)
+    from harness.core.sandbox.asset_gate import AssetGate
+
+    sandbox = create_autospec(Sandbox, instance=True)
+    sandbox.assets = AssetGate()
     sandbox.config = cfg.to_core_config()
     sandbox.working_dir = "/home/daytona"
     sandbox.layout = SandboxLayout("/home/daytona")

@@ -501,7 +501,9 @@ def _held_transport_class(hx: Any, hc: Any) -> type:
                     try:
                         # DALTON-HOOK(standalone-core): pin resolved IPs for team/allowlisted endpoints according to their address-class policy
                         if self._ip_policy == "public":
-                            ips = await resolve_public_ips(host, port=port, executor=_CONNECT_RESOLVER)
+                            from src.dalton.network import verify_resolved_public_ips_async  # DALTON-HOOK(personal-credentials): reuse single public+fake-IP rule
+                            raw_ips = await resolve_public_ips(host, port=port, allow_non_global=True, executor=_CONNECT_RESOLVER)
+                            _, ips = await verify_resolved_public_ips_async(host, raw_ips)
                         else:
                             from src.dalton.llm.egress_policy import classify_ips
 
@@ -534,7 +536,9 @@ def _held_transport_class(hx: Any, hc: Any) -> type:
             try:
                 # DALTON-HOOK(standalone-core): pin resolved IPs for team/allowlisted endpoints according to their address-class policy
                 if self._ip_policy == "public":
-                    ips = resolve_public_ips_sync(host, port=port)
+                    from src.dalton.network import verify_resolved_public_ips_sync  # DALTON-HOOK(personal-credentials): reuse single public+fake-IP rule
+                    raw_ips = resolve_public_ips_sync(host, port=port, allow_non_global=True)
+                    _, ips = verify_resolved_public_ips_sync(host, raw_ips)
                 else:
                     from src.dalton.llm.egress_policy import classify_ips
 
@@ -649,12 +653,14 @@ def _policy_transport_class(hx: Any, held_cls: type) -> type:
             refused: type[EndpointRefused],
             *,
             saved_team_endpoints: Mapping[str, str] | None = None,
+            credential_scope: str | None = None,  # DALTON-HOOK(personal-credentials)
             shared: bool = False,
             transport_for_policy: Any = None,
         ) -> None:
             self._refused = refused
             self._shared = shared
             self._saved_team_endpoints = dict(saved_team_endpoints or {})
+            self._credential_scope = credential_scope  # DALTON-HOOK(personal-credentials)
             self._transport_for_policy = transport_for_policy
             self._transports: dict[str, Any] = {}
 
@@ -664,6 +670,7 @@ def _policy_transport_class(hx: Any, held_cls: type) -> type:
             policy = ip_policy_for_request_url(
                 str(request.url),
                 saved_team_endpoints=self._saved_team_endpoints,
+                credential_scope=self._credential_scope,  # DALTON-HOOK(personal-credentials)
             )
             if self._transport_for_policy is not None:
                 return self._transport_for_policy(policy)
@@ -698,12 +705,17 @@ _PolicyHeldHttpx2 = _policy_transport_class(httpx2, _HeldHttpx2)
 
 def core_http_transport(saved_team_endpoints: Mapping[str, str] | None = None):
     """DALTON-HOOK(standalone-core): per-request pinned httpx transport enforcing wire URL & address-class rules."""
-    return _PolicyHeldHttpx(EndpointRefused, saved_team_endpoints=saved_team_endpoints)
+    from src.dalton.personal_credentials import resolve_egress_scope  # DALTON-HOOK(personal-credentials)
+
+    return _PolicyHeldHttpx(EndpointRefused, saved_team_endpoints=saved_team_endpoints, credential_scope=resolve_egress_scope())
 
 
 def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = None):
     """DALTON-HOOK(standalone-core): SDK transport factory pinning all core local-auth model traffic using cached policy transports."""
+    from src.dalton.personal_credentials import resolve_egress_scope  # DALTON-HOOK(personal-credentials)
+
     saved_map = dict(saved_team_endpoints or {})
+    credential_scope = resolve_egress_scope()  # DALTON-HOOK(personal-credentials)
 
     def _build(family: str):
         provider_for_policy = functools.partial(_core_sdk_policy_transport, family)
@@ -711,6 +723,7 @@ def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = 
             return _PolicyHeldHttpx2(
                 _OpenAIEndpointRefused,
                 saved_team_endpoints=saved_map,
+                credential_scope=credential_scope,
                 shared=True,
                 transport_for_policy=provider_for_policy,
             )
@@ -718,6 +731,7 @@ def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = 
             return _PolicyHeldHttpx(
                 _AnthropicEndpointRefused,
                 saved_team_endpoints=saved_map,
+                credential_scope=credential_scope,
                 shared=True,
                 transport_for_policy=provider_for_policy,
             )
@@ -726,12 +740,14 @@ def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = 
                 return _PolicyHeldHttpx(
                     EndpointRefused,
                     saved_team_endpoints=saved_map,
+                    credential_scope=credential_scope,  # DALTON-HOOK(personal-credentials)
                     shared=True,
                     transport_for_policy=provider_for_policy,
                 )
             return _PolicyHeldHttpx2(
                 EndpointRefused,
                 saved_team_endpoints=saved_map,
+                credential_scope=credential_scope,  # DALTON-HOOK(personal-credentials)
                 shared=True,
                 transport_for_policy=provider_for_policy,
             )
@@ -739,6 +755,7 @@ def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = 
             return _PolicyHeldHttpx(
                 EndpointRefused,
                 saved_team_endpoints=saved_map,
+                credential_scope=credential_scope,  # DALTON-HOOK(personal-credentials)
                 shared=True,
                 transport_for_policy=provider_for_policy,
             )

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CredentialScopeProvider } from '@/lib/dalton/credentialRoutes';
 import { SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import { ModelAccessSection } from '../ModelAccessSection';
 import { ProviderStatusCard } from './ProviderStatusCard';
@@ -18,7 +19,9 @@ export function DaltonTeamModelsPanel() {
         description={t('settings:modelAccess.teamDesc')}
       >
         <SettingsCardBody>
-          <ModelAccessSection scope="team" />
+          <CredentialScopeProvider scope="team">
+            <ModelAccessSection scope="team" />
+          </CredentialScopeProvider>
         </SettingsCardBody>
       </SettingsGroup>
       <TeamModelCatalogCard />

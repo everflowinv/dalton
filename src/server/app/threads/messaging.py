@@ -1110,6 +1110,12 @@ async def _handle_send_message(
 
         reconcile_antigravity_thread_picks(thread_picks, config, thread_meta)
 
+        from src.server.services.llm import thread_model  # DALTON-HOOK(automation-subscription-fallback)
+
+        await thread_model.refuse_late_hosted_persistent(
+            thread_id, config, fall_back=from_service
+        )
+
         # is_byok is True only when the stamped credential_source confirms the user
         # supplied their own key (OAUTH or BYOK), not merely that a client object exists.
         is_byok = config.credential_source in (CredentialSource.OAUTH, CredentialSource.BYOK)
@@ -1117,7 +1123,10 @@ async def _handle_send_message(
         # Credit check: always ask, whoever's key this is. Which pools apply to
         # an own-key turn is the quota service's call, not ours, and so is what
         # the surface the turn came from means for it.
-        await enforce_credit_limit(identity.recorded_as, byok=is_byok, surface=request.platform)
+        from src.dalton.budget.gate import admission_context_for_config  # DALTON-HOOK(personal-credentials)
+
+        with admission_context_for_config(config):  # DALTON-HOOK(personal-credentials)
+            await enforce_credit_limit(identity.recorded_as, byok=is_byok, surface=request.platform)
 
         # DALTON-HOOK(artifact-publishing-off): a send carrying file comments
         # is refused while the deployment keeps artifact publishing off. This

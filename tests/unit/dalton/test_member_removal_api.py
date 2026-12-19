@@ -115,6 +115,11 @@ def _passthrough_notional_caps(monkeypatch: pytest.MonkeyPatch) -> None:
         "enrich_member_notional_caps",
         create_autospec(budget_service.enrich_member_notional_caps, side_effect=_same),
     )
+    monkeypatch.setattr(
+        members_db,
+        "list_member_personal_credentials_summary",
+        create_autospec(members_db.list_member_personal_credentials_summary, return_value={}),
+    )
 
 def _make_phase1_guard_db(
     *,
@@ -279,6 +284,11 @@ def test_list_members_includes_removed_members_and_internal_transfer_disabled(
         ),
     )
     monkeypatch.setattr(
+        members_db,
+        "list_member_personal_credentials_summary",
+        create_autospec(members_db.list_member_personal_credentials_summary, return_value={}),
+    )
+    monkeypatch.setattr(
         member_removals_db,
         "list_active_member_removals",
         create_autospec(
@@ -373,7 +383,6 @@ def test_list_members_includes_removed_members_and_internal_transfer_disabled(
     [
         (auth_roles.SelfRemovalProtectedError, "self", "其他管理员"),
         (auth_roles.LastAdminProtectedError, "last_admin", "管理员"),
-        (auth_roles.CredentialHolderProtectedError, "credential_holder", "凭据持有人"),
     ],
 )
 def test_remove_member_protected_conflicts_return_409_chinese(

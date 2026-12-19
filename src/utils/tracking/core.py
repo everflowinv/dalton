@@ -2,7 +2,7 @@
 
 import copy
 import logging
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, NamedTuple, NotRequired, Optional, Tuple, TypedDict  # DALTON-HOOK(personal-credentials)
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +152,7 @@ class CallRecord(TypedDict):
     timestamp: str
     run_id: str
     parent_run_id: Optional[str]
+    credential_scope: NotRequired[Optional[str]]  # DALTON-HOOK(personal-credentials)
 
 
 class PricedCall(NamedTuple):
@@ -586,6 +587,9 @@ def calculate_cost_from_per_call_records(
             call_cost_record["pricing_model_id"] = record["pricing_model_id"]
         if record.get("pricing_provider"):
             call_cost_record["pricing_provider"] = record["pricing_provider"]
+        from src.dalton.llm.client_identity import apply_personal_credential_cost_fields  # DALTON-HOOK(personal-credentials)
+        call_pricing_failed = apply_personal_credential_cost_fields(  # DALTON-HOOK(personal-credentials)
+            call_cost_record, record, billing_type=billing_type, call_pricing_failed=call_pricing_failed)
         # DALTON-HOOK(budget): flag unpriced cash calls on both per-call record and payload summary.
         if call_pricing_failed:
             call_cost_record["pricing_failed"] = True

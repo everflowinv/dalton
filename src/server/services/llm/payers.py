@@ -69,6 +69,7 @@ class ModelPayer(BaseModel):
     signed_in: bool | None = None
     needs: Literal["plan", "key", "policy"] | None = None
     rule: str | None = None
+    credential_scope: Literal["personal", "team"] | None = None  # DALTON-HOOK(personal-credentials)
 
 
 def _plan_name(provider: str, mc) -> str:
@@ -136,6 +137,12 @@ def route_payer(route: Route, mc) -> CredentialPayer | None:
 async def _sign_ins(user_id: str) -> dict[str, dict | None]:
     """Each subscription's stored connection (no tokens), read once."""
     providers = list(SUBSCRIPTIONS)
+    from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
+
+    if get_team_credential_owner_id() is not None:  # DALTON-HOOK(personal-credentials)
+        from src.dalton.personal_credentials import load_payer_sign_ins
+
+        return await load_payer_sign_ins(user_id, providers)
     rows = await asyncio.gather(*(get_oauth_connection(user_id, p) for p in providers))
     return dict(zip(providers, rows))
 
@@ -202,13 +209,22 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
             cp["name"] for cp in (own_providers if isinstance(own_providers, list) else [])
             if isinstance(cp, dict) and isinstance(cp.get("name"), str)
         }
-        found = await get_byok_configs_for_providers(user_id, sorted(slugs))
-        byok_cache = {slug: found.get(slug) for slug in slugs}
+        from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
+
+        if get_team_credential_owner_id() is not None:  # DALTON-HOOK(personal-credentials)
+            from src.dalton.personal_credentials import prefetch_scoped_byok_cache
+
+            byok_cache = await prefetch_scoped_byok_cache(user_id, sorted(slugs))
+        else:
+            found = await get_byok_configs_for_providers(user_id, sorted(slugs))
+            byok_cache = {slug: found.get(slug) for slug in slugs}
 
     async def bills(name: str, route: Route) -> dict:
         paid = route_payer(route, mc)
         if isinstance(route, SubscriptionRoute):
-            connection = sign_ins.get(route.model_info["provider"])
+            from src.dalton.personal_credentials import resolve_payer_subscription_connection  # DALTON-HOOK(personal-credentials)
+
+            connection = resolve_payer_subscription_connection(sign_ins, route.model_info)  # DALTON-HOOK(personal-credentials)
             signed_in = connection is not None and not connection.get("needs_reauth_at")
             named = {"plan": paid.account, "signed_in": signed_in}
             # The turn refuses a model the connected plan does not include
@@ -252,7 +268,10 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
             user_id, name, is_byok=is_byok, policy=policy,
             _pref_cache=model_pref, _byok_cache=byok_cache,
         )
-        return ModelPayer(name=name, provider=provider, custom=custom, **await bills(name, route))
+        from src.dalton.personal_credentials import payer_credential_scope  # DALTON-HOOK(personal-credentials)
+
+        scope_kw = ({"credential_scope": cs} if (cs := payer_credential_scope(route, sign_ins=sign_ins)) else {})  # DALTON-HOOK(personal-credentials)
+        return ModelPayer(name=name, provider=provider, custom=custom, **scope_kw, **await bills(name, route))  # DALTON-HOOK(personal-credentials)
 
     return [
         *[await row(name, meta["provider"], False) for name, meta in builtins.items()],

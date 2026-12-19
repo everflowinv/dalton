@@ -788,7 +788,10 @@ async def test_personal_api_key_crud_reuses_existing_api_keys_storage(
     # Ensure team credential holder folding is never invoked for direct owner_user_id writes/reads.
     holder_spy = create_autospec(api_keys_db.credential_user_id)
     monkeypatch.setattr(api_keys_db, "credential_user_id", holder_spy)
-    resolve_holder_spy = create_autospec(api_keys_db.resolve_credential_write_holder)
+    resolve_holder_spy = create_autospec(
+        api_keys_db.resolve_credential_write_holder,
+        wraps=api_keys_db.resolve_credential_write_holder,
+    )
     monkeypatch.setattr(api_keys_db, "resolve_credential_write_holder", resolve_holder_spy)
 
     conn, executed = _make_autospec_conn(fetchone_queue=[{"byok_enabled": True}])
@@ -824,7 +827,7 @@ async def test_personal_api_key_crud_reuses_existing_api_keys_storage(
     assert executed[3][1] == (ALICE_ID, "openai")
 
     holder_spy.assert_not_called()
-    resolve_holder_spy.assert_not_called()
+    assert not any("dalton_user_roles" in sql for sql, _ in executed)
 
 
 @pytest.mark.asyncio
@@ -833,7 +836,10 @@ async def test_personal_oauth_crud_reuses_connection_change_lock_and_existing_st
 ) -> None:
     holder_spy = create_autospec(oauth_tokens_db.credential_user_id)
     monkeypatch.setattr(oauth_tokens_db, "credential_user_id", holder_spy)
-    resolve_holder_spy = create_autospec(oauth_tokens_db.resolve_credential_write_holder)
+    resolve_holder_spy = create_autospec(
+        oauth_tokens_db.resolve_credential_write_holder,
+        wraps=oauth_tokens_db.resolve_credential_write_holder,
+    )
     monkeypatch.setattr(oauth_tokens_db, "resolve_credential_write_holder", resolve_holder_spy)
     inv_cache_spy = create_autospec(oauth_tokens_db.invalidate_oauth_active_cache, return_value=None)
     monkeypatch.setattr(oauth_tokens_db, "invalidate_oauth_active_cache", inv_cache_spy)
@@ -901,7 +907,7 @@ async def test_personal_oauth_crud_reuses_connection_change_lock_and_existing_st
         await pc_mod.delete_personal_oauth_tokens(COMPANY_SYSTEM_USER_ID, "codex-oauth")
 
     holder_spy.assert_not_called()
-    resolve_holder_spy.assert_not_called()
+    assert not any("dalton_user_roles" in sql for sql, _ in executed)
 
 
 @pytest.mark.asyncio

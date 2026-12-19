@@ -2168,8 +2168,15 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
             current_time="2026-11-21 10:00 UTC",
             thread_id="t-sub",
         )
+        from tests.unit.packs.deployment import runs
+
         subagents = builtin_subagents()
-        for sub_name in ("general-purpose", "data-prep", "equity-analyst", "report-builder"):
+        subagent_names = (
+            ("general-purpose", "data-prep", "equity-analyst", "report-builder")
+            if runs("finance")
+            else ("general-purpose", "report-builder")
+        )
+        for sub_name in subagent_names:
             compiled = compiler.compile(subagents[sub_name])
             assert "<tool_guide>" in compiled["system_prompt"]
             assert "conversation_search" not in compiled["system_prompt"]

@@ -358,7 +358,10 @@ class _FakeCursor:
         if text.startswith("INSERT INTO DALTON_LLM_JOURNAL"):
             inv_id = str(params[0])
             if inv_id not in rows:
-                has_usage = len(params) == 9
+                cols_part = text.split("VALUES")[0]
+                has_usage = "USAGE" in cols_part
+                has_scope = "CREDENTIAL_SCOPE" in cols_part
+                scope_idx = 9 if has_usage else 8
                 rows[inv_id] = {
                     "invocation_id": inv_id,
                     "user_id": params[1],
@@ -369,6 +372,7 @@ class _FakeCursor:
                     "billing_type": params[6],
                     "request_hash": params[7],
                     "usage": json.loads(params[8]) if has_usage else None,
+                    "credential_scope": str(params[scope_idx]) if has_scope else "team",
                     "response": None,
                     "state": "pending",
                     "attempt": 1,
@@ -472,6 +476,7 @@ class _FakeCursor:
             has_usage_param = "USAGE = " in upd_part
             has_cost_params = "CASH_USD = COALESCE(CASH_USD, 0) + %S" in upd_part
             has_model_param = "MODEL_KEY = COALESCE(%S, MODEL_KEY)" in upd_part
+            has_scope_param = "CREDENTIAL_SCOPE = COALESCE(%S, CREDENTIAL_SCOPE)" in upd_part
             idx = 1
             usage_idx = idx if has_usage_param else None
             if has_usage_param:
@@ -488,6 +493,10 @@ class _FakeCursor:
             model_val = None
             if has_model_param:
                 model_val = params[idx]
+                idx += 1
+            scope_val = None
+            if has_scope_param:
+                scope_val = params[idx]
                 idx += 1
             inv_id = str(params[idx])
             attempt = int(params[idx + 1])
@@ -536,6 +545,8 @@ class _FakeCursor:
                     )
                     if model_val is not None:
                         row["model_key"] = model_val
+                    if scope_val is not None:
+                        row["credential_scope"] = scope_val
                     self._one = dict(row)
                 if has_attempts_cte:
                     # params end with (..., [model_key,] provider, billing_type, records_json, inv_id, att)
@@ -567,6 +578,7 @@ class _FakeCursor:
             has_usage_param = "USAGE = " in upd_part
             has_provider_param = "PROVIDER = COALESCE(%S, PROVIDER)" in upd_part
             has_model_param = "MODEL_KEY = COALESCE(%S, MODEL_KEY)" in upd_part
+            has_scope_param = "CREDENTIAL_SCOPE = COALESCE(%S, CREDENTIAL_SCOPE)" in upd_part
             idx = 3
             add_cash = Decimal("0")
             add_notional = Decimal("0")
@@ -585,6 +597,10 @@ class _FakeCursor:
             model_val = None
             if has_model_param:
                 model_val = params[idx]
+                idx += 1
+            scope_val = None
+            if has_scope_param:
+                scope_val = params[idx]
                 idx += 1
             upd_inv_idx = idx
             inv_id = str(params[upd_inv_idx])
@@ -631,6 +647,8 @@ class _FakeCursor:
                             row["billing_type"] = params[prov_idx + 1]
                     if model_val is not None:
                         row["model_key"] = model_val
+                    if scope_val is not None:
+                        row["credential_scope"] = scope_val
                     self._one = dict(row)
                 if has_attempts_cte:
                     # params end with (..., [prov, btype,] records_json, inv_id, att)
@@ -836,7 +854,7 @@ def _wire_journal_and_budget(
     monkeypatch.setattr(
         complete_mod,
         "_check_cash_budget_admission",
-        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None)),
+        create_autospec(complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)),
     )
     monkeypatch.setattr(
         complete_mod,

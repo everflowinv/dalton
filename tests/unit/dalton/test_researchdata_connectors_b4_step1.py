@@ -774,6 +774,16 @@ async def test_item11_transcript_cache_singleflight_breaker_soft_reminder_and_ma
             {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(sc)}], "structuredContent": sc, "isError": False}},
         )
 
+    import legacy_shared
+
+    company_name_resolver = create_autospec(
+        legacy_shared.ticker_company_name,
+        side_effect=lambda ticker, **_kw: {
+            "NVDA": "NVIDIA Corporation",
+            "AMD": "Advanced Micro Devices",
+        }.get(ticker),
+    )
+
     ae = AlphaEngineConnector(
         cache_db=tmp_path / "ae_tr.sqlite3",
         usage_file=tmp_path / "ae_tr_u.json",
@@ -781,6 +791,7 @@ async def test_item11_transcript_cache_singleflight_breaker_soft_reminder_and_ma
         query_log_dir=tmp_path / "ae_tr_q",
         ownership_file=ownership_file,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_ae_post),
+        company_name_resolver=company_name_resolver,
     )
     ae.initialize_from_ownership()
     try:

@@ -568,7 +568,7 @@ async def test_subagent_dispatch_falls_back_when_primary_in_quota_cooldown(
     fake_cache.get.side_effect = lambda key: store.get(key)
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: fake_cache)
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: 1_800_000_000.0)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     resolver = create_autospec(TaskModelResolver, instance=True)
 
@@ -1149,7 +1149,7 @@ async def test_task_init_falls_back_on_default_model_cooldown_but_respects_expli
     fake_cache.get.side_effect = lambda key: store.get(key)
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: fake_cache)
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: 1_800_000_000.0)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     resolver = create_autospec(TaskModelResolver, instance=True)
 

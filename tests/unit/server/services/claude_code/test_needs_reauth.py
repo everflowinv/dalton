@@ -10,7 +10,7 @@ Settings and a relay read after it.
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, create_autospec, patch  # DALTON-HOOK(personal-credentials)
 
 import pytest
 from fastapi import HTTPException
@@ -54,7 +54,10 @@ def _relay_store(row):
 
 
 def _flag_writer(applied=True):
-    return patch(f"{SAVED}.mark_access_token_refused", new_callable=AsyncMock, return_value=applied)
+    return patch(
+        f"{SAVED}.mark_access_token_refused",
+        create_autospec(saved.mark_access_token_refused, return_value=applied),  # DALTON-HOOK(personal-credentials)
+    )
 
 
 async def _admission_reason(row, cache):
@@ -86,6 +89,7 @@ async def test_a_turn_refused_on_the_saved_token_flags_the_save_it_read_and_the_
     assert claude_code_refusal(failed, CODE)["reason"] == "token_refused", "the turn says so, as admission will"
     flag.assert_awaited_once_with(
         "user-1", "claude-code", access_token_sha256=token_hash(TOKEN), saved_at=SAVED_AT, error_code="token_refused",
+        owner_user_id="user-1",  # DALTON-HOOK(personal-credentials)
     )
     assert TOKEN not in repr(flag.await_args)
     assert cache.values == {token_check_key(TOKEN): False}
@@ -150,7 +154,7 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
     cache = Cache()
     with (
         serving(cache), _flag_writer() as flag, _store(_row()),
-        patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock) as clear,
+        patch(f"{SAVED}.clear_access_token_refused", create_autospec(saved.clear_access_token_refused)) as clear,  # DALTON-HOOK(personal-credentials)
         patch("harness.agent.claude_code.runtime.token_works", AsyncMock(return_value=works)),
     ):
         await saved.check_token("user-1", _row(flagged=flagged), token_check_key(TOKEN), AsyncMock(return_value=True))
@@ -161,6 +165,7 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
     if cleared:
         clear.assert_awaited_once_with(
             "user-1", "claude-code", access_token_sha256=token_hash(TOKEN), saved_at=SAVED_AT, flagged_at=NOW,
+            owner_user_id="user-1",  # DALTON-HOOK(personal-credentials)
         )
     assert cache.values == {token_check_key(TOKEN): works}
 
@@ -233,6 +238,7 @@ async def test_a_relayed_token_claude_refused_is_flagged_ends_the_turn_saying_so
     assert claude_code_refusal(failed.value, CODE)["reason"] == "token_refused"
     flag.assert_awaited_once_with(
         "user-1", "claude-code", access_token_sha256=token_hash(TOKEN), saved_at=SAVED_AT, error_code="token_refused",
+        owner_user_id="user-1",  # DALTON-HOOK(personal-credentials)
     )
     assert TOKEN not in repr(vars(machine))
     with (

@@ -24,6 +24,7 @@ validation so malformed or unclosed markers fail loudly with the file path:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
@@ -1555,3 +1556,43 @@ def sha256_assembled_file(
             discovered_servers=discovered_servers,
         )
     ).hexdigest()
+
+
+def assemble_skill_upload_entries(
+    entries: Iterable[tuple[Path, str, int]],
+    *,
+    capabilities: frozenset[CapabilityId] | None = None,
+    discovered_servers: Mapping[str, Any] | Iterable[str] | None = None,
+) -> list[tuple[bytes, str, int]]:
+    """Assemble skill file bytes for sandbox ``upload_tree`` while preserving POSIX modes."""
+    return [
+        (
+            assemble_file_bytes(
+                fp,
+                capabilities=capabilities,
+                discovered_servers=discovered_servers,
+            ),
+            dest,
+            mode,
+        )
+        for fp, dest, mode in entries
+    ]
+
+
+def discovered_servers_for(sandbox: Any) -> dict[str, dict[str, Any]] | None:
+    """Resolve discovered MCP servers for a sandbox's active sync registry."""
+    from harness.core.sandbox.assets import sync_registry
+
+    return resolve_discovered_servers_for_assembly(sync_registry(sandbox))
+
+
+async def assemble_skill_upload_entries_for(
+    sandbox: Any,
+    entries: Iterable[tuple[Path, str, int]],
+) -> list[tuple[bytes, str, int]]:
+    """Assemble skill file bytes for ``sandbox`` off the event loop while preserving POSIX modes."""
+    return await asyncio.to_thread(
+        assemble_skill_upload_entries,
+        entries,
+        discovered_servers=discovered_servers_for(sandbox),
+    )

@@ -6,7 +6,7 @@ the public /api/v1/models endpoint.
 """
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(personal-credentials)
 
 import pytest
 import pytest_asyncio
@@ -28,7 +28,7 @@ DB = "src.server.app.api_keys"
 
 
 @asynccontextmanager
-async def _no_transaction(_user_id):
+async def _no_transaction(_user_id, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
     yield None
 
 
@@ -56,7 +56,10 @@ async def client():
             # The machine's own server keys are not the test's.
             patch(f"{DB}.deployment_key", return_value=None),
             # The writes are mocked one by one; their transaction needs no pool.
-            patch(f"{DB}.key_writes", _no_transaction),
+            patch(
+                f"{DB}.key_writes",
+                create_autospec(api_keys_mod.key_writes, side_effect=_no_transaction),  # DALTON-HOOK(personal-credentials)
+            ),
         ):
             yield c
 
@@ -205,7 +208,9 @@ async def test_update_api_keys_delete_key(client):
         )
 
     assert resp.status_code == 200
-    mock_delete.assert_awaited_once_with("test-user-123", "openai", conn=None)
+    mock_delete.assert_awaited_once_with(
+        "test-user-123", "openai", conn=None, owner_user_id="test-user-123"  # DALTON-HOOK(personal-credentials)
+    )
 
 
 @pytest.mark.asyncio
@@ -223,7 +228,9 @@ async def test_a_plans_key_saved_in_one_region_removes_it_from_the_others(client
 
     assert resp.status_code == 200
     upsert.assert_awaited_once()
-    delete.assert_awaited_once_with("test-user-123", "moonshot-coding", conn=None)
+    delete.assert_awaited_once_with(
+        "test-user-123", "moonshot-coding", conn=None, owner_user_id="test-user-123"  # DALTON-HOOK(personal-credentials)
+    )
 
 
 @pytest.mark.asyncio
@@ -307,7 +314,12 @@ async def test_oss_saves_a_local_base_url(client):
 
     assert resp.status_code == 200
     upsert.assert_awaited_once_with(
-        "test-user-123", "openai", "sk-newkey1234567890", base_url="http://localhost:1234/v1", conn=None
+        "test-user-123",
+        "openai",
+        "sk-newkey1234567890",
+        base_url="http://localhost:1234/v1",
+        conn=None,
+        owner_user_id="test-user-123",  # DALTON-HOOK(personal-credentials)
     )
 
 
@@ -416,9 +428,11 @@ async def test_remove_api_key(client):
         resp = await client.delete("/api/v1/users/me/api-keys/openai")
 
     assert resp.status_code == 200
-    mock_delete.assert_awaited_once_with("test-user-123", "openai")
+    mock_delete.assert_awaited_once_with(
+        "test-user-123", "openai", owner_user_id="test-user-123"  # DALTON-HOOK(personal-credentials)
+    )
     # Or the next turn still reads the deleted key's cached BYOK status.
-    invalidate.assert_awaited_once_with("test-user-123")
+    invalidate.assert_awaited_once_with("test-user-123", owner_user_id="test-user-123")  # DALTON-HOOK(personal-credentials)
 
 
 @pytest.mark.asyncio
@@ -455,7 +469,9 @@ async def test_remove_key_of_withdrawn_provider(client):
         resp = await client.delete("/api/v1/users/me/api-keys/withdrawn-provider")
 
     assert resp.status_code == 200
-    mock_delete.assert_awaited_once_with("test-user-123", "withdrawn-provider")
+    mock_delete.assert_awaited_once_with(
+        "test-user-123", "withdrawn-provider", owner_user_id="test-user-123"  # DALTON-HOOK(personal-credentials)
+    )
 
 
 @pytest.mark.asyncio

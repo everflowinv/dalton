@@ -444,6 +444,7 @@ def _track_upstream_call(
     pricing_model_id: Optional[str] = None,
     pricing_provider: Optional[str] = None,
     billing_type: Optional[str] = None,
+    credential_scope: Optional[str] = None,  # DALTON-HOOK(personal-credentials)
 ):
     """Track an active upstream `ainvoke` call, timestamping when it is sent so cross-day
     attribution uses send time and timeouts during retry backoff sleep are distinguished from
@@ -463,6 +464,8 @@ def _track_upstream_call(
         record["pricing_provider"] = pricing_provider
     if billing_type:
         record["billing_type"] = billing_type
+    if credential_scope:  # DALTON-HOOK(personal-credentials)
+        record["credential_scope"] = credential_scope
     capture: Dict[str, Any] = {"usage": {}, "occurred_at": sent_at, "record": record}
     if bucket is not None:
         bucket.tracking_active = True

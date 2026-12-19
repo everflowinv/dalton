@@ -1071,7 +1071,7 @@ async def test_antigravity_vendor_cooldown_shared_with_oauth_billing_and_isolate
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     neon_high = _make_antigravity_client(
         "gemini-4-neon-high-oauth", user_id="u1", credential_id="cred-a"
@@ -1231,7 +1231,7 @@ async def test_all_skipped_cooldown_classified_as_upstream_plan_limit_with_reset
     expires_at = datetime(2026, 11, 21, 8, 30, tzinfo=timezone.utc).timestamp()
     expected_until = datetime.fromtimestamp(expires_at, tz=timezone.utc).isoformat()
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: fixed_now)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     google_key = "dalton:quota_exhausted:u1:antigravity-oauth:vendor:google:cred-a"
     store: dict[str, dict] = {
@@ -1339,7 +1339,7 @@ async def test_codex_plan_limit_cooldown_preserves_plan_tier_window_and_reset(
     reset_epoch = int(datetime(2026, 11, 21, 9, 45, tzinfo=timezone.utc).timestamp())
     expected_until = datetime.fromtimestamp(reset_epoch, tz=timezone.utc).isoformat()
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: fixed_now)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
@@ -1447,7 +1447,7 @@ async def test_plain_retry_after_429_cooldown_keeps_rate_limited_classification(
 
     fixed_now = datetime(2026, 11, 21, 5, 0, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: fixed_now)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
@@ -1542,7 +1542,7 @@ async def test_codex_relative_resets_in_seconds_freezes_absolute_until_across_ti
         "harness.agent.middleware.model_resilience.time.monotonic",
         lambda: clock["mono"],
     )
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
@@ -1635,7 +1635,7 @@ async def test_gemini_per_minute_quota_phrase_429_stays_rate_limited_on_first_an
 
     fixed_now = datetime(2026, 11, 21, 5, 0, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: fixed_now)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
@@ -1711,7 +1711,7 @@ async def test_pre_dispatch_cooldown_message_respects_recorded_rate_limited_reas
 
     fixed_now = datetime(2026, 11, 21, 5, 0, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr("harness.agent.middleware.model_resilience.time.time", lambda: fixed_now)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
@@ -1780,7 +1780,7 @@ async def test_codex_resets_in_seconds_only_writes_local_and_redis_cooldown_with
         "harness.agent.middleware.model_resilience.time.monotonic",
         lambda: clock["mono"],
     )
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     ttl_calls: list[tuple[str, int | None]] = []
@@ -1901,7 +1901,7 @@ async def test_antigravity_vendor_cooldown_team_sharing_and_custom_same_name_iso
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: "pm-holder")
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: "pm-holder")
 
     alice_neon_high = _make_antigravity_client(
         "gemini-4-neon-high-oauth", user_id="alice", credential_id="shared-cred"
@@ -1973,7 +1973,7 @@ async def test_antigravity_vendor_cooldown_team_sharing_and_custom_same_name_iso
     assert custom_calls == ["gemini-4-neon-high-oauth"]
 
     # Contrast: in personal mode (credentials.sharing != "team"), alice and bob stay isolated
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
     assert (
         quota_redis_key("gemini-4-neon-high-oauth", alice_neon_high)
         == "dalton:quota_exhausted:alice:antigravity-oauth:vendor:google:shared-cred"
@@ -2001,7 +2001,7 @@ async def test_antigravity_vendor_cooldown_works_locally_when_redis_unavailable(
     broken_cache.get.side_effect = RuntimeError("redis down")
     broken_cache.set.side_effect = RuntimeError("redis down")
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: broken_cache)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     neon_high = _make_antigravity_client(
         "gemini-4-neon-high-oauth", user_id="u-local", credential_id="cred-1"
@@ -2061,7 +2061,7 @@ async def test_notify_bench_switch_and_raise_run_exhausted_use_effective_candida
     store: dict[str, dict] = {}
     cache = _make_memory_redis_cache(store)
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     # Unstamped clients (billing_type=None) so the fallback chain runs for _notify_bench_switch tests.
     mw_primary = _make_antigravity_client(
@@ -2212,7 +2212,7 @@ async def test_401_oauth_rebuild_preserves_original_suffixed_model_name(
 
     resolve_stub = create_autospec(llm_clients.resolve_oauth_llm_client, return_value=rebuilt)
     monkeypatch.setattr(llm_clients, "resolve_oauth_llm_client", resolve_stub)
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     assert (
         quota_redis_key("gemini-4-neon-high-oauth", client)
@@ -2266,7 +2266,7 @@ async def test_cooldown_write_does_not_shorten_or_downgrade_active_redis_record(
         "harness.agent.middleware.model_resilience.time.monotonic",
         lambda: clock["mono"],
     )
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     ttl_history: list[tuple[str, int | None, dict]] = []
@@ -2406,7 +2406,7 @@ async def test_cooldown_extension_syncs_refusal_until_across_redis_and_local(
         "harness.agent.middleware.model_resilience.time.monotonic",
         lambda: clock["mono"],
     )
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     cache = create_autospec(RedisCacheClient, instance=True)
@@ -2597,7 +2597,7 @@ async def test_codex_resets_in_seconds_and_retry_after_disagreement_uses_later_f
         "harness.agent.middleware.model_resilience.time.monotonic",
         lambda: clock["mono"],
     )
-    monkeypatch.setattr("src.dalton.credentials.get_team_credential_holder_id", lambda: None)
+    monkeypatch.setattr("src.dalton.credentials.get_team_credential_owner_id", lambda: None)
 
     store: dict[str, dict] = {}
     ttl_calls: list[tuple[str, int | None]] = []

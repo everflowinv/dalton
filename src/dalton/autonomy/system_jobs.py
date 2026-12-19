@@ -62,8 +62,9 @@ from src.dalton.settings import (
 )
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
-from src.server.database.home_workspace import is_home_id, is_home_row
+from src.server.database.home_workspace import is_home_id
 from src.server.database.pool import get_db_connection
+from src.server.database.workspace import get_workspaces_for_user
 from src.server.utils.api import raise_not_found
 from src.server.database.user import (
     get_user_preferences,
@@ -596,31 +597,15 @@ async def _discover_company_workspaces(
     seen: set[str] = set()
     own_ws_ids: set[str] = set()
     try:
-        async with get_db_connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                """
-                    SELECT workspace_id::text, name, metadata
-                    FROM workspaces
-                    WHERE user_id = %s
-                      AND status <> 'deleted'
-                    ORDER BY created_at ASC
-                    """,
-                (user_id,),
-            )
-            rows = await cur.fetchall()
-            for r in rows or []:
-                wid = str(r[0] or "").strip()
-                wname = str(r[1] or "").strip()
-                wmeta = r[2] if isinstance(r[2], dict) else {}
-                if not wid or wid in seen:
-                    continue
-                if is_home_id(user_id, wid) or is_home_row(
-                    {"workspace_id": wid, "name": wname, "metadata": wmeta}
-                ):
-                    continue
-                seen.add(wid)
-                own_ws_ids.add(wid)
-                ws_ids.append(wid)
+        # The upstream list already leaves out deleted rows, Home and its stand-in.
+        rows, _ = await get_workspaces_for_user(user_id, limit=None)
+        for r in sorted(rows, key=lambda row: row["created_at"]):
+            wid = str(r.get("workspace_id") or "").strip()
+            if not wid or wid in seen:
+                continue
+            seen.add(wid)
+            own_ws_ids.add(wid)
+            ws_ids.append(wid)
     except Exception as exc:
         logger.debug("[DALTON_SYSTEM_JOBS] Failed querying company workspaces: %s", exc)
 

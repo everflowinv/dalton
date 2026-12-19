@@ -737,10 +737,12 @@ class TestSandboxNetworkAndInitScript:
 
         mock_get_client = create_autospec(provider._get_client, return_value=object())
         mock_ensure_image = create_autospec(docker_provider_mod.ensure_image, return_value=None)
+        mock_server_gateway = create_autospec(docker_provider_mod._server_gateway, return_value=None)
         mock_start_new = create_autospec(provider._start_new, side_effect=_fake_start_new)
         with (
             patch.object(provider, "_get_client", mock_get_client),
             patch.object(docker_provider_mod, "ensure_image", mock_ensure_image),
+            patch.object(docker_provider_mod, "_server_gateway", mock_server_gateway),
             patch.object(provider, "_start_new", mock_start_new),
         ):
             with pytest.raises(RuntimeError, match="stop-after-capture"):
@@ -770,11 +772,13 @@ class TestSandboxNetworkAndInitScript:
                 docker_provider_mod._ensure_sandbox_network,
                 return_value=docker_provider_mod.SANDBOX_NETWORK,
             )
+            mock_server_gateway = create_autospec(docker_provider_mod._server_gateway, return_value=None)
             mock_start_new = create_autospec(provider._start_new, side_effect=_fake_start_new)
             with (
                 patch.object(provider, "_get_client", mock_get_client),
                 patch.object(docker_provider_mod, "ensure_image", mock_ensure_image),
                 patch.object(docker_provider_mod, "_ensure_sandbox_network", mock_ensure_net),
+                patch.object(docker_provider_mod, "_server_gateway", mock_server_gateway),
                 patch.object(provider, "_start_new", mock_start_new),
             ):
                 with pytest.raises(RuntimeError, match="stop-after-capture"):
@@ -815,11 +819,13 @@ class TestSandboxNetworkAndInitScript:
                 docker_provider_mod._ensure_sandbox_network,
                 return_value=docker_provider_mod.SANDBOX_NETWORK,
             )
+            mock_server_gateway = create_autospec(docker_provider_mod._server_gateway, return_value=None)
             mock_start_new = create_autospec(provider._start_new, side_effect=_fake_start_new)
             with (
                 patch.object(provider, "_get_client", mock_get_client),
                 patch.object(docker_provider_mod, "ensure_image", mock_ensure_image),
                 patch.object(docker_provider_mod, "_ensure_sandbox_network", mock_ensure_net),
+                patch.object(docker_provider_mod, "_server_gateway", mock_server_gateway),
                 patch.object(provider, "_start_new", mock_start_new),
             ):
                 with pytest.raises(RuntimeError, match="stop-after-capture"):

@@ -51,7 +51,6 @@ from fastapi import HTTPException
 from psycopg.rows import dict_row
 
 from src.dalton.auth.roles import (
-    CredentialHolderProtectedError,
     LastAdminProtectedError,
     SelfRemovalProtectedError,
     VALID_ROLE_TIERS,
@@ -827,12 +826,6 @@ async def _post_commit_invalidate(
         invalidate_team_members_cache()
     except Exception:
         pass
-    try:
-        from src.dalton.credentials import invalidate_local_credential_cache
-
-        invalidate_local_credential_cache()
-    except Exception:
-        pass
 
     if revoked_mcp_grants:
         try:
@@ -960,22 +953,6 @@ async def execute_member_removal_phase1(
                 # Last-admin protection (HTTP 409): at least 1 active admin must remain.
                 if target_uid in admin_ids and len(admin_ids) <= 1:
                     raise LastAdminProtectedError()
-
-                # Credential-holder protection (HTTP 409).
-                await cur.execute(
-                    """
-                    SELECT holder_user_id
-                    FROM dalton_credential_holder
-                    WHERE singleton_id = 1
-                    FOR SHARE
-                    """
-                )
-                holder_row = await cur.fetchone()
-                if (
-                    isinstance(holder_row, Mapping)
-                    and str(holder_row.get("holder_user_id") or "").strip() == target_uid
-                ):
-                    raise CredentialHolderProtectedError()
 
                 # Read post-lock DB clock for consistent timestamps and 30-day purge deadline.
                 await cur.execute(

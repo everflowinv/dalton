@@ -30,6 +30,7 @@ import { useDaltonTeamModels } from '../answers/useTeamModels';
 // DALTON-HOOK(team-credentials): team-shared credentials hint & PM disconnect guard
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials'; // DALTON-HOOK(team-credentials)
+import { SetupConnectedProviderAction } from '@/components/dalton/TeamCredentialHint'; // DALTON-HOOK(personal-credentials)
 import { useAccount } from '@/hooks/useAccount';
 import { methodAllowed } from '@/lib/accountRules';
 import { OwnAccessNote } from '@/components/organization/OwnAccessNote';
@@ -123,7 +124,7 @@ function ConnectedSummary({
           {providers.map((p) => (
             <li
               key={p.provider}
-              className="flex items-center gap-3 px-4 py-2.5"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5" // DALTON-HOOK(personal-credentials)
               style={{ borderBottom: '1px solid var(--color-border-muted)' }}
             >
               <BrandMark name={p.display_name} art={markOf(p)} size="sm" className="rounded-md" />
@@ -142,19 +143,8 @@ function ConnectedSummary({
                   : p.access_type === 'coding_plan' ? t('setup:codingPlanBadge')
                   : t('setup:apiKeyBadge')}
               </span>
-              {/* The deployment's own key or server: nothing of the user's to remove.
-                  DALTON-HOOK(team-credentials): and a non-PM team member never
-                  removes the shared team credential. */}
-              {p.masked_key !== SERVER_KEY && canDisconnect && (
-                <button
-                  type="button"
-                  onClick={() => onRemove(p)}
-                  className="text-xs shrink-0 px-2 py-1 rounded transition-colors hover:opacity-80"
-                  style={{ color: 'var(--color-loss)' }}
-                >
-                  {p.access_type === 'oauth' ? t('setup:disconnectProvider') : t('setup:removeProvider')}
-                </button>
-              )}
+              {/* DALTON-HOOK(personal-credentials): team-sourced entries show wrappable Settings hint instead of remove/disconnect */}
+              <SetupConnectedProviderAction provider={p} canRemove={p.masked_key !== SERVER_KEY && canDisconnect} onRemove={onRemove} />
             </li>
           ))}
         </ul>

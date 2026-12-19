@@ -1136,6 +1136,7 @@ class ChatAntigravity(BaseChatModel):
     timeout: float = 600.0
     default_headers: dict[str, str] = {}
     tools: list[dict] = []  # bound Gemini functionDeclarations
+    http_transport: Any = Field(default=None, exclude=True, repr=False)
 
     @property
     def lc_secrets(self) -> dict[str, str]:
@@ -1255,13 +1256,21 @@ class ChatAntigravity(BaseChatModel):
 
     def _make_http_client(self) -> httpx.Client:
         """Create a sync httpx client without httpx default Accept/Connection headers."""
-        client = httpx.Client(timeout=self.timeout)
+        kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if self.http_transport is not None:
+            kwargs["transport"] = self.http_transport
+            kwargs["follow_redirects"] = False
+        client = httpx.Client(**kwargs)
         client.headers.clear()
         return client
 
     def _make_async_http_client(self) -> httpx.AsyncClient:
         """Create an async httpx client without httpx default Accept/Connection headers."""
-        client = httpx.AsyncClient(timeout=self.timeout)
+        kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if self.http_transport is not None:
+            kwargs["transport"] = self.http_transport
+            kwargs["follow_redirects"] = False
+        client = httpx.AsyncClient(**kwargs)
         client.headers.clear()
         return client
 

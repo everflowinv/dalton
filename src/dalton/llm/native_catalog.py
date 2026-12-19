@@ -390,6 +390,8 @@ async def _resolve_provider_token(provider: str, user_id: str) -> dict[str, Any]
 
     if provider not in SUBSCRIPTIONS:
         return None
+    from src.dalton.credentials import get_team_credential_owner_id
+    from src.dalton.personal_credentials import oauth_owner_context, resolve_credential_owner
     from src.server.services.oauth_health import (
         OAuthReauthRequired,
         OAuthRefreshUnavailable,
@@ -397,7 +399,15 @@ async def _resolve_provider_token(provider: str, user_id: str) -> dict[str, Any]
     )
 
     try:
-        token = await valid_token(user_id, provider)
+        team_owner = get_team_credential_owner_id()
+        if team_owner is not None:
+            owner = await resolve_credential_owner(
+                user_id, provider, team_owner_id=team_owner
+            )
+            with oauth_owner_context(owner.owner_user_id):
+                token = await valid_token(owner.owner_user_id, provider)
+        else:
+            token = await valid_token(user_id, provider)
     except (OAuthReauthRequired, OAuthRefreshUnavailable):
         # A connection that cannot serve this check now is, for this check,
         # no credential; the status page says which and why.

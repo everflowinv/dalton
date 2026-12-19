@@ -372,6 +372,32 @@ async def _feishu_mail_http_request(
     return dict(data) if isinstance(data, Mapping) else {}
 
 
+async def _batch_get_messages(
+    *,
+    fetch_fn: Callable[[str, Mapping[str, str] | None, Mapping[str, Any]], Awaitable[dict[str, Any]]],
+    message_ids: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Fetch up to 20 messages via Feishu ``messages/batch_get`` with ``format=full``."""
+    safe_ids = [_validate_path_segment(mid, field_name="message_id") for mid in message_ids]
+    if not safe_ids:
+        return []
+    data = await fetch_fn(
+        "/messages/batch_get",
+        None,
+        {"format": "full", "message_ids": safe_ids},
+    )
+    messages = data.get("messages")
+    by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(messages, list):
+        for item in messages:
+            if isinstance(item, Mapping):
+                norm = normalize_feishu_message(item)
+                mid = norm.get("message_id") or ""
+                if mid:
+                    by_id[mid] = norm
+    return [by_id[mid] for mid in safe_ids if mid in by_id]
+
+
 async def _batch_get_single_message(
     *,
     fetch_fn: Callable[[str, Mapping[str, str] | None, Mapping[str, Any]], Awaitable[dict[str, Any]]],
@@ -379,17 +405,9 @@ async def _batch_get_single_message(
     operation: str,
 ) -> dict[str, Any]:
     """Fetch a single message via Feishu ``messages/batch_get`` with body ``format=full`` (structured fields)."""
-    safe_id = _validate_path_segment(message_id, field_name="message_id")
-    data = await fetch_fn(
-        "/messages/batch_get",
-        None,
-        {"format": "full", "message_ids": [safe_id]},
-    )
-    messages = data.get("messages")
-    if isinstance(messages, list):
-        for item in messages:
-            if isinstance(item, Mapping) and str(item.get("message_id") or "").strip() == safe_id:
-                return normalize_feishu_message(item)
+    matched = await _batch_get_messages(fetch_fn=fetch_fn, message_ids=[message_id])
+    if matched:
+        return matched[0]
     raise FeishuMailAPIError(
         f"Feishu Mail API error (op={operation} status=404)",
         status_code=404,
@@ -428,6 +446,13 @@ class FeishuPersonalMailClientProtocol(Protocol):
         access_token: str,
         message_id: str,
     ) -> dict[str, Any]: ...
+
+    async def batch_get_messages(
+        self,
+        *,
+        access_token: str,
+        message_ids: Sequence[str],
+    ) -> list[dict[str, Any]]: ...
 
     async def get_attachment_download_urls(
         self,
@@ -541,6 +566,26 @@ class FeishuPersonalMailClient:
                 url=self._mailbox_url(suffix),
                 access_token=access_token,
                 operation="personal.get_message",
+                timeout=self._timeout,
+                params=params,
+                json_body=json_body,
+                http_client=self._http_client,
+            ),
+        )
+
+    async def batch_get_messages(
+        self,
+        *,
+        access_token: str,
+        message_ids: Sequence[str],
+    ) -> list[dict[str, Any]]:
+        return await _batch_get_messages(
+            message_ids=message_ids,
+            fetch_fn=lambda suffix, params, json_body: _feishu_mail_http_request(
+                method="POST",
+                url=self._mailbox_url(suffix),
+                access_token=access_token,
+                operation="personal.batch_get_messages",
                 timeout=self._timeout,
                 params=params,
                 json_body=json_body,

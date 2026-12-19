@@ -128,12 +128,14 @@ def store():
         yield mocks
 
 
-async def _call(refresh, **overrides):
+async def _call(refresh, *, lasts=None, **overrides):
     # overrides carry Dalton's per-provider pacing (refresh_deadline_s) in tests.
     # DALTON-HOOK(oauth-dispatch)
     codex = replace(SUBSCRIPTIONS["codex-oauth"], refresh=refresh, **overrides)
     with patch.object(oauth_health, "SUBSCRIPTIONS", {"codex-oauth": codex}):
-        return await valid_token("u1", "codex-oauth")
+        return await valid_token(
+            "u1", "codex-oauth", **({"lasts": lasts} if lasts is not None else {})
+        )
 
 
 @pytest.mark.asyncio
@@ -368,6 +370,8 @@ def test_status_disconnected():
         "can_sign_in": True,
         "ends_on": None,
         "lifecycle": "active",
+        "source": None,  # DALTON-HOOK(personal-credentials)
+        "personal_needs_reauth": None,  # DALTON-HOOK(personal-credentials)
     }
 
 
@@ -470,7 +474,7 @@ async def test_a_401_on_a_subscription_expires_the_access_token(provider, status
         calls = oauth_health.failed_model_calls(_trace(status), None)
         await oauth_health.note_token_refusals("u1", calls)
     if expected:
-        expire.assert_awaited_once_with("u1", "codex-oauth")
+        expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
     else:
         expire.assert_not_awaited()
 
@@ -507,7 +511,7 @@ async def test_a_refusal_a_fallback_answered_still_expires_the_access_token():
         await LocalRunExecutor._note_credential_refusal(
             _handler([_fallback(500), _fallback(401)]), "u1", None,
         )
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 @pytest.mark.asyncio
@@ -547,7 +551,7 @@ async def test_a_subscription_fallback_behind_a_key_has_its_refused_token_expire
         patch.object(oauth_health, "expire_oauth_access_token", expire),
     ):
         await LocalRunExecutor._note_credential_refusal(handler, "u1", exc)
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 @pytest.mark.asyncio
@@ -566,7 +570,7 @@ async def test_a_custom_model_on_a_subscription_is_judged_by_its_clients_provide
         patch.object(oauth_health, "expire_oauth_access_token", expire),
     ):
         await LocalRunExecutor._note_credential_refusal(handler, "u1", None)
-    expire.assert_awaited_once_with("u1", "codex-oauth")
+    expire.assert_awaited_once_with("u1", "codex-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
 
 
 # --- A waiter waits out its provider's whole refresh window ---------------------
@@ -647,3 +651,55 @@ async def test_valid_token_waits_the_providers_window(store):
 
 async def _dummy_refresh(_token):
     raise AssertionError("the waiter path never refreshes")
+
+
+_DAY = timedelta(hours=24)
+
+
+@pytest.mark.parametrize("no_lock", [False, True])
+@pytest.mark.asyncio
+async def test_a_day_long_turn_never_starts_on_a_token_that_dies_inside_it(store, no_lock):
+    """A refresh that fails, or that Redis cannot coordinate, keeps the held
+    token only for a turn it outlasts: the persistent turn is refused at its
+    start, a retryable refusal, rather than losing its work to a 401."""
+    if no_lock:
+        store["cache"].acquire_lock.return_value = None
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    refresh = AsyncMock(side_effect=_status_error(503, {"error": "server_error"}))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(refresh, lasts=_DAY)
+    store["get"].return_value = _row(expires_in=timedelta(minutes=2))
+    assert (await _call(refresh)).access_token == "at-1"
+
+
+@pytest.mark.asyncio
+async def test_a_day_long_turn_waiting_on_a_refresh_that_falls_short_is_refused(store):
+    store["cache"].acquire_lock.return_value = False
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    store["wait"].return_value = _row(expires_in=timedelta(hours=2))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(), lasts=_DAY)
+
+
+@pytest.mark.asyncio
+async def test_a_refreshed_token_that_falls_short_is_saved_then_refused(store):
+    """The refresh rotated the refresh token, so it is kept before the turn
+    that needs the day is refused."""
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    short = TokenSet("at-2", "rt-2", datetime.now(timezone.utc) + timedelta(hours=3))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(return_value=short), lasts=_DAY)
+    assert store["replace"].await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_during_the_refresh_that_falls_short_is_refused(store):
+    store["get"].side_effect = [
+        _row(expires_in=timedelta(hours=2)),
+        _row(expires_in=timedelta(hours=2)),
+        {**_row(expires_in=timedelta(hours=3), refresh_token="rt-new"), "access_token": "at-new"},
+    ]
+    store["replace"].return_value = False
+    long = TokenSet("at-2", "rt-2", datetime.now(timezone.utc) + timedelta(days=7))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(return_value=long), lasts=_DAY)

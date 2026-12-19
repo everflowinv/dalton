@@ -61,12 +61,14 @@ class TestResolveSeriesDefaultEffort:
         assert ANTIGRAVITY_SERIES_DEFAULT_EFFORTS == {
             "gemini-4-neon": "high",
             "gemini-4-hydrogen": "high",
+            "gemini-helium": "high",
             "gemini-4-carbon": "medium",
         }
         assert FALLBACK_SERIES_DEFAULT_EFFORT == "medium"
 
         assert resolve_series_default_effort("gemini-4-neon", ["low", "medium", "high", "xhigh"]) == "high"
         assert resolve_series_default_effort("gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]) == "high"
+        assert resolve_series_default_effort("gemini-helium", ["low", "medium", "high", "xhigh"]) == "high"
         assert resolve_series_default_effort("gemini-4-carbon", ["low", "medium", "high"]) == "medium"
         assert resolve_series_default_effort("claude-opus-5-5", ["low", "medium", "high"]) == "medium"
 
@@ -103,6 +105,7 @@ class TestBuildAntigravitySeriesCatalog:
         assert list(by_id.keys()) == [
             "antigravity-oauth:gemini-4-carbon",
             "antigravity-oauth:gemini-4-hydrogen",
+            "antigravity-oauth:gemini-helium",
             "antigravity-oauth:gemini-4-neon",
             "antigravity-oauth:claude-opus-5-5",
             "antigravity-oauth:claude-sonnet-5-5",
@@ -114,8 +117,8 @@ class TestBuildAntigravitySeriesCatalog:
             "series_id": "antigravity-oauth:gemini-4-neon",
             "series_prefix": "gemini-4-neon",
             "provider": "antigravity-oauth",
-            "display_name": "Gemini 4 Neon",
-            "qualified_display_name": "Gemini 4 Neon (Antigravity)",
+            "display_name": "Gemini Neon",
+            "qualified_display_name": "Gemini Neon (Antigravity)",
             "default_effort": "high",
             "default_model": "gemini-4-neon-high-oauth",
             "efforts": ["low", "medium", "high", "xhigh"],
@@ -126,7 +129,13 @@ class TestBuildAntigravitySeriesCatalog:
                 "xhigh": "gemini-4-neon-xhigh-oauth",
             },
         }
+        assert by_id["antigravity-oauth:gemini-4-hydrogen"]["display_name"] == "Gemini Hydrogen"
         assert by_id["antigravity-oauth:gemini-4-hydrogen"]["default_model"] == "gemini-4-hydrogen-high-oauth"
+        assert by_id["antigravity-oauth:gemini-helium"]["display_name"] == "Gemini Helium"
+        assert by_id["antigravity-oauth:gemini-helium"]["default_effort"] == "high"
+        assert by_id["antigravity-oauth:gemini-helium"]["default_model"] == "gemini-helium-high-oauth"
+        assert by_id["antigravity-oauth:gemini-helium"]["efforts"] == ["low", "medium", "high", "xhigh"]
+        assert by_id["antigravity-oauth:gemini-4-carbon"]["display_name"] == "Gemini Carbon"
         assert by_id["antigravity-oauth:gemini-4-carbon"]["default_model"] == "gemini-4-carbon-medium-oauth"
         assert by_id["antigravity-oauth:claude-opus-5-5"]["display_name"] == "Claude Opus 5.5"
         assert by_id["antigravity-oauth:claude-opus-5-5"]["default_model"] == "claude-opus-5-5-medium-oauth"
@@ -218,7 +227,7 @@ async def test_models_endpoint_exposes_antigravity_series_and_keeps_legacy_keys(
     assert resp.status_code == 200
     body = resp.json()
     assert "antigravity_series" in body
-    assert len(body["antigravity_series"]) == 5
+    assert len(body["antigravity_series"]) == 6
 
     neon = next(s for s in body["antigravity_series"] if s["series_id"] == "antigravity-oauth:gemini-4-neon")
     assert neon["default_effort"] == "high"
@@ -230,8 +239,8 @@ async def test_models_endpoint_exposes_antigravity_series_and_keeps_legacy_keys(
     ]
     assert "gemini-4-neon-high-oauth" in body["model_metadata"]
     assert "gemini-4-neon-medium-oauth" in body["model_metadata"]
-    assert body["model_metadata"]["gemini-4-neon-high-oauth"]["display_name"] == "Gemini 4 Neon · High"
-    assert body["model_metadata"]["gemini-4-neon-medium-oauth"]["display_name"] == "Gemini 4 Neon · Medium"
+    assert body["model_metadata"]["gemini-4-neon-high-oauth"]["display_name"] == "Gemini Neon · High"
+    assert body["model_metadata"]["gemini-4-neon-medium-oauth"]["display_name"] == "Gemini Neon · Medium"
     assert all(
         isinstance(meta.get("display_name"), str) and meta["display_name"].strip()
         for meta in body["model_metadata"].values()
@@ -890,7 +899,7 @@ class TestResolveCatalogModelDisplay:
         mc = LLM.get_model_config()
         assert resolve_catalog_model_display(
             "gemini-4-hydrogen-high-oauth", model_config=mc
-        ) == ("antigravity-oauth", "high", "Gemini 4 Hydrogen")
+        ) == ("antigravity-oauth", "high", "Gemini Hydrogen")
         assert resolve_catalog_model_display(
             "claude-opus-5-5-medium-oauth", model_config=mc
         ) == ("antigravity-oauth", "medium", "Claude Opus 5.5")
@@ -921,7 +930,7 @@ class TestResolveCatalogModelDisplay:
             provider="antigravity-oauth",
             model_config=mc,
             only_when_catalog_lacks_visible_name=True,
-        ) == ("antigravity-oauth", "high", "Gemini 4 Hydrogen")
+        ) == ("antigravity-oauth", "high", "Gemini Hydrogen")
         # Muse entries carry an authored display_name in the catalog, so admission mode leaves it to the frontend
         assert resolve_catalog_model_display(
             "muse-spark-1.3-oauth",
@@ -929,3 +938,80 @@ class TestResolveCatalogModelDisplay:
             model_config=mc,
             only_when_catalog_lacks_visible_name=True,
         ) == ("muse-oauth", None, None)
+
+
+class TestSeriesDisplayNamePrecedence:
+    def test_precedence_db_override_over_default_over_derived(self):
+        from src.dalton.llm.antigravity_series import resolve_series_display_name
+        from src.dalton.services.team_model_catalog.compiled import compile_catalog_from_payload
+
+        defaults = {"gemini-4-neon": "Gemini Neon", "gemini-4-carbon": "Gemini Carbon"}
+        db_overrides = {"gemini-4-neon": {"display_name": "Team Neon"}}
+
+        # 1. DB series_overrides wins over default display name and base/derived name
+        assert (
+            resolve_series_display_name(
+                "gemini-4-neon",
+                series_overrides=db_overrides,
+                default_display_names=defaults,
+                base_display="Gemini 4 Neon",
+            )
+            == "Team Neon"
+        )
+        # 2. Default display name wins over base_display (Gemini API name) and derived name
+        assert (
+            resolve_series_display_name(
+                "gemini-4-carbon",
+                series_overrides=db_overrides,
+                default_display_names=defaults,
+                base_display="Gemini 4 Carbon",
+            )
+            == "Gemini Carbon"
+        )
+        # 3. Series absent from both DB overrides and defaults falls back to derived name
+        assert (
+            resolve_series_display_name(
+                "gemini-4-nova",
+                series_overrides=db_overrides,
+                default_display_names=defaults,
+            )
+            == "Gemini 4 Nova"
+        )
+
+        # End-to-end through compile_catalog_from_payload: both series catalog and
+        # per-variant display_name follow DB override > overlay default > derived,
+        # and Gemini API models get their overlay display_name (without "4").
+        compiled = compile_catalog_from_payload(
+            {"series_overrides": {"gemini-4-neon": {"display_name": "Team Neon"}}},
+            oauth_sync_enabled=True,
+            from_db=False,
+        )
+        by_id = {row["series_id"]: row for row in compiled.antigravity_series}
+        cfg = compiled.model_config.llm_config
+
+        assert by_id["antigravity-oauth:gemini-4-neon"]["display_name"] == "Team Neon"
+        assert cfg["gemini-4-neon-high-oauth"]["display_name"] == "Team Neon · High"
+
+        assert by_id["antigravity-oauth:gemini-4-carbon"]["display_name"] == "Gemini Carbon"
+        assert cfg["gemini-4-carbon-medium-oauth"]["display_name"] == "Gemini Carbon · Medium"
+
+        assert by_id["antigravity-oauth:claude-opus-5-5"]["display_name"] == "Claude Opus 5.5"
+        assert cfg["claude-opus-5-5-medium-oauth"]["display_name"] == "Claude Opus 5.5 · Medium"
+
+        # Gemini API models also drop "4" via native_overlay.json model_overrides (in both Everflow & Core)
+        assert cfg["gemini-4-neon"]["display_name"] == "Gemini Neon"
+        assert cfg["gemini-4-carbon"]["display_name"] == "Gemini Carbon"
+        assert cfg["gemini-4-hydrogen"]["display_name"] == "Gemini Hydrogen"
+        assert compiled.model_config.get_model_info("gemini", "gemini-4-neon")["name"] == "Gemini Neon"
+        assert compiled.model_config.get_model_info("gemini", "gemini-4-carbon")["name"] == "Gemini Carbon"
+        assert compiled.model_config.get_model_info("gemini", "gemini-4-hydrogen")["name"] == "Gemini Hydrogen"
+
+        compiled_core = compile_catalog_from_payload(
+            None,
+            oauth_sync_enabled=False,
+            from_db=False,
+        )
+        core_cfg = compiled_core.model_config.llm_config
+        assert core_cfg["gemini-4-neon"]["display_name"] == "Gemini Neon"
+        assert core_cfg["gemini-4-carbon"]["display_name"] == "Gemini Carbon"
+        assert core_cfg["gemini-4-hydrogen"]["display_name"] == "Gemini Hydrogen"

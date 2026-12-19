@@ -88,7 +88,7 @@ def check_lock(token: str) -> str:
 async def stored_row(user_id: str, *, conn=None) -> dict | None:
     """The token store's row for the setup token ``user_id`` saved, or None;
     read on ``conn`` where a caller holding locks on it passes one."""
-    row = await get_oauth_tokens(user_id, CLAUDE_CODE_PROVIDER, conn=conn)
+    row = await get_oauth_tokens(user_id, CLAUDE_CODE_PROVIDER, conn=conn, owner_user_id=user_id)  # DALTON-HOOK(personal-credentials)
     return row if row and row["access_token"] else None
 
 
@@ -142,7 +142,7 @@ async def refuse(user_id: str, digest: str, saved_at: datetime) -> None:
     be written leaves the hour."""
     try:
         flagged = await mark_access_token_refused(
-            user_id, CLAUDE_CODE_PROVIDER, access_token_sha256=digest, saved_at=saved_at, error_code=REFUSED_CODE,
+            user_id, CLAUDE_CODE_PROVIDER, access_token_sha256=digest, saved_at=saved_at, error_code=REFUSED_CODE, owner_user_id=user_id,  # DALTON-HOOK(personal-credentials)
         )
     except Exception:
         logger.warning(f"[claude_code] could not flag the refused setup token for user_id={user_id}", exc_info=True)
@@ -197,7 +197,7 @@ async def check_token(
     if row.get("needs_reauth_at") is not None:
         await clear_access_token_refused(
             user_id, CLAUDE_CODE_PROVIDER, access_token_sha256=digest, saved_at=row["updated_at"],
-            flagged_at=row["needs_reauth_at"],
+            flagged_at=row["needs_reauth_at"], owner_user_id=user_id,  # DALTON-HOOK(personal-credentials)
         )
     current = await stored_row(user_id)
     if current is not None and current.get("needs_reauth_at") is not None and token_hash(current["access_token"]) == digest:
@@ -250,10 +250,10 @@ async def status(user_id: str) -> ClaudeCodeStatus:
     the backend's machine, none can, whatever the token, which is not checked."""
     enabled = await rows_on(user_id)
     if not (enabled and await saved_token_runs(user_id)):
-        saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER) is not None
+        saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER, owner_user_id=user_id) is not None  # DALTON-HOOK(personal-credentials)
         return ClaudeCodeStatus(state="off", saved=saved, enabled=enabled)
     if await local_managed():
-        saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER) is not None
+        saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER, owner_user_id=user_id) is not None  # DALTON-HOOK(personal-credentials)
         return ClaudeCodeStatus(state="policy_blocked", saved=saved, enabled=True)
     current, plans = await asyncio.gather(_current(user_id, await stored_row(user_id)), plan_views(user_id, [SAVED]))
     return _with_plan(current, plans)
@@ -371,14 +371,14 @@ class SavedHome:
         # Read under the writer lock a removal also takes, so a save whose
         # hold lapsed never undoes a removal made after, nor one that ends the
         # user's choice to store it, made while the token was checked.
-        async with connection_change(self.user_id, CLAUDE_CODE_PROVIDER) as conn:
+        async with connection_change(self.user_id, CLAUDE_CODE_PROVIDER, owner_user_id=self.user_id) as conn:  # DALTON-HOOK(personal-credentials)
             if not await held():
                 raise busy()
             if not await saved_token_runs(self.user_id, conn=conn):
                 raise OAuthRefusal(409, "unavailable", STORE_ENDED, retryable=False)
             await upsert_oauth_tokens(
                 self.user_id, CLAUDE_CODE_PROVIDER, access_token=token, refresh_token="", account_id=token_uuid,
-                email=email, expires_at=expires_at, conn=conn,
+                email=email, expires_at=expires_at, conn=conn, owner_user_id=self.user_id,  # DALTON-HOOK(personal-credentials)
             )
             # The token saved may be another Claude account's.
             await claude_code_plan.forget_plan(self.user_id, SAVED, token_digest=token_hash(token), conn=conn)
@@ -401,8 +401,8 @@ class SavedHome:
             # the same, and its check answer lapses on its own.
             logger.warning(f"[claude_code] saved token unreadable on removal for user_id={self.user_id}", exc_info=True)
             previous = None
-        async with connection_change(self.user_id, CLAUDE_CODE_PROVIDER) as conn:
-            await delete_oauth_tokens(self.user_id, CLAUDE_CODE_PROVIDER, conn=conn)
+        async with connection_change(self.user_id, CLAUDE_CODE_PROVIDER, owner_user_id=self.user_id) as conn:  # DALTON-HOOK(personal-credentials)
+            await delete_oauth_tokens(self.user_id, CLAUDE_CODE_PROVIDER, conn=conn, owner_user_id=self.user_id)  # DALTON-HOOK(personal-credentials)
             await claude_code_plan.forget_plan(self.user_id, SAVED, conn=conn)
         if previous is not None:
             await get_cache_client().delete(token_check_key(previous))

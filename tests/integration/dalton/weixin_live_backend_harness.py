@@ -23,7 +23,6 @@ import signal
 import socket
 import sys
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request

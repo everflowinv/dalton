@@ -611,11 +611,6 @@ def _patch_web_create_env(monkeypatch: pytest.MonkeyPatch, db_state: dict[str, A
         "resolve_assist_fallback_models",
         create_autospec(dedup_mod.resolve_assist_fallback_models, return_value=[]),
     )
-    monkeypatch.setattr(
-        dedup_mod,
-        "model_requires_user_oauth",
-        create_autospec(dedup_mod.model_requires_user_oauth, return_value=False),
-    )
 
 
 def _wrap_collect_with_barrier(

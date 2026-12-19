@@ -323,8 +323,7 @@ function credentialsResponse(
     data: {
       sharing: 'team',
       enabled: true,
-      holder_user_id: null,
-      credential_user_id: LOCAL_USER_ID,
+      credential_user_id: LOCAL_USER_ID, // DALTON-HOOK(personal-credentials)
       is_pm: false,
       can_disconnect: false,
       can_invite: false,

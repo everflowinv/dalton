@@ -33,7 +33,6 @@ if TYPE_CHECKING:
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage
     from src.server.services.bots.profile import BotTurn
-    from src.server.services.org_catalog.agent import CatalogReach
     from src.server.services.livefs.history_files import ThreadHistory
     from src.server.services.turn_runtime import TurnRoute
 
@@ -164,17 +163,6 @@ async def resolve_project_context(session: Any, workspace_id: str) -> ProjectCon
     )
 
 
-async def _catalog_reach(identity: TurnIdentity) -> CatalogReach | None:
-    """The sender's catalog rights. A turn that may not act as its sender
-    (a shared workspace) reads none: other members write what steers that
-    agent."""
-    if identity.shared:
-        return None
-    from src.server.services.org_catalog.agent import reach
-
-    return await reach(identity.sender)
-
-
 @dataclass(frozen=True)
 class AgentInputs:
     """What the agent is built from that its prompt and tools depend on, read
@@ -214,8 +202,6 @@ class AgentInputs:
     #: The bot whose own conversation the thread is, read once here: its
     #: profile key, its messaging and where its hand-offs go follow from it.
     bot: BotTurn | None = None
-    #: Which catalog tool groups the sender's rights reach; None for none.
-    catalog: CatalogReach | None = None
 
     @classmethod
     async def read(
@@ -292,7 +278,7 @@ class AgentInputs:
             return project, history
 
         # Independent reads; a failed one raises out of the gather.
-        (project, thread_history), bot, direct_mcp, catalog = await asyncio.gather(
+        (project, thread_history), bot, direct_mcp = await asyncio.gather(
             project_reads(),
             read_bot_turn(bot_id, user_id=identity.owner),
             # The connectors are the workspace owner's, as on the computer.
@@ -303,7 +289,6 @@ class AgentInputs:
                 view=tool_view,
                 **direct_kwargs,
             ),
-            _catalog_reach(identity),
         )
         # Off the resolve, not the bind, so it moves only when a setting does.
         user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
@@ -326,7 +311,6 @@ class AgentInputs:
             transcript_origin=start.origin,
             member_context=member_context,
             bot=bot,
-            catalog=catalog,
         )
 
     def build_kwargs(self, turn: TurnIds | None = None) -> dict[str, Any]:
@@ -357,7 +341,6 @@ class AgentInputs:
             # A bot that answers in messages talks in its conversation by
             # what it posts there.
             "speaks_in_messages": self.bot is not None and self.bot.reply_style == "messages",
-            "catalog": self.catalog,
             "part_inputs": turn_inputs(turn) if turn is not None else {},
         }
         # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to graph build

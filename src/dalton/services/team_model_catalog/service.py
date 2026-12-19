@@ -589,12 +589,12 @@ async def get_team_catalog_overview() -> dict[str, Any]:
     # Connected providers check (best-effort non-blocking)
     connected_providers: set[str] = set()
     try:
-        from src.dalton.credentials import get_team_credential_holder_id_async
+        from src.dalton.credentials import get_team_credential_owner_id
         from src.server.database.api_keys import get_user_api_keys
 
-        holder_id = await get_team_credential_holder_id_async()
+        holder_id = get_team_credential_owner_id()
         if holder_id:
-            byok = await get_user_api_keys(holder_id)
+            byok = await get_user_api_keys(holder_id, owner_user_id=holder_id)
             connected_providers.update(
                 p for p, k in (byok.get("keys") or {}).items() if k
             )
@@ -2161,10 +2161,22 @@ async def _validate_successor_for_owner(
                 f"Account policy for user {owner_id!r} disables OAuth subscriptions required by {successor!r}.",
                 extra={"owner_user_id": owner_id, "successor_model": successor, "provider": provider},
             )
+        from src.dalton.credentials import get_team_credential_owner_id
+        from src.dalton.personal_credentials import resolve_credential_owner
         from src.server.database.oauth_tokens import get_oauth_connection
 
-        cred_uid = credential_user_id(owner_id) if uses_shared_team_credential(owner_id) else owner_id
-        oauth_row = await get_oauth_connection(cred_uid, provider)
+        if get_team_credential_owner_id() is not None:
+            resolved_owner = await resolve_credential_owner(
+                owner_id, provider, model_entry=entry, model_config=mc
+            )
+            oauth_row = await get_oauth_connection(
+                resolved_owner.owner_user_id,
+                provider,
+                owner_user_id=resolved_owner.owner_user_id,
+            )
+        else:
+            cred_uid = credential_user_id(owner_id) if uses_shared_team_credential(owner_id) else owner_id
+            oauth_row = await get_oauth_connection(cred_uid, provider)
         if not oauth_row or oauth_row.get("needs_reauth_at"):
             raise CatalogConflictError(
                 "successor_credential_unavailable",
@@ -2184,8 +2196,17 @@ async def _validate_successor_for_owner(
         has_platform_key = bool(platform_key_configured(successor))
         byok_allowed = bool(getattr(own, "api_keys", True)) or uses_shared_team_credential(owner_id)
         if byok_allowed:
-            found_key, _ = await walk_byok_candidates(owner_id, provider, mc)
-            has_own_credential = found_key is not None
+            from src.dalton.credentials import get_team_credential_owner_id
+            from src.dalton.personal_credentials import resolve_credential_owner
+
+            if get_team_credential_owner_id() is not None:
+                resolved_owner = await resolve_credential_owner(
+                    owner_id, provider, model_entry=entry, model_config=mc
+                )
+                has_own_credential = bool(resolved_owner.byok_config)
+            else:
+                found_key, _ = await walk_byok_candidates(owner_id, provider, mc)
+                has_own_credential = found_key is not None
         if not has_platform_key and not has_own_credential:
             raise CatalogConflictError(
                 "successor_credential_unavailable",
@@ -3525,13 +3546,15 @@ async def run_catalog_test_call(
                 _allow_catalog_variant_test_call=True,
             )
         else:
-            # Built-in provider: use team credential holder's key (or server env key)
-            # and fixed factory default or holder's saved base_url.
-            from src.dalton.credentials import credential_user_id
+            # Built-in provider: use team credential owner's key (or server env key)
+            # and fixed factory default or team's saved base_url.
+            from src.dalton.credentials import get_team_credential_owner_id
             from src.server.database.api_keys import get_byok_config_for_provider
 
-            holder_id = credential_user_id(actor_user_id)
-            byok_cfg = await get_byok_config_for_provider(holder_id, provider)
+            team_owner_id = get_team_credential_owner_id() or actor_user_id
+            byok_cfg = await get_byok_config_for_provider(
+                team_owner_id, provider, owner_user_id=team_owner_id
+            )
             use_api_key = (byok_cfg or {}).get("api_key")
             use_base_url = (byok_cfg or {}).get("base_url") or prov_info.get("base_url")
             custom_cfg = {
@@ -3561,6 +3584,13 @@ async def run_catalog_test_call(
             timeout=15.0,
         )
         tool_calls = getattr(resp, "tool_calls", None) or []
+        from src.dalton.credentials import get_team_credential_owner_id
+        from src.dalton.personal_credentials import clear_cooldowns_on_probe_success
+
+        await clear_cooldowns_on_probe_success(
+            owner_user_id=get_team_credential_owner_id() or actor_user_id,
+            provider=provider,
+        )
         return {
             "ok": True,
             "tool_calling_verified": any(

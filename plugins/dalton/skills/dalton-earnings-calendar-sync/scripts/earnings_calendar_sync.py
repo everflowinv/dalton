@@ -70,10 +70,6 @@ def require_automation_id(value: str | None) -> str:
     return cleaned
 
 
-def _public_error(exc: BaseException) -> str:
-    return card_io.public_error(exc)
-
-
 def now_et() -> datetime:
     """Clock for scan date. Tests replace this function."""
     return datetime.now(ET)
@@ -1313,7 +1309,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = args.func(args)
     except Exception as exc:  # noqa: BLE001
-        result = {"ok": False, "error": _public_error(exc)}
+        result = {"ok": False, "error": card_io.public_error(exc)}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

@@ -214,12 +214,6 @@ def handle_user_roles_changed_message(payload: Any) -> None:
     except Exception:
         pass
     try:
-        from src.dalton.credentials import invalidate_local_credential_cache
-
-        invalidate_local_credential_cache()
-    except Exception:
-        pass
-    try:
         from src.dalton.services.member_removal_state import (
             handle_member_removal_changed_message,
         )
@@ -230,17 +224,11 @@ def handle_user_roles_changed_message(payload: Any) -> None:
 
 
 async def _refresh_lkg_after_broadcast() -> None:
-    """Best-effort re-read of primary admin & credential holder LKG after a change broadcast."""
+    """Best-effort re-read of primary admin LKG after a change broadcast."""
     if not is_dalton_auth_enabled():
         return
     try:
         await get_primary_admin_user_id()
-    except Exception:
-        pass
-    try:
-        from src.dalton.credentials import get_team_credential_holder_id_async
-
-        await get_team_credential_holder_id_async()
     except Exception:
         pass
 

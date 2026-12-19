@@ -326,6 +326,19 @@ def _format_candidates(items: Sequence[tuple[str, str | None]]) -> str:
     return ", ".join(shown) + suffix
 
 
+def _alias_legacy_series_needle(needle: str) -> str | None:
+    """Rewrite a legacy series display-name prefix to its current default display-name prefix."""
+    from src.dalton.llm.antigravity_series import legacy_series_display_name_aliases
+
+    aliases = legacy_series_display_name_aliases()
+    if needle in aliases:
+        return aliases[needle]
+    for legacy_prefix, current_prefix in aliases.items():
+        if needle.startswith(f"{legacy_prefix} "):
+            return current_prefix + needle[len(legacy_prefix) :]
+    return None
+
+
 def _resolve_model_target(
     raw_model: str,
     pref: dict[str, Any],
@@ -352,16 +365,29 @@ def _resolve_model_target(
         return candidate, _display_label(pref, candidate), None
 
     needle = candidate.casefold()
+    aliased_needle = _alias_legacy_series_needle(needle)
     exact_display_matches = [
         (key, dn)
         for key, dn in selectable
         if dn is not None and dn.strip().casefold() == needle
     ]
+    if not exact_display_matches and aliased_needle is not None:
+        exact_display_matches = [
+            (key, dn)
+            for key, dn in selectable
+            if dn is not None and dn.strip().casefold() == aliased_needle
+        ]
     if not exact_display_matches:
         exact_display_matches = [
             (key, dn)
             for key, dn in entries
             if dn is not None and dn.strip().casefold() == needle
+        ]
+    if not exact_display_matches and aliased_needle is not None:
+        exact_display_matches = [
+            (key, dn)
+            for key, dn in entries
+            if dn is not None and dn.strip().casefold() == aliased_needle
         ]
     if len(exact_display_matches) == 1:
         key, _ = exact_display_matches[0]
@@ -373,10 +399,14 @@ def _resolve_model_target(
             f"模型名称 '{candidate}' 匹配到多个模型，请改用括号内的模型 ID：{_format_candidates(exact_display_matches)}。",
         )
 
+    search_needles = (needle, aliased_needle) if aliased_needle is not None else (needle,)
     close_matches = [
         (key, dn)
         for key, dn in selectable
-        if needle in key.casefold() or (dn is not None and needle in dn.casefold())
+        if any(
+            n in key.casefold() or (dn is not None and n in dn.casefold())
+            for n in search_needles
+        )
     ]
     pool = close_matches if close_matches else selectable
     return (
@@ -666,7 +696,7 @@ def create_thread_model_tools() -> list[BaseTool]:
 
         Args:
             action: "switch" (default) changes the current thread. "set_account_default" changes the defaults in Settings (new threads and background tasks use them); the user confirms a card showing each value before and after, and the change applies once they confirm. Use it only when the user asks to change the default, not just this thread, and only on a turn the user started (a steering message is not enough); it is refused in shared-workspace threads.
-            model: Available model ID or the exact display name of a single model entry (case-insensitive). Built-in Antigravity models use effort-suffixed IDs (e.g. `gemini-4-neon-high-oauth`); if the user gives only a series name (such as `Gemini 4 Neon`) without an effort level, confirm the effort level first. With "set_account_default" it sets the default model. Leave it out to keep the current model.
+            model: Available model ID or the exact display name of a single model entry (case-insensitive). Built-in Antigravity models use effort-suffixed IDs (with the reasoning effort in the ID and display name); if the user gives only a series name without an effort level, confirm the effort level first. With "set_account_default" it sets the default model. Leave it out to keep the current model.
             reasoning_effort: "none", "minimal", "low", "medium", "high", "xhigh" or "max"; "default" returns the thread to the user's Settings, or, with "set_account_default", clears only the account-level setting (a setting saved for a single model still wins). A level the model lacks runs at the nearest level it offers. Leave it out to keep the current setting.
             fast_mode: True turns the thread's fast mode on, False turns it off; "switch" only. Leave it out to keep the current setting.
             background_model: "set_account_default" only: the model background tasks use, given like `model`; Claude Code models are not allowed.

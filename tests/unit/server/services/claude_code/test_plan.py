@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec  # DALTON-HOOK(personal-credentials)
 
 import pytest
 from fastapi import HTTPException
@@ -548,14 +548,17 @@ async def test_the_plan_choice_is_read_from_the_row_not_the_cache(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_token_saved_after_its_check_met_the_limit_keeps_the_limit_for_the_next_turn(rows, monkeypatch):
     @asynccontextmanager
-    async def locked(*_):
+    async def locked(user_id, _provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         yield object()
 
     token = "sk-ant-oat01-new"
     rows["rows"] = {"saved": _row({}, generation=2, token_digest=saved.token_hash(token))}
+    upsert = create_autospec(saved.upsert_oauth_tokens)  # DALTON-HOOK(personal-credentials)
     for name, value in (("stored_row", AsyncMock(return_value=None)), ("keep_check", AsyncMock()),
-                        ("connection_change", locked), ("saved_token_runs", AsyncMock(return_value=True)),
-                        ("upsert_oauth_tokens", AsyncMock())):
+                        ("connection_change", create_autospec(saved.connection_change, side_effect=locked)),  # DALTON-HOOK(personal-credentials)
+                        ("saved_token_runs", AsyncMock(return_value=True)),
+                        ("upsert_oauth_tokens", upsert)):
         monkeypatch.setattr(saved, name, value)
     monkeypatch.setattr(store, "forget_plan", AsyncMock())
     with serving(Cache()):
@@ -564,6 +567,7 @@ async def test_a_token_saved_after_its_check_met_the_limit_keeps_the_limit_for_t
             assert launcher.plan is home.checked
             launcher.plan.record("saved", _no_reset(NOW))
         await home.keep(token, held=AsyncMock(return_value=True), email=None, expires_at=NOW, token_uuid="")
+    assert upsert.await_args.kwargs["owner_user_id"] == "u"  # DALTON-HOOK(personal-credentials)
     assert rows["writes"] == [("saved", 2)]
 
 

@@ -54,6 +54,22 @@ const h = vi.hoisted(() => {
       },
     },
     {
+      series_id: 'antigravity-oauth:gemini-helium',
+      series_prefix: 'gemini-helium',
+      display_name: 'Gemini Helium',
+      qualified_display_name: 'Gemini Helium (Antigravity)',
+      provider: 'antigravity-oauth',
+      default_effort: 'high',
+      default_model: 'gemini-helium-high-oauth',
+      efforts: ['low', 'medium', 'high', 'xhigh'],
+      variants: {
+        low: 'gemini-helium-low-oauth',
+        medium: 'gemini-helium-medium-oauth',
+        high: 'gemini-helium-high-oauth',
+        xhigh: 'gemini-helium-xhigh-oauth',
+      },
+    },
+    {
       series_id: 'antigravity-oauth:claude-opus-5-5',
       series_prefix: 'claude-opus-5-5',
       display_name: 'Claude Opus 5.5',
@@ -78,6 +94,10 @@ const h = vi.hoisted(() => {
     'gemini-4-hydrogen-low-oauth',
     'gemini-4-hydrogen-medium-oauth',
     'gemini-4-hydrogen-high-oauth',
+    'gemini-helium-low-oauth',
+    'gemini-helium-medium-oauth',
+    'gemini-helium-high-oauth',
+    'gemini-helium-xhigh-oauth',
     'claude-opus-5-5-medium-oauth',
     'claude-opus-5-5-high-oauth',
   ];
@@ -91,6 +111,10 @@ const h = vi.hoisted(() => {
     'gemini-4-hydrogen-low-oauth': { display_name: 'Gemini 4 Hydrogen (Low)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['low'] },
     'gemini-4-hydrogen-medium-oauth': { display_name: 'Gemini 4 Hydrogen (Medium)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['medium'] },
     'gemini-4-hydrogen-high-oauth': { display_name: 'Gemini 4 Hydrogen (High)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['high'] },
+    'gemini-helium-low-oauth': { display_name: 'Gemini Helium (Low)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['low'] },
+    'gemini-helium-medium-oauth': { display_name: 'Gemini Helium (Medium)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['medium'] },
+    'gemini-helium-high-oauth': { display_name: 'Gemini Helium (High)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['high'] },
+    'gemini-helium-xhigh-oauth': { display_name: 'Gemini Helium (XHigh)', provider: 'antigravity-oauth', intelligence: 4, speed: 5, reasoning_efforts: ['xhigh'] },
     'claude-opus-5-5-medium-oauth': { display_name: 'Claude Opus 5.5 (Medium)', provider: 'antigravity-oauth', intelligence: 5, speed: 3, reasoning_efforts: ['medium'] },
     'claude-opus-5-5-high-oauth': { display_name: 'Claude Opus 5.5 (High)', provider: 'antigravity-oauth', intelligence: 5, speed: 2, reasoning_efforts: ['high'] },
   };
@@ -236,7 +260,7 @@ describe('DefaultStep Antigravity series onboarding', () => {
     client.clear();
   });
 
-  it('shows pure curated series names with zero effort pickers and saves neon-high + hydrogen-low', async () => {
+  it('shows pure curated series names with zero effort pickers and saves neon-high + helium-low', async () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/setup/default']}>
@@ -257,13 +281,13 @@ describe('DefaultStep Antigravity series onboarding', () => {
     expect(screen.getAllByText('Gemini 4 Neon').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Gemini 4 Carbon').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Claude Opus 5.5').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Gemini 4 Hydrogen').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Gemini Helium').length).toBeGreaterThanOrEqual(1);
 
     // Zero effort suffixes or effort controls on onboarding.
     expect(screen.queryByText(/Gemini 4 Neon \(/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Gemini 4 Carbon \(/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Claude Opus 5\.5 \(/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Gemini 4 Hydrogen \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Gemini Helium \(/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/thinking effort|reasoning effort/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Thinking effort|Reasoning effort/i)).not.toBeInTheDocument();
 
@@ -278,7 +302,7 @@ describe('DefaultStep Antigravity series onboarding', () => {
     const savedArg = (h.mutateAsync.mock.calls[0] as unknown as [{ model_preference: Record<string, unknown> }])[0];
     expect(savedArg.model_preference).toMatchObject({
       preferred_model: 'gemini-4-neon-high-oauth',
-      preferred_background_model: 'gemini-4-hydrogen-low-oauth',
+      preferred_background_model: 'gemini-helium-low-oauth',
       background_follows: null,
     });
   });

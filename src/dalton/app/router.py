@@ -55,6 +55,7 @@ from src.dalton.deployment_credentials.auth import (
     SessionUserId,
     refuse_non_web_session,
     require_deployment_admin_session,
+    require_web_session_user,
 )
 from src.server.dependencies.principal import CurrentPrincipal
 from src.server.utils.api import (
@@ -84,6 +85,7 @@ class BudgetSettingsUpdateRequest(BaseModel):
     """Fields left out of the request keep their saved values."""
 
     daily_cap_usd: Any = None
+    personal_api_daily_cap_usd: Any = None
     notional_daily_cap_usd: Any = None
     default_task_cap_usd: float | None = Field(default=None, gt=0.0)
     unattended_cash_daily_cap_usd: Any = None
@@ -984,6 +986,9 @@ async def update_budget_endpoint(
             )
         if is_dalton_single_user_oss_mode():
             refuse_non_web_session(request, credentials)
+    # Personal API daily cap can only be edited by the member themselves in an interactive web session.
+    if "personal_api_daily_cap_usd" in fields_set:
+        await require_web_session_user(request, user_id, credentials)
     # Team fields are written only from an administrator's web session, checked
     # live (not the cached role); service and CLI callers are refused. In the
     # single-user loopback mode the local owner's own requests write them.
@@ -1024,6 +1029,11 @@ async def update_budget_endpoint(
             daily_cap_usd=(
                 body.daily_cap_usd
                 if "daily_cap_usd" in fields_set
+                else _UNSET
+            ),
+            personal_api_daily_cap_usd=(
+                body.personal_api_daily_cap_usd
+                if "personal_api_daily_cap_usd" in fields_set
                 else _UNSET
             ),
             notional_daily_cap_usd=(
@@ -1925,7 +1935,6 @@ async def get_team_credentials_status_endpoint(
     """Return team credential sharing status and caller disconnect permission (`DALTON-HOOK(team-credentials)`)."""
     from src.dalton.credentials import (
         credential_user_id,
-        get_team_credential_holder_id,
         is_credential_admin,
         is_team_credential_sharing_enabled,
     )
@@ -1949,7 +1958,6 @@ async def get_team_credentials_status_endpoint(
     return {
         "sharing": TEAM_CREDENTIAL_SHARING,
         "enabled": enabled,
-        "holder_user_id": get_team_credential_holder_id(),
         "credential_user_id": credential_user_id(user_id),
         "is_pm": can_disconnect,
         "can_disconnect": can_disconnect,
@@ -3461,6 +3469,41 @@ def _format_removed_member_row(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _personal_credential_display_name(provider: str, mc: Any) -> str:
+    """Name a provider the way the upstream model picker does; a provider the
+    catalog lacks (a member's own gateway) keeps the id the member gave it."""
+    from src.server.services.llm.payers import _plan_name
+    from src.server.services.oauth_providers import SUBSCRIPTIONS
+
+    if provider in SUBSCRIPTIONS or mc.get_provider_info(provider):
+        return _plan_name(provider, mc)
+    return provider
+
+
+def _attach_personal_credentials_summary(
+    members: list[dict[str, Any]],
+    summary_by_user: Mapping[str, list[dict[str, str]]],
+) -> list[dict[str, Any]]:
+    """Attach masked personal credential summaries to each member row."""
+    from src.llms.llm import LLM
+
+    mc = LLM.get_model_config() if any(summary_by_user.values()) else None
+    return [
+        {
+            **member,
+            "personal_credentials": [
+                {
+                    "provider": item["provider"],
+                    "display_name": _personal_credential_display_name(item["provider"], mc),
+                    "kind": item["kind"],
+                }
+                for item in summary_by_user.get(member["user_id"], ())
+            ],
+        }
+        for member in members
+    ]
+
+
 @router.get("/members")
 @handle_api_exceptions("list dalton members", logger)
 async def list_members_endpoint(
@@ -3475,6 +3518,10 @@ async def list_members_endpoint(
 
     members = await members_db.list_members_with_roles()
     members = await enrich_member_notional_caps(members)
+    personal_creds_by_user = await members_db.list_member_personal_credentials_summary(
+        [m["user_id"] for m in members]
+    )
+    members = _attach_personal_credentials_summary(members, personal_creds_by_user)
     active_removals = await member_removals_db.list_active_member_removals()
     removed_members = [
         _format_removed_member_row(row)
@@ -3556,14 +3603,6 @@ async def update_member_tier_endpoint(
                     detail={
                         "code": "last_admin",
                         "message": "至少需要保留一位管理员，请先将其他成员设为管理员后再调整。",
-                    },
-                ) from exc
-            except auth_roles.CredentialHolderProtectedError as exc:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "credential_holder",
-                        "message": "当前成员是团队凭据持有人，请先转移凭据持有人身份后再调整档位。",
                     },
                 ) from exc
 
@@ -3754,14 +3793,6 @@ async def remove_member_endpoint(
             detail={
                 "code": "last_admin",
                 "message": "团队至少保留一位管理员，请先将其他成员设为管理员后再删除。",
-            },
-        ) from exc
-    except auth_roles.CredentialHolderProtectedError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "credential_holder",
-                "message": "当前成员是团队凭据持有人，请先转移凭据持有人身份后再删除。",
             },
         ) from exc
     except phase1_mod.InternalTransferDisabledError as exc:
@@ -4344,6 +4375,7 @@ async def report_delivery_precheck_endpoint(
         "group_targets": precheck.group_targets,
         "non_caller_dm_targets": precheck.non_caller_dm_targets,
         "target_labels": precheck.target_labels,
+        "target_names": precheck.target_names,
     }
 
 

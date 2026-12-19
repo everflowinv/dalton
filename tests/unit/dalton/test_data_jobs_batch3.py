@@ -1229,6 +1229,11 @@ async def test_scheduler_forwards_host_argv_only_for_non_bbg_jobs(
 
     monkeypatch.setattr(scheduler_mod, "start_claimed_host_run", _started)
     monkeypatch.setattr(scheduler_mod, "check_scheduler_lock", _lock)
+    monkeypatch.setattr(
+        scheduler_mod,
+        "_prefetch_task_mail_attachments",
+        create_autospec(scheduler_mod._prefetch_task_mail_attachments, return_value=[]),
+    )
     host_client = create_autospec(DataTaskHostBridgeClient, instance=True)
     host_client.run_host_task.side_effect = _capture
     now = datetime(2026, 11, 8, 14, 0, tzinfo=timezone.utc)

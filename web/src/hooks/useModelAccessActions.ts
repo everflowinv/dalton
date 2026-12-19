@@ -8,6 +8,8 @@ import { useUpdatePreferences } from './useUpdatePreferences';
 import { useModels } from './useModels';
 import { useProviderCatalog } from './useProviderCatalog';
 import { useConfiguredProviders, type ConfiguredProvider } from './useConfiguredProviders';
+import { canDisconnectConfiguredProvider, useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
+import { resolvePostRemovePruneContext } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 import { modelPrefs, pruneModelReferences, splitPreferenceWrite, type PreferencePatch } from '@/lib/modelPreferences';
 import { withoutProvider } from '@/lib/customModels';
 import { modelsLeavingWith } from '@/lib/connectionModels';
@@ -87,13 +89,17 @@ export function useRemoveAccess() {
   const queryClient = useQueryClient();
   const pruneReferences = usePruneReferences();
   const { configuredSet } = useConfiguredProviders();
+  const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
 
   return useCallback(async (provider: ConfiguredProvider) => {
+    if (!canDisconnectConfiguredProvider(provider, activeScope)) return; // DALTON-HOOK(personal-credentials)
     const name = provider.provider;
-    if (isSubscriptionProvider(name)) await disconnectOAuth(name);
-    else await deleteUserApiKey(name);
-    await pruneReferences(name, configuredSet).finally(() => refreshAfterAccessChange(queryClient, name));
-  }, [pruneReferences, configuredSet, queryClient]);
+    if (isSubscriptionProvider(name)) await (activeScope === 'team' ? disconnectOAuth(name, 'team') : disconnectOAuth(name)); // DALTON-HOOK(personal-credentials)
+    else if (provider.is_custom) await deleteUserApiKey(name, 'personal'); // DALTON-HOOK(personal-credentials)
+    else await (activeScope === 'team' ? deleteUserApiKey(name, 'team') : deleteUserApiKey(name)); // DALTON-HOOK(personal-credentials)
+    const prune = await resolvePostRemovePruneContext(provider, activeScope, configuredSet); // DALTON-HOOK(personal-credentials)
+    await (prune.skipPrune ? Promise.resolve() : pruneReferences(name, prune.connected)).finally(() => refreshAfterAccessChange(queryClient, name)); // DALTON-HOOK(personal-credentials)
+  }, [pruneReferences, configuredSet, queryClient, activeScope]);
 }
 
 /**

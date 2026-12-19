@@ -6,6 +6,7 @@ without backend or third-party dependencies.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ ANTIGRAVITY_VENDOR_PREFIXES: tuple[tuple[str, str], ...] = (
 ANTIGRAVITY_SERIES_DEFAULT_EFFORTS: dict[str, str] = {
     "gemini-4-neon": "high",
     "gemini-4-hydrogen": "high",
+    "gemini-helium": "high",
     "gemini-4-carbon": "medium",
 }
 FALLBACK_SERIES_DEFAULT_EFFORT = "medium"
@@ -139,6 +141,98 @@ def format_series_display_name(series_prefix: str) -> str:
     return " ".join(formatted)
 
 
+def load_series_default_display_names(
+    overlay_path: Path | None = None,
+) -> dict[str, str]:
+    """Return per-series default display names from ``native_overlay.json``."""
+    path = overlay_path or (Path(__file__).resolve().with_name("native_overlay.json"))
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, Mapping):
+        return {}
+    entries = raw.get("antigravity_series_display_names")
+    if not isinstance(entries, Mapping):
+        return {}
+    result: dict[str, str] = {}
+    for prefix, name in entries.items():
+        if isinstance(prefix, str) and isinstance(name, str):
+            clean_prefix = prefix.strip()
+            clean_name = name.strip()
+            if clean_prefix and clean_name:
+                result[clean_prefix] = clean_name
+    return result
+
+
+def resolve_series_display_name(
+    series_prefix: str,
+    *,
+    series_overrides: Mapping[str, Any] | None = None,
+    default_display_names: Mapping[str, str] | None = None,
+    base_display: str | None = None,
+    overlay_path: Path | None = None,
+) -> str:
+    """Resolve an Antigravity series display name.
+
+    Precedence:
+    1. Database ``series_overrides[series_prefix]["display_name"]``
+    2. Default display names from ``native_overlay.json``
+       (``antigravity_series_display_names``)
+    3. Optional base catalog entry ``base_display``
+    4. Derived from ``series_prefix`` via ``format_series_display_name``
+    """
+    if isinstance(series_overrides, Mapping):
+        ov_cfg = series_overrides.get(series_prefix)
+        custom_display = (
+            _clean_str(ov_cfg.get("display_name")) if isinstance(ov_cfg, Mapping) else None
+        )
+        if custom_display:
+            return custom_display
+
+    defaults = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names(overlay_path=overlay_path)
+    )
+    if isinstance(defaults, Mapping):
+        default_name = _clean_str(defaults.get(series_prefix))
+        if default_name:
+            return default_name
+
+    clean_base = _clean_str(base_display)
+    if clean_base:
+        return clean_base
+
+    return format_series_display_name(series_prefix)
+
+
+def legacy_series_display_name_aliases(
+    default_display_names: Mapping[str, str] | None = None,
+    *,
+    overlay_path: Path | None = None,
+) -> dict[str, str]:
+    """Map casefolded derived legacy series names to their current default display names.
+
+    Derived from ``antigravity_series_display_names`` so users who still refer to a
+    series by its ID-derived name continue to match without duplicating a second table.
+    """
+    defaults = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names(overlay_path=overlay_path)
+    )
+    aliases: dict[str, str] = {}
+    for prefix, current_name in defaults.items():
+        legacy = format_series_display_name(prefix).strip()
+        current = _clean_str(current_name)
+        if legacy and current and legacy.casefold() != current.casefold():
+            aliases[legacy.casefold()] = current.casefold()
+    return aliases
+
+
 def load_dalton_series_default_efforts(
     dalton_yaml_path: Path | None = None,
 ) -> dict[str, str]:
@@ -216,11 +310,14 @@ def build_antigravity_series_catalog(
     dalton_yaml_path: Path | None = None,
     series_overrides: Mapping[str, Any] | None = None,
     dalton_meta: Mapping[str, Any] | None = None,
+    default_display_names: Mapping[str, str] | None = None,
+    overlay_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Aggregate visible built-in ``antigravity-oauth`` entries by series prefix.
 
-    Honors catalog ``series_overrides`` (per-series ``default_effort`` / ``display_name``)
-    and ``dalton_meta.<key>.series`` when provided (§5.2 #2).
+    Honors catalog ``series_overrides`` (per-series ``default_effort`` / ``display_name``),
+    default series display names from ``native_overlay.json``, and
+    ``dalton_meta.<key>.series`` when provided (§5.2 #2).
     """
     llm_config = _extract_llm_config(model_config)
     if not llm_config:
@@ -230,6 +327,11 @@ def build_antigravity_series_catalog(
         default_efforts
         if default_efforts is not None
         else load_dalton_series_default_efforts(dalton_yaml_path=dalton_yaml_path)
+    )
+    display_names_map = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names(overlay_path=overlay_path)
     )
     overrides = series_overrides if isinstance(series_overrides, Mapping) else {}
     for s_prefix, s_cfg in overrides.items():
@@ -274,13 +376,11 @@ def build_antigravity_series_catalog(
             efforts,
             default_efforts=efforts_map,
         )
-        ov_cfg = overrides.get(series_prefix)
-        custom_display = (
-            str(ov_cfg.get("display_name") or "").strip()
-            if isinstance(ov_cfg, Mapping)
-            else ""
+        display_name = resolve_series_display_name(
+            series_prefix,
+            series_overrides=overrides,
+            default_display_names=display_names_map,
         )
-        display_name = custom_display or format_series_display_name(series_prefix)
         entry = AntigravitySeriesEntry(
             series_id=f"{ANTIGRAVITY_PROVIDER}:{series_prefix}",
             series_prefix=series_prefix,
@@ -296,13 +396,25 @@ def build_antigravity_series_catalog(
     return result
 
 
-def retired_antigravity_usage_series() -> list[dict[str, Any]]:
+def retired_antigravity_usage_series(
+    *,
+    default_display_names: Mapping[str, str] | None = None,
+    overlay_path: Path | None = None,
+) -> list[dict[str, Any]]:
     """Return read-only series entries for retired Antigravity models (usage analytics only)."""
+    display_names_map = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names(overlay_path=overlay_path)
+    )
     result: list[dict[str, Any]] = []
     for series_prefix, efforts_tuple, default_effort in RETIRED_ANTIGRAVITY_USAGE_SERIES:
         efforts = [lv for lv in REASONING_LEVELS if lv in efforts_tuple]
         variants = {lv: f"{series_prefix}-{lv}{_OAUTH_SUFFIX}" for lv in efforts}
-        display_name = format_series_display_name(series_prefix)
+        display_name = resolve_series_display_name(
+            series_prefix,
+            default_display_names=display_names_map,
+        )
         entry = AntigravitySeriesEntry(
             series_id=f"{ANTIGRAVITY_PROVIDER}:{series_prefix}",
             series_prefix=series_prefix,
@@ -325,17 +437,25 @@ def build_antigravity_usage_series_catalog(
     series_overrides: Mapping[str, Any] | None = None,
     default_efforts: Mapping[str, str] | None = None,
     dalton_yaml_path: Path | None = None,
+    default_display_names: Mapping[str, str] | None = None,
+    overlay_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Build active Antigravity series plus read-only retired series for historical usage aggregation."""
+    display_names_map = (
+        default_display_names
+        if default_display_names is not None
+        else load_series_default_display_names(overlay_path=overlay_path)
+    )
     active = build_antigravity_series_catalog(
         model_config,
         dalton_meta=dalton_meta,
         series_overrides=series_overrides,
         default_efforts=default_efforts,
         dalton_yaml_path=dalton_yaml_path,
+        default_display_names=display_names_map,
     )
     seen_ids = {row["series_id"] for row in active}
-    for retired in retired_antigravity_usage_series():
+    for retired in retired_antigravity_usage_series(default_display_names=display_names_map):
         if retired["series_id"] not in seen_ids:
             active.append(retired)
             seen_ids.add(retired["series_id"])
@@ -554,6 +674,7 @@ def derive_catalog_model_display_name(
     provider: str | None = None,
     series_overrides: Mapping[str, Any] | None = None,
     dalton_meta: Mapping[str, Any] | None = None,
+    default_display_names: Mapping[str, str] | None = None,
     include_effort: bool = True,
 ) -> str:
     """Pure display-name derivation rule shared by catalog compilation and display helpers.
@@ -562,10 +683,11 @@ def derive_catalog_model_display_name(
     1. Explicit non-empty ``entry["display_name"]`` wins (stripping the trailing
        `` · <Effort>`` suffix when ``include_effort`` is False on an Antigravity variant).
     2. For ``antigravity-oauth`` keys, derive ``(series_prefix, parsed_effort)`` via
-       ``parse_antigravity_series`` (honoring ``dalton_meta.<key>.series`` and
-       ``series_overrides.<prefix>.display_name``), inherit any base entry's
-       ``display_name``, else format the series prefix. When ``include_effort`` is
-       True and ``parsed_effort`` is present, format as ``"<Series> · <Effort>"``.
+       ``parse_antigravity_series`` (honoring ``dalton_meta.<key>.series``) and resolve
+       the series name via ``resolve_series_display_name`` (DB ``series_overrides`` >
+       ``native_overlay.json`` default display names > base entry ``display_name`` >
+       ``format_series_display_name``). When ``include_effort`` is True and
+       ``parsed_effort`` is present, format as ``"<Series> · <Effort>"``.
     3. For ``muse-oauth`` keys, inherit a cross-provider base entry's ``display_name``
        by ``model_id`` (or ``-oauth``-stripped key), else format the stem.
     4. For all other models, inherit a cross-provider base entry's ``display_name``
@@ -597,24 +719,18 @@ def derive_catalog_model_display_name(
                 explicit_series = meta_entry["series"].strip()
                 if explicit_series:
                     series_prefix = explicit_series
-            ov_cfg = (
-                series_overrides.get(series_prefix)
-                if isinstance(series_overrides, Mapping)
+            base_entry = _lookup_catalog_entry(llm_config, series_prefix)
+            base_display = (
+                _clean_str(base_entry.get("display_name"))
+                if base_entry is not None
                 else None
             )
-            custom_series_name = (
-                _clean_str(ov_cfg.get("display_name")) if isinstance(ov_cfg, Mapping) else None
+            series_name = resolve_series_display_name(
+                series_prefix,
+                series_overrides=series_overrides,
+                default_display_names=default_display_names,
+                base_display=base_display,
             )
-            if custom_series_name:
-                series_name = custom_series_name
-            else:
-                base_entry = _lookup_catalog_entry(llm_config, series_prefix)
-                base_display = (
-                    _clean_str(base_entry.get("display_name"))
-                    if base_entry is not None
-                    else None
-                )
-                series_name = base_display or format_series_display_name(series_prefix)
             if include_effort and parsed_effort is not None:
                 effort_label = format_effort_display_label(parsed_effort)
                 return f"{series_name} · {effort_label}" if effort_label else series_name

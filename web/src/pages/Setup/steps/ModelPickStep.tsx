@@ -14,6 +14,7 @@ import { useConfiguredProviders } from '@/hooks/useConfiguredProviders';
 import { isSubscriptionProvider } from '@/api/oauth';
 import { SetupFooter } from '../SetupFooter';
 import type { LocationState } from './connectStep/shared';
+import { withCredentialScopeState } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
 // ---------------------------------------------------------------------------
 // ModelPickStep — Step 4: which of the provider's models go on the user's
@@ -53,8 +54,8 @@ export default function ModelPickStep() {
   const answering = state.answering === true;
 
   const handleBack = useCallback(() => {
-    navigate('/setup/provider', { state: { list: state.list, answering: state.answering } });
-  }, [navigate, state.list, state.answering]);
+    navigate('/setup/provider', { state: withCredentialScopeState({ list: state.list, answering: state.answering }, state.credentialScope) }); // DALTON-HOOK(personal-credentials)
+  }, [navigate, state.list, state.answering, state.credentialScope]); // DALTON-HOOK(personal-credentials)
 
   // DALTON-HOOK(dalton-setup): disallow accessing legacy /setup/models for Claude Code under Dalton
   if (isDaltonBuild && provider === CLAUDE_CODE) {

@@ -85,6 +85,8 @@ async def test_check_flags_missing_visible_model_and_dedups_24h(
     monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-holder-1,pm-2")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
 
+    from src.dalton.credentials import TEAM_CREDENTIAL_OWNER_ID
+
     async def _fake_available_models(
         user_id: str,
         provider: str,
@@ -92,7 +94,7 @@ async def test_check_flags_missing_visible_model_and_dedups_24h(
         refresh: bool = False,
         q: str | None = None,
     ) -> dict[str, Any]:
-        assert user_id == "pm-holder-1"
+        assert user_id == TEAM_CREDENTIAL_OWNER_ID
         assert refresh is True
         if provider == "codex-oauth":
             return {
@@ -135,7 +137,7 @@ async def test_check_flags_missing_visible_model_and_dedups_24h(
 
     report = await watch_svc.run_model_availability_check(npm_version_fetcher=npm_spy)
     assert report["ok"] is True
-    assert report["user_id"] == "pm-holder-1"
+    assert report["user_id"] == TEAM_CREDENTIAL_OWNER_ID
     assert report["missing_by_provider"] == {"codex-oauth": ["gpt-6.2-sol-oauth"]}
     assert {c.args[1] for c in avail_spy.await_args_list} == {"codex-oauth", "claude-oauth"}
     assert report["providers"]["antigravity-oauth"]["status"] == "not_connected"
@@ -1042,6 +1044,8 @@ async def test_codex_hidden_awaiting_release_detected_via_available_models_and_s
                 holder="codex-oauth",
                 account_id="acct-1",
                 plan_type="pro",
+                owner_user_id=watch_svc.resolve_credential_holder_user_id(),
+                owner_kind="team",
             )
         raise pm_service.NotConnected(provider)
 

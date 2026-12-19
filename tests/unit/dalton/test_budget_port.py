@@ -219,7 +219,7 @@ async def test_admission_floor_semantics_per_turn_and_per_call():
                 new=AsyncMock(return_value=_floor_summary(cap, spent)),
             ),
         ):
-            allowed, _, _ = await _check_cash_budget_admission("local_dev_user")
+            allowed, _, _, _ = await _check_cash_budget_admission("local_dev_user")
             return allowed
 
     # Per-turn: tiny cap below the floor cannot start; healthy cap passes until drained.
@@ -310,7 +310,10 @@ async def test_dalton_complete_cache_hit_and_budget_rejection():
         ),
         patch(
             "src.dalton.llm.complete._check_cash_budget_admission",
-            new=AsyncMock(return_value=(False, "budget_exhausted", "今日预算 $10.00 已用完")),
+            new=create_autospec(
+                _check_cash_budget_admission,
+                return_value=(False, "budget_exhausted", "今日预算 $10.00 已用完", None),
+            ),
         ),
     ):
         res_rejected = await dalton_complete(
@@ -786,7 +789,7 @@ async def test_b3_scoped_task_cap_and_post_call_indeterminate():
             ),
         ),
     ):
-        admitted, kind, msg = await complete_mod._check_cash_budget_admission(
+        admitted, kind, msg, _ = await complete_mod._check_cash_budget_admission(
             "u1", workspace_id="ws-1"
         )
         assert admitted is False
@@ -813,7 +816,7 @@ async def test_b3_scoped_task_cap_and_post_call_indeterminate():
             "_check_cash_budget_admission",
             new=create_autospec(
                 complete_mod._check_cash_budget_admission,
-                return_value=(True, None, None),
+                return_value=(True, None, None, None),
             ),
         ),
         patch.object(
@@ -1017,7 +1020,7 @@ async def test_p0i_i3_startup_fail_fast_and_journal_pruning_and_oauth_events(
             "_check_cash_budget_admission",
             new=create_autospec(
                 complete_mod._check_cash_budget_admission,
-                return_value=(True, None, None),
+                return_value=(True, None, None, None),
             ),
         ),
         patch.object(
@@ -1801,7 +1804,7 @@ async def test_acquire_and_cash_admission_return_localized_cooldown_message(
         assert verdict.quota is not None
         assert verdict.quota["message"] == format_daily_limit_cooldown_message(loc)
 
-        allowed, reason, msg = await _check_cash_budget_admission("u-locale")
+        allowed, reason, msg, _ = await _check_cash_budget_admission("u-locale")
         assert allowed is False
         assert reason == "budget_exhausted"
         assert msg == format_daily_limit_cooldown_message(loc)

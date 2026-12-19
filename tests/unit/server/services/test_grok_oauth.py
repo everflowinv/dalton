@@ -309,7 +309,7 @@ async def test_only_a_stale_token_403_expires_the_access_token(error, expected):
         # cannot (a custom model on grok-oauth).
         await oauth_health.note_token_refusals("u1", calls, lambda _model: "grok-oauth")
     if expected:
-        expire.assert_awaited_once_with("u1", "grok-oauth")
+        expire.assert_awaited_once_with("u1", "grok-oauth", owner_user_id=None)  # DALTON-HOOK(personal-credentials)
     else:
         expire.assert_not_awaited()
 

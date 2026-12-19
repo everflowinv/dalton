@@ -221,6 +221,7 @@ import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
 import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
 import { ThreadHandle } from './chatView/ThreadHandle';
 import { BotChatEmpty } from './bots/BotChatEmpty';
+import { turnModelsOf } from '@/lib/modelTuning';
 
 // Clears the composer floating over the transcript's bottom edge (its height
 // is published as --composer-h), plus a small gap above it. The content
@@ -509,6 +510,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     hydrateTaskTranscript,
     sendSubagentInstruction,
   } = chat;
+  // What each turn on screen ran, for the composer's persistent rule.
+  const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
   const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt);
   const capabilities = useWorkspaceCapabilities(workspaceId);
@@ -799,7 +802,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       turnDisplay: readTurnDisplay(preferences),
       streamingMode: readStreamingMode(preferences),
       toolCallLayout: readToolCallLayout(preferences),
-      bot: botChat ? { sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
+      bot: botChat ? { id: botChat.botId, sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
     }),
     [preferences, botChat],
   );
@@ -2511,6 +2514,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           // DALTON-HOOK(antigravity-series): clear local effort alongside Antigravity model switch
                           onPickModel={handlePickThreadModel}
                           threadModels={threadModels}
+                          threadTurnModels={threadTurnModels}
                           subagentsAllowed={threadSubagents.allowed}
                           onToggleSubagents={threadSubagents.setAllowed}
                           tuning={threadTuning.tuning}

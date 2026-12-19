@@ -938,6 +938,7 @@ async def test_concurrent_refresh_only_refreshes_once_and_verifies_lock_ownershi
         *,
         token_endpoint: str | None = None,
         user_id: str | None = None,
+        owner_user_id: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
         refresh_tokens_used.append(refresh_token)
@@ -1336,6 +1337,7 @@ async def test_refresh_lock_expired_on_renew_and_hard_timeout_skip_db_write_and_
         *,
         token_endpoint: str | None = None,
         user_id: str | None = None,
+        owner_user_id: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
         return extract_token_record(

@@ -15,6 +15,8 @@ from src.dalton.database.llm_journal import (
     complete_journal_done,
     complete_journal_failed,
     fetch_journal_entry,
+    is_journal_response_replayable,
+    mark_journal_response_non_replayable,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -1036,3 +1038,42 @@ async def test_partial_settlement_refreshes_parent_unknown_usage_flags_after_pla
     assert sum(Decimal(str(r["notional_usd"])) for r in details) == Decimal(str(row["notional_usd"]))
     assert sum(int(r["usage"]["total_tokens"]) for r in details) == row["usage"]["total_tokens"]
     assert all(r["usage_known"] is True and r["unknown_usage_calls"] == 0 for r in details)
+
+
+@pytest.mark.integration
+async def test_mark_journal_response_non_replayable_sets_flag_in_db(
+    patched_get_db_connection,
+):
+    inv = "test-non-replayable-" + uuid.uuid4().hex
+    attempt = await _claim(inv)
+    await complete_journal_done(
+        inv,
+        attempt=attempt,
+        response={"text": "bad-verdict"},
+        cash_usd=Decimal("0.1"),
+        notional_usd=Decimal("0.2"),
+    )
+
+    marked = await mark_journal_response_non_replayable(inv, reason="verify_failed")
+    assert marked is True
+
+    async with patched_get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT response->>'replayable' AS replayable,
+                       response->>'non_replayable_reason' AS reason
+                FROM dalton_llm_journal
+                WHERE invocation_id = %s
+                """,
+                (inv,),
+            )
+            stored = await cur.fetchone()
+    assert stored["replayable"] == "false"
+    assert stored["reason"] == "verify_failed"
+
+    row = await fetch_journal_entry(inv)
+    assert row is not None
+    assert row["response"]["replayable"] is False
+    assert row["response"]["non_replayable_reason"] == "verify_failed"
+    assert is_journal_response_replayable(row["response"]) is False

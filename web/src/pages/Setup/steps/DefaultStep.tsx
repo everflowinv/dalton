@@ -31,6 +31,7 @@ import {
   resolveDaltonRecommendedBackgroundLabel,
 } from '@/config/daltonSetup';
 import { formatAntigravityVariantLabel, sameAntigravitySeries } from '@/lib/antigravitySeries';
+import { PersonalCredsSetupHint } from '@/lib/dalton/PersonalCredsSetupHint'; // DALTON-HOOK(personal-credentials)
 import type { OnboardingProgress } from '@/api/onboarding';
 import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell } from '@/lib/desktop';
@@ -716,6 +717,7 @@ function DefaultForm({
       )}
       {submission === 'failed' && <StepError>{t('setup:answers.default.checkFailed')}</StepError>}
       {(update.isError || flow.finishFailed) && <StepError>{t('setup:answers.default.saveFailed')}</StepError>}
+      <PersonalCredsSetupHint teamAvailable={team.available} /> {/* DALTON-HOOK(personal-credentials) */}
       <SetupFooter
         back={flow.back ? { label: t('setup:back'), onClick: flow.back } : null}
         primary={{

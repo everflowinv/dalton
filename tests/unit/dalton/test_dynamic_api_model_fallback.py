@@ -132,8 +132,8 @@ def _mock_resolve_llm_env(
 
     monkeypatch.setattr(
         cred_mod,
-        "get_team_credential_holder_id",
-        create_autospec(cred_mod.get_team_credential_holder_id, return_value=holder_id),
+        "get_team_credential_owner_id",
+        create_autospec(cred_mod.get_team_credential_owner_id, return_value=holder_id),
     )
     monkeypatch.setattr(
         db_api_keys,

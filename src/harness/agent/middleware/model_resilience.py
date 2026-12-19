@@ -347,6 +347,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         max_delay: float = 60.0,
         jitter: bool = True,
         compacts_overflow: bool = False,
+        stands_alone: Callable[[Any], bool] | None = None,
         user_id: str | None = None,  # DALTON-HOOK(quota-exhaustion)
         channel_quota_fallback: Any = None,  # DALTON-HOOK(quota-exhaustion)
     ) -> None:
@@ -366,6 +367,9 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         # moves down the chain like any other refusal, where a fallback with a
         # longer window may take it.
         self.compacts_overflow = compacts_overflow
+        # Whether a call on this model may take no fallback at all, judged per
+        # call since the instance serves subagents on other models too.
+        self.stands_alone = stands_alone
         self._dalton_init_state(  # DALTON-HOOK(quota-exhaustion)
             user_id=user_id, channel_quota_fallback=channel_quota_fallback
         )
@@ -621,6 +625,8 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
             or _as_sent.get()
             or self._credit_gate_exhausted()
         ):
+            return [primary]
+        if self.stands_alone is not None and self.stands_alone(request.model):
             return [primary]
         # A subagent on its own model may be one of the fallbacks.
         target = self._catalog_name(request)
@@ -1016,6 +1022,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
             stripped: list[str] = []
             while True:
                 attempts += 1
+                await self._enforce_credit_gate_for_client(req.model)  # DALTON-HOOK(personal-credentials)
                 try:
                     with _answering(index):
                         response = await handler(req)

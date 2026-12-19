@@ -689,6 +689,7 @@ async def test_web_search_probe_follows_the_configured_provider(
 @pytest.mark.asyncio
 async def test_health_check_isolation_separate_backends_and_dedicated_lock(
     monkeypatch: pytest.MonkeyPatch,
+    stub_macro_health_probes: None,
 ) -> None:
     """`run_all_health_checks` uses a dedicated lock connection, isolates failures, scrubs secrets, and never copies status to unprobed tools."""
     assert health_mod.clamp_timeout_s(180.0) == 60.0

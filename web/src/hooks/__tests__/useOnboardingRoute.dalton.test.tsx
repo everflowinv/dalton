@@ -152,7 +152,7 @@ vi.mock('@/api/client', async (importOriginal) => {
         key_candidates: {},
       } as T);
     }
-    if (url === '/api/v1/users/me/api-keys') {
+    if (url === '/api/v1/users/me/api-keys' || url === '/api/v1/dalton/team-credentials/api-keys') {
       if (s.apiKeysError) fail(500, 'api keys unavailable');
       return ok({ providers: s.userApiKeys, byok_enabled: false } as T);
     }

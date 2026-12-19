@@ -437,26 +437,10 @@ def build_run_credit_gate(
     No gate without an account: a heartbeat onto a ``user_id IS NULL`` row
     would spend against an aggregate that can never see it.
     """
-    # DALTON-HOOK(budget-gate): local daily-USD gate in OSS mode.
-    # Never downgrade an already-enabled budget gate (local or platform) into a dormant
-    # lease: only turns that otherwise have no budget gate receive a dormant local lease
-    # that activates if a subagent later triggers unattended cash fallback.
-    from src.dalton.budget.gate import local_gate_enabled, build_local_run_gate
-
-    if local_gate_enabled() or is_unattended_fallback or initial_verdict is not None:
-        return build_local_run_gate(
-            recorded_as,
-            run_id,
-            token_callback,
-            tool_tracker,
-            model_name,
-            is_byok,
-            sender=sender,
-            is_unattended_fallback=is_unattended_fallback,
-            initial_verdict=initial_verdict,
-            dormant_until_cash_fallback=False,
-            unattended_fallback_model=unattended_fallback_model,
-        )
+    # DALTON-HOOK(personal-credentials): delegate local/personal/unattended gate selection to Dalton.
+    from src.dalton.budget.gate import maybe_build_local_run_gate
+    if (local_gate := maybe_build_local_run_gate(recorded_as, run_id, token_callback, tool_tracker, model_name, is_byok, sender=sender, is_unattended_fallback=is_unattended_fallback, initial_verdict=initial_verdict, unattended_fallback_model=unattended_fallback_model)) is not None:
+        return local_gate
     if recorded_as and platform_client.platform_gating_active():
         return CreditGateState(
             run_ref=run_id,
@@ -473,19 +457,9 @@ def build_run_credit_gate(
             tool_tracker=tool_tracker,
             rate_multiplier=_model_rate_multiplier(model_name, is_byok),
         )
+    # DALTON-HOOK(budget-gate): dormant local lease when neither local nor platform gating is active.
     if dormant_until_cash_fallback:
-        return build_local_run_gate(
-            recorded_as,
-            run_id,
-            token_callback,
-            tool_tracker,
-            model_name,
-            is_byok,
-            sender=sender,
-            is_unattended_fallback=False,
-            initial_verdict=None,
-            dormant_until_cash_fallback=True,
-        )
+        return maybe_build_local_run_gate(recorded_as, run_id, token_callback, tool_tracker, model_name, is_byok, sender=sender, dormant_until_cash_fallback=True)
     return None
 
 

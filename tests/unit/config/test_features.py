@@ -44,7 +44,9 @@ def test_market_watch_is_cataloged_enabled_opt_in():
     assert spec.guide  # experiments say when each choice fits
 
 
-def test_scratchpad_is_on_unless_the_user_stored_false():
+# DALTON-HOOK(test-isolation): isolate scratchpad default test from deployment config overlays
+def test_scratchpad_is_on_unless_the_user_stored_false(monkeypatch):
+    _stub_config(monkeypatch)
     spec = feature_catalog()["scratchpad"]
     assert spec.enabled is True
     assert spec.gate is FeatureGate.OPT_OUT

@@ -8,6 +8,7 @@ import {
   isForbiddenError,
 } from '@/api/errors';
 import { Button } from '@/components/ui/button';
+import { TagBadge } from '@/components/mcp/McpPrimitives';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -709,6 +710,7 @@ export function DaltonMembersCard({
                     : t('settings:dalton.members.limitUnlimited');
               const removeDisabledReason = getRemoveDisabledReason(member);
               const removeDisabled = !canWrite || isMutating || Boolean(removeDisabledReason);
+              const personalCreds = member.personal_credentials ?? [];
               return (
                 <DaltonItemRow
                   key={member.user_id}
@@ -749,6 +751,35 @@ export function DaltonMembersCard({
                           {t('settings:dalton.members.limitsSummary', {
                             cash: cashLimitSummary,
                             sub: subLimitSummary,
+                          })}
+                        </span>
+                      )}
+                      {personalCreds.length > 0 && (
+                        <span
+                          className="inline-flex flex-wrap items-center gap-1.5 w-full min-w-0 mt-0.5"
+                          data-testid={`dalton-member-personal-creds-${member.user_id}`}
+                        >
+                          <span>{t('settings:dalton.members.personalCredsLabel')}</span>
+                          {personalCreds.map((cred) => {
+                            const providerName = cred.display_name || cred.provider;
+                            const badgeLabel =
+                              cred.kind === 'oauth'
+                                ? t('settings:dalton.members.personalCredOauth', {
+                                    provider: providerName,
+                                  })
+                                : t('settings:dalton.members.personalCredApiKey', {
+                                    provider: providerName,
+                                  });
+                            return (
+                              <span
+                                key={`${cred.provider}:${cred.kind}`}
+                                className="inline-flex max-w-full min-w-0 break-all"
+                              >
+                                <TagBadge soft>
+                                  <span className="break-all">{badgeLabel}</span>
+                                </TagBadge>
+                              </span>
+                            );
                           })}
                         </span>
                       )}

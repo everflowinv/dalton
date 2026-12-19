@@ -461,7 +461,9 @@ class TestEditCommentMessageGuards:
 class TestMigrationHeads:
     def test_upstream_and_dalton_chains_have_single_expected_heads(self) -> None:
         upstream_dir = ScriptDirectory(str(REPO_ROOT / "migrations"))
-        assert upstream_dir.get_heads() == ["177"]
+        assert upstream_dir.get_heads() == ["178"]
+        rev_178 = upstream_dir.get_revision("178")
+        assert rev_178 is not None and rev_178.down_revision == "177"
         rev_177 = upstream_dir.get_revision("177")
         assert rev_177 is not None and rev_177.down_revision == "176"
         rev_176 = upstream_dir.get_revision("176")
@@ -510,8 +512,8 @@ class TestMigrationHeads:
         assert rev_155 is not None and rev_155.down_revision == "154"
 
         dalton_dir = ScriptDirectory(str(REPO_ROOT / "src" / "dalton" / "migrations"))
-        assert dalton_dir.get_heads() == ["d088"]
-        assert dalton_dir.get_revision("d088").down_revision == "d087"
+        assert dalton_dir.get_heads() == ["d089"]
+        assert dalton_dir.get_revision("d089").down_revision == "d088"
         assert dalton_dir.get_revision("d087").down_revision == "d086"
         assert dalton_dir.get_revision("d085").down_revision == "d084"
         assert dalton_dir.get_revision("d084").down_revision == "d083"

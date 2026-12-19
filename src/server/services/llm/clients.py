@@ -8,6 +8,7 @@ model for a turn and building a client for a model are different questions.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,7 @@ from src.llms.model_spec import (
     summary_reasoning_effort,
 )
 from src.llms.preferences import resolve_tuning, resolve_turn_tuning
+from src.llms.reasoning import PERSISTENT, PERSISTENT_TURN_S
 from src.server.services.policy import OWN_SUBSCRIPTIONS, Policy, raise_model_denied
 from src.server.services.account import require_policy
 
@@ -183,15 +185,8 @@ async def _custom_provider_model(
     """``model_name`` as a custom model on the user's custom provider of that
     name, or None when it names none: a provider slug picked as the model runs
     on that provider's key, so its key decides whether it runs at all."""
-    # DALTON-HOOK(team-credentials): resolve custom provider definitions from the
-    # credential holder when team sharing is active.
-    from src.dalton.credentials import credential_user_id, uses_shared_team_credential
-
-    is_shared = uses_shared_team_credential(user_id)
-    cp_owner_id = credential_user_id(user_id) if is_shared else user_id
-    cp_pref_cache = None if is_shared else _pref_cache
     cp_config = await user_models.get_custom_provider_config(
-        cp_owner_id, model_name, _pref_cache=cp_pref_cache,
+        user_id, model_name, _pref_cache=_pref_cache,
     )
     if not cp_config:
         return None
@@ -283,6 +278,8 @@ class OwnKeyRoute:
     provider: str
     custom_config: dict | None = None
     holding: str | None = None
+    credential_scope: str | None = None  # DALTON-HOOK(personal-credentials)
+    owner_user_id: str | None = None  # DALTON-HOOK(personal-credentials)
 
 
 @dataclass(frozen=True)
@@ -360,6 +357,17 @@ async def byok_key(
     - Unknown name that matches one of the user's ``custom_providers``:
       a custom model entry synthesized on that provider's key.
     """
+    # DALTON-HOOK(personal-credentials): in multi-user mode resolve personal-first / team-fallback via resolve_credential_owner
+    from src.dalton.credentials import get_team_credential_owner_id
+
+    if get_team_credential_owner_id() is not None:
+        from src.dalton.personal_credentials import resolve_byok_route_for_client
+
+        return await resolve_byok_route_for_client(
+            user_id, model_name, source, entry, mc,
+            _pref_cache=_pref_cache, _byok_cache=_byok_cache,
+            ignore_custom_models=ignore_custom_models,
+        )
     if source == ModelSource.UNKNOWN:
         if ignore_custom_models:
             return None
@@ -417,7 +425,7 @@ async def resolve_byok_llm_client(
     if not is_byok:
         return None
 
-    from src.llms.llm import LLM as LLMFactory, create_llm, create_llm_from_custom
+    from src.llms.llm import LLM as LLMFactory  # DALTON-HOOK(personal-credentials)
 
     mc = LLMFactory.get_model_config()
     # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to classify_model and byok_key
@@ -432,23 +440,12 @@ async def resolve_byok_llm_client(
     if source == ModelSource.SYSTEM and isinstance(config_entry, dict):
         sys_provider = str(config_entry.get("provider") or "")
         if sys_provider and mc.get_provider_info(sys_provider).get("catalog_defined") is True:
-            from src.dalton.services.team_model_catalog.transport import (
-                resolve_catalog_variant_binding_async,
-            )
+            # DALTON-HOOK(personal-credentials): build and team-stamp catalog-defined variant client in Dalton
+            from src.dalton.personal_credentials import build_catalog_variant_client_for_dalton
 
-            binding = await resolve_catalog_variant_binding_async(
-                sys_provider, model_key=model_name
-            )
-            return create_llm(
-                model_name,
-                api_key=binding["api_key"],
-                base_url=binding["bound_base_url"],
-                reasoning_effort=reasoning_effort,
-                cache_key=cache_key,
-                egress_transport=binding["egress_transport"],
-                follow_redirects=False,
-                _catalog_credential_source=binding["credential_source"],
-                **_tier_kwargs(service_tier, sys_provider),
+            return await build_catalog_variant_client_for_dalton(
+                user_id=user_id, model_name=model_name, sys_provider=sys_provider,
+                reasoning_effort=reasoning_effort, cache_key=cache_key, service_tier=service_tier,
             )
     route = await byok_key(
         user_id,
@@ -460,169 +457,13 @@ async def resolve_byok_llm_client(
         _byok_cache=_byok_cache,
         **({"ignore_custom_models": True} if ignore_custom_models else {}),
     )
-    # DALTON-HOOK(team-credentials): when the resolved BYOK key belongs to the team
-    # holder rather than the caller, forbid endpoint/connection/header overrides,
-    # require custom provider definitions to come from the holder, pin the endpoint
-    # to the holder's saved base_url or holder parent default, and disable redirects.
-    from src.dalton.credentials import (
-        credential_user_id,
-        enforce_shared_byok_endpoint_policy,
-        uses_shared_team_credential,
-    )
+    # DALTON-HOOK(personal-credentials): delegate BYOK policy, egress scope, build, and metadata stamping to Dalton
+    from src.dalton.personal_credentials import build_byok_client_for_dalton
 
-    is_shared_team_cred = uses_shared_team_credential(user_id)
-    if route is None:
-        if is_shared_team_cred:
-            # Guard against a member targeting an orphan non-manifest key row
-            # (stored under the holder with no holder custom_provider definition)
-            # via a member-defined custom provider of the same name.
-            candidate_slugs: list[str] = []
-            if source == ModelSource.UNKNOWN:
-                candidate_slugs.append(model_name)
-            elif source == ModelSource.CUSTOM:
-                candidate_slugs.append(model_name)
-                prov = config_entry.get("provider")
-                if isinstance(prov, str) and prov and prov not in candidate_slugs:
-                    candidate_slugs.append(prov)
-            for slug in candidate_slugs:
-                if mc.get_provider_info(slug):
-                    continue
-                member_cp = await user_models.get_custom_provider_config(
-                    user_id, slug, _pref_cache=_pref_cache
-                )
-                if member_cp is None:
-                    continue
-                orphan_key = await stored_key(user_id, slug, _byok_cache=_byok_cache)
-                if orphan_key is not None:
-                    enforce_shared_byok_endpoint_policy(
-                        user_id=user_id,
-                        model_name=model_name,
-                        byok_config=orphan_key,
-                        base_url=orphan_key.get("base_url"),
-                        manifest_base_url=None,
-                        custom_config=config_entry if source == ModelSource.CUSTOM else None,
-                        custom_provider_config=member_cp,
-                        holder_custom_provider_config=None,
-                        require_holder_custom_provider=True,
-                        holding_provider=slug,
-                    )
-        if source == ModelSource.CUSTOM:
-            # ``resolve_llm_config`` converts this None into an HTTPException
-            # for the main-model path, and logs its own warning for custom
-            # fallback models. Keep this at debug so the chat-level error
-            # (with CTA) is the single user-visible signal.
-            logger.debug(
-                f"[CHAT] No BYOK key found for custom model={model_name} "
-                f"provider={config_entry['provider']}."
-            )
-        return None
-
-    # DALTON-HOOK(team-model-catalog): reject personal custom models whose resolved provider
-    # OR resolved base_url (including holder's saved base_url or parameter URLs) overlaps a
-    # catalog-defined provider variant.
-    if route.custom_config is not None:
-        from src.dalton.services.team_model_catalog.transport import (
-            check_custom_model_against_catalog_variants,
-        )
-        from . import egress as _egress_mod
-
-        check_custom_model_against_catalog_variants(
-            resolved_provider=route.provider,
-            resolved_base_url=route.base_url,
-            parameter_urls=_egress_mod.parameter_urls(route.custom_config.get("parameters")),
-            mc=mc,
-            model_name=model_name,
-        )
-
-    if is_shared_team_cred:
-        holder_id = credential_user_id(user_id)
-        holding_info = mc.get_provider_info(route.holding) if route.holding else {}
-        is_manifest_holding = bool(
-            route.holding and holding_info and holding_info.get("catalog_defined") is not True
-        )  # DALTON-HOOK(team-model-catalog): exclude catalog variants from trusted manifest_base_url
-        holder_cp_config = (
-            await user_models.get_custom_provider_config(holder_id, route.holding)
-            if route.custom_config is not None and route.holding
-            else None
-        )
-        member_cp_config = (
-            await user_models.get_custom_provider_config(
-                user_id, route.holding, _pref_cache=_pref_cache
-            )
-            if route.custom_config is not None and route.holding
-            else None
-        )
-        if is_manifest_holding:
-            if holder_cp_config is not None and holder_cp_config.get("parent_provider"):
-                manifest_base_url = mc.get_provider_info(
-                    holder_cp_config["parent_provider"]
-                ).get("base_url")
-            else:
-                endpoint = call_endpoint(
-                    route.provider,
-                    route.holding,
-                    mc,
-                    custom=(route.custom_config is not None),
-                )
-                manifest_base_url = mc.get_provider_info(endpoint).get("base_url")
-        elif holder_cp_config is not None:
-            holder_parent = holder_cp_config.get("parent_provider") or ""
-            if not holder_parent or not mc.get_provider_info(holder_parent):
-                holder_cp_config = None
-                manifest_base_url = None
-            else:
-                manifest_base_url = mc.get_provider_info(holder_parent).get("base_url")
-        else:
-            manifest_base_url = None
-        enforce_shared_byok_endpoint_policy(
-            user_id=user_id,
-            model_name=model_name,
-            byok_config=route.key,
-            base_url=route.base_url,
-            manifest_base_url=manifest_base_url,
-            custom_config=route.custom_config,
-            custom_provider_config=member_cp_config,
-            holder_custom_provider_config=holder_cp_config,
-            require_holder_custom_provider=(
-                route.custom_config is not None and not is_manifest_holding
-            ),
-            holding_provider=route.holding,
-        )
-
-    # DALTON-HOOK(team-credentials): shared-key clients never follow HTTP redirects.
-    shared_client_kwargs = {"follow_redirects": False} if is_shared_team_cred else {}
-
-    if route.custom_config is not None:
-        if source == ModelSource.CUSTOM:
-            logger.info(
-                f"[CHAT] Using BYOK key for custom model={model_name} "
-                f"provider={route.provider} base_url={route.base_url or 'SDK default'}"
-            )
-        return create_llm_from_custom(
-            route.custom_config,
-            api_key=route.key["api_key"],
-            base_url=route.base_url,
-            cache_key=cache_key,
-            reasoning_effort=reasoning_effort,
-            **_tier_kwargs(service_tier, route.provider),
-            **await _egress_kwargs(model_name, route.base_url, route.custom_config.get("parameters")),
-            **shared_client_kwargs,  # DALTON-HOOK(team-credentials)
-        )
-
-    logger.debug(
-        f"[CHAT] Resolved BYOK client for system model={model_name} "
-        f"provider={route.provider} key_held_by={route.holding} "
-        f"base_url={route.base_url or 'SDK default'}"
-    )
-    return create_llm(
-        model_name,
-        api_key=route.key["api_key"],
-        base_url=route.base_url,
-        reasoning_effort=reasoning_effort,
-        cache_key=cache_key,
-        **_tier_kwargs(service_tier, route.provider),
-        **await _egress_kwargs(model_name, route.base_url),
-        **shared_client_kwargs,  # DALTON-HOOK(team-credentials)
+    return await build_byok_client_for_dalton(
+        user_id=user_id, model_name=model_name, source=source, config_entry=config_entry,
+        route=route, mc=mc, reasoning_effort=reasoning_effort, cache_key=cache_key,
+        service_tier=service_tier, _pref_cache=_pref_cache, _byok_cache=_byok_cache,
     )
 
 
@@ -648,7 +489,6 @@ async def resolve_oauth_llm_client(
         OAuthPlanNoApiAccess,
         OAuthReauthRequired,
         OAuthRefreshUnavailable,
-        valid_token,
     )
 
     mc = LLMFactory.get_model_config()
@@ -658,11 +498,25 @@ async def resolve_oauth_llm_client(
     subscription, model_info = route.subscription, route.model_info
     provider = model_info["provider"]
 
-    # DALTON-HOOK(oauth-dispatch): Dalton-owned OAuth lines ride the same
-    # valid_token door through their registry adapters (src/dalton/llm/
-    # subscriptions.py); no per-provider branch here.
+    # DALTON-HOOK(personal-credentials): resolve OAuth credential owner (personal-first, team-fallback)
+    from src.dalton.llm.client_identity import stamp_client_credential_metadata
+    from src.dalton.personal_credentials import (
+        egress_scope_context,
+        resolve_oauth_token_for_client,
+    )
+
     try:
-        token = await valid_token(user_id, provider)
+        # The client keeps this token for the whole turn, and a persistent
+        # turn, on a built-in model that runs one, may last a day.
+        runs_persistent = (
+            reasoning_effort == PERSISTENT
+            and custom_entry is None
+            and mc.get_persistent_mode(model_name) is not None
+        )
+        token, cred_owner = await resolve_oauth_token_for_client(
+            user_id, provider, model_info, mc,
+            lasts=timedelta(seconds=PERSISTENT_TURN_S) if runs_persistent else None,
+        )
     except OAuthReauthRequired as e:
         raise_oauth_reauth_required(subscription, model_name, e.code)
     except OAuthPlanNoApiAccess:
@@ -724,16 +578,20 @@ async def resolve_oauth_llm_client(
             {"default_headers": {**(params.get("default_headers") or {}), **headers}}
             if headers else {}
         )
+        with egress_scope_context(cred_owner.owner_kind):  # DALTON-HOOK(personal-credentials)
+            egress_kw = await _egress_kwargs(model_name, None, params)
         client = create_llm_from_custom(
             custom_entry,
             api_key=token.access_token,
             cache_key=cache_key,
             reasoning_effort=reasoning_effort,
             **_tier_kwargs(service_tier, provider),
-            **await _egress_kwargs(model_name, None, params),
+            **egress_kw,
             **extra,
         )
     else:
+        with egress_scope_context(cred_owner.owner_kind):  # DALTON-HOOK(personal-credentials)
+            egress_kw = await _egress_kwargs(model_name, None)
         client = create_llm(
             model_name,
             api_key=token.access_token,
@@ -741,9 +599,9 @@ async def resolve_oauth_llm_client(
             reasoning_effort=reasoning_effort,
             cache_key=cache_key,
             **_tier_kwargs(service_tier, provider),
-            # DALTON-HOOK(standalone-core): enforce no-redirect pinned transport on all model requests in core local auth
-            **await _egress_kwargs(model_name, None),
+            **egress_kw,
         )
+    stamp_client_credential_metadata(client, owner_kind=cred_owner.owner_kind, owner_user_id=cred_owner.owner_user_id)  # DALTON-HOOK(personal-credentials)
     # DALTON-HOOK(oauth-dispatch): remember how the client was built, so a 401 mid-turn
     # (token outlived by a long turn) can rebuild it with a fresh token
     from src.dalton.llm.oauth_refresh import (
@@ -772,6 +630,7 @@ async def resolve_oauth_llm_client(
                 email=token.email,
                 updated_at=token.updated_at,
             ),
+            credential_owner_id=cred_owner.owner_user_id,  # DALTON-HOOK(personal-credentials)
         ),
     )
 
@@ -822,13 +681,19 @@ async def resolve_model_client(
     custom_entry = entry if source == ModelSource.CUSTOM else None
 
     if source == ModelSource.SYSTEM and is_claude_code_model(model_name):
+        from src.dalton.company_identity import is_company_system_user  # DALTON-HOOK(personal-credentials)
+        from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
+        from src.dalton.llm.client_identity import stamp_client_credential_metadata  # DALTON-HOOK(personal-credentials)
         from src.llms.llm import create_llm
 
         if not policy.allows(OWN_SUBSCRIPTIONS):
             raise_model_denied(policy, OWN_SUBSCRIPTIONS, model_name)
-        return ResolvedClient(
-            create_llm(model_name, reasoning_effort=reasoning_effort), source, CredentialSource.OAUTH
+        cc_client = stamp_client_credential_metadata(
+            create_llm(model_name, reasoning_effort=reasoning_effort),
+            owner_kind="personal" if (get_team_credential_owner_id() and not is_company_system_user(user_id)) else "team",
+            owner_user_id=user_id,
         )
+        return ResolvedClient(cc_client, source, CredentialSource.OAUTH)
 
     if policy.allows(OWN_SUBSCRIPTIONS):
         client = await resolve_oauth_llm_client(
@@ -858,15 +723,20 @@ async def resolve_model_client(
     # Platform fallback — only for SYSTEM-catalog models. Reached when OAuth and
     # BYOK both miss.
     if allow_platform_fallback and source == ModelSource.SYSTEM:
+        from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
+        from src.dalton.llm.client_identity import stamp_client_credential_metadata  # DALTON-HOOK(personal-credentials)
+        from src.dalton.personal_credentials import egress_scope_context  # DALTON-HOOK(personal-credentials)
         from src.llms.llm import MissingProviderKeyError, create_llm
 
         try:
+            with egress_scope_context("team"):  # DALTON-HOOK(personal-credentials)
+                egress_kw = await _egress_kwargs(model_name, None)
             client = create_llm(
                 model_name, reasoning_effort=reasoning_effort, cache_key=cache_key,
                 **_tier_kwargs(service_tier, entry.get("provider")),
-                # DALTON-HOOK(standalone-core): enforce no-redirect pinned transport on all model requests in core local auth
-                **await _egress_kwargs(model_name, None),
+                **egress_kw,
             )
+            stamp_client_credential_metadata(client, owner_kind="team", owner_user_id=get_team_credential_owner_id() or user_id)  # DALTON-HOOK(personal-credentials)
         except MissingProviderKeyError as exc:
             # Built eagerly only because an effort was asked for. Without a
             # key the turn takes the lazy path a turn with no effort takes,
@@ -1050,13 +920,20 @@ async def _prefetch_byok_cache(
             prov = cfg.get("provider") if src_ != ModelSource.UNKNOWN else None
             if prov:
                 all_slugs.update(byok_candidates(prov, mc))
-        if not all_slugs:
-            return {}
+        from src.dalton.credentials import get_team_credential_owner_id  # DALTON-HOOK(personal-credentials)
+        from src.dalton.personal_credentials import (  # DALTON-HOOK(personal-credentials)
+            collect_prefetch_slugs_with_personal_providers,
+            prefetch_scoped_byok_cache,
+        )
         from src.server.database.api_keys import get_byok_configs_for_providers
 
-        slugs = list(all_slugs)
-        configs = await get_byok_configs_for_providers(user_id, slugs)
-        return {slug: configs.get(slug) for slug in slugs}
+        slugs = collect_prefetch_slugs_with_personal_providers(all_slugs, model_pref)
+        if not slugs:
+            return {}
+        if get_team_credential_owner_id() is not None:  # DALTON-HOOK(personal-credentials)
+            return await prefetch_scoped_byok_cache(user_id, slugs)
+        found = await get_byok_configs_for_providers(user_id, slugs)
+        return {slug: found.get(slug) for slug in slugs}
     except Exception:
         logger.warning(
             "[CHAT] BYOK batch prefetch failed; falling back to per-walk lookups",
@@ -1095,9 +972,10 @@ def _log_blocked_model_refusal(
     model: str | None,
     role: str | None = None,
 ) -> bool:
-    from src.dalton.credentials import is_base_url_blocked_exception
+    # DALTON-HOOK(oauth-skip-warning): downgrade disconnected OAuth skips to one-line WARNING
+    from src.dalton.credentials import is_expected_subsidiary_model_refusal
 
-    if not is_base_url_blocked_exception(exc):
+    if not is_expected_subsidiary_model_refusal(exc):
         return False
     detail = exc.detail if isinstance(getattr(exc, "detail", None), dict) else {}
     refusal_type = detail.get("type") or "base_url_blocked"
@@ -1318,7 +1196,9 @@ async def _resolve_role_clients(
                     else None
                 )
                 config.subsidiary_llm_clients[role.key] = (
-                    summary_client or config.llm_client.model_copy()
+                    summary_client
+                    # Never the persistent client itself (``steady_llm_client``).
+                    or config.role_base_client().model_copy()
                 )
                 # The copy runs the MAIN model, so the level resolved for the
                 # role's own name stops being the answer for it.
@@ -1362,6 +1242,11 @@ async def _resolve_fallback_clients(
         return
 
     platform_ok = not is_own_key_turn(config)
+    # Persistent is the main model's mode on this thread, never a fallback's:
+    # a fallback serves subagents too, and a hosted thread runs it only from
+    # its first turn.
+    if reasoning_effort == PERSISTENT:
+        reasoning_effort = None
 
     async def _resolve_one(model_name: str):
         try:
@@ -1497,6 +1382,13 @@ async def resolve_clients(
     the role list is built here because both things that read it, the BYOK
     prefetch and the role resolver, are below this line.
     """
+    if reasoning_effort == PERSISTENT:
+        from src.llms.llm import LLM as LLMFactory
+
+        if LLMFactory.get_model_config().get_persistent_mode(effective_model) is None:
+            # A thread kept on persistent across a switch to a model without
+            # it runs that model's own level, as the composer shows.
+            reasoning_effort = None
     main_tuning = resolve_turn_tuning(
         model_pref, effective_model,
         reasoning_effort=reasoning_effort, fast_mode=fast_mode,
@@ -1546,6 +1438,28 @@ async def resolve_clients(
     if main.client is not None:
         _stamp(config, main.client, config.prompt_guidance)
         config.llm_client = main.client
+        if (main.client.metadata or {}).get("reasoning_effort") == PERSISTENT:
+            # The same model on the same key and speed at the level the
+            # person's Settings give it, for every role that would otherwise
+            # copy the persistent client.
+            steady = await resolve_model_client(
+                user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
+                reasoning_effort=resolve_tuning(model_pref, effective_model).reasoning_effort,
+                service_tier=_tier_for(main_tuning.fast_mode),
+                allow_platform_fallback=True, policy=policy,
+                _pref_cache=model_pref, _byok_cache=byok_cache,
+                # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to resolve_model_client
+                **({"ignore_custom_models": True} if ignore_custom_models else {}),
+            )
+            if steady.client is not None:
+                _stamp(config, steady.client, config.prompt_guidance)
+                if config.credential_payer and config.credential_payer.payer == "credits":
+                    # Persistent runs on the person's own key or sign-in (or
+                    # a self-hosted server's own key), never on credits: there
+                    # the turn runs at the Settings level, as the composer shows.
+                    config.llm_client = steady.client
+                else:
+                    config.steady_llm_client = steady.client
     elif user_defined:
         # Custom model selected but no usable key — fail loud with a CTA.
         raise_byok_key_required(effective_model)

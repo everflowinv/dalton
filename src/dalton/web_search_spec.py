@@ -18,6 +18,7 @@ from src.tools.web.manifest import (
     LevelSpec,
     WebProviderSpec,
     get_capability,
+    get_web_provider_spec,
     providers_with_capability,
 )
 
@@ -126,6 +127,34 @@ def resolve_registered_search_provider(
     return name, cap
 
 
+def is_search_provider_available(
+    provider: str | None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Return ``True`` when ``provider`` has a search capability, runtime adapter, and credentials."""
+    resolved_name, cap = resolve_registered_search_provider(provider)
+    if cap is None:
+        return False
+    spec = get_web_provider_spec(resolved_name)
+    if spec is None:
+        return False
+    return _provider_has_credentials(spec, environ=environ)
+
+
+def filter_available_search_providers(
+    providers: Mapping[str, Any],
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Keep only search providers with a registered adapter and available credentials."""
+    return {
+        name: entry
+        for name, entry in providers.items()
+        if is_search_provider_available(name, environ=environ)
+    }
+
+
 def resolve_available_search_provider(
     provider: str | None = None,
     *,
@@ -153,12 +182,8 @@ def resolve_available_search_provider(
                 candidates.append(name)
 
     for name in candidates:
-        resolved_name, cap = resolve_registered_search_provider(name)
-        spec = search_providers.get(resolved_name) if cap is not None else None
-        if spec is None:
-            continue
-        if _provider_has_credentials(spec, environ=environ):
-            return resolved_name
+        if is_search_provider_available(name, environ=environ):
+            return name
     return None
 
 
@@ -262,25 +287,15 @@ def resolve_deployment_search_routing(
         )
         or None
     )
-    resolved_primary, primary_cap = resolve_registered_search_provider(candidate_primary)
-    primary_spec = search_providers.get(resolved_primary) if primary_cap is not None else None
-    primary_available = bool(
-        primary_cap is not None
-        and primary_spec is not None
-        and _provider_has_credentials(primary_spec, environ=env)
-    )
-    primary = resolved_primary if primary_available else None
-    primary_display_name = (
-        primary_spec.display_name
-        if (primary_available and primary_spec is not None)
-        else None
-    )
+    resolved_primary = normalize_search_provider_name(candidate_primary)
+    primary_available = is_search_provider_available(resolved_primary, environ=env)
+    primary_spec = search_providers.get(resolved_primary) if primary_available else None
+    primary = resolved_primary if primary_spec is not None else None
+    primary_display_name = primary_spec.display_name if primary_spec is not None else None
 
     providers_view: dict[str, dict[str, Any]] = {}
     for name, spec in search_providers.items():
-        _, cap = resolve_registered_search_provider(name)
-        has_creds = _provider_has_credentials(spec, environ=env)
-        selectable = bool(cap is not None and has_creds)
+        selectable = is_search_provider_available(name, environ=env)
         is_primary = bool(primary == name and selectable)
         status = "primary" if is_primary else ("selectable" if selectable else "standby")
         providers_view[name] = {

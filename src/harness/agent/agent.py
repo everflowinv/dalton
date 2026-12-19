@@ -1178,7 +1178,7 @@ class AgentBuilder:
                 skill_registry=subagent_skill_registry,
                 scratchpad=scratchpad.folder if scratchpad is not None else None,
                 research_writing_enabled=research_writing_enabled,  # DALTON-HOOK(research-writing)
-                model=turn.label,
+                model=turn.role_label,
                 prompt_vars=gates.prompt_vars(),
                 shared=not own_data,
                 drive=drive_view,
@@ -1206,12 +1206,12 @@ class AgentBuilder:
             checkpointer=checkpointer,
             namespace_owner=namespace_owner,
             run_on=run_on_by_type(
-                subagents, default_model=turn.client, models=self.config.subagent_models,
+                subagents, default_model=turn.role_client, models=self.config.subagent_models,
                 claude_code=claude_code_cli,
             ),
             task_models=self.config.task_models,
             # DALTON-HOOK(quota-exhaustion): allow pre-dispatch Redis quota lookup
-            default_model_client=turn.client,
+            default_model_client=turn.role_client,
             subagent_clients={
                 spec["name"]: spec["model"]
                 for spec in subagents
@@ -1626,6 +1626,7 @@ class AgentBuilder:
         )
         if main_compaction is not None:
             main_compaction = main_compaction.with_baseline(context.baseline.sent_sections)
+            main_compaction = main_compaction.with_restated(context.turn.restated_after_summary)
             if conversation_search_enabled is not None:
                 main_compaction = main_compaction.with_team_memory(
                     conversation_search_enabled
@@ -1702,7 +1703,7 @@ class AgentBuilder:
         subagent_task_middleware = (
             task_middleware(
                 subagents,
-                model=turn.client,
+                model=turn.role_client,
                 tools=[sub_code_tool, sub_bash_tool, *shared_tools],
                 middleware=subagent_middleware,
                 registry=background_middleware.registry,

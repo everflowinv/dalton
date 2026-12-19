@@ -19,6 +19,8 @@ export interface DaltonTaskCapEntry {
 export interface DaltonBudgetSettings {
   /** User's own saved personal daily cap; null means following the team default. */
   daily_cap_usd: number | null;
+  /** User's own saved personal API key daily cap (priced models only); null means unlimited. */
+  personal_api_daily_cap_usd?: number | null;
   /** User's own saved subscription notional daily cap; null means following the team default (or unlimited). */
   notional_daily_cap_usd?: number | null;
   /** Read-only current team default subscription notional daily cap for this user's tier. */
@@ -50,6 +52,10 @@ export interface DaltonBudgetToday {
   timezone?: string;
   configured?: boolean;
   cap_usd: number;
+  personal_api_daily_cap_usd?: number | null;
+  personal_api_spent_usd?: number;
+  personal_api_remaining_usd?: number | null;
+  personal_api_has_unpriced?: boolean;
   default_task_cap_usd?: number | null;
   settled_usd: number;
   open_reserved_usd: number;
@@ -342,6 +348,7 @@ export async function fetchDaltonBudget(): Promise<DaltonBudgetSettings> {
 /** Fields left out keep their saved values. */
 export async function updateDaltonBudget(payload: {
   daily_cap_usd?: number | null;
+  personal_api_daily_cap_usd?: number | null;
   notional_daily_cap_usd?: number | null;
   default_task_cap_usd?: number | null;
   unattended_cash_daily_cap_usd?: number | null;
@@ -540,6 +547,12 @@ export async function redeemDaltonInviteToken(payload: {
 
 export type DaltonMemberTier = 'admin' | 'internal' | 'external';
 
+export interface DaltonMemberPersonalCredentialSummary {
+  provider: string;
+  display_name?: string | null;
+  kind: 'api_key' | 'oauth';
+}
+
 export interface DaltonMemberItem {
   user_id: string;
   name: string | null;
@@ -551,9 +564,11 @@ export interface DaltonMemberItem {
   is_credential_holder: boolean;
   daily_cap_usd?: number | null;
   notional_daily_cap_usd?: number | null;
+  personal_api_daily_cap_usd?: number | null;
   effective_notional_daily_cap_usd?: number | null;
   team_default_notional_daily_cap_usd?: number | null;
   notional_daily_cap_source?: 'personal' | 'team_default' | null;
+  personal_credentials?: DaltonMemberPersonalCredentialSummary[];
 }
 
 export type DaltonMemberRemovalMode = 'transfer_to_admin' | 'seal_external' | 'trash_30d';

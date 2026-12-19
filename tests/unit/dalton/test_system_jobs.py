@@ -3626,3 +3626,52 @@ async def test_run_now_missing_calendar_row_creates_with_actual_actor(
             actor_user_id="owner-user",
         )
     assert len(seen) == 1
+
+
+@pytest.mark.asyncio
+async def test_discover_company_workspaces_returns_user_workspaces_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_discover_company_workspaces takes the user's workspaces from the upstream
+    list in creation order, skips blanks and repeats, and keeps Home out of the
+    automation fallbacks."""
+    from datetime import datetime, timezone
+    from unittest.mock import create_autospec
+
+    from src.dalton import settings as dalton_settings
+    from src.server.database.home_workspace import get_home_workspace_id
+    from src.server.database.workspace import get_workspaces_for_user
+
+    uid = "user-self-ws"
+    home_ws_id = get_home_workspace_id(uid)
+    ws_first = "33333333-3333-4333-8333-333333333331"
+    ws_second = "33333333-3333-4333-8333-333333333332"
+
+    def _at(day: int) -> datetime:
+        return datetime(2026, 12, day, tzinfo=timezone.utc)
+
+    upstream_list = create_autospec(
+        get_workspaces_for_user,
+        return_value=(
+            [
+                {"workspace_id": ws_second, "created_at": _at(3)},
+                {"workspace_id": "", "created_at": _at(2)},
+                {"workspace_id": ws_first, "created_at": _at(1)},
+            ],
+            3,
+        ),
+    )
+    monkeypatch.setattr(system_jobs_mod, "get_workspaces_for_user", upstream_list)
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_coverage_units_enabled",
+        create_autospec(dalton_settings.is_coverage_units_enabled, return_value=False),
+    )
+
+    automation_rows = [
+        {"name": "dalton-nvda-watch", "workspace_id": home_ws_id},
+        {"name": "dalton-msft-watch", "workspace_id": ws_first},
+    ]
+    discovered = await system_jobs_mod._discover_company_workspaces(uid, automation_rows)
+    assert discovered == [ws_first, ws_second]
+    upstream_list.assert_awaited_once_with(uid, limit=None)

@@ -1208,47 +1208,38 @@ def _check_member_llm_egress(
     )
 
     allowed_url = allowed_urls[0]
-    expected_model = (
-        os.environ.get("FAKE_LLM_MODEL")
-        or ctx.env.get("FAKE_LLM_MODEL")
-        or "gpt-6-luna"
-    )
-    resp_ok = _lib.http_request(
-        "POST",
-        f"{base}/api/v1/providers/custom/models",
-        headers=member_headers,
-        json_body={
-            "api_format": "openai-completions",
-            "base_url": allowed_url,
-            "api_key": "sk-test-dummy",
-        },
-    )
-    _assert(
-        resp_ok.status == 200,
-        f"Allowlisted operator endpoint {allowed_url} expected HTTP 200, "
-        f"got {resp_ok.status}: {resp_ok.text}",
-    )
-    payload = resp_ok.json()
-    _assert(
-        payload.get("status") == "ok",
-        f"Allowlisted operator endpoint {allowed_url} did not return status='ok': {payload}",
-    )
-    discovered_ids: set[str] = set()
-    for bucket in ("recognized", "others"):
-        for item in payload.get(bucket) or []:
-            if isinstance(item, str):
-                discovered_ids.add(item)
-            elif isinstance(item, dict):
-                for key in ("id", "model_id", "name"):
-                    val = item.get(key)
-                    if isinstance(val, str) and val:
-                        discovered_ids.add(val)
-    _assert(
-        expected_model in discovered_ids,
-        f"Allowlisted fake-llm endpoint {allowed_url} did not return expected model "
-        f"{expected_model!r}; discovered={sorted(discovered_ids)} payload={payload}",
-    )
+    # Members' own credentials (personal scope) reach public addresses only, even an
+    # operator-allowlisted private endpoint; the team scope keeps the allowlist
+    # (docs/dalton/design/personal-model-credentials.md §5).
+    for role_label, headers in (("member", member_headers), ("admin", admin_headers)):
+        resp_personal = _lib.http_request(
+            "POST",
+            f"{base}/api/v1/providers/custom/models",
+            headers=headers,
+            json_body={
+                "api_format": "openai-completions",
+                "base_url": allowed_url,
+                "api_key": "sk-test-dummy",
+            },
+        )
+        _assert(
+            resp_personal.status == 400 and "private or reserved address" in resp_personal.text,
+            f"Personal-scope {role_label} discovery on operator endpoint {allowed_url} expected the "
+            f"private-address 400, got {resp_personal.status}: {resp_personal.text}",
+        )
 
+    resp_team = _lib.http_request(
+        "POST",
+        f"{base}/api/v1/dalton/team-credentials/keys/test",
+        headers=admin_headers,
+        json_body={"provider": "openai", "api_key": "sk-test-dummy", "base_url": allowed_url},
+    )
+    _assert(
+        resp_team.status not in (401, 403) and resp_team.status < 500
+        and "private or reserved address" not in resp_team.text,
+        f"Team-scope key test on operator endpoint {allowed_url} was refused by the egress policy: "
+        f"{resp_team.status}: {resp_team.text}",
+    )
 
 def main() -> int:
     ctx = _lib.ComposeContext.from_environment()

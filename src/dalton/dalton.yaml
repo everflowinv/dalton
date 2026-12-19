@@ -40,12 +40,11 @@ data_jobs:
   min_free_mem_mb: 1280
 
 network:
-  # The host proxy runs in fake-IP mode: inside the backend container DNS answers
-  # every public host with an address in 198.18.0.0/15 (benchmarking space, which
-  # Python classes as private). The in-house fetch guard lets exactly these ranges
-  # through; an entry overlapping RFC1918, loopback, link-local or ULA is dropped
-  # with an error log.
-  fake_ip_cidrs: ["198.18.0.0/15"]
+  # 宿主机代理（fake-IP 模式）分配的网段：28.0.0.0/8 为生产 Clash Verge 当前
+  # fake-ip-range，198.18.0.0/15 为 Clash 默认网段；换代理或改网段时同步这里。
+  # 命中网段的地址会经下方 DoH 核验真实公网 IP，与私网/回环/链路本地/ULA 重叠
+  # 的条目在配置加载时丢弃。
+  fake_ip_cidrs: ["28.0.0.0/8", "198.18.0.0/15"]
   # A fake-IP hides where the proxy will really connect, so for a fake-IP answer
   # the guard also looks up the host's real A/AAAA records over DNS-over-HTTPS
   # (JSON API, tried in order, 3s timeout) and blocks if any is private or the
@@ -58,13 +57,13 @@ models:
   disabled_providers: []     # Provider kill switch (P0N.8, L17). Example: ["muse-oauth"]
   # Single source of truth for Dalton auxiliary task (assist) model defaults
   # (agent_config.dalton.yaml no longer defines llm.assist).
-  assist_model: "gemini-4-hydrogen-low-oauth"
+  assist_model: "gemini-helium-low-oauth"
   # 默认不设兜底；管理员可在 设置 → 团队模型 → 高级 里选择（须在订阅白名单内，且与审稿模型不同家族，role_policy L20）。
   assist_fallback_model: []
   probe_models:
     claude-oauth: "claude-sonnet-5-5-oauth"
     codex-oauth: "gpt-6.2-sol-oauth"
-    antigravity-oauth: "gemini-4-hydrogen-low-oauth"
+    antigravity-oauth: "gemini-helium-low-oauth"
     muse-oauth: "muse-spark-1.3-oauth"
     xai-oauth: "grok-4.7-oauth"
     z-ai-cn-coding: "glm-5.3-flash-plan"
@@ -107,11 +106,10 @@ publish:
     - "gemini-4-neon-high-oauth"
     - "grok-4.7-oauth"
     - "claude-opus-5-5-oauth"
-  # Number audit (check_draft / publish). User decision 2026-12-03: hydrogen-medium
-  # (was neon-medium; same accuracy on the lane 145 blind drafts, about a third faster).
-  audit_model: "gemini-4-hydrogen-medium-oauth"
-  # Language review (check_language). Empty = fall back to audit_model above, so
-  # the effective default stays hydrogen-medium without repeating the key here.
+  # Number audit (check_draft / publish). User decision 2026-12-19: Gemini Helium
+  # at medium effort (was Gemini 4 Hydrogen medium since 2026-12-03).
+  audit_model: "gemini-helium-medium-oauth"
+  # Language review (check_language). Empty = fall back to audit_model above.
   language_model: ""
   audit_fallback_models:
     - "claude-opus-5-5-oauth"

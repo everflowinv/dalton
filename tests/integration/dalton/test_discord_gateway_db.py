@@ -19,7 +19,6 @@ import socket
 import sys
 from typing import Any
 from unittest.mock import create_autospec
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from alembic import command

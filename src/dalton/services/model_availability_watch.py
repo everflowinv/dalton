@@ -77,7 +77,13 @@ def iter_subscription_providers() -> tuple[str, ...]:
 
 
 def resolve_credential_holder_user_id() -> str:
-    """Resolve the team credential holder user_id from PostgreSQL."""
+    """Resolve the team credential owner user_id (``COMPANY_SYSTEM_USER_ID`` in multi-user mode)."""
+    from src.dalton.credentials import get_team_credential_owner_id
+
+    team_owner = get_team_credential_owner_id()
+    if team_owner:
+        return team_owner
+
     from src.dalton.access_tiers import get_primary_admin_user_id_sync
 
     primary = get_primary_admin_user_id_sync()
@@ -325,7 +331,12 @@ async def run_model_availability_check(
     codex_version_prober: Callable[[str, str, Any], Awaitable[pm_matching.ModelsResult]] | None = None,
 ) -> dict[str, Any]:
     """Check all connected subscription providers and run the Codex upgrade probe."""
-    resolved_user_id = credential_user_id(user_id) if user_id else resolve_credential_holder_user_id()
+    from src.dalton.credentials import get_team_credential_owner_id
+
+    resolved_user_id = (
+        get_team_credential_owner_id()
+        or (credential_user_id(user_id) if user_id else resolve_credential_holder_user_id())
+    )
     mc = LLM.get_model_config()
     dalton_meta = load_dalton_meta() or {}
     checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

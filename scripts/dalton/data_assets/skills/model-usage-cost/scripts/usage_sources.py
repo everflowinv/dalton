@@ -719,6 +719,7 @@ def build_antigravity_series_from_overlays(overlay_paths, *, dalton_yaml_path=No
     if mod is None or not hasattr(mod, 'build_antigravity_series_catalog'):
         return []
     merged_models = {}
+    merged_display_names = {}
     retired_keys = []
     for ov_path in overlay_paths:
         p = Path(ov_path)
@@ -736,6 +737,12 @@ def build_antigravity_series_from_overlays(overlay_paths, *, dalton_yaml_path=No
         for key, patch in (raw.get('model_overrides') or {}).items():
             if isinstance(patch, dict) and isinstance(merged_models.get(key), dict):
                 _deep_merge_overlay_dict(merged_models[key], patch)
+        for sprefix, sname in (raw.get('antigravity_series_display_names') or {}).items():
+            if isinstance(sprefix, str) and isinstance(sname, str):
+                clean_p = sprefix.strip()
+                clean_n = sname.strip()
+                if clean_p and clean_n:
+                    merged_display_names[clean_p] = clean_n
         for item in raw.get('retired') or []:
             if isinstance(item, dict):
                 rkey = str(item.get('key') or '').strip()
@@ -749,6 +756,7 @@ def build_antigravity_series_from_overlays(overlay_paths, *, dalton_yaml_path=No
     return mod.build_antigravity_series_catalog(
         merged_models,
         dalton_yaml_path=yaml_path if (yaml_path and yaml_path.is_file()) else None,
+        default_display_names=merged_display_names,
     )
 
 

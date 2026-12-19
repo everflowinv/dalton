@@ -254,17 +254,14 @@ def _no_member_transfer_claim_by_default(
 def _reset_tier_and_credential_caches(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Keep access-tier 5s fenced cache, primary-admin/holder LKG, and standalone LLM config hermetic per test."""
     from src.dalton import access_tiers as access_tiers_mod
-    from src.dalton import credentials as credentials_mod
     from src.dalton import invites as invites_mod
     from src.dalton.llm import complete as complete_mod
 
     access_tiers_mod.reset_access_tier_caches_for_test()
-    credentials_mod.reset_credential_caches_for_test()
     invites_mod.invalidate_team_members_cache()
     monkeypatch.setattr(complete_mod, "_standalone_agent_config", None)
     yield
     access_tiers_mod.reset_access_tier_caches_for_test()
-    credentials_mod.reset_credential_caches_for_test()
     invites_mod.invalidate_team_members_cache()
 
 
@@ -285,7 +282,6 @@ def _capture_roster_originals() -> dict[str, Any]:
         "_fetch_owner_tier_sync_row": at_mod._fetch_owner_tier_sync_row,
         "_list_local_admin_ids_sync": at_mod._list_local_admin_ids_sync,
         "_fetch_local_primary_admin_sync": at_mod._fetch_local_primary_admin_sync,
-        "_fetch_local_holder_id_sync": cred_mod._fetch_local_holder_id_sync,
         "_fetch_local_is_admin_sync": cred_mod._fetch_local_is_admin_sync,
         "list_local_role_member_emails": members_db.list_local_role_member_emails,
         "list_roster_pending_emails": members_db.list_roster_pending_emails,
@@ -372,9 +368,6 @@ def wire_db_roster_doubles(
             return None, "", False
         return roles.get(c), str(urow.get("email") or "").strip().lower(), True
 
-    def _fetch_holder_sync() -> str | None:
-        return holder_user_id
-
     def _fetch_is_admin_sync(uid: str) -> bool:
         return roles.get(str(uid or "").strip()) == "admin"
 
@@ -393,7 +386,6 @@ def wire_db_roster_doubles(
     monkeypatch.setattr(at_mod, "_fetch_owner_tier_sync_row", create_autospec(_ROSTER_ORIGINALS["_fetch_owner_tier_sync_row"], side_effect=_fetch_owner_sync))
     monkeypatch.setattr(at_mod, "_list_local_admin_ids_sync", create_autospec(_ROSTER_ORIGINALS["_list_local_admin_ids_sync"], return_value=list(admins)))
     monkeypatch.setattr(at_mod, "_fetch_local_primary_admin_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_primary_admin_sync"], side_effect=_fetch_primary_admin_sync))
-    monkeypatch.setattr(cred_mod, "_fetch_local_holder_id_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_holder_id_sync"], side_effect=_fetch_holder_sync))
     monkeypatch.setattr(cred_mod, "_fetch_local_is_admin_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_is_admin_sync"], side_effect=_fetch_is_admin_sync))
 
     if patch_members_db:
@@ -428,7 +420,6 @@ def wire_db_roster_doubles(
         monkeypatch.setattr(members_db, "list_member_emails", create_autospec(_ROSTER_ORIGINALS["list_member_emails"], side_effect=_list_member_emails))
 
     at_mod.reset_access_tier_caches_for_test()
-    cred_mod.reset_credential_caches_for_test()
 
 
 @pytest.fixture
@@ -442,5 +433,54 @@ def yaml_mandate_without_db(monkeypatch: pytest.MonkeyPatch) -> None:
         "get_effective_mandate",
         create_autospec(
             mandate_mod.get_effective_mandate, return_value=get_dalton_mandate_settings()
+        ),
+    )
+
+
+@pytest.fixture
+def stub_macro_health_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub `dalton_macro_mcp_server` FRED/Treasury probes so data-map health checks stay offline."""
+    from plugins.dalton_macro import dalton_macro_mcp_server as macro_mod
+
+    fred_rows = [{"observation_date": "2026-12-01", "value": "4.2"}]
+    treasury_rows = [
+        {
+            "observation_date": "2026-12-01",
+            "value": "750000",
+            "unit": "USD million",
+            "account_type": "Treasury General Account (TGA) Closing Balance",
+            "value_field": "open_today_bal",
+        }
+    ]
+    monkeypatch.setattr(
+        macro_mod,
+        "get_fred_series",
+        create_autospec(
+            macro_mod.get_fred_series,
+            return_value={
+                "ok": True,
+                "status": "ok",
+                "source": "fred",
+                "series": "DGS10",
+                "count": len(fred_rows),
+                "rows": fred_rows,
+                "data": fred_rows,
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        macro_mod,
+        "get_treasury_data",
+        create_autospec(
+            macro_mod.get_treasury_data,
+            return_value={
+                "ok": True,
+                "status": "ok",
+                "source": "us_treasury_fiscaldata",
+                "dataset": "tga",
+                "count": len(treasury_rows),
+                "rows": treasury_rows,
+                "data": treasury_rows,
+            },
         ),
     )

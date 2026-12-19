@@ -272,3 +272,54 @@ async def test_precheck_clearing_dynamic_profile_with_failing_provider_is_retrya
             _ACTOR, auto, None, **_fns(monkeypatch)
         )
     assert exc_info.value.code == "profiles_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_precheck_target_names_returns_pure_group_names_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unnamed_group = "feishu:chat:oc_example_unnamed_group"
+    id_named_group = "feishu:chat:oc_example_id_named_group"
+    fns = _fns(monkeypatch, tier="admin")
+    fns["list_group_bindings_fn"] = create_autospec(
+        rd_svc.list_authorized_group_bindings,
+        return_value=[
+            *_BINDINGS,
+            {
+                "platform": "feishu",
+                "chat_address": "feishu:oc_example_unnamed_group",
+                "target": unnamed_group,
+                "chat_name": "   ",
+                "workspace_id": None,
+            },
+            {
+                "platform": "feishu",
+                "chat_address": "feishu:oc_example_id_named_group",
+                "target": id_named_group,
+                "chat_name": id_named_group,
+                "workspace_id": None,
+            },
+        ],
+    )
+    res = await rd_svc.precheck_report_profile_change(
+        _ACTOR,
+        _auto(),
+        {
+            "profile": "daily-filing-alert",
+            "report_targets": [_OWN_DM, _FEISHU_GROUP, unnamed_group, id_named_group],
+            "failure_targets": [_DISCORD_CHAN],
+        },
+        **fns,
+    )
+    assert res.target_names == {
+        _FEISHU_GROUP: "Bound Group",
+        id_named_group: id_named_group,
+        _DISCORD_CHAN: "Bound Channel",
+    }
+    assert _OWN_DM not in res.target_names
+    assert unnamed_group not in res.target_names
+    assert res.target_labels[_FEISHU_GROUP] == f"Bound Group（群，{_FEISHU_GROUP}）"
+    assert res.target_labels[_DISCORD_CHAN] == f"Bound Channel（频道，{_DISCORD_CHAN}）"
+    assert res.target_labels[id_named_group] == f"{id_named_group}（群）"
+    assert res.target_labels[unnamed_group] == f"{unnamed_group}（群）"
+    assert res.target_labels[_OWN_DM] == f"{_OWN_DM}（本人私信）"

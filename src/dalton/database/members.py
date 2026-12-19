@@ -61,6 +61,7 @@ def _format_member_role_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "is_credential_holder": bool(row.get("is_credential_holder")),
         "daily_cap_usd": _float_or_none(row.get("daily_cap_usd")),
         "notional_daily_cap_usd": _float_or_none(row.get("notional_daily_cap_usd")),
+        "personal_api_daily_cap_usd": _float_or_none(row.get("personal_api_daily_cap_usd")),
     }
 
 
@@ -76,12 +77,12 @@ async def list_members_with_roles(*, conn: Any = None) -> list[dict[str, Any]]:
             r.tier,
             r.granted_by,
             r.updated_at,
-            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder,
+            FALSE AS is_credential_holder,
             bc.daily_cap_usd,
-            bc.notional_daily_cap_usd
+            bc.notional_daily_cap_usd,
+            bc.personal_api_daily_cap_usd
         FROM dalton_user_roles r
         JOIN users u ON u.user_id = r.user_id
-        LEFT JOIN dalton_credential_holder h ON h.singleton_id = 1
         LEFT JOIN dalton_budget_config bc ON bc.user_id = r.user_id
         WHERE r.user_id <> %s
         ORDER BY
@@ -117,12 +118,12 @@ async def get_member_with_role(
             r.tier,
             r.granted_by,
             r.updated_at,
-            (h.holder_user_id IS NOT NULL AND h.holder_user_id = r.user_id) AS is_credential_holder,
+            FALSE AS is_credential_holder,
             bc.daily_cap_usd,
-            bc.notional_daily_cap_usd
+            bc.notional_daily_cap_usd,
+            bc.personal_api_daily_cap_usd
         FROM dalton_user_roles r
         JOIN users u ON u.user_id = r.user_id
-        LEFT JOIN dalton_credential_holder h ON h.singleton_id = 1
         LEFT JOIN dalton_budget_config bc ON bc.user_id = r.user_id
         WHERE r.user_id = %s
         LIMIT 1

@@ -66,15 +66,12 @@ class EgressProxy:
 
     async def _connect(self, host: str, port: int) -> proxy_wire.Streams | bytes:
         try:
-            try:
-                ips = await resolve_public_ips(host, port=port)
-            except EgressBlockedError as e:
-                # DALTON-HOOK(fake-ip-allow): defer fake-IP answers to guarded_fetch's single resolver.
-                if isinstance(e, EgressResolutionError):
-                    raise
-                from src.dalton.network import resolve_egress_fake_ip
+            # DALTON-HOOK(fake-ip-allow): verify fake-IP answers (incl. 28.0.0.0/8) via DoH.
+            from src.dalton.network import resolve_verified_public_ips_async
 
-                ips = await resolve_egress_fake_ip(host, e)
+            _, ips = await resolve_verified_public_ips_async(
+                host, port=port, resolver=resolve_public_ips
+            )
             streams = await proxy_wire.dial(ips, port)
             self._writers.add(streams[1])
             return streams

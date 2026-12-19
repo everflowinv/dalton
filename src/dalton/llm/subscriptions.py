@@ -58,9 +58,17 @@ async def _xai_refresh(refresh_token: str) -> TokenSet:
     # slow or blocked refresh never flags the connection for good.
     from dataclasses import replace
 
+    from src.dalton.personal_credentials import active_oauth_owner_override
     from .providers.xai_grok.oauth import XAI_PLAN_TYPE, refresh_tokens
 
-    fresh = _token_set_from_answer(await refresh_tokens(refresh_token))
+    owner_uid = active_oauth_owner_override()
+    fresh = _token_set_from_answer(
+        await refresh_tokens(
+            refresh_token,
+            user_id=owner_uid,
+            owner_user_id=owner_uid,
+        )
+    )
     # TokenSet is frozen; the CLI answer names no plan, the SuperGrok one stands.
     if not fresh.plan_type:
         fresh = replace(fresh, plan_type=XAI_PLAN_TYPE)

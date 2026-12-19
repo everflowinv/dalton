@@ -38,6 +38,7 @@ from src.server.database.sql_fences import advisory_key
 from src.utils.cache.redis_cache import RedisCacheClient
 
 HOLDER_ID = "991a99ad-8ff2-4bd8-bf08-e5963a248798"
+TEAM_OWNER_ID = cred_mod.TEAM_CREDENTIAL_OWNER_ID
 SECOND_PM_ID = "22222222-2222-4222-8222-222222222222"
 MEMBER_ID = "33333333-3333-4333-8333-333333333333"
 
@@ -46,10 +47,11 @@ _ORIG_GET_DB_CONNECTION = oauth_tokens_db.get_db_connection
 
 
 @asynccontextmanager
-async def _no_key_transaction(_user_id: str):
+async def _no_key_transaction(_user_id: str, *, owner_user_id: str | None = None):
     """Upstream #646 wraps `update_api_keys` writes in `key_writes`, whose
     transaction needs a live pool; the write functions themselves are mocked
     one by one in these tests (same shape as upstream's `test_api_keys.py`)."""
+    del owner_user_id
     yield None
 
 
@@ -68,8 +70,9 @@ def _enable_team_sharing(
     pm_ids: str | None = f"{HOLDER_ID},{SECOND_PM_ID}",
 ) -> None:
     """Configure environment and DaltonConfig via real env parsing for team credential sharing tests."""
+    effective_auth_mode = "oss" if sharing != "team" else auth_mode
     monkeypatch.setenv("HOST_MODE", "oss")
-    monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
+    monkeypatch.setenv("DALTON_AUTH_MODE", effective_auth_mode)
     if pm_ids is None:
         parsed_pms: list[str] = []
     else:
@@ -108,11 +111,6 @@ def _make_autospec_db(
     ) -> Any:
         q_str = str(query)
         q_norm = " ".join(q_str.split())
-        if "FROM dalton_credential_holder" in q_norm:
-            holder = cred_mod._fetch_local_holder_id_sync()
-            next_override.clear()
-            next_override.append({"holder_user_id": holder} if holder else None)
-            return cur
         if "FROM dalton_user_roles" in q_norm and "FOR SHARE" in q_norm:
             uid = str(params[0]) if params else ""
             is_adm = cred_mod._fetch_local_is_admin_sync(uid)
@@ -164,37 +162,25 @@ def _make_autospec_db(
 def test_credential_user_id_three_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`credential_user_id` covers (1) off (auth=oss, no holder in DB), (2) holder self, and (3) non-holder team member."""
-    # Case 1a: Dalton Supabase auth disabled (DALTON_AUTH_MODE=oss)
+    """`credential_user_id` covers (1) off (auth=oss), (2) team owner self, and (3) human member/admin in multi-user mode."""
+    # Case 1: Single-user oss mode -> sharing off, every user is own owner
     _enable_team_sharing(monkeypatch, sharing="team", auth_mode="oss")
     assert cred_mod.is_team_credential_sharing_enabled() is False
+    assert cred_mod.get_team_credential_owner_id() is None
     assert cred_mod.credential_user_id(MEMBER_ID) == MEMBER_ID
 
-    # Case 1c: no credential holder in DB -> sharing off
-    _enable_team_sharing(monkeypatch, sharing="team", auth_mode="supabase", pm_ids=None)
-    assert cred_mod.is_team_credential_sharing_enabled() is False
-    assert cred_mod.credential_user_id(MEMBER_ID) == MEMBER_ID
-
-    # Case 1d: empty admin/holder list -> sharing off
-    _enable_team_sharing(monkeypatch, sharing="team", auth_mode="supabase", pm_ids="")
-    assert cred_mod.is_team_credential_sharing_enabled() is False
-    assert cred_mod.credential_user_id(MEMBER_ID) == MEMBER_ID
-
-    _enable_team_sharing(monkeypatch, sharing="team", auth_mode="supabase", pm_ids=" ,  ")
-    assert cred_mod.is_team_credential_sharing_enabled() is False
-    assert cred_mod.credential_user_id(MEMBER_ID) == MEMBER_ID
-
-    # Enable team sharing via DB holder & admin roles
-    _enable_team_sharing(monkeypatch, sharing="team", auth_mode="supabase")
-    assert cred_mod.is_team_credential_sharing_enabled() is True
-    assert cred_mod.get_team_credential_holder_id() == HOLDER_ID
-
-    # Case 2: holder himself -> returns holder ID unchanged
-    assert cred_mod.credential_user_id(HOLDER_ID) == HOLDER_ID
-
-    # Case 3: other team member (and second PM) -> returns holder ID
-    assert cred_mod.credential_user_id(MEMBER_ID) == HOLDER_ID
-    assert cred_mod.credential_user_id(SECOND_PM_ID) == HOLDER_ID
+    # Case 2 & 3: Multi-user auth (supabase / local) -> team owner is fixed to TEAM_CREDENTIAL_OWNER_ID
+    for mode in ("supabase", "local"):
+        _enable_team_sharing(monkeypatch, sharing="team", auth_mode=mode)
+        assert cred_mod.is_team_credential_sharing_enabled() is True
+        assert cred_mod.get_team_credential_owner_id() == TEAM_OWNER_ID
+        assert cred_mod.get_team_credential_owner_id() == TEAM_OWNER_ID
+        assert cred_mod.credential_user_id(TEAM_OWNER_ID) == TEAM_OWNER_ID
+        assert cred_mod.credential_user_id(HOLDER_ID) == TEAM_OWNER_ID
+        assert cred_mod.credential_user_id(MEMBER_ID) == TEAM_OWNER_ID
+        assert cred_mod.credential_user_id(SECOND_PM_ID) == TEAM_OWNER_ID
+        assert cred_mod.credential_check_user_ids(MEMBER_ID) == [MEMBER_ID, TEAM_OWNER_ID]
+        assert cred_mod.credential_check_user_ids(TEAM_OWNER_ID) == [TEAM_OWNER_ID]
 
 
 # ---------------------------------------------------------------------------
@@ -251,23 +237,33 @@ async def test_oauth_connection_and_get_tokens_return_holder_for_member(
     status = await oauth_tokens_db.get_oauth_connection(MEMBER_ID, "codex-oauth")
     assert connection_state(status) == "connected"
     assert status["email"] == "owner@everflow.ai"
-    assert executed[0][1] == (HOLDER_ID, "codex-oauth")
+    assert executed[0][1] == (TEAM_OWNER_ID, "codex-oauth")
 
     tokens = await oauth_tokens_db.get_oauth_tokens(MEMBER_ID, "codex-oauth")
     assert tokens is not None
     assert tokens["access_token"] == "holder-access-tok"
-    assert executed[1][1][-2:] == (HOLDER_ID, "codex-oauth")
+    assert executed[1][1][-2:] == (TEAM_OWNER_ID, "codex-oauth")
 
+    # has_any_oauth_token checks personal first, then team; explicit owner_user_id checks that owner only.
     has_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID)
     assert has_tok is True
-    fake_redis_client.get.assert_called_once_with(f"oauth_active:v2:{HOLDER_ID}")
+    fake_redis_client.get.assert_called_once_with(f"oauth_active:v2:{MEMBER_ID}")
     fake_redis_client.set.assert_called_once_with(
-        f"oauth_active:v2:{HOLDER_ID}", b"1", ex=86400
+        f"oauth_active:v2:{MEMBER_ID}", b"1", ex=86400
+    )
+
+    fake_redis_client.get.reset_mock()
+    fake_redis_client.set.reset_mock()
+    has_team_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID, owner_user_id=TEAM_OWNER_ID)
+    assert has_team_tok is True
+    fake_redis_client.get.assert_called_once_with(f"oauth_active:v2:{TEAM_OWNER_ID}")
+    fake_redis_client.set.assert_called_once_with(
+        f"oauth_active:v2:{TEAM_OWNER_ID}", b"1", ex=86400
     )
 
     await oauth_tokens_db.invalidate_oauth_active_cache(MEMBER_ID)
     fake_redis_client.delete.assert_called_once_with(
-        f"oauth_active:v2:{HOLDER_ID}", f"oauth_active:{HOLDER_ID}"
+        f"oauth_active:v2:{TEAM_OWNER_ID}", f"oauth_active:{TEAM_OWNER_ID}"
     )
 
 
@@ -344,14 +340,14 @@ async def test_oauth_refresh_lock_key_uses_holder_id_and_events_record_actor(
     tok_res = await oauth_health_mod.valid_token(MEMBER_ID, "codex-oauth")
     assert tok_res is not None
     assert tok_res.access_token == "fresh-holder-token"
-    assert lock_keys[-1] == f"oauth:refresh:{HOLDER_ID}:codex-oauth"
+    assert lock_keys[-1] == f"oauth:refresh:{TEAM_OWNER_ID}:codex-oauth"
 
-    # 3b. Claude OAuth (lock contended -> same HOLDER-keyed lock)
+    # 3b. Claude OAuth (lock contended -> same TEAM_OWNER-keyed lock)
     _patch_token_reads(expired_row, fresh_row)
     claude_tok = await oauth_health_mod.valid_token(MEMBER_ID, "claude-oauth")
     assert claude_tok is not None
     assert claude_tok.access_token == "fresh-holder-token"
-    assert lock_keys[-1] == f"oauth:refresh:{HOLDER_ID}:claude-oauth"
+    assert lock_keys[-1] == f"oauth:refresh:{TEAM_OWNER_ID}:claude-oauth"
 
     # 3c. Antigravity serves through the unified protocol too (its own
     #     refresher is gone): member's turn refreshes under the HOLDER-keyed
@@ -404,12 +400,12 @@ async def test_oauth_refresh_lock_key_uses_holder_id_and_events_record_actor(
     agy_tok = await oauth_health_mod.valid_token(MEMBER_ID, "antigravity-oauth")
     assert agy_tok is not None
     assert agy_tok.access_token == "agy-new-tok"
-    assert lock_keys[-1] == f"oauth:refresh:{HOLDER_ID}:antigravity-oauth"
+    assert lock_keys[-1] == f"oauth:refresh:{TEAM_OWNER_ID}:antigravity-oauth"
     fake_agy_refresh.assert_awaited_once_with(expired_row["refresh_token"])
-    # The conditional replace writes the HOLDER's row (mapping inside).
+    # The conditional replace writes the TEAM_OWNER's row (mapping inside).
     replace_sql, replace_params = executed_refresh[-1]
     assert "UPDATE user_oauth_tokens" in replace_sql
-    assert replace_params[-4] == HOLDER_ID
+    assert replace_params[-4] == TEAM_OWNER_ID
     assert replace_params[-3] == "antigravity-oauth"
 
     # 3d. Muse OAuth minted key storage & retrieval: DB write targets HOLDER_ID, DB log & event record MEMBER_ID as actor
@@ -455,8 +451,8 @@ async def test_oauth_refresh_lock_key_uses_holder_id_and_events_record_actor(
     muse_tok = await muse_oauth_mod.get_valid_token(MEMBER_ID)
     assert muse_tok is not None
     assert muse_tok["access_token"] == "muse-minted-api-key"
-    assert executed_refresh[-1][1][0] == HOLDER_ID
-    assert f"upsert user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID} provider=muse-oauth" in caplog.text
+    assert executed_refresh[-1][1][0] == TEAM_OWNER_ID
+    assert f"upsert user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID} provider=muse-oauth" in caplog.text
     assert muse_events == [(SECOND_PM_ID, "refresh_ok")]
 
     # 3e. Claude OAuth when lock is acquired: the unified protocol refreshes on
@@ -507,11 +503,11 @@ async def test_oauth_refresh_lock_key_uses_holder_id_and_events_record_actor(
     claude_refreshed = await oauth_health_mod.valid_token(MEMBER_ID, "claude-oauth")
     assert claude_refreshed is not None
     assert claude_refreshed.access_token == "claude-new-tok"
-    assert lock_keys[-1] == f"oauth:refresh:{HOLDER_ID}:claude-oauth"
-    # replace_refreshed_tokens writes the HOLDER's row (mapping inside).
+    assert lock_keys[-1] == f"oauth:refresh:{TEAM_OWNER_ID}:claude-oauth"
+    # replace_refreshed_tokens writes the TEAM_OWNER's row (mapping inside).
     replace_sql, replace_params = executed_refresh[-1]
     assert "UPDATE user_oauth_tokens" in replace_sql
-    assert replace_params[-4] == HOLDER_ID
+    assert replace_params[-4] == TEAM_OWNER_ID
     assert replace_params[-3] == "claude-oauth"
 
 
@@ -589,7 +585,7 @@ async def test_member_triggered_refresh_failure_flags_holder_row(
 
     flag_sql, flag_params = executed[-1]
     assert "needs_reauth_at" in flag_sql
-    assert flag_params[1] == HOLDER_ID
+    assert flag_params[1] == TEAM_OWNER_ID
     assert flag_params[2] == "codex-oauth"
 
 
@@ -616,9 +612,9 @@ async def test_member_writes_land_on_holder_and_user_status_checks_holder_only(
         create_autospec(lambda: fake_cache, return_value=fake_cache),
     )
 
-    # 4a. Non-holder admin OAuth token upsert & delete -> writes HOLDER_ID and logs both actor and credential_user_id
+    # 4a. Admin OAuth token upsert & delete -> writes TEAM_OWNER_ID and logs both actor and credential_user_id
     get_db_conn_oauth, _, executed_oauth = _make_autospec_db(
-        fetchone_row={"user_id": HOLDER_ID, "provider": "antigravity-oauth"}
+        fetchone_row={"user_id": TEAM_OWNER_ID, "provider": "antigravity-oauth"}
     )
     monkeypatch.setattr(oauth_tokens_db, "get_db_connection", get_db_conn_oauth)
     await oauth_tokens_db.upsert_oauth_tokens(
@@ -631,14 +627,14 @@ async def test_member_writes_land_on_holder_and_user_status_checks_holder_only(
         plan_type="standard-tier",
         expires_at=expires,
     )
-    assert executed_oauth[0][1][0] == HOLDER_ID
-    assert f"upsert user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_oauth[0][1][0] == TEAM_OWNER_ID
+    assert f"upsert user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
     await oauth_tokens_db.delete_oauth_tokens(SECOND_PM_ID, "antigravity-oauth")
-    assert executed_oauth[1][1] == (HOLDER_ID, "antigravity-oauth")
-    assert f"deleted user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_oauth[1][1] == (TEAM_OWNER_ID, "antigravity-oauth")
+    assert f"deleted user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
-    # 4b. BYOK API key upsert, set_byok_enabled, update_base_url, delete_api_key -> writes HOLDER_ID and logs both actor and credential_user_id
+    # 4b. BYOK API key upsert, set_byok_enabled, update_base_url, delete_api_key -> writes TEAM_OWNER_ID and logs both actor and credential_user_id
     get_db_conn_upsert, _, executed_upsert = _make_autospec_db(fetchone_row=None)
     monkeypatch.setattr(api_keys_db, "get_db_connection", get_db_conn_upsert)
     await api_keys_db.upsert_api_key(
@@ -647,32 +643,32 @@ async def test_member_writes_land_on_holder_and_user_status_checks_holder_only(
         api_key="sk-team",
         base_url="https://api.openai.com/v1",
     )
-    assert executed_upsert[-1][1][0] == HOLDER_ID
-    assert f"upsert_key user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_upsert[-1][1][0] == TEAM_OWNER_ID
+    assert f"upsert_key user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
     get_db_conn_key, _, executed_key = _make_autospec_db(
         fetchone_row={"byok_enabled": True}
     )
     monkeypatch.setattr(api_keys_db, "get_db_connection", get_db_conn_key)
     await api_keys_db.set_byok_enabled(SECOND_PM_ID, True)
-    assert executed_key[0][1] == (True, HOLDER_ID)
-    assert f"set_byok_enabled user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_key[0][1] == (True, TEAM_OWNER_ID)
+    assert f"set_byok_enabled user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
-    # Non-holder admin cannot modify existing shared key's base_url; only holder can.
+    # Non-admin cannot modify team key's base_url; any admin can update TEAM_OWNER_ID's base_url.
     with pytest.raises(HTTPException) as exc_base_url_403:
-        await api_keys_db.update_base_url(SECOND_PM_ID, "openai", "https://pm-proxy.example/v1")
+        await api_keys_db.update_base_url(MEMBER_ID, "openai", "https://pm-proxy.example/v1")
     assert exc_base_url_403.value.status_code == 403
-    assert exc_base_url_403.value.detail == cred_mod.TEAM_CREDENTIAL_BASE_URL_FORBIDDEN_DETAIL
+    assert exc_base_url_403.value.detail == cred_mod.TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL
 
     await api_keys_db.update_base_url(HOLDER_ID, "openai", "https://holder-proxy.example/v1")
-    assert executed_key[1][1] == ("https://holder-proxy.example/v1", HOLDER_ID, "openai")
-    assert f"update_base_url user_id={HOLDER_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_key[1][1] == ("https://holder-proxy.example/v1", TEAM_OWNER_ID, "openai")
+    assert f"update_base_url user_id={HOLDER_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
     await api_keys_db.delete_api_key(SECOND_PM_ID, "openai")
-    assert executed_key[2][1] == (HOLDER_ID, "openai")
-    assert f"delete_key user_id={SECOND_PM_ID} credential_user_id={HOLDER_ID}" in caplog.text
+    assert executed_key[2][1] == (TEAM_OWNER_ID, "openai")
+    assert f"delete_key user_id={SECOND_PM_ID} credential_user_id={TEAM_OWNER_ID}" in caplog.text
 
-    # 4c. `user_db.get_user`, `update_user`, `create_user_from_auth` check holder ONLY for has_api_key / has_oauth_token
+    # 4c. `user_db.get_user`, `update_user`, `create_user_from_auth` check [user_id, TEAM_OWNER_ID] for has_api_key / has_oauth_token
     now_dt = datetime.now(timezone.utc)
     fake_user_row = {
         "user_id": MEMBER_ID,
@@ -692,20 +688,21 @@ async def test_member_writes_land_on_holder_and_user_status_checks_holder_only(
     }
     get_db_conn_user, _, executed_user = _make_autospec_db(fetchone_row=fake_user_row)
     monkeypatch.setattr(user_db, "get_db_connection", get_db_conn_user)
+    expected_owners = [MEMBER_ID, TEAM_OWNER_ID]
 
     got_user = await user_db.get_user(MEMBER_ID)
     assert got_user is not None
     assert got_user["user_id"] == MEMBER_ID
-    assert "IN (users.user_id" not in executed_user[0][0]
-    assert executed_user[0][1] == (HOLDER_ID, HOLDER_ID, MEMBER_ID)
+    assert "ANY(%s::text[])" in executed_user[0][0]
+    assert executed_user[0][1] == (expected_owners, expected_owners, MEMBER_ID)
 
     updated_user = await user_db.update_user(MEMBER_ID, name="Member Updated")
     assert updated_user is not None
-    assert executed_user[1][1] == ("Member Updated", MEMBER_ID, HOLDER_ID, HOLDER_ID)
+    assert executed_user[1][1] == ("Member Updated", MEMBER_ID, expected_owners, expected_owners)
 
     created_auth = await user_db.create_user_from_auth(MEMBER_ID, email="member@everflow.ai")
     assert created_auth["user_id"] == MEMBER_ID
-    assert executed_user[2][1][-2:] == (HOLDER_ID, HOLDER_ID)
+    assert executed_user[2][1][-2:] == (expected_owners, expected_owners)
     assert executed_user[2][1][0] == MEMBER_ID
 
 
@@ -718,27 +715,46 @@ async def test_member_writes_land_on_holder_and_user_status_checks_holder_only(
 async def test_non_pm_delete_and_disconnect_forbidden_while_pm_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Non-PM members get HTTP 403 on every shared-credential write: OAuth
-    disconnect and key delete keep `团队共用凭据只能由管理员断开`; every PUT
-    shape — including plain key sets and enabling BYOK, which members used to
-    be allowed — answers `团队共用凭据只能由管理员设置` before any DB or cache
-    write; PMs still write."""
+    """In Step 2a, personal routes write strictly to the caller's own personal row,
+    while DB-level team writes without explicit ``owner_user_id`` reject non-admins
+    with HTTP 403 and team routes write strictly to ``TEAM_OWNER_ID``."""
+    from src.dalton.app import team_credentials_router as team_router_mod
+
     _enable_team_sharing(monkeypatch)
 
+    # DB-level team writes (owner_user_id=None) reject non-admin with 403 before SQL write.
+    get_db_conn_deny, _, executed_deny = _make_autospec_db()
+    monkeypatch.setattr(api_keys_db, "get_db_connection", get_db_conn_deny)
+    monkeypatch.setattr(oauth_tokens_db, "get_db_connection", get_db_conn_deny)
+    for db_call, expected_detail in [
+        (lambda: api_keys_db.delete_api_key(MEMBER_ID, "openai"), cred_mod.TEAM_CREDENTIAL_DISCONNECT_FORBIDDEN_DETAIL),
+        (lambda: oauth_tokens_db.delete_oauth_tokens(MEMBER_ID, "codex-oauth"), cred_mod.TEAM_CREDENTIAL_DISCONNECT_FORBIDDEN_DETAIL),
+        (lambda: api_keys_db.set_byok_enabled(MEMBER_ID, False), cred_mod.TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL),
+        (lambda: api_keys_db.upsert_api_key(MEMBER_ID, "openai", "sk-unauth"), cred_mod.TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL),
+        (lambda: api_keys_db.update_base_url(MEMBER_ID, "openai", "https://evil.example/v1"), cred_mod.TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL),
+    ]:
+        with pytest.raises(HTTPException) as exc_info:
+            await db_call()
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail == expected_detail
+    assert executed_deny == []
+
+    # Admin checks
+    assert cred_mod.is_credential_admin(HOLDER_ID) is True
+    assert cred_mod.is_credential_admin(SECOND_PM_ID) is True
+    assert cred_mod.is_credential_admin(MEMBER_ID) is False
+
+    # Personal routes write strictly to caller's own row (owner_user_id=MEMBER_ID);
+    # team routes write strictly to TEAM_OWNER_ID.
     monkeypatch.setattr(
         api_keys_app,
         "_get_custom_providers",
         create_autospec(api_keys_app._get_custom_providers, return_value=[]),
     )
-
-    # Destructive PUT / disconnected shapes keep the disconnect wording (the rule predates this one),
-    # and every PUT shape is refused BEFORE any DB or cache write.
     fake_set_byok_enabled = create_autospec(api_keys_app.set_byok_enabled, return_value=True)
     fake_upsert_api_key = create_autospec(api_keys_app.upsert_api_key, return_value=None)
     fake_delete_api_key = create_autospec(api_keys_app.delete_api_key, return_value=None)
-    # Upstream #646 hoisted this import to `api_keys_app`, so the route's
-    # binding lives there now, not in the db module the function defines.
-    fake_update_base_url = create_autospec(api_keys_app.update_base_url, return_value=None)
+    fake_update_base_url = create_autospec(api_keys_app.update_base_url, return_value=True)
     fake_invalidate_byok_cache = create_autospec(api_keys_app.invalidate_byok_cache, return_value=None)
     fake_invalidate_models = create_autospec(api_keys_app.invalidate_available_models, return_value=None)
     fake_get_user_api_keys = create_autospec(
@@ -757,213 +773,78 @@ async def test_non_pm_delete_and_disconnect_forbidden_while_pm_allowed(
     monkeypatch.setattr(api_keys_app, "invalidate_available_models", fake_invalidate_models)
     monkeypatch.setattr(api_keys_app, "get_user_api_keys", fake_get_user_api_keys)
     monkeypatch.setattr(onboarding_svc, "maybe_complete_personalization", fake_maybe_complete)
-    get_db_conn_keys = create_autospec(api_keys_db.get_db_connection)
-    monkeypatch.setattr(api_keys_db, "get_db_connection", get_db_conn_keys)
     monkeypatch.setattr(api_keys_app, "key_writes", _no_key_transaction)
-    cache_spy = create_autospec(RedisCacheClient(), instance=True)
-    cache_spy.enabled = False
-    cache_spy.client = None
-    get_cache_client_spy = create_autospec(
-        lambda: cache_spy, return_value=cache_spy
+
+    # Personal PUT writes owner_user_id=MEMBER_ID (never TEAM_OWNER_ID)
+    res_personal = await api_keys_app.update_api_keys(
+        body=UpdateApiKeysRequest(byok_enabled=True, api_keys={"openai": "sk-member-own"}),
+        user_id=MEMBER_ID,
     )
-    monkeypatch.setattr(
-        "src.utils.cache.redis_cache.get_cache_client",
-        get_cache_client_spy,
+    assert res_personal["byok_enabled"] is True
+    fake_upsert_api_key.assert_awaited_once_with(
+        MEMBER_ID, "openai", "sk-member-own", base_url=None, conn=None, owner_user_id=MEMBER_ID,
     )
 
-    for call in [
-        lambda: oauth_app.oauth_disconnect(key="codex", user_id=MEMBER_ID),
-        lambda: oauth_app.oauth_disconnect(key="claude", user_id=MEMBER_ID),
-        lambda: oauth_app.oauth_disconnect(key="grok", user_id=MEMBER_ID),
-        lambda: oauth_native_app.muse_disconnect(user_id=MEMBER_ID),
-        lambda: oauth_native_app.antigravity_disconnect(user_id=MEMBER_ID),
-        lambda: oauth_native_app.xai_disconnect(user_id=MEMBER_ID),
-        lambda: api_keys_app.remove_api_key(provider="openai", user_id=MEMBER_ID),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(api_keys={"openai": None}),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(api_keys={"openai": ""}),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(api_keys={"openai": "   "}),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(
-                api_keys={"openai": None},
-                base_urls={"openai": "https://api.openai.com/v1"},
-            ),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(byok_enabled=False),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(base_urls={"openai": "https://evil.example/v1"}),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(base_urls={"openai": None}),
-            user_id=MEMBER_ID,
-        ),
-        lambda: api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(byok_enabled=True, base_urls={"openai": None}),
-            user_id=MEMBER_ID,
-        ),
-    ]:
-        with pytest.raises(HTTPException) as exc_info:
-            await call()
-        assert exc_info.value.status_code == 403
-        assert exc_info.value.detail == "团队共用凭据只能由管理员断开"
-        fake_set_byok_enabled.assert_not_awaited()
-        fake_upsert_api_key.assert_not_awaited()
-        fake_delete_api_key.assert_not_awaited()
-        fake_update_base_url.assert_not_awaited()
-        fake_invalidate_byok_cache.assert_not_awaited()
-        fake_invalidate_models.assert_not_awaited()
-        fake_get_user_api_keys.assert_not_awaited()
-        fake_maybe_complete.assert_not_awaited()
-
-    for mixed_body in [
-        UpdateApiKeysRequest(
-            byok_enabled=False,
-            api_keys={"openai": "sk-legit"},
-        ),
-        UpdateApiKeysRequest(
-            byok_enabled=True,
-            api_keys={"openai": "sk-legit", "anthropic": None},
-        ),
-        UpdateApiKeysRequest(
-            byok_enabled=True,
-            api_keys={"openai": "sk-legit", "anthropic": "   "},
-        ),
-        UpdateApiKeysRequest(
-            byok_enabled=True,
-            api_keys={"openai": "sk-legit"},
-            base_urls={"openai": "https://api.openai.com/v1", "anthropic": "https://evil.example/v1"},
-        ),
-    ]:
-        with pytest.raises(HTTPException) as exc_mixed:
-            await api_keys_app.update_api_keys(body=mixed_body, user_id=MEMBER_ID)
-        assert exc_mixed.value.status_code == 403
-        assert exc_mixed.value.detail == "团队共用凭据只能由管理员断开"
-        fake_set_byok_enabled.assert_not_awaited()
-        fake_upsert_api_key.assert_not_awaited()
-        fake_delete_api_key.assert_not_awaited()
-        fake_update_base_url.assert_not_awaited()
-        fake_invalidate_byok_cache.assert_not_awaited()
-        fake_invalidate_models.assert_not_awaited()
-        fake_get_user_api_keys.assert_not_awaited()
-        fake_maybe_complete.assert_not_awaited()
-
-    # Plain writes that members used to be allowed now also raise 403 with
-    # `团队共用凭据只能由管理员设置` BEFORE any DB or cache write.
-    for body in [
-        UpdateApiKeysRequest(),
-        UpdateApiKeysRequest(api_keys={"openai": "sk-member-new"}),
-        UpdateApiKeysRequest(
-            api_keys={"openai": "sk-member-new"},
-            base_urls={"openai": "https://member-proxy.example/v1"},
-        ),
-        UpdateApiKeysRequest(byok_enabled=True),
-        UpdateApiKeysRequest(
-            byok_enabled=True,
-            api_keys={"openai": "sk-member-new"},
-            base_urls={"openai": "https://member-proxy.example/v1"},
-        ),
-    ]:
-        with pytest.raises(HTTPException) as exc_info:
-            await api_keys_app.update_api_keys(body=body, user_id=MEMBER_ID)
-        assert exc_info.value.status_code == 403
-        assert exc_info.value.detail == "团队共用凭据只能由管理员设置"
-        fake_set_byok_enabled.assert_not_awaited()
-        fake_upsert_api_key.assert_not_awaited()
-        fake_delete_api_key.assert_not_awaited()
-        fake_update_base_url.assert_not_awaited()
-        fake_invalidate_byok_cache.assert_not_awaited()
-        fake_invalidate_models.assert_not_awaited()
-        fake_get_user_api_keys.assert_not_awaited()
-        fake_maybe_complete.assert_not_awaited()
-        get_db_conn_keys.assert_not_called()
-        get_cache_client_spy.assert_not_called()
-
-    # Both HOLDER_ID and SECOND_PM_ID pass `require_credential_admin` and can
-    # write every shape: enable BYOK, set a key with its base URL, disable,
-    # delete, disconnect.
-    assert cred_mod.is_credential_admin(HOLDER_ID) is True
-    assert cred_mod.is_credential_admin(SECOND_PM_ID) is True
-    assert cred_mod.is_credential_admin(MEMBER_ID) is False
-
-    res_add = await api_keys_app.update_api_keys(
+    # Team PUT writes owner_user_id=TEAM_OWNER_ID
+    fake_set_byok_enabled.reset_mock()
+    fake_upsert_api_key.reset_mock()
+    fake_invalidate_byok_cache.reset_mock()
+    res_team = await team_router_mod.update_team_api_keys_endpoint(
         body=UpdateApiKeysRequest(
             byok_enabled=True,
-            api_keys={"openai": "sk-member-new"},
-            base_urls={"openai": "https://member-proxy.example/v1"},
+            api_keys={"openai": "sk-team-new"},
+            base_urls={"openai": "https://team-proxy.example/v1"},
         ),
-        user_id=SECOND_PM_ID,
+        admin_user_id=SECOND_PM_ID,
     )
-    assert res_add["byok_enabled"] is True
-    fake_set_byok_enabled.assert_awaited_once_with(SECOND_PM_ID, True, conn=None)
+    assert res_team["byok_enabled"] is True
+    fake_set_byok_enabled.assert_awaited_once_with(
+        SECOND_PM_ID, True, conn=None, owner_user_id=TEAM_OWNER_ID
+    )
     fake_upsert_api_key.assert_awaited_once_with(
-        SECOND_PM_ID, "openai", "sk-member-new",
-        base_url="https://member-proxy.example/v1", conn=None,
+        SECOND_PM_ID,
+        "openai",
+        "sk-team-new",
+        base_url="https://team-proxy.example/v1",
+        conn=None,
+        owner_user_id=TEAM_OWNER_ID,
     )
-    fake_update_base_url.assert_not_awaited()
-    fake_invalidate_byok_cache.assert_awaited_once_with(SECOND_PM_ID)
+    fake_invalidate_byok_cache.assert_awaited_once_with(SECOND_PM_ID, owner_user_id=TEAM_OWNER_ID)
 
-    # Non-holder admin cannot modify an existing shared key's base_url (base_urls-only request -> 403).
-    with pytest.raises(HTTPException) as exc_pm_base_url:
-        await api_keys_app.update_api_keys(
-            body=UpdateApiKeysRequest(base_urls={"openai": "https://pm-gateway.example/v1"}),
-            user_id=SECOND_PM_ID,
-        )
-    assert exc_pm_base_url.value.status_code == 403
-    assert exc_pm_base_url.value.detail == cred_mod.TEAM_CREDENTIAL_BASE_URL_FORBIDDEN_DETAIL
-    fake_update_base_url.assert_not_awaited()
-
-    # The credential holder itself CAN update an existing shared key's base_url.
-    res_holder_base_url = await api_keys_app.update_api_keys(
-        body=UpdateApiKeysRequest(base_urls={"openai": "https://holder-gateway.example/v1"}),
-        user_id=HOLDER_ID,
+    # Team DELETE removes from TEAM_OWNER_ID
+    await team_router_mod.remove_team_api_key_endpoint(
+        provider="openai",
+        admin_user_id=SECOND_PM_ID,
     )
-    assert res_holder_base_url is not None
-    fake_update_base_url.assert_awaited_once_with(
-        HOLDER_ID, "openai", "https://holder-gateway.example/v1", conn=None
+    fake_delete_api_key.assert_awaited_once_with(
+        SECOND_PM_ID, "openai", owner_user_id=TEAM_OWNER_ID
     )
 
-    res_pm_disable = await api_keys_app.update_api_keys(
-        body=UpdateApiKeysRequest(byok_enabled=False, api_keys={"openai": None}),
-        user_id=SECOND_PM_ID,
-    )
-    assert res_pm_disable is not None
-    fake_delete_api_key.assert_awaited_once_with(SECOND_PM_ID, "openai", conn=None)
-
-    monkeypatch.setattr(
-        oauth_app,
-        "delete_oauth_tokens",
-        create_autospec(oauth_app.delete_oauth_tokens, return_value=None),
-    )
+    # Team OAuth disconnect targets TEAM_OWNER_ID (and runs FOR SHARE admin check inside connection_change)
+    fake_del_oauth = create_autospec(oauth_app.delete_oauth_tokens, return_value=None)
+    monkeypatch.setattr(oauth_app, "delete_oauth_tokens", fake_del_oauth)
+    get_db_conn_ok, _, _ = _make_autospec_db()
+    admin_conn_holder: list[Any] = []
 
     @asynccontextmanager
-    async def _null_connection_change(user_id: str, provider: str):
-        yield None
+    async def _admin_connection_change(user_id: str, provider: str, *, owner_user_id: str | None = None):
+        async with get_db_conn_ok() as conn:
+            admin_conn_holder.append(conn)
+            yield conn
 
-    monkeypatch.setattr(
-        oauth_app,
-        "connection_change",
-        _null_connection_change,
-    )
+    monkeypatch.setattr(oauth_app, "connection_change", _admin_connection_change)
     monkeypatch.setattr(
         oauth_app,
         "connection_changed",
         create_autospec(oauth_app.connection_changed, return_value=None),
     )
-    pm_disconnect = await oauth_app.oauth_disconnect(key="codex", user_id=SECOND_PM_ID)
+    pm_disconnect = await team_router_mod.team_oauth_disconnect_endpoint(
+        key="codex", admin_user_id=SECOND_PM_ID
+    )
     assert pm_disconnect == {"success": True}
+    fake_del_oauth.assert_awaited_once_with(
+        SECOND_PM_ID, "codex-oauth", conn=admin_conn_holder[-1], owner_user_id=TEAM_OWNER_ID
+    )
 
 
 @pytest.mark.asyncio
@@ -999,15 +880,20 @@ async def test_key_writes_takes_advisory_lock_on_team_credential_holder(
     monkeypatch.setattr(api_keys_db, "get_db_connection", _get_db_conn)
 
     # Two different actors — a plain member and the second PM — both take the
-    # holder's lock, never their own.
-    assert advisory_key("API_KEYS", HOLDER_ID) != advisory_key("API_KEYS", MEMBER_ID)
+    # team owner's lock when owner_user_id is omitted; explicit owner_user_id locks that owner.
+    assert advisory_key("API_KEYS", TEAM_OWNER_ID) != advisory_key("API_KEYS", MEMBER_ID)
     for actor in (MEMBER_ID, SECOND_PM_ID):
         lock_calls.clear()
         async with api_keys_db.key_writes(actor) as locked_conn:
             assert locked_conn is conn
         assert len(lock_calls) == 1
         assert "pg_advisory_xact_lock" in lock_calls[0][0]
-        assert lock_calls[0][1] == (advisory_key("API_KEYS", HOLDER_ID),)
+        assert lock_calls[0][1] == (advisory_key("API_KEYS", TEAM_OWNER_ID),)
+
+    lock_calls.clear()
+    async with api_keys_db.key_writes(MEMBER_ID, owner_user_id=MEMBER_ID):
+        pass
+    assert lock_calls[0][1] == (advisory_key("API_KEYS", MEMBER_ID),)
 
     # Sharing off: the actor is their own credential holder.
     _enable_team_sharing(monkeypatch, sharing="off")
@@ -1036,7 +922,7 @@ async def test_journal_records_caller_user_id_and_stamps_credential_user_id(
         fetchone_row={
             "invocation_id": "inv-member-1",
             "user_id": MEMBER_ID,
-            "usage": {"credential_user_id": HOLDER_ID},
+            "usage": {"credential_user_id": TEAM_OWNER_ID},
             "state": "pending",
             "attempt": 1,
         }
@@ -1056,8 +942,8 @@ async def test_journal_records_caller_user_id_and_stamps_credential_user_id(
     assert row["user_id"] == MEMBER_ID
     insert_params = executed[0][1]
     assert insert_params[0] == "inv-member-1"
-    assert insert_params[1] == MEMBER_ID  # caller user_id, NOT holder!
-    assert f'"credential_user_id": "{HOLDER_ID}"' in insert_params[8]
+    assert insert_params[1] == MEMBER_ID  # caller user_id, NOT team owner!
+    assert f'"credential_user_id": "{TEAM_OWNER_ID}"' in insert_params[8]
 
     # 6b. `dalton_complete` passes caller `user_id = MEMBER_ID` to `claim_journal_invocation` and stamps `credential_user_id = HOLDER_ID` into `complete_journal_done` usage
     from src.server.services.llm.service import LLMService
@@ -1103,7 +989,7 @@ async def test_journal_records_caller_user_id_and_stamps_credential_user_id(
     assert fake_claim.call_args.kwargs["user_id"] == MEMBER_ID
     fake_done.assert_awaited_once()
     done_usage = fake_done.call_args.kwargs["usage"]
-    assert done_usage["credential_user_id"] == HOLDER_ID
+    assert done_usage["credential_user_id"] == TEAM_OWNER_ID
     assert done_usage["total_tokens"] == 15
 
     # 6c. When sharing is off, `claim_journal_invocation`, `complete_journal_done`, and `dalton_complete` match upstream (no `credential_user_id`, full column replacement `usage = %s::jsonb`)
@@ -1261,20 +1147,21 @@ async def test_member_signin_cancelled_by_admin_disconnect_does_not_revive(
     fake_muse_save = create_autospec(muse_oauth_mod.save_minted_credentials)
     monkeypatch.setattr(oauth_native_app, "muse_save_minted_credentials", fake_muse_save)
 
-    # Non-holder admin initiates; the pending flow lives under the HOLDER's key.
-    await oauth_native_app.muse_device_initiate(user_id=SECOND_PM_ID)
-    assert f"oauth:muse:device:{HOLDER_ID}" in store.store
+    # Admin initiates team Muse flow; pending flow lives under team:{TEAM_OWNER_ID}.
+    team_muse_key = f"oauth:muse:device:team:{TEAM_OWNER_ID}"
+    await oauth_native_app.team_muse_device_initiate(admin_user_id=SECOND_PM_ID)
+    assert team_muse_key in store.store
     assert f"oauth:muse:device:{SECOND_PM_ID}" not in store.store
 
-    # Admin disconnects the shared connection.
-    await oauth_native_app.muse_disconnect(user_id=HOLDER_ID)
+    # Admin disconnects the team connection.
+    await oauth_native_app.team_muse_disconnect(admin_user_id=HOLDER_ID)
     delete_params = [p for sql, p in executed if "DELETE FROM user_oauth_tokens" in str(sql)]
-    assert any(p == (HOLDER_ID, "muse-oauth") for p in delete_params)
-    assert f"oauth:muse:device:{HOLDER_ID}" not in store.store
+    assert any(p == (TEAM_OWNER_ID, "muse-oauth") for p in delete_params)
+    assert team_muse_key not in store.store
 
     # The late approval lands: the flow is gone, the save is refused.
     with pytest.raises(HTTPException) as late:
-        await oauth_native_app.muse_device_poll(user_id=SECOND_PM_ID)
+        await oauth_native_app.team_muse_device_poll(admin_user_id=SECOND_PM_ID)
     assert late.value.status_code == 400
     fake_muse_save.assert_not_awaited()
 
@@ -1298,17 +1185,15 @@ async def test_member_signin_cancelled_by_admin_disconnect_does_not_revive(
     fake_xai_save = create_autospec(xai_oauth_mod.save_xai_tokens)
     monkeypatch.setattr(oauth_native_app, "save_xai_tokens", fake_xai_save)
 
-    # The same person signs in from another tab (SECOND_PM_ID is a PM: a
-    # disconnector), then disconnects mid-sign-in; the late approval below is
-    # their own and still cannot revive the connection.
-    await oauth_native_app.xai_device_initiate(user_id=SECOND_PM_ID)
-    assert f"oauth:xai:device:{HOLDER_ID}" in store.store
-    await oauth_native_app.xai_disconnect(user_id=SECOND_PM_ID)
+    team_xai_key = f"oauth:xai:device:team:{TEAM_OWNER_ID}"
+    await oauth_native_app.team_xai_device_initiate(admin_user_id=SECOND_PM_ID)
+    assert team_xai_key in store.store
+    await oauth_native_app.team_xai_disconnect(admin_user_id=SECOND_PM_ID)
     assert any(
-        p == (HOLDER_ID, "xai-oauth") for sql, p in executed if "DELETE FROM user_oauth_tokens" in str(sql)
+        p == (TEAM_OWNER_ID, "xai-oauth") for sql, p in executed if "DELETE FROM user_oauth_tokens" in str(sql)
     )
     with pytest.raises(HTTPException) as late_xai:
-        await oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID)
+        await oauth_native_app.team_xai_device_poll(admin_user_id=SECOND_PM_ID)
     assert late_xai.value.status_code == 400
     fake_xai_save.assert_not_awaited()
 
@@ -1330,18 +1215,20 @@ async def test_antigravity_signin_cancelled_by_disconnect_does_not_revive(
     get_db_conn, _, executed = _make_autospec_db()
     monkeypatch.setattr(oauth_tokens_db, "get_db_connection", get_db_conn)
 
-    # A pending flow exists for the holder.
+    # A pending team flow exists for TEAM_OWNER_ID.
+    team_agy_key = f"oauth:antigravity:team:{TEAM_OWNER_ID}"
+    team_agy_done_key = f"oauth:antigravity:done:team:{TEAM_OWNER_ID}"
+    team_agy_cur_key = f"oauth:antigravity:current:team:{TEAM_OWNER_ID}"
     late_flow_raw = json.dumps(
         {"verifier": "v", "state": "s", "port": 51121, "redirect_uri": "http://localhost:51121/callback"}
     )
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = late_flow_raw
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(late_flow_raw)
+    store.store[team_agy_key] = late_flow_raw
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_id(late_flow_raw)
 
     # The admin disconnects before the callback lands.
-    await oauth_native_app.antigravity_disconnect(user_id=SECOND_PM_ID)
-    assert f"oauth:antigravity:{HOLDER_ID}" not in store.store
-    assert f"oauth:antigravity:done:{HOLDER_ID}" not in store.store
+    await oauth_native_app.team_antigravity_disconnect(admin_user_id=SECOND_PM_ID)
+    assert team_agy_key not in store.store
+    assert team_agy_done_key not in store.store
 
     fake_upsert = create_autospec(agy_oauth_mod.upsert_oauth_tokens, return_value=None)
     monkeypatch.setattr(agy_oauth_mod, "upsert_oauth_tokens", fake_upsert)
@@ -1351,6 +1238,8 @@ async def test_antigravity_signin_cancelled_by_disconnect_does_not_revive(
             SECOND_PM_ID,
             {"access_token": "late-agy", "refresh_token": "late-ref", "id_token": "", "expires_in": 3600},
             expected_flow_raw=late_flow_raw,
+            owner_user_id=TEAM_OWNER_ID,
+            scope="team",
         )
     fake_upsert.assert_not_awaited()
 
@@ -1358,57 +1247,76 @@ async def test_antigravity_signin_cancelled_by_disconnect_does_not_revive(
     # clobbered by the disconnect — the disconnect deletes the row after.
     fake_upsert.reset_mock()
     live_flow_raw = json.dumps({"verifier": "v2"})
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = live_flow_raw
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(live_flow_raw)
+    store.store[team_agy_key] = live_flow_raw
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_marker(
+        live_flow_raw, actor_user_id=SECOND_PM_ID, scope="team"
+    )
     await agy_oauth_mod._finalize_token_save(
         SECOND_PM_ID,
         {"access_token": "ok-agy", "refresh_token": "ok-ref", "id_token": "", "expires_in": 3600},
         expected_flow_raw=live_flow_raw,
+        owner_user_id=TEAM_OWNER_ID,
+        scope="team",
     )
     fake_upsert.assert_awaited_once()
     assert fake_upsert.call_args.kwargs["provider"] == "antigravity-oauth"
-    assert f"oauth:antigravity:done:{HOLDER_ID}" in store.store
-    await oauth_native_app.antigravity_disconnect(user_id=SECOND_PM_ID)
+    assert fake_upsert.call_args.kwargs["owner_user_id"] == TEAM_OWNER_ID
+    assert team_agy_done_key in store.store
+    await oauth_native_app.team_antigravity_disconnect(admin_user_id=SECOND_PM_ID)
     delete_params = [p for sql, p in executed if "DELETE FROM user_oauth_tokens" in str(sql)]
-    assert any(p == (HOLDER_ID, "antigravity-oauth") for p in delete_params)
+    assert any(p == (TEAM_OWNER_ID, "antigravity-oauth") for p in delete_params)
 
 
 @pytest.mark.asyncio
 async def test_upstream_pending_flows_keyed_by_holder(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The built-in device and Claude flows keep their pending state under the
-    credential holder's key, so an admin's disconnect clears a member's pending
-    sign-in and its late approval reads as no pending flow."""
+    """Built-in device and Claude team flows keep pending state under ``team:{TEAM_OWNER_ID}``,
+    while personal flows keep pending state under the actor's own ``user_id``."""
     _enable_team_sharing(monkeypatch)
     store = _FakeRedisStore()
     cache = _fake_cache_with_store(store)
-    monkeypatch.setattr(
-        "src.utils.cache.redis_cache.get_cache_client",
-        create_autospec(lambda: cache, return_value=cache),
-    )
-
+    from src.dalton.personal_credentials import credential_route_context
     from src.server.app import oauth as oauth_app_mod
     from src.server.services import codex_oauth
+    from src.utils.cache import redis_cache as redis_cache_mod
+
+    monkeypatch.setattr(
+        redis_cache_mod,
+        "get_cache_client",
+        create_autospec(redis_cache_mod.get_cache_client, return_value=cache),
+    )
 
     codex_flow = codex_oauth.DEVICE_FLOW
-    # Member initiates: state lands under the HOLDER's key.
-    assert oauth_app_mod._pending_flow_key("codex", MEMBER_ID) == f"{codex_flow.redis_key}:{HOLDER_ID}"
-    store.store[f"{codex_flow.redis_key}:{HOLDER_ID}"] = json.dumps({"device_code": "dc", "expires_at": "", "interval": 5, "next_poll_at": 0, "flow_id": "f1"})
+    team_codex_key = f"{codex_flow.redis_key}:team:{TEAM_OWNER_ID}"
+    with credential_route_context(owner_user_id=TEAM_OWNER_ID, scope="team"):
+        assert oauth_app_mod._pending_flow_key("codex", HOLDER_ID) == team_codex_key
+    with credential_route_context(owner_user_id=MEMBER_ID, scope="personal"):
+        assert (
+            oauth_app_mod._pending_flow_key("codex", MEMBER_ID)
+            == f"{codex_flow.redis_key}:{MEMBER_ID}"
+        )
+    store.store[team_codex_key] = json.dumps(
+        {"device_code": "dc", "expires_at": "", "interval": 5, "next_poll_at": 0, "flow_id": "f1"}
+    )
 
-    # Admin disconnect clears it.
-    flow_key = oauth_app_mod._pending_flow_key("codex", SECOND_PM_ID)
+    # Admin disconnect clears team flow key.
+    with credential_route_context(owner_user_id=TEAM_OWNER_ID, scope="team"):
+        flow_key = oauth_app_mod._pending_flow_key("codex", SECOND_PM_ID)
     await store.delete(flow_key)
-    assert oauth_app_mod._pending_flow_key("codex", MEMBER_ID) not in store.store
+    assert team_codex_key not in store.store
 
-    # The member's late poll reads no pending flow, before ever asking the provider.
+    # Late team poll reads no pending flow before asking the provider.
     fake_poll = create_autospec(codex_flow.poll)
-    result = await oauth_app_mod._poll_once(cache, codex_flow, MEMBER_ID)
+    with credential_route_context(owner_user_id=TEAM_OWNER_ID, scope="team"):
+        result = await oauth_app_mod._poll_once(cache, codex_flow, HOLDER_ID)
     assert result["status"] == "expired"
     assert result["code"] == "no_pending_flow"
     fake_poll.assert_not_awaited()
 
-    # Claude's flow key is holder-keyed too.
-    assert oauth_app_mod._claude_key(MEMBER_ID) == f"oauth:claude:{HOLDER_ID}"
+    # Claude's team flow key is scoped under team:{TEAM_OWNER_ID}; personal under user_id.
+    with credential_route_context(owner_user_id=TEAM_OWNER_ID, scope="team"):
+        assert oauth_app_mod._claude_key(HOLDER_ID) == f"oauth:claude:team:{TEAM_OWNER_ID}"
+    with credential_route_context(owner_user_id=MEMBER_ID, scope="personal"):
+        assert oauth_app_mod._claude_key(MEMBER_ID) == f"oauth:claude:{MEMBER_ID}"
 
 
 # ---------------------------------------------------------------------------
@@ -1468,16 +1376,17 @@ async def test_muse_approval_in_flight_when_admin_disconnects_does_not_revive(
         "muse_request_device_code",
         create_autospec(oauth_native_app.muse_request_device_code, side_effect=_device_code),
     )
-    await oauth_native_app.muse_device_initiate(user_id=SECOND_PM_ID)
-    old_raw = store.store[f"oauth:muse:device:{HOLDER_ID}"]
+    team_muse_key = f"oauth:muse:device:team:{TEAM_OWNER_ID}"
+    await oauth_native_app.team_muse_device_initiate(admin_user_id=SECOND_PM_ID)
+    old_raw = store.store[team_muse_key]
 
-    poll_task = asyncio.ensure_future(oauth_native_app.muse_device_poll(user_id=SECOND_PM_ID))
+    poll_task = asyncio.ensure_future(oauth_native_app.team_muse_device_poll(admin_user_id=SECOND_PM_ID))
     await asyncio.sleep(0)  # let the poll reach the held mint call
 
     # Mid-flight: the admin disconnects, then a newer sign-in starts.
-    await oauth_native_app.muse_disconnect(user_id=HOLDER_ID)
-    await oauth_native_app.muse_device_initiate(user_id=SECOND_PM_ID)
-    new_raw = store.store[f"oauth:muse:device:{HOLDER_ID}"]
+    await oauth_native_app.team_muse_disconnect(admin_user_id=HOLDER_ID)
+    await oauth_native_app.team_muse_device_initiate(admin_user_id=SECOND_PM_ID)
+    new_raw = store.store[team_muse_key]
     assert new_raw != old_raw
 
     # The approval lands.
@@ -1489,7 +1398,7 @@ async def test_muse_approval_in_flight_when_admin_disconnects_does_not_revive(
     assert late.value.status_code == 400
     # The minted key was never stored, and the newer sign-in's flow survives.
     fake_save.assert_not_awaited()
-    assert store.store[f"oauth:muse:device:{HOLDER_ID}"] == new_raw
+    assert store.store[team_muse_key] == new_raw
     assert not any(
         "INSERT INTO user_oauth_tokens" in str(sql) for sql, _ in executed
     )
@@ -1515,7 +1424,7 @@ async def test_xai_slow_down_in_flight_does_not_resurrect_cleared_flow(
 
     device_codes = iter(["dc-old", "dc-new"])
 
-    async def _device_code(user_id=None):
+    async def _device_code(user_id=None, owner_user_id=None):
         code = next(device_codes)
         return {"device_code": code, "user_code": f"UC-{code}", "verification_url": "https://auth.x.ai/device", "interval": 5, "expires_in": 600}
 
@@ -1524,8 +1433,9 @@ async def test_xai_slow_down_in_flight_does_not_resurrect_cleared_flow(
         "xai_request_device_code",
         create_autospec(oauth_native_app.xai_request_device_code, side_effect=_device_code),
     )
-    await oauth_native_app.xai_device_initiate(user_id=SECOND_PM_ID)
-    old_raw = store.store[f"oauth:xai:device:{HOLDER_ID}"]
+    team_xai_key = f"oauth:xai:device:team:{TEAM_OWNER_ID}"
+    await oauth_native_app.team_xai_device_initiate(admin_user_id=SECOND_PM_ID)
+    old_raw = store.store[team_xai_key]
 
     poll_release: asyncio.Future[dict] = asyncio.get_event_loop().create_future()
     real_poll = oauth_native_app.xai_poll_device_authorization
@@ -1539,13 +1449,13 @@ async def test_xai_slow_down_in_flight_does_not_resurrect_cleared_flow(
         create_autospec(real_poll, side_effect=_held_poll),
     )
 
-    poll_task = asyncio.ensure_future(oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID))
+    poll_task = asyncio.ensure_future(oauth_native_app.team_xai_device_poll(admin_user_id=SECOND_PM_ID))
     await asyncio.sleep(0)
 
     # Mid-flight: disconnect clears the flow; a newer sign-in starts.
-    await oauth_native_app.xai_disconnect(user_id=HOLDER_ID)
-    await oauth_native_app.xai_device_initiate(user_id=SECOND_PM_ID)
-    new_raw = store.store[f"oauth:xai:device:{HOLDER_ID}"]
+    await oauth_native_app.team_xai_disconnect(admin_user_id=HOLDER_ID)
+    await oauth_native_app.team_xai_device_initiate(admin_user_id=SECOND_PM_ID)
+    new_raw = store.store[team_xai_key]
     assert new_raw != old_raw
 
     # The slow_down answer arrives: the old poll must not touch the new flow.
@@ -1554,11 +1464,11 @@ async def test_xai_slow_down_in_flight_does_not_resurrect_cleared_flow(
         await poll_task
     assert late.value.status_code == 400
     assert "cancelled or replaced" in str(late.value.detail)
-    assert store.store[f"oauth:xai:device:{HOLDER_ID}"] == new_raw
+    assert store.store[team_xai_key] == new_raw
 
     # And with no newer sign-in, the cleared key stays cleared.
-    await store.delete(f"oauth:xai:device:{HOLDER_ID}")
-    store.store[f"oauth:xai:device:{HOLDER_ID}"] = old_raw
+    await store.delete(team_xai_key)
+    store.store[team_xai_key] = old_raw
     poll2_release: asyncio.Future[dict] = asyncio.get_event_loop().create_future()
 
     async def _held_poll2(*args, **kwargs):
@@ -1569,14 +1479,14 @@ async def test_xai_slow_down_in_flight_does_not_resurrect_cleared_flow(
         "xai_poll_device_authorization",
         create_autospec(real_poll, side_effect=_held_poll2),
     )
-    poll2 = asyncio.ensure_future(oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID))
+    poll2 = asyncio.ensure_future(oauth_native_app.team_xai_device_poll(admin_user_id=SECOND_PM_ID))
     await asyncio.sleep(0)
-    await store.delete(f"oauth:xai:device:{HOLDER_ID}")
+    await store.delete(team_xai_key)
     poll2_release.set_result({"pending": True, "interval": 9})
     with pytest.raises(HTTPException) as late2:
         await poll2
     assert late2.value.status_code == 400
-    assert f"oauth:xai:device:{HOLDER_ID}" not in store.store
+    assert team_xai_key not in store.store
 
 
 @pytest.mark.asyncio
@@ -1598,7 +1508,7 @@ async def test_xai_approval_in_flight_when_admin_disconnects_does_not_revive(
     fake_xai_save = create_autospec(xai_oauth_mod.save_xai_tokens)
     monkeypatch.setattr(oauth_native_app, "save_xai_tokens", fake_xai_save)
 
-    async def _device_code(user_id=None):
+    async def _device_code(user_id=None, owner_user_id=None):
         return {"device_code": "dc-old", "user_code": "UC-OLD", "verification_url": "https://auth.x.ai/device", "interval": 5, "expires_in": 600}
 
     monkeypatch.setattr(
@@ -1606,7 +1516,7 @@ async def test_xai_approval_in_flight_when_admin_disconnects_does_not_revive(
         "xai_request_device_code",
         create_autospec(oauth_native_app.xai_request_device_code, side_effect=_device_code),
     )
-    await oauth_native_app.xai_device_initiate(user_id=SECOND_PM_ID)
+    await oauth_native_app.team_xai_device_initiate(admin_user_id=SECOND_PM_ID)
     poll_release: asyncio.Future[dict] = asyncio.get_event_loop().create_future()
     real_poll = oauth_native_app.xai_poll_device_authorization
 
@@ -1619,9 +1529,9 @@ async def test_xai_approval_in_flight_when_admin_disconnects_does_not_revive(
         create_autospec(real_poll, side_effect=_held_poll),
     )
 
-    poll_task = asyncio.ensure_future(oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID))
+    poll_task = asyncio.ensure_future(oauth_native_app.team_xai_device_poll(admin_user_id=SECOND_PM_ID))
     await asyncio.sleep(0)
-    await oauth_native_app.xai_disconnect(user_id=HOLDER_ID)
+    await oauth_native_app.team_xai_disconnect(admin_user_id=HOLDER_ID)
 
     poll_release.set_result({"access_token": "late-tok", "refresh_token": "late-ref", "expires_in": 3600})
     with pytest.raises(HTTPException) as late:
@@ -1651,10 +1561,27 @@ async def test_antigravity_old_callback_after_disconnect_and_new_login(
     fake_upsert = create_autospec(agy_oauth_mod.upsert_oauth_tokens, return_value=None)
     monkeypatch.setattr(agy_oauth_mod, "upsert_oauth_tokens", fake_upsert)
 
-    flow1 = json.dumps({"verifier": "v1", "state": "s1", "port": 51121, "redirect_uri": "http://localhost:51121/callback"})
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = flow1
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(flow1)
+    team_agy_key = f"oauth:antigravity:team:{TEAM_OWNER_ID}"
+    team_agy_done_key = f"oauth:antigravity:done:team:{TEAM_OWNER_ID}"
+    team_agy_cur_key = f"oauth:antigravity:current:team:{TEAM_OWNER_ID}"
+    from src.dalton.personal_credentials import record_oauth_state_binding
+
+    flow1 = json.dumps({
+        "verifier": "v1", "state": "s1", "port": 51121, "redirect_uri": "http://localhost:51121/callback",
+        "actor_user_id": SECOND_PM_ID, "owner_user_id": TEAM_OWNER_ID, "credential_scope": "team",
+    })
+    store.store[team_agy_key] = flow1
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_marker(
+        flow1, actor_user_id=SECOND_PM_ID, scope="team"
+    )
+    await record_oauth_state_binding(
+        cache,
+        provider_key="antigravity",
+        state="s1",
+        actor_user_id=SECOND_PM_ID,
+        owner_user_id=TEAM_OWNER_ID,
+        scope="team",
+    )
 
     exchange_release: asyncio.Future[dict] = asyncio.get_event_loop().create_future()
 
@@ -1671,24 +1598,28 @@ async def test_antigravity_old_callback_after_disconnect_and_new_login(
         agy_oauth_mod.submit_callback_url(
             SECOND_PM_ID,
             "http://localhost:51121/callback?code=old-code&state=s1",
+            owner_user_id=TEAM_OWNER_ID,
+            scope="team",
         )
     )
     await asyncio.sleep(0)  # the paste has read flow1 and holds in the exchange
 
     # Mid-flight: disconnect, then a newer login writes its own flow.
-    await oauth_native_app.antigravity_disconnect(user_id=HOLDER_ID)
-    flow2 = json.dumps({"verifier": "v2", "state": "s2", "port": 51122, "redirect_uri": "http://localhost:51122/callback"})
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = flow2
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(flow2)
+    await oauth_native_app.team_antigravity_disconnect(admin_user_id=HOLDER_ID)
+    flow2 = json.dumps({
+        "verifier": "v2", "state": "s2", "port": 51122, "redirect_uri": "http://localhost:51122/callback",
+        "actor_user_id": SECOND_PM_ID, "owner_user_id": TEAM_OWNER_ID, "credential_scope": "team",
+    })
+    store.store[team_agy_key] = flow2
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_id(flow2)
 
     exchange_release.set_result({"access_token": "old-agy-tok", "refresh_token": "old-ref", "id_token": "", "expires_in": 3600})
     with pytest.raises(ValueError):
         await paste_task
     fake_upsert.assert_not_awaited()
     # The newer login's flow is untouched; no done marker for the old one.
-    assert store.store[f"oauth:antigravity:{HOLDER_ID}"] == flow2
-    assert f"oauth:antigravity:done:{HOLDER_ID}" not in store.store
+    assert store.store[team_agy_key] == flow2
+    assert team_agy_done_key not in store.store
     assert not any("INSERT INTO user_oauth_tokens" in str(sql) for sql, _ in executed)
 
 
@@ -1734,10 +1665,15 @@ async def test_antigravity_stale_done_marker_cannot_complete_newer_login(
     get_db_conn, _, executed = _make_autospec_db()
     monkeypatch.setattr(oauth_tokens_db, "get_db_connection", get_db_conn)
 
+    team_agy_key = f"oauth:antigravity:team:{TEAM_OWNER_ID}"
+    team_agy_done_key = f"oauth:antigravity:done:team:{TEAM_OWNER_ID}"
+    team_agy_cur_key = f"oauth:antigravity:current:team:{TEAM_OWNER_ID}"
     flow1 = json.dumps({"verifier": "v1", "state": "s1", "port": 51121, "redirect_uri": "http://localhost:51121/callback"})
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = flow1
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(flow1)
+    flow1_marker = agy_oauth_mod._flow_marker(
+        flow1, actor_user_id=SECOND_PM_ID, scope="team"
+    )
+    store.store[team_agy_key] = flow1
+    store.store[team_agy_cur_key] = flow1_marker
 
     # Hold the save mid-critical-section (the token write), Future-gated.
     upsert_release: asyncio.Future[None] = asyncio.get_event_loop().create_future()
@@ -1753,6 +1689,8 @@ async def test_antigravity_stale_done_marker_cannot_complete_newer_login(
             SECOND_PM_ID,
             {"access_token": "old-agy-tok", "refresh_token": "old-ref", "id_token": "", "expires_in": 3600},
             expected_flow_raw=flow1,
+            owner_user_id=TEAM_OWNER_ID,
+            scope="team",
         )
     )
     await asyncio.sleep(0)  # the save holds inside its critical section
@@ -1761,26 +1699,23 @@ async def test_antigravity_stale_done_marker_cannot_complete_newer_login(
     upsert_release.set_result(None)
     await save_task
     fake_upsert.assert_awaited_once()
-    # The marker landed inside the same section — before anything later ran.
-    # The marker names the flow it completes (DALTON-HOOK(team-credentials)).
-    assert store.store[f"oauth:antigravity:done:{HOLDER_ID}"] == agy_oauth_mod._flow_id(flow1)
+    assert store.store[team_agy_done_key] == flow1_marker
 
     # Disconnect + a newer login land after the save.
-    await oauth_native_app.antigravity_disconnect(user_id=HOLDER_ID)
+    await oauth_native_app.team_antigravity_disconnect(admin_user_id=HOLDER_ID)
     flow2 = json.dumps({"verifier": "v2", "state": "s2", "port": 51122, "redirect_uri": "http://localhost:51122/callback"})
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = flow2
-    # start_login also names the current flow (DALTON-HOOK(team-credentials)).
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(flow2)
+    store.store[team_agy_key] = flow2
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_marker(
+        flow2, actor_user_id=SECOND_PM_ID, scope="team"
+    )
 
-    # The old callback has nothing left to write (its marker moved inside the
-    # lock), so the newer login's poll reads no completion and stays pending.
-    resp = await oauth_native_app.antigravity_poll(user_id=SECOND_PM_ID)
+    # The old callback has nothing left to write, so the newer login's poll stays pending.
+    resp = await oauth_native_app.team_antigravity_poll(admin_user_id=SECOND_PM_ID)
     assert resp == {"pending": True}
-    assert f"oauth:antigravity:done:{HOLDER_ID}" not in store.store
-    assert store.store[f"oauth:antigravity:{HOLDER_ID}" ] == flow2
-    # And the connection row the old save wrote is gone with the disconnect.
+    assert team_agy_done_key not in store.store
+    assert store.store[team_agy_key] == flow2
     delete_params = [p for sql, p in executed if "DELETE FROM user_oauth_tokens" in str(sql)]
-    assert any(p == (HOLDER_ID, "antigravity-oauth") for p in delete_params)
+    assert any(p == (TEAM_OWNER_ID, "antigravity-oauth") for p in delete_params)
 
 
 # ---------------------------------------------------------------------------
@@ -1817,8 +1752,6 @@ async def test_all_oauth_and_key_write_entrypoints_reject_non_admin_and_external
     )
 
     from src.dalton.access_tiers import get_user_tier
-    from src.dalton.app.oauth_native import AntigravityCallbackRequest
-    from src.server.app.oauth import ClaudeCallbackRequest
 
     async def _fake_get_user(uid: str) -> dict[str, Any] | None:
         if uid == MEMBER_ID:
@@ -1881,55 +1814,68 @@ async def test_all_oauth_and_key_write_entrypoints_reject_non_admin_and_external
     monkeypatch.setattr(oauth_native_app, "antigravity_start_login", agy_start_spy)
     monkeypatch.setattr(oauth_native_app, "antigravity_submit_callback_url", agy_submit_spy)
 
+    # Every team write route uses AdminSessionUserId (require_deployment_admin_session),
+    # and team-scoped Antigravity / store_oauth_tokens_for_owner helpers reject non-admin
+    # and external callers with 403 before touching DB or Redis.
+    from src.dalton.app import team_credentials_router as team_router_mod
+    from src.dalton.deployment_credentials import auth as deploy_auth
+    from src.dalton.personal_credentials import store_oauth_tokens_for_owner
+    from src.server.services.oauth_protocol import TokenSet
+
+    # Verify every team write route binds require_deployment_admin_session
+    team_write_routes = [
+        (r, m)
+        for router in (
+            team_router_mod.api_keys_router,
+            team_router_mod.oauth_router,
+            oauth_native_app.team_router,
+        )
+        for r in router.routes
+        for m in getattr(r, "methods", set())
+        if m in {"PUT", "POST", "DELETE"}
+    ]
+    assert len(team_write_routes) >= 16
+    for route, _method in team_write_routes:
+        dep_calls = {d.call for d in route.dependant.dependencies}
+        assert deploy_auth.require_deployment_admin_session in dep_calls, (
+            f"Team write route {route.path} missing require_deployment_admin_session"
+        )
+
     for caller_id in (MEMBER_ID, EXTERNAL_ID):
         for call in [
-            lambda uid=caller_id: api_keys_app.update_api_keys(
-                body=UpdateApiKeysRequest(api_keys={"openai": "sk-unauthorized"}),
-                user_id=uid,
-            ),
-            lambda uid=caller_id: oauth_app.device_initiate(key="codex", user_id=uid),
-            lambda uid=caller_id: oauth_app.device_poll(key="codex", user_id=uid),
-            lambda uid=caller_id: oauth_app.claude_initiate(user_id=uid),
-            lambda uid=caller_id: oauth_app.claude_callback(
-                body=ClaudeCallbackRequest(callback_input="authcode#state123"),
-                user_id=uid,
-            ),
-            lambda uid=caller_id: oauth_app._save(
-                cache_spy,
-                "oauth:device:123",
-                "{}",
+            lambda uid=caller_id: store_oauth_tokens_for_owner(
                 uid,
+                TEAM_OWNER_ID,
                 "codex-oauth",
-                None,
-            ),
-            lambda uid=caller_id: oauth_native_app.muse_device_initiate(user_id=uid),
-            lambda uid=caller_id: oauth_native_app.muse_device_poll(user_id=uid),
-            lambda uid=caller_id: oauth_native_app.antigravity_initiate(user_id=uid),
-            lambda uid=caller_id: oauth_native_app.antigravity_poll(user_id=uid),
-            lambda uid=caller_id: oauth_native_app.antigravity_callback(
-                body=AntigravityCallbackRequest(
-                    callback_input="http://localhost:51121/oauth-callback?code=c&state=s"
+                TokenSet(
+                    access_token="a",
+                    refresh_token="r",
+                    expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
                 ),
-                user_id=uid,
             ),
-            lambda uid=caller_id: agy_oauth_mod.start_login(uid),
+            lambda uid=caller_id: agy_oauth_mod.start_login(
+                uid, owner_user_id=TEAM_OWNER_ID, scope="team"
+            ),
             lambda uid=caller_id: agy_oauth_mod.submit_callback_url(
-                uid, "http://localhost:51121/oauth-callback?code=c&state=s"
+                uid,
+                "http://localhost:51121/oauth-callback?code=c&state=s",
+                owner_user_id=TEAM_OWNER_ID,
+                scope="team",
             ),
             lambda uid=caller_id: agy_oauth_mod._finalize_token_save(
                 uid,
                 {"access_token": "a", "refresh_token": "r", "id_token": "", "expires_in": 3600},
                 expected_flow_raw="{}",
+                owner_user_id=TEAM_OWNER_ID,
+                scope="team",
             ),
-            lambda uid=caller_id: oauth_native_app.xai_device_initiate(user_id=uid),
-            lambda uid=caller_id: oauth_native_app.xai_device_poll(user_id=uid),
         ]:
             with pytest.raises(HTTPException) as exc_info:
                 await call()
             assert exc_info.value.status_code == 403
             assert exc_info.value.detail == "团队共用凭据只能由管理员设置"
 
-        # Loopback Google callback also refuses non-admin without touching Redis or DB
+        # Loopback Google callback in team scope also refuses non-admin without touching Redis or DB
         reader = asyncio.StreamReader()
         reader.feed_data(b"GET /callback?code=code-1&state=state-1 HTTP/1.1\r\nHost: localhost\r\n\r\n")
         reader.feed_eof()
@@ -1938,7 +1884,14 @@ async def test_all_oauth_and_key_write_entrypoints_reject_non_admin_and_external
         writer.write.side_effect = written_bytes.append
         srv_fut: asyncio.Future[asyncio.AbstractServer] = asyncio.get_running_loop().create_future()
         await agy_oauth_mod._handle_google_callback(
-            reader, writer, caller_id, "verifier-1", "state-1", srv_fut
+            reader,
+            writer,
+            caller_id,
+            "verifier-1",
+            "state-1",
+            srv_fut,
+            owner_user_id=TEAM_OWNER_ID,
+            scope="team",
         )
         assert any(b"HTTP/1.1 403 Forbidden" in chunk for chunk in written_bytes)
 
@@ -1964,10 +1917,11 @@ async def test_all_oauth_and_key_write_entrypoints_reject_non_admin_and_external
 async def test_oauth_demotion_mid_flow_rejects_callback_and_poll_without_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When an admin (`SECOND_PM_ID`) initiates OAuth and is demoted before
-    callback/poll (or while the upstream token exchange is in flight), the
-    callback/poll step re-checks admin status and rejects with 403 before
-    claiming the flow or writing tokens."""
+    """When an admin (`SECOND_PM_ID`) initiates team OAuth and is demoted while the
+    upstream poll/exchange is in flight, the commit step re-checks live admin status
+    and rejects with 403 before claiming the flow or writing tokens."""
+    from src.dalton.app import team_credentials_router as team_router_mod
+
     _enable_team_sharing(monkeypatch)
     store = _FakeRedisStore()
     cache = _fake_cache_with_store(store)
@@ -1979,59 +1933,7 @@ async def test_oauth_demotion_mid_flow_rejects_callback_and_poll_without_write(
     monkeypatch.setattr(oauth_tokens_db, "get_db_connection", get_db_conn)
 
     from src.dalton.app.oauth_native import AntigravityCallbackRequest
-    from src.server.app.oauth import ClaudeCallbackRequest
-    from src.server.services import claude_oauth, codex_oauth
-    from src.server.services.oauth_protocol import DeviceCode, DeviceFlow
 
-    # 1. Admin initiates Codex device, Claude PKCE, Muse device, Antigravity, and xAI device
-    monkeypatch.setattr(
-        oauth_app,
-        "throttle",
-        create_autospec(oauth_app.throttle, return_value=True),
-    )
-    monkeypatch.setattr(
-        oauth_app,
-        "user_feature_enabled",
-        create_autospec(oauth_app.user_feature_enabled, return_value=True),
-    )
-    fake_device_code = DeviceCode(
-        state={"device_auth_id": "da-1", "user_code": "UC-CODEX"},
-        user_code="UC-CODEX",
-        verification_url="https://auth.openai.com/codex/device",
-        url_has_code=False,
-        interval=5,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
-    )
-    fake_codex_flow = DeviceFlow(
-        provider=codex_oauth.DEVICE_FLOW.provider,
-        upstream=codex_oauth.DEVICE_FLOW.upstream,
-        redis_key=codex_oauth.DEVICE_FLOW.redis_key,
-        request=create_autospec(codex_oauth.request_device_code, return_value=fake_device_code),
-        poll=create_autospec(codex_oauth.DEVICE_FLOW.poll),
-    )
-    monkeypatch.setitem(oauth_app._DEVICE_FLOWS, "codex", fake_codex_flow)
-    monkeypatch.setattr(
-        claude_oauth,
-        "generate_authorize_url",
-        create_autospec(
-            claude_oauth.generate_authorize_url,
-            return_value=("https://claude.ai/oauth/authorize?state=s-claude", "s-claude", "s-claude"),
-        ),
-    )
-    monkeypatch.setattr(
-        oauth_native_app,
-        "muse_request_device_code",
-        create_autospec(
-            oauth_native_app.muse_request_device_code,
-            return_value={
-                "device_code": "dc-muse",
-                "user_code": "UC-MUSE",
-                "verification_url": "https://auth.meta.com/device",
-                "interval": 5,
-                "expires_in": 600,
-            },
-        ),
-    )
     monkeypatch.setattr(
         oauth_native_app,
         "xai_request_device_code",
@@ -2047,72 +1949,27 @@ async def test_oauth_demotion_mid_flow_rejects_callback_and_poll_without_write(
         ),
     )
 
-    await oauth_app.device_initiate(key="codex", user_id=SECOND_PM_ID)
-    await oauth_app.claude_initiate(user_id=SECOND_PM_ID)
-    await oauth_native_app.muse_device_initiate(user_id=SECOND_PM_ID)
-    await oauth_native_app.xai_device_initiate(user_id=SECOND_PM_ID)
+    await oauth_native_app.team_xai_device_initiate(admin_user_id=SECOND_PM_ID)
+    team_agy_key = f"oauth:antigravity:team:{TEAM_OWNER_ID}"
+    team_agy_cur_key = f"oauth:antigravity:current:team:{TEAM_OWNER_ID}"
     agy_flow = json.dumps(
         {
             "verifier": "v-agy",
             "state": "s-agy",
             "port": 51121,
             "redirect_uri": "http://localhost:51121/oauth-callback",
+            "actor_user_id": SECOND_PM_ID,
+            "owner_user_id": TEAM_OWNER_ID,
+            "credential_scope": "team",
         }
     )
-    store.store[f"oauth:antigravity:{HOLDER_ID}"] = agy_flow
-    store.store[f"oauth:antigravity:current:{HOLDER_ID}"] = agy_oauth_mod._flow_id(agy_flow)
+    store.store[team_agy_key] = agy_flow
+    store.store[team_agy_cur_key] = agy_oauth_mod._flow_id(agy_flow)
 
-    # 2. Demote SECOND_PM_ID in DB so only HOLDER_ID remains admin
-    _enable_team_sharing(monkeypatch, pm_ids=HOLDER_ID)
-    assert cred_mod.is_credential_admin(SECOND_PM_ID) is False
-    assert cred_mod.is_credential_admin(HOLDER_ID) is True
-
-    fake_store_tokens = create_autospec(oauth_app.store_tokens)
-    monkeypatch.setattr(oauth_app, "store_tokens", fake_store_tokens)
-    fake_muse_save = create_autospec(oauth_native_app.muse_save_minted_credentials)
-    monkeypatch.setattr(oauth_native_app, "muse_save_minted_credentials", fake_muse_save)
     fake_xai_save = create_autospec(oauth_native_app.save_xai_tokens)
     monkeypatch.setattr(oauth_native_app, "save_xai_tokens", fake_xai_save)
     fake_agy_upsert = create_autospec(agy_oauth_mod.upsert_oauth_tokens)
     monkeypatch.setattr(agy_oauth_mod, "upsert_oauth_tokens", fake_agy_upsert)
-
-    # Demoted user's poll / callback is rejected with 403 and pending flows remain untouched for the real admin
-    for call in [
-        lambda: oauth_app.device_poll(key="codex", user_id=SECOND_PM_ID),
-        lambda: oauth_app.claude_callback(
-            body=ClaudeCallbackRequest(callback_input="code123#s-claude"),
-            user_id=SECOND_PM_ID,
-        ),
-        lambda: oauth_native_app.muse_device_poll(user_id=SECOND_PM_ID),
-        lambda: oauth_native_app.antigravity_poll(user_id=SECOND_PM_ID),
-        lambda: oauth_native_app.antigravity_callback(
-            body=AntigravityCallbackRequest(
-                callback_input="http://localhost:51121/oauth-callback?code=c&state=s-agy"
-            ),
-            user_id=SECOND_PM_ID,
-        ),
-        lambda: oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID),
-    ]:
-        with pytest.raises(HTTPException) as exc_info:
-            await call()
-        assert exc_info.value.status_code == 403
-        assert exc_info.value.detail == "团队共用凭据只能由管理员设置"
-
-    fake_store_tokens.assert_not_awaited()
-    fake_muse_save.assert_not_awaited()
-    fake_xai_save.assert_not_awaited()
-    fake_agy_upsert.assert_not_awaited()
-    assert executed == []
-    # Pending flows in Redis were not claimed or deleted by the rejected calls
-    assert f"oauth:claude:{HOLDER_ID}" in store.store
-    assert f"oauth:muse:device:{HOLDER_ID}" in store.store
-    assert f"oauth:antigravity:{HOLDER_ID}" in store.store
-    assert f"oauth:xai:device:{HOLDER_ID}" in store.store
-
-    # 3. Also test demotion occurring WHILE the upstream poll/exchange is in flight:
-    # restore SECOND_PM_ID, start xAI poll & Antigravity paste callback, demote before exchange returns.
-    monkeypatch.setenv("DALTON_PM_USER_IDS", f"{HOLDER_ID},{SECOND_PM_ID}")
-    settings_mod.get_dalton_config.cache_clear()
 
     xai_release: asyncio.Future[dict[str, Any]] = asyncio.get_event_loop().create_future()
 
@@ -2135,20 +1992,21 @@ async def test_oauth_demotion_mid_flow_rejects_callback_and_poll_without_write(
         create_autospec(agy_oauth_mod.exchange_code, side_effect=_held_agy_exchange),
     )
 
-    xai_task = asyncio.ensure_future(oauth_native_app.xai_device_poll(user_id=SECOND_PM_ID))
+    xai_task = asyncio.ensure_future(oauth_native_app.team_xai_device_poll(admin_user_id=SECOND_PM_ID))
     agy_task = asyncio.ensure_future(
-        oauth_native_app.antigravity_callback(
+        oauth_native_app.team_antigravity_callback(
+            admin_user_id=SECOND_PM_ID,
             body=AntigravityCallbackRequest(
                 callback_input="http://localhost:51121/oauth-callback?code=c&state=s-agy"
             ),
-            user_id=SECOND_PM_ID,
         )
     )
     await asyncio.sleep(0)
 
-    # Demote SECOND_PM_ID while both upstream exchanges are in flight
-    monkeypatch.setenv("DALTON_PM_USER_IDS", HOLDER_ID)
-    settings_mod.get_dalton_config.cache_clear()
+    # Demote SECOND_PM_ID in DB while both upstream exchanges are in flight
+    _enable_team_sharing(monkeypatch, pm_ids=HOLDER_ID)
+    assert cred_mod.is_credential_admin(SECOND_PM_ID) is False
+    assert cred_mod.is_credential_admin(HOLDER_ID) is True
 
     xai_release.set_result({"access_token": "tok", "refresh_token": "ref", "expires_in": 3600})
     agy_release.set_result({"access_token": "tok", "refresh_token": "ref", "id_token": "", "expires_in": 3600})
@@ -2161,9 +2019,13 @@ async def test_oauth_demotion_mid_flow_rejects_callback_and_poll_without_write(
         await agy_task
     assert exc_agy.value.status_code == 403
 
+    # Also verify team_router_mod route references stay intact
+    assert team_router_mod.oauth_router is not None
     fake_xai_save.assert_not_awaited()
     fake_agy_upsert.assert_not_awaited()
     assert executed == []
+    assert team_agy_key in store.store
+    assert f"oauth:xai:device:team:{TEAM_OWNER_ID}" in store.store
 
 
 @pytest.mark.asyncio
@@ -2205,7 +2067,7 @@ async def test_non_team_mode_and_personal_model_preferences_unaffected(
     )
     assert res["byok_enabled"] is True
     fake_upsert_key.assert_awaited_once_with(
-        MEMBER_ID, "openai", "sk-personal-1234", base_url=None, conn=None
+        MEMBER_ID, "openai", "sk-personal-1234", base_url=None, conn=None, owner_user_id=MEMBER_ID
     )
 
     # 2. In team mode, personal default model preferences still succeed for non-admin MEMBER_ID

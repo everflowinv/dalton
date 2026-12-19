@@ -7,6 +7,8 @@ import type { KeyCandidates, ProviderCatalogEntry, ReasoningDeclaration } from '
 import type { GatewayIndex, ModelMetadataEntry, TaskCostBaseline } from '@/hooks/useFilteredModels';
 import type { CompactionProfileCatalog, SearchProviderCatalog, SystemDefaults } from '@/hooks/useAllModels';
 import { apiErrorStatus } from '@/api/errors';
+// DALTON-HOOK(personal-credentials): route team vs personal credential API calls by scope
+import { apiKeysBasePath, keyTestPath, type CredentialScope } from '@/lib/dalton/credentialRoutes';
 
 /** Built-in Antigravity series metadata returned by `GET /api/v1/models`. */
 // DALTON-HOOK(antigravity-series): series grouping & centralized default effort contract
@@ -407,18 +409,18 @@ export async function removeClaudeCodeToken(): Promise<void> {
   await api.delete('/api/v1/claude-code/token');
 }
 
-export async function getUserApiKeys(): Promise<Record<string, unknown>> {
-  const { data } = await api.get('/api/v1/users/me/api-keys');
+export async function getUserApiKeys(scope?: CredentialScope): Promise<Record<string, unknown>> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.get(apiKeysBasePath(scope)); // DALTON-HOOK(personal-credentials)
   return data;
 }
 
-export async function updateUserApiKeys(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data } = await api.put('/api/v1/users/me/api-keys', payload);
+export async function updateUserApiKeys(payload: Record<string, unknown>, scope?: CredentialScope): Promise<Record<string, unknown>> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.put(apiKeysBasePath(scope), payload); // DALTON-HOOK(personal-credentials)
   return data;
 }
 
-export async function deleteUserApiKey(provider: string): Promise<Record<string, unknown>> {
-  const { data } = await api.delete(`/api/v1/users/me/api-keys/${encodeURIComponent(provider)}`);
+export async function deleteUserApiKey(provider: string, scope?: CredentialScope): Promise<Record<string, unknown>> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.delete(`${apiKeysBasePath(scope)}/${encodeURIComponent(provider)}`); // DALTON-HOOK(personal-credentials)
   return data;
 }
 
@@ -453,8 +455,9 @@ export async function testApiKey(
   // DALTON-HOOK(standalone-core): optional model id(s) for Core structured tool-calling probe
   model?: string,
   models?: readonly string[],
+  scope?: CredentialScope, // DALTON-HOOK(personal-credentials)
 ): Promise<TestResult> {
-  const { data } = await api.post('/api/v1/keys/test', {
+  const { data } = await api.post(keyTestPath(scope), { // DALTON-HOOK(personal-credentials)
     provider,
     api_key: apiKey,
     base_url: baseUrl || undefined,

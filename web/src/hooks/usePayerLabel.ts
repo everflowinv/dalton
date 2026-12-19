@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { payerLabel, subscriptionPayer, type Payer } from '@/lib/modelPayer';
+import { formatPersonalOrTeamPayerLabel, usePayerCredentialScopeResolver } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 import { useClaudeSignInLifecycle } from './useClaudeSignInEnd';
 import { useProviderCatalog } from './useProviderCatalog';
 
@@ -13,11 +14,13 @@ export function usePayerLabel(): (payer: Payer, options?: { markLegacy?: boolean
   const { t } = useTranslation();
   const { entryFor } = useProviderCatalog();
   const legacy = useClaudeSignInLifecycle() !== 'active';
+  const resolveScope = usePayerCredentialScopeResolver(); // DALTON-HOOK(personal-credentials)
   return useCallback(
     (payer: Payer, { markLegacy = true }: { markLegacy?: boolean } = {}) => {
       const label = payerLabel(t, payer, (provider) => entryFor(provider)?.display_name);
-      return markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('modelAccess.claude.legacyName', { name: label }) : label;
+      const base = markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('modelAccess.claude.legacyName', { name: label }) : label;
+      return formatPersonalOrTeamPayerLabel(t, payer, base, resolveScope(payer)); // DALTON-HOOK(personal-credentials)
     },
-    [t, entryFor, legacy],
+    [t, entryFor, legacy, resolveScope], // DALTON-HOOK(personal-credentials)
   );
 }

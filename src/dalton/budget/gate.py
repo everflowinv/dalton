@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from fastapi import HTTPException
 import psycopg
@@ -14,11 +17,18 @@ from src.config.env import HOST_MODE, USD_TO_CREDITS_RATE
 from src.dalton.budget.port import (
     LOCAL_PORT,
     format_daily_limit_cooldown_message,
+    format_personal_api_cap_exhausted_message,
     resolve_daily_limit_cooldown_locale,
 )
 from src.dalton.budget.service import (
+    _local_day_bounds,
     is_notional_daily_cap_exhausted,
     reconcile_and_summarize_day,
+    resolve_user_budget_config,
+)
+from src.dalton.database.budget import (
+    acquire_budget_advisory_lock,
+    fetch_personal_api_spend_today,
 )
 from src.dalton.llm import role_policy
 from src.dalton.llm.role_policy import DaltonStartupConfigError
@@ -27,7 +37,8 @@ from src.dalton.settings import (
     get_dalton_settings,
     is_dalton_budget_gate_enabled,
 )
-from harness.agent.middleware.credit_gate import CreditGateState, CreditLease
+from harness.agent.middleware.credit_gate import CreditGateState
+from src.dalton.budget.lease import DaltonCreditLease
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -35,17 +46,310 @@ logger = logging.getLogger(__name__)
 _WARNED_GATE_DISABLED = False
 
 
-def local_gate_enabled() -> bool:
-    """Return True when running in OSS mode with `DALTON_BUDGET_GATE=1` (R2-6)."""
+@dataclass(frozen=True)
+class CredentialAdmissionInfo:
+    """Credential ownership & pricing facts known before admission (§4.1)."""
+
+    credential_scope: str = "team"
+    billing_type: str = "platform"
+    priced: bool = True
+
+
+_CURRENT_CREDENTIAL_ADMISSION: contextvars.ContextVar[
+    CredentialAdmissionInfo | None
+] = contextvars.ContextVar("dalton_credential_admission", default=None)
+
+
+def current_credential_admission_info() -> CredentialAdmissionInfo | None:
+    """Return the active turn's pre-resolved credential admission info, if bound."""
+    return _CURRENT_CREDENTIAL_ADMISSION.get()
+
+
+@contextlib.contextmanager
+def credential_admission_context(
+    info: CredentialAdmissionInfo | None,
+) -> Iterator[CredentialAdmissionInfo | None]:
+    """Bind pre-resolved credential ownership/pricing onto the current admission call."""
+    token = _CURRENT_CREDENTIAL_ADMISSION.set(info)
+    try:
+        yield info
+    finally:
+        _CURRENT_CREDENTIAL_ADMISSION.reset(token)
+
+
+def is_model_priced_for_personal_cap(
+    model_name: str | None,
+    *,
+    billing_type: str = "byok",
+    pricing_model_id: str | None = None,
+    pricing_provider: str | None = None,
+) -> bool:
+    """Return True when the model has a listed cash pricing card (same rule as PricingResolver)."""
+    name = str(model_name or "").strip()
+    if not name and not pricing_model_id:
+        return False
+    from src.utils.tracking.core import PricingResolver
+
+    record: dict[str, Any] = {
+        "model_name": name or str(pricing_model_id or ""),
+        "served_model": None,
+        "pricing_model_id": pricing_model_id,
+        "pricing_provider": pricing_provider,
+        "usage": {},
+        "billing_type": billing_type,
+        "started_at": None,
+        "timestamp": "",
+        "run_id": "",
+        "parent_run_id": None,
+    }
+    card, listed = PricingResolver().card_for(record)
+    return bool(listed and card is not None)
+
+
+def admission_info_for_client(
+    llm: Any,
+    model_name: str | None = None,
+) -> CredentialAdmissionInfo:
+    """Derive ``CredentialAdmissionInfo`` from a built LLM client's stamped metadata."""
+    from src.dalton.llm.client_identity import extract_client_billing_identity
+
+    identity = extract_client_billing_identity(llm) if llm is not None else {}
+    raw_scope = str(identity.get("credential_scope") or "team").strip().lower()
+    scope = "personal" if raw_scope == "personal" else "team"
+    b_type = str(identity.get("billing_type") or "platform").strip().lower() or "platform"
+    if scope == "personal" and b_type == "byok":
+        priced = is_model_priced_for_personal_cap(
+            model_name,
+            billing_type=b_type,
+            pricing_model_id=identity.get("pricing_model_id"),
+            pricing_provider=identity.get("pricing_provider"),
+        )
+    else:
+        priced = True
+    return CredentialAdmissionInfo(
+        credential_scope=scope,
+        billing_type=b_type,
+        priced=priced,
+    )
+
+
+@contextlib.contextmanager
+def admission_context_for_config(config: Any) -> Iterator[CredentialAdmissionInfo]:
+    """Bind admission context derived from an already-resolved ``AgentConfig``."""
+    llm = getattr(config, "llm_client", None)
+    model_name = getattr(getattr(config, "llm", None), "name", None)
+    info = admission_info_for_client(llm, model_name=model_name)
+    with credential_admission_context(info):
+        yield info
+
+
+def bind_run_gate_builder(builder: Any, config: Any) -> Any:
+    """Wrap ``build_run_credit_gate`` so it runs inside ``admission_context_for_config(config)``."""
+
+    def _wrapped(*args: Any, **kwargs: Any) -> Any:
+        with admission_context_for_config(config):
+            return builder(*args, **kwargs)
+
+    return _wrapped
+
+
+async def resolve_credential_admission_info(
+    user_id: str | None,
+    model_name: str | None,
+    *,
+    ignore_custom_models: bool = False,
+) -> CredentialAdmissionInfo:
+    """Resolve ``CredentialAdmissionInfo`` for ``(user_id, model_name)`` via ``resolve_credential_owner``."""
+    from src.dalton.company_identity import is_company_system_user
+    from src.dalton.credentials import get_team_credential_owner_id
+    from src.dalton.personal_credentials import resolve_credential_owner
+
+    uid = str(user_id or "").strip()
+    if not uid or is_company_system_user(uid) or get_team_credential_owner_id() is None:
+        return CredentialAdmissionInfo(credential_scope="team", billing_type="platform", priced=True)
+
+    target = str(model_name or "").strip()
+    if not target:
+        return CredentialAdmissionInfo(credential_scope="team", billing_type="platform", priced=True)
+
+    try:
+        from src.llms.llm import LLM as LLMFactory
+        from src.server.services.llm.user_models import ModelSource, classify_model
+
+        mc = LLMFactory.get_model_config()
+        source, model_entry = await classify_model(
+            uid,
+            target,
+            ignore_custom_models=ignore_custom_models,
+        )
+        if source == ModelSource.UNKNOWN or not isinstance(model_entry, dict) or not model_entry:
+            return CredentialAdmissionInfo(credential_scope="team", billing_type="platform", priced=True)
+        provider = str(model_entry.get("provider") or "").strip()
+        owner = await resolve_credential_owner(
+            uid,
+            provider,
+            model_entry=model_entry,
+            model_config=mc,
+            ignore_custom_models=ignore_custom_models,
+        )
+        scope = "personal" if owner.owner_kind == "personal" else "team"
+        b_type = str(owner.billing_type or "platform").strip().lower() or "platform"
+        priced = True
+        if scope == "personal" and b_type == "byok":
+            priced = is_model_priced_for_personal_cap(
+                target,
+                billing_type=b_type,
+                pricing_model_id=(
+                    str(model_entry.get("model_id") or "").strip() or None
+                ),
+                pricing_provider=(
+                    str(model_entry.get("provider") or "").strip() or None
+                ),
+            )
+        return CredentialAdmissionInfo(
+            credential_scope=scope,
+            billing_type=b_type,
+            priced=priced,
+        )
+    except Exception as exc:
+        logger.debug(
+            "[DaltonBudget] pre-admission credential resolution fallback to team for user=%s model=%s: %s",
+            uid,
+            target,
+            exc,
+        )
+        return CredentialAdmissionInfo(credential_scope="team", billing_type="platform", priced=True)
+
+
+@contextlib.asynccontextmanager
+async def automation_admission_context(user_id: str | None, firing: Any):
+    """Pre-resolve target model ownership for an automation firing before admission (§4.1 #2).
+
+    Reuses the execution path's exact model selection (``resolve_automation_probe_model``)
+    and ``llm_model_system_only`` flag so admission and execution pick the same route.
+    """
+    from src.dalton.company_identity import is_company_system_user
+    from src.dalton.credentials import get_team_credential_owner_id
+    from src.dalton.services.automation_subscription_fallback import (
+        resolve_automation_probe_model,
+    )
+
+    uid = str(user_id or "").strip()
+    if not uid or is_company_system_user(uid) or get_team_credential_owner_id() is None:
+        info = CredentialAdmissionInfo(credential_scope="team", billing_type="platform", priced=True)
+        with credential_admission_context(info):
+            yield info
+        return
+
+    automation = getattr(firing, "automation", None) or {}
+    use_snapshot = bool(getattr(firing, "has_model_snapshot", False))
+    exec_model = (
+        getattr(firing, "llm_model", None)
+        if use_snapshot
+        else (automation.get("llm_model") if isinstance(automation, dict) else None)
+    )
+    system_only = (
+        bool(getattr(firing, "llm_model_system_only", False))
+        if use_snapshot
+        else bool(
+            (automation.get("metadata") or {}).get("llm_model_system_only")
+            if isinstance(automation, dict)
+            else False
+        )
+    )
+    target_model, _, _ = await resolve_automation_probe_model(
+        uid,
+        exec_model,
+        ignore_custom_models=system_only,
+    )
+    info = await resolve_credential_admission_info(
+        uid,
+        target_model,
+        ignore_custom_models=system_only,
+    )
+    with credential_admission_context(info):
+        yield info
+
+
+def build_personal_api_budget_429(
+    cap_usd: Decimal,
+    spent_usd: Decimal,
+    *,
+    retry_after: int = 3600,
+    locale: str | None = None,
+) -> HTTPException:
+    """Single HTTP 429 payload constructor for personal API daily cap exhaustion."""
+    rate = Decimal(str(USD_TO_CREDITS_RATE))
+    msg = format_personal_api_cap_exhausted_message(cap_usd, spent_usd, locale)
+    used_credits = int(spent_usd * rate)
+    limit_credits = int(cap_usd * rate)
+    return HTTPException(
+        status_code=429,
+        detail={
+            "message": msg,
+            "type": "dalton_personal_api_budget",
+            "limit_kind": "personal_api",
+            "spent_usd": float(spent_usd),
+            "cap_usd": float(cap_usd),
+            "used_credits": used_credits,
+            "credit_limit": limit_credits,
+            "remaining_credits": 0,
+            "outstanding_debt": 0,
+            "retry_after": retry_after,
+        },
+        headers={
+            "Retry-After": str(retry_after),
+            "X-RateLimit-Limit": str(limit_credits),
+            "X-RateLimit-Remaining": "0",
+        },
+    )
+
+
+async def check_personal_api_budget_admission(
+    user_id: str,
+) -> tuple[bool, Decimal | None, Decimal, int]:
+    """DB-authoritative personal API daily cap check shared by chat, automations, and complete.
+
+    Returns ``(admitted, cap_usd, spent_usd, retry_after_seconds)`` at full Decimal precision.
+    ``cap_usd is None`` means unlimited (always admitted).
+    """
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            cfg = await resolve_user_budget_config(conn, user_id)
+            b_day, day_start_utc, day_end_utc, retry_after = _local_day_bounds(cfg["timezone"])
+            cap_usd: Decimal | None = cfg.get("personal_api_daily_cap_usd")
+            if cap_usd is None:
+                return True, None, Decimal("0"), retry_after
+            await acquire_budget_advisory_lock(conn, user_id, b_day)
+            spend_info = await fetch_personal_api_spend_today(
+                conn, user_id, day_start_utc, day_end_utc
+            )
+            spent_usd = Decimal(str(spend_info.get("total_usd") or "0"))
+            return spent_usd < cap_usd, cap_usd, spent_usd, retry_after
+
+
+def local_gate_enabled(*, include_personal: bool = False) -> bool:
+    """Return True when running in OSS mode with `DALTON_BUDGET_GATE=1` (R2-6).
+
+    When ``include_personal=True``, also returns True in OSS mode for personal-scoped
+    turns so personal API caps still apply when the team budget gate is disabled.
+    """
     global _WARNED_GATE_DISABLED
-    enabled = HOST_MODE == "oss" and is_dalton_budget_gate_enabled()
-    if not enabled and not _WARNED_GATE_DISABLED and HOST_MODE == "oss":
+    if HOST_MODE != "oss":
+        return False
+    if is_dalton_budget_gate_enabled():
+        return True
+    if include_personal:
+        info = current_credential_admission_info()
+        if info is not None and info.credential_scope == "personal":
+            return True
+    if not _WARNED_GATE_DISABLED:
         _WARNED_GATE_DISABLED = True
         logger.warning(
             "[DaltonBudget] 本地预算闸门未启用 (DALTON_BUDGET_GATE != 1); "
             "daily USD cap enforcement is currently inactive."
         )
-    return enabled
+    return False
 
 
 def build_local_run_gate(
@@ -61,11 +365,26 @@ def build_local_run_gate(
     initial_verdict: Any = None,
     dormant_until_cash_fallback: bool = False,
     unattended_fallback_model: Optional[str] = None,
+    credential_scope: Optional[str] = None,
+    enforce_team_cash: Optional[bool] = None,
 ) -> Optional[CreditGateState]:
-    """Construct a `CreditGateState` bound to `LOCAL_PORT` (P0.8 §2)."""
+    """Construct a `CreditGateState` bound to `LOCAL_PORT` with a `DaltonCreditLease` (P0.8 §2)."""
     if not user_id:
         return None
-    lease = CreditLease(
+    ctx_info = current_credential_admission_info()
+    eff_scope = (
+        credential_scope
+        if credential_scope is not None
+        else (ctx_info.credential_scope if ctx_info is not None else None)
+    )
+    eff_enforce_team = (
+        bool(enforce_team_cash)
+        if enforce_team_cash is not None
+        else bool(
+            local_gate_enabled() or is_unattended_fallback or initial_verdict is not None
+        )
+    )
+    lease = DaltonCreditLease(
         recorded_as=user_id,
         sender=sender or user_id,
         run_ref=run_id,
@@ -78,6 +397,8 @@ def build_local_run_gate(
             if unattended_fallback_model
             else None
         ),
+        credential_scope=eff_scope,
+        enforce_team_cash=eff_enforce_team,
     )
     if initial_verdict is not None:
         lease._record(initial_verdict)
@@ -92,6 +413,55 @@ def build_local_run_gate(
     )
 
 
+def maybe_build_local_run_gate(
+    recorded_as: Optional[str],
+    run_id: str,
+    token_callback: Any,
+    tool_tracker: Any = None,
+    model_name: Optional[str] = None,
+    is_byok: bool = False,
+    *,
+    sender: Optional[str] = None,
+    is_unattended_fallback: bool = False,
+    initial_verdict: Any = None,
+    dormant_until_cash_fallback: bool = False,
+    unattended_fallback_model: Optional[str] = None,
+) -> Optional[CreditGateState]:
+    """Select and construct a Dalton local/personal/dormant run gate when active, else None."""
+    if dormant_until_cash_fallback:
+        return build_local_run_gate(
+            recorded_as,
+            run_id,
+            token_callback,
+            tool_tracker,
+            model_name,
+            is_byok,
+            sender=sender,
+            is_unattended_fallback=False,
+            initial_verdict=None,
+            dormant_until_cash_fallback=True,
+        )
+    if (
+        local_gate_enabled(include_personal=True)
+        or is_unattended_fallback
+        or initial_verdict is not None
+    ):
+        return build_local_run_gate(
+            recorded_as,
+            run_id,
+            token_callback,
+            tool_tracker,
+            model_name,
+            is_byok,
+            sender=sender,
+            is_unattended_fallback=is_unattended_fallback,
+            initial_verdict=initial_verdict,
+            dormant_until_cash_fallback=False,
+            unattended_fallback_model=unattended_fallback_model,
+        )
+    return None
+
+
 async def enforce_local_admission(user_id: str, byok: bool = False) -> None:
     """Fail-closed admission check before starting or resuming a run (P0.8 §7, P0N.6 §3, G1.1).
 
@@ -103,8 +473,44 @@ async def enforce_local_admission(user_id: str, byok: bool = False) -> None:
     if not user_id:
         return
 
-    floor_usd = Decimal(str(BUDGET_ADMISSION_FLOOR_USD))
     rate = Decimal(str(USD_TO_CREDITS_RATE))
+    admission_info = current_credential_admission_info()
+    if admission_info is not None and admission_info.credential_scope == "personal":
+        if admission_info.billing_type == "oauth":
+            return
+        if admission_info.billing_type == "byok":
+            if not admission_info.priced:
+                return
+            try:
+                admitted, cap_usd, spent_usd, retry_after = (
+                    await check_personal_api_budget_admission(user_id)
+                )
+            except Exception as exc:
+                logger.error(
+                    "[DaltonBudget] personal API admission check DB failure: %s",
+                    exc,
+                    exc_info=True,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "message": "Service temporarily unavailable. Please try again shortly.",
+                        "type": "service_unavailable",
+                        "retry_after": 30,
+                    },
+                    headers={"Retry-After": "30"},
+                ) from exc
+            if not admitted and cap_usd is not None:
+                locale = await resolve_daily_limit_cooldown_locale(user_id)
+                raise build_personal_api_budget_429(
+                    cap_usd,
+                    spent_usd,
+                    retry_after=retry_after,
+                    locale=locale,
+                )
+            return
+
+    floor_usd = Decimal(str(BUDGET_ADMISSION_FLOOR_USD))
 
     try:
         async with get_db_connection() as conn:

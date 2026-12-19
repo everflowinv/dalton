@@ -40,6 +40,7 @@ from src.server.services.thread_agent import AgentInputs
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.wakeups import cancel_notice
 from src.server.services.workspace_manager import WorkspaceManager
+from harness.config.agent import AgentConfig, FilesystemConfig, LLMConfig, SubagentsConfig
 from harness.core.session import Session
 
 _REAL_GET_LATEST_ATTEMPT = tl_db.get_latest_attempt
@@ -95,8 +96,26 @@ class _FakeConn:
 
 
 
-def _feature_enabled_off(key: str) -> bool:
-    return False
+def _make_test_agent_config() -> AgentConfig:
+    config = create_autospec(AgentConfig, instance=True)
+    llm_cfg = create_autospec(LLMConfig, instance=True)
+    llm_cfg.name = "claude-test"
+    config.llm = llm_cfg
+    sub_cfg = create_autospec(SubagentsConfig, instance=True)
+    sub_cfg.enabled = False
+    config.subagents = sub_cfg
+    fs_cfg = create_autospec(FilesystemConfig, instance=True)
+    fs_cfg.enabled_tools = None
+    config.filesystem = fs_cfg
+    config.llm_client = None
+    config.claude_code_admitted = None
+    config.claude_code = False
+    config.user_skill_dir = None
+    config.disabled_skills = frozenset()
+    config.withheld_skills = frozenset()
+    config.skills_signature = "sig"
+    config.feature_enabled.return_value = False
+    return config
 
 def _pool_patch(target: str, cur: _CapturingCursor):
     @asynccontextmanager
@@ -170,19 +189,7 @@ async def _run_ptc_through_graph_config(
         captured.append(cfg)
         return cfg
 
-    config = SimpleNamespace(
-        llm=SimpleNamespace(name="claude-test"),
-        subagents=SimpleNamespace(enabled=False),
-        claude_code_admitted=None,
-        claude_code=False,
-        user_skill_dir=None,
-        disabled_skills=frozenset(),
-        withheld_skills=frozenset(),
-        skills_signature="sig",
-        filesystem=SimpleNamespace(enabled_tools=None),
-        # Upstream #848 reads config.feature_enabled("scratchpad") when a turn starts.
-        feature_enabled=create_autospec(_feature_enabled_off, return_value=False),
-    )
+    config = _make_test_agent_config()
     session_mock = create_autospec(Session, instance=True)
     session_mock.sandbox = None
     ws_manager_instance = create_autospec(WorkspaceManager, instance=True)
@@ -1071,18 +1078,7 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
         inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
         inputs_mock.direct_mcp = None
         inputs_mock.build_kwargs.return_value = {}
-        config = SimpleNamespace(
-            llm=SimpleNamespace(name="claude-test"),
-            subagents=SimpleNamespace(enabled=False),
-            claude_code_admitted=None,
-            claude_code=False,
-            user_skill_dir=None,
-            disabled_skills=frozenset(),
-            withheld_skills=frozenset(),
-            skills_signature="sig",
-            filesystem=SimpleNamespace(enabled_tools=None),
-            feature_enabled=create_autospec(_feature_enabled_off, return_value=False),
-        )
+        config = _make_test_agent_config()
         def _capture_cfg(*args, **kwargs):
             cfg = real_build_graph_config(*args, **kwargs)
             captured.append(cfg)

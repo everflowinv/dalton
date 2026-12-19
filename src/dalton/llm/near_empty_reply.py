@@ -934,8 +934,8 @@ async def persist_retry_send_dedup_to_db(
                     UPDATE conversation_responses
                     SET metadata = COALESCE(metadata, '{}'::jsonb)
                         || jsonb_build_object(
-                            %s,
-                            COALESCE(metadata -> %s, '{}'::jsonb) || %s::jsonb
+                            %s::text,
+                            COALESCE(metadata -> %s::text, '{}'::jsonb) || %s::jsonb
                         )
                     WHERE conversation_response_id = %s::uuid
                     """,

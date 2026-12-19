@@ -12,6 +12,7 @@ import { SetupFooter } from '../../SetupFooter';
 // connect the shared credential (the server refuses every connect step).
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+import { SetupSubscriptionConnectGuard } from '@/components/dalton/TeamCredentialHint'; // DALTON-HOOK(personal-credentials)
 
 /** A subscription sign-in inside the wizard: the shared flow, then on to the
  *  model step (or back to the page that sent the user here). */
@@ -36,22 +37,15 @@ export function SubscriptionConnect({ state }: { state: LocationState }) {
         title={t('setup:connectTitle', { provider: t(`modelAccess.${key}.name`) })}
         helper={t(`modelAccess.${key}.intro`)}
       />
-      {/* DALTON-HOOK(team-credentials): no connect flow for a non-PM member
-          under team sharing — the note says who manages the credential. */}
-      {teamManagedByAdmin ? (
-        <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.teamManagedByAdmin')}
-        </p>
-      ) : (
-        <>
-          {/* DALTON-HOOK(native-oauth-ui): Antigravity signs in with a browser flow, not a device code. */}
-          {provider === 'claude-oauth'
-            ? <ClaudeConnect onConnected={done} />
-            : provider === 'antigravity-oauth'
-              ? <AntigravityConnect key={provider} provider={provider} onConnected={done} />
-              : <DeviceConnect key={provider} provider={provider} onConnected={done} />}
-        </>
-      )}
+      {/* DALTON-HOOK(personal-credentials): team-managed / team-sourced subscriptions (incl. needs_reauth) never start personal sign-in */}
+      <SetupSubscriptionConnectGuard provider={provider} teamManagedByAdmin={teamManagedByAdmin}>
+        {/* DALTON-HOOK(native-oauth-ui): Antigravity signs in with a browser flow, not a device code. */}
+        {provider === 'claude-oauth'
+          ? <ClaudeConnect onConnected={done} />
+          : provider === 'antigravity-oauth'
+            ? <AntigravityConnect key={provider} provider={provider} onConnected={done} />
+            : <DeviceConnect key={provider} provider={provider} onConnected={done} />}
+      </SetupSubscriptionConnectGuard>
       <SetupFooter
         back={{ label: t('setup:back'), onClick: () => navigate('/setup/provider', { state: { list: 'oauth', answering: state.answering } }) }}
         primary={null}

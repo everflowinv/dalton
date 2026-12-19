@@ -694,13 +694,13 @@ async def test_task_status_resolves_antigravity_and_muse_display_names_for_final
         "id": "gemini-4-hydrogen-high-oauth",
         "provider": "antigravity-oauth",
         "effort": "high",
-        "display_name": "Gemini 4 Hydrogen",
+        "display_name": "Gemini Hydrogen",
     }
     assert ag_h_run["final_model"] == {
         "id": "gemini-4-hydrogen-high-oauth",
         "provider": "antigravity-oauth",
         "effort": "high",
-        "display_name": "Gemini 4 Hydrogen",
+        "display_name": "Gemini Hydrogen",
     }
 
     # Antigravity Claude Opus 5.5 without explicit base catalog entry: derived via format_series_display_name
@@ -813,7 +813,7 @@ async def test_event_capture_and_workflow_driver_derive_antigravity_and_muse_dis
         "id": "gemini-4-hydrogen-high-oauth",
         "provider": "antigravity-oauth",
         "effort": "high",
-        "display_name": "Gemini 4 Hydrogen",
+        "display_name": "Gemini Hydrogen",
     }
 
     muse_task = BackgroundTask(
@@ -930,7 +930,7 @@ async def test_replay_loads_model_catalog_only_once_across_multiple_records_and_
 
     assert get_mc_spy.call_count == 1
     assert items[0]["data"]["payload"]["final_model"]["display_name"] == "Muse Spark 1.3"
-    assert items[1]["data"]["payload"]["final_model"]["display_name"] == "Gemini 4 Hydrogen"
+    assert items[1]["data"]["payload"]["final_model"]["display_name"] == "Gemini Hydrogen"
     assert items[2]["data"]["payload"]["final_model"]["display_name"] == "Team Hidden B"
 
     # When LLM.get_model_config() fails, a multi-record replay still attempts it only once.
@@ -938,4 +938,4 @@ async def test_replay_loads_model_catalog_only_once_across_multiple_records_and_
     get_mc_spy.side_effect = RuntimeError("catalog down")
     details = await resolve_task_details("thread-batch-err", ["t-1", "t-2"], run_ids=["run-1a", "run-1b", "run-2"])
     assert get_mc_spy.call_count == 1
-    assert details["t-1"]["runs"]["run-1b"]["final_model"]["display_name"] == "Gemini 4 Hydrogen"
+    assert details["t-1"]["runs"]["run-1b"]["final_model"]["display_name"] == "Gemini Hydrogen"

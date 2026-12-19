@@ -12,13 +12,13 @@
 | `action="get"` 查询、`action="clear"` 撤销配置 | 无需确认 | 只读或收紧外发范围。 |
 | **网页端直接提交创建或编辑（`POST /api/v1/automations` 与 `PATCH /api/v1/automations/{automation_id}`）** | **必须确认（需一次性确认凭据）** | 网页登录令牌（`principal.auth == "session"`）**仅存在于用户本人的浏览器**，助手与沙箱永远拿不到该令牌（见下方「1.1 REST 一次性凭据的威胁模型与信任边界」）。因此持有效 `session` 登录态且通过同源校验的请求视为用户本人浏览器发起的操作；`POST /api/v1/automations`（`src/server/app/automations.py:172-194`）与 `PATCH /api/v1/automations/{automation_id}`（`automations.py:562-606`）执行同一套规则：配置群发或非本人私信时，必须由网页确认卡片经同源签发入口（强制校验 `principal.auth == "session"`、`Origin` 为本站且 `Sec-Fetch-Site: same-origin`，缺一即拒绝）生成绑定操作人、目标载荷摘要、任务版本且短时有效的一次性确认凭据，随提交请求回传并由服务端在写入事务内核对且原子消费后方可放行；未携带有效一次性凭据的 `"session"` 请求一律拒绝。 |
 | **受信任的服务端内部迁移路径（`principal.auth == "service"` / 显式内部迁移调用）** | 可免除二次确认 | 仅限运维/系统迁移脚本或受信任服务间调用，不可由外部用户令牌触发。 |
-| **非交互令牌请求（计算机令牌 `principal.auth == "computer"`、OAuth、PAT）** | **不可免除（不算用户确认）** | **`via_rest=True`、计算机令牌、OAuth、PAT 以及未附带网页确认卡片一次性凭据的 `"session"` 均不算用户确认**。`POST /api/v1/automations`（`src/server/app/automations.py:157-208`）与 `PATCH /api/v1/automations/{automation_id}`（`automations.py:562-606`）均接入了 `WorkspaceSendPrincipal` 且传入 `via_rest=True`；开启计算机令牌时，同机 CLI 编辑可跳过现有 `cli_approval`（`src/server/dependencies/cli_approval.py:790-793`）。因此 REST 层不能只凭 `via_rest=True` 豁免确认：除受信任 `"service"` 内部迁移外，所有 `POST`/`PATCH` 变更群目标或他人私信均必须携带由网页 `session` 同源签发的一次性确认凭据；`computer` / `oauth` / `pat` 令牌在签发入口、写入入口及对话 HITL 恢复入口一律拒绝。 |
+| **非交互令牌请求（计算机令牌 `principal.auth == "computer"`、OAuth、PAT）** | **不可免除（不算用户确认）** | **`via_rest=True`、计算机令牌、OAuth、PAT 以及未附带网页确认卡片一次性凭据的 `"session"` 均不算用户确认**。`POST /api/v1/automations`（`src/server/app/automations.py:157-208`）与 `PATCH /api/v1/automations/{automation_id}`（`automations.py:562-606`）均接入了 `WorkspaceSendPrincipal` 且传入 `via_rest=True`；开启计算机令牌时，同机 CLI 编辑可跳过现有 `cli_approval`（`src/server/dependencies/cli_approval/:790-793`）。因此 REST 层不能只凭 `via_rest=True` 豁免确认：除受信任 `"service"` 内部迁移外，所有 `POST`/`PATCH` 变更群目标或他人私信均必须携带由网页 `session` 同源签发的一次性确认凭据；`computer` / `oauth` / `pat` 令牌在签发入口、写入入口及对话 HITL 恢复入口一律拒绝。 |
 
 ### 1.1 REST 一次性凭据的威胁模型与信任边界
 
 - **凭证隔离前提**：
   - **网页登录令牌（`principal.auth == "session"`）只存在于用户本人的浏览器**（Supabase / 本地登录会话令牌或 HttpOnly cookie），绝不注入或透传给任何助手、沙箱或自动化执行路径：
-    - 沙箱作业环境变量（`src/ptc_agent/core/sandbox/execution.py:_job_env` 与 `src/dalton/sandbox_caller_identity.py:caller_env`）仅注入作业路径、调用者标识及桥接 HMAC 签名（`DALTON_CALLER_TOKEN`），不包含任何登录 `session` 令牌；
+    - 沙箱作业环境变量（`src/harness/core/sandbox/execution.py:_job_env` 与 `src/dalton/sandbox_caller_identity.py:caller_env`）仅注入作业路径、调用者标识及桥接 HMAC 签名（`DALTON_CALLER_TOKEN`），不包含任何登录 `session` 令牌；
     - 沙箱内 `la` CLI 凭据文件（`src/server/services/cli_tokens.py:payload`）仅写入以 `lac1.` 为前缀的电脑令牌（`principal.auth == "computer"`），且在 Dalton 默认配置下关闭；
     - LangGraph `RunnableConfig["configurable"]`、工具返回值（`ToolMessage`）与线程历史/检查点均不携带登录 `session` 令牌。
   - **助手、沙箱与外部脚本通道仅能持有 `computer`、`pat` 或 `oauth` 令牌**：这些令牌在以下三处全部被服务端强制拒绝：
@@ -38,7 +38,7 @@
 
 对比仓库内三类现有确认机制：
 
-- **`cli_approval.py`**（`src/server/dependencies/cli_approval.py` + `services/cli_approvals.py`）：专为沙箱内 `la` CLI 携带 `computer_id` 令牌调 HTTP API 设计（Redis 挂起 + 长轮询），不适用于后端直调的 LangChain 工具。
+- **`cli_approval.py`**（`src/server/dependencies/cli_approval/` + `services/cli_approvals.py`）：专为沙箱内 `la` CLI 携带 `computer_id` 令牌调 HTTP API 设计（Redis 挂起 + 长轮询），不适用于后端直调的 LangChain 工具。
 - **`publish_report` 审阅中断**（`src/dalton/publish/service.py:2333`）：绑定发布审阅单与 PM 审批队列，形态过重。
 - **推荐复用：`hitl_confirm` 直调 + 确认卡片 + `confirm_token` 绑定**（与 `dalton_notify_settings` 完全同源）：
   - **后端实际接线**：工具内直接调用 `src/tools/secretary/_commands.py:42` 的 `hitl_confirm("dalton_report_delivery_set", {...})` 发起 LangGraph `interrupt()`，复用 `src/dalton/tools/notify_tools.py:65-108, 537-615` 的 SHA-256 `confirm_token` 生成与恢复后重算校验。**无需也不应在 `_commands.py:70` 的 `_CARDS` 中注册**（`_CARDS` 仅列研究总监自有工具且 `puts_card` 在 `src/` 内无调用点，`dalton_notify_settings` 同样直接调 `hitl_confirm` 而不在 `_CARDS` 中）。

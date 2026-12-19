@@ -7,6 +7,7 @@
  * themselves rather than showing the server's sentence.
  */
 import { api } from '@/api/client';
+import { oauthProviderPath, type CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 
 /**
  * Every subscription, in the order they are offered: the provider it is saved
@@ -65,6 +66,8 @@ export interface OAuthStatus {
   can_sign_in: boolean | null;
   ends_on: string | null;
   lifecycle: SignInLifecycle;
+  source?: CredentialScope | null; // DALTON-HOOK(personal-credentials)
+  personal_needs_reauth?: boolean; // DALTON-HOOK(personal-credentials)
 }
 
 /** `active` where the deployment set no end day, `ending` until it passes,
@@ -117,20 +120,22 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
     can_sign_in: data?.can_sign_in ?? null,
     ends_on: data?.ends_on ?? null,
     lifecycle: data?.lifecycle ?? 'active',
+    ...(data?.source ? { source: data.source } : {}), // DALTON-HOOK(personal-credentials)
+    ...(data?.personal_needs_reauth ? { personal_needs_reauth: true } : {}), // DALTON-HOOK(personal-credentials)
   };
 }
 
-export async function getOAuthStatus(provider: SubscriptionProvider): Promise<OAuthStatus> {
-  const { data } = await api.get(`${subscription(provider).path}/status`);
+export async function getOAuthStatus(provider: SubscriptionProvider, scope?: CredentialScope): Promise<OAuthStatus> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.get(`${oauthProviderPath(subscription(provider).key, scope)}/status`); // DALTON-HOOK(personal-credentials)
   return normalizeStatus(data as Partial<OAuthStatus>);
 }
 
-export async function disconnectOAuth(provider: SubscriptionProvider): Promise<void> {
-  await api.delete(subscription(provider).path);
+export async function disconnectOAuth(provider: SubscriptionProvider, scope?: CredentialScope): Promise<void> { // DALTON-HOOK(personal-credentials)
+  await api.delete(oauthProviderPath(subscription(provider).key, scope)); // DALTON-HOOK(personal-credentials)
 }
 
-export async function initiateDevice(provider: DeviceProvider): Promise<DeviceCode> {
-  const { data } = await api.post(`${subscription(provider).path}/device/initiate`);
+export async function initiateDevice(provider: DeviceProvider, scope?: CredentialScope): Promise<DeviceCode> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath(subscription(provider).key, scope)}/device/initiate`); // DALTON-HOOK(personal-credentials)
   const d = data as Partial<DeviceCode>;
   return {
     user_code: String(d.user_code ?? ''),
@@ -141,8 +146,8 @@ export async function initiateDevice(provider: DeviceProvider): Promise<DeviceCo
   };
 }
 
-export async function pollDevice(provider: DeviceProvider): Promise<DevicePollResult> {
-  const { data } = await api.post(`${subscription(provider).path}/device/poll`);
+export async function pollDevice(provider: DeviceProvider, scope?: CredentialScope): Promise<DevicePollResult> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath(subscription(provider).key, scope)}/device/poll`); // DALTON-HOOK(personal-credentials)
   const d = (data ?? {}) as Record<string, unknown>;
   // `status` is the contract; `success`/`pending` are what older servers sent.
   const status: DevicePollStatus =
@@ -160,8 +165,8 @@ export async function pollDevice(provider: DeviceProvider): Promise<DevicePollRe
   };
 }
 
-export async function initiateClaudeOAuth(): Promise<{ authorize_url: string; expires_at: string | null }> {
-  const { data } = await api.post(`${subscription('claude-oauth').path}/initiate`);
+export async function initiateClaudeOAuth(scope?: CredentialScope): Promise<{ authorize_url: string; expires_at: string | null }> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath('claude', scope)}/initiate`); // DALTON-HOOK(personal-credentials)
   const body = data as { authorize_url?: unknown; expires_at?: unknown };
   return {
     authorize_url: String(body.authorize_url ?? ''),
@@ -169,15 +174,15 @@ export async function initiateClaudeOAuth(): Promise<{ authorize_url: string; ex
   };
 }
 
-export async function submitClaudeCallback(callbackInput: string): Promise<void> {
-  await api.post(`${subscription('claude-oauth').path}/callback`, { callback_input: callbackInput });
+export async function submitClaudeCallback(callbackInput: string, scope?: CredentialScope): Promise<void> { // DALTON-HOOK(personal-credentials)
+  await api.post(`${oauthProviderPath('claude', scope)}/callback`, { callback_input: callbackInput }); // DALTON-HOOK(personal-credentials)
 }
 
 // DALTON-HOOK(native-oauth-ui): Google Antigravity signs in with a browser
 // authorize URL and a loopback redirect (a manual paste of the callback URL is
 // the fallback where the loopback cannot be reached), not a device code.
-export async function initiateAntigravityOAuth(): Promise<{ authorize_url: string; port: number | null }> {
-  const { data } = await api.post(`${subscription('antigravity-oauth').path}/initiate`);
+export async function initiateAntigravityOAuth(scope?: CredentialScope): Promise<{ authorize_url: string; port: number | null }> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath('antigravity', scope)}/initiate`); // DALTON-HOOK(personal-credentials)
   const body = data as { authorize_url?: unknown; port?: unknown };
   return {
     authorize_url: String(body.authorize_url ?? ''),
@@ -185,8 +190,8 @@ export async function initiateAntigravityOAuth(): Promise<{ authorize_url: strin
   };
 }
 
-export async function pollAntigravityOAuth(): Promise<{ success: boolean; email?: string | null; plan_type?: string | null }> {
-  const { data } = await api.post(`${subscription('antigravity-oauth').path}/poll`);
+export async function pollAntigravityOAuth(scope?: CredentialScope): Promise<{ success: boolean; email?: string | null; plan_type?: string | null }> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath('antigravity', scope)}/poll`); // DALTON-HOOK(personal-credentials)
   const body = (data ?? {}) as Record<string, unknown>;
   return {
     success: body.success === true,
@@ -195,8 +200,8 @@ export async function pollAntigravityOAuth(): Promise<{ success: boolean; email?
   };
 }
 
-export async function submitAntigravityCallback(callbackInput: string): Promise<{ success: boolean; connected?: boolean }> {
-  const { data } = await api.post(`${subscription('antigravity-oauth').path}/callback`, {
+export async function submitAntigravityCallback(callbackInput: string, scope?: CredentialScope): Promise<{ success: boolean; connected?: boolean }> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.post(`${oauthProviderPath('antigravity', scope)}/callback`, { // DALTON-HOOK(personal-credentials)
     callback_input: callbackInput,
   });
   const body = (data ?? {}) as Record<string, unknown>;

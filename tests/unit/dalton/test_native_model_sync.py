@@ -1961,6 +1961,8 @@ async def test_native_catalog_collect_maps_xai_name_and_levels(monkeypatch):
     import src.dalton.llm.providers.xai_grok.oauth as xai_oauth_mod
 
     async def _token(provider: str, user_id: str) -> dict[str, Any] | None:
+        if provider != "xai-oauth":
+            return None
         return {"access_token": "tok", "account_id": "", "plan_type": "supergrok"}
 
     async def _fake_fetch_xai(access_token: str, **kwargs: Any) -> list[dict[str, Any]]:

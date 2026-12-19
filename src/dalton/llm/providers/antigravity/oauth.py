@@ -196,27 +196,39 @@ async def refresh_tokens(refresh_token: str) -> dict:
         }
 
 
-def _flow_keys(user_id: str) -> tuple[str, str]:
-    """(flow_key, done_key) of the pending Antigravity login.
+def _flow_keys(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> tuple[str, str]:
+    """(flow_key, done_key) of the pending Antigravity login, scoped by owner and scope."""
+    if scope is not None or owner_user_id is not None:
+        from src.dalton.personal_credentials import oauth_pending_scope_suffix
 
-    DALTON-HOOK(team-credentials): keyed by the credential holder, so any
-    member's disconnect clears the same pending flow a member's sign-in waits
-    on — one shared credential, one pending flow."""
-    from src.dalton.credentials import credential_user_id
+        suffix = oauth_pending_scope_suffix(scope or "personal", owner_user_id or user_id)
+        return f"oauth:antigravity:{suffix}", f"oauth:antigravity:done:{suffix}"
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
 
-    holder = credential_user_id(user_id)
+    holder = resolve_active_oauth_owner(user_id)
     return f"oauth:antigravity:{holder}", f"oauth:antigravity:done:{holder}"
 
 
-def _current_flow_key(user_id: str) -> str:
-    """Key naming the login flow a poll is currently waiting on.
+def _current_flow_key(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> str:
+    """Key naming the login flow a poll is currently waiting on."""
+    if scope is not None or owner_user_id is not None:
+        from src.dalton.personal_credentials import oauth_pending_scope_suffix
 
-    The completion marker carries its flow's id and only counts while it names
-    this current flow, so an older login finishing late can never report a
-    newer one done (whether or not a disconnect came in between)."""
-    from src.dalton.credentials import credential_user_id
+        suffix = oauth_pending_scope_suffix(scope or "personal", owner_user_id or user_id)
+        return f"oauth:antigravity:current:{suffix}"
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
 
-    return f"oauth:antigravity:current:{credential_user_id(user_id)}"
+    return f"oauth:antigravity:current:{resolve_active_oauth_owner(user_id)}"
 
 
 # Set the completion marker only while ARGV[1] is still the current flow.
@@ -233,44 +245,54 @@ def _flow_id(flow_raw: str) -> str:
     return hashlib.sha256(flow_raw.encode("utf-8")).hexdigest()[:32]
 
 
-async def _finalize_token_save(user_id: str, tokens: dict, expected_flow_raw: str) -> dict:
-    """Store a finished sign-in, only while THE SAME login is still pending.
+def _flow_marker(
+    flow_raw: str,
+    *,
+    actor_user_id: str | None = None,
+    scope: str | None = None,
+) -> str:
+    """Marker written to current/done keys; binds actor_user_id whenever ``scope`` is set."""
+    fid = _flow_id(flow_raw)
+    if scope is not None and actor_user_id:
+        return f"{fid}:{actor_user_id}"
+    return fid
 
-    ``expected_flow_raw`` is the flow-key value the caller read before it
-    spent the authorization. The claim (compare-and-delete on exactly that
-    value) and the token write share one ``connection_change`` critical
-    section: a disconnect that landed while Google was answering leaves the key
-    gone and this save aborts; a newer login that replaced the flow keeps its
-    own key, and this old authorization cannot claim it. Once the save has
-    committed, the completion marker is published atomically and only while
-    this flow is still the current one (``start_login`` names it under the same
-    lock), so a late older login can neither report a newer one done nor
-    overwrite its marker. A cache that cannot verify the flow refuses the save:
-    an unverifiable save is exactly the revive-on-disconnect race.
-    """
-    from src.dalton.credentials import require_credential_write_admin
+
+async def _finalize_token_save(
+    user_id: str,
+    tokens: dict,
+    expected_flow_raw: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> dict:
+    """Store a finished sign-in, only while THE SAME login is still pending."""
+    from src.dalton.credentials import (
+        require_credential_write_admin,
+        resolve_credential_write_holder,
+    )
+    from src.dalton.personal_credentials import clear_oauth_state_binding
+    from src.dalton.settings import is_dalton_auth_enabled
     from src.server.database.oauth_tokens import connection_change
     from src.utils.cache.redis_cache import get_cache_client
 
-    # DALTON-HOOK(team-credentials): the commit step re-checks the writer, so
-    # an admin demoted after starting the login (loopback or paste — the
-    # loopback callback has no HTTP route of its own) cannot land the save.
-    # Raised before the flow claim or the token write; background refresh
-    # never passes through here.
-    require_credential_write_admin(user_id)
+    if scope is None or scope == "team":
+        require_credential_write_admin(user_id)
 
     claims = parse_id_token_claims(tokens.get("id_token", ""))
     cache = get_cache_client()
-    flow_key, done_key = _flow_keys(user_id)
+    flow_key, done_key = _flow_keys(user_id, owner_user_id=owner_user_id, scope=scope)
     if not cache.enabled or not cache.client:
         raise ValueError(
             "The Antigravity sign-in cannot be verified without its pending-flow "
             "store; start again with the cache available."
         )
 
-    async with connection_change(user_id, ANTIGRAVITY_PROVIDER) as conn:
-        # Claim on the value THIS login read: gone (disconnected) or replaced
-        # (a newer login) both refuse, and the newer flow's key survives.
+    async with connection_change(user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id) as conn:
+        if (scope is None or scope == "team") and is_dalton_auth_enabled():
+            await resolve_credential_write_holder(
+                user_id, conn=conn, owner_user_id=owner_user_id
+            )
         if not await cache.claim(flow_key, expected_flow_raw):
             raise ValueError("The Antigravity sign-in was cancelled or replaced; start again.")
         await upsert_oauth_tokens(
@@ -284,37 +306,55 @@ async def _finalize_token_save(user_id: str, tokens: dict, expected_flow_raw: st
             expires_at=datetime.now(timezone.utc)
             + timedelta(seconds=tokens.get("expires_in", 3600)),
             conn=conn,
+            owner_user_id=owner_user_id,
         )
-    # Published only once the save has committed (an exception above leaves no
-    # marker), naming the flow it completes, and only while that flow is still
-    # the current one — atomically, so a late older login can neither report a
-    # newer one done nor overwrite the newer one's marker.
-    flow_id = _flow_id(expected_flow_raw)
+    try:
+        parsed_flow = json.loads(expected_flow_raw)
+        if isinstance(parsed_flow, dict) and parsed_flow.get("state"):
+            await clear_oauth_state_binding(
+                cache, provider_key="antigravity", state=str(parsed_flow["state"])
+            )
+    except Exception:
+        pass
+    flow_marker = _flow_marker(expected_flow_raw, actor_user_id=user_id, scope=scope)
     try:
         await cache.client.eval(
-            _PUBLISH_DONE_LUA, 2, _current_flow_key(user_id), done_key, flow_id, 600
+            _PUBLISH_DONE_LUA,
+            2,
+            _current_flow_key(user_id, owner_user_id=owner_user_id, scope=scope),
+            done_key,
+            flow_marker,
+            600,
         )
     except Exception as exc:
-        # The save stands; only the poll's shortcut is missing. The settings
-        # page reads the connection itself, so the user sees it connected on
-        # the next status refresh instead of a 500 here.
         logger.warning(
             "[antigravity] completion marker not published: %s", type(exc).__name__
         )
     return claims
 
 
-async def start_login(user_id: str) -> dict:
+async def start_login(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> dict:
     """Begin a login: PKCE pair + one-shot loopback callback listener."""
     from src.dalton.credentials import require_credential_write_admin
+    from src.dalton.personal_credentials import (
+        bind_oauth_flow_state,
+        record_oauth_state_binding,
+    )
 
-    require_credential_write_admin(user_id)
+    if scope is None or scope == "team":
+        require_credential_write_admin(user_id)
+    effective_owner = owner_user_id or user_id
     verifier, challenge = _generate_pkce_pair()
     state = secrets.token_urlsafe(24)
     now_dt = datetime.now(timezone.utc)
     initiated_at = now_dt.isoformat()
     await _record_provider_event_safe(
-        user_id,
+        effective_owner,
         "oauth_login_start",
         {"initiated_at": initiated_at},
     )
@@ -325,7 +365,16 @@ async def start_login(user_id: str) -> dict:
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         try:
-            await _handle_google_callback(reader, writer, user_id, verifier, state, server_future)
+            await _handle_google_callback(
+                reader,
+                writer,
+                user_id,
+                verifier,
+                state,
+                server_future,
+                owner_user_id=owner_user_id,
+                scope=scope,
+            )
         finally:
             try:
                 await writer.drain()
@@ -352,27 +401,40 @@ async def start_login(user_id: str) -> dict:
 
     cache = get_cache_client()
     if cache.enabled and cache.client:
-        flow_key, done_key = _flow_keys(user_id)
-        payload = json.dumps(
-            {
-                "verifier": verifier,
-                "state": state,
-                "port": port,
-                "redirect_uri": redirect_uri,
-                "initiated_at": initiated_at,
-            }
-        )
-        # A new flow replaces the old one inside the connection lock, so it can
-        # never land between a save's claim and its write, and a disconnect
-        # queued behind this login sees the new flow, not a half-cleared one
-        # (DALTON-HOOK(team-credentials)). R6-9: the stale completion flag
-        # goes with the same step.
-        async with connection_change(user_id, ANTIGRAVITY_PROVIDER):
+        flow_key, done_key = _flow_keys(user_id, owner_user_id=owner_user_id, scope=scope)
+        raw_payload: dict[str, object] = {
+            "verifier": verifier,
+            "state": state,
+            "port": port,
+            "redirect_uri": redirect_uri,
+            "initiated_at": initiated_at,
+        }
+        if scope is not None:
+            raw_payload = bind_oauth_flow_state(
+                raw_payload,
+                actor_user_id=user_id,
+                owner_user_id=effective_owner,
+                scope=scope,
+            )
+        payload = json.dumps(raw_payload)
+        async with connection_change(user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id):
             await cache.client.delete(done_key)
             await cache.client.set(flow_key, payload, ex=_CALLBACK_TIMEOUT_S)
             await cache.client.set(
-                _current_flow_key(user_id), _flow_id(payload), ex=_CALLBACK_TIMEOUT_S + 600
+                _current_flow_key(user_id, owner_user_id=owner_user_id, scope=scope),
+                _flow_marker(payload, actor_user_id=user_id, scope=scope),
+                ex=_CALLBACK_TIMEOUT_S + 600,
             )
+            if scope is not None:
+                await record_oauth_state_binding(
+                    cache,
+                    provider_key="antigravity",
+                    state=state,
+                    actor_user_id=user_id,
+                    owner_user_id=effective_owner,
+                    scope=scope,
+                    ttl=_CALLBACK_TIMEOUT_S,
+                )
 
     return {
         "authorize_url": build_authorize_url(redirect_uri, state, challenge),
@@ -419,23 +481,53 @@ def parse_callback_input(raw_input: str) -> tuple[str, str, str | None]:
     return code, state, redirect_uri
 
 
-async def submit_callback_url(user_id: str, callback_input: str) -> dict:
+async def submit_callback_url(
+    user_id: str,
+    callback_input: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> dict:
     """Complete Antigravity OAuth from a manually pasted callback URL (R6-5 Docker fallback)."""
     from src.dalton.credentials import require_credential_write_admin
+    from src.dalton.personal_credentials import (
+        extract_callback_state,
+        verify_oauth_flow_state,
+        verify_oauth_state_binding,
+    )
     from src.utils.cache.redis_cache import get_cache_client
 
-    require_credential_write_admin(user_id)
+    if scope is None or scope == "team":
+        require_credential_write_admin(user_id)
+    effective_owner = owner_user_id or user_id
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         raise RuntimeError("Cache unavailable for OAuth callback verification.")
 
-    flow_key, _done_key = _flow_keys(user_id)
+    if scope is not None:
+        await verify_oauth_state_binding(
+            cache,
+            provider_key="antigravity",
+            state=extract_callback_state(callback_input),
+            actor_user_id=user_id,
+            owner_user_id=effective_owner,
+            scope=scope,
+        )
+
+    flow_key, _done_key = _flow_keys(user_id, owner_user_id=owner_user_id, scope=scope)
     raw = await cache.client.get(flow_key)
     if not raw:
         raise ValueError("No pending Antigravity authorization. Please initiate login again.")
     if isinstance(raw, bytes):
         raw = raw.decode()
     pending = json.loads(raw)
+    if scope is not None:
+        verify_oauth_flow_state(
+            pending,
+            actor_user_id=user_id,
+            owner_user_id=effective_owner,
+            scope=scope,
+        )
 
     code, returned_state, parsed_redirect = parse_callback_input(callback_input)
     expected_state = pending.get("state") or ""
@@ -449,10 +541,13 @@ async def submit_callback_url(user_id: str, callback_input: str) -> dict:
         or f"http://localhost:{pending.get('port')}/callback"
     )
     tokens = await exchange_code(code, pending["verifier"], redirect_uri)
-    # The save must land only on this very flow: a disconnect or a newer login
-    # that replaced it while the exchange ran refuses below
-    # (DALTON-HOOK(team-credentials)).
-    claims = await _finalize_token_save(user_id, tokens, expected_flow_raw=raw)
+    claims = await _finalize_token_save(
+        user_id,
+        tokens,
+        expected_flow_raw=raw,
+        owner_user_id=owner_user_id,
+        scope=scope,
+    )
     logger.info(f"[antigravity_oauth] Connected via callback paste for user_id={user_id}")
     return {
         "success": True,
@@ -468,6 +563,9 @@ async def _handle_google_callback(
     verifier: str,
     state: str,
     server_future: "asyncio.Future[asyncio.AbstractServer]",
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
 ) -> None:
     """Parse one loopback HTTP request from Google, finish the login, respond."""
     reasons = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 500: "Internal Server Error"}
@@ -523,12 +621,12 @@ async def _handle_google_callback(
         from src.dalton.credentials import is_credential_admin
         from src.utils.cache.redis_cache import get_cache_client
 
-        if not is_credential_admin(user_id):
+        if (scope is None or scope == "team") and not is_credential_admin(user_id):
             respond(403, "Forbidden", "Team-shared credentials are managed by the administrator.")
             return
 
         cache = get_cache_client()
-        flow_key, _done_key = _flow_keys(user_id)
+        flow_key, _done_key = _flow_keys(user_id, owner_user_id=owner_user_id, scope=scope)
         flow_raw = await cache.client.get(flow_key) if cache.enabled and cache.client else None
         if isinstance(flow_raw, bytes):
             flow_raw = flow_raw.decode("utf-8", "ignore")
@@ -542,7 +640,13 @@ async def _handle_google_callback(
 
         port = writer.get_extra_info("sockname")[1]
         tokens = await exchange_code(code, verifier, f"http://localhost:{port}/callback")
-        claims = await _finalize_token_save(user_id, tokens, expected_flow_raw=flow_raw)
+        claims = await _finalize_token_save(
+            user_id,
+            tokens,
+            expected_flow_raw=flow_raw,
+            owner_user_id=owner_user_id,
+            scope=scope,
+        )
 
         respond(
             200,
@@ -563,25 +667,44 @@ async def _handle_google_callback(
             pass
 
 
-async def check_login_complete(user_id: str) -> bool:
+async def check_login_complete(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str | None = None,
+) -> bool:
     """Whether the loopback callback or manual paste finished a successful login."""
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if cache.enabled and cache.client:
-        _flow_key, done_key = _flow_keys(user_id)
+        _flow_key, done_key = _flow_keys(user_id, owner_user_id=owner_user_id, scope=scope)
         done = await cache.client.get(done_key)
-        current = await cache.client.get(_current_flow_key(user_id))
-        # Only the marker of the flow this poll waits on counts.
-        if not done or not current or done != current:
+        current = await cache.client.get(
+            _current_flow_key(user_id, owner_user_id=owner_user_id, scope=scope)
+        )
+        # Only the marker of the flow this poll waits on counts, and when scoped,
+        # only the initiating actor may claim completion.
+        if not done or not current:
             return False
-        tokens = await get_oauth_tokens(user_id, ANTIGRAVITY_PROVIDER)
+        done_str = done.decode("utf-8", "ignore") if isinstance(done, bytes) else str(done)
+        current_str = current.decode("utf-8", "ignore") if isinstance(current, bytes) else str(current)
+        if done_str != current_str:
+            return False
+        if scope is not None:
+            if ":" not in done_str or done_str.split(":", 1)[1] != user_id:
+                return False
+        tokens = await get_oauth_tokens(
+            user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id
+        )
         return bool(tokens and tokens.get("access_token"))
     # Redis unavailable: fall back to a DB lookup, comparing updated_at against initiated_at (R2-N5N6 #7).
-    tokens = await get_oauth_tokens(user_id, ANTIGRAVITY_PROVIDER)
+    tokens = await get_oauth_tokens(
+        user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id
+    )
     if not tokens or not tokens.get("access_token"):
         return False
-    initiated_at = await _get_latest_oauth_login_start(user_id)
+    initiated_at = await _get_latest_oauth_login_start(owner_user_id or user_id)
     updated_at = tokens.get("updated_at")
     if initiated_at is not None and isinstance(updated_at, datetime):
         upd = updated_at if updated_at.tzinfo else updated_at.replace(tzinfo=timezone.utc)

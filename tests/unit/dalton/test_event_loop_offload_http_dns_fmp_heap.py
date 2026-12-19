@@ -26,6 +26,9 @@ async def test_dns_async_paths_offload_getaddrinfo_off_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every async DNS helper runs socket.getaddrinfo off the event loop thread."""
+    from unittest.mock import create_autospec
+
+    from src.dalton import network as dalton_network
     from src.dalton.services.team_model_catalog import transport as catalog_transport
     from src.utils import egress_guard
     from src.utils import guarded_fetch as inhouse_guard
@@ -38,7 +41,11 @@ async def test_dns_async_paths_offload_getaddrinfo_off_event_loop(
         return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port or 443))]
 
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
-    monkeypatch.setattr(catalog_transport, "get_fake_ip_networks", lambda: ())
+    monkeypatch.setattr(
+        dalton_network,
+        "get_fake_ip_networks",
+        create_autospec(dalton_network.get_fake_ip_networks, return_value=()),
+    )
     monkeypatch.setattr(inhouse_guard, "_is_fake_ip", lambda _addr: False)
 
     ips1 = await catalog_transport.preflight_catalog_variant_url("https://api.example.test/v1")

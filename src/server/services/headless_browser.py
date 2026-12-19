@@ -138,10 +138,11 @@ async def _is_request_allowed(url: str, workspace_serve_prefix: str | None) -> b
     try:
         await resolve_public_ips(parsed.hostname)
     except EgressBlockedError:
-        # DALTON-HOOK(fake-ip-allow): behind the host's fake-IP proxy every
-        # public name resolves into 198.18.0.0/15, which the check above calls
-        # private; the in-house guard's real-target recheck decides instead,
-        # and the gated fetch that follows dials the rechecked address.
+        # DALTON-HOOK(fake-ip-allow): behind the host's fake-IP proxy a public
+        # name may resolve into a configured fake-IP range (e.g. 28.0.0.0/8 or
+        # 198.18.0.0/15); when the strict check above rejects it, the in-house
+        # guard's real-target recheck decides instead, and the gated fetch that
+        # follows always verifies and dials the rechecked real address.
         from src.utils.guarded_fetch import host_passes_guard
 
         return await host_passes_guard(parsed.hostname)

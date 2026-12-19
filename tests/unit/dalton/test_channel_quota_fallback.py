@@ -1114,6 +1114,60 @@ async def test_mid_turn_web_turn_without_controller_never_switches(
     assert calls == ["claude-opus-5-5-oauth"]
 
 
+@pytest.mark.asyncio
+async def test_mid_turn_stands_alone_persistent_request_never_switches_channel_quota_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.agent.turn import _hosted_persistent
+
+    primary_client = _FakeOAuthClient("claude-opus-5-5-oauth", provider="claude-oauth")
+    acquire_spy = create_autospec(uf.acquire_fallback_candidate_live)
+    controller = uf.ChannelTurnQuotaFallbackController(
+        user_id="user-1",
+        payer_user_id="user-1",
+        platform="feishu",
+        original_model="claude-opus-5-5-oauth",
+        acquire_candidate_fn=acquire_spy,
+    )
+    resolve_spy = create_autospec(controller.resolve_mid_turn_fallback)
+    controller.resolve_mid_turn_fallback = resolve_spy
+    stands_alone_spy = create_autospec(_hosted_persistent, return_value=True)
+
+    mw = ModelResilienceMiddleware(
+        primary_name="claude-opus-5-5-oauth",
+        primary_client=primary_client,
+        fallbacks=[],
+        max_retries=1,
+        initial_delay=0.0,
+        max_delay=0.0,
+        jitter=False,
+        stands_alone=stands_alone_spy,
+        channel_quota_fallback=controller,
+    )
+
+    reset_dt = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(hours=2)
+    calls: list[str] = []
+
+    async def _handler(req: Any) -> Any:
+        calls.append(req.model.model)
+        raise _QuotaRefusalError(
+            "Subscription quota exhausted",
+            status_code=429,
+            refusal=ProviderRefusal("plan_limit", until=reset_dt),
+            expires_at=reset_dt.timestamp(),
+        )
+
+    with pytest.raises(_QuotaRefusalError, match="Subscription quota exhausted"):
+        await mw.awrap_model_call(_FakeModelRequest(primary_client), _handler)
+
+    assert calls == ["claude-opus-5-5-oauth"]
+    stands_alone_spy.assert_called_with(primary_client)
+    assert resolve_spy.await_count == 0
+    assert acquire_spy.await_count == 0
+    assert controller.active_record is None
+    assert controller.active_candidate is None
+
+
 # ---------------------------------------------------------------------------
 # 6. Thread saved model preserved & notice surfaced via finalization / progress
 # ---------------------------------------------------------------------------

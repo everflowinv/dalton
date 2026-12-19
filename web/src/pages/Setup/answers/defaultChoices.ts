@@ -54,7 +54,7 @@ export interface DefaultChoicesInput {
   systemBackground: string | null;
   /** The saved default, which connecting in setup set. */
   preferred: string | null;
-  // DALTON-HOOK(dalton-setup): Dalton mode recommends Neon & Hydrogen without credits or Claude Code
+  // DALTON-HOOK(dalton-setup): Dalton mode recommends Neon & Helium without credits or Claude Code
   dalton?: boolean;
   // DALTON-HOOK(standalone-core): active deployment profile (everflow vs core) for setup fallback
   daltonProfile?: string | null;
@@ -153,8 +153,8 @@ const RULES: Record<ModelsAnswer, {
         ? { primary: input.systemDefault, primaryWhy: 'deployment' } : strongestPick(input, pool);
     },
     background: (input, pool, primary) => {
-      // DALTON-HOOK(dalton-setup): prefer Hydrogen low variant for background in Dalton deployments
-      // DALTON-HOOK(antigravity-series): resolve Hydrogen -low variant via antigravity_series
+      // DALTON-HOOK(dalton-setup): prefer Helium low variant for background in Dalton deployments
+      // DALTON-HOOK(antigravity-series): resolve Helium -low variant via antigravity_series
       if (input.dalton) {
         // DALTON-HOOK(standalone-core): in Core, filter Background candidates to confirmed tool-calling models
         const allowedSlots = filterDaltonCoreSlotModels(
@@ -196,8 +196,8 @@ const RULES: Record<ModelsAnswer, {
     }),
   },
   subscription_or_key: {
-    // DALTON-HOOK(dalton-setup): prefer Neon & Hydrogen series defaults under Dalton
-    // DALTON-HOOK(antigravity-series): resolve Neon & Hydrogen via antigravity_series
+    // DALTON-HOOK(dalton-setup): prefer Neon & Helium series defaults under Dalton
+    // DALTON-HOOK(antigravity-series): resolve Neon & Helium via antigravity_series
     primary: (input, pool) => {
       const daltonPrimary = input.dalton
         ? resolveDaltonSeriesDefaultModel(DALTON_DEFAULT_SERIES, pool, {

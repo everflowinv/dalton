@@ -4871,8 +4871,8 @@ class TestR6SharingAuthGating:
         )
         monkeypatch.setattr(
             creds_mod,
-            "get_team_credential_holder_id",
-            create_autospec(creds_mod.get_team_credential_holder_id, return_value=None),
+            "get_team_credential_owner_id",
+            create_autospec(creds_mod.get_team_credential_owner_id, return_value=None),
         )
         monkeypatch.setattr(
             creds_mod,

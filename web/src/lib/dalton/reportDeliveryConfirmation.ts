@@ -30,6 +30,7 @@ export interface ReportDeliveryPrecheckResponse {
   group_targets: string[];
   non_caller_dm_targets: string[];
   target_labels: Record<string, string>;
+  target_names?: Record<string, string>;
 }
 
 export interface ReportDeliveryConfirmationIssueResponse {

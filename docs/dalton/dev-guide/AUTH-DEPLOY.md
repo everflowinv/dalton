@@ -16,7 +16,7 @@
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase Publishable Key | 用于异步请求 `${SUPABASE_URL}/auth/v1/settings` 校验项目安全配置 |
 | `INTERNAL_SERVICE_TOKEN` | 至少 32 个字符的高熵随机串 | 内部服务自派发与受控脚本通道令牌（为空或 `< 32` 字符时启动报错且所有服务令牌路径一律拒绝） |
 
-管理员与成员在 **设置 → 团队管理 → 成员与权限** 里管理。全新部署指定首位管理员：在 Supabase 后台拿到用户 ID → 运行 `python -m src.dalton.auth.cli grant-admin --user-id <ID>` → 登录（首登后落成管理员；再运行 `python -m src.dalton.auth.cli set-credential-holder --user-id <ID>` 可指定凭据持有人）。
+管理员与成员在 **设置 → 团队管理 → 成员与权限** 里管理。全新部署指定首位管理员：在 Supabase 后台拿到用户 ID → 运行 `python -m src.dalton.auth.cli grant-admin --user-id <ID>` → 登录（首登后成为管理员，随后即可在 **设置 → 团队管理 → 模型与供应商** 中直接配置团队共享模型凭据）。
 
 ### 前端构建/运行环境变量
 | 变量名 | 必填要求 | 说明 |
@@ -56,14 +56,15 @@
 
 ## 5. 团队共用凭据
 
-- **生效条件**：在 **Dalton 多用户登录开启**（`DALTON_AUTH_MODE=supabase` 或 `local`）且数据库 **`dalton_credential_holder` 已指定持有人**时自动生效；关闭多用户登录或未配置持有人时按本人 `user_id` 隔离。
-- **单一凭据持有人**：启用 `team` 共享后，`src/dalton/credentials.py:credential_user_id(user_id)` 从数据库 `dalton_credential_holder` 读取团队凭据持有人，将所有团队成员的模型凭据读写透明解析到该持有人名下。管理员连接模型 OAuth 或填写 BYOK API Key 后，写入持有人名下并立即对全队生效；OAuth 活跃缓存、BYOK 缓存与 Redis OAuth 刷新锁（`oauth:refresh:{holder_id}:{provider}`）均按持有人 ID 计算。
+- **生效条件**：在 **Dalton 多用户登录开启**（`DALTON_AUTH_MODE=supabase` 或 `local`）时自动生效，团队共享模型凭据固定存储在系统账号 `TEAM_CREDENTIAL_OWNER_ID`（`COMPANY_SYSTEM_USER_ID`）名下，无需指定任何人类成员作为持有人；关闭多用户登录时按单人本机账号隔离。
+- **团队与个人分轨存储**：管理员在 **设置 → 团队管理 → 模型与供应商** 中通过 `/api/v1/dalton/team-credentials/*` 管理的团队模型 OAuth 与 BYOK API Key 写入 `TEAM_CREDENTIAL_OWNER_ID` 并对全队生效；各成员名下的个人凭据（含个人自定义端点与 Claude Code setup token）存储在本人 `user_id` 名下。OAuth 活跃缓存、BYOK 缓存与 Redis OAuth 刷新锁均按凭据属主隔离。
 - **共享范围与隔离边界**：
-  - **共享（仅限模型凭据）**：`user_oauth_tokens`（模型 OAuth：Codex / Claude / Antigravity / Grok / Muse 等）、`user_api_keys`（BYOK 密钥、`base_url`，含走 Coding Plan API 密钥订阅计费的智谱 GLM）以及 `users.byok_enabled`（用户资料表中的 `has_api_key` / `has_oauth_token` 统一只看解析后的持有人）。
-  - **仍按本人隔离**：
-    1. **MCP 服务器、插件、Vault 密钥与出网授权（egress grants）**：在上游与交易授权级别（`trading_permissions`）、插件复合外键、egress grant 及各工作区 schema/配置版本号强绑定，共享会导致持有人交易权限越权扩散及跨用户目录/工作区状态冲突，因此保持按人隔离。
-    2. **用户资料与审计**：用户资料、偏好（`user_preferences`）、工作区、线程、记忆、日预算、`dalton_provider_events` 日志与 `dalton_llm_journal.user_id` 均记实际调用者（共享开启时 `usage.credential_user_id` 记录所借用的持有人 ID）。
-- **连接、更新与断开权限（仅管理员可写）**：启用团队共用凭据后，**仅数据库 `dalton_user_roles` 中的管理员（`tier = 'admin'`）可执行任何写操作**——包括连接/重连/轮询/回调模型 OAuth、新增或修改 BYOK API Key 及 `base_url`、切换 `byok_enabled`、断开模型 OAuth 或删除密钥（后端由 `require_credential_write_admin` 与 `require_credential_admin` 在首次写库或写 Redis 前拦截，非管理员返回 `403`，提示 `"团队共用凭据只能由管理员设置"` 或 `"团队共用凭据只能由管理员断开"`；后台自动刷新令牌以持有人身份运行不受此限制）。前端通过 React Query（`queryKeys.dalton.credentialsStatus`）按当前登录用户控制界面入口，团队模型管理面板（**设置 → 团队管理 → 模型与供应商**）仅对 `admin` 显示。
+  - **共享（仅限团队模型凭据）**：`TEAM_CREDENTIAL_OWNER_ID` 名下的 `user_oauth_tokens`（模型 OAuth：Codex / Claude / Antigravity / Grok / Muse 等）、`user_api_keys`（BYOK 密钥、`base_url`，含走 Coding Plan API 密钥订阅计费的智谱 GLM）以及 `users.byok_enabled`；非管理员读取模型可用性时仅返回是否已连接，不暴露邮箱、套餐、到期时间、掩码密钥或端点地址。
+  - **按本人隔离**：
+    1. **Claude Code setup token、个人模型凭据与自定义端点**按操作者本人 `user_id` 读写。
+    2. **MCP 服务器、插件、Vault 密钥与出网授权（egress grants）**：保持按人隔离。
+    3. **用户资料与审计**：用户资料、偏好（`user_preferences`）、工作区、线程、记忆、日预算、`dalton_provider_events` 日志与 `dalton_llm_journal.user_id` 均记实际调用者。
+- **连接、更新与断开权限（仅管理员网页会话可写）**：团队共用凭据路由（`/api/v1/dalton/team-credentials/*`）仅接受通过交互式网页登录且在数据库 `dalton_user_roles` 中 `tier = 'admin'` 的管理员会话（服务令牌与 CLI 令牌返回 `403`），写入与断开时在写事务内通过 `FOR SHARE` 实时复核管理员身份。前端团队模型管理面板（**设置 → 团队管理 → 模型与供应商**）仅对 `admin` 显示。
 
 ## 6. 邀请注册
 

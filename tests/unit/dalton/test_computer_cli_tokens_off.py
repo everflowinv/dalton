@@ -436,6 +436,7 @@ def test_chart_layout_skill_follows_computer_cli_tokens_switch(
         list_skills,
     )
     from src.dalton.capabilities import get_capabilities_payload
+    from tests.unit.packs.deployment import runs
 
     assert not hasattr(dalton_registry, "CLI_TOKEN_GATED_UPSTREAM_SKILLS")
     assert "chart-layout" in dalton_registry._OVERRIDDEN_SKILLS
@@ -447,7 +448,8 @@ def test_chart_layout_skill_follows_computer_cli_tokens_switch(
     assert get_capabilities_payload()["computer_cli_tokens"] is False
 
     _on(monkeypatch)
-    assert "chart-layout" in get_skill_registry()
-    assert get_command_to_skill_map().get("chart-layout") == "chart-layout"
-    assert any(s["name"] == "chart-layout" for s in list_skills())
+    if runs("finance"):
+        assert "chart-layout" in get_skill_registry()
+        assert get_command_to_skill_map().get("chart-layout") == "chart-layout"
+        assert any(s["name"] == "chart-layout" for s in list_skills())
     assert get_capabilities_payload()["computer_cli_tokens"] is True

@@ -110,7 +110,7 @@ from src.dalton import credentials as _cred_mod_orig
 from src.server.database import api_keys as _db_api_keys_orig
 from src.server.database.user import get_user_preferences as _ORIG_GET_USER_PREFERENCES
 
-_ORIG_GET_HOLDER = _cred_mod_orig.get_team_credential_holder_id
+_ORIG_GET_HOLDER = _cred_mod_orig.get_team_credential_owner_id
 _ORIG_GET_USER_API_KEYS = _db_api_keys_orig.get_user_api_keys
 
 
@@ -131,7 +131,7 @@ def _mock_user_prefs(
     )
     monkeypatch.setattr(
         _cred_mod_orig,
-        "get_team_credential_holder_id",
+        "get_team_credential_owner_id",
         create_autospec(_ORIG_GET_HOLDER, return_value=holder_id),
     )
 
@@ -420,7 +420,7 @@ class TestUnifiedEffectiveRoleModelResolution:
         )
 
         # Everflow reads dalton.yaml role defaults rather than preferred_model.
-        assert await mp_mod.resolve_dalton_audit_model("u-ef") == "gemini-4-hydrogen-medium-oauth"
+        assert await mp_mod.resolve_dalton_audit_model("u-ef") == "gemini-helium-medium-oauth"
         assert await assist_mod.resolve_assist_model(role="assist", user_id="u-ef") != "acme-gateway-llm"
 
         # When dalton.yaml has no model configured in Everflow, returns "" (no fallback to preferred_model).

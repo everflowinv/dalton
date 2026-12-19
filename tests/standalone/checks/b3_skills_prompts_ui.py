@@ -93,12 +93,12 @@ BACKEND_CONTAINER_CHECK_SCRIPT = r'''
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import os
 from pathlib import Path
-import shlex
-import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -203,28 +203,42 @@ def check_skills_interception() -> dict[str, Any]:
 
 async def check_managed_skill_prune() -> dict[str, Any]:
     from harness.agent.middleware.skills import dalton_registry
+    from harness.agent.middleware.skills.lock import LOCK_FILE_VERSION
     from harness.core.paths import SandboxLayout
-    from harness.core.sandbox import assets as sandbox_assets
+    from harness.core.sandbox import skill_delivery, skill_sync
     from harness.core.sandbox.runtime import ExecResult
 
     class _TempDirRuntime:
         def __init__(self, root: Path) -> None:
             self.root = root.resolve()
-            self.executed_cmds: list[str] = []
+            self.executed_calls: list[dict[str, Any]] = []
 
-        async def exec(self, cmd: str) -> ExecResult:
-            self.executed_cmds.append(cmd)
-            parts = shlex.split(cmd)
-            if len(parts) == 3 and parts[0] == "rm" and parts[1] == "-rf":
-                target = Path(parts[2]).resolve()
-                if self.root in target.parents and target.exists():
-                    shutil.rmtree(target)
-                    return ExecResult("", "", 0)
-                return ExecResult("", f"refused or missing target: {target}", 1)
-            return ExecResult("", f"unexpected command: {cmd}", 1)
+        async def exec(
+            self,
+            cmd: str,
+            *,
+            env: dict[str, str] | None = None,
+            **_kwargs: Any,
+        ) -> ExecResult:
+            if cmd != skill_sync._COMMAND or not env or skill_sync._ARGS_ENV not in env:
+                return ExecResult("", f"unexpected command: {cmd}", 1)
+            args = json.loads(env[skill_sync._ARGS_ENV])
+            base_path = Path(args["base"]).resolve()
+            if base_path != self.root and self.root not in base_path.parents:
+                return ExecResult("", f"refused base outside temp root: {base_path}", 1)
+            self.executed_calls.append(args)
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", skill_sync._SCRIPT],
+                env={**os.environ, **env},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return ExecResult(proc.stdout, proc.stderr, proc.returncode)
 
     class _TempDirSandbox:
         def __init__(self, work_dir: Path) -> None:
+            self._work_dir = str(work_dir)
             self.layout = SandboxLayout(str(work_dir))
             self.runtime = _TempDirRuntime(work_dir)
 
@@ -240,8 +254,14 @@ async def check_managed_skill_prune() -> dict[str, Any]:
         async def _runtime_call(self, fn: Any, *args: Any, **_kwargs: Any) -> Any:
             return await fn(*args)
 
-        async def _exec_call(self, cmd: str, **_kwargs: Any) -> ExecResult:
-            return await self.runtime.exec(cmd)
+        async def _exec_call(
+            self,
+            cmd: str,
+            *,
+            env: dict[str, str] | None = None,
+            **_kwargs: Any,
+        ) -> ExecResult:
+            return await self.runtime.exec(cmd, env=env)
 
     with tempfile.TemporaryDirectory(prefix="b3-managed-skills-") as tmp_dir:
         work_root = Path(tmp_dir)
@@ -249,27 +269,43 @@ async def check_managed_skill_prune() -> dict[str, Any]:
         skills_dir = Path(sandbox.layout.skills)
         skills_dir.mkdir(parents=True, exist_ok=True)
 
+        skill_md_bytes: dict[str, bytes] = {}
         for name in ("dalton-conventions", "dalton-13f-tracker", "user-custom-skill"):
             sdir = skills_dir / name
             sdir.mkdir(parents=True, exist_ok=True)
-            (sdir / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
+            content = f"# {name}\n".encode("utf-8")
+            (sdir / "SKILL.md").write_bytes(content)
+            skill_md_bytes[name] = content
 
-        local_names = await sandbox_assets._collect_local_skill_names(
+        existing_lock = {
+            "dalton-conventions": {"owner": "platform", "name": "dalton-conventions"},
+            "dalton-13f-tracker": {"owner": "platform", "name": "dalton-13f-tracker"},
+            "user-custom-skill": {"owner": "user", "name": "user-custom-skill"},
+        }
+        (skills_dir / "skills-lock.json").write_text(
+            json.dumps({"version": LOCK_FILE_VERSION, "skills": existing_lock}),
+            encoding="utf-8",
+        )
+
+        local_names = await skill_delivery._collect_local_skill_names(
             [str(dalton_registry.DALTON_SKILLS_DIR)]
         )
         assert "dalton-conventions" in local_names, "dalton-conventions missing from local Core skills"
         assert "dalton-13f-tracker" not in local_names, "dalton-13f-tracker leaked into local Core skills"
 
-        failed = await sandbox_assets._prune_remote_skills(
+        baselines = {
+            "dalton-13f-tracker": {
+                "files": {"SKILL.md": hashlib.sha256(skill_md_bytes["dalton-13f-tracker"]).hexdigest()},
+                "executable": [],
+            }
+        }
+        held = await skill_delivery._prune_remote_skills(
             sandbox,
             local_names,
-            existing_lock={
-                "dalton-conventions": {"owner": "platform", "name": "dalton-conventions"},
-                "dalton-13f-tracker": {"owner": "platform", "name": "dalton-13f-tracker"},
-                "user-custom-skill": {"owner": "user", "name": "user-custom-skill"},
-            },
+            existing_lock=existing_lock,
+            baselines=baselines,
         )
-        assert failed == set(), f"Unexpected prune failures: {failed}"
+        assert held == [], f"Unexpected prune held skills: {held}"
         assert not (skills_dir / "dalton-13f-tracker").exists(), (
             "Disabled platform skill dalton-13f-tracker was not removed from temp skills dir"
         )
@@ -279,9 +315,9 @@ async def check_managed_skill_prune() -> dict[str, Any]:
         assert (skills_dir / "user-custom-skill").is_dir(), (
             "User-installed skill user-custom-skill was unexpectedly removed"
         )
-        cmds = sandbox.runtime.executed_cmds
-        assert len(cmds) == 1 and "dalton-13f-tracker" in cmds[0] and "rm -rf" in cmds[0], (
-            f"Unexpected prune commands: {cmds}"
+        calls = sandbox.runtime.executed_calls
+        assert len(calls) == 1 and calls[0]["mode"] == "prune" and calls[0]["names"] == ["dalton-13f-tracker"], (
+            f"Unexpected prune calls: {calls}"
         )
 
     return {

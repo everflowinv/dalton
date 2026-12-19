@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   diffDailyCapUpdates,
+  diffOptionalCapUpdates,
   isBudgetGateOff,
   isExplicitZeroInput,
   parseOptionalNonNegativeCapInput,
@@ -57,6 +58,7 @@ export function DaltonBudgetCard() {
 
   const [dailyCapInput, setDailyCapInput] = useState('');
   const [notionalDailyCapInput, setNotionalDailyCapInput] = useState('');
+  const [personalApiCapInput, setPersonalApiCapInput] = useState('');
   const [defaultTaskCapInput, setDefaultTaskCapInput] = useState('');
   const [unattendedCashCapInput, setUnattendedCashCapInput] = useState('');
   const [unattendedCashCapDirty, setUnattendedCashCapDirty] = useState(false);
@@ -70,6 +72,7 @@ export function DaltonBudgetCard() {
 
   const dailyCapInputRef = useRef<HTMLInputElement>(null);
   const notionalDailyCapInputRef = useRef<HTMLInputElement>(null);
+  const personalApiCapInputRef = useRef<HTMLInputElement>(null);
   const defaultTaskCapInputRef = useRef<HTMLInputElement>(null);
   const unattendedCashCapInputRef = useRef<HTMLInputElement>(null);
   const wsCapInputRef = useRef<HTMLInputElement>(null);
@@ -93,6 +96,9 @@ export function DaltonBudgetCard() {
     );
     setNotionalDailyCapInput(
       loaded.notional_daily_cap_usd != null ? String(loaded.notional_daily_cap_usd) : '',
+    );
+    setPersonalApiCapInput(
+      loaded.personal_api_daily_cap_usd != null ? String(loaded.personal_api_daily_cap_usd) : '',
     );
     setDefaultTaskCapInput(
       loaded.default_task_cap_usd != null ? String(loaded.default_task_cap_usd) : '',
@@ -140,6 +146,21 @@ export function DaltonBudgetCard() {
         baseline,
       );
     }
+    let personalApiPatch: { personal_api_daily_cap_usd?: number | null } = {};
+    if (isDaltonAuth) {
+      const personalApiParsed = parseOptionalNonNegativeCapInput(
+        personalApiCapInput,
+        personalApiCapInputRef.current?.validity?.badInput,
+      );
+      if (!personalApiParsed.ok) {
+        setBudgetError(t('settings:dalton.budget.errors.invalidCap'));
+        return;
+      }
+      personalApiPatch = diffOptionalCapUpdates<'personal_api_daily_cap_usd'>(
+        { personal_api_daily_cap_usd: personalApiParsed.value },
+        baseline,
+      );
+    }
     if (defaultTaskCapInputRef.current?.validity?.badInput) {
       setBudgetError(t('settings:dalton.budget.errors.invalidTaskCap'));
       return;
@@ -180,6 +201,7 @@ export function DaltonBudgetCard() {
     try {
       const saved = await updateBudget.mutateAsync({
         ...dailyPatch,
+        ...personalApiPatch,
         ...(taskCapChanged ? { default_task_cap_usd: parsedTaskCap } : {}),
         ...(parsedUnattendedCashCap !== undefined
           ? { unattended_cash_daily_cap_usd: parsedUnattendedCashCap }
@@ -251,6 +273,10 @@ export function DaltonBudgetCard() {
     today && today.notional_cap_source !== undefined
       ? today.notional_cap_source
       : (settings?.notional_daily_cap_source ?? null);
+  const personalApiCapCount =
+    today && today.personal_api_daily_cap_usd !== undefined
+      ? today.personal_api_daily_cap_usd
+      : (settings?.personal_api_daily_cap_usd ?? null);
   const dailyCapPlaceholder =
     teamDefaultCap != null
       ? t('settings:dalton.budget.dailyCapPlaceholderTeam', {
@@ -288,7 +314,9 @@ export function DaltonBudgetCard() {
               label={
                 gateEnabled
                   ? t('settings:dalton.budget.gateOnLabel')
-                  : t('settings:dalton.budget.gateOffLabel')
+                  : isSingleUserOss
+                    ? t('settings:dalton.budget.gateOffOssLabel')
+                    : t('settings:dalton.budget.gateOffLabel')
               }
             />
           )}
@@ -309,7 +337,7 @@ export function DaltonBudgetCard() {
       ) : (
         <>
           <DaltonKeyValueGrid
-            columns={2}
+            columns={isDaltonAuth ? 3 : 2}
             items={[
               {
                 testId: 'dalton-budget-cash-today',
@@ -332,6 +360,22 @@ export function DaltonBudgetCard() {
                       })
                     : undefined,
               },
+              ...(isDaltonAuth
+                ? [
+                    {
+                      testId: 'dalton-budget-personal-api-today',
+                      label: t('settings:dalton.budget.personalApiTodayLabel'),
+                      value: `${formatSpendUsd(today?.personal_api_spent_usd ?? 0, locale)} / ${
+                        personalApiCapCount != null
+                          ? formatSpendUsd(personalApiCapCount, locale)
+                          : t('settings:dalton.members.limitUnlimited')
+                      }`,
+                      hint: today?.personal_api_has_unpriced
+                        ? t('settings:dalton.budget.personalUnpricedNote')
+                        : undefined,
+                    },
+                  ]
+                : []),
             ]}
           />
 
@@ -436,6 +480,31 @@ export function DaltonBudgetCard() {
                   )}
                 </div>
               </>
+            )}
+
+            {isDaltonAuth && (
+              <SettingRow
+                id="dalton-budget-personal-api-cap"
+                label={t('settings:dalton.budget.personalApiCapLabel')}
+                description={t('settings:dalton.budget.personalApiCapHint')}
+                htmlFor="dalton-budget-personal-api-cap-input"
+              >
+                <Input
+                  ref={personalApiCapInputRef}
+                  id="dalton-budget-personal-api-cap-input"
+                  data-testid="dalton-budget-personal-api-cap-input"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  placeholder={t('settings:dalton.members.limitUnlimited')}
+                  value={personalApiCapInput}
+                  onChange={(e) => {
+                    setPersonalApiCapInput(e.target.value);
+                    setBudgetSaved(false);
+                  }}
+                  className="w-full md:w-44 h-9 md:h-8 text-xs tabular-nums"
+                />
+              </SettingRow>
             )}
 
             <SettingRow

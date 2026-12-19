@@ -21,13 +21,13 @@ import { EFFORT_ORDER, resolveEffort } from '@/lib/modelTuning';
 export const DALTON_DEFAULT_SERIES = 'antigravity-oauth:gemini-4-neon';
 
 /** Recommended background series for Dalton onboarding. */
-export const DALTON_BACKGROUND_SERIES = 'antigravity-oauth:gemini-4-hydrogen';
+export const DALTON_BACKGROUND_SERIES = 'antigravity-oauth:gemini-helium';
 
 /** Fallback primary model key when antigravity_series catalog metadata is unavailable. */
 export const DALTON_DEFAULT_MODEL = 'gemini-4-neon-high-oauth';
 
 /** Recommended background model for Dalton deployments (background slot runs at fixed low effort). */
-export const DALTON_BACKGROUND_MODEL = 'gemini-4-hydrogen-low-oauth';
+export const DALTON_BACKGROUND_MODEL = 'gemini-helium-low-oauth';
 
 export interface DaltonCandidateEntry {
   /** Preferred model key for this slot. */
@@ -246,7 +246,7 @@ export async function probeDaltonCustomProviderModels(
   }
   if (modelIds.length === 0) return null;
   try {
-    const res = await testApiKey(provider, apiKey, baseUrl, modelIds[0], modelIds);
+    const res = await testApiKey(provider, apiKey, baseUrl, modelIds[0], modelIds, 'personal');
     return typeof res?.tool_calling_hint === 'string' && res.tool_calling_hint
       ? res.tool_calling_hint
       : null;

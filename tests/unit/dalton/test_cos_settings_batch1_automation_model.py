@@ -13,7 +13,10 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException, Request
+from langchain_core.language_models.chat_models import BaseChatModel
 from psycopg import AsyncConnection, AsyncCursor
+
+from harness.config.agent import AgentConfig, LLMConfig
 
 from src.dalton.app import router as dalton_router
 from src.dalton.autonomy import schedule as schedule_mod
@@ -3183,18 +3186,23 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         resolve_seen.append(
             (model_name, bool(kw.get("ignore_custom_models", False)), kw.get("reasoning_effort"))
         )
-        return SimpleNamespace(
-            llm=SimpleNamespace(name=model_name, fallback=[]),
-            llm_client=object(),
-            credential_source=None,
-            claude_code=False,
-            claude_code_admitted=None,
-            disabled_skills=set(),
-            withheld_skills=set(),
-            user_skills=[],
-            user_skill_dir=None,
-            skill_command_overrides={},
-        )
+        cfg = create_autospec(AgentConfig, instance=True)
+        llm_cfg = create_autospec(LLMConfig, instance=True)
+        llm_cfg.name = model_name
+        llm_cfg.fallback = []
+        cfg.llm = llm_cfg
+        client = create_autospec(BaseChatModel, instance=True)
+        client.metadata = {}
+        cfg.llm_client = client
+        cfg.credential_source = None
+        cfg.claude_code = False
+        cfg.claude_code_admitted = None
+        cfg.disabled_skills = set()
+        cfg.withheld_skills = set()
+        cfg.user_skills = []
+        cfg.user_skill_dir = None
+        cfg.skill_command_overrides = {}
+        return cfg
 
     monkeypatch.setattr(
         llm_config_mod,

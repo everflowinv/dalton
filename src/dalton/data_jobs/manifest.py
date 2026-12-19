@@ -90,6 +90,24 @@ class OutboxContractDecl(BaseModel):
     items_need_text_and_media: bool = False
 
 
+class MailAttachmentsDecl(BaseModel):
+    """Read-only mail attachment prefetch spec declared on a data task."""
+
+    subject_contains: str = Field(min_length=1)
+    filename_suffix: str = Field(min_length=1)
+    since_days: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _strip_non_empty(self) -> MailAttachmentsDecl:
+        self.subject_contains = self.subject_contains.strip()
+        self.filename_suffix = self.filename_suffix.strip()
+        if not self.subject_contains:
+            raise ValueError("subject_contains must not be blank")
+        if not self.filename_suffix:
+            raise ValueError("filename_suffix must not be blank")
+        return self
+
+
 class DataTaskManifestEntry(BaseModel):
     """Single deterministic data task definition loaded from ``manifest.yaml``."""
 
@@ -144,6 +162,8 @@ class DataTaskManifestEntry(BaseModel):
     # Payload contract checked at delivery-plan build time (reads the deployed manifest;
     # deploys update manifest and code together and restart the process).
     outbox_contract: OutboxContractDecl | None = None
+    # Read-only mail attachments prefetched into ``$DALTON_RUN_DIR/mail/`` before host dispatch.
+    mail_attachments: MailAttachmentsDecl | None = None
     enabled: bool = False
 
     @model_validator(mode="before")

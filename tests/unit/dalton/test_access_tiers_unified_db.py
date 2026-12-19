@@ -440,7 +440,6 @@ def _wire_fake_db(monkeypatch: pytest.MonkeyPatch, db: UnifiedFakeDB) -> None:
 def _reset_caches(monkeypatch: pytest.MonkeyPatch):
     settings_mod.get_dalton_config.cache_clear()
     access_tiers_mod.reset_access_tier_caches_for_test()
-    cred_mod.reset_credential_caches_for_test()
     invites_mod.invalidate_team_members_cache()
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
@@ -451,7 +450,6 @@ def _reset_caches(monkeypatch: pytest.MonkeyPatch):
     yield
     settings_mod.get_dalton_config.cache_clear()
     access_tiers_mod.reset_access_tier_caches_for_test()
-    cred_mod.reset_credential_caches_for_test()
     invites_mod.invalidate_team_members_cache()
 
 
@@ -591,7 +589,7 @@ async def test_startup_seals_import_and_subsequent_reads_ignore_env(
     assert await access_tiers_mod.get_user_tier(INTERNAL_ID) == "internal"
     assert await access_tiers_mod.get_user_tier(OUTSIDER_ID) == "external"
     assert await access_tiers_mod.get_primary_admin_user_id() == PM0_ID
-    assert await cred_mod.get_team_credential_holder_id_async() == PM0_ID
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
 
 
 @pytest.mark.asyncio
@@ -809,8 +807,8 @@ async def test_lkg_survives_db_outage_and_broadcast_never_clears_lkg(
     db.import_state = {"singleton_id": 1, "roles_sealed": True, "holder_sealed": True}
     _wire_fake_db(monkeypatch, db)
 
-    # Warm up LKG
-    assert await cred_mod.get_team_credential_holder_id_async() == PM0_ID
+    # Warm up LKG (team credential owner is fixed to TEAM_CREDENTIAL_OWNER_ID in Step 2a)
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert await access_tiers_mod.get_primary_admin_user_id() == PM0_ID
 
     # Broadcast invalidation MUST NOT clear LKG
@@ -818,7 +816,7 @@ async def test_lkg_survives_db_outage_and_broadcast_never_clears_lkg(
 
     # Simulate DB outage: reads fall back to LKG instead of failing
     db.fail_queries = True
-    assert await cred_mod.get_team_credential_holder_id_async() == PM0_ID
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert await access_tiers_mod.get_primary_admin_user_id() == PM0_ID
     assert await access_tiers_mod.get_primary_admin_user_id_strict() == PM0_ID
 
@@ -836,20 +834,19 @@ async def test_cold_start_outage_returns_503_for_credentials_and_200_for_users_m
     db.users = {INTERNAL_ID: {"user_id": INTERNAL_ID, "email": "internal@example.com"}}
     _wire_fake_db(monkeypatch, db)
 
-    # Cold start: sync holder read fails with 503 and no LKG exists
-    sync_holder_spy = create_autospec(
-        cred_mod._fetch_local_holder_id_sync,
+    # Cold start: write-side admin role check fails closed with 503 while fixed team owner needs no DB lookup
+    sync_admin_spy = create_autospec(
+        cred_mod._fetch_local_is_admin_sync,
         side_effect=HTTPException(status_code=503, detail="db down"),
     )
-    monkeypatch.setattr(cred_mod, "_fetch_local_holder_id_sync", sync_holder_spy)
+    monkeypatch.setattr(cred_mod, "_fetch_local_is_admin_sync", sync_admin_spy)
 
-    # 1. Credential-dependent callers receive HTTP 503
+    # 1. Credential write guard receives HTTP 503; read-side team owner is fixed to TEAM_CREDENTIAL_OWNER_ID
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
+    assert cred_mod.credential_user_id(INTERNAL_ID) == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     with pytest.raises(HTTPException) as exc_503:
-        cred_mod.get_team_credential_holder_id()
+        cred_mod.require_credential_write_admin(INTERNAL_ID)
     assert exc_503.value.status_code == 503
-    with pytest.raises(HTTPException) as exc_cred_503:
-        cred_mod.credential_user_id(INTERNAL_ID)
-    assert exc_cred_503.value.status_code == 503
 
     # 2. Primary admin cold start: non-strict returns None, strict propagates
     db.fail_queries = True
@@ -858,8 +855,8 @@ async def test_cold_start_outage_returns_503_for_credentials_and_200_for_users_m
         await access_tiers_mod.get_primary_admin_user_id_strict()
     db.fail_queries = False
 
-    # 3. /users/me profile read uses async try_resolve_credential_holder_id_async (never sync connect on event loop)
-    sync_holder_spy.reset_mock()
+    # 3. /users/me profile read resolves fixed team owner with zero sync DB calls
+    sync_admin_spy.reset_mock()
     orig_get_holder = roles_mod.get_credential_holder_id
     monkeypatch.setattr(
         roles_mod,
@@ -869,29 +866,28 @@ async def test_cold_start_outage_returns_503_for_credentials_and_200_for_users_m
             side_effect=RuntimeError("async holder lookup failed"),
         ),
     )
-    resolved_uid, unavailable = await cred_mod.try_resolve_credential_holder_id_async(INTERNAL_ID)
-    assert resolved_uid == INTERNAL_ID
-    assert unavailable is True
-    sync_holder_spy.assert_not_called()
+    resolved_uid = cred_mod.credential_user_id(INTERNAL_ID)
+    assert resolved_uid == cred_mod.TEAM_CREDENTIAL_OWNER_ID
+    sync_admin_spy.assert_not_called()
 
     res = await user_db.get_user_with_preferences(INTERNAL_ID)
     assert res is not None
     assert res["user"]["user_id"] == INTERNAL_ID
-    assert res["user"]["credential_status_unavailable"] is True
+    assert not res["user"].get("credential_status_unavailable")
     user_model = UserResponse.model_validate(res["user"])
-    assert user_model.credential_status_unavailable is True
-    sync_holder_spy.assert_not_called()
+    assert user_model.credential_status_unavailable is False
+    sync_admin_spy.assert_not_called()
 
-    # 4. Once LKG is warmed via async lookup, transient async failure falls back to LKG cleanly
+    # 4. Fixed team owner stays available during DB outage with zero sync DB calls
     monkeypatch.setattr(roles_mod, "get_credential_holder_id", orig_get_holder)
     _wire_fake_db(monkeypatch, db)
     db.holder = {"singleton_id": 1, "holder_user_id": PM0_ID, "updated_by": "env_import"}
-    sync_holder_spy.reset_mock()
-    monkeypatch.setattr(cred_mod, "_fetch_local_holder_id_sync", sync_holder_spy)
-    assert await cred_mod.try_resolve_credential_holder_id_async(INTERNAL_ID) == (PM0_ID, False)
+    sync_admin_spy.reset_mock()
+    monkeypatch.setattr(cred_mod, "_fetch_local_is_admin_sync", sync_admin_spy)
+    assert cred_mod.credential_user_id(INTERNAL_ID) == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     db.fail_queries = True
-    assert await cred_mod.try_resolve_credential_holder_id_async(INTERNAL_ID) == (PM0_ID, False)
-    sync_holder_spy.assert_not_called()
+    assert cred_mod.credential_user_id(INTERNAL_ID) == cred_mod.TEAM_CREDENTIAL_OWNER_ID
+    sync_admin_spy.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -906,12 +902,13 @@ async def test_unsealed_holder_ignores_env_and_reads_db_only(
     db.import_state = {"singleton_id": 1, "roles_sealed": True, "holder_sealed": False}
     _wire_fake_db(monkeypatch, db)
 
-    # Even if holder_sealed=FALSE and dalton_credential_holder is empty, env is never consulted
-    assert await cred_mod.get_team_credential_holder_id_async() is None
+    # Even if holder_sealed=FALSE and dalton_credential_holder is empty, env is never consulted:
+    # team credential owner is fixed to TEAM_CREDENTIAL_OWNER_ID and primary admin stays None.
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert await access_tiers_mod.get_primary_admin_user_id() is None
 
     db.import_state["holder_sealed"] = True
-    assert await cred_mod.get_team_credential_holder_id_async() is None
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert await access_tiers_mod.get_primary_admin_user_id() is None
 
 
@@ -1380,7 +1377,6 @@ async def test_arbitrary_env_vars_do_not_affect_tiers_or_credential_holder(
     monkeypatch.delenv("DALTON_ALLOWED_EMAILS", raising=False)
     settings_mod.get_dalton_config.cache_clear()
     access_tiers_mod.reset_access_tier_caches_for_test()
-    cred_mod.reset_credential_caches_for_test()
 
     baseline = (
         await access_tiers_mod.get_user_tier(PM0_ID),
@@ -1388,16 +1384,22 @@ async def test_arbitrary_env_vars_do_not_affect_tiers_or_credential_holder(
         await access_tiers_mod.get_user_tier(OUTSIDER_ID),
         await access_tiers_mod.classify_owner_tier(OUTSIDER_ID),
         await access_tiers_mod.get_primary_admin_user_id(),
-        await cred_mod.get_team_credential_holder_id_async(),
+        cred_mod.get_team_credential_owner_id(),
     )
-    assert baseline == ("admin", "internal", "external", "external", PM0_ID, PM0_ID)
+    assert baseline == (
+        "admin",
+        "internal",
+        "external",
+        "external",
+        PM0_ID,
+        cred_mod.TEAM_CREDENTIAL_OWNER_ID,
+    )
 
     # Set both removed env vars to arbitrary values -> results stay identical
     monkeypatch.setenv("DALTON_PM_USER_IDS", f"{OUTSIDER_ID},{UNSEEN_PM0_ID}")
     monkeypatch.setenv("DALTON_ALLOWED_EMAILS", "outsider@other.example.com,anyone@evil.test")
     settings_mod.get_dalton_config.cache_clear()
     access_tiers_mod.reset_access_tier_caches_for_test()
-    cred_mod.reset_credential_caches_for_test()
 
     after_env = (
         await access_tiers_mod.get_user_tier(PM0_ID),
@@ -1405,6 +1407,6 @@ async def test_arbitrary_env_vars_do_not_affect_tiers_or_credential_holder(
         await access_tiers_mod.get_user_tier(OUTSIDER_ID),
         await access_tiers_mod.classify_owner_tier(OUTSIDER_ID),
         await access_tiers_mod.get_primary_admin_user_id(),
-        await cred_mod.get_team_credential_holder_id_async(),
+        cred_mod.get_team_credential_owner_id(),
     )
     assert after_env == baseline

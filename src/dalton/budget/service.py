@@ -162,7 +162,7 @@ def _call_pricing_failed(call: dict[str, Any], token_usage: dict[str, Any]) -> b
 
 
 def compute_subscription_notional_usd(token_usage_rows: list[dict[str, Any]]) -> Decimal:
-    """Estimate nominal USD consumed today by subscription (`pricing_type=='subscription'`) and OAuth models."""
+    """Estimate nominal USD consumed today by team subscription (`pricing_type=='subscription'`) and OAuth models."""
     idx = _notional_price_index()
     total = Decimal("0")
     for row in token_usage_rows:
@@ -173,6 +173,8 @@ def compute_subscription_notional_usd(token_usage_rows: list[dict[str, Any]]) ->
         if isinstance(per_call, list) and per_call:
             for c in per_call:
                 if not isinstance(c, dict):
+                    continue
+                if str(c.get("credential_scope") or "team").strip().lower() != "team":
                     continue
                 if _call_pricing_failed(c, tu):
                     continue
@@ -346,6 +348,8 @@ def compute_provider_breakdown(
             for c in per_call:
                 if not isinstance(c, dict):
                     continue
+                if str(c.get("credential_scope") or "team").strip().lower() != "team":
+                    continue
                 m_name = str(c.get("model_name") or "unknown")
                 b_type = str(c.get("billing_type") or "platform")
                 stamped_id = c.get("pricing_model_id")
@@ -406,6 +410,8 @@ def compute_provider_breakdown(
 
     for j in journal_rows or []:
         if not isinstance(j, dict):
+            continue
+        if str(j.get("credential_scope") or "team").strip().lower() != "team":
             continue
         cash_val = Decimal(str(j.get("cash_usd") or "0"))
         notional_val = Decimal(str(j.get("notional_usd") or "0"))
@@ -478,6 +484,58 @@ def compute_provider_breakdown(
             entry["pricing_failed_models"] = list(vals["pricing_failed_models"])
         out[prov] = entry
     return out
+
+
+def compute_personal_api_spend_from_rows(
+    token_usage_rows: list[dict[str, Any]],
+    journal_rows: list[dict[str, Any]] | None = None,
+    *,
+    user_id: str | None = None,
+) -> tuple[Decimal, bool]:
+    """Summarize priced personal BYOK USD spend and whether any unpriced personal BYOK call occurred.
+
+    Reuses ``client_identity.split_per_call_cash_and_personal_usd_exact`` and
+    ``is_unpriced_call_marker`` so Python aggregation matches SQL ``dalton_personal_api_usd``
+    at full Decimal precision (rounding happens only at display time).
+    """
+    from src.dalton.llm.client_identity import (
+        is_unpriced_call_marker,
+        split_per_call_cash_and_personal_usd_exact,
+    )
+
+    total = Decimal("0")
+    has_unpriced = False
+
+    for row in token_usage_rows:
+        tu = row.get("token_usage")
+        if not isinstance(tu, dict):
+            continue
+        per_call = tu.get("per_call_costs")
+        if not isinstance(per_call, list):
+            continue
+        _, row_personal, row_unpriced = split_per_call_cash_and_personal_usd_exact(per_call)
+        total += row_personal
+        if row_unpriced:
+            has_unpriced = True
+
+    for j in journal_rows or []:
+        if not isinstance(j, dict):
+            continue
+        if user_id is not None and j.get("user_id") != user_id:
+            continue
+        if str(j.get("billing_type") or "").strip().lower() != "byok":
+            continue
+        if str(j.get("credential_scope") or "team").strip().lower() != "personal":
+            continue
+        j_usage = j.get("usage") if isinstance(j.get("usage"), dict) else {}
+        if is_unpriced_call_marker(j_usage) or is_pricing_failed_journal_row(j):
+            has_unpriced = True
+            continue
+        cash_val = Decimal(str(j.get("cash_usd") or "0"))
+        if j.get("state") in ("done", "indeterminate") or cash_val > Decimal("0"):
+            total += cash_val
+
+    return total, has_unpriced
 
 
 def default_unattended_cash_daily_cap_usd(user_id: str) -> Decimal:
@@ -622,6 +680,11 @@ async def resolve_user_budget_config(
         if row is not None and row.get("notional_daily_cap_usd") is not None
         else None
     )
+    personal_api_daily_cap: Decimal | None = (
+        Decimal(str(row["personal_api_daily_cap_usd"]))
+        if row is not None and row.get("personal_api_daily_cap_usd") is not None
+        else None
+    )
     team_default_daily_cap: Decimal | None = None
     if personal_daily_cap is None or include_team_default:
         team_default_daily_cap = await read_team_new_member_daily_cap(conn)
@@ -661,6 +724,7 @@ async def resolve_user_budget_config(
         "user_id": user_id,
         "daily_cap_usd": daily_cap if daily_cap is not None else Decimal("0"),
         "personal_daily_cap_usd": personal_daily_cap,
+        "personal_api_daily_cap_usd": personal_api_daily_cap,
         "notional_daily_cap_usd": notional_daily_cap,
         "personal_notional_daily_cap_usd": personal_notional_daily_cap,
         "team_default_notional_daily_cap_usd": team_default_notional_daily_cap,
@@ -732,6 +796,7 @@ async def reconcile_and_summarize_day(
             Decimal(str(j.get("notional_usd") or "0"))
             for j in journal_rows
             if isinstance(j, dict)
+            and str(j.get("credential_scope") or "team").strip().lower() == "team"
             and not is_pricing_failed_journal_row(j)
             and j.get("user_id") == user_id
             and (
@@ -743,9 +808,16 @@ async def reconcile_and_summarize_day(
     )
     sub_notional_usd = compute_subscription_notional_usd(tu_rows) + journal_notional_usd
     by_provider = compute_provider_breakdown(tu_rows, journal_rows)
+    personal_api_spent_usd, personal_api_has_unpriced = compute_personal_api_spend_from_rows(
+        tu_rows, journal_rows, user_id=user_id
+    )
 
     journal_unknown_usage_rows = [
-        j for j in journal_rows if isinstance(j, dict) and count_unknown_usage_in_row(j) > 0
+        j
+        for j in journal_rows
+        if isinstance(j, dict)
+        and str(j.get("credential_scope") or "team").strip().lower() == "team"
+        and count_unknown_usage_in_row(j) > 0
     ]
     journal_unknown_usage_count = sum(
         count_unknown_usage_in_row(j) for j in journal_unknown_usage_rows
@@ -820,6 +892,12 @@ async def reconcile_and_summarize_day(
     unattended_cash_remaining_usd = max(
         Decimal("0"), unattended_cash_cap_usd - unattended_fallback_spent_usd
     )
+    personal_api_daily_cap_usd: Decimal | None = cfg.get("personal_api_daily_cap_usd")
+    personal_api_remaining_usd: Decimal | None = (
+        max(Decimal("0"), personal_api_daily_cap_usd - personal_api_spent_usd)
+        if personal_api_daily_cap_usd is not None
+        else None
+    )
 
     return {
         "day": b_day.isoformat(),
@@ -827,6 +905,18 @@ async def reconcile_and_summarize_day(
         "configured": cfg["configured"],
         "budget_gate_enabled": bool(is_dalton_budget_gate_enabled()),
         "cap_usd": float(cap_usd),
+        "personal_api_daily_cap_usd": (
+            float(personal_api_daily_cap_usd)
+            if personal_api_daily_cap_usd is not None
+            else None
+        ),
+        "personal_api_spent_usd": float(personal_api_spent_usd),
+        "personal_api_remaining_usd": (
+            float(personal_api_remaining_usd)
+            if personal_api_remaining_usd is not None
+            else None
+        ),
+        "personal_api_has_unpriced": personal_api_has_unpriced,
         "notional_cap_usd": (
             float(notional_cap_usd) if notional_cap_usd is not None else None
         ),
@@ -868,6 +958,9 @@ async def reconcile_and_summarize_day(
             "journal_cash_usd": journal_cash_usd,
             "spent_usd": spent_usd,
             "remaining_usd": remaining_usd,
+            "personal_api_daily_cap_usd": personal_api_daily_cap_usd,
+            "personal_api_spent_usd": personal_api_spent_usd,
+            "personal_api_remaining_usd": personal_api_remaining_usd,
         },
     }
 
@@ -1058,6 +1151,11 @@ async def get_budget_settings(
         )
         out: dict[str, Any] = {
             "daily_cap_usd": personal_daily_cap,
+            "personal_api_daily_cap_usd": (
+                float(cfg["personal_api_daily_cap_usd"])
+                if cfg.get("personal_api_daily_cap_usd") is not None
+                else None
+            ),
             "notional_daily_cap_usd": notional_daily_cap,
             "team_default_notional_daily_cap_usd": team_default_notional_float,
             "notional_daily_cap_source": cfg.get("notional_daily_cap_source"),
@@ -1111,6 +1209,7 @@ async def save_budget_settings(
     user_id: str,
     *,
     daily_cap_usd: Any = _UNSET,
+    personal_api_daily_cap_usd: Any = _UNSET,
     notional_daily_cap_usd: Any = _UNSET,
     default_task_cap_usd: Any = _UNSET,
     unattended_cash_daily_cap_usd: Any = _UNSET,
@@ -1129,6 +1228,9 @@ async def save_budget_settings(
     from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
 
     cap_arg = normalize_daily_cap_usd(daily_cap_usd, field_name="daily_cap_usd")
+    personal_api_cap_arg = normalize_daily_cap_usd(
+        personal_api_daily_cap_usd, field_name="personal_api_daily_cap_usd"
+    )
     notional_arg = normalize_daily_cap_usd(
         notional_daily_cap_usd, field_name="notional_daily_cap_usd"
     )
@@ -1168,6 +1270,7 @@ async def save_budget_settings(
         or internal_notional_arg is not _UNSET
         or external_notional_arg is not _UNSET
         or cap_arg is not _UNSET
+        or personal_api_cap_arg is not _UNSET
         or notional_arg is not _UNSET
         or task_dec is not _UNSET
         or ucash_arg is not _UNSET
@@ -1190,6 +1293,7 @@ async def save_budget_settings(
                     )
                 if (
                     cap_arg is not _UNSET
+                    or personal_api_cap_arg is not _UNSET
                     or notional_arg is not _UNSET
                     or task_dec is not _UNSET
                     or ucash_arg is not _UNSET
@@ -1203,6 +1307,7 @@ async def save_budget_settings(
                         task_dec,
                         unattended_cash_daily_cap_usd=ucash_arg,
                         notional_daily_cap_usd=notional_arg,
+                        personal_api_daily_cap_usd=personal_api_cap_arg,
                         conn=conn,
                     )
                 if company_ucash_arg is not _UNSET:

@@ -69,23 +69,33 @@ def _issue(quote: str, issue_type: str = "negation_defensive") -> dict[str, str]
 
 @pytest.fixture(autouse=True)
 def _config(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _verify(
-        workspace_id: str,
-        user_id: str,
-        need: str | None = None,
-        channel: str | None = None,
-    ) -> dict[str, Any]:
-        return {}
+    from src.dalton.auth import verify_workspace_access as real_verify_workspace_access
+    from src.dalton.llm.model_prefs import (
+        resolve_dalton_audit_fallback_models as real_resolve_fallbacks,
+        resolve_dalton_audit_timeout_s as real_resolve_timeout,
+        resolve_dalton_language_model as real_resolve_language_model,
+    )
 
-    monkeypatch.setattr(language_mod, "verify_workspace_access", _verify)
-    async def _model(user_id: str | None = None) -> str:
-        return "test-lang-model"
-
-    async def _timeout(user_id: str | None = None) -> float:
-        return 60.0
-
-    monkeypatch.setattr(language_mod, "resolve_dalton_language_model", _model)
-    monkeypatch.setattr(language_mod, "resolve_dalton_audit_timeout_s", _timeout)
+    monkeypatch.setattr(
+        language_mod,
+        "verify_workspace_access",
+        create_autospec(real_verify_workspace_access, return_value={}),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_language_model",
+        create_autospec(real_resolve_language_model, return_value="test-lang-model"),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_audit_fallback_models",
+        create_autospec(real_resolve_fallbacks, return_value=[]),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_audit_timeout_s",
+        create_autospec(real_resolve_timeout, return_value=60.0),
+    )
 
 
 async def _run_round(
@@ -826,4 +836,167 @@ async def test_normal_path_preserves_record_content_and_reads_draft_twice(
     assert doc["rounds"][0]["round"] == 1
     assert doc["rounds"][0]["draft_sha256"] == expected_sha
     assert doc["rounds"][0]["issues"] == [issue]
+
+
+@pytest.mark.asyncio
+async def test_primary_quota_error_switches_to_audit_fallback_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.llm import assist as assist_mod
+    from src.dalton.llm import unattended_fallback as uf_mod
+    from src.dalton.llm.complete import DaltonCompleteResult, dalton_complete
+    from src.dalton.llm.model_prefs import (
+        resolve_dalton_audit_fallback_models as real_resolve_fallbacks,
+        resolve_dalton_language_model as real_resolve_language_model,
+    )
+
+    primary = "primary-lang-oauth"
+    fallback = "fallback-audit-oauth"
+    called_models: list[str] = []
+
+    async def _primary(user_id: str | None = None) -> str:
+        return primary
+
+    async def _fallbacks(user_id: str | None = None) -> list[str]:
+        return [fallback]
+
+    async def _complete(**kwargs: Any) -> DaltonCompleteResult:
+        req_model = str(kwargs.get("request_model") or "")
+        called_models.append(req_model)
+        if req_model == primary:
+            return DaltonCompleteResult(
+                ok=False,
+                status="failed",
+                error="429 Individual quota reached",
+                error_kind="http_429",
+                model=primary,
+                quota_or_auth_trigger=True,
+            )
+        return DaltonCompleteResult(
+            ok=True,
+            status="done",
+            data={"issues": []},
+            text='{"issues": []}',
+            model=req_model,
+        )
+
+    monkeypatch.setattr(
+        uf_mod,
+        "is_subscription_whitelist_active",
+        create_autospec(uf_mod.is_subscription_whitelist_active, return_value=False),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_language_model",
+        create_autospec(real_resolve_language_model, side_effect=_primary),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_audit_fallback_models",
+        create_autospec(real_resolve_fallbacks, side_effect=_fallbacks),
+    )
+    monkeypatch.setattr(
+        assist_mod,
+        "dalton_complete",
+        create_autospec(dalton_complete, side_effect=_complete),
+    )
+
+    files = {DRAFT: DRAFT_TEXT}
+    res = await run_check_language(
+        workspace_id="ws-1",
+        draft_path=DRAFT,
+        round=1,
+        backend=_backend(files),
+        user_id="user-1",
+    )
+
+    assert res["ok"] is True
+    assert called_models == [primary, fallback]
+    assert res["model"] == fallback
+    assert res["models_used"] == [fallback]
+    doc = json.loads(files[f"{DRAFT}.language.json"])
+    assert doc["rounds"][0]["model"] == fallback
+    assert doc["rounds"][0]["models_used"] == [fallback]
+    assert f"- 审查模型：{fallback}" in files[f"{DRAFT}.language.md"]
+    assert primary not in files[f"{DRAFT}.language.md"]
+
+
+@pytest.mark.asyncio
+async def test_partial_chunk_fallback_records_majority_model_and_models_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.llm import assist as assist_mod
+    from src.dalton.llm import unattended_fallback as uf_mod
+    from src.dalton.llm.complete import DaltonCompleteResult, dalton_complete
+    from src.dalton.llm.model_prefs import (
+        resolve_dalton_audit_fallback_models as real_resolve_fallbacks,
+        resolve_dalton_language_model as real_resolve_language_model,
+    )
+
+    primary = "primary-lang-oauth"
+    fallback = "fallback-audit-oauth"
+    multi_section_draft = (
+        "# Section A\n\n第一段正文。\n\n"
+        "## Section B\n\n第二段正文。\n\n"
+        "## Section C\n\n第三段正文。\n"
+    )
+
+    async def _complete(**kwargs: Any) -> DaltonCompleteResult:
+        req_model = str(kwargs.get("request_model") or "")
+        payload = json.loads(str(kwargs.get("user_prompt") or "{}"))
+        section = payload.get("section")
+        if req_model == primary and section in {"Section B", "Section C"}:
+            return DaltonCompleteResult(
+                ok=False,
+                status="failed",
+                error="429 Individual quota reached",
+                error_kind="http_429",
+                model=primary,
+                quota_or_auth_trigger=True,
+            )
+        return DaltonCompleteResult(
+            ok=True,
+            status="done",
+            data={"issues": []},
+            text='{"issues": []}',
+            model=req_model,
+        )
+
+    monkeypatch.setattr(
+        uf_mod,
+        "is_subscription_whitelist_active",
+        create_autospec(uf_mod.is_subscription_whitelist_active, return_value=False),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_language_model",
+        create_autospec(real_resolve_language_model, return_value=primary),
+    )
+    monkeypatch.setattr(
+        language_mod,
+        "resolve_dalton_audit_fallback_models",
+        create_autospec(real_resolve_fallbacks, return_value=[fallback]),
+    )
+    monkeypatch.setattr(
+        assist_mod,
+        "dalton_complete",
+        create_autospec(dalton_complete, side_effect=_complete),
+    )
+
+    files = {DRAFT: multi_section_draft}
+    res = await run_check_language(
+        workspace_id="ws-1",
+        draft_path=DRAFT,
+        round=1,
+        backend=_backend(files),
+        user_id="user-1",
+    )
+
+    assert res["ok"] is True
+    assert res["model"] == fallback
+    assert res["models_used"] == [primary, fallback]
+    doc = json.loads(files[f"{DRAFT}.language.json"])
+    assert doc["rounds"][0]["model"] == fallback
+    assert doc["rounds"][0]["models_used"] == [primary, fallback]
+    assert f"- 审查模型：{primary}、{fallback}" in files[f"{DRAFT}.language.md"]
 

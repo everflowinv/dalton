@@ -28,7 +28,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from harness.core.sandbox import assets as sandbox_assets_mod
+from harness.core.sandbox import skill_delivery as skill_delivery_mod
 from harness.core.sandbox import sandbox as ptc_sandbox_mod
 from harness.core.sandbox.runtime import (
     ExecResult,
@@ -309,22 +309,29 @@ class TestSkillCapabilityInterceptionAndPrune:
             "user-custom-skill": {"owner": "user", "name": "user-custom-skill"},
         }
 
-        local_names = await sandbox_assets_mod._collect_local_skill_names(
+        import json as _json
+
+        from harness.core.sandbox import skill_sync as skill_sync_mod
+
+        local_names = await skill_delivery_mod._collect_local_skill_names(
             [str(dalton_reg_mod.DALTON_SKILLS_DIR)]
         )
         assert "dalton-conventions" in local_names
         assert "dalton-13f-tracker" not in local_names
         assert "dalton-market-digest" not in local_names
 
-        await sandbox_assets_mod._prune_remote_skills(
+        mock_runtime.exec.return_value = ExecResult(
+            _json.dumps({"status": "ok", "removed": ["dalton-13f-tracker", "dalton-market-digest"], "held": [], "kept": 0}),
+            "",
+            0,
+        )
+        await skill_delivery_mod._prune_remote_skills(
             sandbox, local_names, existing_lock=lock
         )
-        removed_cmds = [call.args[0] for call in mock_runtime.exec.call_args_list]
-        assert len(removed_cmds) == 2
-        assert any("dalton-13f-tracker" in c and "rm -rf" in c for c in removed_cmds)
-        assert any("dalton-market-digest" in c and "rm -rf" in c for c in removed_cmds)
-        assert all("dalton-conventions" not in c for c in removed_cmds)
-        assert all("user-custom-skill" not in c for c in removed_cmds)
+        assert mock_runtime.exec.call_count == 1
+        prune_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod._ARGS_ENV])
+        assert prune_args["mode"] == "prune"
+        assert prune_args["names"] == ["dalton-13f-tracker", "dalton-market-digest"]
 
         # Case 2: Lock absent/unreadable (None) -> preserves ALL dirs (never guesses ownership by name)
         mock_runtime.exec.reset_mock()
@@ -332,93 +339,52 @@ class TestSkillCapabilityInterceptionAndPrune:
             {"name": "dalton-13f-tracker", "path": f"{skills_base}/dalton-13f-tracker", "is_dir": True},
             {"name": "unknown-agent-skill", "path": f"{skills_base}/unknown-agent-skill", "is_dir": True},
         ]
-        failed_no_lock = await sandbox_assets_mod._prune_remote_skills(
+        failed_no_lock = await skill_delivery_mod._prune_remote_skills(
             sandbox, local_names, existing_lock=None
         )
-        assert failed_no_lock == set()
+        assert failed_no_lock == []
         assert mock_runtime.exec.call_count == 0
 
-        # Case 3: rm -rf exits non-zero OR exit_code is None -> returns failed skill names
-        for bad_exit in (1, None):
-            mock_runtime.exec.reset_mock()
-            mock_runtime.exec.return_value = ExecResult("", "permission denied", bad_exit)  # type: ignore[arg-type]
-            mock_runtime.list_files.return_value = [
-                {"name": "dalton-13f-tracker", "path": f"{skills_base}/dalton-13f-tracker", "is_dir": True},
-            ]
-            failed_bad = await sandbox_assets_mod._prune_remote_skills(
-                sandbox,
-                local_names,
-                existing_lock={"dalton-13f-tracker": {"owner": "platform", "name": "dalton-13f-tracker"}},
-            )
-            assert failed_bad == {"dalton-13f-tracker"}
-
-        # Case 4: After prune failure, _upload_skills retains the failed platform skill's lock entry
-        # so the next sync still knows its ownership and retries pruning instead of skipping forever.
-        captured_entries: dict[str, Any] = {}
-
-        async def _fake_install_staged(
-            _sb: Any,
-            _staging: str,
-            _names: Any,
-            entries: dict[str, Any],
-            *,
-            base: str | None = None,
-        ) -> tuple[dict[str, Any], list[str]]:
-            _ = base
-            captured_entries.clear()
-            captured_entries.update(entries)
-            return {"version": 1, "skills": dict(entries)}, []
-
-        from harness.core.sandbox import skill_sync as skill_sync_mod
-
-        monkeypatch.setattr(
-            skill_sync_mod,
-            "install_staged_skills",
-            create_autospec(skill_sync_mod.install_staged_skills, side_effect=_fake_install_staged),
-        )
-        monkeypatch.setattr(
-            sandbox_assets_mod,
-            "upload_tree",
-            create_autospec(sandbox_assets_mod.upload_tree, return_value=None),
-        )
-        prev_lock = {
-            "dalton-conventions": {"owner": "platform", "sourceType": "platform", "name": "dalton-conventions"},
-            "dalton-13f-tracker": {"owner": "platform", "sourceType": "platform", "name": "dalton-13f-tracker"},
-        }
-        mini_manifest = {
-            "files": {"dalton-conventions/SKILL.md": "abc"},
-            "skills": {
-                "dalton-conventions": {
-                    "lock_entry": {"owner": "platform", "sourceType": "platform", "name": "dalton-conventions"}
-                }
-            },
-        }
-        merged_lock, _collisions = await sandbox_assets_mod._upload_skills(
-            sandbox,
-            [str(dalton_reg_mod.DALTON_SKILLS_DIR)],
-            manifest=mini_manifest,
-            existing_lock=prev_lock,
-            failed_prunes={"dalton-13f-tracker"},
-        )
-        assert merged_lock is not None
-        assert "dalton-13f-tracker" in captured_entries
-        assert captured_entries["dalton-13f-tracker"]["owner"] == "platform"
-
-        # Next sync sees the retained lock entry and successfully retries rm -rf
+        # Case 3: Prune script reports held skill -> returns held names so next sync retries
         mock_runtime.exec.reset_mock()
-        mock_runtime.exec.return_value = ExecResult("", "", 0)
+        mock_runtime.exec.return_value = ExecResult(
+            _json.dumps({"status": "ok", "removed": [], "held": ["dalton-13f-tracker"], "kept": 0}),
+            "",
+            0,
+        )
+        mock_runtime.list_files.return_value = [
+            {"name": "dalton-13f-tracker", "path": f"{skills_base}/dalton-13f-tracker", "is_dir": True},
+        ]
+        failed_bad = await skill_delivery_mod._prune_remote_skills(
+            sandbox,
+            local_names,
+            existing_lock={"dalton-13f-tracker": {"owner": "platform", "name": "dalton-13f-tracker"}},
+        )
+        assert failed_bad == ["dalton-13f-tracker"]
+
+        # Case 4: Next sync retries pruning when the held lock entry survives on disk
+        mock_runtime.exec.reset_mock()
+        mock_runtime.exec.return_value = ExecResult(
+            _json.dumps({"status": "ok", "removed": ["dalton-13f-tracker"], "held": [], "kept": 0}),
+            "",
+            0,
+        )
         mock_runtime.list_files.return_value = [
             {"name": "dalton-conventions", "path": f"{skills_base}/dalton-conventions", "is_dir": True},
             {"name": "dalton-13f-tracker", "path": f"{skills_base}/dalton-13f-tracker", "is_dir": True},
         ]
-        retry_failed = await sandbox_assets_mod._prune_remote_skills(
+        retry_failed = await skill_delivery_mod._prune_remote_skills(
             sandbox,
             local_names,
-            existing_lock=merged_lock["skills"],
+            existing_lock={
+                "dalton-conventions": {"owner": "platform", "sourceType": "platform", "name": "dalton-conventions"},
+                "dalton-13f-tracker": {"owner": "platform", "sourceType": "platform", "name": "dalton-13f-tracker"},
+            },
         )
-        assert retry_failed == set()
+        assert retry_failed == []
         assert mock_runtime.exec.call_count == 1
-        assert "dalton-13f-tracker" in mock_runtime.exec.call_args_list[0].args[0]
+        retry_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod._ARGS_ENV])
+        assert retry_args["names"] == ["dalton-13f-tracker"]
 
     def test_workspace_link_unpins_disabled_managed_copies_but_keeps_user_skills(
         self,

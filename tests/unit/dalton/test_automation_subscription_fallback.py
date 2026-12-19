@@ -9,8 +9,9 @@ from unittest.mock import create_autospec, patch
 import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
+from langchain_core.language_models.chat_models import BaseChatModel
 
-from harness.config.agent import AgentConfig, CredentialSource, LLMConfig
+from harness.config.agent import AgentConfig, CredentialSource, LLMConfig, SubagentsConfig
 from src.dalton import auth as dalton_auth
 from src.dalton.services import automation_subscription_fallback as fb_mod
 from src.dalton.services import automation_thread_model as atm_mod
@@ -57,7 +58,9 @@ def _make_agent_config(
     llm_cfg.name = model_name
     cfg.llm = llm_cfg
     cfg.credential_source = cred
-    client = object() if has_client else None
+    client = create_autospec(BaseChatModel, instance=True) if has_client else None
+    if client is not None:
+        client.metadata = {}
     cfg.llm_client = client
     if has_client:
         cfg.get_llm_client.return_value = client
@@ -68,7 +71,7 @@ def _make_agent_config(
     cfg.llm_definition = None
     cfg.claude_code_admitted = None
     cfg.claude_code = False
-    sub_cfg = create_autospec(AgentConfig, instance=True)
+    sub_cfg = create_autospec(SubagentsConfig, instance=True)
     sub_cfg.enabled = False
     cfg.subagents = sub_cfg
     return cfg
@@ -3548,7 +3551,6 @@ _DEPLOYMENT_DEFAULT_FALLBACKS = [
     "claude-opus-5-5-oauth",
     "gpt-6.2-sol-oauth",
     "grok-4.7-oauth",
-    "muse-wonder-1.0-oauth",
     "deepseek-flash",
 ]
 
@@ -3557,7 +3559,6 @@ _DEPLOYMENT_DEFAULT_PROVIDERS = {
     "claude-opus-5-5-oauth": "claude-oauth",
     "gpt-6.2-sol-oauth": "codex-oauth",
     "grok-4.7-oauth": "xai-oauth",
-    "muse-wonder-1.0-oauth": "muse-oauth",
     "deepseek-flash": "deepseek",
 }
 
@@ -3607,12 +3608,11 @@ async def test_subscription_fallback_uses_deployment_defaults_in_order_when_unse
 
     assert cfg.llm.name == "deepseek-flash"
     assert record["fallback_model"] == "deepseek-flash"
-    # claude-opus-5-5-oauth skipped (matches original_model & failed_provider); remaining 5 tried in order.
+    # claude-opus-5-5-oauth skipped (matches original_model & failed_provider); remaining 4 tried in order.
     assert attempted == [
         "gemini-4-neon-high-oauth",
         "gpt-6.2-sol-oauth",
         "grok-4.7-oauth",
-        "muse-wonder-1.0-oauth",
         "deepseek-flash",
     ]
 

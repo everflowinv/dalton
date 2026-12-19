@@ -175,6 +175,10 @@ vi.mock('@/config/daltonAuth', () => ({
   isDaltonLocalAuth: true,
   isDaltonSupabaseAuth: false,
   DALTON_AUTH_MODE: 'local' as const,
+  getIsDaltonAuth: () => true,
+  getIsDaltonLocalAuth: () => true,
+  getIsDaltonSupabaseAuth: () => false,
+  getDaltonAuthMode: () => 'local' as const,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -290,7 +294,6 @@ import ThreadGallery from '../../ThreadGallery';
 const ADMIN_STATUS: TeamCredentialsStatus = {
   sharing: 'team',
   enabled: true,
-  holder_user_id: 'u-admin-1',
   credential_user_id: 'u-admin-1',
   is_pm: true,
   can_disconnect: true,

@@ -516,6 +516,16 @@
   },
   {
    "provider": "google",
+   "model": "gemini-helium",
+   "effective_from": null,
+   "input": 1.5,
+   "cacheRead": 0.075,
+   "cacheWrite": 0.0,
+   "output": 7.5,
+   "note": "Google 价格页；思考 token 计入输出"
+  },
+  {
+   "provider": "google",
    "model": "gemini-4-argon",
    "effective_from": null,
    "input": 2.0,
@@ -557,6 +567,16 @@
   {
    "provider": "antigravity-cli-gateway",
    "model": "gemini-4-hydrogen",
+   "effective_from": null,
+   "input": 1.5,
+   "cacheRead": 0.075,
+   "cacheWrite": 0.0,
+   "output": 7.5,
+   "note": "Google 价格页；思考 token 计入输出"
+  },
+  {
+   "provider": "antigravity-cli-gateway",
+   "model": "gemini-helium",
    "effective_from": null,
    "input": 1.5,
    "cacheRead": 0.075,

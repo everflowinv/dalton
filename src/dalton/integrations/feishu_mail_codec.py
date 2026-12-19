@@ -15,6 +15,56 @@ from email.headerregistry import Address
 from typing import Any
 
 _B64URL_ONLY_RE = re.compile(r"^[A-Za-z0-9_-]+=*$")
+FEISHU_MAIL_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+class BoundedAttachmentCollector:
+    """Enforce the shared 20 MiB ceiling and completeness checks on streamed Feishu attachments."""
+
+    def __init__(
+        self,
+        *,
+        max_bytes: int = FEISHU_MAIL_MAX_ATTACHMENT_BYTES,
+        content_length_header: str | None = None,
+    ) -> None:
+        self.max_bytes = int(max_bytes)
+        raw_cl = str(content_length_header or "").strip()
+        self.expected_len: int | None = int(raw_cl) if raw_cl.isdigit() else None
+        self._buf = bytearray()
+        self._exceeded = self.expected_len is not None and self.expected_len > self.max_bytes
+
+    @property
+    def header_exceeds_limit(self) -> bool:
+        return self._exceeded
+
+    def remaining_budget(self) -> int:
+        return max(0, self.max_bytes + 1 - len(self._buf))
+
+    def feed(self, chunk: bytes) -> bool:
+        if not chunk:
+            return not self._exceeded
+        self._buf.extend(chunk)
+        if len(self._buf) > self.max_bytes:
+            self._exceeded = True
+            return False
+        return True
+
+    def finish(
+        self,
+        *,
+        remaining_len: int | None = None,
+        chunked: bool = False,
+    ) -> tuple[str | None, bytes]:
+        if self._exceeded or len(self._buf) > self.max_bytes:
+            return "too_large", b""
+        raw = bytes(self._buf)
+        if self.expected_len is not None and len(raw) < self.expected_len:
+            return "truncated", b""
+        if isinstance(remaining_len, int) and remaining_len > 0:
+            return "truncated", b""
+        if self.expected_len is None and not raw and not chunked:
+            return "empty", b""
+        return None, raw
 
 
 def pad_b64url(raw_b64url: str | None) -> str:
@@ -76,6 +126,8 @@ def format_feishu_address_list(raw: Any) -> str:
 
 
 __all__ = [
+    "BoundedAttachmentCollector",
+    "FEISHU_MAIL_MAX_ATTACHMENT_BYTES",
     "decode_feishu_b64_text",
     "format_feishu_address",
     "format_feishu_address_list",

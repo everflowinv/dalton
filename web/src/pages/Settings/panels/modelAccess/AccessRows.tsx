@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'; // DALTON-HOOK(personal-credentials)
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import type { ConfiguredProvider } from '@/hooks/useConfiguredProviders';
@@ -10,12 +11,13 @@ import type { RowStatus } from '@/components/modelAccess/parts';
 import { keyDetail } from './keyDetail';
 
 /** A key row's status: Connected, unless its own model list says the key was refused. */
-export function KeyRow({ p, place, onManage, notAllowed = false }: {
+export function KeyRow({ p, place, onManage, notAllowed = false, badge }: { // DALTON-HOOK(personal-credentials)
   p: ConfiguredProvider;
   place?: KeyPlace;
   onManage: () => void;
   /** A rule keeps the user's own keys off: saved, unused, and removable. */
   notAllowed?: boolean;
+  badge?: ReactNode; // DALTON-HOOK(personal-credentials)
 }) {
   const { t } = useTranslation();
   const listable = !p.is_custom && p.access_type !== 'local';
@@ -30,6 +32,7 @@ export function KeyRow({ p, place, onManage, notAllowed = false }: {
     <AccessRow
       provider={place?.group.markProvider ?? p.provider}
       name={place?.group.name ?? p.display_name}
+      badge={badge} // DALTON-HOOK(personal-credentials)
       tag={regionTag(t, place)}
       unverified={p.access_type !== 'local' && !!p.base_url && isKnownEndpoint(p.base_url, knownHosts) === false}
       detail={keyDetail(p, t)}

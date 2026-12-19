@@ -12,6 +12,7 @@ class FakeSandboxCalls:
     """Mixed into a fake sandbox class that has ``runtime`` and ``_runtime_call``."""
 
     runtime: Any
+    mcp_registry: Any = None  # DALTON-HOOK(standalone-core)
 
     async def _runtime_call(self, func: Any, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError

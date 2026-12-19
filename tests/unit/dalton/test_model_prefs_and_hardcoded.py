@@ -39,6 +39,7 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/antigravity_series.py", "-oauth"): "Catalog key suffix stripped before parsing the effort",
     ("llm/antigravity_series.py", "gemini-4-neon"): "User-confirmed series default effort table (single config point)",
     ("llm/antigravity_series.py", "gemini-4-hydrogen"): "User-confirmed series default effort table (single config point)",
+    ("llm/antigravity_series.py", "gemini-helium"): "Series default effort table (single config point); same default as Hydrogen",
     ("llm/antigravity_series.py", "gemini-4-carbon"): "User-confirmed series default effort table (single config point)",
     ("llm/antigravity_series.py", "gemini-4-argon"): "Retired Antigravity series prefix retained solely for historical usage aggregation",
     ("llm/antigravity_series.py", "gpt-oss-120b"): "Retired Antigravity series prefix retained solely for historical usage aggregation",
@@ -258,7 +259,7 @@ def test_settings_defaults_empty_when_dalton_yaml_missing_and_single_assist_sour
     assert real_settings.models.assist_model != ""
     assert real_settings.models.assist_fallback_model == []
     assert "ocb-deepseek-deepseek-flash" not in settings_mod.get_assist_fallback_models()
-    assert real_settings.publish.audit_model == "gemini-4-hydrogen-medium-oauth"
+    assert real_settings.publish.audit_model == "gemini-helium-medium-oauth"
     assert real_settings.publish.audit_fallback_models == [
         "claude-opus-5-5-oauth",
         "grok-4.7-oauth",
@@ -277,7 +278,7 @@ def test_settings_defaults_empty_when_dalton_yaml_missing_and_single_assist_sour
     assert not hasattr(real_settings.publish, "extract_model")
     assert not hasattr(real_settings.conversations, "extractor_model")
 
-    assert mp_mod.dalton_model_default("dalton_audit_model") == "gemini-4-hydrogen-medium-oauth"
+    assert mp_mod.dalton_model_default("dalton_audit_model") == "gemini-helium-medium-oauth"
     assert mp_mod.dalton_model_default("dalton_audit_fallback_models") == [
         "claude-opus-5-5-oauth",
         "grok-4.7-oauth",
@@ -702,7 +703,7 @@ async def test_caller_custom_model_shadows_the_yaml_default(
 
     assert (
         await mp_mod.dalton_model_pref("user-member", "dalton_audit_model")
-        == "gemini-4-hydrogen-medium-oauth"
+        == "gemini-helium-medium-oauth"
     )
     assert await mp_mod.dalton_model_pref(
         "user-member", "dalton_audit_fallback_models"
@@ -712,7 +713,7 @@ async def test_caller_custom_model_shadows_the_yaml_default(
     prefs_by_user["user-member"]["model_preference"] = {
         "custom_models": [
             {"name": "claude-opus-5-5-oauth", "model_id": "custom-opus"},
-            {"name": "gemini-4-hydrogen-medium-oauth", "model_id": "custom-hydrogen"},
+            {"name": "gemini-helium-medium-oauth", "model_id": "custom-helium"},
         ],
     }
     assert await mp_mod.dalton_model_pref("user-member", "dalton_audit_model") is None
@@ -840,7 +841,7 @@ async def test_audit_entry_points_use_yaml_audit_settings(
     )
     assert {c["task"] for c in seen_calls} == {"audit.judge"}
     for call in seen_calls:
-        assert call["model"] == "gemini-4-hydrogen-medium-oauth"
+        assert call["model"] == "gemini-helium-medium-oauth"
         assert call["fallback_models"] == ["claude-opus-5-5-oauth", "grok-4.7-oauth"]
         assert call["timeout_s"] == 90.0
         assert call["deadline"] is not None

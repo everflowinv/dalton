@@ -210,9 +210,9 @@ def _answer_matches_all(answer: str, expected: Sequence[str]) -> bool:
 async def _resolve_user_id(explicit_user_id: str | None) -> str:
     if explicit_user_id and explicit_user_id.strip():
         return explicit_user_id.strip()
-    from src.dalton.credentials import get_team_credential_holder_id_async
+    from src.dalton.credentials import get_team_credential_owner_id
 
-    holder = await get_team_credential_holder_id_async()
+    holder = get_team_credential_owner_id()
     if holder:
         return holder
     env_uid = os.getenv("DALTON_PROBE_USER_ID", "").strip()

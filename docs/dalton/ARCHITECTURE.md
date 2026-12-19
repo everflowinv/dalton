@@ -35,7 +35,7 @@ Dalton 靠**双形态配置叠加 + 能力注册表 + 目录隔离 + Hook 标记
 
 - `src/dalton/coverage/`：解析标准覆盖名单 `config/dalton/coverage.yaml`（Core 27 + Watch 78，共 105 家）、维护团队全局唯一覆盖单元（`dalton_coverage_units`、`dalton_sector_members`，迁移 `d041`），提供标的身份解析（`identity.py`）和新建工作区模型查重（`dedup.py`）。
 - `src/dalton/watchlist/`：个人三档关注列表（核心 / 跟踪 / 雷达）服务，包括标的增删分档（`service.py`）、各档监控策略与财报日历开关（`policies.py`、`reconciler.py`、`pause_guards.py`）、一致预期估值三列计算（`consensus.py`、`metrics.py`）、自定义列与视图预设（`custom_columns.py`、`views.py`、`table_state.py`）。
-- `src/dalton/knowledge/` & `src/dalton/publish/` & `src/dalton/provenance/`：结构化研究知识版本库（`dalton_knowledge_versions`、`dalton_verdicts`）、正式研究发布治理门（`dalton_publish_requests`、`dalton_publications`，Everflow 默认数字核验与语言审查模型为 `gemini-4-hydrogen-medium-oauth`，核心形态经 `src/dalton/llm/role_policy.py` 复用已配主模型并记录审稿模式）与声明来源卡片解析。
+- `src/dalton/knowledge/` & `src/dalton/publish/` & `src/dalton/provenance/`：结构化研究知识版本库（`dalton_knowledge_versions`、`dalton_verdicts`）、正式研究发布治理门（`dalton_publish_requests`、`dalton_publications`，Everflow 默认数字核验与语言审查模型配置于 `src/dalton/dalton.yaml` 的 `publish.audit_model`（文字审校的 `publish.language_model` 留空时跟随它），核心形态经 `src/dalton/llm/role_policy.py` 复用已配主模型并记录审稿模式）与声明来源卡片解析。
 - 分享脱敏与工作区文件存储：`src/dalton/share_redaction.py`、`share_media.py`、`share_referenced_files.py` 实现对话分享「内部可见 / 公开可见」两档脱敏与受控文件读取；`src/dalton/storage_refs.py`、`storage_config.py`、`storage_bucket_rules.py`、`workspace_file_stream.py` 实现工作区文件主对象存储镜像与大文件流式下载。
 
 ### 2.3 智能体工具、模型预算、外部数据与独立研究宿主
@@ -150,5 +150,5 @@ Everflow 生产的 macOS 宿主机通过 `launchd` 托管常驻守护与定时�
 - **认证与反向代理**：Everflow 使用 Supabase Auth（`DALTON_AUTH_MODE=supabase`）+ Caddy `edge`（挂载 `./web/releases:/srv-releases:ro`）+ Tailscale Funnel（`:8443 → 127.0.0.1:8088`）；独立核心版使用内置本地认证（`DALTON_AUTH_MODE=local`）+ `deploy/standalone/Caddyfile`（支持 `loopback` / `internal` / `auto` / `custom` 四种 TLS 模式）。
 - **金融数据源与 AI 模型**：
   - 通用 / 核心：SEC EDGAR（`plugins/dalton_sec/`）、FRED 与美国财政部（`plugins/dalton_macro/`）、Yahoo Finance、FMP、公司 Wiki（`plugins/dalton_company_wiki/`）以及任意支持工具调用的 BYOK 模型 API 或自定义网关；
-  - Everflow 扩展：`langalpha-data`、Tushare、akshare、腾讯/新浪/东方财富/港交所/深交所公开接口、AlphaEngine、Guidepoint、Bloomberg 只读导出（BBG）、公众号文章库（`dalton-wechat-mp`）、Google Gemini Grounding、xAI X 检索，以及团队 OAuth / API Key 接入的 Anthropic、OpenAI、Google Antigravity、xAI、Meta Muse、DeepSeek、Zhipu、MiniMax 等。
+  - Everflow 扩展：`langalpha-data`、Tushare、akshare、腾讯/新浪/东方财富/港交所/深交所公开接口、AlphaEngine、Guidepoint、Bloomberg 只读导出（BBG）、公众号文章库（`dalton-wechat-mp`）、Google Gemini Grounding、xAI X 检索，以及团队 OAuth / API Key 接入的 Anthropic、OpenAI、Google Antigravity、xAI、Meta、DeepSeek、智谱、MiniMax 等模型服务商。
 - **团队协同与渠道**：飞书开放平台（卡片、群聊、文档授权、个人日历与邮箱）、Google Workspace（个人日历与 Gmail、财报日历官方接口）、Discord、个人微信 iLink，以及用于异地灾备的 GitHub 私有仓库与 Google Drive（`rclone`）。

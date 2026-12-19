@@ -2281,3 +2281,108 @@ def test_candidate_list_keeps_the_newest_model_when_full():
     assert plan.pending_candidate_models[-1] == "gpt-6.2-sol"
     assert "m0" not in plan.pending_candidate_models
     assert len(plan.pending_candidate_models) == thread_model_svc.MAX_HANDOFF_CANDIDATE_MODELS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_name", "expected_key"),
+    [
+        ("Gemini Neon · High", "gemini-4-neon-high-oauth"),
+        ("gemini neon · high", "gemini-4-neon-high-oauth"),
+        ("Gemini 4 Neon · High", "gemini-4-neon-high-oauth"),
+        ("Gemini Carbon · Medium", "gemini-4-carbon-medium-oauth"),
+        ("Gemini 4 Carbon · Medium", "gemini-4-carbon-medium-oauth"),
+        ("Gemini Hydrogen · Extra High", "gemini-4-hydrogen-xhigh-oauth"),
+        ("Gemini 4 Hydrogen · Extra High", "gemini-4-hydrogen-xhigh-oauth"),
+        ("Gemini Neon", "gemini-4-neon"),
+        ("Gemini 4 Neon", "gemini-4-neon"),
+        ("Gemini Carbon", "gemini-4-carbon"),
+        ("Gemini 4 Carbon", "gemini-4-carbon"),
+        ("Gemini Hydrogen", "gemini-4-hydrogen"),
+        ("Gemini 4 Hydrogen", "gemini-4-hydrogen"),
+    ],
+)
+async def test_resolve_model_target_matches_new_and_legacy_series_names(
+    raw_name: str, expected_key: str
+):
+    from src.dalton.tools.thread_model_tools import _resolve_model_target
+
+    catalog = _make_catalog(
+        {
+            "gemini-4-neon": {
+                "display_name": "Gemini Neon",
+                "visible": True,
+                "provider": "gemini",
+            },
+            "gemini-4-carbon": {
+                "display_name": "Gemini Carbon",
+                "visible": True,
+                "provider": "gemini",
+            },
+            "gemini-4-hydrogen": {
+                "display_name": "Gemini Hydrogen",
+                "visible": True,
+                "provider": "gemini",
+            },
+            "gemini-4-neon-high-oauth": {
+                "display_name": "Gemini Neon · High",
+                "visible": True,
+                "provider": "antigravity-oauth",
+            },
+            "gemini-4-carbon-medium-oauth": {
+                "display_name": "Gemini Carbon · Medium",
+                "visible": True,
+                "provider": "antigravity-oauth",
+            },
+            "gemini-4-hydrogen-xhigh-oauth": {
+                "display_name": "Gemini Hydrogen · Extra High",
+                "visible": True,
+                "provider": "antigravity-oauth",
+            },
+        }
+    )
+    with patch(f"{TOOL_MOD}.LLMFactory.get_model_config", return_value=catalog):
+        key, _label, err = _resolve_model_target(raw_name, {})
+
+    assert err is None
+    assert key == expected_key
+
+
+def test_resolve_model_target_legacy_series_only_suggests_renamed_variants():
+    from src.dalton.tools.thread_model_tools import _resolve_model_target
+
+    catalog = _make_catalog(
+        {
+            "gemini-4-neon-low-oauth": {
+                "display_name": "Gemini Neon · Low",
+                "visible": True,
+                "provider": "antigravity-oauth",
+            },
+            "gemini-4-neon-high-oauth": {
+                "display_name": "Gemini Neon · High",
+                "visible": True,
+                "provider": "antigravity-oauth",
+            },
+            "claude-opus-5-5-oauth": {
+                "display_name": "Claude Opus 5.5",
+                "visible": True,
+                "provider": "claude-oauth",
+            },
+        }
+    )
+    with patch(f"{TOOL_MOD}.LLMFactory.get_model_config", return_value=catalog):
+        for raw_name in ("Gemini Neon", "Gemini 4 Neon"):
+            key, _label, err = _resolve_model_target(raw_name, {})
+            assert key is None
+            assert err is not None
+            assert "gemini-4-neon-low-oauth" in err
+            assert "gemini-4-neon-high-oauth" in err
+            assert "claude-opus-5-5-oauth" not in err
+
+
+def test_switch_thread_model_docstring_has_no_hardcoded_model_names():
+    tool = create_thread_model_tools()[0]
+    desc = tool.description or ""
+    assert "gemini-4-neon" not in desc.lower()
+    assert "gemini 4 neon" not in desc.lower()
+    assert "gemini neon" not in desc.lower()

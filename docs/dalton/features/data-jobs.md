@@ -41,6 +41,7 @@
 | `message_target` | `{channel: "discord" \| "feishu", env: <设置名>}` \| `null` | 拼好的消息发到哪：`env` 写保存目标编号的设置名，取值依次读环境变量、工作区 `config/data_tasks.env`、部署默认值 `everflow_defaults.yaml` |
 | `discord_mirror` | 运行目录下的相对路径 \| `null`（默认） | 声明供 Discord 投递目标构造投递计划（`build_data_task_delivery_plan`）时读取的快照路径（如 `writeback/<名字>.json`）；仅当本次投递平台为 `discord` 且匹配快照目标条件（`_discord_mirror_applies`）时按该快照构造 Discord 投递计划（写上路径本身仅声明读取位置，副本快照由部署写回 `DELIVERY_WRITEBACKS` 生成并交由 Discord 投递流程发送） |
 | `outbox_contract` | `OutboxContractDecl`（`{format: "feishu_cards" \| "items", item_count?: int, items_need_text_and_media?: bool}`）\| `null`（默认） | 构造投递计划时校验 outbox 载荷格式、条目数量以及是否要求同时具备文本与媒体 |
+| `mail_attachments` | `MailAttachmentsDecl`（`{subject_contains: str, filename_suffix: str, since_days: int}`）\| `null`（默认） | 宿主机任务派发前，调度器在 `CapabilityId.FEISHU_MAIL` 开启时从主管理员飞书个人邮箱只读预取匹配邮件与附件到 `$DALTON_RUN_DIR/mail/<message_id>/`（含 `meta.json` 与原文件名附件），任务结束（成功、失败或取消）时删除该目录；未开启能力、未授权、超时或下载失败均通过 `finalize_task_run` 记失败并走失败提醒 |
 
 清单顶层还有三个字段：
 

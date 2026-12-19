@@ -192,9 +192,12 @@ async def internal_llm_complete(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from src.dalton.access_tiers import get_primary_admin_user_id
+    from src.dalton.credentials import get_team_credential_owner_id
 
-    primary_admin_id = await get_primary_admin_user_id()
-    if not primary_admin_id:
+    team_owner_id = get_team_credential_owner_id()
+    if not team_owner_id:
+        team_owner_id = await get_primary_admin_user_id()
+    if not team_owner_id:
         raise HTTPException(
             status_code=503,
             detail="Primary administrator is not configured for internal LLM calls.",
@@ -219,7 +222,7 @@ async def internal_llm_complete(
     # race across models and independent requests for different models stay isolated.
     try:
         claim_action, early_result, claimed_journal = await claim_completion_journal(
-            user_id=primary_admin_id,
+            user_id=team_owner_id,
             purpose=payload.purpose,
             requested_model=requested_model,
             system_prompt=payload.system_prompt,
@@ -293,7 +296,7 @@ async def internal_llm_complete(
 
     try:
         primary_avail = await inspect_subscription_availability(
-            primary_admin_id, requested_model, ignore_custom_models=True
+            team_owner_id, requested_model, ignore_custom_models=True
         )
         if not primary_avail.available:
             skip_keys = [primary_avail.cooldown_key] if primary_avail.cooldown_key else []
@@ -301,14 +304,14 @@ async def internal_llm_complete(
                 primary_model=requested_model,
                 allowed_pool=configured_order,
                 skip_cooldown_keys=skip_keys,
-                user_id=primary_admin_id,
+                user_id=team_owner_id,
                 ignore_custom_models=True,
             )
             for cand_model in pre_candidates:
                 if not is_verified_system_subscription_model(cand_model):
                     continue
                 cand_avail = await inspect_subscription_availability(
-                    primary_admin_id,
+                    team_owner_id,
                     cand_model,
                     ignore_custom_models=True,
                     include_any_cooldown=True,
@@ -320,7 +323,7 @@ async def internal_llm_complete(
         actual_model = active_model
         active_call_trace = {}
         result = await dalton_complete(
-            user_id=primary_admin_id,
+            user_id=team_owner_id,
             system_prompt=payload.system_prompt,
             user_prompt=payload.user_prompt,
             model=active_model,
@@ -348,7 +351,7 @@ async def internal_llm_complete(
         if not result.ok and is_complete_result_quota_or_auth_trigger(result):
             if active_model != requested_model:
                 active_avail = await inspect_subscription_availability(
-                    primary_admin_id, active_model, ignore_custom_models=True
+                    team_owner_id, active_model, ignore_custom_models=True
                 )
             else:
                 active_avail = primary_avail
@@ -359,14 +362,14 @@ async def internal_llm_complete(
                 primary_model=active_model,
                 allowed_pool=remaining_pool,
                 skip_cooldown_keys=skip_keys,
-                user_id=primary_admin_id,
+                user_id=team_owner_id,
                 ignore_custom_models=True,
             )
             for cand_model in candidates:
                 if not is_verified_system_subscription_model(cand_model):
                     continue
                 cand_avail = await inspect_subscription_availability(
-                    primary_admin_id,
+                    team_owner_id,
                     cand_model,
                     ignore_custom_models=True,
                     include_any_cooldown=True,
@@ -376,7 +379,7 @@ async def internal_llm_complete(
                 actual_model = cand_model
                 active_call_trace = {}
                 cand_res = await dalton_complete(
-                    user_id=primary_admin_id,
+                    user_id=team_owner_id,
                     system_prompt=payload.system_prompt,
                     user_prompt=payload.user_prompt,
                     model=cand_model,

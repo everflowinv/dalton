@@ -169,17 +169,18 @@ class _Store:
         return {"access_token": self.token, "email": self.email, "expires_at": self.expires_at} if self.token else None
 
     @asynccontextmanager
-    async def change(self, user_id, provider):
+    async def change(self, user_id, provider, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert owner_user_id == user_id
         self.writes.append(("lock", provider))
         yield "conn"
 
-    async def upsert(self, user_id, provider, *, access_token, refresh_token, account_id, expires_at, conn, email=None):
-        assert conn == "conn" and refresh_token == ""
+    async def upsert(self, user_id, provider, *, access_token, refresh_token, account_id, expires_at, conn, email=None, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert conn == "conn" and refresh_token == "" and owner_user_id == user_id
         self.writes.append(("upsert", provider))
         self.token, self.account_id, self.email, self.expires_at = access_token, account_id, email, expires_at
 
-    async def delete(self, user_id, provider, conn):
-        assert conn == "conn"
+    async def delete(self, user_id, provider, conn, *, owner_user_id=None):  # DALTON-HOOK(personal-credentials)
+        assert conn == "conn" and owner_user_id == user_id
         self.writes.append(("delete", provider))
         self.token = None
 

@@ -218,15 +218,17 @@ async def _keys_view(user_id: str, custom_providers: list) -> dict:
     ``own_keys_allowed`` is null while the policy is unknown: the keys are
     still the user's to list and remove, so a read never waits on it.
     """
-    data = await get_user_api_keys(user_id)
+    from src.dalton.personal_credentials import current_route_credential_owner, merge_route_api_keys_view  # DALTON-HOOK(personal-credentials)
+    data = await get_user_api_keys(user_id, owner_user_id=current_route_credential_owner(user_id))  # DALTON-HOOK(personal-credentials)
     policy = await policy_for(user_id)
-    return {
+    view = {
         **_format_response(
             data["byok_enabled"], data["keys"], data.get("base_urls"),
             custom_providers=custom_providers,
         ),
         "own_keys_allowed": policy.allows(OWN_API_KEYS) if policy is not None else None,
     }
+    return await merge_route_api_keys_view(user_id, view, fetch_keys=get_user_api_keys, mask_key=_mask_key)  # DALTON-HOOK(personal-credentials)
 
 
 @router.get("/api/v1/users/me/api-keys")
@@ -237,9 +239,9 @@ async def get_api_keys(user_id: CurrentUserId):
     being used: they stay listed, to remove, and a turn runs as if they were
     not there. Null means the policy is unknown for now.
     """
-    view = await _keys_view(user_id, await _get_custom_providers(user_id))
-    # DALTON-HOOK(standalone-core): attach recorded Core tool-calling probe verdicts per provider/model
-    return await __import__("src.dalton.llm.tool_probe", fromlist=["attach_tool_probe_results"]).attach_tool_probe_results(user_id, view)
+    from src.dalton.personal_credentials import attach_route_tool_probe_results, current_route_credential_scope  # DALTON-HOOK(personal-credentials)
+    view = await _keys_view(user_id, await _get_custom_providers(user_id) if current_route_credential_scope() == "personal" else [])  # DALTON-HOOK(personal-credentials)
+    return await attach_route_tool_probe_results(user_id, view)  # DALTON-HOOK(personal-credentials)
 
 
 class UpdateApiKeysRequest(BaseModel):
@@ -349,30 +351,15 @@ async def update_api_keys(body: UpdateApiKeysRequest, user_id: CurrentUserId):
     - byok_enabled: toggle the global switch
     - api_keys: { "openai": "sk-..." } to set, { "openai": null } to delete
     """
-    # DALTON-HOOK(team-credentials): validate all credential-admin permissions before any DB or cache writes
-    _base_url_without_key = any(  # DALTON-HOOK(team-credentials)
-        not (body.api_keys and (body.api_keys.get(p) or "").strip())  # DALTON-HOOK(team-credentials)
-        for p in (body.base_urls or {})  # DALTON-HOOK(team-credentials)
-    )  # DALTON-HOOK(team-credentials)
-    if (  # DALTON-HOOK(team-credentials)
-        body.byok_enabled is False  # DALTON-HOOK(team-credentials)
-        or any(not (v or "").strip() for v in (body.api_keys or {}).values())  # DALTON-HOOK(team-credentials)
-        or _base_url_without_key  # DALTON-HOOK(team-credentials)
-    ):  # DALTON-HOOK(team-credentials)
-        from src.dalton.credentials import require_credential_admin  # DALTON-HOOK(team-credentials)
-        require_credential_admin(user_id)  # DALTON-HOOK(team-credentials)
-    from src.dalton.credentials import require_credential_write_admin  # DALTON-HOOK(team-credentials)
-    require_credential_write_admin(user_id)  # DALTON-HOOK(team-credentials)
-    if _base_url_without_key:  # DALTON-HOOK(team-credentials): only the credential holder may modify an existing shared key's base_url
-        from src.dalton.credentials import require_credential_holder  # DALTON-HOOK(team-credentials)
-        require_credential_holder(user_id)  # DALTON-HOOK(team-credentials)
+    from src.dalton.personal_credentials import egress_scope_context, resolve_route_credential_target  # DALTON-HOOK(personal-credentials)
+    owner, scope = resolve_route_credential_target(user_id)  # DALTON-HOOK(personal-credentials)
     # Turning keys on, or saving one, is a new connection; removing one is not.
     if body.byok_enabled or any(
         value is not None
         for value in (*(body.api_keys or {}).values(), *(body.base_urls or {}).values())
     ):
         (await require_policy(user_id)).require(OWN_API_KEYS, "Connecting your own API keys")
-    custom_providers = await _get_custom_providers(user_id)
+    custom_providers = await _get_custom_providers(user_id) if scope == "personal" else []  # DALTON-HOOK(personal-credentials)
     allowed = _get_allowed_providers(custom_providers)
 
     # Before anything is written, so a refused request leaves nothing applied.
@@ -386,15 +373,15 @@ async def update_api_keys(body: UpdateApiKeysRequest, user_id: CurrentUserId):
             )
     resolved_url_classes: dict[str, str] = {}
     if body.base_urls:
-        # DALTON-HOOK(standalone-core): check base URLs by address rules and capture resolved address class for team URL pinning
-        resolved_url_classes = await _refuse_base_urls(body.base_urls, user_id=user_id) or {}
+        with egress_scope_context(scope):  # DALTON-HOOK(personal-credentials)
+            resolved_url_classes = await _refuse_base_urls(body.base_urls, user_id=user_id) or {}
 
     # All or nothing, so a failed write leaves the keys as they were.
     redirected: list[str] = []
-    async with key_writes(user_id) as conn:
+    async with key_writes(user_id, owner_user_id=owner) as conn:  # DALTON-HOOK(personal-credentials)
         # Toggle BYOK if requested
         if body.byok_enabled is not None:
-            await set_byok_enabled(user_id, body.byok_enabled, conn=conn)
+            await set_byok_enabled(user_id, body.byok_enabled, conn=conn, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
 
         # Upsert / delete individual provider keys
         if body.api_keys:
@@ -404,14 +391,14 @@ async def update_api_keys(body: UpdateApiKeysRequest, user_id: CurrentUserId):
             for provider, key_value in body.api_keys.items():
                 base_url = body.base_urls.get(provider) if body.base_urls else None
                 if key_value is None and not base_url:
-                    await delete_api_key(user_id, provider, conn=conn)
+                    await delete_api_key(user_id, provider, conn=conn, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
                 else:
                     # Upsert with key (or empty string for local providers with only base_url)
-                    await upsert_api_key(user_id, provider, key_value or "", base_url=base_url, conn=conn)
+                    await upsert_api_key(user_id, provider, key_value or "", base_url=base_url, conn=conn, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
                 # One region per plan, whatever the client last saw stored.
                 if key_value:
                     for region in mc.plan_regions(provider):
-                        await delete_api_key(user_id, region, conn=conn)
+                        await delete_api_key(user_id, region, conn=conn, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
 
         # Update base_urls independently (when key already exists)
         if body.base_urls:
@@ -420,18 +407,16 @@ async def update_api_keys(body: UpdateApiKeysRequest, user_id: CurrentUserId):
                 if body.api_keys and provider in body.api_keys:
                     continue
                 # Update base_url on existing key row
-                if await update_base_url(user_id, provider, url, conn=conn):
+                if await update_base_url(user_id, provider, url, conn=conn, owner_user_id=owner):  # DALTON-HOOK(personal-credentials)
                     redirected.append(provider)
 
-        # DALTON-HOOK(standalone-core): persist resolved address class (public/private) for saved team base_urls
-        if resolved_url_classes:
-            from src.dalton.llm.egress_policy import record_saved_team_base_url_classes
-
-            await record_saved_team_base_url_classes(resolved_url_classes, conn=conn)
+        # DALTON-HOOK(personal-credentials): persist resolved address class (public/private) for saved team base_urls
+        from src.dalton.personal_credentials import persist_route_team_base_url_classes
+        await persist_route_team_base_url_classes(resolved_url_classes, conn=conn)
 
     # Invalidate cached BYOK status so the next chat picks up key changes
-    await invalidate_byok_cache(user_id)
-    await invalidate_available_models(user_id)
+    await invalidate_byok_cache(user_id, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
+    await invalidate_available_models(owner)  # DALTON-HOOK(personal-credentials)
     base_urls = body.base_urls or {}
     for provider, key_value in (body.api_keys or {}).items():
         saved = key_value is not None or bool(base_urls.get(provider))
@@ -463,19 +448,19 @@ async def update_api_keys(body: UpdateApiKeysRequest, user_id: CurrentUserId):
 async def remove_api_key(provider: str, user_id: CurrentUserId):
     """Remove one provider's API key, including one saved for a provider
     since withdrawn: it is still the user's secret to take back."""
-    from src.dalton.credentials import require_credential_admin  # DALTON-HOOK(team-credentials): only PM users may delete shared API keys
-    require_credential_admin(user_id)
-    custom_providers = await _get_custom_providers(user_id)
+    from src.dalton.personal_credentials import resolve_route_credential_target  # DALTON-HOOK(personal-credentials)
+    owner, scope = resolve_route_credential_target(user_id)  # DALTON-HOOK(personal-credentials)
+    custom_providers = await _get_custom_providers(user_id) if scope == "personal" else []  # DALTON-HOOK(personal-credentials)
     allowed = _get_allowed_providers(custom_providers)
-    if provider not in allowed and provider not in (await get_user_api_keys(user_id))["keys"]:
+    if provider not in allowed and provider not in (await get_user_api_keys(user_id, owner_user_id=owner))["keys"]:  # DALTON-HOOK(personal-credentials)
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported provider: {provider}.",
         )
-    await delete_api_key(user_id, provider)
+    await delete_api_key(user_id, provider, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
     # As on PUT: the cached BYOK status still lists the deleted key.
-    await invalidate_byok_cache(user_id)
-    await invalidate_available_models(user_id)
+    await invalidate_byok_cache(user_id, owner_user_id=owner)  # DALTON-HOOK(personal-credentials)
+    await invalidate_available_models(owner)  # DALTON-HOOK(personal-credentials)
     activity.record(
         user_id, Action.MODEL_KEY_REMOVED, resource=("model_provider", provider),
         detail={"provider": provider},
@@ -536,8 +521,10 @@ async def test_api_key(body: TestApiKeyRequest, user_id: CurrentUserId):
 
     Rate limited to 1 request per 10 seconds per user. Timeout: 5 seconds hard cap.
     """
+    from src.dalton.personal_credentials import current_route_credential_scope, run_route_key_test  # DALTON-HOOK(personal-credentials)
     from src.llms.llm import LLM as LLMFactory
 
+    scope = current_route_credential_scope()  # DALTON-HOOK(personal-credentials)
     # Validate provider against known providers (all flat providers + custom)
     mc = LLMFactory.get_model_config()
     # DALTON-HOOK(team-model-catalog): reject /api/v1/keys/test when targeting a catalog-defined
@@ -552,7 +539,7 @@ async def test_api_key(body: TestApiKeyRequest, user_id: CurrentUserId):
         mc=mc,
         model_name=body.model or body.provider,
     )
-    custom_providers = await _get_custom_providers(user_id)
+    custom_providers = await _get_custom_providers(user_id) if scope == "personal" else []  # DALTON-HOOK(personal-credentials)
     provider_info = mc.get_provider_info(body.provider)
     custom = next((cp for cp in custom_providers if cp["name"] == body.provider), None)
     if not provider_info and custom is None:
@@ -569,21 +556,8 @@ async def test_api_key(body: TestApiKeyRequest, user_id: CurrentUserId):
     if not provider_info:
         provider_info = mc.get_provider_info(custom["parent_provider"])
 
-    # DALTON-HOOK(standalone-core): pass caller user_id for admin team-model egress exemption
-    transport = await _user_endpoint_transport(
-        body.base_url or provider_info.get("base_url"), user_id=user_id
-    )
     try:
-        # DALTON-HOOK(standalone-core): keep HeldTransport open across /models, key check, and Core tool probe, closing once at end
-        _tp = __import__("src.dalton.llm.tool_probe", fromlist=["core_key_test_transport_scope", "core_key_probe_options", "probe_tool_calling_for_key_test"])
-        async with _tp.core_key_test_transport_scope(transport) as scoped_transport:
-            core_probe_opts = _tp.core_key_probe_options(body.model, body.models, provider_info, custom)
-            result = await key_probe.check_key(
-                body.provider, provider_info, body.api_key, body.base_url, transport=scoped_transport, **core_probe_opts
-            )
-            return await _tp.probe_tool_calling_for_key_test(
-                user_id=user_id, provider=body.provider, provider_info=provider_info, api_key=body.api_key, base_url=body.base_url, check_result=result, model=body.model, models=body.models, custom_provider_entry=custom, transport=scoped_transport,
-            )
+        return await run_route_key_test(user_id, body, provider_info, custom, transport_fn=_user_endpoint_transport, check_key_fn=key_probe.check_key)  # DALTON-HOOK(personal-credentials)
     except key_probe.ProbeTimedOut:
         raise HTTPException(
             status_code=504,
@@ -617,52 +591,13 @@ async def list_provider_models(provider: str, user_id: CurrentUserId):
     if not provider_info.get("dynamic_models"):
         raise HTTPException(status_code=400, detail="Provider does not support dynamic model discovery")
 
-    # Resolve base URL (provider default → user override) and optional API key in one query
-    base_url = (provider_info.get("base_url") or "").replace(
-        "{HOST_IP}", HOST_IP,
+    # DALTON-HOOK(personal-credentials): resolve local dynamic provider endpoint & transport under personal scope in multi-user mode
+    from src.dalton.personal_credentials import resolve_personal_local_provider_discovery
+
+    base_url, api_key, transport = await resolve_personal_local_provider_discovery(
+        user_id, provider, provider_info, host_ip=HOST_IP,
+        transport_fn=_user_endpoint_transport, get_key_and_url_fn=get_key_and_base_url_for_provider, get_url_fn=get_base_url_for_provider,
     )
-
-    # DALTON-HOOK(team-credentials): read base_url and api_key together from the same
-    # row; fail closed on DB/decrypt errors only when reading a team-shared credential
-    # (caller is not the holder), preserving the original fallback for the holder and
-    # deployments without team sharing.
-    from src.dalton.credentials import uses_shared_team_credential
-
-    is_shared = uses_shared_team_credential(user_id)
-    stored = None
-    try:
-        stored = await get_key_and_base_url_for_provider(user_id, provider)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if is_shared:
-            logger.error(
-                "list_provider_models failed to read stored credentials for %s: %s",
-                provider,
-                exc,
-                exc_info=True,
-            )
-            raise HTTPException(
-                status_code=503,
-                detail="Failed to read provider credentials from database",
-            ) from exc
-        try:
-            override_only = await get_base_url_for_provider(user_id, provider)
-            if override_only:
-                stored = {"base_url": override_only, "api_key": None}
-        except Exception:
-            pass
-
-    override = (stored or {}).get("base_url")
-    if override:
-        base_url = override.replace("{HOST_IP}", HOST_IP)
-    api_key = (stored or {}).get("api_key") or None
-
-    if not base_url:
-        raise HTTPException(status_code=400, detail="No base URL configured for provider")
-
-    # DALTON-HOOK(standalone-core): pass caller user_id for admin team-model egress exemption
-    transport = await _user_endpoint_transport(base_url, user_id=user_id)
 
     try:
         return {"models": await pm.local_server_models(base_url, api_key, transport=transport)}
@@ -769,9 +704,8 @@ async def list_endpoint_models(body: EndpointModelsRequest, user_id: CurrentUser
             headers={"Retry-After": "60"},
         )
 
-    # DALTON-HOOK(standalone-core): pass caller user_id for admin team-model egress exemption
-    transport = await _user_endpoint_transport(body.base_url, user_id=user_id)
-    return await pm.endpoint_models(body.api_format, body.base_url, body.api_key, transport=transport)
+    from src.dalton.personal_credentials import run_personal_endpoint_discovery  # DALTON-HOOK(personal-credentials)
+    return await run_personal_endpoint_discovery(user_id, body, transport_fn=_user_endpoint_transport, discover_fn=pm.endpoint_models)  # DALTON-HOOK(personal-credentials)
 
 
 @router.get("/api/v1/models")
@@ -841,6 +775,9 @@ async def list_models(response: Response):
         for name, spec in providers_with_capability(CAPABILITY_SEARCH).items()
         if (cap := spec.capability(CAPABILITY_SEARCH)) is not None
     }
+    # DALTON-HOOK(search-providers-configured): only list search providers with a runtime adapter and credentials
+    from src.dalton.web_search_spec import filter_available_search_providers
+    search_providers = filter_available_search_providers(search_providers)
     # DALTON-HOOK(standalone-core): mark text-only models so core setup excludes non-tool models
     # DALTON-HOOK(team-model-catalog): bind catalog billing metadata and annotate tool-calling & price-source
     model_metadata = build_annotated_model_metadata(

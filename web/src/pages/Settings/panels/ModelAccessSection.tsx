@@ -11,6 +11,16 @@ import { isDaltonAuth } from '@/config/daltonAuth';
 // DALTON-HOOK(standalone-core): gate subscription section & connect button on native_oauth_sync
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
+// DALTON-HOOK(personal-credentials): externalized personal/team scope view helpers
+import {
+  composePersonalSubscriptionNotice,
+  createPersonalRowBadge,
+  PersonalAccessScopeWrapper,
+  PersonalEmptyNotice,
+  resolveModelAccessView,
+  resolvePersonalSectionState,
+} from '@/lib/dalton/PersonalModelAccessView';
+import { customEndpointConnectState } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 import { formatUnitList } from '@/lib/format';
 import { useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
@@ -140,7 +150,7 @@ export function ModelAccessSection({
   const navigate = useNavigate();
   const sheetTitleId = useId();
   const { keyGroups, planGroups, localEntries, placeOf, optionFor } = useProviderCatalog();
-  const { providers, withdrawn, configuredSet, statusLoading, statusError } = useConfiguredProviders();
+  const { providers, withdrawn, configuredSet, statusLoading, statusError } = useConfiguredProviders(scope === 'all' ? undefined : { scope }); // DALTON-HOOK(personal-credentials)
   // DALTON-HOOK(team-credentials): team-shared credentials hint; only PM
   // users may write them (connect, keys, base URLs) — the server refuses
   // everyone else, the UI just does not offer the buttons.
@@ -152,7 +162,6 @@ export function ModelAccessSection({
   const allowDisconnect = (!isDaltonAuth || canDisconnect) && !teamCredsPending && !teamCredsError;
   const teamManagedByAdmin = isDaltonAuth && isTeamShared && !canManage && !teamCredsError;
   // DALTON-HOOK(settings-reorg): separate personal Claude Code access from team shared credentials and fail closed on unknown tier
-  const showTeamGroups = scope !== 'personal' && !teamCredsError;
   const showPersonalClaudeCode = scope !== 'team';
   const effectivePersonalOnly = scope === 'personal' || teamCredsError;
   const tokenRows = useClaudeCodeTokenRows();
@@ -170,6 +179,8 @@ export function ModelAccessSection({
   const { capabilityState } = useCapabilities();
   const nativeOAuthState = capabilityState('native_oauth_sync');
   const nativeOAuthEnabled = nativeOAuthState === 'on';
+  // DALTON-HOOK(personal-credentials): scope-aware view flags delegated to PersonalModelAccessView
+  const accessView = resolveModelAccessView({ scope, isPlatformMode, teamCredsError, teamManagedByAdmin, allowDisconnect, nativeOAuthState });
   const ownKeys = allows(policy, RULE.ownApiKeys);
   const ownSubscriptions = allows(policy, RULE.ownSubscriptions) && nativeOAuthEnabled;
   const [opened, setSheet] = useState<Sheet | null>(null);
@@ -348,9 +359,17 @@ export function ModelAccessSection({
     );
   }
 
+  // DALTON-HOOK(personal-credentials): personal row badge & section visibility
+  const rowBadge = createPersonalRowBadge(accessView.isPersonalMode, t);
+  const showClaudeCodeRow = showPersonalClaudeCode && (setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled && ownSubscriptions));
+  const personalState = resolvePersonalSectionState({ isPersonalMode: accessView.isPersonalMode, showSubscriptionsGroup: accessView.showSubscriptionsGroup, subscriptionRowCount: subscriptionRows.length, showClaudeCodeRow, keyRowCount: keyRows.length, withdrawnCount: withdrawn.length });
+
   return (
+    <PersonalAccessScopeWrapper enabled={accessView.isPersonalMode}>
     <div className="flex flex-col gap-4">
-      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.description')}</p>
+      {accessView.showUpstreamDescription && (
+        <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.description')}</p>
+      )}
       {/* DALTON-HOOK(team-credentials): team-shared credentials hint */}
       {/* DALTON-HOOK(settings-reorg): scope-aware personal vs team credentials separation */}
       {showTeamHint && !teamManagedByAdmin && scope === 'all' && !teamCredsError && (
@@ -359,8 +378,7 @@ export function ModelAccessSection({
         </p>
       )}
       {scope === 'personal' && showTeamHint && canManage && !teamCredsError && (
-        <div className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          <span>{t('settings:modelAccess.personalDesc')}</span>
+        <div className="flex items-center justify-end gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
           <button
             type="button"
             onClick={() => navigate('/settings?tab=teamModels#team-model-access')}
@@ -376,43 +394,48 @@ export function ModelAccessSection({
           {t('settings:modelAccess.statusUnavailable')}
         </p>
       )}
-      {teamManagedByAdmin && (
+      {accessView.showTeamManagedNotice && (
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           {t('modelAccess.teamManagedByAdmin')}
         </p>
       )}
 
+      {/* DALTON-HOOK(personal-credentials): single-sentence empty state in personal scope */}
+      <PersonalEmptyNotice isEmpty={personalState.isEmpty} showSubscriptionsGroup={accessView.showSubscriptionsGroup} statusLoading={statusLoading} statusError={statusError} />
+
       {/* DALTON-HOOK(standalone-core): hide Subscriptions group when native_oauth_sync is off */}
-      {nativeOAuthState !== 'off' && (
+      {personalState.showSubs && (
       <SummaryTable on={!!summary && showPersonalClaudeCode}>
       <Group subgrid={!!summary && showPersonalClaudeCode} title={t('modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('modelAccess.status.unknownLong') : t('modelAccess.noneSubscriptions')}>
         {[
           ...(showPersonalClaudeCode && summary ? [<UsageHeaderRow key="header" first={t('claudeCodePlan.table.account')} />] : []),
-          ...(showTeamGroups ? subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
-            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
+          ...(accessView.showSubscriptionRows ? subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
+            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
           ) : (
             <AccessRow
               key={p.provider}
               provider={p.provider}
               name={nameOf(p)}
+              badge={rowBadge}
               tag={p.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('modelAccess.claude.legacy') : null}
               detail={subscriptionDetail(p)}
-              notice={signInNotice(p)}
+              notice={composePersonalSubscriptionNotice(t, accessView.isPersonalMode, p, signInNotice(p))} // DALTON-HOOK(personal-credentials)
               /* DALTON-HOOK(team-credentials): a member cannot reconnect a team-managed provider */
               status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
               action={
-                <Button type="button" variant={p.state === 'needs_reauth' && !teamManagedByAdmin ? 'outline' : 'ghost'} size="sm" onClick={() => manage(p.provider)}>
-                  {p.state === 'needs_reauth' && !teamManagedByAdmin ? t('modelAccess.reconnect') : t('modelAccess.manage')}
+                <Button type="button" variant={p.state === 'needs_reauth' && (accessView.isPersonalMode || !teamManagedByAdmin) ? 'outline' : 'ghost'} size="sm" onClick={() => manage(p.provider)}>
+                  {p.state === 'needs_reauth' && (accessView.isPersonalMode || !teamManagedByAdmin) ? t('modelAccess.reconnect') : t('modelAccess.manage')}
                 </Button>
               }
             />
           )) : []),
           // Claude Code is personal (account / computer token); keep in personal & all scopes
-          ...(showPersonalClaudeCode && (setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled && ownSubscriptions)) ? [(
+          ...(showClaudeCodeRow ? [(
             <AccessRow
               key={CLAUDE_CODE}
               provider={CLAUDE_CODE}
               name={CLAUDE_CODE_CONNECTION.display_name}
+              badge={rowBadge}
               detail={claudeCodeDetail()}
               wrapDetail={!summary}
               plan={summary?.plan}
@@ -439,11 +462,12 @@ export function ModelAccessSection({
         </div>
       )}
 
-      {showTeamGroups && (
+      {/* DALTON-HOOK(personal-credentials): scope-gated API keys & personal badge */}
+      {accessView.showApiKeysGroup && personalState.showKeys && (
         <Group title={t('modelAccess.apiKeys')} empty={t('modelAccess.noneKeys')}>
           {[
             ...keyRows.map((p) => (
-              <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
+              <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
             )),
             // Nothing to manage on a key no provider takes any more: only removing it.
             ...withdrawn.map((p) => (
@@ -451,11 +475,12 @@ export function ModelAccessSection({
                 key={p.provider}
                 provider={p.provider}
                 name={nameOf(p)}
+                badge={rowBadge}
                 detail={p.masked_key}
                 status="withdrawn"
                 action={
                   // DALTON-HOOK(team-credentials): removing a key is a shared-credential write.
-                  allowDisconnect ? (
+                  accessView.allowRowWrite ? (
                     <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(p)}>
                       {t('modelAccess.remove.remove')}
                     </Button>
@@ -467,7 +492,8 @@ export function ModelAccessSection({
         </Group>
       )}
 
-      {showTeamGroups && !isPlatformMode && (
+      {/* DALTON-HOOK(personal-credentials): scope-gated local servers group */}
+      {accessView.showLocalServersGroup && (
         <Group title={t('modelAccess.localServers')} empty={t('modelAccess.noneLocal')}>
           {localRows.map((p) => (
             <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
@@ -477,7 +503,7 @@ export function ModelAccessSection({
 
       {/* DALTON-HOOK(team-credentials): a non-PM member cannot write the
           shared credentials — the add buttons stay with the administrators. */}
-      {showTeamGroups && !teamManagedByAdmin && (ownSubscriptions || ownKeys) && (
+      {accessView.showAddButtons && (ownSubscriptions || ownKeys) && (
         <div className="flex flex-wrap gap-2">
           {ownSubscriptions && (
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-subscription' })}>
@@ -494,7 +520,7 @@ export function ModelAccessSection({
               {t('modelAccess.addKey')}
             </Button>
           )}
-          {!isPlatformMode && ownKeys && (
+          {accessView.showAddLocalButton && ownKeys && ( // DALTON-HOOK(personal-credentials)
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-local' })}>
               <Plus aria-hidden="true" className="h-3.5 w-3.5" />
               {t('modelAccess.addLocal')}
@@ -543,16 +569,16 @@ export function ModelAccessSection({
           )}
           {sheet.kind === 'pick-key' && (
             <KeyStepFrame
-              footer={(
+              footer={accessView.showCustomEndpointLink ? ( // DALTON-HOOK(personal-credentials)
                 <button
                   type="button"
-                  onClick={() => navigate('/setup/connect', { state: { method: 'api_key', isCustom: true } })}
-                  className="text-xs underline underline-offset-2 hover:opacity-80"
+                  onClick={() => navigate('/setup/connect', { state: customEndpointConnectState(accessView.isPersonalMode) })}
+                  className="tap-target text-xs underline underline-offset-2 hover:opacity-80"
                   style={{ color: 'var(--color-text-secondary)' }}
                 >
-                  {t('modelAccess.customProvider')}
+                  {t(accessView.customEndpointLabelKey)}
                 </button>
-              )}
+              ) : undefined}
             >
               <KeyProviderList
                 groups={keyGroups}
@@ -627,5 +653,6 @@ export function ModelAccessSection({
 
       {removingToken && <RemoveClaudeCodeTokenDialog target={removingToken} stacked={!!sheet} onClose={() => setRemovingToken(null)} />}
     </div>
+    </PersonalAccessScopeWrapper> // DALTON-HOOK(personal-credentials)
   );
 }

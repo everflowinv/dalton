@@ -100,7 +100,10 @@ class _FakeJournalDB:
                 if text.startswith("INSERT INTO DALTON_LLM_JOURNAL"):
                     inv_id = str(params[0])
                     if inv_id not in store.rows:
-                        has_usage = len(params) == 9
+                        cols_part = text.split("VALUES")[0]
+                        has_usage = "USAGE" in cols_part
+                        has_scope = "CREDENTIAL_SCOPE" in cols_part
+                        scope_idx = 9 if has_usage else 8
                         store.rows[inv_id] = {
                             "invocation_id": inv_id,
                             "user_id": params[1],
@@ -111,6 +114,7 @@ class _FakeJournalDB:
                             "billing_type": params[6],
                             "request_hash": params[7],
                             "usage": json.loads(params[8]) if has_usage else None,
+                            "credential_scope": str(params[scope_idx]) if has_scope else "team",
                             "response": None,
                             "state": "pending",
                             "attempt": 1,
@@ -126,7 +130,18 @@ class _FakeJournalDB:
                     return
 
                 if "SET STATE = 'DONE'" in text and "DALTON_LLM_JOURNAL" in text:
-                    resp_json, usage_json, add_cash, add_notional, prov, btype, inv_id, att = params[:8]
+                    upd_part = text.split("RECORDED_ATTEMPT")[0]
+                    has_model_param = "MODEL_KEY = COALESCE(%S, MODEL_KEY)" in upd_part
+                    has_scope_param = "CREDENTIAL_SCOPE = COALESCE(%S, CREDENTIAL_SCOPE)" in upd_part
+                    resp_json, usage_json, add_cash, add_notional, prov, btype = params[:6]
+                    idx = 6
+                    if has_model_param:
+                        idx += 1
+                    scope_val = None
+                    if has_scope_param:
+                        scope_val = params[idx]
+                        idx += 1
+                    inv_id, att = params[idx], params[idx + 1]
                     row = store.rows.get(str(inv_id))
                     if row is not None and int(row["attempt"]) == int(att):
                         row["state"] = "done"
@@ -139,6 +154,8 @@ class _FakeJournalDB:
                             row["provider"] = prov
                         if btype is not None:
                             row["billing_type"] = btype
+                        if scope_val is not None:
+                            row["credential_scope"] = scope_val
                         self._one = dict(row)
                     if "DALTON_LLM_JOURNAL_ATTEMPTS" in text and row is not None:
                         records = json.loads(str(params[-3]))
@@ -172,6 +189,8 @@ class _FakeJournalDB:
                     upd_part = text.split("ALREADY_SETTLED")[0]
                     has_usage_param = "USAGE = " in upd_part
                     has_provider_param = "PROVIDER = COALESCE(%S, PROVIDER)" in upd_part
+                    has_model_param = "MODEL_KEY = COALESCE(%S, MODEL_KEY)" in upd_part
+                    has_scope_param = "CREDENTIAL_SCOPE = COALESCE(%S, CREDENTIAL_SCOPE)" in upd_part
                     idx = 5
                     usage_idx = idx if has_usage_param else None
                     if has_usage_param:
@@ -179,6 +198,12 @@ class _FakeJournalDB:
                     prov_idx = idx if has_provider_param else None
                     if has_provider_param:
                         idx += 2
+                    if has_model_param:
+                        idx += 1
+                    scope_val = None
+                    if has_scope_param:
+                        scope_val = params[idx]
+                        idx += 1
                     inv_id = str(params[idx])
                     att = int(params[idx + 1])
                     prov = params[prov_idx] if prov_idx is not None else None
@@ -199,6 +224,8 @@ class _FakeJournalDB:
                             row["provider"] = prov
                         if btype is not None:
                             row["billing_type"] = btype
+                        if scope_val is not None:
+                            row["credential_scope"] = scope_val
                         self._one = dict(row)
                     if "DALTON_LLM_JOURNAL_ATTEMPTS" in text and row is not None:
                         records = json.loads(str(params[-3]))
@@ -949,7 +976,7 @@ async def test_gap1_dalton_complete_custom_model_with_pricing_resolves_model_id_
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
 
@@ -1030,7 +1057,7 @@ async def test_gap1_dalton_complete_unpriced_custom_model_marks_pricing_failed_a
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
 
@@ -1114,7 +1141,7 @@ async def test_gap1_dalton_complete_mixed_priced_unpriced_and_oauth_custom_model
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
 
@@ -2654,7 +2681,7 @@ async def test_r2_dalton_complete_unconditionally_overrides_upfront_identity_on_
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
     monkeypatch.setattr(
@@ -3595,7 +3622,7 @@ async def test_r3_item7_per_call_records_do_not_overwrite_journal_top_level_prov
         "_check_cash_budget_admission",
         create_autospec(
             complete_mod._check_cash_budget_admission,
-            return_value=(True, None, None),
+            return_value=(True, None, None, None),
         ),
     )
     monkeypatch.setattr(

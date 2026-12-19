@@ -910,7 +910,7 @@ async def test_s5_internal_usage_endpoint_exposes_antigravity_series_and_keeps_r
         "gemini-4-neon-medium-oauth",
     ]
     series = result.get("antigravity_series")
-    assert isinstance(series, list) and len(series) == 7
+    assert isinstance(series, list) and len(series) == 8
     series_ids = {s["series_id"] for s in series}
     assert "antigravity-oauth:gemini-4-neon" in series_ids
     assert "antigravity-oauth:claude-opus-5-5" in series_ids
@@ -930,7 +930,7 @@ async def test_s5_internal_usage_endpoint_exposes_antigravity_series_and_keeps_r
         )
     assert resp.status_code == 200
     body = resp.json()
-    assert len(body["antigravity_series"]) == 7
+    assert len(body["antigravity_series"]) == 8
     assert body["models"][0]["model"] == "gemini-4-neon-high-oauth"
 
 
@@ -1256,7 +1256,7 @@ def test_s5_series_merge_preserves_totals_source_subtotals_unpriced_and_effort_c
     # claude-opus-5-5 (local Anthropic independent!), muse-wonder-full-1.0, GPT-OSS 120B (Antigravity)
     by_model = {r["model"]: r for r in merged_rows}
     assert set(by_model.keys()) == {
-        "Gemini 4 Neon",
+        "Gemini Neon",
         "Claude Opus 5.5 (Antigravity)",
         "claude-opus-5-5-oauth",
         "claude-opus-5-5",
@@ -1271,7 +1271,7 @@ def test_s5_series_merge_preserves_totals_source_subtotals_unpriced_and_effort_c
     assert "series_id" not in by_model["claude-opus-5-5"]
 
     # Neon effort breakdown: medium, high, xhigh, unknown (in canonical order)
-    neon = by_model["Gemini 4 Neon"]
+    neon = by_model["Gemini Neon"]
     assert neon["series_id"] == "antigravity-oauth:gemini-4-neon"
     assert list(neon["effort_breakdown"].keys()) == ["medium", "high", "xhigh", "unknown"]
     assert neon["effort_breakdown"]["unknown"]["total_tokens"] == 105_000
@@ -1457,7 +1457,7 @@ def test_s5_input_json_offline_uses_embedded_series_and_falls_back_for_legacy_sn
         assert tracker.main() == 0
     out_legacy = json.loads(capsys.readouterr().out)
     legacy_models = {r["model"] for r in out_legacy["top10"] + out_legacy["tail"]}
-    assert "Gemini 4 Neon" in legacy_models
+    assert "Gemini Neon" in legacy_models
     assert "Claude Opus 5.5 (Antigravity)" in legacy_models
     assert "claude-opus-5-5-oauth" in legacy_models
 
@@ -1501,7 +1501,7 @@ def test_s5_card_renders_effort_breakdown_in_top10_and_tail_including_unknown_an
 
     card = tracker.build_card(stats)
     card_text = json.dumps(card, ensure_ascii=False)
-    assert "Gemini 4 Neon" in card_text
+    assert "Gemini Neon" in card_text
     assert "Claude Opus 5.5 (Antigravity)" in card_text
     assert "claude-opus-5-5-oauth" in card_text
     assert "档位明细:" in card_text
@@ -1884,7 +1884,7 @@ def test_r2_tracker_loads_only_sibling_usage_sources_and_rejects_version_mismatc
     )
     assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
     parsed = json.loads(ok_res.stdout)
-    assert any(r["model"] == "Gemini 4 Neon" for r in parsed["top10"])
+    assert any(r["model"] == "Gemini Neon" for r in parsed["top10"])
 
     # Part B: Isolated copy with NO sibling usage_sources.py MUST fail without falling back to OPENCLAW_WORKSPACE
     isolated_dir = tmp_path / "isolated" / "scripts"

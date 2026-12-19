@@ -22,6 +22,7 @@ export function AccessRow({
   provider,
   icon,
   name,
+  badge, // DALTON-HOOK(personal-credentials)
   tag,
   unverified = false,
   detail,
@@ -34,6 +35,7 @@ export function AccessRow({
   testId,
 }: AccessRowMark & {
   name: string;
+  badge?: ReactNode; // DALTON-HOOK(personal-credentials)
   /** Which of the provider's plans and regions, where it has more than one. */
   tag?: string | null;
   /** Reached through an endpoint we cannot vouch for, most often a proxy. */
@@ -64,8 +66,9 @@ export function AccessRow({
   const steps = useContext(UsageTableContext);
   const noticeLine = notice && <span className="text-xs text-pretty wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>{notice}</span>;
   const nameLine = (
-    <span className="flex min-w-0 items-baseline gap-2">
-      <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"> {/* DALTON-HOOK(personal-credentials) */}
+      <span className="min-w-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
+      {badge && <span className="max-w-full min-w-0 break-words">{badge}</span>} {/* DALTON-HOOK(personal-credentials) */}
       {tag && <span className="shrink-0 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{tag}</span>}
       {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('modelAccess.unverifiedTag')}</span>}
     </span>

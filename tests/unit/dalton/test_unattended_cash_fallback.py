@@ -2122,7 +2122,7 @@ async def test_cash_selection_skips_disabled_provider_missing_credentials_and_co
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Decision 1 availability: skips disabled provider, missing credentials, and active Redis cooldown until finding the next available cash model."""
-    from src.dalton.llm.unattended_fallback import build_quota_cooldown_key
+    from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
     from src.dalton.settings import get_dalton_settings
     from src.utils.cache.redis_cache import RedisCacheClient
 
@@ -2229,7 +2229,7 @@ async def test_all_cash_candidates_unavailable_returns_no_cash_model_available_w
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Decision 3: when every candidate fails (disabled/no-cred/cooldown), return no_cash_model_available without calling acquire."""
-    from src.dalton.llm.unattended_fallback import build_quota_cooldown_key
+    from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
     from src.dalton.settings import get_dalton_settings
     from src.utils.cache.redis_cache import RedisCacheClient
 

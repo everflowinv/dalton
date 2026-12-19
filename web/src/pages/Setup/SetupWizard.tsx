@@ -32,7 +32,8 @@ const MethodStep = React.lazy(() => import('./steps/MethodStep'));
 const ProviderStep = React.lazy(() => import('./steps/ProviderStep'));
 const ConnectStep = React.lazy(() => import('./steps/ConnectStep'));
 const ClaudeCodeStep = React.lazy(withCopy(() => import('./steps/ClaudeCodeStep'), ['filePanel', 'settings']));
-const ModelPickStep = React.lazy(() => import('./steps/ModelPickStep'));
+// DALTON-HOOK(personal-credentials): ModelPickStep renders UnpricedNoCapBadge ('settings') with TagBadge from McpPrimitives ('mcp')
+const ModelPickStep = React.lazy(withCopy(() => import('./steps/ModelPickStep'), ['mcp', 'settings']));
 const DefaultsStep = React.lazy(withCopy(() => import('./steps/DefaultsStep'), ['settings']));
 const DoneStep = React.lazy(withCopy(() => import('./steps/DoneStep'), ['settings']));
 const UseStep = React.lazy(() => import('./steps/UseStep'));

@@ -97,9 +97,9 @@ ALLOWLIST: dict[tuple[str, str], int] = {
     # custom model a subscription serves, built on its sign-in, and a Claude
     # Code row's runtime target, which holds no credential. A custom model and
     # a custom-provider slug on the user's key share one build (``byok_key``).
-    # DALTON-HOOK(team-model-catalog): +1 create_llm call for catalog-defined provider variants using their dedicated bound credential and egress transport.
-    ("src/server/services/llm/clients.py", "create_llm"): 5,
-    ("src/server/services/llm/clients.py", "create_llm_from_custom"): 2,
+    # DALTON-HOOK(personal-credentials): BYOK & catalog-variant client construction moved into src/dalton/personal_credentials.py (-2 create_llm, -1 create_llm_from_custom).
+    ("src/server/services/llm/clients.py", "create_llm"): 3,
+    ("src/server/services/llm/clients.py", "create_llm_from_custom"): 1,
     # user_id=None system path AND resolved-None platform fallback (two calls).
     ("src/server/services/llm/service.py", "create_llm"): 2,
 }

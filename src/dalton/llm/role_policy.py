@@ -862,16 +862,28 @@ async def explain_model_availability(
     meta_map = load_dalton_meta()
 
     # Query OAuth connection states for the subscription providers. Availability
-    # follows the unified projection (state, not row presence): a flagged or
-    # unreadable connection is not connected.
+    # follows the unified projection (state, not row presence) across the actor's
+    # effective owners (personal-first / team-fallback, or strictly team for
+    # COMPANY_SYSTEM_USER_ID).
     oauth_connected: dict[str, bool] = {}
     try:
+        from src.dalton.credentials import get_team_credential_owner_id
+        from src.dalton.personal_credentials import resolve_credential_owner
         from src.server.services.oauth_health import connection_state
         from src.server.database.oauth_tokens import get_oauth_connection
 
+        team_owner = get_team_credential_owner_id()
         for prov_key in _OAUTH_PROVIDER_TOKEN_KEYS:
             try:
-                row = await get_oauth_connection(user_id, prov_key)
+                if team_owner is not None:
+                    cred_owner = await resolve_credential_owner(
+                        user_id, prov_key, model_config=mc, team_owner_id=team_owner
+                    )
+                    row = await get_oauth_connection(
+                        cred_owner.owner_user_id, prov_key, owner_user_id=cred_owner.owner_user_id
+                    )
+                else:
+                    row = await get_oauth_connection(user_id, prov_key)
                 connected = connection_state(row) == "connected"
                 if connected and prov_key == "muse-oauth":
                     from src.dalton.llm.providers.muse.oauth import (
@@ -890,26 +902,36 @@ async def explain_model_availability(
     except Exception:
         pass
 
-    # Query user BYOK keys if available (get_user_api_keys returns {"byok_enabled", "keys": {prov: key}, "base_urls"})
+    # Query BYOK keys across the actor's effective owners (company/system -> team only;
+    # human member -> personal + team).
     byok_providers: set[str] = set()
     try:
+        from src.dalton.credentials import credential_check_user_ids, get_team_credential_owner_id
         from src.server.database.api_keys import get_user_api_keys
 
-        rows = await get_user_api_keys(user_id)
-        if isinstance(rows, dict):
-            keys_map = rows.get("keys")
-            if isinstance(keys_map, dict):
-                byok_providers = {str(p) for p, v in keys_map.items() if v}
-            else:
-                byok_providers = {
-                    str(k)
-                    for k, v in rows.items()
-                    if k not in ("byok_enabled", "keys", "base_urls") and v
-                }
-        elif isinstance(rows, list):
-            for r in rows:
-                if isinstance(r, dict) and r.get("provider"):
-                    byok_providers.add(str(r["provider"]))
+        team_owner = get_team_credential_owner_id()
+        if team_owner is not None:
+            owner_ids = credential_check_user_ids(user_id, team_owner_id=team_owner)
+            rows_list = [
+                await get_user_api_keys(uid, owner_user_id=uid) for uid in owner_ids
+            ]
+        else:
+            rows_list = [await get_user_api_keys(user_id)]
+        for rows in rows_list:
+            if isinstance(rows, dict):
+                keys_map = rows.get("keys")
+                if isinstance(keys_map, dict):
+                    byok_providers.update(str(p) for p, v in keys_map.items() if v)
+                else:
+                    byok_providers.update(
+                        str(k)
+                        for k, v in rows.items()
+                        if k not in ("byok_enabled", "keys", "base_urls") and v
+                    )
+            elif isinstance(rows, list):
+                for r in rows:
+                    if isinstance(r, dict) and r.get("provider"):
+                        byok_providers.add(str(r["provider"]))
     except Exception:
         pass
 

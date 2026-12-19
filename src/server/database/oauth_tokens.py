@@ -17,13 +17,18 @@ from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.config.encryption import get_encryption_key
 from src.server.database.sql_fences import advisory_key
-from src.dalton.credentials import credential_user_id, credential_write_tx, resolve_credential_write_holder  # DALTON-HOOK(team-credentials): resolve shared team credential holder (standalone-core transactional write check)
+from src.dalton.credentials import credential_check_user_ids, credential_user_id, credential_write_tx, resolve_credential_write_holder  # DALTON-HOOK(personal-credentials): resolve owner/team credential writes and multi-owner active checks
 
 logger = logging.getLogger(__name__)
 
 #: Claude Code's setup token, kept here with no refresh token. It pays only for
 #: Claude Code turns, so it never counts as a credential that runs any turn.
 CLAUDE_CODE_PROVIDER = "claude-code"
+
+
+def _oauth_owner_id(user_id: str, owner_user_id: str | None = None) -> str:  # DALTON-HOOK(personal-credentials)
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
+    return resolve_active_oauth_owner(user_id, owner_user_id)
 
 
 # A flag counts only while it is newer than the row's last write. Code from
@@ -89,8 +94,8 @@ async def upsert_oauth_tokens(
     """
     actor_user_id = user_id
     enc_key = get_encryption_key()
-    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth upsert
-        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db)  # DALTON-HOOK(personal-credentials): direct owner upsert or pin team holder/admin role
+    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn, owner_user_id=owner_user_id):  # DALTON-HOOK(standalone-core): hold transaction across admin lock and OAuth upsert
+        user_id = await resolve_credential_write_holder(actor_user_id, conn=db, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
         async with db.cursor() as cur:
             await cur.execute(
                 f"""
@@ -138,6 +143,7 @@ async def replace_refreshed_tokens(
     email: Optional[str],
     plan_type: Optional[str],
     expires_at: Optional[datetime],
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
     """Store a refresh's tokens over the ones it spent; False when the row moved on.
 
@@ -145,7 +151,7 @@ async def replace_refreshed_tokens(
     stored: a user who disconnected while it ran must not find the connection
     back, nor one who reconnected find the old account over the new one.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): replace on the team credential holder's row
+    user_id = _oauth_owner_id(user_id, owner_user_id)  # DALTON-HOOK(personal-credentials)
     enc_key = get_encryption_key()
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
@@ -192,7 +198,7 @@ async def get_oauth_tokens(
         {access_token, refresh_token, account_id, email, plan_type, expires_at,
         updated_at, needs_reauth_at, last_error_code} or None if not found.
     """
-    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read explicit owner or team credential holder tokens
+    user_id = _oauth_owner_id(user_id, owner_user_id)  # DALTON-HOOK(team-credentials): read explicit owner or team credential holder tokens
     enc_key = get_encryption_key()
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -227,8 +233,8 @@ async def delete_oauth_tokens(
 ) -> None:
     """Remove OAuth tokens for a provider."""
     actor_user_id = user_id
-    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn if owner_user_id is None else db):  # DALTON-HOOK(standalone-core): hold transaction across holder/admin lock and OAuth delete
-        user_id = owner_user_id if owner_user_id is not None else await resolve_credential_write_holder(actor_user_id, conn=db, for_disconnect=True)  # DALTON-HOOK(personal-credentials): direct owner delete or pin team holder/admin role
+    async with _connection(conn) as db, credential_write_tx(db, external_conn=conn, owner_user_id=owner_user_id):  # DALTON-HOOK(standalone-core): hold transaction across admin lock and OAuth delete
+        user_id = await resolve_credential_write_holder(actor_user_id, conn=db, owner_user_id=owner_user_id, for_disconnect=True)  # DALTON-HOOK(personal-credentials)
         async with db.cursor() as cur:
             await cur.execute(
                 "DELETE FROM user_oauth_tokens WHERE user_id = %s AND provider = %s",
@@ -240,6 +246,10 @@ async def delete_oauth_tokens(
     # A lock holder drops it once its transaction commits.
     if conn is None:
         await invalidate_oauth_active_cache(user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
+
+
+_CONNECTION_SELECT_FIELDS = ("account_id", "email", "plan_type", "expires_at", "updated_at")  # DALTON-HOOK(personal-credentials)
+OAUTH_CONNECTION_FIELDS = (*_CONNECTION_SELECT_FIELDS, "needs_reauth_at", "last_error_code")  # DALTON-HOOK(personal-credentials)
 
 
 async def get_oauth_connection(
@@ -256,11 +266,10 @@ async def get_oauth_connection(
         last_error_code}
     """
     user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): check explicit owner or team credential holder status
-    async with get_db_connection(conn) as db_conn:  # DALTON-HOOK(personal-credentials): reuse caller's connection when given
+    async with _connection(conn) as db_conn:  # DALTON-HOOK(personal-credentials): reuse caller's connection when given
         async with db_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
-                SELECT account_id, email, plan_type, expires_at, updated_at,"""  # DALTON-HOOK(quota-exhaustion): expose updated_at for credential_identity cooldown key parity
+                f"SELECT {', '.join(_CONNECTION_SELECT_FIELDS)},"  # DALTON-HOOK(quota-exhaustion): expose updated_at for credential_identity cooldown key parity
                 + _LIVE_FLAG
                 + """
                 FROM user_oauth_tokens
@@ -272,7 +281,12 @@ async def get_oauth_connection(
 
 
 async def mark_oauth_needs_reauth(
-    user_id: str, provider: str, *, refresh_token: str, error_code: str
+    user_id: str,
+    provider: str,
+    *,
+    refresh_token: str,
+    error_code: str,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
     """Flag the connection as needing sign-in; False when the row moved on.
 
@@ -281,7 +295,7 @@ async def mark_oauth_needs_reauth(
     refresh tokens are single use), or because the user reconnected while it
     ran, must not flag the working connection that replaced it.
     """
-    return await _flag(user_id, provider, "pgp_sym_decrypt(refresh_token, %s) = %s", error_code, refresh_token)
+    return await _flag(user_id, provider, "pgp_sym_decrypt(refresh_token, %s) = %s", error_code, refresh_token, owner_user_id=owner_user_id)
 
 
 #: The row as a caller read it: its access token hashing to the given hex,
@@ -291,7 +305,13 @@ _SAME_SAVE = "encode(digest(pgp_sym_decrypt(access_token, %s), 'sha256'), 'hex')
 
 
 async def mark_access_token_refused(
-    user_id: str, provider: str, *, access_token_sha256: str, saved_at: datetime, error_code: str
+    user_id: str,
+    provider: str,
+    *,
+    access_token_sha256: str,
+    saved_at: datetime,
+    error_code: str,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
     """Flag a connection whose access token the provider refused, for one no
     refresh can replace (Claude Code's setup token); False when the row moved
@@ -300,17 +320,23 @@ async def mark_access_token_refused(
     stamps the flag anew, so a clear made on the stamp it read
     (``clear_access_token_refused``) leaves a refusal recorded since.
     """
-    return await _flag(user_id, provider, _SAME_SAVE, error_code, access_token_sha256, saved_at, restamp=True)
+    return await _flag(user_id, provider, _SAME_SAVE, error_code, access_token_sha256, saved_at, restamp=True, owner_user_id=owner_user_id)
 
 
 async def clear_access_token_refused(
-    user_id: str, provider: str, *, access_token_sha256: str, saved_at: datetime, flagged_at: datetime
+    user_id: str,
+    provider: str,
+    *,
+    access_token_sha256: str,
+    saved_at: datetime,
+    flagged_at: datetime,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
     """Clear the flag ``mark_access_token_refused`` set at ``flagged_at``,
     once the provider served the token after all; False when that flag is
     gone, a refusal stamped it since, or the row moved on. The row's save
     time stays, so no flag the save itself cleared returns."""
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): clear lands on the holder's row, whoever triggered the retry
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(personal-credentials)
     async with get_db_connection() as conn, conn.cursor() as cur:
         await cur.execute(
             f"""
@@ -322,17 +348,23 @@ async def clear_access_token_refused(
         cleared = cur.rowcount > 0
     if cleared:
         logger.info(f"[oauth_tokens] needs_reauth cleared user_id={user_id} provider={provider}")
-        await invalidate_oauth_active_cache(user_id)
+        await invalidate_oauth_active_cache(user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
     return cleared
 
 
 async def _flag(
-    user_id: str, provider: str, matches: str, error_code: str, *values: Any, restamp: bool = False,
+    user_id: str,
+    provider: str,
+    matches: str,
+    error_code: str,
+    *values: Any,
+    restamp: bool = False,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
     """Set the needs-reauth flag on the row whose token ``matches`` (SQL of
     this module's own, taking the key then ``values``), keeping an earlier
     flag's time unless ``restamp``."""
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): flag lands on the holder's row, whoever triggered the refresh
+    user_id = _oauth_owner_id(user_id, owner_user_id)  # DALTON-HOOK(personal-credentials)
     flagged_at = "NOW()" if restamp else "CASE WHEN needs_reauth_at >= updated_at THEN needs_reauth_at ELSE NOW() END"
     enc_key = get_encryption_key()
     async with get_db_connection() as conn:
@@ -352,7 +384,7 @@ async def _flag(
         f"code={error_code} applied={flagged}"
     )
     if flagged:
-        await invalidate_oauth_active_cache(user_id)
+        await invalidate_oauth_active_cache(user_id, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
     return flagged
 
 
@@ -361,7 +393,6 @@ async def flagged_oauth_connection(user_id: str) -> Optional[Dict[str, Any]]:
     last_error_code}``, or None when none needs signing in again. Claude
     Code's setup token is left out: it pays for no turn but its own, so it
     never stands in for the subscription a turn needs reconnected."""
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read the team credential holder's flags
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -372,10 +403,17 @@ async def flagged_oauth_connection(user_id: str) -> Optional[Dict[str, Any]]:
                 """,
                 (user_id, CLAUDE_CODE_PROVIDER),
             )
-            return await cur.fetchone()
+            row = await cur.fetchone()  # DALTON-HOOK(personal-credentials)
+    from src.dalton.personal_credentials import fallback_flagged_oauth_connection  # DALTON-HOOK(personal-credentials)
+    return await fallback_flagged_oauth_connection(row, user_id, flagged_oauth_connection)  # DALTON-HOOK(personal-credentials)
 
 
-async def expire_oauth_access_token(user_id: str, provider: str) -> bool:
+async def expire_oauth_access_token(
+    user_id: str,
+    provider: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> bool:
     """Mark the stored access token as spent, so the next use refreshes it.
 
     For an access token the provider refused before its stated expiry. The
@@ -384,7 +422,7 @@ async def expire_oauth_access_token(user_id: str, provider: str) -> bool:
     was already replaced, the cost is one early refresh, made under the same
     lock as any other.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): expire on the team credential holder's row
+    user_id = _oauth_owner_id(user_id, owner_user_id)  # DALTON-HOOK(personal-credentials)
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -408,7 +446,11 @@ def _active_key(user_id: str) -> str:
     return f"oauth_active:v2:{user_id}"
 
 
-async def has_any_oauth_token(user_id: str) -> bool:
+async def has_any_oauth_token(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
+) -> bool:
     """Quick check: does the user have at least one working OAuth connection?
 
     A connection that needs signing in is not one: it cannot pay for any turn,
@@ -418,7 +460,11 @@ async def has_any_oauth_token(user_id: str) -> bool:
     Every writer here that changes the answer (upsert, delete, flag)
     invalidates it.
     """
-    user_id = credential_user_id(user_id)  # DALTON-HOOK(team-credentials): check & cache by team credential holder
+    if owner_user_id is None and len(owners := credential_check_user_ids(user_id)) > 1:  # DALTON-HOOK(personal-credentials)
+        from src.dalton.personal_credentials import any_owner_active
+
+        return await any_owner_active(has_any_oauth_token, user_id, owners)
+    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(personal-credentials)
     from src.utils.cache.redis_cache import get_cache_client
 
     cache_key = _active_key(user_id)
@@ -457,7 +503,7 @@ async def invalidate_oauth_active_cache(
     """Delete the cached ``has_any_oauth_token`` result so the next call hits
     the DB. Fails open: a write that landed is never reported as failed
     because Redis was not there to hear of it."""
-    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): invalidate cache for explicit owner or team credential holder
+    user_id = _oauth_owner_id(user_id, owner_user_id)  # DALTON-HOOK(team-credentials): invalidate cache for explicit owner or team credential holder
     from src.utils.cache.redis_cache import get_cache_client
 
     try:

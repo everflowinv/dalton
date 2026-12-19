@@ -441,11 +441,13 @@ class TestLoadFromDictCompaction:
         assert config.compaction.keep_tokens == 10
         assert config.compaction.token_threshold == 120000  # default
 
-    def test_default_search_api(self):
+    # DALTON-HOOK(test-isolation): isolate search_api autodetect from host shell search keys
+    def test_default_search_api(self, clean_search_env):
         config = load_from_dict(_full_config_dict())
         assert config.search_api == "tavily"
 
-    def test_custom_search_api(self):
+    # DALTON-HOOK(test-isolation): isolate search_api autodetect from host shell search keys
+    def test_custom_search_api(self, clean_search_env):
         data = _full_config_dict(search_api="serper")
         config = load_from_dict(data)
         assert config.search_api == "serper"

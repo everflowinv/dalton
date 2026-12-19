@@ -1,7 +1,7 @@
 """
-Dalton-owned OAuth routes for Google Antigravity and Meta Muse (P0N.2, G5.2).
+Dalton-owned OAuth routes for Google Antigravity, Meta Muse, and xAI Grok (P0N.2, G5.2).
 
-Mounted at ``/api/v1/oauth`` via ``dalton_router`` so paths remain identical:
+Personal routes (mounted at ``/api/v1/oauth`` via ``dalton_router`` — strictly read/write ``CurrentUserId``):
 - POST   /api/v1/oauth/antigravity/initiate
 - POST   /api/v1/oauth/antigravity/poll
 - POST   /api/v1/oauth/antigravity/callback  (R6-5 manual URL paste fallback for Docker)
@@ -11,6 +11,15 @@ Mounted at ``/api/v1/oauth`` via ``dalton_router`` so paths remain identical:
 - POST   /api/v1/oauth/muse/device/poll
 - GET    /api/v1/oauth/muse/status
 - DELETE /api/v1/oauth/muse
+- POST   /api/v1/oauth/xai/device/initiate
+- POST   /api/v1/oauth/xai/device/poll
+- GET    /api/v1/oauth/xai/status
+- DELETE /api/v1/oauth/xai
+
+Team routes (mounted at ``/api/v1/dalton/team-credentials/oauth`` — writes require
+``AdminSessionUserId`` / ``require_deployment_admin_session`` and strictly target
+``TEAM_CREDENTIAL_OWNER_ID``):
+- Same provider paths under ``/api/v1/dalton/team-credentials/oauth/{muse,antigravity,xai}/...``
 """
 
 from __future__ import annotations
@@ -23,9 +32,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.dalton.capabilities import CapabilityId, require_capability_dep
-from src.dalton.credentials import require_credential_write_admin
+from src.dalton.credentials import (
+    CREDENTIAL_SCOPE_PERSONAL,
+    CREDENTIAL_SCOPE_TEAM,
+    TEAM_CREDENTIAL_OWNER_ID,
+)
+from src.dalton.deployment_credentials.auth import AdminSessionUserId
 from src.dalton.llm.providers.antigravity.oauth import (
     ANTIGRAVITY_PROVIDER,
+    _current_flow_key as antigravity_current_flow_key,
+    _flow_keys as antigravity_flow_keys,
     check_login_complete as antigravity_check_login_complete,
     start_login as antigravity_start_login,
     submit_callback_url as antigravity_submit_callback_url,
@@ -47,13 +63,18 @@ from src.dalton.llm.providers.xai_grok.oauth import (
     request_device_code as xai_request_device_code,
     save_xai_tokens,
 )
+from src.dalton.personal_credentials import (
+    bind_oauth_flow_state,
+    oauth_pending_scope_suffix,
+    verify_oauth_flow_state,
+)
 from src.server.database.oauth_tokens import (
     connection_change,
     delete_oauth_tokens,
     get_oauth_connection,
 )
-from src.server.services.oauth_health import connection_changed
 from src.server.models.oauth import OAuthStatus
+from src.server.services.oauth_health import connection_changed
 from src.server.utils.api import CurrentUserId
 
 logger = logging.getLogger(__name__)
@@ -64,28 +85,49 @@ router = APIRouter(
     dependencies=[Depends(require_capability_dep(CapabilityId.NATIVE_OAUTH_SYNC))],
 )
 
+team_router = APIRouter(
+    prefix="/api/v1/dalton/team-credentials/oauth",
+    tags=["Dalton Team OAuth"],
+    dependencies=[Depends(require_capability_dep(CapabilityId.NATIVE_OAUTH_SYNC))],
+)
 
-async def _dalton_oauth_status(user_id: str, provider: str) -> dict:
+
+async def _dalton_oauth_status(
+    user_id: str,
+    provider: str,
+    *,
+    owner_user_id: str | None = None,
+    merge_team: bool = False,
+) -> dict:
     """The connection's status in the unified projection: ``state`` says
     connected / needs_reauth / disconnected, so availability is judged by
     state, never by the presence of a token row."""
-    return OAuthStatus.from_row(await get_oauth_connection(user_id, provider)).model_dump()
+    if merge_team:
+        from src.dalton.personal_credentials import read_route_oauth_connection
+
+        row = await read_route_oauth_connection(
+            user_id, provider, fetch=get_oauth_connection
+        )
+    else:
+        owner = owner_user_id or user_id
+        row = await get_oauth_connection(user_id, provider, owner_user_id=owner)
+    return OAuthStatus.from_row(row).model_dump()
 
 
 class AntigravityCallbackRequest(BaseModel):
     callback_input: str
 
 
-def _pending_key(user_id: str, kind: str) -> str:
-    """A pending sign-in's Redis key, by the credential holder.
-
-    DALTON-HOOK(team-credentials): one shared credential has one pending flow,
-    so a disconnect by any member clears the flow a member's poll is waiting
-    on, and a completed sign-in can never revive a disconnected connection.
-    """
-    from src.dalton.credentials import credential_user_id
-
-    return f"oauth:{kind}:device:{credential_user_id(user_id)}"
+def _pending_key(
+    user_id: str,
+    kind: str,
+    *,
+    owner_user_id: str | None = None,
+    scope: str = CREDENTIAL_SCOPE_PERSONAL,
+) -> str:
+    """A pending sign-in's Redis key, isolated by ``(scope, owner_user_id)``."""
+    suffix = oauth_pending_scope_suffix(scope, owner_user_id or user_id)
+    return f"oauth:{kind}:device:{suffix}"
 
 
 async def _claim_pending(cache, key: str, raw) -> bool:
@@ -100,12 +142,12 @@ async def _claim_pending(cache, key: str, raw) -> bool:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-@router.post("/muse/device/initiate")
-async def muse_device_initiate(user_id: CurrentUserId):
-    """Start device code flow. Returns user_code + verification URL."""
-    # DALTON-HOOK(team-credentials): connecting writes the shared credential;
-    # only PM users pass, before the provider request or the Redis flow write.
-    require_credential_write_admin(user_id)
+async def _muse_device_initiate_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -118,13 +160,21 @@ async def muse_device_initiate(user_id: CurrentUserId):
         logger.error(f"[oauth] Muse device code request failed: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to request device code from Meta")
 
+    payload = bind_oauth_flow_state(
+        {"device_code": device["device_code"]},
+        actor_user_id=actor_user_id,
+        owner_user_id=owner_user_id,
+        scope=scope,
+    )
     await cache.client.set(
-        _pending_key(user_id, "muse"),
-        json.dumps({"device_code": device["device_code"]}),
+        _pending_key(actor_user_id, "muse", owner_user_id=owner_user_id, scope=scope),
+        json.dumps(payload),
         ex=max(60, device.get("expires_in", 600)),
     )
 
-    logger.info(f"[oauth] Muse device code initiated for user_id={user_id}")
+    logger.info(
+        f"[oauth] Muse device code initiated for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+    )
     return {
         "user_code": device["user_code"],
         "verification_url": device["verification_url"],
@@ -132,60 +182,67 @@ async def muse_device_initiate(user_id: CurrentUserId):
     }
 
 
-@router.post("/muse/device/poll")
-async def muse_device_poll(user_id: CurrentUserId):
-    """Poll for device authorization."""
-    # DALTON-HOOK(team-credentials): the poll is where an approval becomes the
-    # stored credential, so the writer is re-checked here, not only at
-    # initiate — before the flow read, the claim, or the save.
-    require_credential_write_admin(user_id)
-    from src.server.database.oauth_tokens import connection_change
+async def _muse_device_poll_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         raise HTTPException(status_code=503, detail="Cache unavailable")
 
-    key = _pending_key(user_id, "muse")
+    key = _pending_key(actor_user_id, "muse", owner_user_id=owner_user_id, scope=scope)
     raw = await cache.client.get(key)
     if not raw:
-        raise HTTPException(status_code=400, detail="No pending Muse authorization. Please initiate again.")
+        raise HTTPException(
+            status_code=400, detail="No pending Muse authorization. Please initiate again."
+        )
 
     device = json.loads(raw)
+    verify_oauth_flow_state(
+        device,
+        actor_user_id=actor_user_id,
+        owner_user_id=owner_user_id,
+        scope=scope,
+    )
 
     try:
-        # The low-level poll only mints and returns the key; every write happens
-        # below, inside the connection lock, so an approval that arrives while a
-        # disconnect is landing cannot revive the connection.
         result = await muse_poll_device_authorization(device["device_code"])
     except ValueError as e:
-        # Take only our own flow's key: an unconditional delete here could drop
-        # a newer sign-in's pending flow (DALTON-HOOK(team-credentials)).
         await _claim_pending(cache, key, raw)
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"[oauth] Muse device poll error for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Muse device poll error for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to poll Meta or mint Muse API key")
 
     if result is None:
         return {"pending": True}
 
     try:
-        # DALTON-HOOK(team-credentials): re-check after the upstream poll/mint
-        # so an admin demoted while waiting on Meta cannot commit the key.
-        require_credential_write_admin(user_id)
-        # Claim the flow and store under the connection lock: a disconnect that
-        # landed while Meta was answering has cleared the key, and this save
-        # aborts instead of reviving the connection (DALTON-HOOK(team-credentials)).
-        async with connection_change(user_id, MUSE_PROVIDER) as conn:
+        async with connection_change(
+            actor_user_id, MUSE_PROVIDER, owner_user_id=owner_user_id
+        ) as conn:
+            if scope == CREDENTIAL_SCOPE_TEAM:
+                from src.dalton.credentials import resolve_credential_write_holder
+
+                await resolve_credential_write_holder(
+                    actor_user_id, conn=conn, owner_user_id=owner_user_id
+                )
             if not await _claim_pending(cache, key, raw):
                 raise HTTPException(
                     status_code=400,
                     detail="The Muse sign-in was cancelled or replaced. Start again.",
                 )
-            result = await muse_save_minted_credentials(user_id, result, conn=conn)
+            result = await muse_save_minted_credentials(
+                actor_user_id, result, conn=conn, owner_user_id=owner_user_id
+            )
 
-        logger.info(f"[oauth] Muse connected for user_id={user_id}")
+        logger.info(
+            f"[oauth] Muse connected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+        )
         return {
             "success": True,
             "email": result.get("email"),
@@ -193,24 +250,65 @@ async def muse_device_poll(user_id: CurrentUserId):
         }
 
     except ValueError as e:
-        logger.error(f"[oauth] Muse API key mint/save failed for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Muse API key mint/save failed for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[oauth] Muse token storage failed for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Muse token storage failed for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=400, detail=f"Token storage failed: {type(e).__name__}")
 
 
-@router.get("/muse/status")
-async def muse_status(user_id: CurrentUserId):
-    """Return connection status in the unified projection (no token decryption).
+async def _muse_status_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    merge_team: bool = False,
+) -> dict:
+    from src.dalton.personal_credentials import (
+        is_caller_admin_for_credential_details,
+        redact_team_oauth_connection,
+    )
+    from src.dalton.settings import is_dalton_auth_enabled
 
-    A stored row the Muse line itself refuses — an invalidated key or a legacy
-    un-minted OAuth token — reports ``needs_reauth`` with ``reconnect_required``,
-    not a working connection."""
-    row = await get_oauth_connection(user_id, MUSE_PROVIDER)
-    st = OAuthStatus.from_row(row).model_dump()
+    effective_owner = owner_user_id
+    from_team = False
+    personal_needs_reauth = False
+    row = await get_oauth_connection(
+        actor_user_id, MUSE_PROVIDER, owner_user_id=owner_user_id
+    )
+    if merge_team and is_dalton_auth_enabled():
+        personal_healthy = (
+            row is not None
+            and row.get("needs_reauth_at") is None
+            and not is_invalidated_muse_token(row)
+            and is_minted_muse_token(row)
+        )
+        if not personal_healthy:
+            team_row = await get_oauth_connection(
+                actor_user_id, MUSE_PROVIDER, owner_user_id=TEAM_CREDENTIAL_OWNER_ID
+            )
+            if team_row is not None and (
+                row is None or team_row.get("needs_reauth_at") is None
+            ):
+                personal_needs_reauth = row is not None
+                row = team_row
+                effective_owner = TEAM_CREDENTIAL_OWNER_ID
+                from_team = True
+
+    is_admin = (
+        await is_caller_admin_for_credential_details(actor_user_id)
+        if from_team
+        else True
+    )
+    redacted_row = redact_team_oauth_connection(row, is_admin=is_admin) if from_team else row
+    if from_team and redacted_row is not None:
+        redacted_row = {
+            **redacted_row,
+            "source": CREDENTIAL_SCOPE_TEAM,
+            **({"personal_needs_reauth": True} if personal_needs_reauth else {}),
+        }
+    st = OAuthStatus.from_row(redacted_row).model_dump()
     if st.get("state") == "connected":
         if row and (is_invalidated_muse_token(row) or not is_minted_muse_token(row)):
             return {
@@ -220,43 +318,115 @@ async def muse_status(user_id: CurrentUserId):
                 "reconnect_required": True,
                 "message": "请重新连接 Muse",
             }
-        meta = await get_muse_cached_meta(user_id)
-        if isinstance(meta, dict):
-            st = {
-                **st,
-                "is_subs_active": meta.get("is_subs_active"),
-                "subs_tier_name": meta.get("subs_tier_name") or st.get("plan_type"),
-                "subs_usage": meta.get("subs_usage") or {},
-            }
+        if is_admin:
+            meta = await get_muse_cached_meta(
+                actor_user_id, owner_user_id=effective_owner
+            )
+            if isinstance(meta, dict):
+                st = {
+                    **st,
+                    "is_subs_active": meta.get("is_subs_active"),
+                    "subs_tier_name": meta.get("subs_tier_name") or st.get("plan_type"),
+                    "subs_usage": meta.get("subs_usage") or {},
+                }
     return st
+
+
+async def _muse_disconnect_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
+    from src.utils.cache.redis_cache import get_cache_client
+
+    cache = get_cache_client()
+    async with connection_change(
+        actor_user_id, MUSE_PROVIDER, owner_user_id=owner_user_id
+    ) as conn:
+        if scope == CREDENTIAL_SCOPE_TEAM:
+            from src.dalton.credentials import resolve_credential_write_holder
+
+            await resolve_credential_write_holder(
+                actor_user_id, conn=conn, owner_user_id=owner_user_id, for_disconnect=True
+            )
+        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
+            await cache.client.delete(
+                _pending_key(actor_user_id, "muse", owner_user_id=owner_user_id, scope=scope)
+            )
+        await delete_oauth_tokens(
+            actor_user_id, MUSE_PROVIDER, conn=conn, owner_user_id=owner_user_id
+        )
+    await connection_changed(owner_user_id)
+    try:
+        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
+            await cache.client.delete(f"oauth:muse:meta:{owner_user_id}")
+    except Exception:
+        pass
+    logger.info(
+        f"[oauth] Muse disconnected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+    )
+    return {"success": True}
+
+
+@router.post("/muse/device/initiate")
+async def muse_device_initiate(user_id: CurrentUserId):
+    """Start personal Muse device code flow."""
+    return await _muse_device_initiate_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
+
+
+@router.post("/muse/device/poll")
+async def muse_device_poll(user_id: CurrentUserId):
+    """Poll personal Muse device authorization."""
+    return await _muse_device_poll_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
+
+
+@router.get("/muse/status")
+async def muse_status(user_id: CurrentUserId):
+    """Return personal Muse connection status (merged with team availability in multi-user mode)."""
+    return await _muse_status_impl(user_id, owner_user_id=user_id, merge_team=True)
 
 
 @router.delete("/muse")
 async def muse_disconnect(user_id: CurrentUserId):
-    """Delete the stored Muse connection and any sign-in still pending.
+    """Delete personal Muse connection and any pending personal sign-in."""
+    return await _muse_disconnect_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
 
-    The write rides the unified ``connection_change`` lock and first clears the
-    pending flow — keyed by the credential holder, so this cancels every
-    member's pending sign-in too, and an approval arriving after the
-    disconnect cannot bring the connection back
-    (DALTON-HOOK(team-credentials))."""
-    from src.dalton.credentials import credential_user_id, require_credential_admin
-    from src.utils.cache.redis_cache import get_cache_client
 
-    require_credential_admin(user_id)
-    cache = get_cache_client()
-    async with connection_change(user_id, MUSE_PROVIDER) as conn:
-        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
-            await cache.client.delete(_pending_key(user_id, "muse"))
-        await delete_oauth_tokens(user_id, MUSE_PROVIDER, conn=conn)
-    await connection_changed(user_id)
-    try:
-        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
-            await cache.client.delete(f"oauth:muse:meta:{credential_user_id(user_id)}")
-    except Exception:
-        pass
-    logger.info(f"[oauth] Muse disconnected for user_id={user_id}")
-    return {"success": True}
+@team_router.post("/muse/device/initiate")
+async def team_muse_device_initiate(admin_user_id: AdminSessionUserId):
+    """Start team Muse device code flow (admin web session required)."""
+    return await _muse_device_initiate_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
+
+
+@team_router.post("/muse/device/poll")
+async def team_muse_device_poll(admin_user_id: AdminSessionUserId):
+    """Poll team Muse device authorization (admin web session required)."""
+    return await _muse_device_poll_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
+
+
+@team_router.get("/muse/status")
+async def team_muse_status(admin_user_id: AdminSessionUserId):
+    """Return team Muse connection status (admin web session required)."""
+    return await _muse_status_impl(admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID)
+
+
+@team_router.delete("/muse")
+async def team_muse_disconnect(admin_user_id: AdminSessionUserId):
+    """Delete team Muse connection (admin web session required)."""
+    return await _muse_disconnect_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -264,37 +434,47 @@ async def muse_disconnect(user_id: CurrentUserId):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-@router.post("/antigravity/initiate")
-async def antigravity_initiate(user_id: CurrentUserId):
-    """Start the loopback login: PKCE + local callback listener + authorize URL."""
-    # DALTON-HOOK(team-credentials): connecting writes the shared credential;
-    # only PM users pass, before the listener or the flow keys appear.
-    require_credential_write_admin(user_id)
+async def _antigravity_initiate_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     try:
-        login = await antigravity_start_login(user_id)
+        login = await antigravity_start_login(
+            actor_user_id, owner_user_id=owner_user_id, scope=scope
+        )
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[oauth] Antigravity login start failed for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Antigravity login start failed for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to start Google login")
 
-    logger.info(f"[oauth] Antigravity login initiated for user_id={user_id} (port {login['port']})")
+    logger.info(
+        f"[oauth] Antigravity login initiated for actor={actor_user_id} owner={owner_user_id} scope={scope} (port {login['port']})"
+    )
     return {
         "authorize_url": login["authorize_url"],
         "port": login["port"],
     }
 
 
-@router.post("/antigravity/poll")
-async def antigravity_poll(user_id: CurrentUserId):
-    """Poll for loopback-callback completion."""
-    # DALTON-HOOK(team-credentials): a non-PM member may not report (or land)
-    # the shared connection's sign-in; checked before the status read.
-    require_credential_write_admin(user_id)
+async def _antigravity_poll_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     try:
-        if await antigravity_check_login_complete(user_id):
-            status = await get_oauth_connection(user_id, ANTIGRAVITY_PROVIDER)
-            logger.info(f"[oauth] Antigravity connected for user_id={user_id}")
+        if await antigravity_check_login_complete(
+            actor_user_id, owner_user_id=owner_user_id, scope=scope
+        ):
+            status = await get_oauth_connection(
+                actor_user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id
+            )
+            logger.info(
+                f"[oauth] Antigravity connected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+            )
             return {
                 "success": True,
                 "email": (status or {}).get("email"),
@@ -304,58 +484,155 @@ async def antigravity_poll(user_id: CurrentUserId):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[oauth] Antigravity poll error for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Antigravity poll error for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to poll login status")
 
 
-@router.post("/antigravity/callback")
-async def antigravity_callback(user_id: CurrentUserId, body: AntigravityCallbackRequest):
-    """Exchange a manually pasted callback URL for Antigravity tokens (Docker fallback, R6-5)."""
-    # DALTON-HOOK(team-credentials): the paste is where the authorization
-    # becomes the stored credential, so the writer is re-checked here, not
-    # only at initiate (the save re-checks once more at its commit).
-    require_credential_write_admin(user_id)
+async def _antigravity_callback_impl(
+    actor_user_id: str,
+    body: AntigravityCallbackRequest,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     try:
-        return await antigravity_submit_callback_url(user_id, body.callback_input)
+        return await antigravity_submit_callback_url(
+            actor_user_id,
+            body.callback_input,
+            owner_user_id=owner_user_id,
+            scope=scope,
+        )
     except HTTPException:
         raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"[oauth] Antigravity callback exchange failed for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] Antigravity callback exchange failed for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=400, detail=f"Token exchange failed: {type(e).__name__}")
+
+
+async def _antigravity_disconnect_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
+    from src.utils.cache.redis_cache import get_cache_client
+
+    cache = get_cache_client()
+    async with connection_change(
+        actor_user_id, ANTIGRAVITY_PROVIDER, owner_user_id=owner_user_id
+    ) as conn:
+        if scope == CREDENTIAL_SCOPE_TEAM:
+            from src.dalton.credentials import resolve_credential_write_holder
+
+            await resolve_credential_write_holder(
+                actor_user_id, conn=conn, owner_user_id=owner_user_id, for_disconnect=True
+            )
+        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
+            flow_key, done_key = antigravity_flow_keys(
+                actor_user_id, owner_user_id=owner_user_id, scope=scope
+            )
+            await cache.client.delete(
+                flow_key,
+                done_key,
+                antigravity_current_flow_key(
+                    actor_user_id, owner_user_id=owner_user_id, scope=scope
+                ),
+            )
+        await delete_oauth_tokens(
+            actor_user_id, ANTIGRAVITY_PROVIDER, conn=conn, owner_user_id=owner_user_id
+        )
+    await connection_changed(owner_user_id)
+    logger.info(
+        f"[oauth] Antigravity disconnected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+    )
+    return {"success": True}
+
+
+@router.post("/antigravity/initiate")
+async def antigravity_initiate(user_id: CurrentUserId):
+    """Start personal Antigravity loopback login."""
+    return await _antigravity_initiate_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
+
+
+@router.post("/antigravity/poll")
+async def antigravity_poll(user_id: CurrentUserId):
+    """Poll personal Antigravity login completion."""
+    return await _antigravity_poll_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
+
+
+@router.post("/antigravity/callback")
+async def antigravity_callback(user_id: CurrentUserId, body: AntigravityCallbackRequest):
+    """Exchange pasted callback URL for personal Antigravity tokens."""
+    return await _antigravity_callback_impl(
+        user_id, body, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
 
 
 @router.get("/antigravity/status")
 async def antigravity_status(user_id: CurrentUserId):
-    """Return connection status (no token decryption — fast check)."""
-    return await _dalton_oauth_status(user_id, ANTIGRAVITY_PROVIDER)
+    """Return personal Antigravity connection status (merged with team availability in multi-user mode)."""
+    return await _dalton_oauth_status(
+        user_id, ANTIGRAVITY_PROVIDER, owner_user_id=user_id, merge_team=True
+    )
 
 
 @router.delete("/antigravity")
 async def antigravity_disconnect(user_id: CurrentUserId):
-    """Delete the stored Antigravity connection and any login still pending.
+    """Delete personal Antigravity connection."""
+    return await _antigravity_disconnect_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
 
-    Same unified door as the others: the holder-keyed flow and completion
-    markers go first, inside the ``connection_change`` lock, so a loopback
-    callback or pasted URL landing after the disconnect cannot revive the
-    connection (DALTON-HOOK(team-credentials))."""
-    from src.dalton.credentials import require_credential_admin
-    from src.dalton.llm.providers.antigravity.oauth import _flow_keys
-    from src.utils.cache.redis_cache import get_cache_client
 
-    require_credential_admin(user_id)
-    cache = get_cache_client()
-    async with connection_change(user_id, ANTIGRAVITY_PROVIDER) as conn:
-        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
-            flow_key, done_key = _flow_keys(user_id)
-            from src.dalton.llm.providers.antigravity.oauth import _current_flow_key
+@team_router.post("/antigravity/initiate")
+async def team_antigravity_initiate(admin_user_id: AdminSessionUserId):
+    """Start team Antigravity loopback login (admin web session required)."""
+    return await _antigravity_initiate_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
 
-            await cache.client.delete(flow_key, done_key, _current_flow_key(user_id))
-        await delete_oauth_tokens(user_id, ANTIGRAVITY_PROVIDER, conn=conn)
-    await connection_changed(user_id)
-    logger.info(f"[oauth] Antigravity disconnected for user_id={user_id}")
-    return {"success": True}
+
+@team_router.post("/antigravity/poll")
+async def team_antigravity_poll(admin_user_id: AdminSessionUserId):
+    """Poll team Antigravity login completion (admin web session required)."""
+    return await _antigravity_poll_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
+
+
+@team_router.post("/antigravity/callback")
+async def team_antigravity_callback(
+    admin_user_id: AdminSessionUserId, body: AntigravityCallbackRequest
+):
+    """Exchange pasted callback URL for team Antigravity tokens (admin web session required)."""
+    return await _antigravity_callback_impl(
+        admin_user_id,
+        body,
+        owner_user_id=TEAM_CREDENTIAL_OWNER_ID,
+        scope=CREDENTIAL_SCOPE_TEAM,
+    )
+
+
+@team_router.get("/antigravity/status")
+async def team_antigravity_status(admin_user_id: AdminSessionUserId):
+    """Return team Antigravity connection status (admin web session required)."""
+    return await _dalton_oauth_status(
+        admin_user_id, ANTIGRAVITY_PROVIDER, owner_user_id=TEAM_CREDENTIAL_OWNER_ID
+    )
+
+
+@team_router.delete("/antigravity")
+async def team_antigravity_disconnect(admin_user_id: AdminSessionUserId):
+    """Delete team Antigravity connection (admin web session required)."""
+    return await _antigravity_disconnect_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -363,12 +640,12 @@ async def antigravity_disconnect(user_id: CurrentUserId):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-@router.post("/xai/device/initiate")
-async def xai_device_initiate(user_id: CurrentUserId):
-    """Start xAI device code flow. Returns user_code + verification URL."""
-    # DALTON-HOOK(team-credentials): connecting writes the shared credential;
-    # only PM users pass, before the provider request or the Redis flow write.
-    require_credential_write_admin(user_id)
+async def _xai_device_initiate_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -376,30 +653,42 @@ async def xai_device_initiate(user_id: CurrentUserId):
         raise HTTPException(status_code=503, detail="Cache unavailable for OAuth")
 
     try:
-        device = await xai_request_device_code(user_id=user_id)
+        device = await xai_request_device_code(
+            user_id=actor_user_id,
+            owner_user_id=owner_user_id,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"[oauth] xAI device code request failed: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to request device code from xAI")
 
-    ttl = min(XAI_MAX_POLL_WAIT_SECONDS, max(60, int(device.get("expires_in") or XAI_MAX_POLL_WAIT_SECONDS)))
+    ttl = min(
+        XAI_MAX_POLL_WAIT_SECONDS,
+        max(60, int(device.get("expires_in") or XAI_MAX_POLL_WAIT_SECONDS)),
+    )
     expires_at_ts = int(datetime.now(timezone.utc).timestamp()) + ttl
+    payload = bind_oauth_flow_state(
+        {
+            "device_code": device["device_code"],
+            "token_endpoint": device.get("token_endpoint"),
+            "interval": int(device.get("interval") or 5),
+            "ttl": ttl,
+            "expires_at": expires_at_ts,
+        },
+        actor_user_id=actor_user_id,
+        owner_user_id=owner_user_id,
+        scope=scope,
+    )
     await cache.client.set(
-        _pending_key(user_id, "xai"),
-        json.dumps(
-            {
-                "device_code": device["device_code"],
-                "token_endpoint": device.get("token_endpoint"),
-                "interval": int(device.get("interval") or 5),
-                "ttl": ttl,
-                "expires_at": expires_at_ts,
-            }
-        ),
+        _pending_key(actor_user_id, "xai", owner_user_id=owner_user_id, scope=scope),
+        json.dumps(payload),
         ex=ttl,
     )
 
-    logger.info(f"[oauth] xAI device code initiated for user_id={user_id}")
+    logger.info(
+        f"[oauth] xAI device code initiated for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+    )
     return {
         "user_code": device["user_code"],
         "verification_url": device["verification_url"],
@@ -407,26 +696,32 @@ async def xai_device_initiate(user_id: CurrentUserId):
     }
 
 
-@router.post("/xai/device/poll")
-async def xai_device_poll(user_id: CurrentUserId):
-    """Poll for xAI device authorization."""
-    # DALTON-HOOK(team-credentials): the poll is where an approval becomes the
-    # stored credential, so the writer is re-checked here, not only at
-    # initiate — before the flow read, the swap, the claim, or the save.
-    require_credential_write_admin(user_id)
-    from src.server.database.oauth_tokens import connection_change
+async def _xai_device_poll_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         raise HTTPException(status_code=503, detail="Cache unavailable")
 
-    device_key = _pending_key(user_id, "xai")
+    device_key = _pending_key(actor_user_id, "xai", owner_user_id=owner_user_id, scope=scope)
     raw = await cache.client.get(device_key)
     if not raw:
-        raise HTTPException(status_code=400, detail="No pending xAI authorization. Please initiate again.")
+        raise HTTPException(
+            status_code=400, detail="No pending xAI authorization. Please initiate again."
+        )
 
     device = json.loads(raw)
+    verify_oauth_flow_state(
+        device,
+        actor_user_id=actor_user_id,
+        owner_user_id=owner_user_id,
+        scope=scope,
+    )
     cur_interval = int(device.get("interval") or 5)
     now_ts = int(datetime.now(timezone.utc).timestamp())
     raw_expires_at = device.get("expires_at")
@@ -437,26 +732,26 @@ async def xai_device_poll(user_id: CurrentUserId):
             detail="The xAI sign-in was cancelled or replaced. Start again.",
         )
 
-    # Every cleanup below takes only OUR flow (compare-and-delete on the raw
-    # value this poll read): a disconnect may have cleared the key, or a newer
-    # sign-in replaced it, and an unconditional delete would drop the newer
-    # flow (DALTON-HOOK(team-credentials)).
     if isinstance(raw_expires_at, (int, float)) and int(raw_expires_at) <= now_ts:
         await _claim_pending(cache, device_key, raw)
-        raise HTTPException(status_code=400, detail="The xAI sign-in request expired before it was approved (expired_token).")
+        raise HTTPException(
+            status_code=400,
+            detail="The xAI sign-in request expired before it was approved (expired_token).",
+        )
 
     try:
         result = await xai_poll_device_authorization(
             device["device_code"],
             token_endpoint=device.get("token_endpoint"),
             interval=cur_interval,
-            user_id=user_id,
+            user_id=actor_user_id,
+            owner_user_id=owner_user_id,
         )
     except ValueError as e:
         await _claim_pending(cache, device_key, raw)
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"[oauth] xAI device poll error for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] xAI device poll error for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=502, detail="Failed to poll xAI")
 
     if result.get("pending"):
@@ -478,33 +773,35 @@ async def xai_device_poll(user_id: CurrentUserId):
                 remaining_ttl = initial_ttl
             if remaining_ttl <= 0:
                 await _claim_pending(cache, device_key, raw)
-                raise HTTPException(status_code=400, detail="The xAI sign-in request expired before it was approved (expired_token).")
-            # Conditional write on the raw value this poll read: a disconnect
-            # that cleared the key while xAI was answering, or a newer sign-in
-            # that replaced it, leaves the swap refused — the slow_down backoff
-            # cannot resurrect a dead flow or clobber a live newer one. The
-            # swap is atomic against deletion, the same protection the
-            # connection lock gives the save below, without a DB transaction
-            # per poll (DALTON-HOOK(team-credentials)).
+                raise HTTPException(
+                    status_code=400,
+                    detail="The xAI sign-in request expired before it was approved (expired_token).",
+                )
             if not await cache.swap(device_key, raw, json.dumps(device)):
                 raise _cancelled()
         return {"pending": True, "interval": new_interval}
 
     try:
-        # DALTON-HOOK(team-credentials): re-check after the upstream poll so an
-        # admin demoted while waiting on xAI cannot commit the tokens.
-        require_credential_write_admin(user_id)
-        # Claim the flow and store under the connection lock: a disconnect that
-        # landed while xAI was answering has cleared the key, and this save
-        # aborts instead of reviving the connection (DALTON-HOOK(team-credentials)).
-        async with connection_change(user_id, XAI_PROVIDER) as conn:
+        async with connection_change(
+            actor_user_id, XAI_PROVIDER, owner_user_id=owner_user_id
+        ) as conn:
+            if scope == CREDENTIAL_SCOPE_TEAM:
+                from src.dalton.credentials import resolve_credential_write_holder
+
+                await resolve_credential_write_holder(
+                    actor_user_id, conn=conn, owner_user_id=owner_user_id
+                )
             if not await _claim_pending(cache, device_key, raw):
                 raise HTTPException(
                     status_code=400,
                     detail="The xAI sign-in was cancelled or replaced. Start again.",
                 )
-            await save_xai_tokens(user_id, result, conn=conn)
-        logger.info(f"[oauth] xAI connected for user_id={user_id}")
+            await save_xai_tokens(
+                actor_user_id, result, conn=conn, owner_user_id=owner_user_id
+            )
+        logger.info(
+            f"[oauth] xAI connected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+        )
         return {
             "success": True,
             "account_id": result.get("account_id") or result.get("accountId") or "",
@@ -515,33 +812,101 @@ async def xai_device_poll(user_id: CurrentUserId):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[oauth] xAI token storage failed for user_id={user_id}: {type(e).__name__}")
+        logger.error(f"[oauth] xAI token storage failed for user_id={actor_user_id}: {type(e).__name__}")
         raise HTTPException(status_code=400, detail=f"Token storage failed: {type(e).__name__}")
+
+
+async def _xai_disconnect_impl(
+    actor_user_id: str,
+    *,
+    owner_user_id: str,
+    scope: str,
+) -> dict:
+    from src.utils.cache.redis_cache import get_cache_client
+
+    cache = get_cache_client()
+    async with connection_change(
+        actor_user_id, XAI_PROVIDER, owner_user_id=owner_user_id
+    ) as conn:
+        if scope == CREDENTIAL_SCOPE_TEAM:
+            from src.dalton.credentials import resolve_credential_write_holder
+
+            await resolve_credential_write_holder(
+                actor_user_id, conn=conn, owner_user_id=owner_user_id, for_disconnect=True
+            )
+        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
+            await cache.client.delete(
+                _pending_key(actor_user_id, "xai", owner_user_id=owner_user_id, scope=scope)
+            )
+        await delete_oauth_tokens(
+            actor_user_id, XAI_PROVIDER, conn=conn, owner_user_id=owner_user_id
+        )
+    await connection_changed(owner_user_id)
+    logger.info(
+        f"[oauth] xAI disconnected for actor={actor_user_id} owner={owner_user_id} scope={scope}"
+    )
+    return {"success": True}
+
+
+@router.post("/xai/device/initiate")
+async def xai_device_initiate(user_id: CurrentUserId):
+    """Start personal xAI device code flow."""
+    return await _xai_device_initiate_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
+
+
+@router.post("/xai/device/poll")
+async def xai_device_poll(user_id: CurrentUserId):
+    """Poll personal xAI device authorization."""
+    return await _xai_device_poll_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
 
 
 @router.get("/xai/status")
 async def xai_status(user_id: CurrentUserId):
-    """Return xAI connection status (no token decryption — fast check)."""
-    return await _dalton_oauth_status(user_id, XAI_PROVIDER)
+    """Return personal xAI connection status (merged with team availability in multi-user mode)."""
+    return await _dalton_oauth_status(
+        user_id, XAI_PROVIDER, owner_user_id=user_id, merge_team=True
+    )
 
 
 @router.delete("/xai")
 async def xai_disconnect(user_id: CurrentUserId):
-    """Delete the stored xAI connection and any sign-in still pending.
+    """Delete personal xAI connection."""
+    return await _xai_disconnect_impl(
+        user_id, owner_user_id=user_id, scope=CREDENTIAL_SCOPE_PERSONAL
+    )
 
-    Same unified door as the others: the holder-keyed pending device flow goes
-    first, inside the ``connection_change`` lock, so an approval arriving
-    after the disconnect cannot revive the connection
-    (DALTON-HOOK(team-credentials))."""
-    from src.dalton.credentials import require_credential_admin
-    from src.utils.cache.redis_cache import get_cache_client
 
-    require_credential_admin(user_id)
-    cache = get_cache_client()
-    async with connection_change(user_id, XAI_PROVIDER) as conn:
-        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
-            await cache.client.delete(_pending_key(user_id, "xai"))
-        await delete_oauth_tokens(user_id, XAI_PROVIDER, conn=conn)
-    await connection_changed(user_id)
-    logger.info(f"[oauth] xAI disconnected for user_id={user_id}")
-    return {"success": True}
+@team_router.post("/xai/device/initiate")
+async def team_xai_device_initiate(admin_user_id: AdminSessionUserId):
+    """Start team xAI device code flow (admin web session required)."""
+    return await _xai_device_initiate_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
+
+
+@team_router.post("/xai/device/poll")
+async def team_xai_device_poll(admin_user_id: AdminSessionUserId):
+    """Poll team xAI device authorization (admin web session required)."""
+    return await _xai_device_poll_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )
+
+
+@team_router.get("/xai/status")
+async def team_xai_status(admin_user_id: AdminSessionUserId):
+    """Return team xAI connection status (admin web session required)."""
+    return await _dalton_oauth_status(
+        admin_user_id, XAI_PROVIDER, owner_user_id=TEAM_CREDENTIAL_OWNER_ID
+    )
+
+
+@team_router.delete("/xai")
+async def team_xai_disconnect(admin_user_id: AdminSessionUserId):
+    """Delete team xAI connection (admin web session required)."""
+    return await _xai_disconnect_impl(
+        admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    )

@@ -635,11 +635,6 @@ async def test_online_functions_read_unified_db_tables_in_step2(
     summary = await bootstrap_mod.import_env_roster_to_db(seal=True)
     assert summary["skipped"] is True
     monkeypatch.setattr(
-        cred_mod,
-        "_fetch_local_holder_id_sync",
-        create_autospec(cred_mod._fetch_local_holder_id_sync, return_value=PM0_ID),
-    )
-    monkeypatch.setattr(
         access_tiers_mod,
         "_fetch_local_primary_admin_sync",
         create_autospec(access_tiers_mod._fetch_local_primary_admin_sync, return_value=PM0_ID),
@@ -654,8 +649,7 @@ async def test_online_functions_read_unified_db_tables_in_step2(
     assert await access_tiers_mod.check_team_member_status_live(INTERNAL_ID) == "active"
     assert await access_tiers_mod.check_team_member_status_live(OUTSIDER_ID) == "removed"
     assert await invites_mod.is_team_member("internal@example.com") is True
-    assert await cred_mod.get_team_credential_holder_id_async() == PM0_ID
-    assert cred_mod.get_team_credential_holder_id() == PM0_ID
+    assert cred_mod.get_team_credential_owner_id() == cred_mod.TEAM_CREDENTIAL_OWNER_ID
     assert await access_tiers_mod.get_primary_admin_user_id() == PM0_ID
     assert await access_tiers_mod.get_primary_admin_user_id_strict() == PM0_ID
     assert access_tiers_mod.get_primary_admin_user_id_sync() == PM0_ID

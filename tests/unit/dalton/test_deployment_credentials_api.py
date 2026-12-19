@@ -8773,4 +8773,35 @@ class TestStep4gPluginAndWebProviderBlueprints:
         assert by_name["SEC_USER_AGENT"]["owner_enabled"] is True
 
 
+def test_allowed_db_setting_names_retains_empty_install_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Core setup's saved empty LOCAL_INSTALL_GROUPS survives allowed_db_setting_names(), snapshot load, and effective_values()."""
+    import asyncio
+    from src.server.services.setup_settings.catalog import INSTALL_GROUPS_SETTING
+
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+    monkeypatch.delenv(INSTALL_GROUPS_SETTING, raising=False)
+    monkeypatch.setattr(setup_env, "_at_start", {})
+    key_specs.cache_clear()
+
+    assert INSTALL_GROUPS_SETTING in dc_catalog.allowed_db_setting_names()
+
+    fake_db = _FakeEncryptedStore(revision=1, rows={INSTALL_GROUPS_SETTING: ""})
+    monkeypatch.setattr(
+        dc_store,
+        "get_db_connection",
+        create_autospec(_ORIG_GET_DB_CONNECTION, side_effect=fake_db.make_get_db_connection()),
+    )
+
+    revision, rows = asyncio.run(dc_store.read_settings_snapshot())
+    assert revision == 1
+    assert rows[INSTALL_GROUPS_SETTING] == ""
+
+    filtered = dc_hooks.filter_dalton_saved_rows(rows)
+    assert filtered[INSTALL_GROUPS_SETTING] == ""
+
+    effective = setup_env.effective_values(rows)
+    assert effective[INSTALL_GROUPS_SETTING] == ""
 

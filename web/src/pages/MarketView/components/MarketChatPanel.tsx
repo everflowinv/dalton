@@ -80,6 +80,7 @@ import { useDeckComposer } from '../../ChatAgent/components/artifactComments/use
 import type { ArtifactCommentRef } from '../../ChatAgent/components/artifactComments/artifactCommentReply';
 import { useMarketCommentSends } from '../hooks/useMarketCommentSends';
 import './MarketPanel.css';
+import { turnModelsOf } from '@/lib/modelTuning';
 
 /** Compact status banner shown above the input (interrupt, compaction, etc.). */
 function bannerStyle(background: string): React.CSSProperties {
@@ -811,6 +812,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     [scope, realThreadId, activeWorkspaceId],
   );
 
+  // What each turn on screen ran, for the composer's persistent rule.
+  const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const showQuickQueries = messages.length === 0 && !isLoading && !isLoadingHistory;
 
   // Continue the current conversation in the full ChatView page. `/chat/t/:id`
@@ -1009,6 +1012,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
       {captureStatus}
       <ChatInput
+        threadTurnModels={threadTurnModels}
         sendHeld={!!captureStatus}
         ref={chatInputRef}
         draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}

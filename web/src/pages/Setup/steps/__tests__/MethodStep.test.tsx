@@ -46,7 +46,6 @@ vi.mock('@/hooks/useTeamCredentials', () => ({
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'off',
     enabled: false,
-    holder_user_id: null,
     credential_user_id: 'u-1',
     is_pm: true,
     can_disconnect: true,
@@ -152,6 +151,36 @@ describe('MethodStep connected summary', () => {
     await user.click(screen.getByRole('button', { name: /2 providers connected/i }));
 
     expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+    configured.providers = [];
+  });
+
+  // DALTON-HOOK(personal-credentials): team-sourced subscriptions in Setup have no disconnect button
+  it('offers no disconnect button for a team-sourced subscription and points to Team Settings', async () => {
+    configured.providers = [
+      {
+        provider: 'codex-oauth',
+        display_name: 'ChatGPT',
+        access_type: 'oauth',
+        state: 'connected',
+        source: 'team',
+      },
+      {
+        provider: 'anthropic',
+        display_name: 'Anthropic',
+        access_type: 'api_key',
+        masked_key: 'sk-...abcd',
+      },
+    ];
+    const user = userEvent.setup();
+    renderStep();
+    await user.click(screen.getByRole('button', { name: /2 providers connected/i }));
+
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
+    const hint = screen.getByText(/Settings .* Team Management .* Models & Providers/);
+    expect(hint).toBeInTheDocument();
+    expect(hint.className).not.toContain('shrink-0');
+    expect(hint.className).toContain('min-w-0');
     configured.providers = [];
   });
 });

@@ -91,10 +91,10 @@
     },
     "models": {
       "assist_fallback_model": [],
-      "assist_model": "gemini-4-hydrogen-low-oauth",
+      "assist_model": "gemini-helium-low-oauth",
       "disabled_providers": [],
       "probe_models": {
-        "antigravity-oauth": "gemini-4-hydrogen-low-oauth",
+        "antigravity-oauth": "gemini-helium-low-oauth",
         "claude-oauth": "claude-sonnet-5-5-oauth",
         "codex-oauth": "gpt-6.2-sol-oauth",
         "deepseek": "deepseek-flash",
@@ -109,6 +109,7 @@
     },
     "network": {
       "fake_ip_cidrs": [
+        "28.0.0.0/8",
         "198.18.0.0/15"
       ],
       "fake_ip_real_resolver": [
@@ -127,7 +128,7 @@
         "grok-4.7-oauth"
       ],
       "audit_judge_batch_size": 50,
-      "audit_model": "gemini-4-hydrogen-medium-oauth",
+      "audit_model": "gemini-helium-medium-oauth",
       "audit_prompt_version": "audit_v1",
       "audit_timeout_s": 300.0,
       "audit_total_timeout_s": 1800.0,

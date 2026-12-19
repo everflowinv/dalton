@@ -49,10 +49,6 @@ def write_bytes_exclusive(path: Path, payload: bytes) -> None:
     card_io.write_bytes_exclusive(path, payload)
 
 
-def _public_error(exc: BaseException) -> str:
-    return card_io.public_error(exc)
-
-
 def now_hk() -> datetime:
     """Clock for last_run and the report date. Tests replace this function."""
     return datetime.now(HONG_KONG)
@@ -480,7 +476,7 @@ def cmd_fetch(args: argparse.Namespace) -> dict[str, Any]:
                 limit=PAGE_LIMIT,
             )
         except Exception as exc:  # noqa: BLE001 - one failed page stays on the run envelope
-            fetch_errors.append(_public_error(exc) or "读取失败")
+            fetch_errors.append(card_io.public_error(exc) or "读取失败")
             break
         if not isinstance(body, dict) or body.get("ok") is not True:
             fetch_errors.append(_bridge_error(body))
@@ -724,7 +720,7 @@ def _refetch_message(channel_id: str, message_id: str) -> tuple[dict[str, Any] |
             limit=1,
         )
     except Exception as exc:  # noqa: BLE001 - one refresh failure stays on this message
-        return None, _public_error(exc) or "重新获取消息失败"
+        return None, card_io.public_error(exc) or "重新获取消息失败"
     if not isinstance(body, dict) or body.get("ok") is not True:
         return None, "附件链接失效，重新获取消息没有对上同一条"
     data = body.get("data") if isinstance(body.get("data"), dict) else {}
@@ -851,13 +847,13 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
                 errors.append({"id": attachment_id, "error": "附件超过 50MB"})
                 continue
             except Exception as exc:  # noqa: BLE001 - one attachment failure stays on this message
-                errors.append({"id": attachment_id, "error": _public_error(exc) or "读取失败"})
+                errors.append({"id": attachment_id, "error": card_io.public_error(exc) or "读取失败"})
                 continue
         except AttachmentTooLarge:
             errors.append({"id": attachment_id, "error": "附件超过 50MB"})
             continue
         except Exception as exc:  # noqa: BLE001 - one attachment failure stays on this message
-            errors.append({"id": attachment_id, "error": _public_error(exc) or "读取失败"})
+            errors.append({"id": attachment_id, "error": card_io.public_error(exc) or "读取失败"})
             continue
         _save_download(workspace, file_rel, payload)
         files.append(file_rel)
@@ -1036,7 +1032,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = args.func(args)
     except Exception as exc:  # noqa: BLE001 - the CLI reports any failure as one JSON object
-        result = {"ok": False, "error": _public_error(exc)}
+        result = {"ok": False, "error": card_io.public_error(exc)}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

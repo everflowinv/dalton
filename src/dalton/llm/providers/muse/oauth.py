@@ -136,12 +136,16 @@ def is_invalidated_muse_token(row_or_status: dict[str, Any] | None) -> bool:
     return account_id == MUSE_INVALID_ACCOUNT_ID
 
 
-async def get_muse_cached_meta(user_id: str) -> dict[str, Any] | None:
+async def get_muse_cached_meta(
+    user_id: str,
+    *,
+    owner_user_id: str | None = None,
+) -> dict[str, Any] | None:
     """Fetch per-user cached Muse mint metadata (`base_url`, `subs_usage`, subscription flags) from Redis."""
-    from src.dalton.credentials import credential_user_id
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
     from src.utils.cache.redis_cache import get_cache_client
 
-    cred_user_id = credential_user_id(user_id)
+    cred_user_id = resolve_active_oauth_owner(user_id, owner_user_id)
     cache = get_cache_client()
     if not getattr(cache, "enabled", False) or not getattr(cache, "client", None):
         return None
@@ -158,12 +162,17 @@ async def get_muse_cached_meta(user_id: str) -> dict[str, Any] | None:
         return None
 
 
-async def cache_muse_meta(user_id: str, meta_payload: dict[str, Any]) -> None:
+async def cache_muse_meta(
+    user_id: str,
+    meta_payload: dict[str, Any],
+    *,
+    owner_user_id: str | None = None,
+) -> None:
     """Store Muse mint metadata (`base_url`, `subs_usage`, subscription info) in Redis with 1-day TTL."""
-    from src.dalton.credentials import credential_user_id
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
     from src.utils.cache.redis_cache import get_cache_client
 
-    cred_user_id = credential_user_id(user_id)
+    cred_user_id = resolve_active_oauth_owner(user_id, owner_user_id)
     cache = get_cache_client()
     if not getattr(cache, "enabled", False) or not getattr(cache, "client", None):
         return
@@ -182,13 +191,14 @@ async def mark_muse_token_invalid(
     api_key: str,
     *,
     reason: str = "invalid_api_key",
+    owner_user_id: str | None = None,
 ) -> bool:
     """Atomically mark a user's Muse credential invalid if `api_key` matches the current DB row.
 
     `api_key` is required; if empty, returns `False` immediately without falling back to DB or context.
     """
-    from src.dalton.credentials import credential_user_id
     from src.dalton.database.muse_tokens import mark_muse_key_invalid_if_current
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
 
     key_clean = str(api_key or "").strip()
     if not key_clean:
@@ -196,12 +206,19 @@ async def mark_muse_token_invalid(
         return False
 
     ctx = get_active_muse_context()
-    eff_user_id = str(user_id or ctx.get("user_id") or "").strip()
+    eff_user_id = str(user_id or owner_user_id or ctx.get("user_id") or "").strip()
     if not eff_user_id:
         logger.debug("[muse_oauth] mark_muse_token_invalid skipped: empty user_id")
         return False
 
-    cred_user_id = credential_user_id(eff_user_id)
+    ctx_cred_owner = (
+        str(ctx.get("cred_user_id") or "").strip() or None
+        if not user_id or user_id == ctx.get("user_id")
+        else None
+    )
+    cred_user_id = resolve_active_oauth_owner(
+        eff_user_id, owner_user_id or ctx_cred_owner
+    )
     eff_reason = str(reason or "invalid_api_key").strip() or "invalid_api_key"
     try:
         updated = await mark_muse_key_invalid_if_current(cred_user_id, key_clean)
@@ -217,7 +234,7 @@ async def mark_muse_token_invalid(
         return False
 
     try:
-        await invalidate_oauth_active_cache(cred_user_id)
+        await invalidate_oauth_active_cache(cred_user_id, owner_user_id=cred_user_id)
     except Exception as exc:
         logger.debug("[muse_oauth] invalidate_oauth_active_cache skipped: %s", type(exc).__name__)
 
@@ -331,7 +348,13 @@ async def mint_api_key(access_token: str) -> dict[str, Any]:
     }
 
 
-async def save_minted_credentials(user_id: str, minted: dict[str, Any], conn=None) -> dict[str, Any]:
+async def save_minted_credentials(
+    user_id: str,
+    minted: dict[str, Any],
+    conn=None,
+    *,
+    owner_user_id: str | None = None,
+) -> dict[str, Any]:
     """Persist minted Muse `api_key` into `user_oauth_tokens` and cache `base_url` + `subs_usage` in Redis.
 
     ``conn`` rides a caller-held ``connection_change`` lock: the sign-in's poll
@@ -360,12 +383,13 @@ async def save_minted_credentials(user_id: str, minted: dict[str, Any], conn=Non
         plan_type=plan_type,
         expires_at=expires_at,
         conn=conn,
+        owner_user_id=owner_user_id,
     )
 
-    cred_user_id = credential_user_id(user_id) if user_id else ""
+    cred_user_id = owner_user_id if owner_user_id is not None else (credential_user_id(user_id) if user_id else "")
     if cred_user_id:
         try:
-            await invalidate_oauth_active_cache(cred_user_id)
+            await invalidate_oauth_active_cache(cred_user_id, owner_user_id=owner_user_id)
         except Exception as exc:
             logger.debug("[muse_oauth] invalidate_oauth_active_cache skipped: %s", type(exc).__name__)
 
@@ -385,9 +409,9 @@ async def save_minted_credentials(user_id: str, minted: dict[str, Any], conn=Non
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     if user_id:
-        await cache_muse_meta(user_id, meta_payload)
+        await cache_muse_meta(user_id, meta_payload, owner_user_id=owner_user_id)
         await _record_provider_event_safe(
-            user_id,
+            owner_user_id or user_id,
             "refresh_ok",
             {"plan_type": plan_type, "is_subs_active": bool(minted.get("is_subs_active"))},
         )
@@ -526,14 +550,14 @@ async def get_valid_token(user_id: str) -> dict[str, Any] | None:
     Invalidation is determined solely by the database row (`account_id == 'muse-api-key:invalid'`),
     and legacy un-minted OAuth tokens (lacking `muse-api-key:v1`) are rejected.
     """
-    from src.dalton.credentials import credential_user_id
+    from src.dalton.personal_credentials import resolve_active_oauth_owner
 
-    cred_user_id = credential_user_id(user_id)
-    tokens = await get_oauth_tokens(cred_user_id, MUSE_PROVIDER)
+    cred_user_id = resolve_active_oauth_owner(user_id)
+    tokens = await get_oauth_tokens(cred_user_id, MUSE_PROVIDER, owner_user_id=cred_user_id)
     if not await is_valid_muse_token_row(tokens, user_id=user_id):
         return None
 
-    meta = await get_muse_cached_meta(user_id)
+    meta = await get_muse_cached_meta(user_id, owner_user_id=cred_user_id)
     base_url = str((meta or {}).get("base_url") or MUSE_DEFAULT_BASE_URL).strip() or MUSE_DEFAULT_BASE_URL
     set_active_muse_context(
         user_id=user_id,

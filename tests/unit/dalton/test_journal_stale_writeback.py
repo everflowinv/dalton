@@ -288,7 +288,7 @@ def _patch_complete_for_attempt(
         complete_mod,
         "_check_cash_budget_admission",
         create_autospec(
-            complete_mod._check_cash_budget_admission, return_value=(True, None, None)
+            complete_mod._check_cash_budget_admission, return_value=(True, None, None, None)
         ),
     )
     monkeypatch.setattr(

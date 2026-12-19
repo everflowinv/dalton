@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { ApiKeyInput } from '@/components/model/ApiKeyInput';
 import { isOwnKey, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { useApiKeys, useUpdateApiKeys } from '@/hooks/useApiKeys';
+import { useCredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 import { usePruneReplacedRegions, useRefreshAfterAccessChange } from '@/hooks/useModelAccessActions';
 import { useProviderCatalog } from '@/hooks/useProviderCatalog';
 import { testApiKey } from '@/api/model';
@@ -33,6 +34,7 @@ function refusalText(err: unknown, fallback: string): string {
 export function useApiKeyForm(option: KeyOption, configured: readonly ConfiguredProvider[]) {
   const { t } = useTranslation();
   const queryClient = useQueryClient(); // DALTON-HOOK(standalone-core)
+  const activeScope = useCredentialScope(); // DALTON-HOOK(personal-credentials)
   const updateApiKeys = useUpdateApiKeys();
   const refresh = useRefreshAfterAccessChange();
   const pruneReplaced = usePruneReplacedRegions();
@@ -145,7 +147,9 @@ export function useApiKeyForm(option: KeyOption, configured: readonly Configured
     try {
       // DALTON-HOOK(standalone-core): pass selected model id for Core structured tool-calling probe
       const model = resolveDaltonKeyTestModel(queryClient, option.provider, option.models_from);
-      return await testApiKey(option.provider, key, baseUrl.trim() || undefined, model);
+      return activeScope === 'team' // DALTON-HOOK(personal-credentials)
+        ? await testApiKey(option.provider, key, baseUrl.trim() || undefined, model, undefined, 'team') // DALTON-HOOK(personal-credentials)
+        : await testApiKey(option.provider, key, baseUrl.trim() || undefined, model);
     } catch (err) {
       return { success: false, error: refusalText(err, t('setup:testFailed')) };
     }

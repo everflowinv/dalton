@@ -4,23 +4,19 @@
 
 ## 1. 底层设计与目录聚合
 
-- **底层保留带后缀模型 ID**：数据库、配置文件与上游请求继续使用带强度后缀的键名（如 `gemini-4-neon-high-oauth`），不做存量模型 ID 改名迁移。仅在界面展示、厂商级额度冷却和周报汇总三层进行归并，保证存量对话与任务稳定兼容。
+- **底层保留带后缀模型 ID**：数据库、配置文件与上游请求继续使用带强度后缀的键名（格式为 `<系列>-<强度>-oauth`），保持存量模型 ID 稳定兼容。仅在界面展示、厂商级额度冷却和周报汇总三层进行归并，保证存量对话与任务稳定兼容。
 - **单一分组与默认强度数据源（`src/dalton/llm/antigravity_series.py`）**：零第三方依赖的纯标准库模块，供后端路由、定时任务校验、配额冷却与宿主机周报脚本共用。
-  - 集中默认强度映射 `ANTIGRAVITY_SERIES_DEFAULT_EFFORTS`（支持在 `src/dalton/dalton.yaml` 下通过 `llm.antigravity_series_default_efforts` 覆盖同名系列）：
-    - `gemini-4-neon`: `high`
-    - `gemini-4-hydrogen`: `high`（注意：后台模型槽位及新用户引导中的后台模型优先选取低档 `low`，低档不可选时使用该系列最低可用档）
-    - `gemini-4-carbon`: `medium`
-    - 其他经 Antigravity 的系列回退 `FALLBACK_SERIES_DEFAULT_EFFORT = "medium"`。
+  - 集中默认强度映射 `ANTIGRAVITY_SERIES_DEFAULT_EFFORTS`（具体系列与默认强度见该常量，支持在 `src/dalton/dalton.yaml` 下通过 `llm.antigravity_series_default_efforts` 覆盖同名系列）；后台模型槽位及新用户引导中的后台模型优先选取低档 `low`（低档不可选时使用该系列最低可用档）；未在映射表中单独列出的系列回退 `FALLBACK_SERIES_DEFAULT_EFFORT = "medium"`。
   - 若配置的默认档不在当前可用档位内，`resolve_series_default_effort` 按 `REASONING_LEVELS` 阶梯向下裁剪（低于下限时取最低可用档）。
-- **目录聚合与公开接口**：`build_antigravity_series_catalog` 遍历合并后目录中 `provider == "antigravity-oauth"` 且非隐藏（`visible is not False`）、非退役（`retired` 为假）的条目，当前 `src/dalton/llm/native_overlay.json` 共 18 行（17 行可见，1 行隐藏的 `gemini-2.5-pro-oauth`），聚合成 5 个可见系列：
+- **目录聚合与公开接口**：`build_antigravity_series_catalog` 遍历合并后目录中 `provider == "antigravity-oauth"` 且非隐藏（`visible is not False`）、非退役（`retired` 为假）的条目（出厂基线见 `src/dalton/llm/native_overlay.json`，可由团队模型目录在线增删与改名），按系列聚合成如下结构：
 
-| 系列标识（`series_id`，仅用于分组） | 展示名（`display_name`） | 可选强度（`efforts`） | 系列默认强度 | 默认模型键（`default_model`） |
-|---|---|---|---|---|
-| `antigravity-oauth:gemini-4-neon` | `Gemini 4 Neon` | `low` / `medium` / `high` / `xhigh` | `high` | `gemini-4-neon-high-oauth` |
-| `antigravity-oauth:gemini-4-hydrogen` | `Gemini 4 Hydrogen` | `low` / `medium` / `high` / `xhigh` | `high` | `gemini-4-hydrogen-high-oauth` |
-| `antigravity-oauth:gemini-4-carbon` | `Gemini 4 Carbon` | `low` / `medium` / `high` | `medium` | `gemini-4-carbon-medium-oauth` |
-| `antigravity-oauth:claude-opus-5-5` | `Claude Opus 5.5` | `low` / `medium` / `high` | `medium` | `claude-opus-5-5-medium-oauth` |
-| `antigravity-oauth:claude-sonnet-5-5` | `Claude Sonnet 5.5` | `low` / `medium` / `high` | `medium` | `claude-sonnet-5-5-medium-oauth` |
+| 字段 | 含义与格式示例 |
+|---|---|
+| `series_id` | 分组标识，格式为 `antigravity-oauth:<系列>` |
+| `display_name` | 界面展示的系列名称（取自目录展示名并去掉强度后缀） |
+| `efforts` | 该系列在当前目录中可见的思考强度列表（如 `low` / `medium` / `high` / `xhigh`） |
+| `default_effort` | 由 `ANTIGRAVITY_SERIES_DEFAULT_EFFORTS` 与 `dalton.yaml` 覆盖解析出的默认强度 |
+| `default_model` | 默认落地的带后缀模型键，格式为 `<系列>-<默认强度>-oauth` |
 
 - `GET /api/v1/models`（`src/server/app/api_keys.py`）保留全部带后缀的 `models` 与 `model_metadata` 不变，在顶层附带 `antigravity_series` 供前端读取（类型定义见 `web/src/api/model.ts`）。
 
@@ -32,8 +28,8 @@
 - **全场景选择器**：
   - **聊天输入框与市场对话面板**（`chat-input.modelPicker.tsx`、`chat-input.modelMenu.tsx`、`useThreadModel.ts`、`useThreadTuning.ts`、`MarketChatPanel.tsx`）：Antigravity 分组、搜索、收藏和最近使用均按系列折叠为 1 行，选中系列后右侧强度胶囊切换同系列带后缀键。个人工作区已有对话通过单次 `PATCH /api/v1/threads/{id}` 原子更新 `llm_model` 并按需清空独立 `reasoning_effort`；共享工作区对话与未创建对话不发 `PATCH`（避免 403），改为在发送消息时随请求体提交。前端在服务端确认前以用户最近一次显式选择的模型与强度为准，防止异步刷新回弹。
   - **设置页、自动化与子智能体侧栏**（`ModelSelector.tsx`、`ModelTierConfig.tsx`、`MoreOptions.tsx`、`FallbackModelsPicker.tsx`、`PerModelMatrix.tsx`、`ModelsPanel.tsx`、`SubagentAside.tsx`）：单模型槽位和自动化表单的系列选择器均按系列折叠，并在旁侧提供该系列的可用思考强度切换；「后台模型」（Background）槽位隐藏强度下拉菜单，优先选取低档（`low`），低档不可用时取最低可用档。
-  - **新用户引导（Onboarding）**：仅按系列展示推荐模型且不出现强度选择器，提交时保存带后缀 ID（主模型 `gemini-4-neon-high-oauth`，后台模型 `gemini-4-hydrogen-low-oauth`）；详见 [external-onboarding.md](./external-onboarding.md)。
-- **对话内切模型工具（`switch_thread_model`，`src/dalton/tools/thread_model_tools.py`）**：仅支持用户本轮明确要求时调用，参数仅接收单个 `model`（模型 ID 或精确显示名），**不接收独立的 `reasoning_effort` 参数，也不自动把裸系列名展开为默认强度**；若用户只说系列名（如 `Gemini 4 Neon`），工具说明要求先确认具体强度档位后再传入对应带后缀模型 ID。
+  - **新用户引导（Onboarding）**：仅按系列展示推荐模型且隐藏强度选择器，提交时保存对应角色带后缀 ID（主对话模型与后台模型默认值见 `web/src/config/daltonSetup.ts` 与 `src/dalton/dalton.yaml`）；详见 [external-onboarding.md](./external-onboarding.md)。
+- **对话内切模型工具（`switch_thread_model`，`src/dalton/tools/thread_model_tools.py`）**：仅支持用户本轮明确要求时调用，参数仅接收单个 `model`（模型 ID 或精确显示名），并要求明确指定带后缀的档位键；若用户只说裸系列名，工具说明要求先确认具体强度档位后再传入对应带后缀模型 ID。
 
 ## 3. 定时任务思考强度（`d042`）
 
@@ -53,15 +49,15 @@
 同一 Antigravity OAuth 账号下，同一上游厂商的内置模型共用一个额度池（`src/dalton/llm/antigravity_series.py:quota_cooldown_target` 与 `src/harness/agent/middleware/model_resilience.py`）：
 
 - **厂商分组规则（`ANTIGRAVITY_VENDOR_PREFIXES`）**：
-  - `gemini-` → `google`（Neon / Hydrogen / Argon / Carbon 共用）
-  - `claude-` → `anthropic`（经 Antigravity 的 Opus / Sonnet 共用，与直连 Claude 订阅独立）
-  - `gpt-` → `openai`（GPT-OSS 单独）
+  - `gemini-` → `google`（经 Antigravity 的全部 Google 模型系列共用）
+  - `claude-` → `anthropic`（经 Antigravity 的全部 Anthropic 模型系列共用，与直连 Anthropic 订阅独立）
+  - `gpt-` → `openai`（经 Antigravity 的 OpenAI 模型单独成组）
 - **分立键空间**：
   - Antigravity 内置模型：`dalton:quota_exhausted:{cred_user}:antigravity-oauth:vendor:{vendor}`（存在 `cred_id` 时追加 `:{cred_id}`）
   - 其他提供商或用户自定义同名模型：`dalton:quota_exhausted:{cred_user}:{provider}:model:{model_id}`（存在 `cred_id` 时追加 `:{cred_id}`）
 - **行为与团队共享语义**：
   - 任一内置模型触发 Antigravity 配额耗尽（HTTP 429）后，同一账号下同厂商其余模型直接命中冷却并返回带重置时间的“订阅额度耗尽”提示，不再发出必然失败的请求（手动对话不自动换模型，自动任务按 [automations.md](./automations.md) 订阅回退规则处理）。
-  - 启用团队共用凭据时，全体成员共享数据库 `dalton_credential_holder` 所指凭据持有人对应的账号冷却；个人凭据或不同 Google 账号间相互隔离。
+  - 启用团队共用凭据时，使用团队凭据的成员共享团队凭据所有者（`COMPANY_SYSTEM_USER_ID`）对应的账号冷却；使用本人个人凭据或不同 Google 账号间相互隔离。
 
 ## 5. 每周用量周报按系列合并
 
