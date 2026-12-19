@@ -76,7 +76,7 @@
        }
      }
      ```
-     名单属主取 `automation.user_id`；`tickers` 经已有 `normalize_tickers_input`（`src/dalton/watchlist/service.py:93`）规范化，空列表 `[]` 表示动态读本人 `dalton_coverage`，非空列表表示明确代码列表；运行时间沿用现有 cron 字段与部署时区（`DALTON_TIMEZONE`），默认周六 07:00，用户指定其他 cron 计划直接沿用现有调度校验。
+     名单属主取 `automation.user_id`；`tickers` 经已有 `normalize_tickers_input`（`src/dalton/watchlist/service.py:93`）规范化，空列表 `[]` 表示动态读本人 `dalton_coverage` 中「财报日历」生效的公司（按单公司 `task_overrides.earnings_calendar` 覆盖 → 用户档位策略 `earnings_calendar` → 默认档位策略判定），非空列表表示明确代码列表（不做档位过滤）；运行时间沿用现有 cron 字段与部署时区（`DALTON_TIMEZONE`），默认周六 07:00，用户指定其他 cron 计划直接沿用现有调度校验。
 3. **私密会话约束**：个人日历选单延续现有私密会话守卫（`src/dalton/services/personal_integration_guard.py:846`）；在共享工作区发起配置时，智能体提示切回本人 Home / 私密对话继续。
 
 ### 2.2 绑定唯一写入口与五项固定字段守卫
@@ -148,7 +148,7 @@ flowchart TD
 
 `src/server/services/automation_executor.py:1536-1572` 调用点保持原样，仅扩展 `src/dalton/watchlist/task_owner.py`：
 - 识别带 `metadata.earnings_calendar` 的个人任务（含 `external` 成员）并校验账户在职状态；
-- `tickers` 为空：实时查 `dalton_coverage` 中 `automation.user_id` 最新覆盖行渲染 `state/watchlist_input/<run_id>.yaml`；
+- `tickers` 为空：实时查 `dalton_coverage` 中 `automation.user_id` 最新覆盖行，仅写入「财报日历」生效的公司（公司 `task_overrides.earnings_calendar` 优先，否则取该用户对应档位策略的 `earnings_calendar` 及默认策略）渲染 `state/watchlist_input/<run_id>.yaml`；同步阶段名单有效非空时，将移出名单公司的未来 `confirmed` 日程纳入 `deletes` 并在提交成功后移出账本、直接移除名单外 `pending` 条目、保留已过日期的 `reported` 记录；
 - `tickers` 非空：经 `normalize_tickers_input` 规范化，市场归属直接调用仓库已有 `infer_market`（`src/dalton/coverage/models.py:87`） / `infer_ticker_market`（`src/dalton/coverage/identity.py:110`），渲染同格式输入文件；
 - 个人周扫默认将纯文本汇总直接作为当轮最终回复输出，仅当任务同时配置 `report_profile` 且会话挂载 `automation_report` 时再提交报告。
 

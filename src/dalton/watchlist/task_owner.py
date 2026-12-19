@@ -37,6 +37,10 @@ from src.dalton.company_identity import (
 from src.dalton.coverage.models import infer_market, row_to_company
 from src.dalton.report_skills import report_skills
 from src.dalton.database import coverage as coverage_db
+from src.dalton.watchlist.policies import (
+    get_user_tier_policies,
+    resolve_effective_company_policy,
+)
 from src.dalton.watchlist.service import normalize_tickers_input
 
 logger = logging.getLogger(__name__)
@@ -619,13 +623,23 @@ def render_minimal_tickers_watchlist_yaml(tickers: Sequence[str] | str) -> str:
 async def render_minimal_owner_watchlist_yaml(
     owner_user_id: str,
     *,
+    earnings_calendar_only: bool = False,
     conn: Any = None,
 ) -> str:
     """Render minimal YAML containing only fields the owner-watchlist skills read."""
     rows = await coverage_db.list_coverage_rows(owner_user_id, conn=conn)
+    tier_policies = (
+        await get_user_tier_policies(owner_user_id, conn=conn)
+        if earnings_calendar_only
+        else None
+    )
     companies: list[dict[str, Any]] = []
     for row in rows:
         comp = row_to_company(row)
+        if tier_policies is not None and not resolve_effective_company_policy(
+            tier_policies[comp["tier"]], comp.get("task_overrides")
+        ).earnings_calendar:
+            continue
         minimal = _minimize_company_for_task_input(comp)
         if minimal is not None:
             companies.append(minimal)
@@ -719,7 +733,11 @@ async def prepare_company_task_watchlist_input(
             if explicit_tickers:
                 yaml_text = render_minimal_tickers_watchlist_yaml(explicit_tickers)
             else:
-                yaml_text = await render_minimal_owner_watchlist_yaml(owner_uid, conn=conn)
+                yaml_text = await render_minimal_owner_watchlist_yaml(
+                    owner_uid,
+                    earnings_calendar_only=True,
+                    conn=conn,
+                )
             await _write_backend_text(eff_backend, target_rel_path, yaml_text)
         except Exception as exc:
             logger.warning(
