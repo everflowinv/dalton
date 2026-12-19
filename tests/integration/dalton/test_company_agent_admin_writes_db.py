@@ -42,8 +42,10 @@ async def au1_live_pool(
     dalton_schema,
     cleanup_dalton_tables,
     test_db_uri: str,
-    monkeypatch: pytest.MonkeyPatch,
 ):
+    # Not the `monkeypatch` fixture: requesting it here sets it up before the
+    # foundation pool's patches, so the test's own setattrs would be undone after
+    # them and put back this test's closed pool as `pool.get_db_connection`.
     raw = getattr(_foundation_au1_live_pool, "__wrapped__", _foundation_au1_live_pool)
     generator = raw(dalton_schema, cleanup_dalton_tables, test_db_uri)
     pool = await anext(generator)
@@ -56,9 +58,10 @@ async def au1_live_pool(
         async with pool.connection() as live_conn:
             yield live_conn
 
-    monkeypatch.setattr(writes, "get_db_connection", _use_live_pool)
     try:
-        yield pool
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(writes, "get_db_connection", _use_live_pool)
+            yield pool
     finally:
         await anext(generator, None)
 
