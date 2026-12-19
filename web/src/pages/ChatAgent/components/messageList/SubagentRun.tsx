@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNow } from '@/hooks/useNow';
+import { useSubagentFailureContext } from '@/lib/dalton/subagentFailure'; // DALTON-HOOK(subagent-upstream-failure)
 import { useWorkspaceFolders } from '../../contexts/WorkspaceContext';
 import { useSubagentTelemetries, useTelemetryFollowsRuns } from '../SubagentTelemetryContext';
 import type { SubagentInfo } from './types';
@@ -38,12 +39,13 @@ export function SubagentRun({
 }): React.ReactElement | null {
   const { t } = useTranslation();
   const root = useWorkspaceFolders()?.rootDir;
+  const failureCtx = useSubagentFailureContext(); // DALTON-HOOK(subagent-upstream-failure)
   // Telemetry is read here, at the leaf, so live token ticks re-render the
   // run without busting the memoized bubble above it.
   const telemetries = useSubagentTelemetries(members.map((m) => m.subagentId));
   const followed = useTelemetryFollowsRuns();
   const views = members
-    .map((m, i) => describeMember(m, telemetries[i], { pausing, followed, root, t }))
+    .map((m, i) => describeMember(m, telemetries[i], { pausing, followed, root, t, failureCtx })) // DALTON-HOOK(subagent-upstream-failure)
     .filter((v): v is SubagentRowView => v !== null);
   const live = views.some((v) => v.live);
   const now = useNow(1000, live);

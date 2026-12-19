@@ -83,6 +83,7 @@ function mergeSubagentHistory(older: SubagentHistoryData, newer: SubagentHistory
     status: settled.status,
     error: settled.error,
     errorType: settled.errorType,
+    errorFrame: settled.errorFrame, // DALTON-HOOK(subagent-upstream-failure)
     projectedRunStartedMs:
       newer.projectedRunStartedMs != null && older.projectedRunStartedMs != null
         ? Math.max(newer.projectedRunStartedMs, older.projectedRunStartedMs)

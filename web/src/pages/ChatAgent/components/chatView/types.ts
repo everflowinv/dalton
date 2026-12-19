@@ -119,6 +119,7 @@ export interface AgentInfo {
   error?: string;
   /** That reason's machine spelling (``credit_stop``, ``transport_lost``, …). */
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   toolCalls: number;
   tokenUsage: SubagentTokenUsage;
   currentTool: string;
@@ -145,6 +146,7 @@ export interface SubagentUpdateData {
   status?: string;
   error?: string;
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   currentTool?: string;
   messages?: SubagentMessage[];
   tokenUsage?: SubagentTokenUsage;
@@ -159,6 +161,7 @@ export interface SubagentInfo {
   status?: string;
   error?: string;
   errorType?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   /** Owning workflow run's agent id (`task:<id>`) when opened via its drill-in. */
   ownerTaskId?: string;
   // DALTON-HOOK(subagent-actual-model): confirmed final model passed on workflow child drill-in.

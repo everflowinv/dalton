@@ -26,6 +26,7 @@ interface SubagentData {
   status?: string;
   /** Ledger failure reason for an errored task (shown in the detail header). */
   error?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   messages?: SubagentMessage[];
   isActive?: boolean;
   isHistory?: boolean;

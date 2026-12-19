@@ -6,6 +6,7 @@ import { countToolCalls } from '../../session/subagents/subagentMetrics';
 import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
 import { resolveSubagentDisplayModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
+import { readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { taskIdFromAgentId } from '../../utils/agentId';
 import { ZERO_USAGE } from '../../utils/tokenUsage';
 import type { AgentInfo, SubagentMessage } from './types';
@@ -53,6 +54,7 @@ function createAgentProjector(worker: string) {
     const messages = (source.messages ?? []) as SubagentMessage[];
     const sameOutcome = !card || card.status === source.status;
     const errorType = card?.errorType ?? (sameOutcome ? source.errorType : undefined);
+    const errorFrame = readSubagentErrorFrame(card?.errorFrame ?? (sameOutcome ? source.errorFrame : undefined)); // DALTON-HOOK(subagent-upstream-failure)
     const agent: AgentInfo = {
       id, model, messages,
       name: card?.displayId || (taskId ? `Task-${taskId}` : worker),
@@ -63,6 +65,7 @@ function createAgentProjector(worker: string) {
       status: card?.status || source.status || 'initializing',
       error: card?.error ?? (sameOutcome ? source.error : undefined),
       errorType: typeof errorType === 'string' ? errorType : undefined,
+      ...(errorFrame ? { errorFrame } : {}), // DALTON-HOOK(subagent-upstream-failure)
       toolCalls: countToolCalls(messages),
       tokenUsage: source.tokenUsage ?? ZERO_USAGE,
       currentTool: card?.currentTool ?? source.currentTool ?? '',

@@ -4,6 +4,7 @@
  * makes the writes that need the session (the inline card's status, the
  * tool-call index, the run's facts) with what this returns.
  */
+import { readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import type { SSEEvent, SubagentHistoryData } from '../types';
 
 export interface FoldedTaskArtifact {
@@ -45,6 +46,7 @@ export function foldTaskArtifact(
   // Its machine spelling, which is what tells a stop the user can act
   // on (a credit stop) from one that is only worth reporting.
   const errorType = payload.error_type as string | undefined;
+  const errorFrame = readSubagentErrorFrame(payload.error_frame); // DALTON-HOOK(subagent-upstream-failure)
   const runStartedMs =
     typeof payload.projected_run_started_ms === 'number' ? payload.projected_run_started_ms : undefined;
   const activityMs = typeof payload.last_activity_ms === 'number' ? payload.last_activity_ms : undefined;
@@ -61,6 +63,7 @@ export function foldTaskArtifact(
       status,
       error,
       errorType,
+      errorFrame, // DALTON-HOOK(subagent-upstream-failure)
       projectedRunStartedMs: runStartedMs,
       lastActivityMs: activityMs,
     });
@@ -83,6 +86,7 @@ export function foldTaskArtifact(
     existing.status = status;
     existing.error = error;
     existing.errorType = errorType;
+    existing.errorFrame = errorFrame; // DALTON-HOOK(subagent-upstream-failure)
   }
   // Monotonic max: artifacts stamp claims-through-their-turn, and
   // page/artifact processing order must not regress the watermark.

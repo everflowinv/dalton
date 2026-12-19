@@ -12,6 +12,8 @@ import Markdown from './Markdown';
 import { useRunModelLook } from './messageList/runModelLook';
 import { deriveSubagentStatus } from '../session/subagents/subagentStatus';
 import { SubagentStatusIcon } from './taskStatusUi';
+import { useWorkspaceId } from '../contexts/WorkspaceContext'; // DALTON-HOOK(subagent-upstream-failure)
+import { renderSubagentErrorBanner } from '@/lib/dalton/subagentFailure'; // DALTON-HOOK(subagent-upstream-failure)
 import './NavigationPanel.css';
 
 interface AgentMessage {
@@ -28,6 +30,7 @@ interface Agent {
   status?: string;
   /** Ledger failure reason for an errored task — surfaced below the header. */
   error?: string;
+  errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
   currentTool?: string;
   toolCalls?: number;
   messages?: AgentMessage[];
@@ -110,6 +113,7 @@ function ModelName({ model }: { model: RunModel }): React.ReactElement | null {
  */
 function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = null, onDraftChange }: SubagentStatusBarProps): React.ReactElement | null {
   const { t } = useTranslation();
+  const workspaceId = useWorkspaceId() ?? ''; // DALTON-HOOK(subagent-upstream-failure)
   const [draft, setDraft] = useState(initialDraft);
   const inputValue = draft ?? '';
   const edit = useCallback((value: string | null) => {
@@ -213,6 +217,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
     return t('chat.subagentBar.initializing');
   };
 
+  const errorBanner = renderSubagentErrorBanner(agent.errorFrame, { status: effectiveStatus, t, workspaceId }); // DALTON-HOOK(subagent-upstream-failure)
   return (
     <div className="space-y-2">
       {/* Every row here sits in the composer's slot, over the transcript, so
@@ -293,7 +298,8 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
       {/* The "clue inside": the status chip names the outcome, this carries the
           ledger's reason. A failure shows the box either way; a stop only when
           it has a reason to show. */}
-      {(isError || (isCancelled && !!agent.error)) && (
+      {errorBanner} {/* DALTON-HOOK(subagent-upstream-failure) */}
+      {!errorBanner && (isError || (isCancelled && !!agent.error)) && ( /* DALTON-HOOK(subagent-upstream-failure) */
         <div
           className="flex items-start gap-2 px-4 py-2.5 rounded-lg"
           style={{

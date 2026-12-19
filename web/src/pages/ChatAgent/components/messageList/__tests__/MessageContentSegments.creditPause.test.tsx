@@ -8,7 +8,8 @@
  */
 import React from 'react';
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react'; // DALTON-HOOK(subagent-upstream-failure)
+import { renderWithProviders as render } from '@/test/utils'; // DALTON-HOOK(subagent-upstream-failure)
 import '@testing-library/jest-dom';
 import type { CreditPauseState, SubagentTaskRecord } from '@/types/chat';
 import { ProjectedSegments } from './projected';

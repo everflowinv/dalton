@@ -278,6 +278,7 @@ export function projectSubagentHistory(
       status: taskMetadata?.status || 'running',
       error: taskMetadata?.error,
       errorType: taskMetadata?.errorType,
+      ...(taskMetadata?.errorFrame ? { errorFrame: taskMetadata.errorFrame } : {}), // DALTON-HOOK(subagent-upstream-failure)
       toolCalls: countToolCalls(finalMessages),
       tokenUsage: tempTokenUsage,
       currentTool: '',
