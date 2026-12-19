@@ -11,7 +11,7 @@
 
 ## 1. 现状与问题根因
 
-1. **跨工作区工具仅挂给研究总监，且 `copy_file` 仅支持二进制文件**：`CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:306-311`）仅在 `role == "chief_of_staff"` 时挂载（`src/ptc_agent/agent/agent.py:1504-1507`），含 `workspaces_list`（`tools.py:61`）、`workspace_files_list_cos`（`:959`）、`workspace_file_read_cos`（`:1040`）、`workspace_file_write_cos`（`:1145`）、`workspace_file_copy_cos`（`:1757`，`:1922` 目标仅限本人 `Home` 或本人工作区，`:1772` 拒绝文本文件，导致 25 个约 700 KB 文本文件无法直接复制）、`threads_list`（`:659`）与 `agent_output`（`chief_of_staff.py:212`）。权限由 `_commands.py:170,221` 的 `verify_workspace_owner` / `verify_thread_owner` 单人校验（拒绝返回 `Command`，成功返回 `None`）。
+1. **跨工作区工具仅挂给研究总监，且 `copy_file` 仅支持二进制文件**：`CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:306-311`）仅在 `role == "chief_of_staff"` 时挂载（`src/harness/agent/agent.py:1504-1507`），含 `workspaces_list`（`tools.py:61`）、`workspace_files_list_cos`（`:959`）、`workspace_file_read_cos`（`:1040`）、`workspace_file_write_cos`（`:1145`）、`workspace_file_copy_cos`（`:1757`，`:1922` 目标仅限本人 `Home` 或本人工作区，`:1772` 拒绝文本文件，导致 25 个约 700 KB 文本文件无法直接复制）、`threads_list`（`:659`）与 `agent_output`（`chief_of_staff.py:212`）。权限由 `_commands.py:170,221` 的 `verify_workspace_owner` / `verify_thread_owner` 单人校验（拒绝返回 `Command`，成功返回 `None`）。
 2. **既有知识库工具仅单方校验且两角色共用工厂**：`src/dalton/tools/__init__.py:188,279` 均调 `create_knowledge_tools`（`knowledge_tools.py:476,575,700`），仅查提问人 A 的权限且 `:488,584` 用 `already_admitted` 跳过了跨人写通道复核。
 3. **现网真实失败与跨人身份错位**：A 从 `Home` 派活或直接在 B 的工作区提问时，沙箱运行在 B 的机器上（`ptc_run.py:885`），分析师缺少跨区工具且交接提示（`chief_of_staff.md.j2:43`）与基线（`baseline.py:844`）未指明可用工具；提示词未区分 `/chat/<workspace_id>` 与 `/chat/t/<thread_id>`（`ChatAgent.tsx:50-51`）；`agent.py:493` 将 `user_id=owner_id`（B）传入 `build_filesystem_backend`，使跨人只读判断恒为假，且模型易把提问人误称为“这台电脑的账户”。
 
@@ -99,7 +99,7 @@
 ## 7. 安全防护与边界说明
 
 1. **跨人轮次记忆与全部用户数据路由只读**：
-   - **生产身份传参**：`src/ptc_agent/agent/agent.py:493` 调 `build_filesystem_backend` 时传 `user_id=str(user_id) if user_id else owner_id`（A）与 `workspace_owner_id=workspace_owner_id or owner_id`（B）；
+   - **生产身份传参**：`src/harness/agent/agent.py:493` 调 `build_filesystem_backend` 时传 `user_id=str(user_id) if user_id else owner_id`（A）与 `workspace_owner_id=workspace_owner_id or owner_id`（B）；
    - **基类统一只读判断**：将 `cross_user_read_only: bool = False` 放入基类 `DbJsonRoute.__init__`（`db_json_route.py:323`）并写入 **`DbJsonRoute._read_only()`（`:698`：`if self._cross_user_read_only: return True`）**，使 `UserDataBackend`、`AutomationsBackend`、`SubagentsBackend`、`ChannelsBackend` 全部统一生效；`awrite_text`（`:734`）、`awrite_versioned`（`:862`）与 **`aedit_text`（`:741` 入口调 `self._read_only(filename)`）** 统一拦截，**`DbJsonFolderRoute` 的 `is_writable`（`db_json_folder.py:94`）、`adelete_versioned`（`:99`）与 `arename_versioned`（`:143`）** 同样检查 `self._cross_user_read_only` 并拒绝；`filesystem_routes.py:240-349` 在 `A != B` 时将用户记忆、工作区记忆、工作流 `StoreBackend` 及上述全部用户数据路由设为只读；
    - **LiveFS（FUSE〔Filesystem in Userspace，用户态文件系统〕实时挂载）调用者传递**：在 `CallContext`（`livefs_mount.py:50`）新增 `caller_user_id: str | None = None`，本机命令（`agent.py:478`）与**研究总监 `computer=` 远端命令（`agent.py:939` `there_call`）** 均填入 `caller_user_id=str(user_id)`；`outcomes.open_call`（`outcomes.py:96`）保存、**`outcomes.call_context`（`:123`）反序列化读回 `caller_user_id`**；`LivefsTree._build()`（`livefs/tree.py:282`）在上下文存在且 `caller_user_id` 不等于计算机/工作区主人时按跨人只读拒绝变更，查不到上下文时保持现网行为按主人处理，避免误伤主人本人及远端计算机写入。
 2. **`Home` 禁作目标**：主 `Home`（`is_home_row`）与替代工作区（`is_reserved_row`）无条件拒绝作为跨区目标。

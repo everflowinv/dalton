@@ -12,7 +12,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 2. **商业数据与供应商凭据留在宿主机侧，三类凭据严格分离**：商业数据库文件、原始文档目录与供应商密钥保留在宿主机进程内，令牌刷新由宿主机唯一持有方串行写盘。全链路区分三类凭据：① **沙箱只读连接器令牌**（`DALTON_RESEARCH_HOST_TOKEN`，仅访问已启用 `/mcp/<connector>`）；② **逐请求调用方身份签名**（`X-Dalton-Caller-Token`，用于并发队列、配额与数据源可见性校验）；③ **后端独立管理凭据**（`DALTON_RESEARCH_ADMIN_TOKEN` 用于研究宿主 `/ingest/*` 与 `/internal/*`，`DALTON_HOST_TASK_ADMIN_TOKEN` 用于 `:8952` 宿主任务守护进程，`DALTON_TRANSCRIPTION_TOKEN` 用于 `:8965` 转写服务）。
 3. **连接器遵循 Agent Plugins 1.0.0 规范，同一公开声明按部署形态装配地址**：每个连接器独立成包（`plugin.json` + `mcp.json` + 技能文件）。公开数据（SEC 11 项操作、财政部 TGA/债务与 FRED）通过公开仓库 `stdio` 插件在沙箱内运行；开源服务型连接器（公司 Wiki、跨库联搜、转写）在公开仓库提供插件声明与服务端，独立核心安装接入 `sandbox-net` 按 Compose 服务名访问，Everflow 生产通过显式 `.env` 地址（`host.docker.internal`）访问。商业扩展连接器通过 `DALTON_EXTRA_PLUGINS_DIR` 挂载，在独立核心安装中默认关闭。
 4. **跨库初筛在研究宿主内按有效能力逐来源核验**：`dalton_research_all`（`/mcp/federated`）由研究宿主聚合，支持按文档 ID 前缀（`wiki:`、`mail:`、`digest:`、`tmtb:`、`funda:`、`image:`）读取全文与部分失败状态返回；服务端加载当前部署的有效能力集合 `effective_capabilities()`，每次检索与全文读取仅访问已开启的来源库。
-5. **嵌入模块在后端进程内直连，分离库内标签与 API 模型名**：`src/dalton/embeddings/` 结合 `dalton_embedding_metadata`（迁移 `d052`）分开记录库内标签（Everflow 保持 `gemini-embedding-2-preview`）与实际 API 请求模型名（`gemini-embedding-2`），保留每段文本构造独立 `Content` 的批量请求行为。独立核心新装按所选模型维度建库；已写入 1536 维数据的实例跨版本回退到只认 3072 维的旧版本前，须先用升级前备份恢复数据库。
+5. **嵌入模块在后端进程内直连，分离库内标签与 API 模型名**：`src/dalton/embeddings/` 结合 `dalton_embedding_metadata`（迁移 `d052`）分开记录库内标签与实际 API 请求模型名（具体默认配置与维度见 `src/dalton/embeddings/config.py`，Everflow 默认锁定 3072 维），保留每段文本构造独立 `Content` 的批量请求行为。独立核心新装按所选模型维度建库；已写入 1536 维数据的实例跨版本回退到只认 3072 维的旧版本前，须先用升级前备份恢复数据库。
 6. **有状态服务单活运行，排他锁前置到管理器构造之前**：研究宿主的 Guidepoint/AlphaEngine 刷新锁、独立转写服务的 `.owner.lock` 与宿主任务守护进程的 `.dalton-host-runner.owner.lock` 均在初始化与状态恢复前先取锁，避免并发实例争抢写入。
 7. **渠道消息、飞书文档与 Discord 历史统一归口渠道网关**：飞书卡片通知、飞书云文档、多渠道消息及 `/mcp/discord-history` 只读频道历史均由 `com.dalton.channel-gateway`（`:8962`）承接。
 
@@ -96,8 +96,8 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 
 ### 2.4 嵌入模块：分离库内标签与 API 模型名及客户端行为保真
 
-1. **库内模型标签与上游 API 请求模型名分开记录**：`dalton_embedding_metadata` 表（迁移 `d052`）分开记录 `model_label`（库内卡片与索引元数据标签）与 `api_model_name`（实际向提供商发起 HTTP 请求的模型名），以及 `provider`、`dimensions`、`task_type_doc`、`task_type_query`。Everflow 锁定 `model_label='gemini-embedding-2-preview'`、`api_model_name='gemini-embedding-2'`、`dimensions=3072`、`task_type_doc='RETRIEVAL_DOCUMENT'`、`task_type_query='RETRIEVAL_QUERY'`。
-2. **保留逐文本独立 `Content` 的批量行为**：针对 `gemini-embedding-2` 将纯字符串数组折叠为单向量的特性，`src/dalton/embeddings/` 批量嵌入（每批上限 100 条）时为每段文本构造独立的 `Content(parts=[Part(text=t)])`，并校验返回向量条数等于输入文本条数。
+1. **库内模型标签与上游 API 请求模型名分开记录**：`dalton_embedding_metadata` 表（迁移 `d052`）分开记录 `model_label`（库内卡片与索引元数据标签）与 `api_model_name`（实际向提供商发起 HTTP 请求的模型名），以及 `provider`、`dimensions`、`task_type_doc`、`task_type_query`（Everflow 默认锁定的标签、请求模型名、`dimensions=3072`、`task_type_doc='RETRIEVAL_DOCUMENT'` 与 `task_type_query='RETRIEVAL_QUERY'` 定义于 `src/dalton/embeddings/config.py`）。
+2. **保留逐文本独立 `Content` 的批量行为**：针对上游嵌入接口将纯字符串数组折叠为单向量的特性，`src/dalton/embeddings/` 批量嵌入（每批上限 100 条）时为每段文本构造独立的 `Content(parts=[Part(text=t)])`，并校验返回向量条数等于输入文本条数。
 3. **维度一致性与跨版本回退规则**：独立核心新装首次启用归档时按所选模型维度 `dim` 建表并建立 `halfvec(<dim>)` HNSW 索引，查询端按锁定维度构造距离表达式，配置与锁定元数据偏离时立即报错。已按 1536 维写入卡片数据的实例跨版本回退到只认 3072 维的旧版本前，须使用升级前数据库备份恢复。
 
 ---

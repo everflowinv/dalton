@@ -46,8 +46,8 @@
 - `capability = CORE_CAPABILITY`、`setting_gate = "autonomy"`（所有开启自治调度的部署形态均可管理公司 Agent 任务）。
 
 同时完成两项运行态登记：
-1. **免等待电脑门控**：因该工具只访问服务端 PostgreSQL 数据库，在 `src/ptc_agent/agent/agent.py` 挂载后调用 `asset_gate.free_of_computer(["dalton_company_tasks"])`（遵循 `src/server/AGENTS.md:28`），免于等待沙箱同步门控 `AssetGateMiddleware`。
-2. **Claude Code（基于外部 CLI 运行的对话图模式）卡片路由登记**：在 `src/tools/secretary/_commands.py:71-90` 的 `_CARDS` 字典中登记 `"dalton_company_tasks": frozenset({"create", "update", "pause", "resume", "delete"})`。使 `waits_for_user`（`src/ptc_agent/agent/claude_code/agent.py:63-71`）经 `puts_card` 仅将 5 个写动作路由至可先执行 `StandingApprovalMiddleware` 冻结快照并支持中断恢复的 `_HOLDS` 节点，只读 `list` / `get` 直接放行。
+1. **免等待电脑门控**：因该工具只访问服务端 PostgreSQL 数据库，在 `src/harness/agent/agent.py` 挂载后调用 `asset_gate.free_of_computer(["dalton_company_tasks"])`（遵循 `src/server/AGENTS.md:28`），免于等待沙箱同步门控 `AssetGateMiddleware`。
+2. **Claude Code（基于外部 CLI 运行的对话图模式）卡片路由登记**：在 `src/tools/secretary/_commands.py:71-90` 的 `_CARDS` 字典中登记 `"dalton_company_tasks": frozenset({"create", "update", "pause", "resume", "delete"})`。使 `waits_for_user`（`src/harness/agent/claude_code/agent.py:63-71`）经 `puts_card` 仅将 5 个写动作路由至可先执行 `StandingApprovalMiddleware` 冻结快照并支持中断恢复的 `_HOLDS` 节点，只读 `list` / `get` 直接放行。
 
 ### 3.2 参数契约
 
@@ -117,7 +117,7 @@ Returns:
 调用人 `caller_user_id` 唯一通过 `_extract_run_identity(config)`（`src/dalton/tools/knowledge_tools.py:48-62`）从服务端注入的 `RunnableConfig["configurable"]["user_id"]` 提取。
 
 **无人值守自动回合判定（复用真实服务端回合标记，双点拦截）**：
-执行器启动自动回合时向 `configurable` 注入 `automation_execution_id`（`src/server/services/automation_executor.py:1106-1108`），续跑或恢复时由 `src/server/handlers/chat/ptc_run.py:724-738` 继承恢复 `automation_execution_id` 与 `turn_origin_automation_id`。据此复用 `src/dalton/tools/report_delivery_tools.py:77-94` 的判定逻辑并纳入 `turn_origin_automation_id`，定义共用函数 `is_unattended_automation_turn(config)`：当 `configurable` 中存在非空 `automation_execution_id`、非空 `turn_origin_automation_id`、`platform == "automation"` 或 `surface.platform == "automation"` 任一项时判定为自动回合。该检查在**中间件生成确认快照前**（通过 `langgraph.config.get_config()` 读取当前回合配置）与**工具执行/恢复入口**（含 `/retry` 重跑）两处同时执行，确保自动回合既不落库也不挂出待确认卡片。
+执行器启动自动回合时向 `configurable` 注入 `automation_execution_id`（`src/server/services/automation_executor.py:1106-1108`），续跑或恢复时由 `src/server/handlers/chat/agent_run.py:724-738` 继承恢复 `automation_execution_id` 与 `turn_origin_automation_id`。据此复用 `src/dalton/tools/report_delivery_tools.py:77-94` 的判定逻辑并纳入 `turn_origin_automation_id`，定义共用函数 `is_unattended_automation_turn(config)`：当 `configurable` 中存在非空 `automation_execution_id`、非空 `turn_origin_automation_id`、`platform == "automation"` 或 `surface.platform == "automation"` 任一项时判定为自动回合。该检查在**中间件生成确认快照前**（通过 `langgraph.config.get_config()` 读取当前回合配置）与**工具执行/恢复入口**（含 `/retry` 重跑）两处同时执行，确保自动回合既不落库也不挂出待确认卡片。
 
 各身份与场景的读写矩阵如下：
 
@@ -175,7 +175,7 @@ Returns:
 
 1. **新建（`create_company_agent_for_admin`）与 `AutomationFile` 统一锁序**：
    - 先按冻结主键 `planned_automation_id` 查询 `automations`：若存在归属 `COMPANY_SYSTEM_USER_ID` 且 `created_by == actor_user_id` 的记录（例如前一次执行已提交，但 Worker 在写检查点前退出后触发 `/retry`，见 `src/server/app/threads/messaging.py:2473-2505`），直接幂等返回该记录。
-   - **与 `AutomationFile` 保存路径统一锁序**：现有自动化虚拟文件保存路径 `AutomationFile`（`src/ptc_agent/agent/backends/db_json_route.py:616-631` → `src/server/services/automations/file.py:829-834, 997-999`）在公司主体上按 **先 `acquire_catalog_shared_lock` → 再 `auto_db.lock_user_automations(COMPANY_SYSTEM_USER_ID)` → 后 `lock_user_writes(cur, COMPANY_SYSTEM_USER_ID)`** 加锁。自动建工作区路径严格对齐同一顺序：
+   - **与 `AutomationFile` 保存路径统一锁序**：现有自动化虚拟文件保存路径 `AutomationFile`（`src/server/agent_files/db_json_route.py:616-631` → `src/server/services/automations/file.py:829-834, 997-999`）在公司主体上按 **先 `acquire_catalog_shared_lock` → 再 `auto_db.lock_user_automations(COMPANY_SYSTEM_USER_ID)` → 后 `lock_user_writes(cur, COMPANY_SYSTEM_USER_ID)`** 加锁。自动建工作区路径严格对齐同一顺序：
      1. 锁外先调 `ensure_company_system_identity()`、`read_standing(actor_user_id, recheck=True, answered_only=True)` 与 `ensure_primary_computer(COMPANY_SYSTEM_USER_ID, ...)` 取得 `computer_id`（不在咨询锁内做电脑分配或外部网络调用）；
      2. 开启外层单事务连接 `db_conn`，依次获取：`acquire_catalog_shared_lock(db_conn)`（指定模型时）→ `dalton_user_roles FOR SHARE`（复验管理员）→ **`auto_db.lock_user_automations(COMPANY_SYSTEM_USER_ID, conn=db_conn)`**；
      3. 在同一连接 `db_conn` 上调用 `create_workspace_on_computer(COMPANY_SYSTEM_USER_ID, planned_workspace_name, computer_id, workspace_id=planned_workspace_id, on_workspace_inserted=_insert_cb, conn=db_conn)`（`src/server/database/workspace.py:865-1072`；遇 `WorkspaceNameTaken` 在 ≤80 字符内递增 `-2`、`-3` 重试）：内部 `folder_allocation(computer_id, conn=db_conn)`（`src/server/database/workspace_folders.py:613-626`）加入 `db_conn` 事务后获取 **`lock_user_writes(cur, COMPANY_SYSTEM_USER_ID)`**（`workspace.py:922`），插入工作区并在同事务回调 `_insert_cb(db_conn, ws_row)`（`workspace.py:1070-1071`，此时两把锁均已按序持有）中执行 `insert_company_agent_automation_in_tx(db_conn, automation_id=planned_automation_id, workspace_id=ws_row["workspace_id"], ...)`。任一步失败整笔回滚，零孤立工作区；提交后调 `WorkspaceManager.get_instance().resolve_binding`（`workspace_manager.py:350`）。
@@ -197,7 +197,7 @@ Returns:
 
 仓库现有三种审批机制，对比如下：
 
-1. **`cli_approval.py`（`src/server/dependencies/cli_approval.py`）**：面向沙箱内 `la` CLI 持电脑令牌发起的跨机 HTTP 请求，而 Dalton 默认已关闭电脑令牌（`computer_cli_tokens.enabled: false`，`src/dalton/dalton.yaml:16-17`），与服务端直连工具路径相异。
+1. **`cli_approval.py`（`src/server/dependencies/cli_approval/`）**：面向沙箱内 `la` CLI 持电脑令牌发起的跨机 HTTP 请求，而 Dalton 默认已关闭电脑令牌（`computer_cli_tokens.enabled: false`，`src/dalton/dalton.yaml:16-17`），与服务端直连工具路径相异。
 2. **`publish_report` 审稿队列（`src/dalton/publish/service.py`）**：面向研究报告正式发布的异步多角色审阅队列，流程过重。
 3. **`hitl_confirm`（基于 HITL〔Human-in-the-Loop，人工介入确认〕与 LangGraph `interrupt()`〔工作流图执行中断原语〕）+ `StandingApprovalMiddleware` 快照冻结 + `confirm_token` + `WEB_CONFIRM_ACTION_TYPES` 显式校验分支 + `DALTON_NOTIFY_APPROVAL_TYPES`（选定方案）**：
    - **选定理由**：与研究总监现有的 `dalton_report_delivery_set`（`src/dalton/tools/report_delivery_tools.py:384-410`）及工作区/观察名单确认（`src/tools/secretary/approvals.py:734-795`）同构。复用 `StandingApprovalState.approval_snapshots`（持久化在 LangGraph PostgreSQL 检查点中）冻结规范化预检载荷，**零新增数据库表、零新增 SSE（Server-Sent Events，服务端单向事件流）事件类型**，直播流与历史回放自动渲染统一的内联审批卡片 `ToolApprovalCard`（`web/src/pages/ChatAgent/components/ToolApprovalCard.tsx:47`）。
@@ -255,7 +255,7 @@ Returns:
 | `src/tools/secretary/_commands.py` | `DALTON-HOOK(company-tasks-cos)` | `_CARDS` 登记 `"dalton_company_tasks"` 的 5 个写动作，使 Claude Code `waits_for_user` 走可冻结快照并支持恢复的 `_HOLDS` 节点。 |
 | `src/tools/secretary/approvals.py` | `DALTON-HOOK(company-tasks-cos)` | `StandingApprovalMiddleware.aafter_model` 收集 `dalton_company_tasks` 写调用并调用 `src.dalton` 预检函数写入 `approval_snapshots`。 |
 | `src/server/handlers/checkpoint_handler.py` | `DALTON-HOOK(company-tasks-cos)` | `WEB_CONFIRM_ACTION_TYPES` 加入 `"dalton_company_task_write"`，`_verify_web_confirm_resume` 增加显式分支校验快照与 `decisions[0].confirm_token`。 |
-| `src/ptc_agent/agent/agent.py` | `DALTON-HOOK(company-tasks-cos)` | 为 `dalton_company_tasks` 登记 `asset_gate.free_of_computer`。 |
+| `src/harness/agent/agent.py` | `DALTON-HOOK(company-tasks-cos)` | 为 `dalton_company_tasks` 登记 `asset_gate.free_of_computer`。 |
 | `web/src/pages/ChatAgent/session/interrupts/toolApprovalCard.ts` | `DALTON-HOOK(company-tasks-cos)` | `DALTON_NOTIFY_APPROVAL_TYPES` 集合加入 `'dalton_company_task_write'`，驱动卡片渲染与回传 `decisions[0].confirm_token`。 |
 
 ---
@@ -300,7 +300,7 @@ Returns:
 - **修改 / 新增文件**：
   1. `src/dalton/tools/company_task_tools.py`（新增：实现 `dalton_company_tasks` 7 个动作、分级读写门卫、自动回合双点拦截与只执行快照载荷的 `hitl_confirm` 流程）
   2. `src/dalton/tools/__init__.py`（`DALTON_TOOL_REGISTRY` 注册 `dalton_company_tasks`）
-  3. `src/ptc_agent/agent/agent.py`（`DALTON-HOOK(company-tasks-cos)`：将 `dalton_company_tasks` 加入 `asset_gate.free_of_computer`）
+  3. `src/harness/agent/agent.py`（`DALTON-HOOK(company-tasks-cos)`：将 `dalton_company_tasks` 加入 `asset_gate.free_of_computer`）
   4. `src/dalton/settings_registry.yaml`（`automations.company_notify` 更新 `cos: tool:dalton_company_tasks` 并补齐 `note` 说明 `non_external` 成员范围）
   5. `tests/unit/dalton/test_company_task_tools.py`（新增：覆盖管理员全动作端到端正常批准与拒绝、Claude Code 模式发卡/批准/拒绝、无密码 `oss` 入口拒写、内部成员只读拒写、外部成员无权读写、自动回合与续跑只读拒写、渠道非管理员只读拒写、Core 形态无网关兼容性）
 - **验收方法**：

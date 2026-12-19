@@ -379,7 +379,7 @@ python3 .agents/skills/dalton-model/scripts/model_scan.py <workbook.xlsx> \
 
 ### 8.1 注册与能力映射（`CORE_CAPABILITY`，核心安装与生产形态共用的基础能力标记）
 
-`dalton-model` 依托本地 `.xlsx` 读写、公式重算与公开市场数据工具即可完整运行，在 `src/ptc_agent/agent/middleware/skills/dalton_registry.py` 中注册为 **`CORE_CAPABILITY`**（即 `None`）：
+`dalton-model` 依托本地 `.xlsx` 读写、公式重算与公开市场数据工具即可完整运行，在 `src/harness/agent/middleware/skills/dalton_registry.py` 中注册为 **`CORE_CAPABILITY`**（即 `None`）：
 
 - `_DALTON_SKILL_SPECS` 新增条目：`("dalton-model", "dalton-model", ("dalton-conventions",))`（注：历史初版曾附带 `research-conventions`，现已由自包含的 `dalton-conventions` 统一承载）；
 - `DALTON_SKILL_CAPABILITY_MAP` 核心投资研究骨架分组新增 `"dalton-model": CORE_CAPABILITY`，并将该分组上方注释中的 `# --- Core investment research skeleton (29 skills) ---` 更新为 `30 skills`（Dalton 内置技能总数由 **51** 增至 **52**）。
@@ -390,7 +390,7 @@ python3 .agents/skills/dalton-model/scripts/model_scan.py <workbook.xlsx> \
 |---|---|---|
 | 新技能目录 | `plugins/dalton/skills/dalton-model/**` | 新增 `SKILL.md`、`references/{format-spec,forecast-rules,rollforward,sanity-check}.md`、`scripts/{model_style,model_scan}.py`（按 `cn_hk`、`estimates` 与 `alphaengine` 分别门控专有数据源说明，零内部域名硬编码）。 |
 | 方法论索引与一致预期入口 | `plugins/dalton/skills/dalton-conventions/SKILL.md` | 1. 在第 4 节按任务查参考表格的「财务建模 / 历史对表 / 财务镜头」行增列 `.agents/skills/dalton-model/SKILL.md`；<br/>2. 将第 6 节「卖方一致预期（`estimates`）」核心安装分支中的 `yf_fundamentals` 改为 `yf_analysis.get_revenue_estimates` / `get_earnings_estimates`（及可选 `fundamentals.get_analyst_estimates`）。 |
-| 技能注册表 | `src/ptc_agent/agent/middleware/skills/dalton_registry.py` | `_DALTON_SKILL_SPECS` 与 `DALTON_SKILL_CAPABILITY_MAP` 新增 `dalton-model`，分组注释 `29 skills` 改为 `30 skills`。 |
+| 技能注册表 | `src/harness/agent/middleware/skills/dalton_registry.py` | `_DALTON_SKILL_SPECS` 与 `DALTON_SKILL_CAPABILITY_MAP` 新增 `dalton-model`，分组注释 `29 skills` 改为 `30 skills`。 |
 | 能力、注册与独立核心检查 | `tests/unit/dalton/test_core_capabilities_gate.py`<br/>`tests/unit/dalton/test_b3_skills_data_map_prompts_migration.py`<br/>`tests/standalone/checks/b3_skills_prompts_ui.py` | `test_core_capabilities_gate.py` 与 `tests/standalone/checks/b3_skills_prompts_ui.py`（`len(enabled_skills) == 29`）的核心可见技能数断言更新为 `30`；磁盘技能总数断言由 `51` 更新为 `52`。 |
 | 快照采集与技能总数断言 | `tests/unit/dalton/_everflow_parity_capture.py` 及 8 个含技能总数断言的单测文件（`test_agentturn_ai_app.py`、`test_agentturn_mark_weekly.py`、`test_agentturn_richard_earnings.py`、`test_agentturn_tmeet.py`、`test_agentturn_wiki_ingest.py`、`test_declared_sources.py`、`test_podcast_weekly_migration.py`、`test_richard_coverage_weekly.py`） | `_everflow_parity_capture.py` 两处磁盘技能数断言更新为 `52`；8 个单测文件中所有 `len(_DALTON_SKILL_SPECS) == 51` 与 `test_declared_sources.py` 中的 `len(DALTON_SKILL_DEFINITIONS) == 51` 全部更新为 `52`。 |
 | Everflow 快照 | `tests/unit/dalton/snapshots/everflow/**` | 运行 `pytest tests/unit/dalton/test_everflow_profile_parity.py --update-everflow-snapshots` 更新技能清单、提示词与组装全文快照。 |

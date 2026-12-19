@@ -20,7 +20,7 @@
 
 ## 与生产修复 HF2（lane 93）及并行修复的边界说明
 
-当前主分支（`b6d8ae2b4`）待合入生产修复 HF2（lane 93，位于 `src/dalton/llm/refusal_fallback.py` 与 `src/ptc_agent/agent/middleware/tool/empty_call_retry.py`）。由于 HF2 与本方案第 6 项共同修改 `_retry_kind`、同步循环 `wrap_model_call` 与异步循环 `awrap_model_call`，边界与推进顺序按以下规则锁定：
+当前主分支（`b6d8ae2b4`）待合入生产修复 HF2（lane 93，位于 `src/dalton/middleware/refusal_fallback.py` 与 `src/harness/agent/middleware/tool/empty_call_retry.py`）。由于 HF2 与本方案第 6 项共同修改 `_retry_kind`、同步循环 `wrap_model_call` 与异步循环 `awrap_model_call`，边界与推进顺序按以下规则锁定：
 
 1. **硬性前置与行号重锚定**：
    - 本方案 **Batch 3（第 5 项 + 第 6 项）以 HF2 合入主分支为前置条件**；启动开发时直接拉取合入 HF2 后的 `empty_call_retry.py` 与 `refusal_fallback.py` 重锚定行号并叠加修改。
@@ -120,7 +120,7 @@
 | 路径分类 | 文件路径 | 改动说明（上游文件标出钩子位置与行数） |
 |---|---|---|
 | Dalton 新增 | `src/dalton/monitors/verify.py` | 实现三段式核验（实际读取入口字节计算 SHA-256 比对 `snap.entry_sha256`、逐项校验依赖、切指针前 HMAC 候选文件探测及切指针后真实公开路由复核） |
-| Dalton 迁移 | `src/dalton/migrations/versions/d059_monitor_publish_verification.py` | `dalton_monitors` 加 `last_verified_seq`/`at`；`dalton_data_task_runs` 加持久认领租约（`claim_epoch`/`lease_expires_at`）与逐面板详情列；`dalton_monitor_data` 快照列改为可空并加 `attempt_seq`/`is_stale`/`last_attempt_at`/`last_error` |
+| Dalton 迁移 | `src/dalton/migrations/versions/d061_monitor_publish_verify.py` | `dalton_monitors` 加 `last_verified_seq`/`at`；`dalton_data_task_runs` 加持久认领租约（`claim_epoch`/`lease_expires_at`）与逐面板详情列；`dalton_monitor_data` 快照列改为可空并加 `attempt_seq`/`is_stale`/`last_attempt_at`/`last_error` |
 | Dalton 自有 | `src/dalton/settings.py` | 新增 `is_monitor_verify_readback_enabled()` 与 `get_monitor_multi_binding_publish_mode()` 访问器 |
 | Dalton 自有 | `src/dalton/monitors/service.py` | 独立暂存→全量核验→CAS 提升流程；`serialize_monitor`（`:340`）与 `get_public_monitor_detail`（`:311`）补 `last_verified_seq` 与 `has_recent_publish_issue`；`_read_monitor_data_response`（`:1564`）透传健康状态与无快照失败态 |
 | Dalton 自有 | `src/dalton/monitors/db.py`、`models.py` | 实现独立 `stage_monitor_candidate_version_tx`（支持首发无 `dalton_monitors` 行暂存）与 `promote_verified_monitor_version_tx`（含 `share_links.files` 等共享字段原子推进）；升级 `upsert_monitor_data`（`:1669`）双轴规则 |
@@ -157,10 +157,10 @@
 
 ### 2.1 现状与证据
 
-在自动化任务、定时唤醒、后台回传与数据任务等无人在线回合中，当订阅模型（基于 OAuth〔Open Authorization，开放授权协议〕连接，如 `claude-opus-5-5-oauth`）配额耗尽时，系统当前直接报错终止；11-25 生产环境中亦有同事连续发送 4 条渠道消息因 Opus 订阅额度耗尽报错。代码链路存在 4 处阻断证据：
+在自动化任务、定时唤醒、后台回传与数据任务等无人在线回合中，当订阅模型（基于 OAuth〔Open Authorization，开放授权协议〕连接的 `*-oauth` 主对话模型）配额耗尽时，系统当前直接报错终止；11-25 生产环境中亦有同事连续发送 4 条渠道消息因共享主订阅额度耗尽报错。代码链路存在 4 处阻断证据：
 
 1. **运行期弹性中间件对 `oauth` 主模型直接清空备选列表，且对非配额故障也会无差别换模**：
-   - `src/llms/llm.py:976, 1094-1099` 将订阅模型客户端标记为 `billing_type="oauth"`（路由封装见 `src/server/services/llm/clients.py:756-776`）；`src/ptc_agent/agent/middleware/model_resilience.py:1959-1980` 的 `_on_its_payer` 检测到主模型 `billing_type == "oauth"` 时直接返回 `[]`。
+   - `src/llms/llm.py:976, 1094-1099` 将订阅模型客户端标记为 `billing_type="oauth"`（路由封装见 `src/server/services/llm/clients.py:756-776`）；`src/harness/agent/middleware/model_resilience.py:1959-1980` 的 `_on_its_payer` 检测到主模型 `billing_type == "oauth"` 时直接返回 `[]`。
    - 在团队凭据共享模式下（`src/dalton/credentials.py:253-290`），全体成员共享同一把 Redis 冷却键 `dalton:quota_exhausted:{holder}:{provider}:...`（`model_resilience.py:308-369`）；主模型冷却后 `awrap_model_call`（`:2249-2260`）跳过主模型并直接抛出 `_RemoteQuotaExhaustedError`。同时 `awrap_model_call`（`:2288-2315`）对普通备选链在遇到非配额类错误（如瞬时 5xx）时也会跨模型切换。
 2. **预构建候选与单次余额读取无法兑现并发跨付款方准入及恢复路由校验**：
    - `src/server/services/llm/clients.py:1364-1380` 中 `platform_ok = not is_own_key_turn(config)` 使订阅回合跳过服务端目录模型构建；
@@ -251,7 +251,7 @@ flowchart TD
 | Dalton 自有 | `src/dalton/services/team_model_catalog/snapshot.py` | 扩展快照记录全部准入候选 `RouteFingerprint`，支持恢复与运行期换模前核验候选路由一致性 |
 | Dalton 自有 | `src/dalton/services/automation_subscription_fallback.py`、`automation_thread_model.py` | 接入结构化冷却预检、唤醒派发前统一计次与 24h 校验后返回 `dalton_subscription_cooldown` HTTP 400 |
 | Dalton 自有 | `src/dalton/app/internal_llm_router.py`、`src/dalton/llm/assist.py` | `/internal/llm/complete`（`:146-182`）保持同一 `primary_admin_id` 在白名单订阅池内回退；`assist_json` 开启默认链配额 429 切换 |
-| **上游文件** | `src/ptc_agent/agent/middleware/model_resilience.py`（`:1959-1980` 与 `:2256-2315`，`# DALTON-HOOK(automation-subscription-fallback)`，**2 处各 4 行**） | 放行带 `quota_or_auth_only` 策略的无人值守备选链，并在实际切入候选前回调异步准入与统一现金租约钩子 |
+| **上游文件** | `src/harness/agent/middleware/model_resilience.py`（`:1959-1980` 与 `:2256-2315`，`# DALTON-HOOK(automation-subscription-fallback)`，**2 处各 4 行**） | 放行带 `quota_or_auth_only` 策略的无人值守备选链，并在实际切入候选前回调异步准入与统一现金租约钩子 |
 | **上游文件** | `src/server/services/llm/clients.py`（`:1364-1380`，`# DALTON-HOOK(automation-subscription-fallback)`，**新增 4 行**） | 委托 `unattended_fallback` 构建无人值守回合候选列表并打上换模触发策略标记 |
 | **上游文件** | `src/server/handlers/chat/error_handling.py`（`:157-169` 与失败结算事务钩子，`# DALTON-HOOK(quota-exhaustion)`，**2 处各 3–4 行**） | 终端配额拒绝跳过外层同模型自动重试；唤醒运行中途耗尽在失败结算同事务内登记 `wakeup_quota_resume` 检查点续跑意图 |
 | **上游文件** | `src/server/services/report_back/notify_turn.py`（`:908-924`）& `src/server/services/wakeups/delivery.py`（`:505-517` 及 `wakeup_quota_resume` 分发，`# DALTON-HOOK(quota-exhaustion)`，**各新增 4 行**） | `_plan_limited` 识别 `dalton_subscription_cooldown`（含 `held_known`）；接入共享上限判定与跨 worker 检查点续跑派发 |
@@ -263,7 +263,7 @@ flowchart TD
    - `tests/unit/dalton/test_wakeup_quota_hold.py`：覆盖 ① **派发前挂起与运行中途耗尽交替累计**（如第 1 次派发前 `hold_alert_for_plan` → 第 2 次进入第 2 步工具后耗尽写检查点续跑 → 第 3 次派发前挂起 → 第 4 次触发 `defer_count > 3` 立即终止并发出 `subject_kind='wakeup'` 通知）；② **未知恢复时间**（`reset_at=None` 按 30 分钟 `held_known=False` 挂起）与**单次恢复时间越过 `first_due_at + 24h`**（直接拒绝挂起并转失败通知）；③ 纯 `auth_unavailable` 零等待立即通知会话所有者。
 2. **真实库与双工作进程并发集成测试**：
    - `tests/integration/dalton/test_unattended_fallback_settlement_db.py`：
-     - **常规现金调用 vs 回退现金调用并发争抢测试（含无 `dalton_budget_config` 行的默认额度用户）**：构造数据库无 `dalton_budget_config` 行（走 `default_daily_cap_usd`）且剩余额度仅够 1 次 `$0.25` 的用户，worker 1 执行常规现金回合 `LocalBudgetPort.acquire`，worker 2 同时触发无人值守订阅 429 切向 `deepseek-flash`，断言 `acquire_budget_advisory_lock` 将两路严格串行化、新建预留行计入当日在途占用，恰好 1 路获批、另 1 路安全拒绝零透支；
+     - **常规现金调用 vs 回退现金调用并发争抢测试（含无 `dalton_budget_config` 行的默认额度用户）**：构造数据库无 `dalton_budget_config` 行（走 `default_daily_cap_usd`）且剩余额度仅够 1 次 `$0.25` 的用户，worker 1 执行常规现金回合 `LocalBudgetPort.acquire`，worker 2 同时触发无人值守订阅 429 切向末尾兜底现金模型（配置于 `agent_config.dalton.yaml` 的 `llm.fallback`），断言 `acquire_budget_advisory_lock` 将两路严格串行化、新建预留行计入当日在途占用，恰好 1 路获批、另 1 路安全拒绝零透支；
      - **跨 worker 检查点续跑防重做工具测试**：模拟 worker 1 在唤醒回合第 1 步执行记录副作用的工具后于第 2 步遭遇全候选配额耗尽并结算，到期后由 worker 2 认领 `wakeup_quota_resume` 从 `resume_checkpoint_id` 恢复完成，断言第 1 步工具全过程严格只执行 **1 次**；
      - **恢复路由变更注入测试**：检查点暂停期间修改候选模型 `base_url` 或凭据指纹，断言恢复时准确跳过变更候选。
 3. **需要 Lead 在生产只读核对的项**：
@@ -365,7 +365,7 @@ stateDiagram-v2
 
 | 路径分类 | 文件路径 | 改动说明（上游文件标出钩子位置与行数） |
 |---|---|---|
-| Dalton 迁移 | `src/dalton/migrations/versions/d060_failure_notice_receipts.py` | 新建纯 Dalton 自有表 `dalton_failure_notices`（含 `'wakeup'` 与 `uq_dalton_failure_notices_dedup_key` 部分唯一索引）、`dalton_failure_notice_streaks` 与 `dalton_failure_notice_targets`（含 `claim_token`/`claim_expires_at`） |
+| Dalton 迁移 | `src/dalton/migrations/versions/d062_failure_notice_receipts.py` | 新建纯 Dalton 自有表 `dalton_failure_notices`（含 `'wakeup'` 与 `uq_dalton_failure_notices_dedup_key` 部分唯一索引）、`dalton_failure_notice_streaks` 与 `dalton_failure_notice_targets`（含 `claim_token`/`claim_expires_at`） |
 | Dalton 新增 | `src/dalton/notify/failure_receipts.py` | 实现终态同事务入队 `enqueue_failure_notice_in_tx`、唯一键原子防刷屏、带 `claim_token` 租约的认领发送、终态错误码与 `uncertain`/`partial`/`unknown` 对账状态机 |
 | Dalton 新增 | `src/dalton/database/failure_notice_claims.py` | 实现网关 I-6 授权认领 `authorize_and_claim_failure_notice`（`FOR UPDATE` 校验 `claim_token` 与 `claim_expires_at > NOW()`，覆盖四类 `subject_kind` 私聊目标） |
 | Dalton 自有 | `src/dalton/settings.py`、`src/dalton/app/channels_router.py` | 新增 `is_failure_notice_enabled()` 开关；挂载失败通知网关认领与回执接口 |
@@ -406,7 +406,7 @@ stateDiagram-v2
    - 后端每个 worker 进程都会执行 `src/server/app/setup.py:775-790` 的生命周期启停：若所有 worker 共启服务端采样并共写同一个 JSON 文件，既会相互覆盖各自进程的慢写统计窗口，也会使同一故障按 worker 数量重复发出多条告警；
    - 生产运维状态导出器实际路径为 `scripts/dalton/ops/prod/export_ops_status.py`（见启动配置 `scripts/dalton/launchd/com.dalton.ops-status-exporter.plist.template:26`）。
 4. **Redis 容器 RDB（Redis Database Snapshot，内存快照持久化）`fork()` 与慢查询缺少采样**：
-   - `docker-compose.yml:39-41` 默认启用 RDB 快照，高频三副本子智能体流写入（`src/ptc_agent/agent/middleware/background_subagent/redis_stream.py:435-558`）易触发后台 `BGSAVE` 页表复制与磁盘争抢，目前无 `INFO persistence` 与 `SLOWLOG` 观测。
+   - `docker-compose.yml:39-41` 默认启用 RDB 快照，高频三副本子智能体流写入（`src/harness/agent/middleware/background_subagent/redis_stream.py:435-558`）易触发后台 `BGSAVE` 页表复制与磁盘争抢，目前无 `INFO persistence` 与 `SLOWLOG` 观测。
 
 ### 4.2 根因（待通过诊断数据实证归类的四类候选根因）
 
@@ -456,7 +456,7 @@ stateDiagram-v2
 | **上游文件** | `src/observability/loop_lag.py`（`:31-41, 243-269`，`# DALTON-HOOK(loop-stall-stack)`，**新增 5 行**） | 默认抓栈阈值调为 `1.5s`、警告阈值 `300ms`，暴露 5s/60s 滑动窗口快照 |
 | **上游文件** | `src/utils/cache/redis_cache.py`（`:204-214, 241-250, 340-360, 748-766`，`# DALTON-HOOK(redis-write-diag)`，**4 处各 2–4 行**） | 挂载 `InstrumentedBlockingConnectionPool(connection_class=InstrumentedAsyncConnection)`、大载荷序列化 `heavy_task` 打标、命令与事务管道上下文跨度记录 |
 | **上游文件** | `src/utils/cache/stream_append.py`（`:101-126, 212-230`）& `src/server/services/runs/stream_writer.py`（`:120-145`，`# DALTON-HOOK(redis-write-diag)`，**各 3 行**） | 关联单帧 `payload_bytes`、恢复/致命超时计数与大帧编码 `heavy_task` 标签 |
-| **上游文件** | `src/ptc_agent/agent/middleware/background_subagent/redis_stream.py`（`:435-485`，`# DALTON-HOOK(redis-write-diag)`，**新增 4 行**） | 子智能体流写入接入连接层分段耗时与活跃流计数 |
+| **上游文件** | `src/harness/agent/middleware/background_subagent/redis_stream.py`（`:435-485`，`# DALTON-HOOK(redis-write-diag)`，**新增 4 行**） | 子智能体流写入接入连接层分段耗时与活跃流计数 |
 | **上游文件** | `src/server/app/setup.py`（`:775-790`，`# DALTON-HOOK(redis-write-diag)`，**新增 3 行**） | 生命周期启停本 worker 窗口刷盘与专用连接 PG 选主采样协程 |
 
 ### 4.5 测试计划
@@ -489,7 +489,7 @@ stateDiagram-v2
    - `orchestrator.ts:4839`（及 `:6304, 6465-6470, 7452, 8715`）未按 `payload.id`（`AIMessage.id`）隔离消息，模型内部重试废弃片段（如 `"═"`）会直接粘连在正式回复开头。
 3. **错例 3：历史回放投影在合并文本块时抹掉了混合 `phase`，且回放工具帧缺少 `close_out` 标记**
    - 实时流 `src/server/services/runs/sse_producer.py:1545, 1641` 逐块透传 OpenAI Responses 的 `phase`（`"commentary"` 过程解说与 `"final_answer"` 正式回答）；但历史回放 `src/server/services/history/projector.py:536-571` 的 `split_content_blocks` 先执行 `"".join(texts)` 将同一条消息内不同 `phase` 的文本块合并成一个字符串，再调用 `agreed_phase(phases)`（当同时含 `"commentary"` 与 `"final_answer"` 时返回 `None`），导致 `_project_ai_message`（`:322, 343-350`）与 `_to_sse`（`:151-164`）发给网关的回放帧已混入 `commentary` 且丢失 `phase` 标签，网关断线补放时已无法剥离解说词！
-   - 同时，计划收尾中间件 `src/ptc_agent/agent/middleware/plan_close_out.py:15, 48, 93-94` 在实时流中使用 `unstreamed` 静默执行（不发实时 SSE 工具帧），但检查点回放 `projector.py:323-327, 352-358` 与 `_to_sse`（`:165-178`）仍会为 `is_close_out_reply(message)` 投射一条不带收尾标记的 `"tool_calls"` 事件，若网关将所有工具调用视作重置边界，断线回放时就会把收尾 `UpdatePlan` 之前的正式回答误清空！
+   - 同时，计划收尾中间件 `src/harness/agent/middleware/plan_close_out.py:15, 48, 93-94` 在实时流中使用 `unstreamed` 静默执行（不发实时 SSE 工具帧），但检查点回放 `projector.py:323-327, 352-358` 与 `_to_sse`（`:165-178`）仍会为 `is_close_out_reply(message)` 投射一条不带收尾标记的 `"tool_calls"` 事件，若网关将所有工具调用视作重置边界，断线回放时就会把收尾 `UpdatePlan` 之前的正式回答误清空！
 4. **错例 4：自动化结算读取检查点未经过开头思考标记过滤器**
    - `automation_excerpt.py:140-148` 未调用 `src/dalton/thinking_leak.py:visible_assistant_text`，模型开头的 `<thinking>...</thinking>` 泄漏会进入飞书卡片摘要。
 5. **错例 5：线程输出接口拼接整轮全部中间过程文本**
@@ -533,7 +533,7 @@ stateDiagram-v2
 | Dalton 自有 | `src/dalton/settings.py`、`src/dalton/database/channel_gateway.py` | 新增 `is_strict_deliverable_text_enabled()`；扩展 `channel_gateway.py:13720, 18486` 返回当前会话 `agent_send` 文本/附件送达与失败明细 |
 | Dalton 网关 | `integrations/dalton-channel-gateway/src/shared/deliverable-text.ts`、`src/orchestrator.ts`、`src/agent-routes.ts` | 支持块级 `phase`、`close_out`、首帧 `continued_from_message_id` 与 `message_discarded`；按规范化目标真实送达进度与共享幂等键 `fallback:{runId}` 决定跳过或补发 |
 | 共享门禁白名单 | `scripts/dalton/check_hooks.sh`（`:25-95` `ALLOWED_HOOKS`） | 注册 `"deliverable-text"` |
-| **上游文件** | `src/ptc_agent/agent/middleware/tool/empty_call_retry.py`（`:535-538` 续写注入处，`# DALTON-HOOK(deliverable-text)`，**新增 4 行**） | 续写调用 `handler(request)` 前发出 `continuation_link` 事件，返回后同步写入 `AIMessage.additional_kwargs["continued_from_message_id"]` |
+| **上游文件** | `src/harness/agent/middleware/tool/empty_call_retry.py`（`:535-538` 续写注入处，`# DALTON-HOOK(deliverable-text)`，**新增 4 行**） | 续写调用 `handler(request)` 前发出 `continuation_link` 事件，返回后同步写入 `AIMessage.additional_kwargs["continued_from_message_id"]` |
 | **上游文件** | `src/server/services/history/projector.py`（`:151-178, 318-358, 536-571`，`# DALTON-HOOK(deliverable-text)`，**3 处各 3–5 行**） | 合并前按块级 `phase` 分段输出 `text` 事件；回放 `tool_calls` 透传 `close_out`；回放 `message_chunk` 透传 `continued_from_message_id` 并跳过 `dalton_retried_attempt` |
 | **上游文件** | `src/server/services/runs/sse_producer.py`（`:617-622, 1580-1645, 1804-1814`，`# DALTON-HOOK(deliverable-text)`，**3 处各 3–4 行**） | 接收 `continuation_link` 并在续写消息**首个及后续实时 `message_chunk`** 附带 `continued_from_message_id`；`tool_calls` 透传 `close_out` |
 | **上游文件** | `src/server/services/automation_excerpt.py`（`:136-149`）、`src/server/services/history/committed.py`（`:249-260`）、`src/server/services/thread_output.py`（`:533-556`，`# DALTON-HOOK(deliverable-text)`，**各 3–4 行**） | 统一委托 `deliverable_text` 提取清洗后的最终交付文本，自动化摘要结合真实送达状态落库 |
@@ -564,10 +564,10 @@ stateDiagram-v2
 ### 6.1 现状与证据
 
 1. **生产事故案例**：
-   - 2026-11-26 20:20 飞书私聊回合中，`claude-opus-5-5-oauth` 在上下文压缩后思考 156 秒，仅输出单个框线符 `"═"`（Unicode〔统一字符编码标准〕`U+2550`），无工具调用，`stop_reason="end_turn"`，系统将其作为正常回复直接投递给用户。
+   - 2026-11-26 20:20 飞书私聊回合中，主订阅模型在上下文压缩后思考 156 秒，仅输出单个框线符 `"═"`（Unicode〔统一字符编码标准〕`U+2550`），无工具调用，`stop_reason="end_turn"`，系统将其作为正常回复直接投递给用户。
 2. **代码链路证据**：
-   - **判据与重试次数问题**：`src/ptc_agent/agent/middleware/tool/empty_call_retry.py:173-181` 的 `_visible_reply_empty` 仅判断 `not visible_text(content).strip()`，放过了 `"═"`；同时中间件默认 `self.max_retries = 2`（`:572, 606`），若 `empty_reply` 与 `near_empty_reply` 分开计数，遇到 `空 → ═` 或 `═ → 空` 交替时会产生 2 次重试（共 3 次长思考调用）。
-   - **上下文压缩包裹顺序**：`CompactionMiddleware` 在外层、`EmptyToolCallRetryMiddleware` 在内层（`src/ptc_agent/agent/agent.py:1711-1720`），压缩后完整用户原话须从 `_turn_messages(request)`（`empty_call_retry.py:248-251`，即 `request.state["messages"]`）读取。
+   - **判据与重试次数问题**：`src/harness/agent/middleware/tool/empty_call_retry.py:173-181` 的 `_visible_reply_empty` 仅判断 `not visible_text(content).strip()`，放过了 `"═"`；同时中间件默认 `self.max_retries = 2`（`:572, 606`），若 `empty_reply` 与 `near_empty_reply` 分开计数，遇到 `空 → ═` 或 `═ → 空` 交替时会产生 2 次重试（共 3 次长思考调用）。
+   - **上下文压缩包裹顺序**：`CompactionMiddleware` 在外层、`EmptyToolCallRetryMiddleware` 在内层（`src/harness/agent/agent.py:1711-1720`），压缩后完整用户原话须从 `_turn_messages(request)`（`empty_call_retry.py:248-251`，即 `request.state["messages"]`）读取。
    - **实时流残片撤回与耗尽提示提交路径缺口**：
      - `"═"` 在 `await handler(request)` 返回前已推入实时 SSE；自定义事件在 `src/server/services/runs/sse_producer.py:617-622`（`stream_mode == "custom"`）处理，前端流总分发入口位于 `web/src/pages/ChatAgent/session/stream/processStreamEvent.ts:235-252, 657-745`（再转交 `mainEventHandlers.ts`）；
      - 当重试耗尽时，`_exhausted_failure`（`empty_call_retry.py:511-517`）在 Python 内存直接构造合成 `AIMessage(content=_EXHAUSTED_NOTICES[kind])` 返回给图状态（仅走 `updates` 检查点写入，未经过模型流式 token 回调），若不在耗尽分支显式向实时流补发该提示消息块，在线网页与实时 SSE 网关在清空废弃 `"═"` 后将收不到耗尽提示正文！
@@ -623,7 +623,7 @@ stateDiagram-v2
 | Dalton 新增 | `src/dalton/llm/near_empty_reply.py` | 首行调用 HF2 `is_refusal_reply` 让路拒答；实现前置工具交付豁免、`1..16` 字符纯符号检测、收紧的单字豁免规则及提示词常量 |
 | Dalton 自有 | `src/dalton/settings.py` | 新增 `is_near_empty_retry_enabled()` 访问器 |
 | Dalton 网关 | `integrations/dalton-channel-gateway/src/shared/deliverable-text.ts` | 处理 `message_discarded` 并接收紧随其后的重试正文或耗尽提示 `message_chunk` |
-| **上游文件** | `src/ptc_agent/agent/middleware/tool/empty_call_retry.py`（基于 HF2 合入后 `:329-340, 564-613` 重锚定，`# DALTON-HOOK(empty-turn-guard)`，**4 处各 3–5 行**） | 保留 HF2 `is_refusal_reply`、`max_retries=2` 与 `all_refused -> handle_refusal_exhausted`；新增 `near_empty_reply`；仅在 `not is_refusal_reply(ai_msg)` 时累加 `empty_like_retries`（上限 1）；发出 `message_discarded` 与 `exhausted_notice` |
+| **上游文件** | `src/harness/agent/middleware/tool/empty_call_retry.py`（基于 HF2 合入后 `:329-340, 564-613` 重锚定，`# DALTON-HOOK(empty-turn-guard)`，**4 处各 3–5 行**） | 保留 HF2 `is_refusal_reply`、`max_retries=2` 与 `all_refused -> handle_refusal_exhausted`；新增 `near_empty_reply`；仅在 `not is_refusal_reply(ai_msg)` 时累加 `empty_like_retries`（上限 1）；发出 `message_discarded` 与 `exhausted_notice` |
 | **上游文件** | `src/server/services/runs/sse_producer.py`（`:617-622` `stream_mode == "custom"` 分支，`# DALTON-HOOK(empty-turn-guard)`，**新增 5 行**） | 将 `message_discarded` 透传为 SSE 事件，将合成 `exhausted_notice` 编码为标准 `message_chunk(finish_reason="stop")` |
 | **上游文件** | `tests/unit/server/services/history/test_event_ledger.py`（`LIVE_ONLY` 集合，`# DALTON-HOOK(empty-turn-guard)`，**新增 1 行**） | 登记 `message_discarded` 为 `live-only` 事件 |
 | **上游前端** | `web/src/pages/ChatAgent/session/stream/processStreamEvent.ts`（`:740` 附近，`# DALTON-HOOK(empty-turn-guard)`，**新增 3 行**）& `mainEventHandlers.ts`（**新增 4 行**） | 在流总入口分发 `message_discarded` 并移除已渲染残片消息块 |
@@ -686,15 +686,15 @@ flowchart LR
 以下 3 项涉及产品体验边界与费用策略，请确认后写入对应批次的任务书（在确认前，代码默认按最保守的安全边界——即人工渠道保持手动换模、无人值守限定 `$0` 订阅池回退——实现）：
 
 ### 待决定 1（关联第 2 项）：飞书 / 微信 / Discord 人工聊天消息遇到订阅模型额度用完时，是否允许在 `$0` 订阅池内单轮自动换模？
-- **背景**：仓库 `agent_config.dalton.yaml:17` 现有规则为对话中订阅主模型失败由用户手选，网页端输入框旁有可视化选择器，而飞书/微信聊天窗口无下拉框（11-25 同事连续 4 条消息因共享 Opus 额度冷却报错）。
-- **选项 A（推荐）**：**对飞书/微信/Discord 渠道会话开启「仅限已授权 `$0` 订阅池内单轮自动回退 + 回复首行显式标注」，网页端对话保持手动选择**。渠道消息遇到主订阅冷却时自动改用下一个可用 `$0` 订阅模型（会话长期默认模型保持不变），首行注明 `（注：Opus 订阅额度冷却中，预计 HH:MM 恢复，本条由 Gemini Neon High 代答）`。
+- **背景**：仓库 `agent_config.dalton.yaml:17` 现有规则为对话中订阅主模型失败由用户手选，网页端输入框旁有可视化选择器，而飞书/微信聊天窗口无下拉框（11-25 同事连续 4 条消息因共享主订阅额度冷却报错）。
+- **选项 A（推荐）**：**对飞书/微信/Discord 渠道会话开启「仅限已授权 `$0` 订阅池内单轮自动回退 + 回复首行显式标注」，网页端对话保持手动选择**。渠道消息遇到主订阅冷却时自动改用下一个可用 `$0` 订阅模型（会话长期默认模型保持不变），首行注明 `（注：<原订阅模型> 订阅额度冷却中，预计 HH:MM 恢复，本条由 <备用订阅模型> 代答）`。
   - **推荐理由**：解决手机端无选择器导致的连续报错，零额外现金支出，且保留长期模型偏好与网页端精细控制体验。
 - **选项 B**：**仅无人值守回合启用自动回退，所有人工对话（含飞书/微信/Discord 与网页端）统一由用户手动切换**，在渠道报错提示中附 `/model <模型名>` 指令说明。
 
-### 待决定 2（关联第 2 项）：无人值守回合在所有 `$0` 订阅模型均冷却耗尽时，是否允许经行锁原子预算预留后落到末尾的现金模型（如 `deepseek-flash`）？
-- **背景**：`agent_config.dalton.yaml:18-24` 在 5 个 `*-oauth` 订阅模型之后配置了现金模型 `deepseek-flash`。在拍板前，本方案默认只启用 `$0` 订阅池内回退（`allow_cash_fallback_on_unattended = False`）。
+### 待决定 2（关联第 2 项）：无人值守回合在所有 `$0` 订阅模型均冷却耗尽时，是否允许经行锁原子预算预留后落到末尾的按量现金模型？
+- **背景**：`agent_config.dalton.yaml` 的 `llm.fallback` 在 `*-oauth` 订阅模型之后配置了按量现金兜底模型。在拍板前，本方案默认只启用 `$0` 订阅池内回退（`allow_cash_fallback_on_unattended = False`）。
 - **选项 A（推荐）**：**允许在通过该任务归属主体（个人或 `system:dalton-company`）PostgreSQL 行锁原子现金预留与单任务上限准入的前提下，使用末尾现金模型保底完成，并向主管理员发送 1 次降级提醒**。
-  - **推荐理由**：5 个异构厂商订阅同时耗尽概率极低，`deepseek-flash` 单次成本通常低于 `$0.02`，可保障盘前晨报按时产出，且由行锁预留严格守住日预算上限。
+  - **推荐理由**：多家异构厂商订阅同时耗尽概率极低，末尾轻量按量模型单次成本通常低于 `$0.02`，可保障盘前晨报按时产出，且由行锁预留严格守住日预算上限。
 - **选项 B**：**严格限定在 `$0` 订阅池内回退**；全部可用订阅均冷却时，定时唤醒挂起至最早恢复时间，定时自动化/数据任务结算失败并发送额度提醒。
 
 ### 待决定 3（关联第 1 项）：多面板数据任务（如情绪看板 6 块面板、`pm-market-state` 2 块面板）遇到单个子面板数据源异常时，采用哪种切版策略？

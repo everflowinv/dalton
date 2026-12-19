@@ -138,7 +138,7 @@ from openai import OpenAI
 client = OpenAI()
 
 response = client.responses.create(
-    model="gpt-5",
+    model="<your-openai-model>",
     tools=[
         {
             "type": "mcp",
@@ -164,7 +164,7 @@ import anthropic
 client = anthropic.Anthropic()
 
 message = client.beta.messages.create(
-    model="claude-sonnet-4-5",
+    model="<your-anthropic-model>",
     max_tokens=2048,
     betas=["mcp-client-2025-04-04"],
     mcp_servers=[

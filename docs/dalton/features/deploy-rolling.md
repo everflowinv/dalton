@@ -164,7 +164,7 @@ flowchart LR
 1. **边缘代理到后端**：`edge` 容器（`docker-compose.dalton.yml:144-156`）绑定宿主机 `127.0.0.1:8088:8088`，其 `deploy/dalton/Caddyfile:76, 94, 115` 三处写死 `reverse_proxy backend:8000`，且第 5 行设置了 `admin off`（关闭了 Caddy 热重载管理接口）。
 2. **宿主机与沙箱到后端**：`backend` 容器绑定宿主机 `127.0.0.1:8000:8000`（`docker-compose.dalton.yml:49-50`）。共有 4 类客户端直接请求宿主机或网关的 `:8000` 端口：
    - **宿主机渠道网关**（`integrations/dalton-channel-gateway/src/config.ts:144-149`，默认 `http://127.0.0.1:8000`）；
-   - **Docker 沙箱容器**（`src/ptc_agent/core/sandbox/providers/docker.py:776-783`，Everflow 形态注入 `host.docker.internal:host-gateway` 访问后端 `:8000` 的下载中继与 LiveFS〔向沙箱挂载实时文件的虚拟文件系统接口〕）；
+   - **Docker 沙箱容器**（`src/harness/core/sandbox/providers/docker.py:776-783`，Everflow 形态注入 `host.docker.internal:host-gateway` 访问后端 `:8000` 的下载中继与 LiveFS〔向沙箱挂载实时文件的虚拟文件系统接口〕）；
    - **宿主机看门狗巡检**（`scripts/dalton/ops/prod/watchdog.sh:46, 71`，探测 `http://127.0.0.1:8000/health` 并在连续 3 次失败后执行 `docker restart dalton-langalpha-backend-1`）；
    - **运维与部署脚本**（`deploy_main.sh:242` 等）。
 3. **源码目录直接挂载（bind mount）耦合**：`docker-compose.yml:99-119` 与 `docker-compose.dalton.yml:59-62, 122-127` 将生产检出目录的 `./src`、`./libs/*`、`./plugins`、`./workflows`、`./config*.yaml` 等直接挂载进 `backend`（及 `crawler`）容器。若两份后端同时运行且共享同一工作树挂载，执行 `git merge --ff-only` 时会同步改写旧后端容器内的提示词模板、技能文档和延迟导入模块，造成新旧代码混跑。
@@ -203,7 +203,7 @@ flowchart TB
 4. **后台任务交接与边缘原子切流**：
    - 对旧槽位 `blue` 写入排空状态（`drain start --target blue`），触发 `blue` 停止所有新任务领取循环并释放单实例咨询锁；
    - 对新槽位 `green` 解除挂起（`drain stop --target green`），`green` 立即接管所有后台调度循环；
-   - 原子更新 `backend_upstream.caddy` 指向 `backend-green:8000`，执行 `docker exec dalton-langalpha-edge-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`，同步原子切换前端 `web/releases/current` 并完成 `scripts/dalton/ops/prod/check_public_edge.sh` 公网核验（`deploy_main.sh:9062`）。
+   - 原子更新 `backend_upstream.caddy` 指向 `backend-green:8000`，执行 `docker exec dalton-langalpha-edge-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`，同步原子切换前端 `web/releases/current` 并完成 `scripts/dalton/check_public_edge.sh` 公网核验（`deploy_main.sh:9062`）。
 5. **旧后端排空存量对话与任务**：所有新 HTTP 请求与新后台任务均由 `green` 承接，旧槽位 `blue` 仅专注跑完进程内已启动的流式对话（`LocalRunExecutor`）与后台子代理。
 6. **停止旧后端释放内存**：每 15 秒查询旧槽位存量工作数，归零后立即 `docker stop backend-blue` 释放 ~0.8–2 GB 内存（保留容器与上一版源码目录供快速回退）；若到达排空上限（轮换模式下可设为 30 分钟）仍有极少数超长任务，`docker stop` 发送 `SIGTERM`（终止进程系统信号）触发 `src/server/services/runs/restart_drain.py:72-147` 将未完结回合写入 `restart_resume` 队列，由已在线的 `backend-green` 在 5 秒内自动接续执行。
 
