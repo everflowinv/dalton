@@ -286,9 +286,10 @@ async def resolve_task_details(
             # on, and widening the predicate above to "cancelled" put a second
             # terminal on this path.
             ledger_error = row.get("error") if carries_reason else None
+            from src.dalton.llm.subagent_quota_message import format_subagent_failure_for_display  # DALTON-HOOK(subagent-quota-message)
             details[task_id] = {
                 "status": client_status,
-                "error": sanitize_error_text(ledger_error) if ledger_error else None,
+                "error": format_subagent_failure_for_display(sanitize_error_text(ledger_error), error_type=row.get("error_type")) if ledger_error else None,  # DALTON-HOOK(subagent-quota-message)
                 # Not sanitized: unlike the message beside it, this is a closed
                 # vocabulary this codebase writes, never quoted upstream text.
                 "error_type": row.get("error_type") if carries_reason else None,

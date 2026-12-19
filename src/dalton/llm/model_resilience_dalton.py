@@ -538,7 +538,7 @@ def format_quota_cooldown_message(
     )
 
 
-def _format_cooldown_refusal_message(
+def format_cooldown_refusal_message(
     model_name: str,
     expires_at: float | int | None,
     *,
@@ -643,7 +643,7 @@ async def check_oauth_quota_cooldown_info(
                 reset_at = None
     display = label or str(data.get("model") or "当前模型")
     shared_vendor = ":antigravity-oauth:vendor:" in redis_key
-    msg = _format_cooldown_refusal_message(
+    msg = format_cooldown_refusal_message(
         display,
         reset_at,
         reason=reason,
