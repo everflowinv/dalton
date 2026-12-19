@@ -53,8 +53,8 @@ vi.mock('@/config/brand', async (importOriginal) => {
 
 const fetchPersonalWatchlistSpy = vi.fn<() => Promise<PersonalWatchlistSummary>>();
 
-vi.mock('@/lib/dalton/watchlist', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/dalton/watchlist')>();
+vi.mock('@/lib/dalton/watchlistQuery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/dalton/watchlistQuery')>();
   return {
     ...actual,
     fetchPersonalWatchlist: () => fetchPersonalWatchlistSpy(),
