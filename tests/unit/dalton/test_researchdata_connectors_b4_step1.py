@@ -212,7 +212,8 @@ def test_group_a_core_discord_history_three_cases_and_alphaengine_decoupled(
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is False
 
 
-def test_group_a_frontend_capability_enum_1_to_1_sync() -> None:
+def test_group_a_frontend_capability_ids_are_backend_ids() -> None:
+    """The web code lists only the IDs it refers to; each must be a real backend ID."""
     ts_path = REPO_ROOT / "web" / "src" / "hooks" / "useCapabilities.ts"
     text = ts_path.read_text(encoding="utf-8")
 
@@ -220,7 +221,7 @@ def test_group_a_frontend_capability_enum_1_to_1_sync() -> None:
     assert ids_match is not None, "CAPABILITY_IDS not found in useCapabilities.ts"
     fe_ids = set(re.findall(r"'([a-z0-9_]+)'", ids_match.group(1)))
     be_ids = {cap.value for cap in CapabilityId}
-    assert fe_ids == be_ids, f"Frontend/Backend CapabilityId mismatch: diff={fe_ids ^ be_ids}"
+    assert fe_ids <= be_ids, f"Frontend lists unknown CapabilityId: {sorted(fe_ids - be_ids)}"
 
 
 # ---------------------------------------------------------------------------

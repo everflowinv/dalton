@@ -248,16 +248,19 @@ describe('useCapabilities build-time initial state and server authority', () => 
     expect(mockApiGet).not.toHaveBeenCalled();
   });
 
-  it('includes research connector capabilities in CAPABILITY_IDS and evaluates OR-list requirements', async () => {
+  it('lists the capabilities the web code refers to, none of the private connectors, and evaluates OR-list requirements', async () => {
     vi.stubEnv('VITE_DALTON_PROFILE', 'core');
     vi.resetModules();
 
     const mod = await import('../useCapabilities');
     for (const cap of [
-      'company_wiki', 'sales_notes', 'tmtb', 'funda_ai', 'fund_automations',
+      'company_wiki', 'sales_notes', 'fund_automations',
       'estimates', 'cn_hk', 'community_sources', 'problem_reports', 'upstream_research_skills',
     ] as const) {
       expect(mod.CAPABILITY_IDS).toContain(cap);
+    }
+    for (const cap of ['alphaengine', 'guidepoint', 'tmtb', 'funda_ai', 'bbg']) {
+      expect(mod.CAPABILITY_IDS as readonly string[]).not.toContain(cap);
     }
     // Nothing known counts as off; there is no build default table to fall back on.
     expect(mod.hasRequiredCapability(null, 'company_wiki')).toBe(false);

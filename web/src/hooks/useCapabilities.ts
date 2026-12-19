@@ -13,18 +13,16 @@ import { queryKeys } from '@/lib/queryKeys';
 import type { BotReplyStyle, BotWorkStyle } from '@/types/bots'; // DALTON-HOOK(bot-presets)
 
 /**
- * Capability identifiers published by `GET /api/v1/dalton/capabilities`
- * (mirrors `src/dalton/capabilities.py:CapabilityId`).
+ * Capability identifiers the web code itself refers to. The full set is
+ * whatever `GET /api/v1/dalton/capabilities` publishes (from
+ * `src/dalton/capabilities.py:CapabilityId`); private connector capabilities
+ * reach the page only as server data (e.g. a source's `required_capabilities`),
+ * so they are not listed here.
  */
 export const CAPABILITY_IDS = [
   // DALTON-HOOK(standalone-core): research connectors use dedicated capabilities
-  'alphaengine',
-  'guidepoint',
   'company_wiki',
   'sales_notes',
-  'tmtb',
-  'funda_ai',
-  'bbg',
   'feishu_docs',
   'channel_gateway',
   'channel_feishu',
@@ -51,7 +49,9 @@ export const CAPABILITY_IDS = [
   'mcp_gateway',
 ] as const;
 
-export type CapabilityId = (typeof CAPABILITY_IDS)[number];
+export type KnownCapabilityId = (typeof CAPABILITY_IDS)[number];
+/** A known ID, or any other ID the server publishes. */
+export type CapabilityId = KnownCapabilityId | (string & {});
 
 export const PERSONAL_INTEGRATION_CAPABILITIES: readonly CapabilityId[] = [
   'google_calendar',
