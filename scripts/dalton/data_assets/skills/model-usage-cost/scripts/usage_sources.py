@@ -611,6 +611,23 @@ def scan_dalton_prod(e, *, window_days=None, window_since=None, window_until=Non
         ident = f'{window_tag}:{date_str}:{model_name}:{idx}' if date_str else f'{window_tag}:{model_name}'
         calls = int(row.get('calls') or 0)
         runs = int(row.get('runs') or 0)
+        extra_meta = {}
+        raw_app_cost = row.get('app_cost_usd')
+        if (
+            isinstance(raw_app_cost, (int, float))
+            and not isinstance(raw_app_cost, bool)
+            and math.isfinite(raw_app_cost)
+            and raw_app_cost >= 0
+        ):
+            extra_meta['app_cost_usd'] = float(raw_app_cost)
+        raw_app_unpriced = row.get('app_unpriced_tokens')
+        if (
+            isinstance(raw_app_unpriced, (int, float))
+            and not isinstance(raw_app_unpriced, bool)
+            and math.isfinite(raw_app_unpriced)
+            and raw_app_unpriced > 0
+        ):
+            extra_meta['app_unpriced_tokens'] = int(raw_app_unpriced)
         e.put(
             'dalton-prod',
             ident,
@@ -626,6 +643,7 @@ def scan_dalton_prod(e, *, window_days=None, window_since=None, window_until=Non
             window_days=window_days,
             dalton_prod=True,
             strip_oauth=True,
+            **extra_meta,
         )
 
     totals = payload.get('totals') or {}

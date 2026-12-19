@@ -1914,3 +1914,59 @@ async def test_reconcile_subscription_notional_filters_by_user_id_preserving_oth
     assert summary["journal_unknown_usage_count"] == 1
     assert summary["by_provider"]["antigravity-oauth"]["notional_usd"] == pytest.approx(1.05)
     assert summary["by_provider"]["antigravity-oauth"]["calls"] == 2
+
+
+def test_public_call_and_by_model_pricing_failed_helpers() -> None:
+    from src.dalton.budget.service import (
+        call_pricing_failed,
+        is_by_model_pricing_failed,
+    )
+
+    # 1. Explicit per-call flag takes precedence and does not taint sibling calls on same model
+    tu_mixed = {
+        "pricing_failed": True,
+        "pricing_failed_models": ["m-cash"],
+        "per_call_costs": [
+            {"model_name": "m-cash", "billing_type": "byok", "cost": 0.01},
+            {"model_name": "m-cash", "billing_type": "byok", "cost": 0.0, "pricing_failed": True},
+        ],
+    }
+    assert call_pricing_failed(tu_mixed["per_call_costs"][0], tu_mixed) is False
+    assert call_pricing_failed(tu_mixed["per_call_costs"][1], tu_mixed) is True
+
+    # 2. Row-level pricing_failed without per-call flags respects pricing_failed_models, oauth, and positive cost
+    tu_row_only = {
+        "pricing_failed": True,
+        "pricing_failed_models": ["m-bad"],
+        "per_call_costs": [
+            {"model_name": "m-bad", "billing_type": "platform", "cost": 0.0},
+            {"model_name": "m-bad", "billing_type": "oauth", "cost": 0.0},
+            {"model_name": "m-bad", "billing_type": "platform", "cost": 0.02},
+            {"model_name": "m-ok", "billing_type": "platform", "cost": 0.0},
+        ],
+    }
+    assert call_pricing_failed(tu_row_only["per_call_costs"][0], tu_row_only) is True
+    assert call_pricing_failed(tu_row_only["per_call_costs"][1], tu_row_only) is False
+    assert call_pricing_failed(tu_row_only["per_call_costs"][2], tu_row_only) is False
+    assert call_pricing_failed(tu_row_only["per_call_costs"][3], tu_row_only) is False
+
+    # 3. Legacy by_model helper (no per_call_costs)
+    assert is_by_model_pricing_failed({"pricing_failed": False}, "m-bad", {"total_cost": 0.0}) is False
+    assert (
+        is_by_model_pricing_failed(
+            {"pricing_failed": True, "pricing_failed_models": ["m-bad"]},
+            "m-bad",
+            {"total_cost": 0.05},
+        )
+        is True
+    )
+    assert (
+        is_by_model_pricing_failed(
+            {"pricing_failed": True, "pricing_failed_models": ["m-bad"]},
+            "m-ok",
+            {"total_cost": 0.0},
+        )
+        is False
+    )
+    assert is_by_model_pricing_failed({"pricing_failed": True}, "m-zero", {"total_cost": 0.0}) is True
+    assert is_by_model_pricing_failed({"pricing_failed": True}, "m-paid", {"total_cost": 0.1}) is False

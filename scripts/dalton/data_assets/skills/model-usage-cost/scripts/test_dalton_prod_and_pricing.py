@@ -641,7 +641,7 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         self.assertEqual(by_id["agy:resp-1999-b"]["model"], "agy-enum-1999")
         self.assertIsNone(by_id["agy:resp-1999-b"]["meta"].get("effort"))
 
-    def test_window_result_allocates_effort_breakdown_micro_usd_to_match_row_cost_usd(self):
+    def test_window_result_preserves_unrounded_row_and_effort_breakdown_usd(self):
         import sqlite3
         from test_usage_accounting import pb
 
@@ -660,8 +660,8 @@ class TestDaltonProdAndPricing(unittest.TestCase):
             c.close()
             return str(p)
 
-        # Codex R3 repro: high has 5,000 fresh + 2 cache_read ($0.0150003), medium has 1 cache_read ($0.00000015).
-        # Row cost rounds to $0.015; effort buckets must sum to $0.015 exactly (high=$0.015, medium=$0.0).
+        # high has 5,000 fresh + 2 cache_read ($0.0150003), medium has 1 cache_read ($0.00000015).
+        # CLI JSON preserves exact unrounded floats; rounding happens only at final rendering.
         roots = {k: [] for k in s.ROOTS}
         roots["agy-db"] = [
             make_db("r3_hi.db", b"gemini-4-neon-high", 420, 5_000, 2, now - 200, b"r3-hi"),
@@ -675,13 +675,14 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         w = cli.window_result(records, now, 1, cli.load_prices(), by_model=True)
         self.assertEqual(len(w["rows"]), 1)
         row = w["rows"][0]
-        self.assertEqual(row["cost_usd"], 0.015)
+        self.assertAlmostEqual(row["cost_usd"], 0.01500045, delta=1e-12)
         bd = row["effort_breakdown"]
-        self.assertEqual(bd["high"]["cost_usd"], 0.015)
-        self.assertEqual(bd["medium"]["cost_usd"], 0.0)
-        self.assertEqual(
-            sum(round(b["cost_usd"] * 1_000_000) for b in bd.values()),
-            round(row["cost_usd"] * 1_000_000),
+        self.assertAlmostEqual(bd["high"]["cost_usd"], 0.0150003, delta=1e-12)
+        self.assertAlmostEqual(bd["medium"]["cost_usd"], 0.00000015, delta=1e-12)
+        self.assertAlmostEqual(
+            sum(b["cost_usd"] for b in bd.values()),
+            row["cost_usd"],
+            delta=1e-12,
         )
 
     def test_summary_json_includes_antigravity_series_from_dalton_prod_or_fallback(self):
@@ -920,6 +921,320 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         self.assertFalse(meta["override_applied"])
         self.assertIsNotNone(meta["override_warning"])
         self.assertIn(schema.PRICES_OVERRIDE_REL_PATH, meta["override_warning"])
+
+    def test_four_layer_precedence_app_cost_unpriced_and_not_provider_reported(self):
+        import price_catalog_schema as schema
+
+        prices = cli.load_prices()
+        # Bundled catalog retains deepseek-flash, glm-5.3, and glm-5.3-flash for local tools
+        # and fallback when app_cost_usd is unavailable.
+        self.assertIn(("deepseek", "deepseek-flash"), prices)
+        self.assertIn(("zai", "glm-5.3"), prices)
+        self.assertIn(("zai", "glm-5.3-flash"), prices)
+
+        now = dt.datetime(2026, 12, 10, 12, 0, tzinfo=s.UTC).timestamp()
+        ws = self.tmp / "ws-four-layer"
+        override_path = schema.resolve_prices_override_path(ws)
+        override_path.parent.mkdir(parents=True, exist_ok=True)
+        override_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "prices": [
+                        {
+                            "provider": "deepseek",
+                            "model": "deepseek-layer-1-override",
+                            "effective_from": None,
+                            "input": 2.0,
+                            "cacheWrite": 0.0,
+                            "cacheRead": 0.2,
+                            "output": 8.0,
+                        },
+                        {
+                            "provider": "dalton-prod",
+                            "model": "override-explicit-null",
+                            "effective_from": None,
+                            "input": None,
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        override_prices, _ = cli.load_price_override(ws)
+
+        mock_fetch = create_autospec(
+            s.fetch_dalton_prod_by_model,
+            return_value={
+                "bucket": "day",
+                "timezone": "UTC",
+                "models": [
+                    # Production Layer 1: override wins over app_cost_usd and catalog
+                    {
+                        "date": "2026-12-09",
+                        "model": "deepseek-layer-1-override",
+                        "calls": 2,
+                        "fresh_input": 1_000_000,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "output": 0,
+                        "total_tokens": 1_000_000,
+                        "runs": 1,
+                        "app_cost_usd": 99.0,
+                    },
+                    # Production Layer 1 explicit input: null stops lookup (never falls through to app_cost_usd)
+                    {
+                        "date": "2026-12-09",
+                        "model": "override-explicit-null",
+                        "calls": 1,
+                        "fresh_input": 500_000,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "output": 0,
+                        "total_tokens": 500_000,
+                        "runs": 1,
+                        "app_cost_usd": 12.34,
+                    },
+                    # Production Layer 2: app_cost_usd wins over bundled prices.json (deepseek-flash IS in prices.json!)
+                    # across 3 days with fractional unrounded amounts + partial app_unpriced_tokens
+                    {
+                        "date": "2026-12-07",
+                        "model": "deepseek-flash",
+                        "calls": 4,
+                        "fresh_input": 100_000,
+                        "cache_read": 50_000,
+                        "cache_write": 0,
+                        "output": 10_000,
+                        "total_tokens": 160_000,
+                        "runs": 2,
+                        "app_cost_usd": 0.0010004,
+                        "app_unpriced_tokens": 12_000,
+                    },
+                    {
+                        "date": "2026-12-08",
+                        "model": "deepseek-flash",
+                        "calls": 4,
+                        "fresh_input": 100_000,
+                        "cache_read": 50_000,
+                        "cache_write": 0,
+                        "output": 10_000,
+                        "total_tokens": 160_000,
+                        "runs": 2,
+                        "app_cost_usd": 0.0010004,
+                    },
+                    {
+                        "date": "2026-12-09",
+                        "model": "deepseek-flash",
+                        "calls": 4,
+                        "fresh_input": 100_000,
+                        "cache_read": 50_000,
+                        "cache_write": 0,
+                        "output": 10_000,
+                        "total_tokens": 160_000,
+                        "runs": 2,
+                        "app_cost_usd": 0.00100023,
+                        "app_unpriced_tokens": 8_000,
+                    },
+                    # Production Layer 2 valid $0.0 priced card -> stays priced at $0.0 (not unpriced!)
+                    {
+                        "date": "2026-12-09",
+                        "model": "prod-free-zero",
+                        "calls": 1,
+                        "fresh_input": 100_000,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "output": 20_000,
+                        "total_tokens": 120_000,
+                        "runs": 1,
+                        "app_cost_usd": 0.0,
+                    },
+                    # Production Layer 3: no app_cost_usd -> falls back to bundled prices.json (glm-5.3 @ $1.40/M in)
+                    {
+                        "date": "2026-12-09",
+                        "model": "glm-5.3",
+                        "calls": 2,
+                        "fresh_input": 1_000_000,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "output": 0,
+                        "total_tokens": 1_000_000,
+                        "runs": 1,
+                        "app_unpriced_tokens": 1_000_000,
+                    },
+                    # Production Layer 4: no override, no app_cost_usd, not in catalog -> unpriced
+                    {
+                        "date": "2026-12-09",
+                        "model": "unknown-prod-model",
+                        "calls": 1,
+                        "fresh_input": 200_000,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "output": 50_000,
+                        "total_tokens": 250_000,
+                        "runs": 1,
+                        "app_unpriced_tokens": 250_000,
+                    },
+                ],
+                "totals": {
+                    "calls": 19,
+                    "runs": 10,
+                    "fresh_input": 3_100_000,
+                    "cache_read": 150_000,
+                    "cache_write": 0,
+                    "output": 100_000,
+                    "total_tokens": 3_350_000,
+                },
+            },
+        )
+
+        e = s.Evidence(now - 7 * 86400, now)
+        # Local (non-dalton-prod) record for deepseek-flash with app_cost_usd in meta:
+        # Layer 2 app_cost MUST NOT apply to local; local uses bundled prices.json ($0.15/M -> $0.015).
+        e.put(
+            "openclaw",
+            "local-uses-catalog",
+            now - 3600,
+            "deepseek",
+            "deepseek-flash",
+            "openclaw",
+            (100_000, 0, 0, 0),
+            unit="model-response",
+            app_cost_usd=5.55,
+        )
+        with patch.dict(os.environ, {"DALTON_BACKEND_URL": "http://127.0.0.1:8000", "INTERNAL_SERVICE_TOKEN": "tok"}), \
+             patch.object(s, "fetch_dalton_prod_by_model", mock_fetch):
+            self.assertTrue(s.scan_dalton_prod(e, window_days=7.0, window_since=now - 7 * 86400, window_until=now))
+
+        records, held = s.reconcile(e)
+        self.assertFalse(held)
+        w = cli.window_result(records, now, 7, prices, by_model=True, override_prices=override_prices)
+        by_key = {(r["dalton_prod"], r["model"]): r for r in w["rows"]}
+
+        # Production Layer 1: override wins ($2.0, not $99.0)
+        l1 = by_key[(True, "deepseek-layer-1-override")]
+        self.assertAlmostEqual(l1["cost_usd"], 2.0, delta=1e-9)
+        self.assertEqual(l1["price_sources"], ["override"])
+
+        # Production Layer 1 explicit input: null stops lookup (never falls through to app_cost)
+        l1_null = by_key[(True, "override-explicit-null")]
+        self.assertIsNone(l1_null["cost_usd"])
+        self.assertTrue(l1_null["no_public_price"])
+        self.assertEqual(l1_null["unpriced_tokens"], 500_000)
+        self.assertEqual(l1_null["price_sources"], ["override"])
+
+        # Production Layer 2: app_cost beats bundled prices.json and keeps raw unrounded sum
+        l2_app = by_key[(True, "deepseek-flash")]
+        expected_ds_cost = 0.0010004 + 0.0010004 + 0.00100023
+        self.assertAlmostEqual(l2_app["cost_usd"], expected_ds_cost, delta=1e-12)
+        self.assertEqual(l2_app["unpriced_tokens"], 20_000)
+        self.assertEqual(l2_app["price_sources"], ["app_cost"])
+        self.assertEqual(l2_app["cost_basis"], "app-recorded-cost")
+        self.assertEqual(l2_app["provider_reported_cost_records"], 0)
+        self.assertIn("deepseek-flash", w["totals"]["app_cost_models"])
+
+        # Production Layer 2: valid $0.0 priced card stays priced ($0.0, 0 unpriced)
+        l2_free = by_key[(True, "prod-free-zero")]
+        self.assertEqual(l2_free["cost_usd"], 0.0)
+        self.assertEqual(l2_free["unpriced_tokens"], 0)
+        self.assertEqual(l2_free["price_sources"], ["app_cost"])
+        self.assertIn("prod-free-zero", w["totals"]["app_cost_models"])
+
+        # Production Layer 3: bundled catalog fallback when app_cost_usd is absent ($1.40 for 1M input)
+        l3_cat = by_key[(True, "glm-5.3")]
+        self.assertAlmostEqual(l3_cat["cost_usd"], 1.4, delta=1e-9)
+        self.assertEqual(l3_cat["unpriced_tokens"], 0)
+        self.assertEqual(l3_cat["price_sources"], ["catalog"])
+
+        # Production Layer 4: unpriced when neither override, app_cost, nor catalog matches
+        l4 = by_key[(True, "unknown-prod-model")]
+        self.assertIsNone(l4["cost_usd"])
+        self.assertEqual(l4["unpriced_tokens"], 250_000)
+        self.assertEqual(l4["price_sources"], ["unpriced"])
+
+        # Local record ignores app_cost_usd ($5.55) and uses bundled catalog ($0.015)
+        loc = by_key[(False, "deepseek-flash")]
+        self.assertAlmostEqual(loc["cost_usd"], 0.015, delta=1e-9)
+        self.assertEqual(loc["unpriced_tokens"], 0)
+        self.assertEqual(loc["price_sources"], ["catalog"])
+
+        # Totals check (raw unrounded)
+        self.assertEqual(w["totals"]["provider_reported_cost_records"], 0)
+        self.assertEqual(w["totals"]["unpriced_tokens"], 500_000 + 20_000 + 250_000)
+        self.assertAlmostEqual(
+            w["totals"]["priced_cost_usd"],
+            2.0 + expected_ds_cost + 0.0 + 1.4 + 0.015,
+            delta=1e-12,
+        )
+
+    def test_cache_write_billed_at_cache_write_rate_and_fallback_when_omitted(self):
+        import price_catalog_schema as schema
+
+        prices = cli.load_prices()
+        now = dt.datetime(2026, 12, 10, 12, 0, tzinfo=s.UTC).timestamp()
+
+        # claude-opus-5-5 in bundled catalog: input=4.0, cacheWrite=8.0, cacheRead=0.2, output=20.0
+        # 500k fresh ($2.0) + 300k cache_write ($2.4, NOT $1.2 at input rate!) + 200k cache_read ($0.04) + 100k output ($2.0) = $6.44
+        mock_fetch = create_autospec(
+            s.fetch_dalton_prod_by_model,
+            return_value={
+                "bucket": "day",
+                "timezone": "UTC",
+                "models": [
+                    {
+                        "date": "2026-12-09",
+                        "model": "claude-opus-5-5-oauth",
+                        "calls": 2,
+                        "fresh_input": 500_000,
+                        "cache_write": 300_000,
+                        "cache_read": 200_000,
+                        "output": 100_000,
+                        "total_tokens": 1_100_000,
+                        "runs": 1,
+                    }
+                ],
+                "totals": {
+                    "calls": 2,
+                    "runs": 1,
+                    "fresh_input": 500_000,
+                    "cache_write": 300_000,
+                    "cache_read": 200_000,
+                    "output": 100_000,
+                    "total_tokens": 1_100_000,
+                },
+            },
+        )
+        e = s.Evidence(now - 7 * 86400, now)
+        with patch.dict(os.environ, {"DALTON_BACKEND_URL": "http://127.0.0.1:8000", "INTERNAL_SERVICE_TOKEN": "tok"}), \
+             patch.object(s, "fetch_dalton_prod_by_model", mock_fetch):
+            self.assertTrue(s.scan_dalton_prod(e, window_days=7.0, window_since=now - 7 * 86400, window_until=now))
+
+        records, held = s.reconcile(e)
+        self.assertFalse(held)
+        w = cli.window_result(records, now, 7, prices, by_model=True)
+        row = w["rows"][0]
+        self.assertEqual(row["fresh"], 500_000)
+        self.assertEqual(row["cache_write"], 300_000)
+        self.assertEqual(row["cache_read"], 200_000)
+        self.assertEqual(row["output"], 100_000)
+        self.assertAlmostEqual(row["cost_usd"], 6.44, delta=1e-9)
+
+        # Entry without cacheWrite parsed via price_catalog_schema.parse_price_entry falls back to 0.0
+        prov, mod, parsed_entry = schema.parse_price_entry(
+            {"provider": "custom", "model": "no-cw-model", "input": 4.0, "cacheRead": 0.4, "output": 10.0}
+        )
+        no_cw_catalog = {(prov, mod): [parsed_entry]}
+        usd_no_cw, unpriced_no_cw, src_no_cw, _ = cli.resolve_record_cost(
+            None,
+            no_cw_catalog,
+            "custom",
+            "no-cw-model",
+            (500_000, 300_000, 200_000, 100_000),
+            ts=now,
+        )
+        self.assertEqual(src_no_cw, "catalog")
+        self.assertEqual(unpriced_no_cw, 0)
+        # 500k*4 + 300k*0 + 200k*0.4 + 100k*10 = 2.0 + 0 + 0.08 + 1.0 = 3.08
+        self.assertAlmostEqual(usd_no_cw, 3.08, delta=1e-9)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 import argparse
 import collections
 import datetime as dt
-from decimal import Decimal
 import json
 import math
 import os
@@ -29,7 +28,7 @@ NOTES = [
     '统计保留在本机可核实用量及 Dalton 生产只读聚合；coverage 显示缺失、失败及无法对账的记录，不等同于云端账单。',
     'output 已包含 reasoning/thinking；cache_read/cache_write 与 fresh 分列。',
     'records 是计量记录数；model-response、gateway-request、agent-run、model-invocation 不是同一调用单位。',
-    'cost_usd 使用 Dalton 自有价格表 references/prices.json 按记录日期选择生效价估算；无公开价模型记为「无公开价」且不计入总成本。',
+    'cost_usd 对 Dalton 生产记录按覆盖层 → 应用已记成本 → 自有价格表 references/prices.json 顺序估算，对本机来源按覆盖层 → 自有价格表 → 服务端回报顺序估算；无公开价模型记为「无公开价」且不计入总成本。',
     'Dalton 生产用量通过内部只读接口按模型聚合获取，直连模型供应商且不经过本机命令行网关，因此不与本机来源去重；模型名先去 -oauth 再尝试去思考档位后缀匹配价格。',
     'ZCode 内建与账号登录（如智谱 Coding Plan）调用包括本地留存的主对话、子代理、标题、压缩和工具内部模型请求；数据库优先、rollout 补漏。智谱 GLM 按同一 Coding Plan 端点的 zai catalog 参考价估算，其他缺价用量保留未定价。',
     'Grok CLI：headless 结果 JSON 按整次运行入账，费用用 xAI 服务端回报值（provider_reported_cost_records）；没有结果 JSON 的调用用 unified.jsonl 逐次补足。',
@@ -175,32 +174,40 @@ def _compute_entry_usd(pr, v, meta=None):
 
 
 def resolve_record_cost(override_prices, catalog_prices, provider, model, v, meta=None, ts=None):
-    """Layered pricing lookup: override -> bundled catalog -> provider_reported -> unpriced.
+    """Layered pricing lookup (single entry point for production and local records).
 
-    Each layer matches independently via ``match_price_entry`` (no cross-layer merge).
-    Returns ``(cost_usd, unpriced_tokens, price_source, matched_entry)`` where
-    ``price_source`` is the matched layer (``'override'``, ``'catalog'``,
-    ``'provider_reported'``, or ``'unpriced'``).
+    - Production (``dalton_prod``): override -> app_cost -> bundled catalog -> unpriced.
+    - Local sources: override -> bundled catalog -> provider_reported -> unpriced.
+
+    Each catalog layer matches independently via ``match_price_entry`` (no cross-layer
+    merge). Returns ``(cost_usd, unpriced_tokens, price_source, matched_entry)`` with
+    raw unrounded USD values (rounding happens only at final rendering).
     """
     strip_oauth = bool((meta or {}).get('strip_oauth'))
+    is_dalton = bool((meta or {}).get('dalton_prod'))
     total_tokens = sum(v)
 
-    for layer_name, layer_prices in (('override', override_prices), ('catalog', catalog_prices)):
-        if not layer_prices:
-            continue
-        entry = match_price_entry(
-            layer_prices,
-            provider,
-            model,
-            ts=ts,
-            strip_oauth=strip_oauth,
-        )
+    def _from_layer(prices, source):
+        if not prices:
+            return None
+        entry = match_price_entry(prices, provider, model, ts=ts, strip_oauth=strip_oauth)
         if entry is None:
-            continue
+            return None
         if entry.get('public_price') is False:
-            return None, total_tokens, layer_name, entry
-        usd = _compute_entry_usd(entry, v, meta=meta)
-        return usd, 0, layer_name, entry
+            return None, total_tokens, source, entry
+        return _compute_entry_usd(entry, v, meta=meta), 0, source, entry
+
+    hit = _from_layer(override_prices, 'override')
+    if hit:
+        return hit
+
+    if is_dalton and meta and meta.get('app_cost_usd') is not None:
+        app_unpriced = int(meta.get('app_unpriced_tokens') or 0)
+        return float(meta['app_cost_usd']), min(app_unpriced, total_tokens), 'app_cost', None
+
+    hit = _from_layer(catalog_prices, 'catalog')
+    if hit:
+        return hit
 
     rep = reported_cost(meta)
     if rep is not None:
@@ -240,45 +247,6 @@ def reference_cost_of(
     return usd, ref.get('model'), entry.get('note')
 
 
-def _allocate_micro_usd(target_usd, items):
-    """Allocate a 6-decimal rounded USD total across priced sub-buckets via largest remainder.
-
-    ``items`` is a list of ``(key, raw_usd_float, total_tokens)`` tuples. Returns a
-    dict ``key -> float`` (6-decimal rounded) whose micro-USD sum strictly equals
-    ``round(target_usd * 1_000_000)``.
-    """
-    if not items:
-        return {}
-    target_micro = int(round(Decimal(str(target_usd)) * Decimal('1000000')))
-    prepared = []
-    floors = {}
-    for key, raw_usd, tokens in items:
-        raw_micro = Decimal(str(raw_usd)) * Decimal('1000000')
-        if raw_micro < 0:
-            raw_micro = Decimal(0)
-        fl = int(raw_micro)
-        floors[key] = fl
-        prepared.append((key, raw_micro, int(tokens)))
-    diff = target_micro - sum(floors.values())
-    if diff > 0:
-        order = sorted(prepared, key=lambda it: (-(it[1] - floors[it[0]]), -it[1], -it[2], it[0]))
-        for idx in range(diff):
-            floors[order[idx % len(order)][0]] += 1
-    elif diff < 0:
-        need = -diff
-        while need > 0:
-            pos = [it for it in prepared if floors[it[0]] > 0]
-            if not pos:
-                break
-            order = sorted(pos, key=lambda it: ((it[1] - floors[it[0]]), it[1], it[2], it[0]))
-            for it in order:
-                if need <= 0:
-                    break
-                floors[it[0]] -= 1
-                need -= 1
-    return {k: round(v / 1_000_000, 6) for k, v in floors.items()}
-
-
 def window_result(records, now, days, prices, top=0, by_model=False, *, override_prices=None):
     cut = now - days * 86400
     groups = {}
@@ -292,6 +260,7 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
     tier_unknown = 0
     reported = 0
     override_hit_models = set()
+    app_cost_hit_models = set()
 
     for r in records:
         if r['kind'] == 'dalton-prod' and r['meta'].get('window_days') is not None:
@@ -302,6 +271,11 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
         provider, model = r['provider'], r['model']
         v = r['v']
         meta = r['meta']
+        is_dalton = bool(
+            r['kind'] == 'dalton-prod'
+            or r['source'] == sources.DALTON_PROD_CHANNEL
+            or meta.get('dalton_prod')
+        )
         c, rec_unpriced, price_source, matched_entry = resolve_record_cost(
             override_prices, prices, provider, model, v, meta, ts=r['ts']
         )
@@ -312,6 +286,8 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
         reported += int(is_reported)
         if price_source == 'override':
             override_hit_models.add(model)
+        elif price_source == 'app_cost':
+            app_cost_hit_models.add(model)
         if (
             matched_entry
             and not is_no_public
@@ -321,11 +297,6 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
         ):
             tier_unknown += 1
 
-        is_dalton = bool(
-            r['kind'] == 'dalton-prod'
-            or r['source'] == sources.DALTON_PROD_CHANNEL
-            or meta.get('dalton_prod')
-        )
         key = (is_dalton if by_model else r['source'], provider, model)
         b = groups.setdefault(
             key,
@@ -455,39 +426,25 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
         b['price_sources'] = sorted(b['price_sources'])
         b.update(dict(zip(('fresh', 'cache_write', 'cache_read', 'output'), v)))
         b['tokens'] = sum(v)
-        b['priced_cost_usd'] = round(b['cost_usd'], 6)
+        b['priced_cost_usd'] = b['cost_usd']
         b['cost_usd'] = None if b['unpriced_tokens'] == b['tokens'] else b['priced_cost_usd']
-        b['reference_cost_usd'] = round(b['reference_cost_usd'], 6) if has_ref else None
+        b['reference_cost_usd'] = b['reference_cost_usd'] if has_ref else None
         if b['cost_usd'] is None:
             b['cost_basis'] = 'unpriced'
         elif b['provider_reported_cost_records'] == b['records']:
             b['cost_basis'] = 'provider-reported'
+        elif b['price_sources'] == ['app_cost']:
+            b['cost_basis'] = 'app-recorded-cost'
         else:
             b['cost_basis'] = 'current-catalog-estimate'
         b['estimated_split'] = b['estimated_split_records'] > 0
         if raw_efforts:
-            priced_items = []
-            ref_items = []
-            for eb_key, eb in raw_efforts.items():
-                eb_tokens = sum(eb['v'])
-                if eb['has_cost'] and eb['unpriced_tokens'] != eb_tokens:
-                    priced_items.append((eb_key, eb['cost_usd'], eb_tokens))
-                if eb['has_reference_cost']:
-                    ref_items.append((eb_key, eb['reference_cost_usd'], eb_tokens))
-            alloc_costs = (
-                _allocate_micro_usd(b['cost_usd'], priced_items)
-                if b['cost_usd'] is not None and priced_items
-                else {}
-            )
-            alloc_refs = (
-                _allocate_micro_usd(b['reference_cost_usd'], ref_items)
-                if b['reference_cost_usd'] is not None and ref_items
-                else {}
-            )
             effort_breakdown = {}
             for eb_key, eb in raw_efforts.items():
                 ev = eb['v']
                 eb_tokens = sum(ev)
+                eb_cost = eb['cost_usd'] if (eb['has_cost'] and eb['unpriced_tokens'] != eb_tokens) else None
+                eb_ref = eb['reference_cost_usd'] if eb['has_reference_cost'] else None
                 effort_breakdown[eb_key] = dict(
                     effort=eb_key,
                     records=eb['records'],
@@ -499,10 +456,10 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
                     output=ev[3],
                     total_tokens=eb_tokens,
                     prompt_tokens=ev[0] + ev[1] + ev[2],
-                    cost_usd=alloc_costs.get(eb_key),
+                    cost_usd=eb_cost,
                     unpriced_tokens=eb['unpriced_tokens'],
                     no_public_price=eb['no_public_price'],
-                    reference_cost_usd=alloc_refs.get(eb_key),
+                    reference_cost_usd=eb_ref,
                     reference_model=eb['reference_model'],
                     price_note=eb['price_note'],
                 )
@@ -524,7 +481,7 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
             records=sum(units.values()),
             calls=total_calls,
             units=units,
-            priced_cost_usd=round(known_cost, 6),
+            priced_cost_usd=known_cost,
             unpriced_tokens=unpriced_tokens,
             estimated_split_records=estimates,
             cost_complete=unpriced_tokens == 0,
@@ -533,6 +490,7 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
             tier_context_unknown_records=tier_unknown,
             provider_reported_cost_records=reported,
             override_models=sorted(override_hit_models),
+            app_cost_models=sorted(app_cost_hit_models),
         ),
     )
 

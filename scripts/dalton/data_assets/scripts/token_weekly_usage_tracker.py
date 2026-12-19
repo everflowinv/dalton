@@ -806,6 +806,12 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw_override_models, list)
         else []
     )
+    raw_app_cost_models = expected.get("app_cost_models") if expected else None
+    app_cost_models = (
+        sorted({str(m).strip() for m in raw_app_cost_models if str(m).strip()})
+        if isinstance(raw_app_cost_models, list)
+        else []
+    )
     override_warning = str(price_catalog.get("override_warning") or "").strip() or None
 
     return {
@@ -829,6 +835,7 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
         "collector_status": inspect_collector_status(raw_data),
         "price_catalog": price_catalog,
         "override_models": override_models,
+        "app_cost_models": app_cost_models,
         "override_warning": override_warning,
         "estimated_split_records": estimated_split_records,
         "time_estimated_records": expected.get("request_start_time_records", 0) if expected else 0,
@@ -1360,6 +1367,9 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         override_rel = str(price_catalog.get("override_rel_path") or "").strip()
         src_note = f"`{override_rel}`" if override_rel else "参数覆盖层"
         notes.append(f"· 覆盖层命中模型：{', '.join(override_models)}（来源：{src_note}）。")
+    app_cost_models = stats.get("app_cost_models") or []
+    if app_cost_models:
+        notes.append(f"· 应用已记成本命中模型：{', '.join(app_cost_models)}（来源：Dalton 生产调用已落库金额）。")
     override_warning = stats.get("override_warning")
     if override_warning:
         notes.append(f"· ⚠️ 价格覆盖文件异常，已回退自带价格表：{override_warning}")
