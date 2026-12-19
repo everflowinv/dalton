@@ -155,6 +155,9 @@ async def _boot_credentials_and_normalize_sec_identity():
     from src.server.services.setup_settings import lifecycle as setup_settings
 
     config_reading = await setup_settings.boot()
+    from src.dalton.settings import sync_upstream_channel_gateway_env  # DALTON-HOOK(standalone-core)
+
+    sync_upstream_channel_gateway_env()  # DALTON-HOOK(standalone-core)
     before = (os.environ.get("SEC_USER_AGENT"), os.environ.get("EDGAR_IDENTITY"))
     sync_sec_identity_env()
     identity = edgar_identity()
