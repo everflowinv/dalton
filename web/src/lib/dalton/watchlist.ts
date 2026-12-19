@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { queryKeys } from '@/lib/queryKeys';
+import { fetchPersonalWatchlist, flattenWatchlistCompanies, personalWatchlistQuery } from './watchlistQuery';
+// The query and its reader sit in a light module that lazy onboarding code can import alone.
+export { fetchPersonalWatchlist, flattenWatchlistCompanies, personalWatchlistQuery };
 import { isDaltonBuild } from '@/config/brand';
 import { quoteKey, roundQuote2, type QuoteRow } from '@/lib/quotes';
 import {
@@ -561,10 +564,6 @@ export const DEFAULT_WATCHLIST_COLUMNS: readonly WatchlistColumnKey[] = [
   'next_earnings',
 ] as const;
 
-export async function fetchPersonalWatchlist(): Promise<PersonalWatchlistSummary> {
-  const { data } = await api.get<PersonalWatchlistSummary>('/api/v1/dalton/watchlist');
-  return data;
-}
 
 export async function fetchPersonalWatchlistMetrics(
   symbols?: readonly string[],
@@ -749,40 +748,6 @@ export async function exportWatchlistCsv(options: {
   const pendingCount = Number.isFinite(rawPendingCount) && rawPendingCount > 0 ? Math.floor(rawPendingCount) : 0;
   return { blob, filename: match?.[1] || 'watchlist.csv', pendingCount };
 }
-
-export function flattenWatchlistCompanies(
-  summary: PersonalWatchlistSummary | null | undefined,
-): PersonalWatchlistCompany[] {
-  if (!summary) return [];
-  const rawAll: PersonalWatchlistCompany[] = [
-    ...(summary.core ?? []),
-    ...(summary.watch ?? []),
-    ...(summary.radar ?? []),
-  ];
-  // Normalize nested `workspace.workspace_id` into top-level `workspace_id`
-  const all = rawAll.map((c) => ({
-    ...c,
-    workspace_id: c.workspace_id ?? c.workspace?.workspace_id ?? null,
-  }));
-  const tierRank: Record<WatchlistTier, number> = { core: 0, watch: 1, radar: 2 };
-  return all.sort((a, b) => {
-    const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned));
-    if (pinDiff !== 0) return pinDiff;
-    const tDiff = (tierRank[a.tier] ?? 9) - (tierRank[b.tier] ?? 9);
-    if (tDiff !== 0) return tDiff;
-    const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
-    if (orderDiff !== 0) return orderDiff;
-    return a.ticker.localeCompare(b.ticker);
-  });
-}
-
-/** One definition of the personal watchlist query, shared by every reader. */
-export const personalWatchlistQuery = {
-  queryKey: queryKeys.dalton.watchlist(),
-  queryFn: fetchPersonalWatchlist,
-  staleTime: 30_000,
-  retry: 1,
-} as const;
 
 export function usePersonalWatchlist(enabled = true) {
   return useQuery({ ...personalWatchlistQuery, enabled: enabled && isDaltonBuild });

@@ -1,12 +1,12 @@
 import { useCallback, useContext, useEffect, useRef } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { isDaltonBuild } from '@/config/brand';
+import type { PersonalWatchlistSummary } from '@/lib/dalton/watchlist';
 import {
   fetchPersonalWatchlist,
   flattenWatchlistCompanies,
   personalWatchlistQuery,
-  type PersonalWatchlistSummary,
-} from '@/lib/dalton/watchlist';
+} from '@/lib/dalton/watchlistQuery';
 import type { GettingStartedTaskDef } from '@/pages/Onboarding/registry/types';
 
 export const DALTON_DEFAULT_MARKET_SYMBOL = 'SPY';
