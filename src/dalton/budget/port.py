@@ -68,9 +68,20 @@ async def resolve_daily_limit_cooldown_locale(user_id: str) -> str:
         return default_user_locale() or "en-US"
 
 
+_SUB_CENT_USD = Decimal("0.01")
+
+
+def format_usd_amount(amount: Decimal) -> str:
+    """USD in cents; a positive amount under a cent reads "<$0.01" rather than
+    a zero, the same rule as the settings page (``formatSpendUsd``)."""
+    if Decimal("0") < amount < _SUB_CENT_USD:
+        return "<$0.01"
+    return f"${amount:.2f}"
+
+
 def format_task_cap_exhausted_message(task_cap_usd: Decimal, used_usd: Decimal) -> str:
     return (
-        f"本任务预算 ${task_cap_usd:.2f} 已用完（已用 ${used_usd:.2f}）。"
+        f"本任务预算 {format_usd_amount(task_cap_usd)} 已用完（已用 {format_usd_amount(used_usd)}）。"
         "确认继续请点“继续”，将按新任务重新计额。"
     )
 
@@ -81,14 +92,16 @@ def format_personal_api_cap_exhausted_message(
     locale: str | None = None,
 ) -> str:
     """Return bilingual exhaustion notice when a member's own personal API daily cap is reached."""
+    cap_str = format_usd_amount(cap_usd)
+    used_str = format_usd_amount(used_usd)
     chosen = locale if locale is not None else (default_user_locale() or "en-US")
     if card_locale_code(chosen) == "zh":
         return (
-            f"今日个人 API 花费已达上限 ${cap_usd:.2f}（已用 ${used_usd:.2f}），"
+            f"今日个人 API 花费已达上限 {cap_str}（已用 {used_str}），"
             "额度于每日 00:00（部署时区）重算。如需调整可在 设置 → 用量与预算 修改或清空个人上限。"
         )
     return (
-        f"Personal API daily spend cap of ${cap_usd:.2f} reached (${used_usd:.2f} used today). "
+        f"Personal API daily spend cap of {cap_str} reached ({used_str} used today). "
         "Quota resets daily at 00:00 (deployment timezone). "
         "Adjust or clear your personal API cap in Settings → Usage & Budget."
     )
@@ -104,7 +117,7 @@ def format_unattended_cash_cap_exhausted_message(
             "如需在订阅额度用完后继续按量付费，可在 设置 → 用量与预算 调整「订阅额度用完后，自动任务每天最多花多少现金」。"
         )
     return (
-        f"自动任务的每日现金上限 ${cap_usd:.2f} 已用完（今日已用 ${used_usd:.2f}）。"
+        f"自动任务的每日现金上限 {format_usd_amount(cap_usd)} 已用完（今日已用 {format_usd_amount(used_usd)}）。"
         "可在 设置 → 用量与预算 调高「订阅额度用完后，自动任务每天最多花多少现金」，或等次日重置。"
     )
 

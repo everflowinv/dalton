@@ -181,7 +181,7 @@
       "title": "创建首位管理员",
       "subtitle": "填写部署配置中的自举口令，创建首位本地管理员账号；完成后该页面自动关闭。",
       "tokenLabel": "自举口令",
-      "tokenPlaceholder": "粘贴部署环境变量中的 BOOTSTRAP_SETUP_TOKEN",
+      "tokenPlaceholder": "粘贴自举口令",
       "tokenRequired": "请填写自举口令。",
       "emailRequired": "请填写有效的邮箱地址。",
       "usernameLabel": "用户名（可选）",

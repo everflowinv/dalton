@@ -181,7 +181,7 @@
       "title": "Create first administrator",
       "subtitle": "Enter the setup token from your deployment environment to create the first local administrator account. This page closes automatically once setup completes.",
       "tokenLabel": "Setup token",
-      "tokenPlaceholder": "Paste BOOTSTRAP_SETUP_TOKEN from your environment",
+      "tokenPlaceholder": "Paste setup token",
       "tokenRequired": "Please enter the setup token.",
       "emailRequired": "Please enter a valid email address.",
       "usernameLabel": "Username (optional)",

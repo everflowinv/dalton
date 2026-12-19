@@ -14,7 +14,9 @@ from src.dalton.llm.complete import _check_cash_budget_admission
 from src.dalton.budget.port import (
     LocalBudgetPort,
     format_daily_limit_cooldown_message,
+    format_personal_api_cap_exhausted_message,
     format_task_cap_exhausted_message,
+    format_usd_amount,
 )
 from src.dalton.budget.service import (
     _local_day_bounds,
@@ -62,6 +64,30 @@ def test_budget_exhausted_messages_bilingual():
 
     task = format_task_cap_exhausted_message(Decimal("5.00"), Decimal("5.00"))
     assert "本任务预算 $5.00 已用完" in task
+
+
+def test_format_usd_amount_and_sub_cent_personal_api_cap_message():
+    assert format_usd_amount(Decimal("0")) == "$0.00"
+    assert format_usd_amount(Decimal("0.0001")) == "<$0.01"
+    assert format_usd_amount(Decimal("0.000001")) == "<$0.01"
+    assert format_usd_amount(Decimal("0.0099")) == "<$0.01"
+    assert format_usd_amount(Decimal("0.01")) == "$0.01"
+    assert format_usd_amount(Decimal("12.346")) == "$12.35"
+
+    en_sub = format_personal_api_cap_exhausted_message(
+        Decimal("0.0001"), Decimal("0.01"), locale="en-US"
+    )
+    assert "Personal API daily spend cap of <$0.01 reached ($0.01 used today)." in en_sub
+
+    zh_sub = format_personal_api_cap_exhausted_message(
+        Decimal("0.0001"), Decimal("0.0025"), locale="zh-CN"
+    )
+    assert "今日个人 API 花费已达上限 <$0.01（已用 <$0.01）" in zh_sub
+
+    en_normal = format_personal_api_cap_exhausted_message(
+        Decimal("5.00"), Decimal("5.12"), locale="en-US"
+    )
+    assert "Personal API daily spend cap of $5.00 reached ($5.12 used today)." in en_normal
 
 
 @pytest.mark.asyncio
