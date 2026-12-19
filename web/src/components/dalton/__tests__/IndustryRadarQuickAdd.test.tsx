@@ -83,8 +83,8 @@ describe('industryReportRadar helpers', () => {
     expect(
       isOwnerWatchlistCompanyTask({
         scope: 'company',
-        name: 'Richard 财报扫描',
-        instruction: 'run dalton-richard-earnings',
+        name: '个人财报日历同步',
+        instruction: 'run dalton-earnings-calendar-sync',
         metadata: {},
       }),
     ).toBe(true);
@@ -104,7 +104,7 @@ describe('industryReportRadar helpers', () => {
     expect(
       isOwnerWatchlistCompanyTask({
         scope: 'company',
-        name: 'dalton-richard-earnings 备注测试',
+        name: 'dalton-earnings-calendar-sync 备注测试',
         instruction: 'run some-other-skill',
         metadata: { report_profile: { profile: 'daily-filing-alert' } },
       }),
@@ -353,7 +353,7 @@ describe('company automation watchlist_owner_user_id form handling', () => {
       max_failures: 3,
       status: 'active',
       delivery_config: { methods: [] },
-      metadata: { report_profile: { profile: 'richard-earnings' }, watchlist_owner_user_id: ' user-9 ' },
+      metadata: { report_profile: { profile: 'earnings-calendar-sync' }, watchlist_owner_user_id: ' user-9 ' },
     } as unknown as Automation;
 
     expect(isOwnerWatchlistCompanyTask(saved)).toBe(false);

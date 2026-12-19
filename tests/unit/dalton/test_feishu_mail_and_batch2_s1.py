@@ -23,7 +23,6 @@ import sys
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import create_autospec, patch
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 import httpx
@@ -42,7 +41,6 @@ from src.dalton.database.user_integrations import (
 )
 from src.dalton.deployment_credentials.snapshot import CredentialGroupResult
 from src.dalton.integrations import feishu_mail as fm
-from src.dalton.integrations import tracker_calendar as tc
 from src.dalton.integrations.constants import (
     FEISHU_MAIL_READONLY_SCOPES,
     GOOGLE_SCOPE_CALENDAR_EVENTS,
@@ -405,14 +403,6 @@ def test_feishu_mail_capability_defaults_and_route_registry(
         ("market_digest_mail_router.py", "market_digest_mail_token_endpoint")
         not in DALTON_ROUTE_CAPABILITY_REGISTRY
     )
-    assert (
-        ("tracker_calendar_router.py", "tracker_calendar_reconcile_status_endpoint")
-        not in DALTON_ROUTE_CAPABILITY_REGISTRY
-    )
-    assert (
-        ("tracker_calendar_router.py", "tracker_calendar_reconcile_ack_endpoint")
-        not in DALTON_ROUTE_CAPABILITY_REGISTRY
-    )
 
 
 @pytest.mark.asyncio
@@ -570,16 +560,16 @@ async def test_probe_drain_counts_pending_waiting_and_running_and_loads_deployme
     probe = _load_probe_module()
     env_file = tmp_path / "deploy.env"
     env_file.write_text(
-        "DALTON_TRACKER_CALENDAR_OWNER_ID=22222222-3333-4444-5555-666666666666\n"
-        "DALTON_TRACKER_CALENDAR_AUTOMATION_ID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n",
+        "DB_NAME=prod_db\n"
+        "DALTON_MARKET_DIGEST_AM_AUTOMATION_ID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n",
         encoding="utf-8",
     )
-    fake_env: dict[str, str] = {"DALTON_TRACKER_CALENDAR_OWNER_ID": "existing-wins"}
+    fake_env: dict[str, str] = {"DB_NAME": "existing-wins"}
     applied = probe.load_deployment_env(env_file=env_file, environ=fake_env)
-    assert fake_env["DALTON_TRACKER_CALENDAR_OWNER_ID"] == "existing-wins"
-    assert fake_env["DALTON_TRACKER_CALENDAR_AUTOMATION_ID"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    assert "DALTON_TRACKER_CALENDAR_AUTOMATION_ID" in applied
-    assert "DALTON_TRACKER_CALENDAR_OWNER_ID" not in applied
+    assert fake_env["DB_NAME"] == "existing-wins"
+    assert fake_env["DALTON_MARKET_DIGEST_AM_AUTOMATION_ID"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assert "DALTON_MARKET_DIGEST_AM_AUTOMATION_ID" in applied
+    assert "DB_NAME" not in applied
 
     # Verify _count_running_executions SQL queries pending, waiting, and running statuses
     seen_sql: list[tuple[str, Any]] = []
@@ -619,17 +609,14 @@ def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridg
     # NEVER silently falls back to current process env when explicit --env-file fails.
     monkeypatch.setenv("DB_NAME", "other_env_db")
     monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_TRACKER_CALENDAR_OWNER_ID", "11111111-2222-3333-4444-555555555555")
     monkeypatch.delenv("DALTON_ENV_FILE", raising=False)
 
     drain_spy = create_autospec(probe.run_drain)
-    write_spy = create_autospec(probe.run_prod_write_roundtrip)
+    streak_spy = create_autospec(probe.run_mail_shadow_streak_check)
     db_pool_spy = create_autospec(probe.open_probe_db_pool)
-    bridge_spy = create_autospec(probe.fetch_bridge_tracker_runtime_info)
     monkeypatch.setattr(probe, "run_drain", drain_spy)
-    monkeypatch.setattr(probe, "run_prod_write_roundtrip", write_spy)
+    monkeypatch.setattr(probe, "run_mail_shadow_streak_check", streak_spy)
     monkeypatch.setattr(probe, "open_probe_db_pool", db_pool_spy)
-    monkeypatch.setattr(probe, "fetch_bridge_tracker_runtime_info", bridge_spy)
 
     missing_env = tmp_path / "does_not_exist.env"
     dir_env = tmp_path / "dir.env"
@@ -648,15 +635,15 @@ def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridg
     bad_key_env.write_text("123BAD=value\n", encoding="utf-8")
 
     failing_argvs: list[list[str]] = [
-        ["--env-file", str(missing_env), "drain", "--target", "calendar"],
-        [f"--env-file={missing_env}", "prod-write-roundtrip"],
-        ["--env-file", str(dir_env), "drain", "--target", "calendar"],
-        ["--env-file", str(symlink_env), "drain", "--target", "calendar"],
-        ["--env-file", str(bad_utf8_env), "drain", "--target", "calendar"],
-        ["--env-file", str(no_eq_env), "drain", "--target", "calendar"],
-        ["--env-file", str(unclosed_quote_env), "prod-write-roundtrip"],
-        ["--env-file", str(bad_key_env), "drain", "--target", "calendar"],
-        ["--env-file=", "drain", "--target", "calendar"],
+        ["--env-file", str(missing_env), "drain", "--target", "mail"],
+        [f"--env-file={missing_env}", "mail-shadow-streak"],
+        ["--env-file", str(dir_env), "drain", "--target", "mail"],
+        ["--env-file", str(symlink_env), "drain", "--target", "mail"],
+        ["--env-file", str(bad_utf8_env), "drain", "--target", "mail"],
+        ["--env-file", str(no_eq_env), "drain", "--target", "mail"],
+        ["--env-file", str(unclosed_quote_env), "mail-shadow-streak"],
+        ["--env-file", str(bad_key_env), "drain", "--target", "mail"],
+        ["--env-file=", "drain", "--target", "mail"],
     ]
 
     unreadable_env = tmp_path / "unreadable.env"
@@ -665,7 +652,7 @@ def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridg
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         unreadable_env.chmod(0o000)
         chmod_tested = True
-        failing_argvs.append(["--env-file", str(unreadable_env), "drain", "--target", "calendar"])
+        failing_argvs.append(["--env-file", str(unreadable_env), "drain", "--target", "mail"])
 
     try:
         for argv in failing_argvs:
@@ -677,9 +664,8 @@ def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridg
             assert payload["error_code"] == "env_file_load_failed"
             assert captured.err.strip()
             drain_spy.assert_not_called()
-            write_spy.assert_not_called()
+            streak_spy.assert_not_called()
             db_pool_spy.assert_not_called()
-            bridge_spy.assert_not_called()
     finally:
         if chmod_tested:
             unreadable_env.chmod(0o600)
@@ -694,26 +680,6 @@ def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridg
     monkeypatch.setattr(probe, "REPO_ROOT", tmp_path / "empty_repo")
     default_env: dict[str, str] = {}
     assert probe.load_deployment_env(environ=default_env) == {}
-
-
-def test_probe_400_day_window_uses_utc_across_dst_boundary() -> None:
-    probe = _load_probe_module()
-    # 2027-10-05 is EDT (-04:00); +B1_UTC_WINDOW_DAYS lands in EST (-05:00).
-    dst_ref = datetime(2027, 10, 5, 10, 0, tzinfo=ZoneInfo("America/New_York"))
-    list_start, list_end = probe._compute_utc_bounded_est_edt_window(dst_ref)
-    validated = tc._validate_operation_arguments(
-        "list_events",
-        {
-            "time_min": list_start.isoformat(),
-            "time_max": list_end.isoformat(),
-        },
-    )
-    assert validated["ok"] is True, validated
-    t_min = list_start.astimezone(UTC)
-    t_max = list_end.astimezone(UTC)
-    assert timedelta(0) < (t_max - t_min) <= tc.TRACKER_GCAL_MAX_WINDOW
-    spans_est_edt, _offsets = probe._window_spans_est_and_edt(list_start, list_end)
-    assert spans_est_edt is True
 
 
 

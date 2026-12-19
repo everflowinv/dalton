@@ -24,7 +24,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 
 | 服务 / 模块 | 监听地址 / 形态 | 鉴权方式 | 职责范围 | 对应能力 |
 |---|---|---|---|---|
-| **研究宿主** `com.dalton.research-host`<br>（`src/dalton/research_host/` + `scripts/dalton/research_runtime/host_connectors/`） | Everflow：macOS `launchd`，`127.0.0.1:8951`（`~/.config/dalton/research-host.env`）<br>核心安装：`docker-compose.core.yml` `research-host:8951`（仅开源 Wiki 与联搜） | 免鉴权：`/healthz`<br>MCP 只读：`DALTON_RESEARCH_HOST_TOKEN` + `X-Dalton-Caller-Token`<br>后端管理：`DALTON_RESEARCH_ADMIN_TOKEN` | `/mcp/<connector>` 全部研究/金融/宏观/社区/办公连接器与扩展插件（如 `dalton-wechat-mp`）、`/ingest/wiki`、`/ingest/sales-notes`、`/internal/market-digest/*`、`/internal/ai-finance/*`、`/internal/tracker-calendar/{runtime-info,legacy-gws}`、`/admin/drain` | 按各连接器与管理功能对应 `CapabilityId` 独立门控 |
+| **研究宿主** `com.dalton.research-host`<br>（`src/dalton/research_host/` + `scripts/dalton/research_runtime/host_connectors/`） | Everflow：macOS `launchd`，`127.0.0.1:8951`（`~/.config/dalton/research-host.env`）<br>核心安装：`docker-compose.core.yml` `research-host:8951`（仅开源 Wiki 与联搜） | 免鉴权：`/healthz`<br>MCP 只读：`DALTON_RESEARCH_HOST_TOKEN` + `X-Dalton-Caller-Token`<br>后端管理：`DALTON_RESEARCH_ADMIN_TOKEN` | `/mcp/<connector>` 全部研究/金融/宏观/社区/办公连接器与扩展插件（如 `dalton-wechat-mp`）、`/ingest/wiki`、`/ingest/sales-notes`、`/internal/market-digest/*`、`/internal/ai-finance/*`、`/admin/drain` | 按各连接器与管理功能对应 `CapabilityId` 独立门控 |
 | **AlphaEngine MCP** `com.dalton.alphaengine-mcp`<br>（`scripts/dalton/research_runtime/scripts/alphaengine-mcp/server.mjs`） | Everflow：macOS `launchd`，`127.0.0.1:8950` | 本机回环，由研究宿主 `dalton-alphaengine` 调用 | 复用 macOS 钥匙串与 AlphaEngine Desktop 登录态提供研报与纪要底层访问 | `alphaengine`（需 `DALTON_HOST_PLATFORM=macos`） |
 | **宿主任务守护进程** `com.dalton.host-task-daemon`<br>（`scripts/dalton/ops/prod/host_task_daemon.py`） | Everflow：macOS `launchd`，`127.0.0.1:8952`（`~/.config/dalton/host-task-daemon.env`） | 后端管理：`DALTON_HOST_TASK_ADMIN_TOKEN`（`Authorization: Bearer` 与 `X-Dalton-Host-Task-Token`） | `/healthz`、`/admin/drain`、`/admin/undrain`、`/internal/data-tasks/{host-run,host-kill}`；执行清单中 `runner: "host"` 的宿主机数据任务，维护 `generation`、`pgid`+`lstart`、`fence_lost` 与按任务密钥注入 | `data_jobs` |
 | **独立转写服务** `com.dalton.transcription`<br>（`src/dalton/transcription_service/`） | Everflow：macOS `launchd`，`127.0.0.1:8965`<br>核心安装：`docker-compose.core.yml` `transcription` profile（`http://transcription:8965`） | 后端管理：`DALTON_TRANSCRIPTION_TOKEN` | `/healthz` 及 `/transcriptions*` 6 个端点；前置 `.owner.lock` 排他锁接管 `DALTON_ASR_JOBS_DIR` 与用量账本，Everflow 接 Seed-ASR 2.0，核心版接通用 Whisper 接口 | `transcription`（同时要求转写对象存储配置就绪） |
@@ -47,7 +47,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 | `dalton-tmtb`（`dalton_tmtb`） | `streamable-http` → `:8951/mcp/tmtb` | `DALTON_EXTRA_PLUGINS_DIR` | `tmtb` | TMT 行业简报检索（宿主机按来源分区隔离） |
 | `dalton-funda-ai`（`dalton_funda_ai`） | `streamable-http` → `:8951/mcp/funda-ai` | `DALTON_EXTRA_PLUGINS_DIR` | `funda_ai` | Funda AI 独立研究库检索 |
 | `dalton-bbg`（`dalton_bbg`） | `streamable-http` → `:8951/mcp/bbg` | `DALTON_EXTRA_PLUGINS_DIR` | `bbg` | 彭博终端只读导出数据序列 |
-| `dalton-office`（`dalton_office`） | `streamable-http` → `:8951/mcp/office` | `DALTON_EXTRA_PLUGINS_DIR` | `fund_automations` | `tmeet` 会议纪要与 `gcal` 财报日历（含 `/internal/tracker-calendar/{runtime-info,legacy-gws}` 管理回调） |
+| `dalton-office`（`dalton_office`） | `streamable-http` → `:8951/mcp/office` | `DALTON_EXTRA_PLUGINS_DIR` | `fund_automations` | 腾讯会议录制纪要与转写（`tmeet`） |
 | `dalton-estimates`（`dalton_estimates`） | `streamable-http` → `:8951/mcp/estimates` | `DALTON_EXTRA_PLUGINS_DIR` | `estimates` | 卖方一致预期与 `implied_model` 快照 |
 | `dalton-cnhk`（`dalton_cnhk`） | `streamable-http` → `:8951/mcp/cnhk` | `DALTON_EXTRA_PLUGINS_DIR` | `cn_hk` | 港 A 股法定公告、问答与备用行情 |
 | `dalton-market-regime`（`dalton_market_regime`） | `streamable-http` → `:8951/mcp/market-regime` | `DALTON_EXTRA_PLUGINS_DIR` | `data_jobs` | 市场状态快照（`snapshot`、`us_topbottom`、`crowding`、`cn_leverage`） |
@@ -63,7 +63,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 1. **单进程多模块研究宿主（`dalton-research-host`，`:8951`）**：研究宿主按路径对外暴露 `/mcp/<connector>`，仅保留 `:8950` `alphaengine-mcp`（`server.mjs`）独立运行。采用同进程多模块托管基于四点考量：① `sales-notes`、`tmtb` 与 `market-digest` 共用 `skills/market-digest/vectors.db`，同进程可在 SQL 层强制按来源过滤并协调写入；② Guidepoint 的 Auth0 令牌刷新由宿主机唯一异步锁串行写盘；③ AlphaEngine 的并发限流、SQLite v4 缓存与当日读文账本跨全部沙箱共享单实例状态；④ `/mcp/federated` 在同一进程内按有效能力扇出。独立核心安装启用 `company_wiki` 时，由同一公开代码入口（`python -m src.dalton.research_host`）启动开源 `research-host` 容器，仅装载公开的 `/mcp/company-wiki`、`/mcp/federated` 与 `/ingest/wiki`。
 2. **三类凭据与逐来源权限检查**：
    - **逐来源能力检查**：`dalton-research-host` 及其联邦检索与 `sales_mail` 统一加载当前部署的 `effective_capabilities()`。每次联搜或按文档 ID 读取全文时，服务端逐一核对目标来源对应的 `CapabilityId` 是否开启（例如仅开启 `tmtb`、关闭 `sales_notes` 时，`all.search` 仅检索 `tmtb` 分区，`all.read("mail:123")` 返回 `403 capability_disabled`）。
-   - **管理接口独立鉴权**：沙箱仅持有只读 MCP 调用令牌 `DALTON_RESEARCH_HOST_TOKEN` 及每次请求由后端签发的 `X-Dalton-Caller-Token`（`src/dalton/sandbox_caller_identity.py`）；`/ingest/wiki`、`/ingest/sales-notes`、`/internal/tracker-calendar/*`、`/internal/market-digest/*`、`/internal/ai-finance/*` 与 `/admin/drain` 强制校验仅由后端与宿主机运维脚本持有的独立管理令牌 `DALTON_RESEARCH_ADMIN_TOKEN`。
+   - **管理接口独立鉴权**：沙箱仅持有只读 MCP 调用令牌 `DALTON_RESEARCH_HOST_TOKEN` 及每次请求由后端签发的 `X-Dalton-Caller-Token`（`src/dalton/sandbox_caller_identity.py`）；`/ingest/wiki`、`/ingest/sales-notes`、`/internal/market-digest/*`、`/internal/ai-finance/*` 与 `/admin/drain` 强制校验仅由后端与宿主机运维脚本持有的独立管理令牌 `DALTON_RESEARCH_ADMIN_TOKEN`。
 
 ### 2.2 返回结构契约与关键操作规范
 
@@ -162,7 +162,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 1. **后端嵌入与运维状态文件化**：向量嵌入迁入 `src/dalton/embeddings/`（迁移 `d052`），运维任务状态改为由 `com.dalton.ops-status-exporter` 写 JSON 文件供后端读取。
 2. **独立语音转写服务**：拆分 `com.dalton.transcription`（`:8965`）与开源转写容器，前置 `.owner.lock` 排他锁接管转写任务目录。
 3. **开源研究宿主与公开插件**：上线 `src/dalton/research_host/`（`:8951`）及公开插件 `dalton_sec`、`dalton_macro`、`dalton_company_wiki`、`dalton_research_all`，在 Everflow 生产接管 Guidepoint 令牌刷新归属与首批研究连接器。
-4. **全量研究连接器切流**：AlphaEngine、Office（`tmeet`/`gcal` 及 `/internal/tracker-calendar/*`）、Estimates、CN/HK、Market Regime、Community 及 AI Finance 内部取数回调全部切至研究宿主 `:8951`。
+4. **全量研究连接器切流（历史里程碑）**：AlphaEngine、Office（`tmeet`；旧 `gcal` 与 `/internal/tracker-calendar/*` 已于 2026-12-18 随每人独立财报任务移除）、Estimates、CN/HK、Market Regime、Community 及 AI Finance 内部取数回调全部切至研究宿主 `:8951`。
 5. **宿主任务守护与渠道网关收口**：宿主机数据任务剥离至 `com.dalton.host-task-daemon`（`:8952`），市场摘要/AI Finance 内部管理口迁入 `:8951`，飞书通知/文档与 `discord-history` 归口渠道网关 `:8962`。
 6. **旧桥退役（2026-12-12）**：生产卸载旧桥进程，仓库清理旧桥主程序、旧安装脚本、过渡切换状态机及运维脚本中的旧桥分支。
 

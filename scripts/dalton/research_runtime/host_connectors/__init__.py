@@ -82,9 +82,6 @@ EXTRA_HOST_ENV_KEYS: frozenset[str] = frozenset(
         "DALTON_GUIDEPOINT_TOKENS_FILE",
         "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
         "DALTON_TMEET_BIN",
-        "DALTON_GWS_BIN",
-        "DALTON_GCAL_CALENDAR_ID",
-        "DALTON_GCAL_BACKEND",
         "DALTON_BACKEND_INTERNAL_URL",
         "DALTON_XREACH_BIN",
         "DALTON_XUEQIU_SCRIPT",
@@ -427,15 +424,13 @@ def register(
         )
         registry.register_prefix_reader("funda", CapabilityId.FUNDA_AI, _funda_read, source_id="funda-ai")
 
-    # 5. Office (`tmeet` + `gcal` + `/internal/tracker-calendar/{runtime-info,legacy-gws}`)
+    # 5. Office (`tmeet`)
     if CapabilityId.FUND_AUTOMATIONS in caps:
         office_conn = OfficeConnector(
             data_root=data_root,
-            admin_token=str(getattr(config, "admin_token", "") or ""),
             environ=cfg_env,
         )
         registry.register_connector(office_conn)
-        office_conn.register_internal_routes(registry)
 
     # 5b. Market Digest (6 routes) & AI + Finance Daily (5 routes) internal admin endpoints.
     # Registered unconditionally so `internal_route_endpoint` enforces `CapabilityId.FUND_AUTOMATIONS`

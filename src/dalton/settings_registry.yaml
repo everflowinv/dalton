@@ -1574,7 +1574,7 @@ settings:
     capability: fund_automations
 
   - key: integration.preferences
-    stored_in: dalton_user_integrations（primary_calendar_id / tracker_calendar_id / allow_create_draft / allow_send_mail）
+    stored_in: dalton_user_integrations（primary_calendar_id / allow_create_draft / allow_send_mail）
     web_entry: 设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（授权连接、授予日历写入权限、换账号或断开连接）
     cos: excluded:个人连接授权范围、日历写入授权与断开连接，由本人在设置页管理
     profiles: [everflow, core]
@@ -1582,7 +1582,6 @@ settings:
       - PATCH /api/v1/dalton/integrations/{provider}/{service}
     route_fields:
       - primary_calendar_id
-      - tracker_calendar_id
       - allow_create_draft
       - allow_send_mail
     note: 授予 Google 或飞书日历写入权限后，可在本人私密对话经 dalton_schedule_automation 建立个人每周财报日历同步任务（见 automation.metadata.earnings_calendar）；断开连接即销毁本地令牌并撤销日历写入权限

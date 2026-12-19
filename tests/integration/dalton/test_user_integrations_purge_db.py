@@ -1085,7 +1085,6 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
     gws_live_pool, monkeypatch
 ):
     uid, wid, tid = await _seed_user_ws_thread(gws_live_pool)
-    monkeypatch.setenv("DALTON_TRACKER_CALENDAR_OWNER_ID", uid)
 
     r0 = await _seed_turn(gws_live_pool, thread_id=tid, turn_index=0, user_text="public NVDA question")
     r1 = await _seed_turn(
@@ -1106,6 +1105,36 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
         access_token="at",
         refresh_token="rt",
     )
+    async with gws_live_pool.connection() as conn:
+        await conn.execute(
+            """
+            INSERT INTO automations (
+                automation_id, user_id, name, file_name, trigger_type,
+                cron_expression, timezone, instruction, workspace_id,
+                scope, status, metadata
+            )
+            VALUES (
+                %s::uuid, %s, 'dalton-my-earnings-calendar', %s, 'cron',
+                '0 8 * * 6', 'America/New_York', 'Run earnings sync', %s::uuid,
+                'personal', 'active', %s
+            )
+            """,
+            (
+                str(uuid.uuid4()),
+                uid,
+                f"earnings-{uuid.uuid4().hex[:8]}.json",
+                wid,
+                Jsonb(
+                    {
+                        "earnings_calendar": {
+                            "provider": "google",
+                            "calendar_id": "cal-2a@group.calendar.google.com",
+                            "tickers": ["NVDA"],
+                        }
+                    }
+                ),
+            ),
+        )
     await ui_db.record_touch(
         thread_id=tid,
         response_id=r1,

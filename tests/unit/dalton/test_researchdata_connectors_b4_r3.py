@@ -6,7 +6,7 @@ Covers every Round 3 must-fix item (1–9):
      ownership/sealed checks, and cancelled thread-pool task drain
   3. Host `acquire-lock` & `prepare-handoff` serialized via shared management state machine +
      idempotent retry preserving `draining`
-  4. Unified `503 cutover_mode_conflict` across backend callback, tracker-calendar router,
+  4. Cutover mode & handoff conflict handling across research host connectors.
      gws migration probe, and legacy bridge calendar endpoints
   5. Shared `legacy_shared.py` parity across all 5 new connectors using scrubbed raw fixtures:
      - node tool path resolution (`tmeet`, `gws`, `xreach`)
@@ -90,8 +90,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_BRIDGE_URL",
             "DALTON_ALPHAENGINE_OWNERSHIP_FILE",
             "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-            "DALTON_GCAL_BACKEND",
-            "DALTON_GCAL_CALENDAR_ID",
             "TMEET_BIN",
             "GWS_BIN",
             "XREACH_BIN",

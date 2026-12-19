@@ -180,7 +180,6 @@ def _callback_prefs(
         granted.split(),
         {},
         requested_scopes=requested_list,
-        user_id="user-1",
         explicit_write_requested=explicit,
     )
 
@@ -310,7 +309,6 @@ def test_bit_clears_when_write_scope_disappears_or_after_reconnect() -> None:
         "calendar",
         GOOGLE_RO.split(),
         {"calendar_write_authorized": True},
-        user_id="user-1",
     )
     assert refreshed["calendar_write_authorized"] is False
     f_refreshed, _ = oauth_mod._converge_preferences_for_scopes(
@@ -318,7 +316,6 @@ def test_bit_clears_when_write_scope_disappears_or_after_reconnect() -> None:
         "calendar",
         FEISHU_RO.split(),
         {"calendar_write_authorized": True},
-        user_id="user-1",
     )
     assert f_refreshed["calendar_write_authorized"] is False
 
@@ -344,7 +341,6 @@ async def test_core_profile_with_calendar_capability(monkeypatch: pytest.MonkeyP
     active = cap_mod.effective_capabilities()
     assert CapabilityId.GOOGLE_CALENDAR in active
     assert CapabilityId.FEISHU_CALENDAR in active
-    assert oauth_mod.is_tracker_calendar_owner("user-1") is False
 
     _patch_db(monkeypatch, [])
     g_scopes, _ = await _start("google", allow_calendar_write=True)
@@ -354,7 +350,6 @@ async def test_core_profile_with_calendar_capability(monkeypatch: pytest.MonkeyP
 
     g_prefs, _ = _callback_prefs("google", " ".join(g_scopes), GOOGLE_RW)
     assert g_prefs["calendar_write_authorized"] is True
-    assert g_prefs["tracker_calendar_write_authorized"] is False
     f_prefs, _ = _callback_prefs("feishu", " ".join(f_scopes), FEISHU_RW)
     assert f_prefs["calendar_write_authorized"] is True
 
@@ -543,7 +538,7 @@ async def test_account_change_on_reauth_does_not_carry_write(
     finalize_spy.assert_not_awaited()
     staged = stage_spy.call_args.kwargs["preferences"]
     assert staged["calendar_write_authorized"] is expect_write
-    assert staged["_tracker_write_requested"] is expect_write
+    assert staged["_calendar_write_requested"] is expect_write
 
     # Confirmation re-converges from the staged request flag.
     confirmed, _ = oauth_mod._converge_preferences_for_scopes(
@@ -551,18 +546,17 @@ async def test_account_change_on_reauth_does_not_carry_write(
         "calendar",
         b_scopes.split(),
         {k: v for k, v in staged.items() if not k.startswith("_")},
-        user_id="user-1",
-        explicit_write_requested=staged["_tracker_write_requested"],
+        explicit_write_requested=staged["_calendar_write_requested"],
     )
     assert confirmed["calendar_write_authorized"] is expect_write
 
 
 @pytest.mark.asyncio
-async def test_same_account_reauth_keeps_personal_write_without_enabling_tracker_write(
+async def test_same_account_reauth_keeps_personal_write_on_client_rotation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Tracker owner, personal write on, tracker write off; the OAuth client rotated and the
-    # member re-authorizes the same account without ticking anything.
+    # Personal write on; the OAuth client rotated and the member re-authorizes
+    # the same account without ticking anything.
     set_active_snapshot(
         build_snapshot(
             revision=1,
@@ -573,20 +567,12 @@ async def test_same_account_reauth_keeps_personal_write_without_enabling_tracker
         )
     )
     monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789")
-    monkeypatch.setattr(
-        oauth_mod,
-        "is_tracker_calendar_owner",
-        create_autospec(oauth_mod.is_tracker_calendar_owner, return_value=True),
-    )
     now = datetime.now(UTC)
     old_row = dc_replace(
         _row(
             "google",
             GOOGLE_RW,
-            preferences={
-                "calendar_write_authorized": True,
-                "tracker_calendar_write_authorized": False,
-            },
+            preferences={"calendar_write_authorized": True},
             account="sub-a",
         ),
         oauth_client_id="old-client.apps.googleusercontent.com",
@@ -675,7 +661,6 @@ async def test_same_account_reauth_keeps_personal_write_without_enabling_tracker
     finalize_spy.assert_not_awaited()
     staged = stage_spy.call_args.kwargs["preferences"]
     assert staged["calendar_write_authorized"] is True
-    assert staged["tracker_calendar_write_authorized"] is False
 
     # Confirmation re-converges exactly as confirm_pending_integration does.
     confirmed, _ = oauth_mod._converge_preferences_for_scopes(
@@ -683,12 +668,9 @@ async def test_same_account_reauth_keeps_personal_write_without_enabling_tracker
         "calendar",
         GOOGLE_RW.split(),
         {k: v for k, v in staged.items() if not k.startswith("_")},
-        user_id="user-1",
-        explicit_write_requested=staged["_tracker_write_requested"],
-        tracker_write_requested=staged.get("_tracker_only_requested"),
+        explicit_write_requested=staged["_calendar_write_requested"],
     )
     assert confirmed["calendar_write_authorized"] is True
-    assert confirmed["tracker_calendar_write_authorized"] is False
 
 
 def _setup_feishu_callback_env(
@@ -862,8 +844,6 @@ async def test_non_owner_same_account_historical_write_reauth_converges_readonly
         )
     )
     monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789")
-    monkeypatch.delenv("DALTON_TRACKER_CALENDAR_OWNER_ID", raising=False)
-    assert oauth_mod.is_tracker_calendar_owner("member-ext-1") is False
 
     now = datetime.now(UTC)
     existing_rw = dc_replace(

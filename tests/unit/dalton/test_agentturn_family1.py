@@ -991,10 +991,9 @@ def test_internal_parent_symlink_write_preserves_per_skill_policy(
     x_daily._write_text(ws, "temp/ok.txt", "ok\n")
     assert (ws / "real_temp/ok.txt").read_text(encoding="utf-8") == "ok\n"
 
-    # 2. Five strict skills still refuse internal parent symlinks.
+    # 2. Strict skills still refuse internal parent symlinks.
     for mod_name, rel_script in (
         ("mark_int_symlink_t", "dalton-mark-weekly-newenergy/scripts/mark_weekly.py"),
-        ("richard_int_symlink_t", "dalton-richard-earnings/scripts/richard_earnings.py"),
         ("tmeet_int_symlink_t", "dalton-tmeet-weekly-minutes/scripts/tmeet_minutes.py"),
         ("wiki_int_symlink_t", "dalton-wiki-auto-ingest/scripts/wiki_ingest.py"),
     ):

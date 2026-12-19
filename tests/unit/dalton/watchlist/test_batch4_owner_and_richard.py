@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
-from contextlib import redirect_stdout
-from io import StringIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
@@ -28,7 +25,6 @@ from src.server.services.automations.lifecycle import PreparedAutomationUpdate
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 WEEKLY_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-richard-coverage-weekly"
-EARNINGS_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-richard-earnings"
 
 
 def _load_mod(mod_name: str, path: Path) -> Any:
@@ -104,9 +100,9 @@ def test_automation_uses_owner_watchlist_narrowed_to_richard_tasks_only() -> Non
     assert (
         task_owner.automation_uses_owner_watchlist(
             _company_automation(
-                report_profile="richard-earnings",
-                name="Richard 财报扫描",
-                instruction="run dalton-richard-earnings",
+                report_profile="earnings-calendar-sync",
+                name="个人财报日历同步",
+                instruction="run dalton-earnings-calendar-sync",
             )
         )
         is True
@@ -628,193 +624,8 @@ async def test_company_agent_write_enforces_admin_and_active_internal_target(
 
 
 # ---------------------------------------------------------------------------
-# 3. Richard skills: graceful skip on owner_status, new Radar company apply, ignore universe.csv
+# 3. Richard coverage weekly ignores legacy universe.csv when coverage_file passed
 # ---------------------------------------------------------------------------
-
-
-def test_richard_earnings_graceful_skip_and_new_radar_company_apply(tmp_path: Path) -> None:
-    mod = _load_mod("dalton_richard_earnings_b4_test", EARNINGS_DIR / "scripts" / "richard_earnings.py")
-    ws = tmp_path / "ws"
-    ws.mkdir()
-
-    orig_call = mod.call_research
-    gcal_responses = [
-        {"ok": True, "status": "ok", "data": {"calendar_ok": True}},  # self-test missing
-        {"ok": True, "status": "ok", "data": {"calendar_ok": True}},  # self-test owner_status
-        {"ok": True, "status": "ok", "data": {"events": [], "event_count": 0}},  # apply list_events for NET
-        {"ok": True, "status": "ok", "data": {"id": "evt-net-radar-1"}},  # apply insert_event for NET
-    ]
-    call_iter = iter(gcal_responses)
-    mod.call_research = create_autospec(orig_call, side_effect=lambda **_kw: next(call_iter))
-    try:
-        # A per-run path that was never written, without owner_status -> self-test fails
-        # (without --coverage-file at all it is an operator's calendar-only check).
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                [
-                    "--json",
-                    "self-test",
-                    "--workspace-dir",
-                    str(ws),
-                    "--coverage-file",
-                    str(ws / "state" / "watchlist_input" / "never-written.yaml"),
-                ]
-            )
-        body = json.loads(buf.getvalue())
-        assert code == 1
-        assert body["universe_ok"] is False
-
-        # With --owner-status -> self-test succeeds cleanly (ok=True), roll runs, summary emits skip notice
-        wl_path = ws / "state" / "richard-earnings" / "watchlist.json"
-        wl_path.parent.mkdir(parents=True, exist_ok=True)
-        wl_path.write_text(
-            json.dumps({"updated": "2026-01-01", "confirmed": [], "pending": [], "reported": []}),
-            encoding="utf-8",
-        )
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                ["--json", "self-test", "--workspace-dir", str(ws), "--owner-status", "owner_unbound"]
-            )
-        body = json.loads(buf.getvalue())
-        assert code == 0
-        assert body["ok"] is True
-        assert body["owner_status"] == "owner_unbound"
-        assert body["skipped_personal_watchlist"] is True
-        assert body["report_run_id"].endswith("-skipped")
-
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(["--json", "roll", "--workspace-dir", str(ws)])
-        assert code == 0
-
-        # summary with missing coverage file returns skip text cleanly (does not raise) and uses -skipped id
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(["--json", "summary", "--workspace-dir", str(ws)])
-        summary_missing = json.loads(buf.getvalue())
-        assert code == 0
-        assert summary_missing["ok"] is True
-        assert summary_missing["skipped_personal_watchlist"] is True
-        assert summary_missing["report_run_id"].endswith("-skipped")
-        assert "本轮未读取个人名单" in summary_missing["text"]
-
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                [
-                    "--json",
-                    "summary",
-                    "--workspace-dir",
-                    str(ws),
-                    "--owner-status",
-                    "owner_unbound",
-                    "--owner-reason",
-                    "missing_watchlist_owner_user_id",
-                ]
-            )
-        summary_skip = json.loads(buf.getvalue())
-        assert code == 0
-        assert summary_skip["ok"] is True
-        assert summary_skip["skipped_personal_watchlist"] is True
-        assert summary_skip["report_run_id"].endswith("-skipped")
-        assert "本轮未读取个人名单" in summary_skip["text"]
-        assert "missing_watchlist_owner_user_id" in summary_skip["text"]
-
-        # New Radar company in per-run input file (not in legacy watchlist.json) -> apply writes normally!
-        run_cov = ws / "state" / "watchlist_input" / "run-new-radar.yaml"
-        run_cov.parent.mkdir(parents=True, exist_ok=True)
-        run_cov.write_text(
-            yaml.safe_dump(
-                {
-                    "schema_version": 1,
-                    "companies": [
-                        {"ticker": "NET", "name": "Cloudflare", "tier": "radar", "market": "US"},
-                        {"ticker": "NVDA", "name": "NVIDIA", "tier": "core", "market": "US"},
-                    ],
-                },
-                allow_unicode=True,
-            ),
-            encoding="utf-8",
-        )
-        day_str = mod.today_et().isoformat()
-        future_date = (mod.today_et() + __import__("datetime").timedelta(days=10)).isoformat()
-        inbox_file = ws / "state" / "richard-earnings" / "scans" / day_str / "inbox" / "NET.json"
-        inbox_file.parent.mkdir(parents=True, exist_ok=True)
-        inbox_file.write_text(
-            json.dumps(
-                {
-                    "ticker": "NET",
-                    "name": "Cloudflare",
-                    "status": "announced",
-                    "earnings_date": future_date,
-                    "timing": "AMC",
-                    "quarter_label": "Q4 2026",
-                    "confidence": "high",
-                    "source_url": "https://cloudflare.net/ir",
-                    "evidence": "Official IR press release",
-                    "notes": None,
-                    "group": "B",
-                }
-            ),
-            encoding="utf-8",
-        )
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                [
-                    "--json",
-                    "record",
-                    "--workspace-dir",
-                    str(ws),
-                    "--coverage-file",
-                    "state/watchlist_input/run-new-radar.yaml",
-                    "--input",
-                    f"state/richard-earnings/scans/{day_str}/inbox/NET.json",
-                ]
-            )
-        assert code == 0
-
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                [
-                    "--json",
-                    "apply",
-                    "--workspace-dir",
-                    str(ws),
-                    "--coverage-file",
-                    "state/watchlist_input/run-new-radar.yaml",
-                ]
-            )
-        applied = json.loads(buf.getvalue())
-        assert code == 0
-        assert applied["ok"] is True
-        assert applied["skipped"] == []
-        assert len(applied["applied"]) == 1
-        assert applied["applied"][0]["ticker"] == "NET"
-        assert applied["confirmed"] == 1
-
-        # Summary does NOT error even though union (1) != input roster size (2)
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(
-                [
-                    "--json",
-                    "summary",
-                    "--workspace-dir",
-                    str(ws),
-                    "--coverage-file",
-                    "state/watchlist_input/run-new-radar.yaml",
-                ]
-            )
-        summ = json.loads(buf.getvalue())
-        assert code == 0
-        assert "日历未写入：并集" not in summ["text"]
-        assert summ["text"].startswith("已核查 1/2")
-    finally:
-        mod.call_research = orig_call
 
 
 def test_richard_coverage_weekly_ignores_legacy_universe_csv_when_coverage_file_passed(
@@ -865,19 +676,8 @@ def test_richard_coverage_weekly_ignores_legacy_universe_csv_when_coverage_file_
 
 
 # ---------------------------------------------------------------------------
-# 4. Standalone Core release exclusion & Everflow-gated Chief of Staff prompt
+# 4. Everflow-gated Chief of Staff prompt
 # ---------------------------------------------------------------------------
-
-
-def test_standalone_release_excludes_dalton_richard_earnings() -> None:
-    spec = importlib.util.spec_from_file_location(
-        "_release_exclusions_richard_earnings",
-        REPO_ROOT / "scripts" / "standalone" / "release_exclusions.py",
-    )
-    assert spec is not None and spec.loader is not None
-    exclusions = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(exclusions)
-    assert "plugins/dalton/skills/dalton-richard-earnings" in exclusions.RELEASE_DENY_PATHS
 
 
 def test_cos_tool_and_prompt_gate_industry_weekly_radar_on_declared_report_skills(

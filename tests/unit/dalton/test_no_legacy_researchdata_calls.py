@@ -61,7 +61,6 @@ ALL_MIGRATED_ROUTES: tuple[str, ...] = (
     "alphaengine",
     "transcript",
     "tmeet",
-    "gcal",
     "estimates",
     "cn-hk",
     "market-regime",
@@ -156,7 +155,6 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         # Skill scripts whose internal request helpers dispatch through connector_transport
         "plugins/dalton/skills/dalton-bullbear-tracker/scripts/collect.py",
         "plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/richard_coverage_weekly_cli.py",
-        "plugins/dalton/skills/dalton-richard-earnings/scripts/richard_earnings.py",
         "plugins/dalton/skills/dalton-tmeet-weekly-minutes/scripts/tmeet_minutes.py",
         "plugins/dalton/skills/dalton-wiki-auto-ingest/scripts/wiki_ingest.py",
         # Step C pending root configs carrying transition/rollback env & server declarations
@@ -594,7 +592,7 @@ def test_guard_detector_catches_direct_aliased_and_indirect_legacy_shapes() -> N
     "allowed",
     [
         'dalton_alphaengine.search_library(query="NVDA", limit=10)',
-        'dalton_office.gcal(operation="list_events", query="NVDA")',
+        'dalton_office.tmeet(operation="auth_status")',
         'dalton_estimates.consensus(ticker="NVDA")',
         'dalton_cnhk.filings(ticker="00700", start="2026-01-01", end="2026-01-31")',
         'dalton_market_regime.snapshot()',

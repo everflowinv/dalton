@@ -517,19 +517,29 @@ def test_existing_internal_route_keeps_original_empty_body_behavior(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Existing routes (e.g. `POST /internal/tracker-calendar/legacy-gws`) do NOT opt into
-    the strict JSON parse gate and keep main-branch behavior on an empty body.
-    """
+    """Internal routes that do NOT opt into the strict JSON parse gate receive ``{}`` on an empty body."""
     app = _make_host_app(tmp_path, monkeypatch)
+
+    async def _non_strict_handler(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not body.get("operation"):
+            return 400, {"ok": False, "error": "Missing operation."}
+        return 200, {"ok": True, "body": body}
+
+    app.state.runtime.registry.register_internal_route(
+        "POST",
+        "non-strict-sample/echo",
+        CapabilityId.FUND_AUTOMATIONS,
+        _non_strict_handler,
+    )
     client = TestClient(app)
 
     resp = client.post(
-        "/internal/tracker-calendar/legacy-gws",
+        "/internal/non-strict-sample/echo",
         content=b"",
         headers=_admin_headers(),
     )
     assert resp.status_code == 400, resp.text
-    assert resp.json() == {"ok": False, "error": "Unsupported tracker calendar operation."}
+    assert resp.json() == {"ok": False, "error": "Missing operation."}
 
 
 def test_feishu_mail_callback_prefers_research_admin_token_with_bridge_fallback(

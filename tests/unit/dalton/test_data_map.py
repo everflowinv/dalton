@@ -1284,13 +1284,9 @@ async def test_check_data_task_runs_health_and_run_all_health_checks_integration
     assert "RuntimeError" in str(persisted_health["data_tasks"]["error_type"])
 
 
-def test_sources_yaml_gcal_title_is_neutral_and_keeps_capability_gate() -> None:
+def test_sources_yaml_omits_retired_gcal_and_has_no_personal_names() -> None:
     cfg = map_builder.load_sources_spec()
-    gcal = cfg["catalog_routes"]["gcal"]
-    assert gcal["title"] == "财报跟踪日历"
-    assert gcal["capability"] == "fund_automations"
-    assert "Richard" not in gcal["title"]
-    assert "Richard" not in str(gcal.get("description") or "")
+    assert "gcal" not in (cfg.get("catalog_routes") or {})
     for section in ("catalog_routes", "direct_tools"):
         for entry in (cfg.get(section) or {}).values():
             assert "Richard" not in str(entry.get("title") or "")

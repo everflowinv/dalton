@@ -12,8 +12,6 @@ Covers every Round 4 must-fix item:
      leaks test tokens anywhere in their complete responses.
   4. `prepare-handoff` cancellation waits for the underlying receipt write thread to exit
      before releasing `_handoff_mgmt_lock`, preventing stale receipt overwrite on immediate retry.
-  5. Backend tracker-calendar endpoint passes through `503 cutover_mode_conflict` from
-     `:8960` or `:8951` verbatim (never downgrading to `upstream_error` / HTTP 200).
   6. Shared `tmeet` parameter whitelist & auth status parser (`unknown command` checked before
      `logged_in`) verified through BOTH legacy bridge and host `OfficeConnector`.
   7. Shared transcript company name resolution (yfinance first, `names[-1]` default query),
@@ -35,13 +33,7 @@ import sys
 import threading
 from typing import Any
 
-from fastapi import FastAPI
-import httpx
 import pytest
-
-from src.dalton.app import tracker_calendar_router as tracker_cal_router_mod
-from src.dalton.app.tracker_calendar_router import router as tracker_cal_router
-from src.dalton.sandbox_caller_identity import sign_caller_token
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON_DIR = REPO_ROOT / "scripts" / "dalton"
@@ -63,8 +55,6 @@ from host_connectors import alphaengine as host_ae_mod  # noqa: E402
 from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
 from tests.unit.dalton.test_researchdata_connectors_b4_r3 import (  # noqa: E402
     _clean_env,
-    _make_httpx_async_client_double,
-    _make_httpx_response_double,
 )
 
 
@@ -151,74 +141,3 @@ async def test_r4_item4_prepare_handoff_cancel_waits_for_receipt_write_thread_be
     finally:
         first_write_release.set()
         ae.release_owner_lock()
-
-
-# ---------------------------------------------------------------------------
-# Item 5: Backend maps remote HTTP 503 from legacy_gws callback to upstream_error
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_r4_item5_backend_tracker_calendar_remote_503_maps_to_upstream_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _clean_env(monkeypatch, app_env="dalton")
-    monkeypatch.setenv("DALTON_GCAL_BACKEND", "legacy_gws")
-    monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "host-admin-tok")
-    monkeypatch.setenv("DALTON_TRACKER_CALENDAR_OWNER_ID", "owner-cal")
-
-    app = FastAPI()
-    app.include_router(tracker_cal_router)
-
-    async def _remote_503_post(url: str, **kwargs: Any) -> Any:
-        return _make_httpx_response_double(
-            503,
-            {
-                "ok": False,
-                "status": "service_unavailable",
-                "error_code": "service_unavailable",
-                "error": "Remote callback service_unavailable",
-            },
-        )
-
-    fake_client = _make_httpx_async_client_double(_remote_503_post)
-    monkeypatch.setattr(tracker_cal_router_mod, "get_router_legacy_gws_http_client", lambda c=fake_client: c)
-
-    async def _allow_authz(**_kw: Any) -> dict[str, Any]:
-        return {"ok": True}
-
-    monkeypatch.setattr(tracker_cal_router_mod, "authorize_tracker_calendar_execution", _allow_authz)
-
-    caller_tok = sign_caller_token(
-        {
-            "user": "owner-cal",
-            "workspace": "ws-cal",
-            "thread": "th-cal",
-            "run_origin": "automation",
-            "run_id": "run-1",
-            "turn_origin_automation_id": "11111111-1111-4111-8111-111111111111",
-            "automation_execution_id": "exec-1",
-        },
-    )
-    assert caller_tok
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://backend.test",
-    ) as client:
-        resp = await client.post(
-            "/api/v1/dalton/mcp/tracker-calendar",
-            headers={
-                "X-Dalton-Bridge-Token": "host-admin-tok",
-                "X-Dalton-Caller-Scope": "per-request",
-                "X-Dalton-Caller-Token": caller_tok,
-            },
-            json={"operation": "list_events", "arguments": {}, "timeout_s": 10.0},
-        )
-    assert resp.status_code == 200, f"expected 200 error envelope, got {resp.status_code} ({resp.text})"
-    body = resp.json()
-    payload = body.get("payload") or {}
-    assert payload.get("ok") is False
-    assert payload.get("status") == "upstream_error"
-    assert payload.get("error_code") == "upstream_error"

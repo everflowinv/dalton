@@ -427,11 +427,6 @@ async def test_execute_earnings_calendar_sync_refuses_non_owner_and_does_not_cal
         "automation_writes_tracker_calendar",
         create_autospec(tc.automation_writes_tracker_calendar, return_value=True),
     )
-    legacy_auth = create_autospec(
-        tc.authorize_tracker_calendar_execution,
-        side_effect=AssertionError("must never call legacy authorize_tracker_calendar_execution"),
-    )
-    monkeypatch.setattr(tc, "authorize_tracker_calendar_execution", legacy_auth)
 
     conn_row = _make_conn_row(provider="google", write_authorized=True)
     monkeypatch.setattr(
@@ -469,7 +464,6 @@ async def test_execute_earnings_calendar_sync_refuses_non_owner_and_does_not_cal
     assert res["error"] == "calendar_not_owned"
     g_cli.call_rest.assert_not_awaited()
     g_cli.call_mcp_tool.assert_not_awaited()
-    legacy_auth.assert_not_awaited()
 
 
 @pytest.mark.asyncio

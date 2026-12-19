@@ -19,7 +19,7 @@ Scans caller directories across the repository (asserting every scan root exists
 Migrated routes that MUST use their dedicated split connectors:
   guidepoint, company-wiki, sales-notes, tmtb, funda-ai, all
 
-Unmigrated routes (alphaengine, transcript, tmeet, gcal, discord-history, sec,
+Unmigrated routes (alphaengine, transcript, tmeet, discord-history, sec,
 estimates, cn-hk, fred, treasury, market-regime, xueqiu, employee, last30days,
 x-timeline) are allowed to stay on `researchdata`.
 """

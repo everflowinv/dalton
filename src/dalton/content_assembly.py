@@ -958,7 +958,7 @@ _SERVER_REQUIRED_ANY_TOOLS: dict[str, frozenset[str]] = {
     "dalton_research_all": frozenset({"search", "list", "read", "sales_mail"}),
     "dalton_guidepoint": frozenset({"search_library"}),
     "dalton_alphaengine": frozenset({"search_library", "get_document", "transcript"}),
-    "dalton_office": frozenset({"tmeet", "gcal"}),
+    "dalton_office": frozenset({"tmeet"}),
     "dalton_estimates": frozenset({"consensus"}),
     "dalton_cnhk": frozenset({"filings", "ask", "quote"}),
     "dalton_market_regime": frozenset({"snapshot", "us_topbottom", "crowding", "cn_leverage"}),

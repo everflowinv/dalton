@@ -105,8 +105,6 @@ from src.dalton.services.user_integrations_oauth import (
     ensure_fresh_access_token,
     handle_oauth_callback,
     is_calendar_write_authorized,
-    is_tracker_calendar_owner,
-    is_tracker_calendar_write_authorized,
     sanitize_return_to,
     start_oauth_authorization,
     validate_callback_location,
@@ -130,7 +128,6 @@ _ALLOWED_SERVICES: frozenset[str] = frozenset({"calendar", "mail"})
 _ALLOWED_PREFERENCE_KEYS: frozenset[str] = frozenset(
     {
         "primary_calendar_id",
-        "tracker_calendar_id",
         "allow_create_draft",
         "allow_send_mail",
     }
@@ -325,7 +322,6 @@ class AuthorizeIntegrationRequest(BaseModel):
     switch_account: bool = False
     allow_create_draft: bool = False
     allow_send_mail: bool = False
-    allow_tracker_calendar_write: bool = False
     allow_calendar_write: bool = False
     return_to: str | None = None
 
@@ -342,7 +338,6 @@ class UpdatePreferencesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     primary_calendar_id: str | None = None
-    tracker_calendar_id: str | None = None
     allow_create_draft: bool | None = None
     allow_send_mail: bool | None = None
 
@@ -378,7 +373,6 @@ def _serialize_connection(row: IntegrationRow) -> dict[str, Any]:
         "needs_reauth_at": _iso(row.needs_reauth_at),
         "last_error_code": row.last_error_code,
         "client_rotated": client_rotated,
-        "has_tracker_write_scope": is_tracker_calendar_write_authorized(row),
         "has_calendar_write_scope": is_calendar_write_authorized(row),
         "preferences": dict(row.preferences or {}),
         "updated_at": _iso(row.updated_at),
@@ -478,7 +472,6 @@ async def list_personal_integrations_endpoint(
 
     active_caps = effective_capabilities()
     provider_summary = get_connector_providers_summary()
-    owner_write_eligible = is_tracker_calendar_owner(session.user_id)
 
     connectors: list[dict[str, Any]] = []
     for spec in PERSONAL_INTEGRATION_CONNECTOR_SPECS:
@@ -497,11 +490,6 @@ async def list_personal_integrations_endpoint(
                 "ready": is_connector_service_ready(p_info, spec.service),
                 "credentials_ready": bool(p_info.get("credentials_ready")),
                 "langsmith_tracing_enabled": tracing_blocked,
-                "tracker_calendar_write_eligible": bool(
-                    owner_write_eligible
-                    and spec.provider == "google"
-                    and spec.service == "calendar"
-                ),
                 "callback_url": build_integration_redirect_uri(spec.provider),
                 "events_url": (
                     build_feishu_integration_events_url()
@@ -556,7 +544,6 @@ async def authorize_personal_integration_endpoint(
         switch_account=req.switch_account,
         allow_create_draft=req.allow_create_draft,
         allow_send_mail=req.allow_send_mail,
-        allow_tracker_calendar_write=req.allow_tracker_calendar_write,
         allow_calendar_write=req.allow_calendar_write,
         return_to=req.return_to,
         revoker=get_router_remote_revoker() if norm_provider == "google" else None,
@@ -718,19 +705,6 @@ async def update_personal_integration_preferences_endpoint(
 
     patch = body.model_dump(exclude_none=True)
     granted_set = set(row.granted_scopes.split()) if row.granted_scopes else set()
-    if "tracker_calendar_id" in patch:
-        if norm_provider != "google" or norm_service != "calendar":
-            raise PersonalIntegrationError(
-                "tracker_calendar_id only applies to google/calendar.",
-                code="invalid_preference",
-            )
-        if not is_tracker_calendar_owner(session.user_id):
-            raise PersonalIntegrationError(
-                "财报日历子日历绑定仅对财报日历属主开放。",
-                code="tracker_calendar_write_owner_only",
-                status_code=403,
-            )
-        patch["tracker_calendar_id"] = str(patch["tracker_calendar_id"]).strip()
     if patch.get("allow_create_draft") is True:
         if norm_provider != "google" or norm_service != "mail":
             raise PersonalIntegrationError(
@@ -760,7 +734,7 @@ async def update_personal_integration_preferences_endpoint(
 
     # Atomic partial-field JSONB update fenced on (oauth_client_id, provider_account_id,
     # auth_epoch): never reads and rewrites unrelated preference flags such as
-    # tracker_calendar_write_authorized, preventing lost updates on concurrent downgrade.
+    # calendar_write_authorized, preventing lost updates on concurrent downgrade.
     updated = await db.patch_connection_preferences(
         session.user_id,
         norm_provider,

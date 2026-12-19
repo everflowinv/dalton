@@ -116,28 +116,8 @@ def _fork_borrowed_max_turn(metadata: Any) -> int:
     return -1
 
 
-def _extract_disconnected_tracker_calendar_id(
-    *,
-    provider: str,
-    service: str | None,
-    preferences: Any,
-) -> str | None:
-    """Return the explicit ``tracker_calendar_id`` bound on the disconnected Google Calendar row.
-
-    Reads strictly from the disconnected connection's persisted ``preferences`` (never from
-    current ``.env``) so manual cleanup verifies the historical sub-calendar binding.
-    """
-    if provider != "google" or service not in ("calendar", None):
-        return None
-    if not isinstance(preferences, Mapping):
-        return None
-    cal_id = str(preferences.get("tracker_calendar_id") or "").strip()
-    return cal_id or None
-
-
 def _with_tracker_context(
     purged_ranges: Mapping[str, Any],
-    tracker_calendar_id: str | None = None,
     *,
     tracker_context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -148,10 +128,6 @@ def _with_tracker_context(
             entry = dict(tracker_context)
             entry["tracker_calendar_id"] = cleaned_ctx_cal
             payload[TRACKER_CONTEXT_LEDGER_KEY] = entry
-            return payload
-    cleaned = str(tracker_calendar_id or "").strip()
-    if cleaned:
-        payload[TRACKER_CONTEXT_LEDGER_KEY] = {"tracker_calendar_id": cleaned}
     return payload
 
 
@@ -161,26 +137,17 @@ async def _resolve_disconnected_tracker_context_tx(
     user_id: str,
     provider: str,
     service: str | None,
-    preferences: Any,
 ) -> dict[str, str] | None:
-    """Resolve disconnected earnings-calendar context for ``(user_id, provider)``.
+    """Resolve disconnected personal earnings-calendar context for ``(user_id, provider)``.
 
     Queries live (``deleted_at IS NULL``) personal earnings-calendar automations for
-    ``(user_id, provider)`` and also reads legacy ``preferences['tracker_calendar_id']``.
-    When both exist on the same ``(user_id, provider)``, keeps the legacy value in
-    ``tracker_calendar_id`` (required by the existing runbook and ``PurgeLedgerRow``)
-    and stores the per-user automation calendar under ``earnings_calendar_id``.
+    ``(user_id, provider)`` and records the bound calendar ID under ``tracker_calendar_id``
+    inside ``_tracker_context`` for ``PurgeLedgerRow`` reconciliation.
     """
     norm_provider = str(provider or "").strip().lower()
     if service not in ("calendar", None) or norm_provider not in ("google", "feishu"):
         return None
     from src.dalton.integrations.tracker_calendar import extract_earnings_calendar_binding
-
-    legacy_cal = _extract_disconnected_tracker_calendar_id(
-        provider=norm_provider,
-        service=service,
-        preferences=preferences,
-    )
 
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -199,34 +166,20 @@ async def _resolve_disconnected_tracker_context_tx(
         )
         row = await cur.fetchone()
 
-    personal_cal: str | None = None
-    personal_aid: str | None = None
-    if isinstance(row, Mapping):
-        binding = extract_earnings_calendar_binding(row.get("metadata"))
-        if binding is not None and binding["provider"] == norm_provider:
-            personal_cal = binding["calendar_id"]
-            personal_aid = str(row.get("automation_id") or "").strip() or None
-
-    if legacy_cal and personal_cal:
-        ctx: dict[str, str] = {
-            "tracker_calendar_id": legacy_cal,
-            "earnings_calendar_id": personal_cal,
-            "provider": norm_provider,
-        }
-        if personal_aid:
-            ctx["automation_id"] = personal_aid
-        return ctx
-    if legacy_cal:
-        return {"tracker_calendar_id": legacy_cal, "provider": norm_provider}
-    if personal_cal:
-        ctx = {
-            "tracker_calendar_id": personal_cal,
-            "provider": norm_provider,
-        }
-        if personal_aid:
-            ctx["automation_id"] = personal_aid
-        return ctx
-    return None
+    if not isinstance(row, Mapping):
+        return None
+    binding = extract_earnings_calendar_binding(row.get("metadata"))
+    if binding is None or binding["provider"] != norm_provider:
+        return None
+    personal_cal = binding["calendar_id"]
+    personal_aid = str(row.get("automation_id") or "").strip() or None
+    ctx: dict[str, str] = {
+        "tracker_calendar_id": personal_cal,
+        "provider": norm_provider,
+    }
+    if personal_aid:
+        ctx["automation_id"] = personal_aid
+    return ctx
 
 
 async def _lock_and_register_phase1_tx(
@@ -241,7 +194,6 @@ async def _lock_and_register_phase1_tx(
     trigger_reason: str,
     remote_revoke_status: RemoteRevokeStatus,
     encrypted_revoke_token: bytes | None,
-    tracker_calendar_id: str | None = None,
     tracker_context: Mapping[str, Any] | None = None,
 ) -> tuple[str, dict[str, dict[str, int]]]:
     """Shared Phase 1 registration inside the caller's open transaction.
@@ -343,7 +295,6 @@ async def _lock_and_register_phase1_tx(
     purge_id = str(uuid4())
     ledger_ranges = _with_tracker_context(
         purged_ranges_by_thread,
-        tracker_calendar_id,
         tracker_context=tracker_context,
     )
     await db.insert_purge_ledger(
@@ -418,9 +369,6 @@ async def sync_google_sibling_rows_tx(
                 has_cal_write = has_google_calendar_event_write_scope(actual_granted_set)
                 if not has_cal_write:
                     sib_prefs["calendar_write_authorized"] = False
-                    sib_prefs["tracker_calendar_write_authorized"] = False
-                elif sib_prefs.get("tracker_calendar_write_authorized") is not True:
-                    sib_prefs["tracker_calendar_write_authorized"] = False
 
             spec = get_connector_spec("google", sib.service)
             sib_missing = (
@@ -764,7 +712,6 @@ async def begin_disconnect(
                 user_id=user_id,
                 provider=provider,
                 service=service,
-                preferences=target_row.get("preferences"),
             )
             purge_id, _ = await _lock_and_register_phase1_tx(
                 tx_conn,
@@ -1100,7 +1047,6 @@ async def begin_disconnect_all_services(
                     user_id=user_id,
                     provider=provider,
                     service=svc,
-                    preferences=r.get("preferences"),
                 )
                 pid = str(uuid4())
                 await db.insert_purge_ledger(
@@ -1605,7 +1551,6 @@ async def replace_connection_for_account_switch(
                 user_id=user_id,
                 provider=provider,
                 service=service,
-                preferences=existing.get("preferences"),
             )
             purge_id, affected = await _lock_and_register_phase1_tx(
                 tx_conn,

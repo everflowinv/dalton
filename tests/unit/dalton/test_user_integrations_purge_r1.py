@@ -915,7 +915,6 @@ async def test_memory_skips_personal_integration_threads():
 @pytest.mark.asyncio
 async def test_tracker_reconcile_needed_without_handler_and_with_handler(monkeypatch):
     owner_id = str(uuid.uuid4())
-    monkeypatch.setenv("DALTON_TRACKER_CALENDAR_OWNER_ID", owner_id)
     register_tracker_purge_handler(None)
 
     pid = str(uuid.uuid4())
@@ -930,7 +929,12 @@ async def test_tracker_reconcile_needed_without_handler_and_with_handler(monkeyp
         auth_epoch_upto=1,
         trigger_reason=TriggerReason.USER_DISCONNECT,
         local_purge_status=LocalPurgeStatus.RUNNING,
-        purged_max_turn_by_thread={},
+        purged_max_turn_by_thread={
+            "_tracker_context": {
+                "tracker_calendar_id": "cal-owner-1@group.calendar.google.com",
+                "provider": "google",
+            }
+        },
         tracker_reconcile_needed=False,
         local_completed_at=None,
         remote_revoke_status=RemoteRevokeStatus.NOT_APPLICABLE,
@@ -2944,14 +2948,8 @@ async def test_sibling_sync_converges_calendar_write_by_granted_scopes_only(
         GOOGLE_SCOPE_CALENDAR_EVENTS,
     )
     from src.dalton.services import user_integrations_lifecycle as lifecycle_mod
-    from src.dalton.services import user_integrations_oauth as oauth_mod
 
     monkeypatch.setattr(lifecycle_mod, "get_encryption_key", create_autospec(lifecycle_mod.get_encryption_key, return_value="k"))
-    owner_spy = create_autospec(
-        oauth_mod.is_tracker_calendar_owner,
-        side_effect=AssertionError("sibling sync must not consult single-owner helper"),
-    )
-    monkeypatch.setattr(oauth_mod, "is_tracker_calendar_owner", owner_spy)
 
     now = datetime.now(UTC)
     cal_sibling = IntegrationRow(
@@ -2974,7 +2972,7 @@ async def test_sibling_sync_converges_calendar_write_by_granted_scopes_only(
         needs_reauth_at=None,
         last_error_code=None,
         reauth_notified_at=None,
-        preferences={"calendar_write_authorized": True, "tracker_calendar_write_authorized": True},
+        preferences={"calendar_write_authorized": True},
         has_access_token=True,
         has_refresh_token=True,
         created_at=now,
@@ -2994,7 +2992,7 @@ async def test_sibling_sync_converges_calendar_write_by_granted_scopes_only(
     fake_tx = create_autospec(psycopg.AsyncConnection, instance=True)
     fake_tx.cursor.return_value = fake_cur
 
-    # 1) Write scope still present -> keep authorized bits
+    # 1) Write scope still present -> keep authorized bit
     await lifecycle_mod.sync_google_sibling_rows_tx(
         fake_tx,
         user_id="member-non-owner",
@@ -3007,9 +3005,8 @@ async def test_sibling_sync_converges_calendar_write_by_granted_scopes_only(
         granted_scopes=" ".join([*GOOGLE_CALENDAR_MIN_SCOPES, GOOGLE_SCOPE_CALENDAR_EVENTS]),
     )
     assert captured_prefs[-1]["calendar_write_authorized"] is True
-    assert captured_prefs[-1]["tracker_calendar_write_authorized"] is True
 
-    # 2) Write scope removed -> downgrade both bits to False
+    # 2) Write scope removed -> downgrade bit to False
     await lifecycle_mod.sync_google_sibling_rows_tx(
         fake_tx,
         user_id="member-non-owner",
@@ -3022,8 +3019,6 @@ async def test_sibling_sync_converges_calendar_write_by_granted_scopes_only(
         granted_scopes=" ".join(GOOGLE_CALENDAR_MIN_SCOPES),
     )
     assert captured_prefs[-1]["calendar_write_authorized"] is False
-    assert captured_prefs[-1]["tracker_calendar_write_authorized"] is False
-    owner_spy.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -3039,7 +3034,6 @@ async def test_per_user_disconnect_records_tracker_context_and_marks_reconcile(
 
     from src.dalton.services import user_integrations_lifecycle as lifecycle_mod
 
-    monkeypatch.delenv("DALTON_TRACKER_CALENDAR_OWNER_ID", raising=False)
     register_tracker_purge_handler(None)
 
     member_id = str(uuid.uuid4())
@@ -3068,7 +3062,6 @@ async def test_per_user_disconnect_records_tracker_context_and_marks_reconcile(
         user_id=member_id,
         provider=provider,
         service="calendar",
-        preferences={},
     )
     assert ctx == {
         "tracker_calendar_id": cal_id,
@@ -3164,23 +3157,20 @@ async def test_per_user_disconnect_records_tracker_context_and_marks_reconcile(
 
 
 @pytest.mark.asyncio
-async def test_disconnect_context_ignores_soft_deleted_task_and_preserves_legacy_calendar_id() -> None:
-    """Soft-deleted personal task is excluded via ``deleted_at IS NULL`` so legacy
-    ``preferences.tracker_calendar_id`` is preserved; when both live personal task and
-    legacy preference exist, legacy stays in ``tracker_calendar_id`` and the new task
-    calendar is recorded in ``earnings_calendar_id``."""
+async def test_disconnect_context_ignores_soft_deleted_task_and_uses_live_personal_binding() -> None:
+    """Soft-deleted personal task is excluded via ``deleted_at IS NULL`` (returning ``None``);
+    a live personal task records its bound calendar ID under ``tracker_calendar_id``."""
     import psycopg
 
     from src.dalton.services import user_integrations_lifecycle as lifecycle_mod
 
     owner_id = str(uuid.uuid4())
     auto_id = str(uuid.uuid4())
-    legacy_cal = "legacy-prod-cal@group.calendar.google.com"
     personal_cal = "new-personal-cal@group.calendar.google.com"
     executed_sqls: list[str] = []
 
     # Case 1: Only a soft-deleted personal task exists -> query filters deleted_at IS NULL,
-    # returns no live row, and falls back to legacy preferences.tracker_calendar_id.
+    # returns no live row -> None.
     cur_soft_deleted = create_autospec(psycopg.AsyncCursor, instance=True)
     cur_soft_deleted.__aenter__.return_value = cur_soft_deleted
     cur_soft_deleted.__aexit__.return_value = None
@@ -3193,25 +3183,20 @@ async def test_disconnect_context_ignores_soft_deleted_task_and_preserves_legacy
     tx_soft_deleted = create_autospec(psycopg.AsyncConnection, instance=True)
     tx_soft_deleted.cursor.return_value = cur_soft_deleted
 
-    ctx_legacy_only = await lifecycle_mod._resolve_disconnected_tracker_context_tx(
+    ctx_none = await lifecycle_mod._resolve_disconnected_tracker_context_tx(
         tx_soft_deleted,
         user_id=owner_id,
         provider="google",
         service="calendar",
-        preferences={"tracker_calendar_id": legacy_cal},
     )
     assert any("deleted_at IS NULL" in sql for sql in executed_sqls)
-    assert ctx_legacy_only == {
-        "tracker_calendar_id": legacy_cal,
-        "provider": "google",
-    }
+    assert ctx_none is None
 
-    # Case 2: Both legacy preference AND a live personal task exist on google/calendar ->
-    # legacy stays in tracker_calendar_id, new task calendar goes to earnings_calendar_id.
-    cur_both = create_autospec(psycopg.AsyncCursor, instance=True)
-    cur_both.__aenter__.return_value = cur_both
-    cur_both.__aexit__.return_value = None
-    cur_both.fetchone.return_value = {
+    # Case 2: Live personal task exists on google/calendar -> recorded with automation_id.
+    cur_live = create_autospec(psycopg.AsyncCursor, instance=True)
+    cur_live.__aenter__.return_value = cur_live
+    cur_live.__aexit__.return_value = None
+    cur_live.fetchone.return_value = {
         "automation_id": auto_id,
         "metadata": {
             "earnings_calendar": {
@@ -3221,19 +3206,17 @@ async def test_disconnect_context_ignores_soft_deleted_task_and_preserves_legacy
             }
         },
     }
-    tx_both = create_autospec(psycopg.AsyncConnection, instance=True)
-    tx_both.cursor.return_value = cur_both
+    tx_live = create_autospec(psycopg.AsyncConnection, instance=True)
+    tx_live.cursor.return_value = cur_live
 
-    ctx_both = await lifecycle_mod._resolve_disconnected_tracker_context_tx(
-        tx_both,
+    ctx_live = await lifecycle_mod._resolve_disconnected_tracker_context_tx(
+        tx_live,
         user_id=owner_id,
         provider="google",
         service="calendar",
-        preferences={"tracker_calendar_id": legacy_cal},
     )
-    assert ctx_both == {
-        "tracker_calendar_id": legacy_cal,
-        "earnings_calendar_id": personal_cal,
+    assert ctx_live == {
+        "tracker_calendar_id": personal_cal,
         "provider": "google",
         "automation_id": auto_id,
     }
