@@ -126,6 +126,7 @@ async def bundle7_live_pool(
         open=False,
     )
     await local_pool.open()
+    gdc_spec = None
     try:
         await local_pool.wait()
 
@@ -273,6 +274,12 @@ async def bundle7_live_pool(
                                 "DELETE FROM users WHERE user_id LIKE 'b7-%'"
                             )
     finally:
+        # A module first imported during the test bound the patched function,
+        # which the ExitStack does not undo; left alone it would serve the next
+        # test from this closed pool.
+        for module in list(sys.modules.values()):
+            if gdc_spec is not None and getattr(module, "get_db_connection", None) is gdc_spec:
+                setattr(module, "get_db_connection", orig_gdc)
         await local_pool.close()
 
 
