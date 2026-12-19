@@ -572,3 +572,455 @@ def test_source_rules_capability_gating_examples_and_shared_card_io_helpers(
     assert cli.card_io.looks_like_path_leak("plain message") is False
     assert cli.card_io.public_error(RuntimeError("boom /Users/alice/secret")) == "RuntimeError"
     assert cli.card_io.require_workspace(str(ws)) == ws
+
+
+def test_out_of_universe_confirmed_deleted_pending_removed_and_reported_preserved(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = _load_cli()
+    monkeypatch.setattr(cli, "now_et", create_autospec(cli.now_et, return_value=FIXED_NOW))
+    ws, cov_rel = _make_workspace(
+        tmp_path,
+        companies=[
+            {"ticker": "AAPL", "name": "Apple", "tier": "core", "market": "US"},
+            {"ticker": "MSFT", "name": "Microsoft", "tier": "watch", "market": "US"},
+        ],
+    )
+    wl_path = ws / "state" / "earnings-calendar-sync" / AUTO_ID / "watchlist.json"
+    wl_path.parent.mkdir(parents=True, exist_ok=True)
+    reported_entry = {
+        "ticker": "OLD_RADAR",
+        "name": "Old Radar",
+        "date": "2026-10-20",
+        "timing": "AMC",
+        "quarter": "Q3 2026",
+        "calendar_event_id": "ev-old-reported",
+        "source": "https://example.test/old",
+        "confidence": "high",
+    }
+    wl_path.write_text(
+        json.dumps(
+            {
+                "binding": {
+                    "automation_id": AUTO_ID,
+                    "provider": "google",
+                    "calendar_id": "g-cal-1",
+                },
+                "updated": "2027-01-09",
+                "confirmed": [
+                    {
+                        "ticker": "AAPL",
+                        "name": "Apple",
+                        "date": "2027-01-28",
+                        "timing": "AMC",
+                        "quarter": "FQ1 FY2027",
+                        "calendar_event_id": "ev-aapl-keep",
+                        "source": "https://investor.apple.com",
+                        "confidence": "high",
+                    },
+                    {
+                        "ticker": "RADAR1",
+                        "name": "Radar One",
+                        "date": "2027-02-10",
+                        "timing": "BMO",
+                        "quarter": "Q4 2026",
+                        "calendar_event_id": "ev-radar-1",
+                        "source": "https://example.test/r1",
+                        "confidence": "high",
+                    },
+                    {
+                        "ticker": "RADAR2",
+                        "name": "Radar Two",
+                        "date": "2027-02-20",
+                        "timing": "AMC",
+                        "quarter": "Q4 2026",
+                        "calendar_event_id": "ev-radar-2",
+                        "source": "https://example.test/r2",
+                        "confidence": "high",
+                    },
+                ],
+                "pending": [
+                    {"ticker": "MSFT", "name": "Microsoft", "note": "下一期 FQ2 FY2027"},
+                    {"ticker": "RADAR_P", "name": "Radar Pending", "note": "下一期 Q1 2027"},
+                ],
+                "reported": [reported_entry],
+                "pending_delete_event_ids": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    code, planned = _run(
+        cli,
+        [
+            "--json",
+            "plan",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--provider",
+            "google",
+            "--calendar-id",
+            "g-cal-1",
+        ],
+    )
+    assert code == 0
+    assert planned["has_changes"] is True
+    assert planned["plan"]["upserts"] == []
+    assert planned["plan"]["deletes"] == ["ev-radar-1", "ev-radar-2"]
+
+    validated, v_err = tc._validate_earnings_sync_plan(
+        planned["plan"],
+        expected_provider="google",
+        expected_calendar_id="g-cal-1",
+        expected_automation_id=AUTO_ID,
+    )
+    assert v_err is None and validated is not None
+    assert validated["deletes"] == ["ev-radar-1", "ev-radar-2"]
+
+    # Partial delete: ev-radar-1 succeeds, ev-radar-2 refused -> RADAR2 stays in confirmed
+    sync_rel = f"state/earnings-calendar-sync/{AUTO_ID}/scans/{SCAN_DAY}/sync_result.json"
+    (ws / sync_rel).write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "status": "partial_error",
+                "mode": "sync",
+                "provider": "google",
+                "calendar_id": "g-cal-1",
+                "automation_id": AUTO_ID,
+                "applied": [],
+                "deleted": ["ev-radar-1"],
+                "pending_deletes": [],
+                "errors": [
+                    {
+                        "code": "refused_not_owned_by_automation",
+                        "event_id": "ev-radar-2",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    code, committed = _run(
+        cli,
+        [
+            "--json",
+            "commit",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--sync-result",
+            sync_rel,
+        ],
+    )
+    assert code == 1  # partial error in sync_result
+    assert committed["removed"] == ["RADAR1", "RADAR_P"]
+    assert committed["removed_count"] == 2
+    assert committed["removed_deleted_count"] == 1
+    saved_wl = json.loads(wl_path.read_text(encoding="utf-8"))
+    assert [e["ticker"] for e in saved_wl["confirmed"]] == ["AAPL", "RADAR2"]
+    assert [e["ticker"] for e in saved_wl["pending"]] == ["MSFT"]
+    assert saved_wl["reported"] == [reported_entry]
+
+    code, summ = _run(
+        cli,
+        [
+            "--json",
+            "summary",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+        ],
+    )
+    assert code == 0
+    assert "移出名单：2 家（删除日程 1 条）" in summ["text"]
+
+
+def test_out_of_universe_pending_only_removed_on_no_changes_and_zero_removed_hidden(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = _load_cli()
+    monkeypatch.setattr(cli, "now_et", create_autospec(cli.now_et, return_value=FIXED_NOW))
+    ws, cov_rel = _make_workspace(
+        tmp_path,
+        companies=[{"ticker": "AAPL", "name": "Apple", "tier": "core", "market": "US"}],
+    )
+    wl_path = ws / "state" / "earnings-calendar-sync" / AUTO_ID / "watchlist.json"
+    wl_path.parent.mkdir(parents=True, exist_ok=True)
+    reported_entry = {
+        "ticker": "OLD_RADAR",
+        "name": "Old Radar",
+        "date": "2026-10-20",
+        "timing": "AMC",
+        "quarter": "Q3 2026",
+        "calendar_event_id": "ev-old-reported",
+    }
+    wl_path.write_text(
+        json.dumps(
+            {
+                "binding": {
+                    "automation_id": AUTO_ID,
+                    "provider": "google",
+                    "calendar_id": "g-cal-1",
+                },
+                "updated": "2027-01-09",
+                "confirmed": [
+                    {
+                        "ticker": "AAPL",
+                        "name": "Apple",
+                        "date": "2027-01-28",
+                        "timing": "AMC",
+                        "quarter": "FQ1 FY2027",
+                        "calendar_event_id": "ev-aapl-keep",
+                    }
+                ],
+                "pending": [
+                    {"ticker": "RADAR_P", "name": "Radar Pending", "note": "下一期 Q1 2027"}
+                ],
+                "reported": [reported_entry],
+                "pending_delete_event_ids": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    code, planned = _run(
+        cli,
+        [
+            "--json",
+            "plan",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--provider",
+            "google",
+            "--calendar-id",
+            "g-cal-1",
+        ],
+    )
+    assert code == 0
+    assert planned["has_changes"] is False
+    assert planned["plan"]["deletes"] == []
+
+    code, committed = _run(
+        cli,
+        [
+            "--json",
+            "commit",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--no-changes",
+        ],
+    )
+    assert code == 0
+    assert committed["ok"] is True
+    assert committed["removed"] == ["RADAR_P"]
+    assert committed["removed_count"] == 1
+    assert committed["removed_deleted_count"] == 0
+    saved_wl = json.loads(wl_path.read_text(encoding="utf-8"))
+    assert saved_wl["pending"] == []
+    assert [e["ticker"] for e in saved_wl["confirmed"]] == ["AAPL"]
+    assert saved_wl["reported"] == [reported_entry]
+
+    code, summ = _run(
+        cli,
+        [
+            "--json",
+            "summary",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+        ],
+    )
+    assert code == 0
+    assert "移出名单：1 家（删除日程 0 条）" in summ["text"]
+
+    # Re-plan & commit with nothing left to remove -> 移出名单 line is omitted
+    code, planned2 = _run(
+        cli,
+        [
+            "--json",
+            "plan",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--provider",
+            "google",
+            "--calendar-id",
+            "g-cal-1",
+        ],
+    )
+    assert code == 0
+    assert planned2["has_changes"] is False
+    code, committed2 = _run(
+        cli,
+        [
+            "--json",
+            "commit",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--no-changes",
+        ],
+    )
+    assert code == 0
+    assert committed2["removed_count"] == 0
+    code, summ2 = _run(
+        cli,
+        [
+            "--json",
+            "summary",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+        ],
+    )
+    assert code == 0
+    assert "移出名单" not in summ2["text"]
+
+
+def test_empty_or_unreadable_universe_prevents_out_of_universe_deletes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = _load_cli()
+    monkeypatch.setattr(cli, "now_et", create_autospec(cli.now_et, return_value=FIXED_NOW))
+    ws, cov_rel = _make_workspace(tmp_path, companies=[])
+    wl_path = ws / "state" / "earnings-calendar-sync" / AUTO_ID / "watchlist.json"
+    wl_path.parent.mkdir(parents=True, exist_ok=True)
+    initial_wl = {
+        "binding": {
+            "automation_id": AUTO_ID,
+            "provider": "google",
+            "calendar_id": "g-cal-1",
+        },
+        "updated": "2027-01-09",
+        "confirmed": [
+            {
+                "ticker": "AAPL",
+                "name": "Apple",
+                "date": "2027-01-28",
+                "timing": "AMC",
+                "quarter": "FQ1 FY2027",
+                "calendar_event_id": "ev-aapl-1",
+            }
+        ],
+        "pending": [{"ticker": "MSFT", "name": "Microsoft", "note": "下一期 Q2"}],
+        "reported": [
+            {
+                "ticker": "OLD_RADAR",
+                "name": "Old Radar",
+                "date": "2026-10-20",
+                "timing": "AMC",
+                "quarter": "Q3 2026",
+                "calendar_event_id": "ev-old-reported",
+            }
+        ],
+        "pending_delete_event_ids": [],
+    }
+    wl_path.write_text(json.dumps(initial_wl, ensure_ascii=False), encoding="utf-8")
+
+    # 1. Empty universe -> zero out-of-universe deletes and ledger untouched on commit
+    code, planned = _run(
+        cli,
+        [
+            "--json",
+            "plan",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--provider",
+            "google",
+            "--calendar-id",
+            "g-cal-1",
+        ],
+    )
+    assert code == 0
+    assert planned["has_changes"] is False
+    assert planned["plan"]["deletes"] == []
+    assert planned["removed_confirmed"] == []
+    assert planned["removed_pending"] == []
+
+    code, committed = _run(
+        cli,
+        [
+            "--json",
+            "commit",
+            "--workspace-dir",
+            str(ws),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            cov_rel,
+            "--no-changes",
+        ],
+    )
+    assert code == 0
+    assert committed["removed_count"] == 0
+    assert json.loads(wl_path.read_text(encoding="utf-8")) == initial_wl
+
+    # 2. Missing coverage file -> plan fails and produces no deletes
+    ws_missing = tmp_path / "home_missing"
+    ws_missing.mkdir(parents=True, exist_ok=True)
+    wl_missing = ws_missing / "state" / "earnings-calendar-sync" / AUTO_ID / "watchlist.json"
+    wl_missing.parent.mkdir(parents=True, exist_ok=True)
+    wl_missing.write_text(json.dumps(initial_wl, ensure_ascii=False), encoding="utf-8")
+    code, failed_plan = _run(
+        cli,
+        [
+            "--json",
+            "plan",
+            "--workspace-dir",
+            str(ws_missing),
+            "--automation-id",
+            AUTO_ID,
+            "--coverage-file",
+            "state/watchlist_input/does-not-exist.yaml",
+            "--provider",
+            "google",
+            "--calendar-id",
+            "g-cal-1",
+        ],
+    )
+    assert code == 1
+    assert failed_plan["ok"] is False
+    assert not (
+        ws_missing / "state" / "earnings-calendar-sync" / AUTO_ID / "scans" / SCAN_DAY / "plan.json"
+    ).exists()

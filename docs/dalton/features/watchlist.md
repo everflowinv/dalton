@@ -183,7 +183,7 @@ flowchart TD
 
 | 维度 | `个人财报日历同步`（`dalton-earnings-calendar-sync`，个人任务 `dalton-my-earnings-calendar`） | `通用财报日历`（`dalton-earnings-calendar`，各账号个人实例） |
 |---|---|---|
-| **名单输入** | 读取该成员个人任务绑定的 `tickers` 或本人 `Home/dalton/coverage.yaml` | 读取各实例所属用户本人 `Home/dalton/coverage.yaml`（含每档 `earnings_stages` 策略） |
+| **名单输入** | 读取该成员个人任务绑定的 `tickers`（不过滤），或动态读取本人 `dalton_coverage` 中「财报日历」生效的公司（按公司 `task_overrides.earnings_calendar` → 档位策略 `earnings_calendar` → 默认策略判定，默认核心与跟踪开启、雷达关闭），移出名单公司的未来日程在同步时自动删除 | 读取各实例所属用户本人 `Home/dalton/coverage.yaml`（含每档 `earnings_stages` 策略） |
 | **自有状态与台账路径** | 仅读写本人 `Home/state/earnings-calendar-sync/<automation_id>/watchlist.json` 与周扫记录 | 仅读写对应用户本人 `Home/dalton/earnings-calendar.json` 及数据库镜像 `dalton_earnings_calendar_mirror` |
 | **外部日历写入** | **唯一负责**：经 `dalton_calendar(action="earnings_sync")` 同步本人拥有的 Google / 飞书日历事件 | **零触碰外部日历** |
 | **`T-3 / T0 / T+1` 写稿任务排期** | **零创建、零修改自动写稿任务** | **唯一负责**：按所有者本人 `earnings_stages` 策略创建/更新单公司 `dalton-<t>-earn-*` 自动任务 |
@@ -352,6 +352,7 @@ CREATE INDEX IF NOT EXISTS idx_dalton_watchlist_custom_cols_user
 | **盘中盯盘** (`dalton-<t>-watch`) | `watch_enabled` / `watch_cron` | **开启** · `"*/30 6-20 * * 1-5"`（市场时区） | **开启** · `"30 7 * * 1-5"`（市场时区） | **关闭**（模板 `"30 7 * * 1-5"`） | 预设下拉 + 高级 5 段 Cron；在市场生效 `ZoneInfo`（美股 `America/New_York`、中港股 `Asia/Shanghai`）下用 `croniter` 扫描未来 370 天（覆盖夏令时切换），要求相邻两次 UTC（协调世界时）触发间隔 **`Δt ≥ 30 分钟`** |
 | **论点增量** (`dalton-<t>-delta`) | `delta_enabled` / `delta_cron` / `delta_timezone` | **开启** · `"0 11 * * 2-6"`（`Asia/Shanghai`） | **开启** · `"0 11 * * 6"`（`Asia/Shanghai`） | **关闭**（模板 `"0 11 * * 6"`） | 预设下拉 + 高级 5 段 Cron；在 `delta_timezone`（默认 `Asia/Shanghai`）下扫描未来 370 天，要求每个本地日历日最多触发 1 次，且相邻两次 UTC 触发间隔 **`Δt ≥ 23 小时`**（兼容欧美时区夏令时拨快日 23 小时间隔） |
 | **涨跌异动快评** (`dalton-<t>-move-up/down`) | `move_enabled` / `move_threshold_pct` | **开启** · `±4.0%` | **开启** · `±4.0%` | **关闭**（模板 `±6.0%`） | 预设（`±4%` / `±6%` / `±8%`）或输入数值，校验范围 `1.0%–30.0%` |
+| **财报日历** (`dalton-earnings-calendar-sync`) | `earnings_calendar` | **开启** | **开启** | **关闭** | 动态跟随个人覆盖列表时的个人财报日历同步范围，单公司可用 `task_overrides.earnings_calendar` 覆盖；移出名单的公司会在同步时删除未来日程并清理待披露项 |
 | **财报自动写稿** (`dalton-earnings-calendar`) | `earnings_stages` | `["tm3", "t0", "tp1"]` | `["t0"]` | `[]`（仅在日历与面板展示日期） | 多选阶段有序子集 `tm3` / `t0` / `tp1` 或全空 `[]` |
 
 2. **暂停原因完整枚举与恢复条件矩阵**（统一应用于公司初始化、单任务启停、调档、删票与档位策略更新）：

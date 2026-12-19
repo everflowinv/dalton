@@ -838,12 +838,14 @@ def cmd_plan(args: argparse.Namespace) -> dict[str, Any]:
                 },
             )
 
-    input_universe = universe_index(workspace, coverage_file)
+    universe_rows = load_universe(workspace, coverage_file)
+    universe_valid = _universe_ok(universe_rows)
+    input_universe = {str(row["ticker"]): row for row in universe_rows}
     recs, bad = _load_scans(workspace, automation_id, scan_date, index=input_universe)
     errors = _apply_scan_errors(bad, recs)
     pending = _ticker_map(watchlist["pending"])
     confirmed = _ticker_map(watchlist["confirmed"])
-    allowed_tickers = set(input_universe) | set(pending) | set(confirmed)
+    allowed_tickers = set(input_universe)
 
     upserts: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -930,6 +932,30 @@ def cmd_plan(args: argparse.Namespace) -> dict[str, Any]:
             item["old_event_id"] = old_event_id
         upserts.append(item)
 
+    removed_confirmed: list[dict[str, Any]] = []
+    removed_pending: list[dict[str, Any]] = []
+    if universe_valid:
+        for ticker, entry in confirmed.items():
+            if ticker not in input_universe:
+                eid = str(entry.get("calendar_event_id") or "").strip()
+                removed_confirmed.append(
+                    {
+                        "ticker": ticker,
+                        "name": str(entry.get("name") or ticker),
+                        "calendar_event_id": eid,
+                    }
+                )
+        for ticker, entry in pending.items():
+            if ticker not in input_universe:
+                removed_pending.append(
+                    {
+                        "ticker": ticker,
+                        "name": str(entry.get("name") or ticker),
+                    }
+                )
+        removed_confirmed.sort(key=lambda item: item["ticker"])
+        removed_pending.sort(key=lambda item: item["ticker"])
+
     current_ids = _current_event_ids(watchlist)
     raw_pending_deletes = watchlist.get("pending_delete_event_ids") or []
     deletes = [
@@ -937,6 +963,10 @@ def cmd_plan(args: argparse.Namespace) -> dict[str, Any]:
         for eid in raw_pending_deletes
         if isinstance(eid, str) and eid.strip() and eid.strip() not in current_ids
     ]
+    for item in removed_confirmed:
+        eid = item["calendar_event_id"]
+        if eid and eid not in deletes:
+            deletes.append(eid)
 
     plan_payload: dict[str, Any] = {
         "binding": {
@@ -955,6 +985,8 @@ def cmd_plan(args: argparse.Namespace) -> dict[str, Any]:
         "automation_id": automation_id,
         "has_changes": has_changes,
         "plan": plan_payload,
+        "removed_confirmed": removed_confirmed,
+        "removed_pending": removed_pending,
         "skipped": skipped,
         "errors": errors,
         "scanned_unique": len(recs),
@@ -988,6 +1020,16 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
         for item in planned_upserts
         if isinstance(item, dict) and str(item.get("ticker") or "").strip()
     }
+    planned_removed_confirmed = (
+        plan_doc.get("removed_confirmed")
+        if isinstance(plan_doc.get("removed_confirmed"), list)
+        else []
+    )
+    planned_removed_pending = (
+        plan_doc.get("removed_pending")
+        if isinstance(plan_doc.get("removed_pending"), list)
+        else []
+    )
     skipped = plan_doc.get("skipped") if isinstance(plan_doc.get("skipped"), list) else []
     errors: list[Any] = list(plan_doc.get("errors") or [])
 
@@ -996,7 +1038,11 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
     applied_entries: list[dict[str, Any]] = []
     deleted_ids: set[str] = set()
     kept_pending_deletes: list[str] = []
+    removed_tickers: set[str] = set()
+    removed_deleted_event_ids: set[str] = set()
     sync_ok = True
+    watchlist_dirty = False
+    sync_res: dict[str, Any] = {}
 
     if no_changes:
         if planned_upserts or (plan_body.get("deletes") or []):
@@ -1005,9 +1051,10 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
         if not sync_result_rel:
             return _fail("missing_sync_result")
         sync_path = workspace_file(workspace, sync_result_rel)
-        sync_res = _read_json_file(sync_path)
-        if not isinstance(sync_res, dict):
+        raw_sync_res = _read_json_file(sync_path)
+        if not isinstance(raw_sync_res, dict):
             return _fail("invalid_sync_result")
+        sync_res = raw_sync_res
         sync_ok = sync_res.get("ok") is True
         if sync_res.get("errors"):
             errors.extend(
@@ -1068,6 +1115,38 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
                     "reused": bool(item.get("reused")),
                 }
             )
+        watchlist_dirty = True
+
+    for item in planned_removed_confirmed:
+        if not isinstance(item, dict):
+            continue
+        ticker = str(item.get("ticker") or "").strip()
+        if not ticker:
+            continue
+        eid = str(item.get("calendar_event_id") or "").strip()
+        if eid:
+            if eid not in deleted_ids:
+                continue
+            removed_deleted_event_ids.add(eid)
+        before_len = len(watchlist["confirmed"])
+        watchlist["confirmed"] = _drop_ticker(watchlist["confirmed"], ticker)
+        if len(watchlist["confirmed"]) != before_len:
+            removed_tickers.add(ticker)
+            watchlist_dirty = True
+
+    for item in planned_removed_pending:
+        if not isinstance(item, dict):
+            continue
+        ticker = str(item.get("ticker") or "").strip()
+        if not ticker:
+            continue
+        before_len = len(watchlist["pending"])
+        watchlist["pending"] = _drop_ticker(watchlist["pending"], ticker)
+        if len(watchlist["pending"]) != before_len:
+            removed_tickers.add(ticker)
+            watchlist_dirty = True
+
+    if not no_changes:
         watchlist["confirmed"].sort(
             key=lambda row: str(row.get("date") or "") if isinstance(row, dict) else ""
         )
@@ -1083,6 +1162,7 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
         ]
         if sync_res.get("provider_account_id") and isinstance(watchlist.get("binding"), dict):
             watchlist["binding"]["provider_account_id"] = str(sync_res["provider_account_id"])
+    if watchlist_dirty:
         watchlist["updated"] = scan_date
         _save_watchlist(workspace, automation_id, watchlist)
 
@@ -1094,6 +1174,9 @@ def cmd_commit(args: argparse.Namespace) -> dict[str, Any]:
         "automation_id": automation_id,
         "applied": applied_entries,
         "deleted": sorted(deleted_ids),
+        "removed": sorted(removed_tickers),
+        "removed_count": len(removed_tickers),
+        "removed_deleted_count": len(removed_deleted_event_ids),
         "skipped": skipped,
         "errors": errors,
         "confirmed": len(confirmed_ids),
@@ -1200,6 +1283,16 @@ def cmd_summary(args: argparse.Namespace) -> dict[str, Any]:
     union = commit_doc.get("union") if isinstance(commit_doc.get("union"), int) else 0
     confirmed = commit_doc.get("confirmed") if isinstance(commit_doc.get("confirmed"), int) else 0
     pending = commit_doc.get("pending") if isinstance(commit_doc.get("pending"), int) else 0
+    removed_count = (
+        commit_doc.get("removed_count")
+        if isinstance(commit_doc.get("removed_count"), int)
+        else 0
+    )
+    removed_deleted_count = (
+        commit_doc.get("removed_deleted_count")
+        if isinstance(commit_doc.get("removed_deleted_count"), int)
+        else 0
+    )
 
     quiet = (
         not applied
@@ -1209,6 +1302,7 @@ def cmd_summary(args: argparse.Namespace) -> dict[str, Any]:
         and not errors
         and not failed
         and not rebound
+        and removed_count == 0
     )
     if quiet:
         return {**base, "text": f"{confirmed} 家已确认 / {pending} 家待披露"}
@@ -1221,6 +1315,8 @@ def cmd_summary(args: argparse.Namespace) -> dict[str, Any]:
         f"已核查 {len(recs)}/{expected_count}",
         f"日历：新增 {adds} / 改期 {replaces} / 跳过 {len(skipped)}，账本已确认 {confirmed} + 待披露 {pending} = {union}",
     ]
+    if removed_count > 0:
+        lines.append(f"移出名单：{removed_count} 家（删除日程 {removed_deleted_count} 条）")
     if rebound:
         prev_desc = ""
         if previous_binding:

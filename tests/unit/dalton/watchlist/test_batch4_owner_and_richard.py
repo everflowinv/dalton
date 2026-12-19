@@ -17,6 +17,7 @@ from src.dalton.database import company_automations as company_auto_db
 from src.dalton.database import coverage as coverage_db
 from src.dalton.services import company_agent_writes as writes
 from src.dalton.services import company_automations as company_auto_svc
+from src.dalton.watchlist import policies as watchlist_policies
 from src.dalton.watchlist import task_owner
 from src.server.dependencies.principal import Principal
 from src.server.models.automation import AutomationUpdate
@@ -853,3 +854,152 @@ async def test_personal_earnings_calendar_watchlist_supports_external_explicit_t
     assert res_susp.status == "owner_inactive"
     assert res_susp.written is False
     assert backend_susp.files == {}
+
+
+@pytest.mark.asyncio
+async def test_personal_earnings_calendar_watchlist_filters_by_tier_policy_and_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = "member-earn-filter-1"
+    home_ws = "55555555-5555-4555-8555-555555555555"
+    monkeypatch.setattr(
+        task_owner,
+        "get_user_tier",
+        create_autospec(task_owner.get_user_tier, return_value="internal"),
+    )
+    monkeypatch.setattr(
+        task_owner,
+        "check_team_member_status_live",
+        create_autospec(task_owner.check_team_member_status_live, return_value="active"),
+    )
+    monkeypatch.setattr(
+        task_owner,
+        "_check_user_standing",
+        create_autospec(task_owner._check_user_standing, return_value="active"),
+    )
+
+    coverage_rows = [
+        {"ticker": "NVDA", "name": "NVIDIA", "tier": "core", "market": "US"},
+        {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "tier": "core",
+            "market": "US",
+            "task_overrides": {"earnings_calendar": False},
+        },
+        {"ticker": "MSFT", "name": "Microsoft", "tier": "watch", "market": "US"},
+        {"ticker": "META", "name": "Meta", "tier": "radar", "market": "US"},
+        {
+            "ticker": "NET",
+            "name": "Cloudflare",
+            "tier": "radar",
+            "market": "US",
+            "task_overrides": {"earnings_calendar": True},
+        },
+    ]
+    monkeypatch.setattr(
+        coverage_db,
+        "list_coverage_rows",
+        create_autospec(coverage_db.list_coverage_rows, return_value=coverage_rows),
+    )
+
+    dynamic_auto = {
+        "automation_id": "66666666-6666-4666-8666-666666666666",
+        "user_id": uid,
+        "scope": "personal",
+        "name": "dalton-my-earnings-calendar",
+        "workspace_id": home_ws,
+        "instruction": "读取并执行 dalton-earnings-calendar-sync 技能",
+        "metadata": {
+            "earnings_calendar": {
+                "provider": "google",
+                "calendar_id": "cal-1",
+                "tickers": [],
+            }
+        },
+    }
+
+    # 1. Default tier policies (core/watch enabled, radar disabled) + company overrides
+    default_pol_spy = create_autospec(
+        watchlist_policies.get_user_tier_policies,
+        return_value=dict(watchlist_policies.DEFAULT_TIER_POLICIES),
+    )
+    monkeypatch.setattr(task_owner, "get_user_tier_policies", default_pol_spy)
+    backend_default = _MemoryBackend()
+    res_default = await task_owner.prepare_company_task_watchlist_input(
+        dynamic_auto,
+        workspace_id=home_ws,
+        execution_id="exec-filter-default",
+        backend=backend_default,
+    )
+    assert res_default.status == "ok"
+    default_pol_spy.assert_awaited_once_with(uid, conn=None)
+    parsed_default = yaml.safe_load(backend_default.files[res_default.input_rel_path])
+    assert [c["ticker"] for c in parsed_default["companies"]] == ["NVDA", "MSFT", "NET"]
+
+    # 2. Custom tier policy disables watch -> watch excluded, radar override still included
+    watch_off_policy = watchlist_policies.policy_from_mapping(
+        "watch", {"earnings_calendar": False}
+    )
+    custom_policies = {
+        **watchlist_policies.DEFAULT_TIER_POLICIES,
+        "watch": watch_off_policy,
+    }
+    monkeypatch.setattr(
+        task_owner,
+        "get_user_tier_policies",
+        create_autospec(
+            watchlist_policies.get_user_tier_policies,
+            return_value=custom_policies,
+        ),
+    )
+    backend_watch_off = _MemoryBackend()
+    res_watch_off = await task_owner.prepare_company_task_watchlist_input(
+        dynamic_auto,
+        workspace_id=home_ws,
+        execution_id="exec-filter-watch-off",
+        backend=backend_watch_off,
+    )
+    assert res_watch_off.status == "ok"
+    parsed_watch_off = yaml.safe_load(backend_watch_off.files[res_watch_off.input_rel_path])
+    assert [c["ticker"] for c in parsed_watch_off["companies"]] == ["NVDA", "NET"]
+
+    # 3. Explicit tickers list is NOT filtered by tier policies or overrides
+    explicit_pol_spy = create_autospec(
+        watchlist_policies.get_user_tier_policies,
+        return_value=custom_policies,
+    )
+    monkeypatch.setattr(task_owner, "get_user_tier_policies", explicit_pol_spy)
+    explicit_auto = {
+        **dynamic_auto,
+        "metadata": {
+            "earnings_calendar": {
+                "provider": "google",
+                "calendar_id": "cal-1",
+                "tickers": ["META", "MSFT", "AAPL"],
+            }
+        },
+    }
+    backend_explicit = _MemoryBackend()
+    res_explicit = await task_owner.prepare_company_task_watchlist_input(
+        explicit_auto,
+        workspace_id=home_ws,
+        execution_id="exec-filter-explicit",
+        backend=backend_explicit,
+    )
+    assert res_explicit.status == "ok"
+    explicit_pol_spy.assert_not_awaited()
+    parsed_explicit = yaml.safe_load(backend_explicit.files[res_explicit.input_rel_path])
+    assert [c["ticker"] for c in parsed_explicit["companies"]] == ["META", "MSFT", "AAPL"]
+
+    # 4. Other callers of render_minimal_owner_watchlist_yaml stay unfiltered (all 3 tiers included)
+    unfiltered_yaml = await task_owner.render_minimal_owner_watchlist_yaml(uid)
+    parsed_unfiltered = yaml.safe_load(unfiltered_yaml)
+    assert [c["ticker"] for c in parsed_unfiltered["companies"]] == [
+        "NVDA",
+        "AAPL",
+        "MSFT",
+        "META",
+        "NET",
+    ]
+    explicit_pol_spy.assert_not_awaited()

@@ -18657,7 +18657,7 @@ depends_on_skills: [dalton-conventions]
 在本人私密对话（如 Home 工作区对话）中执行：
 
 1. **查询可用日历**：调用 `dalton_calendar(action="list_calendars", owner_only=True)`，获取本人已连接且拥有 `owner` 权限的 Google / 飞书日历候选列表。如尚未连接或未授予日历写入权限，按 `references/setup-and-troubleshoot.md` 指引前往「设置 → 外部集成」完成授权。
-2. **确认未明确选项**：仅向用户确认尚未给出的选项——目标日历（已连接两个渠道时二选一）、同步名单（明确代码列表或传 `tickers=[]` 动态跟随本人 `dalton_coverage` 覆盖列表）以及运行时间（默认每周六 07:00）。
+2. **确认未明确选项**：仅向用户确认尚未给出的选项——目标日历（已连接两个渠道时二选一）、同步名单（明确代码列表，或传 `tickers=[]` 动态跟随本人覆盖列表中开启「财报日历」的公司——按「设置 → 关注列表 → 档位策略」的财报日历开关与单家公司覆盖决定）以及运行时间（默认每周六 07:00）。
 3. **保存或启停任务**：调用 `dalton_schedule_automation`：
    - 新建、改绑或改名单：`action="upsert"`，传入 `calendar_provider`（`"google"` 或 `"feishu"`，取 `list_calendars` 返回的渠道）、`calendar_id`、`tickers`（更新时省略某项即保留原值），可选 `cron_expression`。
    - 仅改运行时间：`action="upsert", name="dalton-my-earnings-calendar", cron_expression="..."`。
@@ -18729,7 +18729,7 @@ python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_s
 
 ### 步骤 4：生成计划、单次同步日历与落盘
 
-运行 `plan` 生成带绑定信息的同步计划（事件标题、起止时间、时区、受管标记与去重均由后端统一生成）：
+运行 `plan` 生成带绑定信息的同步计划（事件标题、起止时间、时区、受管标记与去重均由后端统一生成；移出本轮名单的公司未来日程会自动加入 `deletes` 并在 `commit` 后清理）：
 
 ```bash
 python3 .agents/skills/dalton-earnings-calendar-sync/scripts/earnings_calendar_sync.py \
