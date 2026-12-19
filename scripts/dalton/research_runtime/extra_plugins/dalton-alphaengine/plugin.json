@@ -14,6 +14,45 @@
           "instruction": "Use `search_library` for sell-side reports and meeting notes (default limit 3; pass explicit limit up to 50), `get_document` with doc_id and offset/max_chars paging to read text, `list_filters` for filter dictionaries, and `transcript(ticker=...)` for earnings call lists. Use `book_institution_meeting(start_time, topic, link, note?, dry_run?, force?)` when the user asks to book or record an institutional meeting, or when an automation extracts meeting details from an invitation. Call with `dry_run=true` first and wait for user confirmation before submitting with `dry_run=false`. Submission automatically verifies the day's booking list; when `confirmed` is `false` or `status` is `unknown`, inspect `list_recording_tasks(params={\"own_reservations_only\": true})` and pass `force=true` only after confirming the booking is missing."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "alphaengine",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_alphaengine"],
+      "research_connector": {
+        "route_id": "alphaengine",
+        "required_any_tools": ["search_library", "get_document", "transcript"]
+      },
+      "data_map": [
+        {
+          "id": "alphaengine",
+          "category": "research",
+          "title": "卖方研报",
+          "rules": "search_library后get_document",
+          "description": "文档、机构/个人会议、录制状态、词典。",
+          "include_in_all": true,
+          "order": 10,
+          "probe": {
+            "operation": "search_library",
+            "args": { "query": "NVDA", "limit": 3 },
+            "window_days": 30
+          }
+        },
+        {
+          "id": "transcript",
+          "category": "research",
+          "title": "业绩会转写",
+          "rules": "all不含,须单调",
+          "description": "财报电话会与回访，清单定位后另读正文，核对管理层原话、指引与Q&A。",
+          "include_in_all": false,
+          "order": 30,
+          "probe": {
+            "operation": "transcript",
+            "args": { "ticker": "NVDA", "limit": 3 },
+            "window_days": 120
+          }
+        }
+      ]
     }
   }
 }

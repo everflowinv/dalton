@@ -14,6 +14,70 @@
           "instruction": "Use `xueqiu`, `employee` (pass allow_paid=True only when explicitly needed for indeed/glassdoor), `last30days`, and `x_timeline` for community sentiment and threads."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "community_sources",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_community"],
+      "research_connector": {
+        "route_id": "community",
+        "required_any_tools": ["xueqiu", "employee", "last30days", "x_timeline"]
+      },
+      "data_map": [
+        {
+          "id": "xueqiu",
+          "category": "community",
+          "title": "雪球讨论",
+          "rules": "posts/post/comments/search/user,pages≤3",
+          "description": "港A股与中概散户及KOL观点。",
+          "include_in_all": false,
+          "order": 150,
+          "probe": {
+            "operation": "xueqiu",
+            "args": { "operation": "posts", "ticker": "00700", "pages": 1 }
+          }
+        },
+        {
+          "id": "employee",
+          "category": "community",
+          "title": "员工评论",
+          "rules": "blind/summary免费;付费须allow_paid=True",
+          "description": "员工侧情绪与组织变化。",
+          "include_in_all": false,
+          "order": 160,
+          "probe": {
+            "operation": "employee",
+            "args": { "operation": "blind", "company": "NVIDIA", "pages": 1 }
+          }
+        },
+        {
+          "id": "last30days",
+          "category": "community",
+          "title": "跨平台社区情绪",
+          "rules": "query+days≤30",
+          "description": "跨平台与StockTwits/Polymarket情绪。",
+          "include_in_all": false,
+          "order": 170,
+          "probe": {
+            "operation": "last30days",
+            "args": { "query": "NVDA", "days": 7, "quick": true },
+            "unprobed_reason": "成本高跳过探测"
+          }
+        },
+        {
+          "id": "x-timeline",
+          "category": "community",
+          "title": "X固定账号时间线",
+          "rules": "tweets/tweet/thread/search,count≤100;与x_search按原帖URL去重",
+          "description": "固定账号建不漏底表；跨账号观点与媒体补充用x_search。",
+          "include_in_all": false,
+          "order": 180,
+          "probe": {
+            "operation": "x_timeline",
+            "args": { "operation": "tweets", "handle": "nvidia", "count": 3 }
+          }
+        }
+      ]
     }
   }
 }

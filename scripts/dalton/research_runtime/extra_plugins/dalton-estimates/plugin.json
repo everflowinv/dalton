@@ -14,6 +14,28 @@
           "instruction": "Use `consensus(ticker=..., params={'shares_bn': ..., 'tax': ...})` to retrieve earnings/revenue estimates, EPS revisions, price targets, and implied_model snapshot."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "estimates",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_estimates"],
+      "research_connector": {
+        "route_id": "estimates",
+        "required_any_tools": ["consensus"]
+      },
+      "data_map": {
+        "id": "estimates",
+        "category": "finance",
+        "title": "一致预期",
+        "rules": "operation=consensus",
+        "description": "营收/EPS等一致预期快照，用于Beat/Miss对比。",
+        "include_in_all": false,
+        "order": 90,
+        "probe": {
+          "operation": "consensus",
+          "args": { "ticker": "NVDA" }
+        }
+      }
     }
   }
 }

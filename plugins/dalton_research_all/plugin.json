@@ -16,6 +16,15 @@
           "instruction": "Use `search(query=..., limit=...)` to screen across all enabled research sources at once (returns `source_status` and `status='partial'` when any enabled source times out or degrades). Use `read(document='<prefix>:<id>')` (or `get_document`) to fetch full text or image metadata; each source is checked against deployment capabilities on every call."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": null,
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_research_all"],
+      "research_connector": {
+        "route_id": "federated",
+        "required_any_tools": ["search", "list", "read", "sales_mail"]
+      }
     }
   }
 }
