@@ -215,13 +215,11 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/dalton/maintenance/admission"),
     ("POST", "/api/v1/dalton/maintenance/admission/probe"),
     # DALTON-HOOK(personal-integrations): a personal connector sign-in's return, bound to
-    # the state its start minted; Feishu's signed event push; the gateway's forward of it
-    # behind X-Service-Token; and the tracker-calendar MCP gate endpoint authenticated by
-    # X-Dalton-Bridge-Token + signed X-Dalton-Caller-Token (no user session credential).
+    # the state its start minted; Feishu's signed event push; and the gateway's forward of it
+    # behind X-Service-Token (no user session credential).
     ("GET", "/api/v1/dalton/integrations/{provider}/callback"),
     ("POST", "/api/v1/dalton/integrations/feishu/events"),
     ("POST", "/api/v1/dalton/integrations/internal/feishu/events"),
-    ("POST", "/api/v1/dalton/mcp/tracker-calendar"),
     # DALTON-HOOK(personal-integrations): internal bridge token-exchange endpoint for market-digest
     # mail ingest, protected by X-Dalton-Bridge-Token + signed mail_exchange_handle (no user session credential).
     ("POST", "/api/v1/dalton/internal/market-digest/mail-token"),

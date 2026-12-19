@@ -2586,7 +2586,7 @@ async def patch_connection_preferences(
     """Atomically merge ONLY the keys in ``patch`` into ``preferences`` via PostgreSQL JSONB ``||``.
 
     Never reads and rewrites unrelated preference keys (so concurrent downgrades of
-    ``tracker_calendar_write_authorized`` or scope-converged flags are never clobbered).
+    ``calendar_write_authorized`` or scope-converged flags are never clobbered).
     Optionally fences the update on ``(oauth_client_id, provider_account_id, auth_epoch)``.
     """
     clauses = [

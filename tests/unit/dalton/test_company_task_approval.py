@@ -286,7 +286,7 @@ async def test_build_create_snapshot_preallocates_uuid_and_sets_action_req_confi
             "action": "create",
             "name": "每日财报追踪",
             "description": "跟踪重点公司财报",
-            "instruction": "使用 dalton-richard-earnings 技能总结财报日程",
+            "instruction": "使用 dalton-richard-coverage-weekly 技能总结覆盖周报",
             "trigger_type": "cron",
             "cron_expression": "0 9 * * 1-5",
             "timezone": "Asia/Shanghai",
@@ -313,7 +313,7 @@ async def test_build_create_snapshot_preallocates_uuid_and_sets_action_req_confi
     assert "每日财报追踪-2" in card["args"]["执行工作区"]
     assert card["args"]["推送目标"] == "feishu:chat:oc_team_1"
     assert card["args"]["观察名单负责人"] == "未绑定（运行时将跳过个人观察名单）"
-    assert card["args"]["执行指令"] == "使用 dalton-richard-earnings 技能总结财报日程"
+    assert card["args"]["执行指令"] == "使用 dalton-richard-coverage-weekly 技能总结覆盖周报"
 
 
 @pytest.mark.asyncio

@@ -92,8 +92,6 @@ FEISHU_MAIL_PROXY_REASON_CODES = frozenset(
         "session_invalid",
         "session_user_mismatch",
         "team_membership_revoked",
-        "tracker_calendar_write_not_allowed",
-        "tracker_calendar_write_owner_only",
         "unexpected_write_scopes",
         "unsupported_integration",
         "unsupported_provider",

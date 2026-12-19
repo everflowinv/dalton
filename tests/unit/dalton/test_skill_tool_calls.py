@@ -55,7 +55,6 @@ AUTOMATION_TURN_SKILL_DIRS: frozenset[str] = frozenset(
         "dalton-market-digest",
         "dalton-podcast-weekly",
         "dalton-richard-coverage-weekly",
-        "dalton-richard-earnings",
         "dalton-tmeet-weekly-minutes",
         "dalton-tob-industry-weekly",
         "dalton-us-weekly-movers",

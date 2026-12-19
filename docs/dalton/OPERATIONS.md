@@ -633,10 +633,10 @@ python3 scripts/dalton/alphaengine_usage_report.py
 
 ## 8. 个人财报日历同步与旧任务切换
 
-财报日历同步以通用技能插件 `dalton-earnings-calendar-sync` 提供，每位在职成员（管理员、内部成员、外部成员）都可在本人私密对话中让研究总监创建属于自己的每周财报日历同步任务（固定任务名 `dalton-my-earnings-calendar`、`scope="personal"`、落在本人 Home 工作区），将指定代码列表或个人覆盖列表的官方财报披露日写入本人拥有（`owner`）的外部日历（开启 `google_calendar` 能力时支持 Google 日历；开启 `feishu_calendar` 能力时支持飞书日历）。完整设计见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1；Everflow 生产旧任务的切换命令与手册见 [EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md)。
+财报日历同步以通用技能插件 `dalton-earnings-calendar-sync` 提供，每位在职成员（管理员、内部成员、外部成员）都可在本人私密对话中让研究总监创建属于自己的每周财报日历同步任务（固定任务名 `dalton-my-earnings-calendar`、`scope="personal"`、落在本人 Home 工作区），将指定代码列表或个人覆盖列表的官方财报披露日写入本人拥有（`owner`）的外部日历（开启 `google_calendar` 能力时支持 Google 日历；开启 `feishu_calendar` 能力时支持飞书日历）。完整设计见 [earnings-calendar-per-user.md](./design/earnings-calendar-per-user.md) §6.1。
 
 - **双形态自包含**：能力由 `src.dalton.capabilities`（`google_calendar`、`feishu_calendar`）统一门控；Everflow 部署与独立核心安装均在主后端与用户沙箱内完成建任务、名单准备与日历同步。
-- **合规与 `gws` 退役节点**：旧 `legacy_gws` 路径按 **2027-01-31** 节点下线（Google 直连 REST 自 **2027-02-01** 起受限）。
+- **合规与 `gws` 退役节点**：宿主机 `gws` 本体与邮件 `legacy_gws` 路径按 **2027-01-31** 节点下线（Google 直连 REST 自 **2027-02-01** 起受限）。
 
 ### 8.1 部署前置检查
 
@@ -656,12 +656,11 @@ python3 scripts/dalton/alphaengine_usage_report.py
    - **在网页断开连接**：系统销毁本地令牌、清理关联私密对话数据，并在 `dalton_integration_purge_ledger` 按 `(user_id, provider)` 写入 `_tracker_context`（含 `tracker_calendar_id` 与 `provider`）及 `tracker_reconcile_needed = TRUE`。远端已建日程保持原状，由成员按需自行清理；成员重新连接并授予写权限后即可恢复同步。
    - **仅在外部账号侧撤权（`needs_reauth`）**：成员在同一设置页点击「重新授权」并授予写权限即可恢复。
 
-### 8.3 Everflow 生产旧任务切换与 `legacy_gws` 退役
+### 8.3 Everflow 生产旧任务切换与旧通道清理
 
-1. **旧任务一次切换（第 4 步）**：按 [EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md) 执行：确认 Home 运行中并跑只读预检 `plan` → 暂停旧任务并排空在途执行 → `apply --confirm`（新建或复用本人 Home 下的个人任务 `dalton-my-earnings-calendar`，停用旧任务，给未来远端事件补写受管标记并保留原事件 ID，经 Home 文件入口拷贝账本并读回核对）→ `verify` 连通核对 → 恢复新任务并观察首跑。首跑开始后不再退回旧任务，有问题沿新任务往前修。首跑通过后进入第 4b 步，删除单属主旧代码与环境变量（`DALTON_TRACKER_CALENDAR_OWNER_ID`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`）。
-2. **下线财报 `legacy_gws` 与归档 `~/.config/gws/`（2027-01-31 前）**：
-   - 确认个人财报同步稳定运行后，在 **2027-01-31** 前移除残余的财报 `legacy_gws` 转发分支与宿主机 `DALTON_GCAL_CALENDAR_ID`。
-   - 宿主机 `~/.config/gws/` 由财报日历旧通道与晨晚报旧邮件通道共用；待两条通道全部退出 `legacy_gws*` 且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，统一归档并移除 `~/.config/gws/`。
+1. **旧任务与旧通道清理**：Everflow 生产旧任务已于 2026-12-18 完成切换至个人任务 `dalton-my-earnings-calendar`，单属主旧代码、旧技能、旧环境变量、后端转发入口、研究宿主 `gcal` 与日历探针已全部移除。
+2. **宿主机 `~/.config/gws/` 归档（待邮件通道完成切流后）**：
+   - 宿主机 `~/.config/gws/` 当前仅服务晨晚报旧邮件通道（`DALTON_MAIL_INGEST_BACKEND=legacy_gws*`）；待邮件通道退出 `legacy_gws*` 且 `state/research-images/queue/*.json` 中 `kind == "gmail"` 待处理队列清零后，统一归档并移除 `~/.config/gws/`。
 
 ## 9. 飞书邮件切流
 

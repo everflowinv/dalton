@@ -372,15 +372,6 @@ def build_route_probe_spec(
     if rid == "tmeet":
         # Login state only. A search probe is not an operation this route accepts.
         return "research", {"route": "tmeet", "operation": "auth_status"}
-    if rid == "gcal":
-        # Read-only health_check probe for contract checks. The health loop leaves gcal unprobed.
-        return (
-            "research",
-            {
-                "route": "gcal",
-                "operation": "health_check",
-            },
-        )
     if rid == "discord-history":
         # Valid short read for contract checks. The health loop does not call it.
         return (
@@ -428,7 +419,6 @@ BATCH4_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
         "alphaengine",
         "transcript",
         "tmeet",
-        "gcal",
         "estimates",
         "cn-hk",
         "market-regime",
@@ -456,7 +446,7 @@ def resolve_research_host_probe_call(
         return "alphaengine", (op_name or "search_library"), no_route_op
     if rid == "transcript":
         return "alphaengine", "transcript", no_route_op
-    if rid in ("tmeet", "gcal"):
+    if rid == "tmeet":
         return "office", rid, no_route
     if rid == "estimates":
         return "estimates", (op_name or "consensus"), no_route_op
@@ -1002,23 +992,6 @@ async def _execute_probes(
                 }
 
             tasks.append(asyncio.create_task(_unprobed_last30days()))
-            continue
-
-        if rid == "gcal":
-            async def _unprobed_gcal(
-                r_id: str = rid, r_cat: str = cat
-            ) -> dict[str, Any]:
-                return {
-                    "source_id": r_id,
-                    "category": r_cat,
-                    "status": "unprobed",
-                    "latency_ms": 0,
-                    "latest_date": None,
-                    "error_type": "私有日历不探测",
-                    "detail": {"reason": "私有日历不探测"},
-                }
-
-            tasks.append(asyncio.create_task(_unprobed_gcal()))
             continue
 
         if rid == "discord-history":

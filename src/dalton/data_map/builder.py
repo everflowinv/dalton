@@ -189,7 +189,6 @@ def _capabilities_satisfied(
 
 _ROUTE_ID_TO_SOURCE_ID: dict[str, str] = {
     "tmeet": "office",
-    "gcal": "office",
     "transcript": "alphaengine",
     "cn-hk": "cnhk",
     "xueqiu": "community",
@@ -699,7 +698,6 @@ def _build_data_map_lines(
             "alphaengine": "dalton_alphaengine",
             "transcript": "dalton_alphaengine",
             "tmeet": "dalton_office",
-            "gcal": "dalton_office",
             "estimates": "dalton_estimates",
             "cn-hk": "dalton_cnhk",
             "market-regime": "dalton_market_regime",

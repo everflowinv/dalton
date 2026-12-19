@@ -86,7 +86,6 @@ EXPLICIT_PROPRIETARY_SKILLS: frozenset[str] = frozenset(
         "dalton-tmeet-weekly-minutes",
         "dalton-ai-app-weekly-monitor",
         "dalton-ai-chain-daily",
-        "dalton-richard-earnings",
         "dalton-richard-coverage-weekly",
         "dalton-13f-tracker",
         "dalton-wiki-auto-ingest",
@@ -156,7 +155,7 @@ class TestSkillCapabilityInterceptionAndPrune:
             for p in dalton_reg_mod.DALTON_SKILLS_DIR.iterdir()
             if p.is_dir() and not p.name.startswith(".")
         }
-        assert len(disk_skills) == 63
+        assert len(disk_skills) == 62
         assert set(dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.keys()) == disk_skills
 
         for name, req in dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.items():
@@ -467,13 +466,13 @@ class TestSkillCapabilityInterceptionAndPrune:
         exclusions = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(exclusions)
         assert dalton_reg_mod.RELEASE_TRIMMED_FILE == repo_root / exclusions.TRIMMED_SKILLS_FILE
-        assert "dalton-richard-earnings" in exclusions.trimmed_skill_names()
+        assert "dalton-richard-coverage-weekly" in exclusions.trimmed_skill_names()
 
         _clean_env(monkeypatch, app_env="core")
         monkeypatch.setattr(
-            dalton_reg_mod, "_RELEASE_TRIMMED_SKILLS", frozenset({"dalton-richard-earnings"})
+            dalton_reg_mod, "_RELEASE_TRIMMED_SKILLS", frozenset({"dalton-richard-coverage-weekly"})
         )
-        assert "dalton-richard-earnings" in dalton_reg_mod.disabled_dalton_skills()
+        assert "dalton-richard-coverage-weekly" in dalton_reg_mod.disabled_dalton_skills()
 
     def test_workspace_link_drops_and_never_relinks_release_trimmed_skills(
         self,
@@ -491,16 +490,16 @@ class TestSkillCapabilityInterceptionAndPrune:
 
         user_base = tmp_path / ".agents" / "skills"
         ws_base = tmp_path / "ws-a" / ".agents" / "skills"
-        for name in ("dalton-conventions", "dalton-richard-earnings"):
+        for name in ("dalton-conventions", "dalton-richard-coverage-weekly"):
             (user_base / name).mkdir(parents=True)
             (user_base / name / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
-        for name in ("dalton-richard-earnings", "x-api", "my-custom-skill"):
+        for name in ("dalton-richard-coverage-weekly", "x-api", "my-custom-skill"):
             (ws_base / name).mkdir(parents=True)
             (ws_base / name / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
         lock_payload = {
             "version": 1,
             "skills": {
-                "dalton-richard-earnings": {"owner": "platform", "sourceType": "platform"},
+                "dalton-richard-coverage-weekly": {"owner": "platform", "sourceType": "platform"},
                 "x-api": {"owner": "platform", "sourceType": "platform"},
                 "my-custom-skill": {"owner": "user", "sourceType": "agent"},
             },
@@ -517,7 +516,7 @@ class TestSkillCapabilityInterceptionAndPrune:
             "userBase": str(user_base),
             "targetPrefix": "../../../.agents/skills",
             "disabled": [],
-            "disabledManaged": ["dalton-richard-earnings"],
+            "disabledManaged": ["dalton-richard-coverage-weekly"],
             "own": [],
         }
         rendered_script = skill_sync_mod._SCRIPT.replace(
@@ -534,9 +533,9 @@ class TestSkillCapabilityInterceptionAndPrune:
         assert proc.returncode == 0, f"skill_sync failed: {proc.stderr}\n{proc.stdout}"
         out = _json.loads(proc.stdout.strip().splitlines()[-1])
         assert out["status"] == "ok"
-        assert out["unpinned"] == ["dalton-richard-earnings"]
-        assert "dalton-richard-earnings" not in out["linked"]
-        assert not _os.path.lexists(ws_base / "dalton-richard-earnings")
+        assert out["unpinned"] == ["dalton-richard-coverage-weekly"]
+        assert "dalton-richard-coverage-weekly" not in out["linked"]
+        assert not _os.path.lexists(ws_base / "dalton-richard-coverage-weekly")
         assert (ws_base / "dalton-conventions").is_symlink()
         assert (ws_base / "x-api" / "SKILL.md").is_file()
         assert not (ws_base / "x-api").is_symlink()
@@ -767,7 +766,7 @@ class TestDataMapD046AndFiltering:
         assert "treasury" not in partial_routes
         assert "guidepoint" not in partial_routes
         assert "funda-ai" not in partial_routes
-        assert "gcal" not in partial_routes
+        assert "tmeet" not in partial_routes
 
         # Explicit capabilities override capability gating while global Core profile still governs core_section2.
         explicit_core_routes = [

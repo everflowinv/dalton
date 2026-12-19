@@ -42,7 +42,6 @@ _FORMER_EXACT_SKILL_TO_PROFILE = {
     "dalton-ai-app-weekly-monitor": "ai-app-weekly",
     "dalton-ai-chain-daily": "ai-chain-daily",
     "dalton-earnings-calendar-sync": "earnings-calendar-sync",
-    "dalton-richard-earnings": "richard-earnings",
     "dalton-richard-coverage-weekly": "richard-coverage-weekly",
     "dalton-wiki-auto-ingest": "wiki-auto-ingest",
     "dalton-podcast-weekly": "podcast-weekly",
@@ -57,12 +56,10 @@ _FORMER_STATIC_REPORT_PROFILES = {
 _FORMER_OWNER_WATCHLIST_REPORT_PROFILES = {
     "earnings-calendar-sync",
     "richard-coverage-weekly",
-    "richard-earnings",
 }
 _FORMER_OWNER_WATCHLIST_SKILLS = {
     "dalton-earnings-calendar-sync",
     "dalton-richard-coverage-weekly",
-    "dalton-richard-earnings",
 }
 
 _AUTO_UUID = "11111111-2222-3333-4444-555555555555"
@@ -293,17 +290,17 @@ def test_core_package_rejects_profile_of_stripped_skill(
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     skills_dir = tmp_path / "skills"
     shutil.copytree(dalton_registry.DALTON_SKILLS_DIR, skills_dir)
-    shutil.rmtree(skills_dir / "dalton-richard-earnings")
+    shutil.rmtree(skills_dir / "dalton-richard-coverage-weekly")
     monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
 
-    assert "richard-earnings" not in REPORT_PROFILES
+    assert "richard-coverage-weekly" not in REPORT_PROFILES
     assert "ai-finance-daily" in REPORT_PROFILES
 
 
 def test_owner_watchlist_follows_declaration() -> None:
     base = {"scope": "company", "user_id": "company"}
     assert task_owner.automation_uses_owner_watchlist(
-        {**base, "metadata": {"report_profile": {"profile": "richard-earnings"}}}
+        {**base, "metadata": {"report_profile": {"profile": "earnings-calendar-sync"}}}
     )
     assert task_owner.automation_uses_owner_watchlist(
         {**base, "metadata": {}, "instruction": "run dalton-richard-coverage-weekly"}
@@ -335,7 +332,6 @@ _FORMER_APP_LABELS = {
     "ai-app-weekly": ("AI 应用周报", "AI Apps Weekly"),
     "ai-chain-daily": ("AI 产业链日报", "AI Supply Chain Daily"),
     "earnings-calendar-sync": ("个人财报日历同步", "Personal Earnings Calendar Sync"),
-    "richard-earnings": ("财报日程周报", "Earnings Calendar Weekly"),
     "richard-coverage-weekly": ("重点覆盖周报", "Core Coverage Weekly"),
     "wiki-auto-ingest": ("知识库入库日报", "Wiki Auto-Ingest Daily"),
     "podcast-weekly": ("播客周报", "Podcast Weekly"),

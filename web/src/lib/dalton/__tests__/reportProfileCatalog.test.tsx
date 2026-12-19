@@ -53,7 +53,7 @@ describe('report profile catalog', () => {
       'ai-finance-daily',
       'daily-filing-alert',
       'richard-coverage-weekly',
-      'richard-earnings',
+      'earnings-calendar-sync',
     ]);
     expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI + 金融日报');
     expect(formatReportProfileLabel('general-card-report')).toBe('通用卡片报告');
@@ -77,7 +77,7 @@ describe('report profile catalog', () => {
         scope: 'company',
         name: 'x',
         instruction: 'run',
-        metadata: { report_profile: { profile: 'richard-earnings' } },
+        metadata: { report_profile: { profile: 'earnings-calendar-sync' } },
       }),
     ).toBe(true);
   });

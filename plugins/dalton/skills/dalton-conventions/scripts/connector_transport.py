@@ -35,7 +35,6 @@ ROUTE_TO_DEDICATED_SERVER: dict[str, str] = {
     "alphaengine": "dalton_alphaengine",
     "transcript": "dalton_alphaengine",
     "tmeet": "dalton_office",
-    "gcal": "dalton_office",
     "estimates": "dalton_estimates",
     "cn-hk": "dalton_cnhk",
     "market-regime": "dalton_market_regime",
@@ -128,7 +127,6 @@ MIGRATED_RESEARCH_CONNECTORS: dict[str, str] = {
     "alphaengine": "dalton_alphaengine",
     "transcript": "dalton_alphaengine",
     "tmeet": "dalton_office",
-    "gcal": "dalton_office",
     "discord-history": "dalton_discord_history",
 }
 
@@ -593,7 +591,7 @@ def _prepare_research_dedicated_args(
         tool_name = "sales_mail"
     elif route == "transcript":
         tool_name = "transcript"
-    elif route in ("tmeet", "gcal"):
+    elif route == "tmeet":
         tool_name = route
     elif route == "discord-history":
         tool_name = "research"
@@ -612,7 +610,7 @@ def _prepare_research_dedicated_args(
             call_args[key] = value
         return server_name, tool_name, call_args
 
-    if route in ("tmeet", "gcal"):
+    if route == "tmeet":
         call_args = {"operation": operation} if operation else {}
         for key, value in arguments.items():
             if key in ("route", "operation") or value is None:
@@ -959,7 +957,7 @@ def call_office_route(
     timeout: int = 120,
     config_path: str | None = None,
 ) -> dict[str, Any]:
-    """Invoke `tmeet` or `gcal` on `dalton_office`."""
+    """Invoke `tmeet` on `dalton_office`."""
     return call_research_route(
         route,
         operation,

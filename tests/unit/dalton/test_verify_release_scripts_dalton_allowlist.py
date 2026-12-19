@@ -126,7 +126,6 @@ def test_trimmed_skills_come_from_skill_declarations() -> None:
         "dalton-market-digest",
         "dalton-podcast-weekly",
         "dalton-richard-coverage-weekly",
-        "dalton-richard-earnings",
         "dalton-tmeet-weekly-minutes",
         "dalton-tob-industry-weekly",
     )
@@ -146,7 +145,7 @@ def test_core_source_scan_finds_everflow_skill_names(tmp_path: Path) -> None:
     assert checker.check_core_release_package(repo_root=REPO_ROOT).core_source_skill_name_hits == []
 
     (tmp_path / "src/harness").mkdir(parents=True)
-    (tmp_path / "src/harness/x.py").write_text('NAME = "dalton-richard-earnings"\n', encoding="utf-8")
+    (tmp_path / "src/harness/x.py").write_text('NAME = "dalton-richard-coverage-weekly"\n', encoding="utf-8")
     (tmp_path / "web/src/__tests__").mkdir(parents=True)
     (tmp_path / "web/src/__tests__/a.test.ts").write_text("'mark-weekly-newenergy'\n", encoding="utf-8")
     hits = checker.check_core_release_package(repo_root=tmp_path).core_source_skill_name_hits

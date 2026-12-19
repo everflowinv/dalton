@@ -10,7 +10,7 @@ Covers all five Step 1 acceptance groups plus Round 2 hardening:
   (c) Short-observation gating (`boot_id` + counter maps + `draining == False` before timing),
       restart delta + >300s gap deduction, real bridge counters, public stdio source sampling
       (`dalton_sec`, `dalton_macro`), and Guidepoint persisted refresh counters
-  (d) `gcal` host internal routes (`/internal/tracker-calendar/*`) cutover & admin isolation,
+  (d) host admin route isolation (`/admin/alphaengine/prepare-handoff`),
       `legacy_gws` bidirectional event cleanup (cutover & rollback) with legacy markers/contracts
   (e) Guidepoint non-search `unsupported_operation`, Xueqiu 5-op CLI parity, community
       env filtering & token redaction in responses/logs, single-deadline timeouts & process-group
@@ -45,7 +45,6 @@ from src.dalton.capabilities import (
     is_mcp_server_enabled_by_capability,
 )
 from src.dalton.data_map import health as data_map_health_mod
-from src.dalton.integrations import tracker_calendar as tracker_cal_mod
 from src.dalton.profile import DeploymentProfile
 from src.dalton.research_host.app import ResearchHostConfig, create_app
 from src.dalton.research_host.auth import CURRENT_CALLER_HEADERS
@@ -67,7 +66,6 @@ from host_connectors.community import CommunityConnector  # noqa: E402
 from host_connectors.estimates import EstimatesConnector  # noqa: E402
 from host_connectors.guidepoint import GuidepointConnector, GuidepointTokenManager  # noqa: E402
 from host_connectors.market_regime import MarketRegimeConnector  # noqa: E402
-from host_connectors.office import OfficeConnector  # noqa: E402
 
 
 
@@ -101,8 +99,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_OPS_CONTROLLED_PROBE",
             "DALTON_PUBLIC_STDIO_METRICS_FILE",
             "CHANNEL_GATEWAY_URL",
-            "DALTON_GCAL_CALENDAR_ID",
-            "DALTON_GCAL_BACKEND",
             "DALTON_RESEARCH_HOST_EXTRA_MODULES",
             "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH",
         ):
@@ -414,11 +410,11 @@ async def test_group_c_public_stdio_probes_and_trace_outcomes(
 
 
 # ---------------------------------------------------------------------------
-# (d) gcal Internal Routes & Bidirectional legacy_gws Event Cleanup
+# (d) Host Admin Route Isolation
 # ---------------------------------------------------------------------------
 
 
-def test_group_d_gcal_internal_routes_admin_isolation_and_capability_gate(
+def test_group_d_host_admin_route_isolation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -431,22 +427,7 @@ def test_group_d_gcal_internal_routes_admin_isolation_and_capability_gate(
     app = _make_host_app(tmp_path)
     client = TestClient(app)
 
-    # 1. MCP token rejected on /internal/tracker-calendar/runtime-info
-    resp_mcp = client.get(
-        "/internal/tracker-calendar/runtime-info",
-        headers={"Authorization": "Bearer host-mcp-secret"},
-    )
-    assert resp_mcp.status_code in (401, 403)
-
-    # 2. Admin token succeeds when FUND_AUTOMATIONS is ON
-    resp_admin = client.get(
-        "/internal/tracker-calendar/runtime-info",
-        headers={"Authorization": "Bearer host-admin-secret"},
-    )
-    assert resp_admin.status_code == 200
-    assert resp_admin.json()["ok"] is True
-
-    # 3. /admin/alphaengine/prepare-handoff rejects MCP token and accepts admin token
+    # /admin/alphaengine/prepare-handoff rejects MCP token and accepts admin token
     resp_ae_mcp = client.get(
         "/admin/alphaengine/prepare-handoff",
         headers={"Authorization": "Bearer host-mcp-secret"},
@@ -458,54 +439,6 @@ def test_group_d_gcal_internal_routes_admin_isolation_and_capability_gate(
     )
     assert resp_ae_admin.status_code == 200
     assert resp_ae_admin.json()["ok"] is True
-
-    # 4. Disabling FUND_AUTOMATIONS blocks /internal/tracker-calendar/* with 403
-    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
-    app_off = _make_host_app(tmp_path)
-    client_off = TestClient(app_off)
-    resp_off = client_off.get(
-        "/internal/tracker-calendar/runtime-info",
-        headers={"Authorization": "Bearer host-admin-secret"},
-    )
-    assert resp_off.status_code in (403, 404)
-
-
-@pytest.mark.asyncio
-async def test_group_d_tracker_calendar_backend_callback_routing_and_rollback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _clean_env(monkeypatch, app_env="dalton")
-    monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
-    monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "host-admin-tok")
-
-    called: list[tuple[str, str]] = []
-
-    async def _post_stub(url: str, **kwargs: Any) -> Any:
-        headers = kwargs.get("headers") or {}
-        called.append((url, str(headers.get("Authorization") or "")))
-        return _make_httpx_response_double(200, {"ok": True, "payload": {"ok": True, "data": {"events": []}}})
-
-    client_double = _make_httpx_async_client_double(_post_stub)
-
-    payload_b4, _ = await tracker_cal_mod.execute_tracker_calendar_legacy_gws(
-        operation="list_events", arguments={}, http_client=client_double
-    )
-    assert payload_b4["ok"] is True
-    assert called[-1][0].startswith("http://127.0.0.1:8951/internal/tracker-calendar/legacy-gws")
-    assert called[-1][1] == "Bearer host-admin-tok"
-
-    # Unconfigured DALTON_RESEARCH_HOST_URL fails closed (never falls back to legacy :8960)
-    monkeypatch.delenv("DALTON_RESEARCH_HOST_URL", raising=False)
-    monkeypatch.delenv("DALTON_RESEARCH_HOST_BASE_URL", raising=False)
-    called.clear()
-    payload_unconf, _ = await tracker_cal_mod.execute_tracker_calendar_legacy_gws(
-        operation="list_events", arguments={}, http_client=client_double
-    )
-    assert payload_unconf["ok"] is False
-    assert payload_unconf["error_code"] == "bridge_not_configured"
-    assert "DALTON_RESEARCH_HOST_URL" in payload_unconf["error"]
-    assert called == []
 
 
 @pytest.mark.asyncio
@@ -691,44 +624,14 @@ async def test_item10_single_deadline_and_real_subprocess_group_reap_before_infl
             with pytest.raises(ProcessLookupError):
                 os.kill(pid, 0)
 
-    # 3. Multi-step OfficeConnector._gcal_delete shares a single deadline across get + delete
-    gcal_timeouts: list[float] = []
-
-    async def _gws_proto(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
+    # 3. EstimatesConnector & CnHkConnector honor X-Dalton-Request-Timeout-Ms and zero inflight after exec
+    async def _runner_proto(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
         raise NotImplementedError
 
-    gws_double = create_autospec(_gws_proto)
-
-    async def _gws_se(argv: list[str], timeout_s: float) -> tuple[int, bytes, bytes]:
-        gcal_timeouts.append(timeout_s)
-        if argv[3] == "get":
-            await asyncio.sleep(0.12)
-            return 0, json.dumps({
-                "id": "ev_12345",
-                "summary": "NVIDIA (NVDA) Earnings — Q3 FY26",
-                "description": "Created by Dalton earnings tracker",
-            }).encode("utf-8"), b""
-        return 0, b"", b""
-
-    gws_double.side_effect = _gws_se
-    office = OfficeConnector(
-        data_root=tmp_path,
-        gws_runner=gws_double,
-        environ={"DALTON_GCAL_CALENDAR_ID": "cal-1", "DALTON_GCAL_BACKEND": "legacy_gws"},
-    )
-    res_del = await office.call_tool(
-        "gcal",
-        {"operation": "delete_event", "event_id": "ev_12345", "timeout": 0.30},
-        active_caps=frozenset({CapabilityId.FUND_AUTOMATIONS}),
-    )
-    assert res_del["ok"] is True
-    assert len(gcal_timeouts) == 2 and gcal_timeouts[1] < gcal_timeouts[0] - 0.08
-
-    # 4. EstimatesConnector & CnHkConnector honor X-Dalton-Request-Timeout-Ms and zero inflight after exec
-    est_runner = create_autospec(_gws_proto)
+    est_runner = create_autospec(_runner_proto)
     est_runner.return_value = (0, json.dumps({"ok": True, "ticker": "NVDA", "eps": 4.2}).encode("utf-8"), b"")
     est_conn = EstimatesConnector(code_root=tmp_path, runner=est_runner)
-    cnhk_runner = create_autospec(_gws_proto)
+    cnhk_runner = create_autospec(_runner_proto)
     cnhk_runner.return_value = (0, json.dumps({"ok": True, "rows": []}).encode("utf-8"), b"")
     cnhk_conn = CnHkConnector(code_root=tmp_path, runner=cnhk_runner)
     hdr_tok = CURRENT_CALLER_HEADERS.set({"x-dalton-request-timeout-ms": "2500"})

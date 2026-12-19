@@ -2497,8 +2497,6 @@ async def _run_local_purge_body(
                 )
                 tracker_reconcile_needed = True
         else:
-            from src.dalton.settings import get_tracker_calendar_owner_id
-
             ctx_raw = (ledger.purged_max_turn_by_thread or {}).get(TRACKER_CONTEXT_LEDGER_KEY)
             ctx_provider = (
                 str(ctx_raw.get("provider") or "").strip().lower()
@@ -2511,14 +2509,7 @@ async def _run_local_purge_body(
                 and ledger.service in ("calendar", None)
                 and (not ctx_provider or ctx_provider == ledger.provider)
             )
-            configured_owner = get_tracker_calendar_owner_id() or ""
-            is_legacy_owner_google = bool(
-                configured_owner
-                and ledger.user_id == configured_owner
-                and ledger.provider == "google"
-                and ledger.service in ("calendar", None)
-            )
-            if has_bound_tracker_ctx or is_legacy_owner_google:
+            if has_bound_tracker_ctx:
                 tracker_reconcile_needed = True
         report.tracker_reconcile_needed = tracker_reconcile_needed
 

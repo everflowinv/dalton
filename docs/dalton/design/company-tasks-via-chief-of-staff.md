@@ -70,7 +70,7 @@
 | `reasoning_effort` | `str \| None = None` | 推理强度档位（`ReasoningLevel`：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`，`src/llms/reasoning.py:25`）；`update` 传 `""` / `"default"` / `"clear"`（对齐 `director_tools.py:1693-1697`）映射为 `effort_set=True, raw_effort=None` 交由 `_reconcile_reasoning_effort`（`src/server/services/automations/lifecycle.py:451, 540-542`）清空覆盖。 |
 | `notify_enabled` | `bool \| None = None` | 行级完成推送开关；`create` 默认 `True`，`update` 可选。 |
 | `notify_routes` | `list[str] \| None = None` | 行级完成推送目标列表（如 `feishu:chat:oc_*`、`feishu:user:ou_*`、`discord:channel:*`、`discord:user:*`、`weixin:user:*`），最多 20 个，传 `[]` 清空；具备 `CapabilityId.CHANNEL_GATEWAY` 时启用，校验规则与网页端 `update_company_automation_notify`（`company_automations.py:1063-1082`）完全一致。 |
-| `watchlist_owner_user_id` | `str \| None = None` | 个人观察名单负责人 `user_id`（供 `richard-coverage-weekly` / `richard-earnings` 技能读取指定成员覆盖池），`update` 传 `""` 清空。 |
+| `watchlist_owner_user_id` | `str \| None = None` | 个人观察名单负责人 `user_id`（供 `richard-coverage-weekly` 技能读取指定成员覆盖池），`update` 传 `""` 清空。 |
 | `workspace_id` | `str \| None = None` | `create` 可选指定归属 `COMPANY_SYSTEM_USER_ID` 的独立工作区 UUID；省略时预检自动派生 ≤80 字符工作区名并在落库时同事务创建公司专属工作区。 |
 
 ### 3.3 工具说明（Prompt Surface）

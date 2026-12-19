@@ -28,9 +28,9 @@ export const EVERFLOW_REPORT_PROFILE_CATALOG: ReportProfileCatalog = {
       radar: 'owner_watchlist',
     },
     {
-      profile: 'richard-earnings',
-      skill: 'dalton-richard-earnings',
-      label: { 'zh-CN': '财报日程周报', 'en-US': 'Earnings Calendar Weekly' },
+      profile: 'earnings-calendar-sync',
+      skill: 'dalton-earnings-calendar-sync',
+      label: { 'zh-CN': '个人财报日历同步', 'en-US': 'Personal Earnings Calendar Sync' },
       radar: 'owner_watchlist',
     },
   ],
@@ -38,6 +38,6 @@ export const EVERFLOW_REPORT_PROFILE_CATALOG: ReportProfileCatalog = {
     { skill: 'dalton-ai-app-weekly-monitor', radar: 'industry_weekly' },
     { skill: 'dalton-bdc-analyst', radar: 'industry_weekly' },
     { skill: 'dalton-richard-coverage-weekly', radar: 'owner_watchlist' },
-    { skill: 'dalton-richard-earnings', radar: 'owner_watchlist' },
+    { skill: 'dalton-earnings-calendar-sync', radar: 'owner_watchlist' },
   ],
 };

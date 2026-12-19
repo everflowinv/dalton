@@ -24,7 +24,7 @@ Dalton 靠**双形态配置叠加 + 能力注册表 + 目录隔离 + Hook 标记
 
 ### 2.1 应用入口、认证权限与部署配置
 
-- `src/dalton/app/`：后端装配入口。`dalton_router`（`src/dalton/app/__init__.py`）聚合知识、发布、覆盖、预算、监控、自动化、关注列表、个人集成、渠道、语音转写、文件下载、公开配置（`GET /api/v1/dalton/public-config`）、分享链接元数据（`public_og.py`）和健康路由，由 `src/server/app/setup.py` 导入挂到 FastAPI 主应用。另有 `internal_llm_router.py`、`internal_usage_router.py`、`internal_model_availability_router.py`、`tracker_calendar_router.py` 等内部路由。
+- `src/dalton/app/`：后端装配入口。`dalton_router`（`src/dalton/app/__init__.py`）聚合知识、发布、覆盖、预算、监控、自动化、关注列表、个人集成、渠道、语音转写、文件下载、公开配置（`GET /api/v1/dalton/public-config`）、分享链接元数据（`public_og.py`）和健康路由，由 `src/server/app/setup.py` 导入挂到 FastAPI 主应用。另有 `internal_llm_router.py`、`internal_usage_router.py`、`internal_model_availability_router.py` 等内部路由。
 - `src/dalton/profile.py` & `src/dalton/capabilities.py` & `src/dalton/settings.py` & `src/dalton/settings_registry.yaml`：部署形态、能力开关、配置读取（合并 `dalton.yaml` / `dalton.core.yaml`）以及用户可调设置与写入路由登记表。
 - `src/dalton/auth/` & `src/dalton/access_tiers.py` & `src/dalton/invites.py` & `src/dalton/sharing.py`：由原单文件拆分为完整认证包（`dispatch.py`、`tokens.py`、`sessions.py`、`passwords.py`、`bootstrap.py`、`roles.py`、`local_router.py`、`cli.py`）。统一支持 `DALTON_AUTH_MODE=supabase`（Everflow 生产）与 `DALTON_AUTH_MODE=local`（独立核心默认，含首位管理员自举、三档单事务邀请与数据库会话撤销复查）；认证顺序固定为服务令牌 → Dalton 认证 → 仅非 Dalton 认证时回落上游所有者判断。成员三档权限（`admin` / `internal` / `external`）与登录名册统一从数据库读取（`dalton_user_roles`、`dalton_members`），管理页支持在线改档，旧环境变量名册已退役。
 - `src/dalton/credentials.py` & `src/dalton/deployment_credentials/`：
@@ -93,7 +93,7 @@ FastAPI backend（Everflow 监听 127.0.0.1:8000；核心安装监听容器内 :
                                  │   sales-notes、tmtb、funda-ai、bbg、estimates、cnhk、
                                  │   market-regime、community、office
                                  ├── 后端管理入口：/admin/health、/admin/drain、/admin/sources、/ingest/*、
-                                 │                /internal/market-digest/*、/internal/ai-finance/*、/internal/tracker-calendar/*
+                                 │                /internal/market-digest/*、/internal/ai-finance/*
                                  └── 扩展插件（DALTON_EXTRA_PLUGINS_DIR）：dalton-wechat-mp、dalton-mcp-gateway
 ```
 

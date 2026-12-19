@@ -1,8 +1,9 @@
 # 财报日历按人同步设计文档（定稿）
 
-> **状态**：设计定稿（2026-12-17，落实全部 lead 裁定）  
+> **状态**：本设计已于 2026-12-18 全部实施：旧任务已停用，单属主代码、旧技能 `dalton-richard-earnings`、日历 `legacy_gws` 路径与日历探针已移除；下文各步骤为设计与实施记录。
+
 > **适用形态**：同一套代码同时服务 Everflow 生产（`DALTON_PROFILE=everflow`）与独立核心安装（`DALTON_PROFILE=core`）；能力门控统一走 `src.dalton.capabilities`（`personal_integration_capability(provider, "calendar")`）。  
-> **关联文档**：[google-workspace-official.md](../features/google-workspace-official.md)、[OPERATIONS.md](../OPERATIONS.md) §8、[EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md](../../../scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md)
+> **关联文档**：[google-workspace-official.md](../features/google-workspace-official.md)、[OPERATIONS.md](../OPERATIONS.md) §8
 
 ---
 
@@ -18,7 +19,7 @@
 | **双日历所有权** | Google（REST `calendarList.list` `accessRole == "owner"`）与飞书（Calendar v4 `GET /open-apis/calendar/v4/calendars` `role == "owner"`）二选一；选单与每次写前双端核验本人为 `owner`。 |
 | **单一受控动作** | 复用已有 `dalton_calendar`，仅向自动任务开放单一动作 `earnings_sync`（省略 `plan` 做连通与授权检查），执行校验复用 `lock_report_execution` 返回列与 `check_execution_identity`（严格 `status == "running"`）。 |
 | **事件与账本隔离** | 受管正文携带 `automation_id`，新增/去重/改期/删除均锁本任务；`plan` 携带生成时绑定供写前比对；账本按 `state/earnings-calendar-sync/<automation_id>/` 隔离，首轮在本人 Home 自动初始化。 |
-| **切流与去人名** | 前 3 步增量合入，Richard 现有任务持续运行；第 4 步一次完成停旧、原地补标、迁账本、持久化更新（含 `scope="personal"`）、清理单属主代码及全部调用方；`gws` 本体按 2027-01-31 退役。 |
+| **切流与去人名** | 已于 2026-12-18 完成全部 4 步实施：停用旧任务、原地补标、迁账本并切入个人任务 `dalton-my-earnings-calendar`（`scope="personal"`），单属主代码、旧技能与日历 `legacy_gws` 路径均已移除；`gws` 本体随邮件通道按 2027-01-31 退役。 |
 
 ---
 
@@ -26,7 +27,7 @@
 
 ### 1.1 现有链路与基础能力
 
-1. **参考实现**：`plugins/dalton/skills/dalton-richard-earnings/SKILL.md:1-10` 与 `scripts/richard_earnings.py:1-1558` 每周六运行，状态位于 `state/richard-earnings/`，旧写入经 `dalton_office.gcal` → 研究宿主 `scripts/dalton/research_runtime/host_connectors/office.py:962-1061` → `src/dalton/app/tracker_calendar_router.py:134-246` → `src/dalton/integrations/tracker_calendar.py:240-1032`。
+1. **历史背景**：2026-12-18 已切换到每人独立财报任务（`dalton-earnings-calendar-sync`），原单属主旧技能、后端转发路由与研究宿主 `gcal` 路径已全部移除。
 2. **个人双日历与底座**：
    - Google 官方客户端在 `src/dalton/integrations/google_calendar.py`（每周同步与日历列表用 Calendar REST v3；对话里手动改日历用官方 MCP 加确认卡）；
    - 飞书日历客户端在 `src/dalton/integrations/feishu_calendar.py`（`:504-537` 列日历返回 `role`，`:539-780` 事件读写，`:1041-1143` 统一写执行器 `execute_feishu_calendar_write`）；
@@ -44,10 +45,10 @@
 | 集成路由 | `src/dalton/app/integrations_router.py:107-108, 380, 480, 499-503, 720-732` | 第 2 步开放全体成员个人日历写权限与 owner 过滤；第 4 步随删除函数同步清理全部导入与单属主分支。 |
 | 兄弟行刷新与断开清理 | `src/dalton/services/user_integrations_lifecycle.py:330-337, 689, 1011, 1525`、`src/dalton/services/integration_data_purge.py:2499-2508` | 第 2 步兄弟行仅按 `granted_scopes` 收敛；断开按 `(user_id, provider)` 记录 `_tracker_context` 并保留 `tracker_calendar_id` 键（同步兼容既有手册与 `user_integrations.py:238`）。 |
 | 财报执行与路由 | `src/dalton/integrations/tracker_calendar.py:240-1032`、`src/dalton/app/tracker_calendar_router.py:32, 55, 166-225` | 协议下沉至 `google_calendar.py` 与 `feishu_calendar.py`；第 4 步删除单属主旧路径、`authorize_tracker_calendar_execution` 与 `DALTON_GCAL_CALENDAR_ID` 兜底。 |
-| 研究宿主转发 | `scripts/dalton/research_runtime/host_connectors/office.py:401-415, 962-1061` | 按人同步直连 `dalton_calendar`；第 4 步删除已无调用方的 `official_mcp` 转发，`legacy_gws` 保留至 2027-01-31。 |
+| 研究宿主转发 | `scripts/dalton/research_runtime/host_connectors/office.py:401-415, 962-1061` | 按人同步直连 `dalton_calendar`；第 4 步删除已无调用方的 `official_mcp` 转发；日历的 `legacy_gws` 转发与 `gcal` 路由于 2026-12-18 切换后一并移除。 |
 | 名单准备 | `src/dalton/watchlist/task_owner.py:110-128, 201-207, 575-760` | 仅在此文件支持个人财报任务（含 `external`），按 `automation.user_id` 查覆盖或按 `tickers` 渲染隔离文件；市场复用 `infer_market` / `infer_ticker_market`；`_is_company_home_workspace` 保持原样。 |
 | 前端与错误码 | `web/src/pages/Settings/panels/dalton/PersonalIntegrationsCard.tsx`、`personalIntegrationsApi.ts`、`feishu_mail_proxy_codes.py:96` | 第 3 步清理单属主专属控件与旧错误码，Google 与飞书统一使用卡片已有个人日历写权限入口。 |
-| 技能、探针与手册 | `plugins/dalton/skills/dalton-richard-earnings/`、`scripts/dalton/ops/gws_migration_probe.py:915-1049, 2840-2854, 2950-2985`、Runbook 与文档 | 抽象为 `dalton-earnings-calendar-sync`；第 4 步探针改 `--user-id` + `--provider` 直调后端检查、`drain` 按声明式技能查全量任务，并删除旧技能目录。 |
+| 技能、探针与手册 | `plugins/dalton/skills/dalton-richard-earnings/`、`scripts/dalton/ops/gws_migration_probe.py:915-1049, 2840-2854, 2950-2985`、Runbook 与文档 | 抽象为 `dalton-earnings-calendar-sync`；第 4 步删除旧技能目录和探针里的日历子命令，探针只保留邮件排空与影子对账。 |
 
 ---
 
@@ -179,22 +180,24 @@ flowchart TD
 2. **复用已有规则与通用概念（清单第 16、21 条）**：市场判断复用 `infer_market` / `infer_ticker_market`，代码规范化复用 `normalize_tickers_input`，能力映射复用 `personal_integration_capability(provider, "calendar")`，写权限复用 `is_calendar_write_authorized`，执行校验复用 `lock_report_execution` + `check_execution_identity`；核心只认 `user_id`、`automation_id`、`provider`、`calendar_id`、`tickers` 与 `writes_tracker_calendar: true`，零人名、零公司名、零群 ID。
 3. **声明式插件与能力唯一真源（清单第 20、22 条）**：形态只用 `src.dalton.profile`，能力只用 `src.dalton.capabilities`，前端只用 `useCapabilities()`；技能通过 frontmatter `writes_tracker_calendar: true` 与 `visible_with_capabilities` 声明。
 4. **渠道解耦与最小上游钩子（清单第 21、24 条）**：Google 协议归 `google_calendar.py`，飞书协议归 `feishu_calendar.py`，`tracker_calendar.py` 只做授权、受管标记与分派；上游 `src/server/services/automations/lifecycle.py` 仅留 1 行 `DALTON-HOOK(earnings-calendar-binding)` 调用；零新增数据库迁移。
-5. **运维脚本分层（清单第 26 条）**：Everflow 生产切换手册归 `scripts/dalton/ops/prod/EARNINGS_CALENDAR_CUTOVER_RUNBOOK.md`，通用探针归 `scripts/dalton/ops/gws_migration_probe.py`，独立核心脚本在 `scripts/standalone/`。
+5. **运维脚本分层（清单第 26 条）**：生产切换已于 2026-12-18 完成，一次性切换脚本与手册已移除；邮件通道探针位于 `scripts/dalton/ops/gws_migration_probe.py`，独立核心脚本在 `scripts/standalone/`。
 
 ---
 
 ## 6. Richard 现有任务切换、持久化入口与运维清理
 
-### 6.1 一次切换步骤（第 4 步发布窗口内执行）
+### 6.1 一次切换步骤（历史记录：已于 2026-12-18 完成切换）
 
-1. **暂停并排空旧任务**：暂停 Richard 现有财报任务，运行 `gws_migration_probe.py drain --target calendar --wait-seconds 60` 确认在途执行与宿主机锁为 0。
+> **现状**：Everflow 生产旧任务已于 2026-12-18 完成切换并由 `dalton-my-earnings-calendar` 接替；单属主旧代码、旧技能、后端转发入口、研究宿主 `gcal`、日历探针与一次性切换脚本已全部移除。以下为当时执行的步骤记录：
+
+1. **暂停并排空旧任务**：暂停原单属主财报任务并确认在途执行与宿主机锁为 0（原日历排空参数已随 12-18 切换完成移除）。
 2. **核对账号、子日历与远端事件**：确认 Richard 个人 Google 日历处于 `connected`、已授写权限且对原生产子日历具备 `owner` 角色；通过后端检查核对原 `state/richard-earnings/watchlist.json` 中未来 `confirmed` 与待删事件 ID 均存在于该账号同一子日历。
 3. **确定目标任务并执行持久化更新**（常规 REST 更新会在 `src/server/models/automation.py:505-506` 剥掉 `scope` 与 `user_id`）：
    - **情形 A（原任务归属 Richard 个人 `user_id`）**：运维迁移命令调用持久化层 `src/server/database/automation.py:738`（`update_automation`），在同一条 `automation_id` 上一次更新 `name="dalton-my-earnings-calendar"`、`scope="personal"`、`workspace_id`（Richard 本人 Home UUID）、`instruction`（固定指向 `dalton-earnings-calendar-sync`）与 `metadata.earnings_calendar`；
    - **情形 B（原任务归属公司主体 `system:dalton-company`）**：在持久化层停用归档旧公司任务，并为 Richard 在本人 Home 创建 `scope="personal"` 的新个人任务 `dalton-my-earnings-calendar`。
 4. **旧事件原地补标（保留远端事件 ID）**：使用目标 `automation_id`，对第 2 步已核实的未来 `confirmed` 与待删远端 Google 事件执行原地补写受管标记（在原事件 description 追加 `Created by Dalton earnings tracker | automation_id=<目标 automation_id>`，完整保留原远端事件 ID），使运行时统一只认新标记。
 5. **拷贝账本与恢复前核对**：将核对后的 `watchlist.json` 拷贝至 Richard 本人 Home 的 `state/earnings-calendar-sync/<目标 automation_id>/watchlist.json` 并补齐 `binding: {automation_id, provider: "google", calendar_id, provider_account_id}`；**恢复任务前**核对迁移前后远端事件 ID 列表完全一致，运行一次直连 `earnings_sync`（无 `plan`）连通检查后恢复任务；首跑核对零重复新建、零误删。
-6. **删除旧环境变量与旧转发**：从生产与测试 `.env` 删除 `DALTON_TRACKER_CALENDAR_OWNER_ID` 与 `DALTON_TRACKER_CALENDAR_AUTOMATION_ID` 并重启 `backend`；`gws` 本体与宿主机 `DALTON_GCAL_CALENDAR_ID` 按 2027-01-31 节点统一退役并归档 `~/.config/gws/`。
+6. **删除旧环境变量与旧转发**：从生产与测试 `.env` 删除 `DALTON_TRACKER_CALENDAR_OWNER_ID` 与 `DALTON_TRACKER_CALENDAR_AUTOMATION_ID` 并重启 `backend`；`DALTON_GCAL_CALENDAR_ID` 随第 4 步一并删除；`gws` 本体随邮件通道按 2027-01-31 节点统一退役并归档 `~/.config/gws/`。
 
 ### 6.2 已删除旧设计项与存量迁移对照
 
@@ -299,9 +302,9 @@ cd web && pnpm exec vitest run \
 2. `src/dalton/services/user_integrations_oauth.py`（删除 `is_tracker_calendar_owner` 与 `is_tracker_calendar_write_authorized`）
 3. `src/dalton/app/integrations_router.py`（清除 `is_tracker_calendar_owner` / `is_tracker_calendar_write_authorized` 导入与单属主 403 分支）
 4. `src/dalton/integrations/tracker_calendar.py`（删除 `authorize_tracker_calendar_execution`、旧单属主路径与 `DALTON_GCAL_CALENDAR_ID` 兜底）
-5. `src/dalton/app/tracker_calendar_router.py`（删除单属主路由与旧官方转发端点，仅留 `legacy_gws` 至 2027-01-31）
+5. `src/dalton/app/tracker_calendar_router.py`（已于 2026-12-18 切换到每人独立财报任务后整文件删除，不再保留日历 `legacy_gws` 转发；宿主机 `office.py` 的 `gcal` 与探针日历子命令亦同步移除）
 6. `scripts/dalton/research_runtime/host_connectors/office.py`（删除已无调用方的 `official_mcp` 转发分支）
-7. `scripts/dalton/ops/gws_migration_probe.py`（移除旧函数导入与旧环境变量默认，改 `--user-id` 与 `--provider` 直调后端检查、`drain` 按声明式技能查全量任务）
+7. `scripts/dalton/ops/gws_migration_probe.py`（删除日历相关子命令与 `drain --target calendar`，探针只保留邮件排空 `drain --target mail` 与 `mail-shadow-streak`）
 8–10. 删除旧技能目录 `plugins/dalton/skills/dalton-richard-earnings/{SKILL.md,scripts/richard_earnings.py,references/watchlist_universe.json}`（连同删除旧脚本里的事件生成）
 
 **验收测试命令**：
@@ -335,4 +338,4 @@ cd web && pnpm exec vitest run \
 1. **Google 未验证应用 100 用户上限**：Everflow 生产应用累计授权上限 100 人，Google 日历使用人数接近 80 人时提前提交 Google OAuth 审核；飞书走企业自建应用 OAuth，与 Google 上限独立。
 2. **飞书应用权限前置**：需在飞书开放平台开通并发布 `calendar:calendar.event:create/update/delete`，缺权限时复用 `classify_feishu_write_error`（`99991672` / `99991679`）提示。
 3. **多人重复检索成本（第一版接受）**：多人覆盖同一公司时各自独立核查，后续可加只读「周度官方披露日共享缓存」（按 `(ticker, scan_week)` 命中），日历写入与账本仍按人隔离。
-4. **本期范围边界**：`legacy_gws` 维持现有单属主形态至 2027-01-31 整体退役；网页「自动化」页与 `la automations` 首版维持通用任务状态管理（查看、暂停、恢复、删除）；断开连接后远端已建日程保持原状，由用户按需自行清理。
+4. **本期范围边界**：日历的单属主 `legacy_gws` 路径已于 2026-12-18 切换后移除；网页「自动化」页与 `la automations` 首版维持通用任务状态管理（查看、暂停、恢复、删除）；断开连接后远端已建日程保持原状，由用户按需自行清理。

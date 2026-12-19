@@ -26,9 +26,9 @@
    - 研究总监侧完整接入服务端快照持久化（`StandingApprovalMiddleware`）、恢复端会话与快照核验（`checkpoint_handler.py`）及按 `tool_call_id` 关联的实时与历史四态卡片结算；网页端预览弹窗同样携带服务端签发的版本与范围摘要参与事务复核；
    - 名单或策略写事务同时写入持久化待同步记录 `dalton_watchlist_reconcile_jobs`，后续按单公司独立加锁提交并同步更新排队记录与 `Home/dalton/coverage.yaml`（YAML：结构化配置文件格式），支持进程重启后幂等续跑。
 5. **跨股票定时任务迁移边界明确（决定 11、12）**：
-   - **迁入任务所有者个人关注列表**：`Richard 覆盖周报`（`richard-2.json`）、`Richard 财报日期周扫`（`richard.json`）以及按账号各自运行的 `dalton-earnings-calendar`；公司级任务通过经逐项核实的 `metadata.watchlist_owner_user_id` 解析所有者，并以**任务专用隔离输入文件**传递名单，保持共享公司 `Home` 纯净；
+   - **按所有者读取个人关注列表**：公司级跨股票汇报任务（如 `Richard 覆盖周报` `richard-2.json`）通过经核实的 `metadata.watchlist_owner_user_id` 解析所有者，并以**任务专用隔离输入文件**传递名单，保持共享公司 `Home` 纯净；按账号各自运行的个人 `Home` 任务（`dalton-earnings-calendar` 与 `dalton-earnings-calendar-sync`）直接读取本人 `Home/dalton/coverage.yaml`；
    - **保持现有名单并存**：`覆盖池公告日报`（`dalton-daily-filing-alert`，实例 `automation-8.json`）面向团队飞书群投递，继续使用技能内置团队覆盖池（`watchlist.txt`、`watchlist_cn_hk.txt`）；`多空跟踪`（`dalton-bullbear-tracker`）针对指定单公司运行，维持单公司配置；已暂停的宿主机 `pt-watchlist` 任务移出改造范围；
-   - **双财报技能职责分明、并存运行**：`Richard 财报日期周扫` 仅维护自身台账、写入 Google 日历并输出纯文本汇总；`dalton-earnings-calendar` 独立维护自身台账并专职排期 `T-3 / T0 / T+1` 自动写稿任务链。
+   - **双财报技能职责分明、并存运行**：`dalton-earnings-calendar-sync`（个人任务 `dalton-my-earnings-calendar`）仅维护自身台账并将官方财报日同步到本人拥有的 Google 或飞书日历；`dalton-earnings-calendar` 独立维护自身台账并专职排期 `T-3 / T0 / T+1` 自动写稿任务链。
 6. **主入口为「行情中心」（`/market`），K 线页保留地址参数兼容深链**：`/market` 无 `?symbol=` 参数时打开**关注列表完整页**；点击公司行进入 `/market?symbol=NVDA` **K 线看盘页**并在地址栏保留 `symbol` 与周期标识，完整支持深链接、刷新、`tf/ws/thread/returnTo` 参数及浏览器前进后退。
 7. **辅助入口为「仪表盘 → 投资组合」首标签 `[关注列表]`**：按 **`[关注列表] [自选股] [持仓]`** 并列三个独立标签，保持现有「自选股」与「持仓」表结构及已保存的 `defaultTab` 偏好原样运行；新添加卡片在关注列表非空时初始选中 `关注列表`，行情请求上限收敛为前 50 只可见标的，并提供上下文导出与「查看全部 →」跳转。
 8. **公开数据源一致预期适配器与分批估值交付**：构建公开数据适配器读取 `yfinance` / 可选 `FMP` 年度一致预期并按实际财年截止日匹配 `FY1/FY2`（当前及下一财年），仅在确认每股收益（EPS：Earnings Per Share）与报价对应的股份单位后执行跨币种与存托凭证（ADR：American Depositary Receipt）折算，明确区分正常、亏损（`NM`：Not Meaningful）、无覆盖、单位待确认、缓存过期、上游限流与未上市七种状态。
@@ -58,7 +58,7 @@ flowchart TD
         SET_UI["设置页 -> 覆盖结构 -> 各档监控策略卡片 (#dalton-tier-policies)"]
         COS_TOOL["研究总监 dalton_coverage + StandingApprovalMiddleware + checkpoint_handler 恢复核验"]
         DASH_UI["仪表盘 -> 投资组合 [关注列表][自选股][持仓] (上限 50 只实时报价 + 上下文导出)"]
-        JOBS["个人财报日历 (Home) + Richard 周报/周扫 (任务专用隔离输入文件读取核实所有者名单)"]
+        JOBS["个人财报日历与同步 (Home) + 公司级覆盖周报 (任务专用隔离输入文件读取核实所有者名单)"]
     end
 
     DC <--> WMS
@@ -112,7 +112,7 @@ flowchart TD
 | 1 | 个人关注列表主表与个人 `Home` YAML | `src/dalton/migrations/versions/d015_user_coverage.py:36-55`；`src/dalton/coverage/service.py:993-1062` | PostgreSQL（关系型数据库）`dalton_coverage` + 本人 `Home/dalton/coverage.yaml` | **同源主表（第 1 批升级）**：原地扩展 `'core'` / `'watch'` / `'radar'` 三档、标签、`is_private` 与 `task_overrides`，连同本人 `tier_policies` 渲染至本人私有 `Home/dalton/coverage.yaml`。 |
 | 2 | 通用财报日历（`dalton-earnings-calendar`） | `plugins/dalton/skills/dalton-earnings-calendar/SKILL.md:12-40`；`scripts/calendar_state.py:32-45, 223-227, 687-688` | 按所有者各自一份个人任务（现网成员甲与成员乙账号下各一份），读各自 `Home/dalton/coverage.yaml` | **按各自所有者个人名单运行（第 1 批接通 `radar` 与 `earnings_stages`）**：每位所有者的实例读取本人 `Home/dalton/coverage.yaml` 三档股票（含无工作区股票），维护本人 `Home/dalton/earnings-calendar.json` 并专职排期 `T-3 / T0 / T+1` 写稿任务链。 |
 | 3 | Richard 覆盖周报（`dalton-richard-coverage-weekly`） | 实例 `richard-2.json`；`plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/screen_movers.py:51-460, 711`；`scripts/richard_coverage_weekly_cli.py:67-105, 1196-1203` | Python 硬编码 `TICKERS`（27 Core + 78 Watch + 219 同组对比股）与 `CORE` | **迁入任务所有者个人关注列表（第 4 批）**：移除硬编码 `Core/Watch` 列表，通过任务专用隔离输入文件读取经核实的任务所有者个人关注列表三档；219 家外部行业对比股独立保存为静态参考表 `peer_benchmarks.json`。 |
-| 4 | Richard 财报日期周扫（`dalton-richard-earnings`） | 实例 `richard.json`；`plugins/dalton/skills/dalton-richard-earnings/SKILL.md:1-45`；`references/watchlist_universe.json:1-107`；`scripts/richard_earnings.py:21-27, 161-193, 249-268` | 技能内静态 105 家 JSON + 工作区 `state/richard-earnings/watchlist.json` | **迁入任务所有者个人关注列表，与通用财报日历独立并存（第 4 批，决定 12）**：改由任务专用隔离输入文件读取任务所有者个人关注列表，继续独立维护 `state/richard-earnings/` 台账、写 Google 日历并提交纯文本汇总，与 `dalton-earnings-calendar` 互不改写（边界详见 §3.2）。 |
+| 4 | 个人财报日历同步（`dalton-earnings-calendar-sync`，已替代旧单属主周扫） | `plugins/dalton/skills/dalton-earnings-calendar-sync/` | 按成员本人 `Home/dalton/coverage.yaml` 或指定代码列表运行，状态位于 `Home/state/earnings-calendar-sync/<automation_id>/` | **已于 2026-12-18 完成切换**：旧单属主技能与写死名单已移除，由全体成员按需创建的个人任务 `dalton-my-earnings-calendar` 经个人 Google / 飞书日历连接同步，与 `dalton-earnings-calendar` 互不改写（边界详见 §3.2）。 |
 | 5 | 每周覆盖复盘、论点增量、异动归因、公司初始化、13F 跟踪 | `plugins/dalton/skills/dalton-weekly-review/scripts/screen_movers.py:42, 169-215`；`dalton-thesis-delta/scripts/collect.py:231-265`；`dalton-stock-move/scripts/move_quant.py:189-198`；`dalton-init-company/scripts/init_company.py:482-518`；`dalton-13f-tracker/scripts/13f_skill.py:919-925, 3241-3254`（13F：美国机构季度持仓披露表） | 读取个人 `../Home/dalton/coverage.yaml` | **平滑兼容三档**：`dalton-init-company` 在第 1 批支持按本人当前三档策略挂载初始任务；其余技能识别 `'radar'` 分档并清理 `screen_movers.py:42` 旧字典。 |
 | 6 | 覆盖池公告日报（`dalton-daily-filing-alert`） | 实例 `automation-8.json`；`plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md:14`；`watchlist.txt:1-84`；`watchlist_cn_hk.txt:1-10` | 技能内两份团队覆盖池名单（美股 SEC〔美国证券交易委员会〕与中港公告），投递至团队飞书群 | **保持现有技能内团队覆盖池（决定 11）**：该任务属团队级群发报告，继续读取技能自带的 `watchlist.txt` 与 `watchlist_cn_hk.txt`；后续如需网页化管理，可独立设计「团队覆盖池」。 |
 | 7 | 多空跟踪（`dalton-bullbear-tracker`） | `plugins/dalton/skills/dalton-bullbear-tracker/scripts/tracker_config.py` | 针对 AMZN / GOOGL / META / MSFT / ant / spcx 等指定单公司独立配置运行 | **保持现有单公司配置（决定 11）**：每个任务只针对特定单家公司深度跟踪，维持现有单公司工作区 `config.json` 与 `BULLBEAR_TICKER_META`；被其接替的 `delta` 任务带 `replaced_by_tracker` 标记、处于手动暂停状态；开启跟踪（`enable_tracking`）时跳过它，用户手动恢复时按普通任务恢复。 |
@@ -172,20 +172,20 @@ flowchart TD
 |---|---|---|---|
 | **1. 公司工作区单元任务** | 单公司 `dalton-<t>-watch`、`delta`、`move-up/down` | 绑定活跃 `dalton_coverage_units` 时取 `lead_analyst_user_id`（回退 `workspace.user_id`，复用 `resolve_workspace_tracking_owner` `src/dalton/autonomy/tracking.py:80-122`） | 按该 `owner_uid` 在 `dalton_coverage` 与 `dalton_watchlist_tier_policies` 中的个人分档与策略直接驱动工作区自动任务配置。 |
 | **2. 个人 `Home` 任务（`scope = 'personal'`）** | 每位所有者名下各自的 `dalton-earnings-calendar`（如成员甲、成员乙各自实例）、`dalton-weekly-review` | 直接取 `automations.user_id` | 预检 `_sync_home_coverage_for_preflight`（`src/dalton/autonomy/preflight.py:727-728`）渲染该 `user_id` 本人的三档 `coverage.yaml` 写入**该用户本人的私有 `Home/dalton/coverage.yaml`**。 |
-| **3. 公司级跨股票汇报任务（`scope = 'company'`，执行身份 `system:dalton-company`）** | `Richard 覆盖周报`（`richard-2.json`）、`Richard 财报日期周扫`（`richard.json`） | 显式存储于任务 `automations.metadata.watchlist_owner_user_id`（须为经逐任务核实的活跃 `admin` 或 `internal` 人类账号） | **任务专用隔离输入（保持公司共享 `Home` 零个人名单写入）**：预检阶段复核 `watchlist_owner_user_id` 仍为活跃内部/管理员账号后，将该所有者的名单快照渲染至**本次任务工作区内的隔离输入路径** `<task_workspace>/state/watchlist_input/owner_coverage.yaml`（通过命令行参数 `--coverage-file` 传入技能脚本，单轮只读使用），`system:dalton-company` 的共享 `Home` 不写入任何成员的个人关注列表。 |
+| **3. 公司级跨股票汇报任务（`scope = 'company'`，执行身份 `system:dalton-company`）** | `Richard 覆盖周报`（`richard-2.json`） | 显式存储于任务 `automations.metadata.watchlist_owner_user_id`（须为经逐任务核实的活跃 `admin` 或 `internal` 人类账号） | **任务专用隔离输入（保持公司共享 `Home` 零个人名单写入）**：预检阶段复核 `watchlist_owner_user_id` 仍为活跃内部/管理员账号后，将该所有者的名单快照渲染至**本次任务工作区内的隔离输入路径** `<task_workspace>/state/watchlist_input/owner_coverage.yaml`（通过命令行参数 `--coverage-file` 传入技能脚本，单轮只读使用），`system:dalton-company` 的共享 `Home` 不写入任何成员的个人关注列表。 |
 
-- **存量公司任务核实绑定与 `owner_unbound` 安全态**：第 4 批迁移时，仅对已由人工核实归属映射的任务（`richard-2.json`、`richard.json` → 对应核实负责人 `user_id`）写入 `metadata.watchlist_owner_user_id`（生产核实脚本置于 `scripts/dalton/ops/prod/`）；任何未能核实明确人类所有者的公司任务保持 `watchlist_owner_user_id = NULL`（标记状态 `owner_unbound`），预检遇到 `owner_unbound` 或原所有者已停用/降级为 `external`（`owner_inactive`）时跳过个人名单渲染并向管理员发出改绑提示，待管理员在任务设置中显式绑定活跃内部负责人并记入 `audit_history`（`src/dalton/services/company_automations.py:93-153`）后再恢复读取。
+- **公司任务核实绑定与 `owner_unbound` 安全态**：仅对已由人工核实归属映射的公司任务（如 `richard-2.json` → 对应核实负责人 `user_id`）写入 `metadata.watchlist_owner_user_id`（生产核实脚本置于 `scripts/dalton/ops/prod/`）；任何未能核实明确人类所有者的公司任务保持 `watchlist_owner_user_id = NULL`（标记状态 `owner_unbound`），预检遇到 `owner_unbound` 或原所有者已停用/降级为 `external`（`owner_inactive`）时跳过个人名单渲染并向管理员发出改绑提示，待管理员在任务设置中显式绑定活跃内部负责人并记入 `audit_history`（`src/dalton/services/company_automations.py:93-153`）后再恢复读取。
 - **所有者移交规则**：覆盖单元主分析师移交（`old_lead -> new_lead`）时，`old_lead` 个人列表保留该股票行与个人备注（仅清除 `_synced_unit_id` / `_synced_workspace_id`），`new_lead` 按单元分档同步绑定该工作区并立即按 `new_lead` 本人策略对账该工作区任务；公司级跨股票任务改绑 `watchlist_owner_user_id` 时，新旧所有者的个人关注列表各自保持原样，下次运行直接向隔离输入路径渲染新所有者名单。
 
-#### （2）`Richard 财报日期周扫` 与 `dalton-earnings-calendar` 并存边界（决定 12）
+#### （2）个人财报日历同步（`dalton-earnings-calendar-sync`）与 `dalton-earnings-calendar` 并存边界（决定 12）
 
-两项技能在职责、状态文件路径、外部写入面与排期权上严格分立、长期并存：
+两项技能在职责、状态文件路径、外部写入面与排期权上严格分立、长期并存（旧单属主周扫已于 2026-12-18 退役并由 `dalton-earnings-calendar-sync` 接替）：
 
-| 维度 | `Richard 财报日期周扫`（`dalton-richard-earnings`，实例 `richard.json`） | `通用财报日历`（`dalton-earnings-calendar`，各账号个人实例） |
+| 维度 | `个人财报日历同步`（`dalton-earnings-calendar-sync`，个人任务 `dalton-my-earnings-calendar`） | `通用财报日历`（`dalton-earnings-calendar`，各账号个人实例） |
 |---|---|---|
-| **名单输入** | 读取 `richard.json` 的 `metadata.watchlist_owner_user_id` 渲染至该任务工作区 `<workspace>/state/watchlist_input/owner_coverage.yaml`（替代原静态 `references/watchlist_universe.json`） | 读取各实例所属用户本人 `Home/dalton/coverage.yaml`（含每档 `earnings_stages` 策略） |
-| **自有状态与台账路径** | 仅读写该任务自身工作区下的 `state/richard-earnings/watchlist.json` 与 `state/richard-earnings/scans/<ET-date>/` | 仅读写对应用户本人 `Home/dalton/earnings-calendar.json` 及数据库镜像 `dalton_earnings_calendar_mirror` |
-| **Google 日历写入** | **唯一负责**：调用 `research(route="gcal")` 同步 Google 日历事件并提交纯文本周扫汇总 | **零触碰 Google 日历** |
+| **名单输入** | 读取该成员个人任务绑定的 `tickers` 或本人 `Home/dalton/coverage.yaml` | 读取各实例所属用户本人 `Home/dalton/coverage.yaml`（含每档 `earnings_stages` 策略） |
+| **自有状态与台账路径** | 仅读写本人 `Home/state/earnings-calendar-sync/<automation_id>/watchlist.json` 与周扫记录 | 仅读写对应用户本人 `Home/dalton/earnings-calendar.json` 及数据库镜像 `dalton_earnings_calendar_mirror` |
+| **外部日历写入** | **唯一负责**：经 `dalton_calendar(action="earnings_sync")` 同步本人拥有的 Google / 飞书日历事件 | **零触碰外部日历** |
 | **`T-3 / T0 / T+1` 写稿任务排期** | **零创建、零修改自动写稿任务** | **唯一负责**：按所有者本人 `earnings_stages` 策略创建/更新单公司 `dalton-<t>-earn-*` 自动任务 |
 | **日期差异处理** | 若同一公司在两边扫描时刻出现日期差异，各自在下一次运行时独立以官方投资者关系（IR：Investor Relations）页面或监管公告为准更新各自台账，互不读取或覆盖对方状态文件。 | 同左 |
 
@@ -196,7 +196,7 @@ flowchart TD
 1. **形态与能力门控（原则 1、2）**：
    - 后端仅使用 `src.dalton.profile` 判断形态、使用 `src.dalton.capabilities.has_capability` 判断可选能力；`src/dalton/watchlist/` 顶层仅依赖标准库、数据库池与公开行情源接口（`yfinance` / 可选 `FMP`），Everflow 可选的 `researchdata` 增强仅在 `if has_capability(CapabilityId.RESEARCHDATA_BRIDGE):` 分支内按需延迟导入（Lazy Import）。
    - 前端品牌统一读取 `web/src/config/brand.ts`，可选能力统一读取 `useCapabilities()`（`web/src/hooks/useCapabilities.ts:134`）：设置页 `SettingsRail.tsx:28-45` 与 `DaltonCoveragePanel.tsx` 中，个人「各档监控策略」卡片对全部形态开放，而团队覆盖单元卡片 `<DaltonCoverageCard />` 先以 `hasCapability('colleague_sharing')` 作能力门控，再由 `useDaltonCoverageUnits` 接口负责权限与单元数据。
-   - **核心安装包与镜像审查（`scripts/standalone/package_release.sh:168-243, 293-313`）**：由于核心打包脚本整目录收录 `src`、`plugins/dalton` 与 `web`，`src/dalton/watchlist/` 与新增前端组件内保持零 Everflow 内部域名、飞书群名或私有配置；依赖内部桥接或飞书渠道的专属技能（`dalton-richard-coverage-weekly`、`dalton-richard-earnings`、`dalton-daily-filing-alert`）在技能注册表 `src/harness/agent/middleware/skills/dalton_registry.py` 中明确声明 `RESEARCHDATA_BRIDGE` / `CHANNEL_FEISHU` 能力门控，并在打包校验中核查核心发行包与镜像无私有残留。
+   - **核心安装包与镜像审查（`scripts/standalone/package_release.sh:168-243, 293-313`）**：由于核心打包脚本整目录收录 `src`、`plugins/dalton` 与 `web`，`src/dalton/watchlist/` 与新增前端组件内保持零 Everflow 内部域名、飞书群名或私有配置；依赖内部桥接或飞书渠道的专属技能（`dalton-richard-coverage-weekly`、`dalton-daily-filing-alert` 等）在技能注册表 `src/harness/agent/middleware/skills/dalton_registry.py` 中明确声明能力门控，并在打包校验中核查核心发行包与镜像无私有残留。
 2. **钩子 ID、路由能力表与后台循环登记（原则 3、6）**：
    - 在 `scripts/dalton/check_hooks.sh:25` 的 `ALLOWED_HOOKS` 数组中新增登记 `"watchlist"`；所有修改的上游 `.py` / `.ts` / `.tsx` 文件逐处附 `# DALTON-HOOK(watchlist): <reason>` 或 `// DALTON-HOOK(watchlist): <reason>`（国际化 `*.json` 资源文件本身无注释语法，按 `check_hooks.sh:493-496` 规则免注释扫描），全仓通过 `bash scripts/dalton/check_hooks.sh --strict`。
    - 在 `src/dalton/capabilities.py:908` 的 `DALTON_ROUTE_CAPABILITY_REGISTRY` 中，将新增的全部关注列表、预览、对账补偿、批量指标、视图预设、自定义列与各档监控策略路由逐条登记为 **`CORE_CAPABILITY`**（双形态共用）。
@@ -536,7 +536,7 @@ CREATE INDEX IF NOT EXISTS idx_dalton_watchlist_custom_cols_user
    - 空库全新执行 `alembic upgrade head` 一次建齐全部表与三档约束；
    - 存量数据库升级保留全部 `'core'` 与 `'watch'` 值、`name`、`earnings`、规则组 `group_id` 及 `extra` 内的 `_manual_workspace_id`、`_synced_workspace_id`、`note`、`etfs`、`group_ids`；自动将存量 `SPCX` 等未上市公司回填 `is_private = TRUE`；用包含 `SPCX`、手动工作区绑定及动态规则组的存量样本验证升级与含 `'radar'` 行时的 `downgrade` 往返。
 2. **默认策略与单股调档平滑衔接**：未自定义 `dalton_watchlist_tier_policies` 时，`core` 与 `watch` 与现网排期完全一致，已有任务零抖动；第 1 批单股调入 `radar` 时立即按默认策略暂停受管任务并保留手动暂停状态。
-3. **跨股票公司任务逐项核实绑定**：第 4 批上线前对 `richard-2.json` 与 `richard.json` 逐项核实负责人账号后写入 `metadata.watchlist_owner_user_id`，未核实任务保留 `owner_unbound` 待绑定保护态。
+3. **跨股票公司任务核实绑定**：对需要读取个人关注列表的公司任务（如 `richard-2.json`）核实负责人账号后写入 `metadata.watchlist_owner_user_id`，未核实任务保留 `owner_unbound` 待绑定保护态。
 
 ---
 
@@ -581,7 +581,7 @@ CREATE INDEX IF NOT EXISTS idx_dalton_watchlist_custom_cols_user
 
 ### 第 4 批：跨股票定时任务迁移（决定 11、12）+ 行业周报一键转入 `Radar` 档
 
-- **交付内容**：落地公司级任务 `metadata.watchlist_owner_user_id` 逐任务核实绑定（未核实保持 `owner_unbound`）与工作区任务专用隔离输入文件传递；将 `Richard 覆盖周报`（`richard-2.json`）与 `Richard 财报日期周扫`（`richard.json`）切换至读取任务所有者个人关注列表，保持与 `dalton-earnings-calendar` 双台账独立并存；保持 `覆盖池公告日报`（团队覆盖池）与 `多空跟踪`（单公司）不变；垂直赛道行业周报接入重点公司一键加入本人 `Radar` 档。
+- **交付内容**：落地公司级任务 `metadata.watchlist_owner_user_id` 逐任务核实绑定（未核实保持 `owner_unbound`）与工作区任务专用隔离输入文件传递；`Richard 覆盖周报`（`richard-2.json`）读取任务所有者个人关注列表；外部财报日历同步由个人任务 `dalton-my-earnings-calendar`（`dalton-earnings-calendar-sync`）负责，与 `dalton-earnings-calendar` 双台账独立并存；保持 `覆盖池公告日报`（团队覆盖池）与 `多空跟踪`（单公司）不变；垂直赛道行业周报接入重点公司一键加入本人 `Radar` 档。
 
 ---
 

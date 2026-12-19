@@ -1349,14 +1349,14 @@ async def test_external_sandbox_tools_plugins_and_data_map_hide_unreadable_sourc
         capabilities=all_caps,
         excluded_sources=frozenset({"company-wiki", "office"}),
     )
-    for forbidden in ("company-wiki", "dalton_company_wiki", "tmeet", "gcal", "dalton_office"):
+    for forbidden in ("company-wiki", "dalton_company_wiki", "tmeet", "dalton_office"):
         assert forbidden not in ext_md, f"External data_map leaked {forbidden!r}:\n{ext_md}"
     assert "alphaengine" in ext_md
     assert "sales-notes" in ext_md
 
     # Internal full data_map still contains all enabled internal sources
     int_md = dm_builder.render_data_map_markdown(capabilities=all_caps)
-    for expected_internal in ("company-wiki", "dalton_company_wiki", "tmeet", "gcal"):
+    for expected_internal in ("company-wiki", "dalton_company_wiki", "tmeet"):
         assert expected_internal in int_md
     cache.update_overrides({})
 
@@ -1933,7 +1933,7 @@ async def test_write_overrides_aborts_on_decrypt_failure_and_office_copy_mention
     from src.dalton import research_source_access as rsa
     from src.dalton.deployment_credentials.store import DeploymentSettingConflictError
 
-    # 1. Item 5: Office source copy (declared on OfficeConnector) mentions creating/deleting calendar events in ZH & EN
+    # 1. Item 5: Office source copy (declared on OfficeConnector) covers Tencent Meeting minutes only (ZH & EN)
     assert not hasattr(rsa, "_SHIPPED_SOURCES")
     assert not hasattr(rsa, "_SHIPPED_BY_ID")
     with monkeypatch.context() as mp:
@@ -1952,8 +1952,12 @@ async def test_write_overrides_aborts_on_decrypt_failure_and_office_copy_mention
         )
     everflow_sources = {s.source_id: s for s in everflow_list}
     office_meta = everflow_sources["office"]
-    assert "打开后同时包含日历的新增和删除" in office_meta.description_zh
-    assert "creating and deleting calendar events" in office_meta.description_en.lower()
+    assert "腾讯会议录制纪要" in office_meta.description_zh
+    assert "日历" not in office_meta.description_zh
+    assert "日历" not in office_meta.label_zh
+    assert "tencent meeting" in office_meta.description_en.lower()
+    assert "calendar" not in office_meta.description_en.lower()
+    assert "calendar" not in office_meta.label_en.lower()
 
     # 2. Item 4: Decrypt failure during write_research_source_overrides aborts without writing/deleting
     monkeypatch.setattr(rsa, "encryption_configured", create_autospec(rsa.encryption_configured, return_value=True))

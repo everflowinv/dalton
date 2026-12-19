@@ -65,54 +65,6 @@ async def test_health_loop_leaves_discord_history_unprobed(
     assert ("discord-history", "list_messages") not in rh_calls
 
 
-def test_health_probe_is_a_short_list_events_call() -> None:
-    tool_name, args = build_route_probe_spec("gcal", "research")
-    assert tool_name == "research"
-    assert args == {"route": "gcal", "operation": "health_check"}
-
-
-@pytest.mark.asyncio
-async def test_health_loop_leaves_private_calendar_unprobed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        health_mod,
-        "load_sources_spec",
-        create_autospec(
-            health_mod.load_sources_spec,
-            return_value={
-                "handoff_filtered_routes": [],
-                "catalog_routes": {"gcal": {"category": "research"}},
-            },
-        ),
-    )
-    rh_calls: list[tuple[str, str]] = []
-
-    async def _call_rh(
-        route_id: str, tool_name: str, arguments: dict[str, Any], *, timeout_s: float = 0
-    ) -> dict[str, Any]:
-        del arguments, timeout_s
-        rh_calls.append((route_id, tool_name))
-        return {"ok": True}
-
-    rows, _catalog, _handoff = await health_mod._execute_probes(
-        clamped_timeout=5,
-        clamped_concurrency=2,
-        probe_web=create_autospec(health_mod.default_web_search_probe, return_value={"ok": True}),
-        probe_x=create_autospec(health_mod.default_x_search_probe, return_value={"ok": True}),
-        probe_market=create_autospec(health_mod.default_market_quote_probe, return_value={"ok": True}),
-        probe_sec_filings=None,
-        probe_conv=create_autospec(health_mod.default_conversation_probe, return_value={"ok": True}),
-        research_host_caller=create_autospec(
-            health_mod.default_call_research_host_connector, side_effect=_call_rh
-        ),
-    )
-    gcal_row = next(row for row in rows if row.get("source_id") == "gcal")
-    assert gcal_row["status"] == "unprobed"
-    assert gcal_row["detail"]["reason"] == "私有日历不探测"
-    assert ("office", "gcal") not in rh_calls
-
-
 def test_health_probe_uses_auth_status() -> None:
     tool_name, args = build_route_probe_spec("tmeet", "research")
     assert tool_name == "research"

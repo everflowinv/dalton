@@ -1941,7 +1941,6 @@ BRIDGE_ROUTE_CAPABILITY_MAP: Mapping[str, CapabilityRequirement] = MappingProxyT
         "tmtb": CapabilityId.TMTB,
         "funda-ai": CapabilityId.FUNDA_AI,
         "tmeet": CapabilityId.FUND_AUTOMATIONS,
-        "gcal": CapabilityId.FUND_AUTOMATIONS,
         "discord-history": CapabilityId.CHANNEL_DISCORD,
         "estimates": CapabilityId.ESTIMATES,
         "cn-hk": CapabilityId.CN_HK,
@@ -2405,8 +2404,6 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("integrations_router.py", "retry_personal_integration_revoke_endpoint"): CORE_CAPABILITY,
         ("integrations_router.py", "feishu_integration_events_endpoint"): CORE_CAPABILITY,
         ("integrations_router.py", "feishu_integration_internal_events_endpoint"): CORE_CAPABILITY,
-        # --- tracker_calendar_router.py (Everflow earnings tracker gate, §5.3, §6 item 2) ---
-        ("tracker_calendar_router.py", "tracker_calendar_mcp_endpoint"): CapabilityId.FUND_AUTOMATIONS,
         # --- report_profiles_router.py (report profiles the exposed skills declare) ---
         ("report_profiles_router.py", "list_report_profiles"): CORE_CAPABILITY,
     }

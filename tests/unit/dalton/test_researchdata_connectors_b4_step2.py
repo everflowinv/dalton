@@ -4,7 +4,7 @@ Covers:
 1. Everflow (dedicated connectors) vs Core (public fallback) behavior across:
    - `connector_transport.py` (dedicated servers, fail-closed when missing)
    - `alphaengine_earnings_ai_scan.py` endpoint resolution & envelope unwrapping
-   - `wiki_ingest.py`, `tmeet_minutes.py`, `richard_earnings.py`, `cn_price_fallback.py`
+   - `wiki_ingest.py`, `tmeet_minutes.py`, `cn_price_fallback.py`
    - `content_assembly.py` (skills, `dalton-evidence.md`, JS workflows incl. `modeling_stages.js`)
    - Built-in MCP server capability gating (`is_mcp_server_enabled_by_capability`)
 2. Tiered `call_timeout_s` in `agent_config.dalton.yaml`, data map (`sources.yaml` incl. `tmeet`,
@@ -142,7 +142,7 @@ def test_sources_yaml_builder_and_health_probe_routing(
 
     # All routes probe dedicated targets (`research_host` / `dalton_macro` / `dalton_sec`), never legacy `bridge`
     _set_profile_env(monkeypatch, "everflow")
-    for route_id in ("alphaengine", "transcript", "tmeet", "gcal", "estimates", "cn-hk", "market-regime", "xueqiu", "employee", "last30days", "x-timeline"):
+    for route_id in ("alphaengine", "transcript", "tmeet", "estimates", "cn-hk", "market-regime", "xueqiu", "employee", "last30days", "x-timeline"):
         assert dm_health.resolve_route_probe_target(route_id) == "research_host", (
             f"{route_id} must probe research_host"
         )
@@ -253,7 +253,6 @@ def test_connector_transport_dedicated_highest_priority_and_fail_closed(
                         "enabled": True,
                         "tools": {
                             "tmeet": {"parameters": ["operation", "query", "params"]},
-                            "gcal": {"parameters": ["operation", "query", "time_min", "time_max", "limit"]},
                         },
                     },
                     "dalton_estimates": {
@@ -313,7 +312,6 @@ def test_connector_transport_dedicated_highest_priority_and_fail_closed(
         ("alphaengine", "dalton_alphaengine"),
         ("transcript", "dalton_alphaengine"),
         ("tmeet", "dalton_office"),
-        ("gcal", "dalton_office"),
         ("estimates", "dalton_estimates"),
         ("cn-hk", "dalton_cnhk"),
         ("market-regime", "dalton_market_regime"),
@@ -337,8 +335,6 @@ def test_connector_transport_dedicated_highest_priority_and_fail_closed(
     assert calls[-1][:2] == ("dalton_community", "x_timeline")
     assert ct.call_office_route("tmeet", "auth_status")["ok"] is True
     assert calls[-1][:2] == ("dalton_office", "tmeet")
-    assert ct.call_office_route("gcal", "list_events", {"query": "NVDA"})["ok"] is True
-    assert calls[-1][:2] == ("dalton_office", "gcal")
     assert ct.call_market_regime_route("snapshot")["ok"] is True
     assert calls[-1][:2] == ("dalton_market_regime", "snapshot")
     assert ct.call_discord_history({"channel_id": "123"}, operation="list_messages")["ok"] is True
@@ -355,11 +351,11 @@ def test_connector_transport_dedicated_highest_priority_and_fail_closed(
     assert "dalton_alphaengine" in t_missing["error"]
 
 
-def test_wiki_tmeet_gcal_and_cnhk_skill_scripts_use_dedicated_connectors(
+def test_wiki_tmeet_and_cnhk_skill_scripts_use_dedicated_connectors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`wiki_ingest.py`, `tmeet_minutes.py`, `richard_earnings.py`, `cn_price_fallback.py` use Batch 4 connectors."""
+    """`wiki_ingest.py`, `tmeet_minutes.py`, `cn_price_fallback.py` use Batch 4 connectors."""
     calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def _record(server: str, tool: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -379,7 +375,6 @@ def test_wiki_tmeet_gcal_and_cnhk_skill_scripts_use_dedicated_connectors(
                         "enabled": True,
                         "tools": {
                             "tmeet": {"parameters": ["operation"]},
-                            "gcal": {"parameters": ["operation", "query"]},
                         },
                     },
                     "dalton_cnhk": {
@@ -404,7 +399,6 @@ def test_wiki_tmeet_gcal_and_cnhk_skill_scripts_use_dedicated_connectors(
     fake_disc.research = lambda **kw: (_record("dalton_discord_history", "research", kw)[1])  # type: ignore[attr-defined]
     fake_office = type(sys)("tools.dalton_office")
     fake_office.tmeet = lambda **kw: (_record("dalton_office", "tmeet", kw)[1])  # type: ignore[attr-defined]
-    fake_office.gcal = lambda **kw: (_record("dalton_office", "gcal", kw)[1])  # type: ignore[attr-defined]
     fake_tools.dalton_discord_history = fake_disc  # type: ignore[attr-defined]
     fake_tools.dalton_office = fake_office  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "tools", fake_tools)
@@ -426,14 +420,6 @@ def test_wiki_tmeet_gcal_and_cnhk_skill_scripts_use_dedicated_connectors(
     res_tm = tmeet_mod.call_research(route="tmeet", operation="auth_status")
     assert res_tm["ok"] is True
     assert calls[-1][0] == "dalton_office" and calls[-1][1] == "tmeet"
-
-    gcal_mod = _load_module(
-        "_test_gcal_b4",
-        REPO_ROOT / "plugins/dalton/skills/dalton-richard-earnings/scripts/richard_earnings.py",
-    )
-    res_gc = gcal_mod.call_research(route="gcal", operation="list_events", query="NVDA")
-    assert res_gc["ok"] is True
-    assert calls[-1][0] == "dalton_office" and calls[-1][1] == "gcal"
 
     cn_mod = _load_module(
         "_test_cn_price_b4",

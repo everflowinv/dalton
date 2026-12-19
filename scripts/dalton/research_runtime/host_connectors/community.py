@@ -62,7 +62,6 @@ _EXTRA_STRIPPED_SECRET_KEYS: tuple[str, ...] = (
     "GUIDEPOINT_REFRESH_TOKEN",
     "ALPHAENGINE_API_KEY",
     "ALPHAENGINE_TOKEN",
-    "DALTON_GCAL_CALENDAR_ID",
 )
 
 ExecRunner = Callable[..., Awaitable[tuple[int, bytes, bytes]]]

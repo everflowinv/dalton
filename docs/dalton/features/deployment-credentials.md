@@ -492,7 +492,7 @@
 | `DALTON_BRIDGE_ASR_DISABLED` | 无（已退役） | 旧数据桥内嵌语音识别开关，已于 2026-12-12 随旧桥退役；语音转写由 `com.dalton.transcription`（`:8965`）独立承载 | 无 | 已退役 | 从 `.env` 删除即可 | 否 |
 | `DALTON_BRIDGE_SUBPROCESS_PROXY` | `scripts/dalton/research_runtime/` | 研究宿主拉起数据采集子进程时注入的代理地址 | `host_connectors/`, `legacy_shared.py` | 拉起子进程时读取 | 重启 `com.dalton.research-host` | 否 |
 
-#### C2. Everflow Supabase 认证、内部负责人标识与专有连接器（26 项）
+#### C2. Everflow Supabase 认证、内部负责人标识与专有连接器（24 项）
 
 | 变量名 | 来源 | 用途 | 谁读取 | 读取时机 | 改动后生效方式 | 核心安装是否需要 |
 |---|---|---|---|---|---|---|
@@ -520,8 +520,6 @@
 | `VOLC_TOS_BUCKET` | `scripts/dalton/seed_asr_client.py` | 火山引擎对象存储桶名称 | `scripts/dalton/seed_asr_client.py` | 同上 | 同上 | 否 |
 | `VOLC_TOS_ENDPOINT` | `src/dalton/transcription_service/worker_registry.py` | 火山引擎对象存储服务端点 | `worker_registry.py`, `seed_asr_client.py` | 同上 | 同上 | 否 |
 | `VOLC_TOS_REGION` | `scripts/dalton/data_assets/` | 火山引擎对象存储地域标识 | `scripts/dalton/data_assets/` | 脚本运行时 | 下次运行生效 | 否 |
-| `DALTON_GCAL_CALENDAR_ID` | `scripts/dalton/research_runtime/host_connectors/office.py`, `src/dalton/integrations/tracker_calendar.py` | Everflow 财报日历子日历 ID | `host_connectors/office.py`, `tracker_calendar.py` | 研究宿主 / 后端调用时 | 重启 `com.dalton.research-host` 并重建 `backend` 容器 | 否 |
-| `DALTON_GWS_BIN` | `scripts/dalton/research_runtime/host_connectors/office.py` | Everflow 宿主机 `gws`（Google Workspace CLI）可执行文件路径 | `host_connectors/office.py` | 研究宿主启动读取 | 重启 `com.dalton.research-host` | 否 |
 
 #### C3. Everflow Mac 宿主机 `launchd` 守护进程、健康巡检与异地灾备脚本（16 项）
 
@@ -664,7 +662,7 @@
 | **A3**（+2） | `DALTON_TRUSTED_APP_ORIGINS`、`DALTON_PREVIEW_SAME_SITE_ACCEPTED` | `src/dalton/auth/dispatch.py`、`src/dalton/share_media.py`：额外授信的前端访问源白名单；`src/dalton/settings.py`（`src/dalton/preview_same_site.py` 使用）：运维接受与主站同属一个注册域名的那一个预览域名 |
 | **A5**（+6） | `DALTON_ASR_STORAGE_PUBLIC_URL_BASE`、`DALTON_CHAT_UPLOAD_STORAGE_PUBLIC_URL_BASE`、`OSS_PUBLIC_URL_BASE`、`STORAGE_PROVIDER`、`DALTON_STORAGE_OBJECT_ACL`、`DALTON_UPLOADS_EXPIRE_DAYS` | `src/dalton/share_media.py`、`src/dalton/storage_bucket_rules.py`：对象存储桶策略、生命周期过期天数（`1` 或 `2` 天）与媒体回源基础地址 |
 | **A6**（+11） | `DALTON_EXTRA_PLUGINS_DIR`、`DALTON_MAINTENANCE_ADMISSION_FILE`、`DALTON_MODEL_DEFAULT_TEMPLATE_PATH`、`DALTON_REDIS_DIAG_DIR`、`DALTON_MONITOR_MULTI_BINDING_PUBLISH_MODE`、`DALTON_INTEGRATION_LOCK_HTTP_GUARD`、`DALTON_CHANNEL_QUOTA_FALLBACK_ENABLED`、`DALTON_UNATTENDED_CASH_FALLBACK_ENABLED`、`DALTON_DRAIN_TARGET`、`DALTON_PENDING_FINALIZE_FLUSH_INTERVAL_MS`、`FRED_API_KEY` | `src/dalton/{plugin_loader,maintenance_gate,settings}.py`、`src/server/database/backend_drain.py`、`scripts/{dalton/ops/prod/deploy_main.sh,standalone/upgrade.sh}`、`src/dalton/integrations/lock_guard.py`、`integrations/dalton-channel-gateway/src/config.ts:226`、`plugins/dalton_macro/mcp.json`：宿主机挂载路径、维护门禁状态文件、咨询锁调试开关、渠道人工聊天订阅池单轮换模开关（Everflow 默认开、核心安装默认关，受 `channel_gateway` 能力门控）、后端排空目标槽位标识（默认 `default`，预留蓝绿轮换如 `blue`/`green`）、渠道网关待完成队列周期刷新间隔毫秒数（默认 `30000`，`0` 关闭定时刷新，属网关进程运行调优参数），以及 `dalton_macro` 的 `mcp.json` 预留键（`dalton_macro_mcp_server.py` 现行直连 FRED/ALFRED 免密钥公开 CSV 接口，零密钥依赖） |
-| **C2**（+6） | `DALTON_DATA_TASKS_CONFIG`、`DALTON_DATA_TASK_CONTAINER_HOME`、`DALTON_DATA_TASK_CONTAINER_WORKSPACE`、`DALTON_GCAL_BACKEND`、`DALTON_TRACKER_CALENDAR_AUTOMATION_ID`、`DALTON_TRACKER_CALENDAR_OWNER_ID` | `src/dalton/data_jobs/`、`src/dalton/settings.py`：Everflow 内部确定性数据任务容器挂载路径与内部财报日历自动化通道绑定 |
+| **C2**（+3，其余 3 项已退役） | `DALTON_DATA_TASKS_CONFIG`、`DALTON_DATA_TASK_CONTAINER_HOME`、`DALTON_DATA_TASK_CONTAINER_WORKSPACE` | `src/dalton/data_jobs/`：Everflow 内部确定性数据任务容器挂载路径（原内部财报日历单属主通道 3 个旧键已于 2026-12-18 随旧通道整体退役并移除） |
 | **A5**（+1，公开 stdio 指标） | `DALTON_PUBLIC_STDIO_METRICS_FILE` | `src/dalton/public_stdio_metrics.py`：公开 stdio 数据源（SEC、宏观）成功样本采样落盘路径 |
 | **C1**（+14，研究宿主连接器与已退役旧桥键留存） | `DALTON_BATCH4_CONNECTORS_ENABLED`、`DALTON_BRIDGE_MCP_MODE`、`DALTON_DISCORD_BRIDGE_MCP_URL`、`DALTON_CAP_ESTIMATES`、`DALTON_CAP_CN_HK`、`DALTON_CAP_COMMUNITY_SOURCES`、`DALTON_ALPHAENGINE_OWNERSHIP_FILE`、`DALTON_ALPHAENGINE_MCP_URL`、`DALTON_COMMUNITY_PYTHON`、`DALTON_SHORT_OBSERVATION_METRICS_FILE`、`DALTON_RESEARCH_HOST_HEALTH_URL`、`DALTON_LEGACY_BRIDGE_HEALTH_URL`、`DALTON_RESEARCH_TOKEN`、`DALTON_OPS_CONTROLLED_PROBE` | `src/dalton/capabilities.py`、`src/dalton/research_host/`、`scripts/dalton/research_runtime/`：研究宿主能力开关、AlphaEngine 归属锁与连接器运行变量（其中 `DALTON_BATCH4_CONNECTORS_ENABLED`、`DALTON_BRIDGE_MCP_MODE`、`DALTON_DISCORD_BRIDGE_MCP_URL`、`DALTON_SHORT_OBSERVATION_METRICS_FILE`、`DALTON_LEGACY_BRIDGE_HEALTH_URL` 已于 2026-12-12 随旧桥退役） |
 | **A6**（+1，个人邮箱第 2 批） | `DALTON_FEISHU_PUBLIC_MAILBOX_ID` | `.env.example`、`src/dalton/settings.py`、`src/dalton/integrations/feishu_mail.py`：飞书公共邮箱地址（公共邮箱客户端只读访问的目标地址，由部署环境固定，保持在管理员网页修改范围之外） |
