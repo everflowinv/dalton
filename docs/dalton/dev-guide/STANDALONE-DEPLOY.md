@@ -127,14 +127,16 @@ docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core
 1. 拉起 `postgres`（含 `pgvector` 向量扩展）、`redis`（Valkey 8）与 `minio`；
 2. 运行一次性容器 `minio-init` 幂等初始化内置对象存储：默认启用主桶 `dalton-storage`（开启版本控制、生命周期规则与 `avatars/*` 当前版本只读策略）与私有辅桶 `chat-uploads`（开启版本控制与辅桶生命周期规则）；配置外部 S3 兼容主桶时跳过外部建桶并仅初始化内置辅桶，设置 `STORAGE_PROVIDER=none` 时仅初始化 `chat-uploads`；
 3. 运行一次性容器 `migrate` 通过 PostgreSQL 咨询锁串行执行上游与 Dalton 两条 Alembic（数据库表结构迁移工具）迁移链至最新版本；
-4. 启动 `backend`、`crawler` 与 `edge`。
+4. 启动 `backend`、`research-host`、`crawler` 与 `edge`。
 
 查看所有服务状态与后端健康检查（启用 HTTPS 时一并加上 `-f deploy/standalone/docker-compose.tls.yml`）：
 
 ```bash
-docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env ps
+docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env ps -a
 docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend curl -sf http://127.0.0.1:8000/health
 ```
+
+正常启动后，各容器状态为：`backend`、`postgres`、`redis`、`minio`、`research-host` 为 `healthy`，`edge`、`crawler` 为运行中，`migrate`、`minio-init` 正常退出（`Exited 0`）。
 
 ---
 
@@ -873,6 +875,17 @@ bash /tmp/dalton-core-new/scripts/standalone/upgrade.sh \
   ```
 - **旧配置名兼容与后续清理**：后端在启动时会自动兼容读取改名前的旧配置名并记录弃用警告（仅记录键名）；若升级或恢复完成后输出提示检测到旧配置名，可按提示运行 `scripts/standalone/env_tokens.sh` 中的 `migrate_renamed_env_keys`（含多行值等复杂语法时按提示手动更新）将 `.env` 清理为新名称。
 - **多账号微信迁移（`d049`）升级后外键校验**：`d049` 对热表新增外键采用 `NOT VALID` 以避免停机长锁；升级完成、服务健康后执行 `bash <部署目录>/scripts/standalone/validate_d049_fks.sh` 在独立短事务中逐条执行 `VALIDATE CONSTRAINT` 并确认 `pg_constraint.convalidated = true`。
+
+### 6.4 卸载 / 清理
+
+如需完整移除当前实例的容器与数据卷，先确认所需数据已完成备份，再在部署目录执行下面的清理命令（启用 HTTPS 时在 Compose 命令里一并加上 `-f deploy/standalone/docker-compose.tls.yml`）。
+
+研究工作区的沙箱容器由后端按需启动，接在本实例的沙箱网络上（网络名默认是 `<项目名>_sandbox`；`.env` 设了 `SANDBOX_DOCKER_NETWORK` 时用该值）。先删除接在这个网络上的全部容器（含沙箱），再执行 Compose 清理，网络才能一并移除：
+
+```bash
+docker ps -aq --filter network=<项目名>_sandbox | xargs -r docker rm -f
+docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env down -v
+```
 
 ---
 
