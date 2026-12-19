@@ -30,11 +30,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
+import logging
 import re
 from pathlib import Path
 from types import MappingProxyType
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 from src.dalton.capabilities import (
     BUNDLED_PLUGIN_CAPABILITY_MAP,
@@ -181,6 +184,12 @@ def _for_profile(name: str, meta: Mapping) -> Mapping:
     return {**meta, **(global_override or {}), **(profile_override or {})}
 
 
+def _holds_only_caches(folder: Path) -> bool:
+    """True when *folder* holds files and every one sits inside a ``__pycache__`` folder."""
+    files = [f for f in folder.rglob("*") if f.is_file()]
+    return bool(files) and all("__pycache__" in f.relative_to(folder).parts for f in files)
+
+
 def loaded_dalton_skill_frontmatter(
     skills_dir: Path = DALTON_SKILLS_DIR,
 ) -> dict[str, dict]:
@@ -189,11 +198,18 @@ def loaded_dalton_skill_frontmatter(
     Only the deployed skills directory is scanned (DALTON-HOOK(skills-registry));
     a release package that strips a skill simply has no directory for it.
     """
-    return {
-        path.name: read_skill_frontmatter(path.name, skills_dir=skills_dir)
-        for path in sorted(skills_dir.iterdir())
-        if path.is_dir() and not path.name.startswith(".")
-    }
+    declared: dict[str, dict] = {}
+    for path in sorted(skills_dir.iterdir()):
+        if not path.is_dir() or path.name.startswith("."):
+            continue
+        # A skill removed from git can leave its ignored caches behind
+        # (scripts/__pycache__); a folder holding nothing else is no skill.
+        # Any other folder without SKILL.md still fails loud below.
+        if not (path / "SKILL.md").is_file() and _holds_only_caches(path):
+            logger.warning("Skipping leftover Dalton skill folder (caches only): %s", path)
+            continue
+        declared[path.name] = read_skill_frontmatter(path.name, skills_dir=skills_dir)
+    return declared
 
 
 _DECLARED: Mapping[str, dict] = MappingProxyType(loaded_dalton_skill_frontmatter())

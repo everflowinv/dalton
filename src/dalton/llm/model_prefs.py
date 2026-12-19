@@ -1939,3 +1939,4 @@ async def _update_dalton_personal_notify_targets(
     await invalidate_user_profile_cache(user_id)
     return updated
 
+

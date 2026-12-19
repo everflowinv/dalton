@@ -23,6 +23,7 @@ from src.server.models.onboarding import ACCOUNT_SETUP_KEY
 from src.server.models.profile_vocabulary import structured_preferences
 from src.server.utils.db import UpdateQueryBuilder
 from src.dalton.credentials import credential_check_user_ids  # DALTON-HOOK(personal-credentials): check personal + team credentials for profile reads
+from src.dalton.user_defaults import build_new_account_other_preference  # DALTON-HOOK(user-defaults): initial account preferences with configured favorites
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
@@ -147,14 +148,12 @@ async def create_user(
 
             # Ensure a preferences row exists so the user can configure
             # models/BYOK without completing onboarding first.
-            # DALTON-HOOK(user-defaults): seed the defaults a new account
-            # starts with; DO NOTHING leaves an existing row's explicit
-            # choices (including a later false) standing.
+            # DALTON-HOOK(user-defaults): seed the defaults a new account starts with
             await cur.execute("""
                 INSERT INTO user_preferences (user_preference_id, user_id, other_preference, created_at, updated_at)
                 VALUES (gen_random_uuid(), %s, %s::jsonb, NOW(), NOW())
                 ON CONFLICT (user_id) DO NOTHING
-            """, (user_id, Json(DEFAULT_OTHER_PREFERENCE)))
+            """, (user_id, Json(build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE))))
 
             # DALTON-HOOK(dalton-auth): idempotently seed dalton_user_roles on first user creation in Supabase auth mode
             from src.dalton.auth.roles import maybe_seed_user_role_on_login
@@ -427,6 +426,7 @@ async def create_user_from_auth(
                 # blank row gets the default folded in, an existing user's
                 # explicit values stay theirs.
                 inserted_now = bool(result.get("inserted_now"))
+                initial_other_pref = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE, inserted_now=inserted_now)  # DALTON-HOOK(user-defaults)
                 await cur.execute("""
                     INSERT INTO user_preferences (
                         user_preference_id, user_id, other_preference, created_at, updated_at
@@ -439,8 +439,8 @@ async def create_user_from_auth(
                     WHERE %s
                 """, (
                     user_id,
-                    Json(DEFAULT_OTHER_PREFERENCE if inserted_now else {}),
-                    Json(DEFAULT_OTHER_PREFERENCE),
+                    Json(initial_other_pref),
+                    Json(initial_other_pref),
                     inserted_now,
                 ))
 

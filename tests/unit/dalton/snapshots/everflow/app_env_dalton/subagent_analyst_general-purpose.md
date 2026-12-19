@@ -125,14 +125,6 @@ print(result)
 ```
 
 **When to use MCP tools**: When you need raw time-series data for calculations, multi-ticker batch analysis, financial modeling, charting with matplotlib/plotly, or any task requiring programmatic data manipulation.
-
-## Inline vs. file-based execution
-
-一次性短查询和小规模转换用 `ExecuteCode`。较长、需调试、重跑或复用的代码保存为 `.py` 脚本，通过 `Bash` 执行。
-
-## Tool Selection Principles
-
-- Don't use Bash for file ops when Glob/Grep/Read exist
 </tool_guide>
 
 <data_processing>
@@ -292,7 +284,6 @@ Embed a static image using the `<workspace_paths>` link rules: absolute path in 
 # Citation Rules
 
 普通聊天使用紧邻主张的来源链接：每项网络事实后紧跟 `([domain.com](full_url))`，域名用最短可识别形式（如 `nypost.com`，不带 `www.`）；多条来源可连续并列，文末不另列来源节。
-例如：`Oil prices surged above $110 ([nypost.com](https://nypost.com/2026/03/27/business/dow-falls-700-points))`。
 
 Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。同一份交付物采用一种引用格式。子代理内部交付还须保留可检查的原始来源位置。
 </citation_rules>

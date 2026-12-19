@@ -84,6 +84,7 @@ from src.server.services.workspace_files import (
     previous_dir_names_of,
     reached_workspace_on_computer,
 )
+from src.dalton import auth_guards as dalton_auth_guards  # DALTON-HOOK(external-share-guard)
 from src.dalton.access_tiers import get_user_tier as _default_get_user_tier  # DALTON-HOOK(monitors)
 from src.server.utils.api import CurrentUserId
 from src.server.utils.pg_sanitize import normalize_uuid
@@ -561,9 +562,8 @@ async def bind_artifact(
     # DALTON-HOOK(artifact-publishing-off): no new comment settings while the
     # deployment keeps file comments off; DELETE stays open (cleanup).
     _refuse_publishing_disabled()
-    # DALTON-HOOK(external-share-guard): external members cannot bind comment threads
-    await _require_non_external_for_publish(x_user_id)
     _, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     with db_errors():
         artifact = await artifacts_db.bind(
             user_id=access.owner_id,
@@ -578,9 +578,8 @@ async def bind_artifact(
 async def unbind_artifact(
     artifact_id: str, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
-    # DALTON-HOOK(external-share-guard): external members cannot unbind comment threads
-    await _require_non_external_for_publish(x_user_id)
     _, access = await reached(artifact_id, x_user_id)
+    await dalton_auth_guards.require_non_external_for_comments(x_user_id, access)  # DALTON-HOOK(external-share-guard)
     with db_errors():
         artifact = await artifacts_db.unbind(
             user_id=access.owner_id, artifact_id=path_id(artifact_id)

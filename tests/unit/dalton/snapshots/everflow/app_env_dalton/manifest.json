@@ -21,9 +21,9 @@
     "sandbox_provider": "docker",
     "search_api": "serper",
     "subagents_definition_models": {
-      "data-prep": "grok-4.7-oauth",
-      "general-purpose": "grok-4.7-oauth",
-      "research": "grok-4.7-oauth"
+      "data-prep": "gemini-helium-medium-oauth",
+      "general-purpose": "gemini-helium-high-oauth",
+      "research": "gemini-helium-high-oauth"
     },
     "subagents_enabled": [
       "general-purpose",
@@ -101,6 +101,19 @@
       "assist_fallback_model": [],
       "assist_model": "gemini-helium-low-oauth",
       "disabled_providers": [],
+      "new_account_favorites": [
+        "gemini-4-carbon-medium-oauth",
+        "gemini-helium-high-oauth",
+        "gemini-4-neon-high-oauth",
+        "gpt-6.3-astra-oauth",
+        "gpt-6.2-sol-oauth",
+        "gpt-6.1-terra-oauth",
+        "claude-fable-5-2-oauth",
+        "claude-opus-5-5-oauth",
+        "claude-sonnet-5-5-oauth",
+        "grok-4.7-oauth",
+        "deepseek-flash"
+      ],
       "probe_models": {
         "antigravity-oauth": "gemini-helium-low-oauth",
         "claude-oauth": "claude-sonnet-5-5-oauth",

@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'; // DALTON-HOOK(mobile-web)
 import { toast } from '@/components/ui/use-toast';
-import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
+import { useOwnerArtifactAccess } from '@/lib/dalton/useCanCommentInOwnWorkspace'; // DALTON-HOOK(external-share-guard)
 import { useEnsureArtifact } from '@/hooks/useArtifact';
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
 import { queryKeys } from '@/lib/queryKeys'; // DALTON-HOOK(monitors)
@@ -25,6 +25,7 @@ import {
 import HtmlViewer from '../ChatAgent/components/viewers/HtmlViewer'; // DALTON-HOOK(external-share-guard)
 import { ArtifactFrames } from '../ChatAgent/components/viewers/html/ArtifactFrames';
 import { ArtifactVersionPicker } from '../ChatAgent/components/viewers/html/ArtifactVersionPicker';
+import { CommentSurfaceContext } from '../ChatAgent/components/viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
 import { CommentTools } from '../ChatAgent/components/viewers/html/comments/CommentTools';
 import { useCommentUi } from '../ChatAgent/components/viewers/html/comments/useCommentUi';
 import { exportServedPdf } from '../ChatAgent/components/viewers/html/useHtmlActions';
@@ -87,11 +88,8 @@ export default function OwnerArtifactView({ code, metadata }: {
   const [dialogMode, setDialogMode] = useState<'publish' | 'unshare' | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const ui = useCommentUi();
-  // DALTON-HOOK(external-share-guard): external and unknown callers lose CommentTools and use a read-only frame; publish stays gated on confirmed identity while stop-sharing stays available for active shares and public monitors
-  const identity = useCallerIdentity();
-  const canUseOwnerComments = identity.canActAsOwner && !identity.isConfirming;
-  const canShowPublish = identity.isKnown;
-  const publishDisabled = identity.status !== 'ready' || identity.isConfirming;
+  // DALTON-HOOK(external-share-guard): single own-workspace comment gate; versions and publish stay internal/admin only
+  const { canComment: canUseOwnerComments, commentSurface, canShowVersionPicker, versionView: effectiveVersionView, canShowPublish, publishDisabled } = useOwnerArtifactAccess(ui, versionView);
   const artifactId = versionView.record?.artifact_id ?? metadata.artifact_id ?? '';
   const { data: existingMonitor } = useQuery<MonitorSummary | null>({
     queryKey: queryKeys.daltonMonitors.byArtifact(artifactId),
@@ -144,7 +142,9 @@ export default function OwnerArtifactView({ code, metadata }: {
     }
   };
 
+  // DALTON-HOOK(artifact-publishing-off): provide read-only CommentSurfaceContext when artifact comments are off
   return (
+    <CommentSurfaceContext value={commentSurface}>
     <div className="share-page">
       {/* Outside the app's shell, so nothing else hears the agent's replies here. */}
       <ThreadLifecycleFeed />
@@ -152,12 +152,12 @@ export default function OwnerArtifactView({ code, metadata }: {
         name={name}
         actions={(
           <>
-            {/* DALTON-HOOK(external-share-guard): hide CommentTools and version picker for external or unknown callers */}
+            {/* DALTON-HOOK(external-share-guard): show CommentTools for confirmed own-workspace callers; version picker stays internal/admin only */}
             {canUseOwnerComments && (
-              <>
-                <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} target={{ kind: 'file', path }} ui={ui} variant="bar" modeDisabled={versionView.version !== null} />
-                <ArtifactVersionPicker view={versionView} variant="bar" />
-              </>
+              <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} target={{ kind: 'file', path }} ui={ui} variant="bar" modeDisabled={effectiveVersionView.version !== null} />
+            )}
+            {canShowVersionPicker && (
+              <ArtifactVersionPicker view={versionView} variant="bar" />
             )}
             {/* DALTON-HOOK(mobile-web): fold secondary reload/PDF actions into an overflow menu on phones */}
             {isMobile ? (
@@ -202,7 +202,7 @@ export default function OwnerArtifactView({ code, metadata }: {
                 {canShowUnshareOnly && (
                   <ShareTopBarAction icon={Link2Off} label={t('artifact.unshareOnly')} onClick={() => setDialogMode('unshare')} />
                 )}
-                {/* DALTON-HOOK(external-share-guard): publish entry follows confirmed identity (disabled while unknown/confirming) */}
+                {/* DALTON-HOOK(external-share-guard): publish entry shows for owners (disabled while identity is unknown/confirming) */}
                 {canShowPublish && (
                   <ShareTopBarAction icon={Link2} label={t('artifact.publish')} onClick={() => setDialogMode('publish')} disabled={publishDisabled} />
                 )}
@@ -221,7 +221,7 @@ export default function OwnerArtifactView({ code, metadata }: {
         />
       )}
       <div className="share-content">
-        {/* DALTON-HOOK(external-share-guard): external and unknown callers render in a read-only ViewFrame without comment layer */}
+        {/* DALTON-HOOK(external-share-guard): confirmed own-workspace callers render ArtifactFrames (live-only for external); unconfirmed callers stay read-only */}
         {canUseOwnerComments ? (
           <ArtifactFrames
             // The agent's edits reach the page on a reload: no panel here reads
@@ -231,7 +231,7 @@ export default function OwnerArtifactView({ code, metadata }: {
             workspaceId={workspaceId}
             filePath={path}
             prefix={frameBase}
-            view={{ tabId: VIEW_ID, ui, active: true, versionView }}
+            view={{ tabId: VIEW_ID, ui, active: true, versionView: effectiveVersionView }}
             onOpenLink={openLink}
             anchor={anchor}
           />
@@ -249,5 +249,7 @@ export default function OwnerArtifactView({ code, metadata }: {
         )}
       </div>
     </div>
+    {/* DALTON-HOOK(artifact-publishing-off) */}
+    </CommentSurfaceContext>
   );
 }

@@ -187,11 +187,11 @@ function resolveHeaderActionFlags({
     showOpenUrl: Boolean(openUrl),
     showDownload: canDownload && !suppressFileActions,
     showEdit: canEdit && !suppressFileActions,
-    // Matches useFileComments.tsx: tools renders CommentTools + PinPageButton when `path && ui`;
-    // crumbs renders ArtifactCrumbs when `path && openPublish`.
+    // Matches useFileComments.tsx: tools renders CommentTools when `path && ui`,
+    // while PinPageButton and ArtifactCrumbs stay gated on owner access.
     showCommentTools,
-    showPinDashboard: showCommentTools && !suppressFileActions,
-    showArtifactCrumbs: showCommentTools && showPublish && Boolean(mobileHtmlTools?.versionView) && !suppressFileActions,
+    showPinDashboard: showCommentTools && access.kind === 'owner' && !suppressFileActions, // DALTON-HOOK(external-share-guard)
+    showArtifactCrumbs: showCommentTools && showPublish && access.kind === 'owner' && Boolean(mobileHtmlTools?.versionView) && !suppressFileActions, // DALTON-HOOK(external-share-guard)
   };
 }
 

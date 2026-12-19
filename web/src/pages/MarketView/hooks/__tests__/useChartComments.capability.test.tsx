@@ -101,8 +101,31 @@ describe('useChartComments under file-comments switch, caller identity, and work
     expect(setMode).toHaveBeenCalledWith('chart-tab', false);
   });
 
-  it('hides chart comment entry and exits comment mode for external members', () => {
+  // DALTON-HOOK(external-share-guard): external members may comment in their own workspace
+  it('offers chart comment entry for external members in their own workspace', () => {
     state.isExternal = true;
+    state.canActAsOwner = false;
+    state.isColleague = false;
+    const { result } = renderHook(() => useChartComments(host, true, where));
+    expect(result.current.tools).toBeTruthy();
+    expect(result.current.mode).toBe(true);
+  });
+
+  // DALTON-HOOK(external-share-guard): external members cannot comment in colleague workspaces
+  it('hides chart comment entry and exits comment mode for external members on colleague workspaces', () => {
+    state.isExternal = true;
+    state.canActAsOwner = false;
+    state.isColleague = true;
+    const { result } = renderHook(() => useChartComments(host, true, where));
+    expect(result.current.tools).toBeFalsy();
+    expect(result.current.mode).toBe(false);
+    expect(result.current.layer(drawArg)).toBeFalsy();
+    expect(setMode).toHaveBeenCalledWith('chart-tab', false);
+  });
+
+  // DALTON-HOOK(external-share-guard): unknown-tier callers stay read-only
+  it('hides chart comment entry for unknown-tier callers', () => {
+    state.isExternal = false;
     state.canActAsOwner = false;
     const { result } = renderHook(() => useChartComments(host, true, where));
     expect(result.current.tools).toBeFalsy();

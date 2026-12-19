@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import create_autospec, patch
 
 import pytest
 from alembic.script import ScriptDirectory
@@ -431,20 +431,27 @@ class TestEditCommentMessageGuards:
 
     @pytest.mark.asyncio
     async def test_refuses_external_member(self) -> None:
+        from src.dalton import auth_guards as dalton_auth_guards
+        from src.server.services.shared_workspaces.access import Access
+
         body = EditCommentMessageRequest(body="updated text")
+        colleague_access = Access("colleague-user")
         guard_mock = create_autospec(
-            comments_router._require_non_external_for_comments,
+            dalton_auth_guards.require_non_external_for_comments,
             side_effect=HTTPException(status_code=403, detail="external_forbidden"),
         )
-        reached_mock = AsyncMock()
+        reached_mock = create_autospec(
+            comments_router.reached,
+            return_value=(object(), colleague_access),
+        )
         with (
             patch(
                 "src.dalton.settings.is_artifact_publishing_enabled",
                 return_value=True,
             ),
             patch.object(
-                comments_router,
-                "_require_non_external_for_comments",
+                dalton_auth_guards,
+                "require_non_external_for_comments",
                 guard_mock,
             ),
             patch.object(comments_router, "reached", reached_mock),
@@ -458,8 +465,8 @@ class TestEditCommentMessageGuards:
                     x_user_id="ext-user",
                 )
         assert exc_info.value.status_code == 403
-        guard_mock.assert_awaited_once_with("ext-user")
-        reached_mock.assert_not_awaited()
+        reached_mock.assert_awaited_once_with("art-1", "ext-user")
+        guard_mock.assert_awaited_once_with("ext-user", colleague_access)
 
 
 class TestMigrationHeads:

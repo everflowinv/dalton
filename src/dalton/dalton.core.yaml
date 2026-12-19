@@ -39,6 +39,7 @@ models:
     z-ai: "glm-5.3-flash"
     openai: "gpt-6-luna"
     gemini: "gemini-4-neon"
+  new_account_favorites: []
 
 budget:
   default_external_notional_daily_cap_usd: null

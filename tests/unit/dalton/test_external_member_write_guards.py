@@ -43,6 +43,7 @@ from src.server.app.artifacts.models import (
     BindRequest,
     CommentAnchor,
     CreateCommentRequest,
+    EditCommentMessageRequest,
     KeptRequest,
     MarkCommentReadRequest,
     UpdateCommentRequest,
@@ -651,7 +652,17 @@ async def test_comments_and_binding_external_guards(
         create_autospec(share_links_app.get_user_tier, return_value="external"),
     )
 
-    # Write routes rejected with 403 external_member_forbidden
+    art = _make_artifact()
+    comment = _make_comment()
+
+    # 1) Colleague / non-owned workspace: comment writes & bind/unbind rejected with 403
+    reached_spy = create_autospec(
+        artifact_comments_app.reached,
+        return_value=(art, Access("colleague-1")),
+    )
+    monkeypatch.setattr(artifact_comments_app, "reached", reached_spy)
+    monkeypatch.setattr(artifact_records_app, "reached", reached_spy)
+
     with pytest.raises(HTTPException) as exc_create:
         await artifact_comments_app.create_comment(
             ARTIFACT_ID,
@@ -673,6 +684,17 @@ async def test_comments_and_binding_external_guards(
         )
     assert exc_msg.value.status_code == 403
     assert exc_msg.value.detail["code"] == "external_member_forbidden"
+
+    with pytest.raises(HTTPException) as exc_edit:
+        await artifact_comments_app.edit_comment_message(
+            ARTIFACT_ID,
+            COMMENT_ID,
+            COMMENT_ID,
+            EditCommentMessageRequest(body="edited"),
+            x_user_id="ext-1",
+        )
+    assert exc_edit.value.status_code == 403
+    assert exc_edit.value.detail["code"] == "external_member_forbidden"
 
     with pytest.raises(HTTPException) as exc_upd:
         await artifact_comments_app.update_comment(
@@ -698,16 +720,61 @@ async def test_comments_and_binding_external_guards(
     assert exc_unbind.value.status_code == 403
     assert exc_unbind.value.detail["code"] == "external_member_forbidden"
 
-    # Read, mark read, and delete own comment remain allowed for external owner
-    art = _make_artifact()
-    comment = _make_comment()
+    with pytest.raises(HTTPException) as exc_del_colleague:
+        await artifact_comments_app.delete_comment(ARTIFACT_ID, COMMENT_ID, x_user_id="ext-1")
+    assert exc_del_colleague.value.status_code == 403
+    assert exc_del_colleague.value.detail["code"] == "external_member_forbidden"
+
+    # 1b) Shared workspace Access (is_shared=True): delete_comment & comment writes rejected with 403
+    from src.server.database.shared_workspaces import SharedRow
+    from src.server.services.shared_workspaces.access import SharedAccess
+
+    shared_row = SharedRow(WS_ID, "shared-holder-1", "org-1", False, "owner-1", "members")
+    reached_spy.return_value = (
+        art,
+        Access("shared-holder-1", SharedAccess(shared_row, "ext-1", "member")),
+    )
+    with pytest.raises(HTTPException) as exc_del_shared:
+        await artifact_comments_app.delete_comment(ARTIFACT_ID, COMMENT_ID, x_user_id="ext-1")
+    assert exc_del_shared.value.status_code == 403
+    assert exc_del_shared.value.detail["code"] == "external_member_forbidden"
+
+    # 2) Own workspace: create/append/edit/update comment, bind/unbind, read/mark-read/delete all succeed
+    reached_spy.return_value = (art, Access("ext-1"))
     monkeypatch.setattr(
-        artifact_comments_app,
-        "reached",
-        create_autospec(
-            artifact_comments_app.reached,
-            return_value=(art, Access("ext-1")),
-        ),
+        artifacts_db,
+        "create_comment",
+        create_autospec(artifacts_db.create_comment, return_value=comment),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
+        "add_owner_message",
+        create_autospec(artifacts_db.add_owner_message, return_value=(comment, None)),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
+        "edit_owner_message",
+        create_autospec(artifacts_db.edit_owner_message, return_value=comment),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
+        "update_comment",
+        create_autospec(artifacts_db.update_comment, return_value=(comment, None)),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
+        "bind",
+        create_autospec(artifacts_db.bind, return_value=art),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
+        "unbind",
+        create_autospec(artifacts_db.unbind, return_value=art),
+    )
+    monkeypatch.setattr(
+        artifact_records_app,
+        "_changed",
+        create_autospec(artifact_records_app._changed, return_value={"artifact_id": ARTIFACT_ID}),
     )
     monkeypatch.setattr(
         artifacts_db,
@@ -734,6 +801,51 @@ async def test_comments_and_binding_external_guards(
         "publish_comment_change",
         create_autospec(artifact_comments_app.publish_comment_change),
     )
+
+    created = await artifact_comments_app.create_comment(
+        ARTIFACT_ID,
+        CreateCommentRequest(
+            anchor=CommentAnchor(kind="element", path="#summary", label="Summary"),
+            body="own comment",
+        ),
+        x_user_id="ext-1",
+    )
+    assert created.comment_id == COMMENT_ID
+
+    replied = await artifact_comments_app.add_comment_message(
+        ARTIFACT_ID,
+        COMMENT_ID,
+        AddCommentMessageRequest(body="own reply"),
+        x_user_id="ext-1",
+    )
+    assert replied.comment_id == COMMENT_ID
+
+    edited = await artifact_comments_app.edit_comment_message(
+        ARTIFACT_ID,
+        COMMENT_ID,
+        COMMENT_ID,
+        EditCommentMessageRequest(body="own edit"),
+        x_user_id="ext-1",
+    )
+    assert edited.comment_id == COMMENT_ID
+
+    updated = await artifact_comments_app.update_comment(
+        ARTIFACT_ID,
+        COMMENT_ID,
+        UpdateCommentRequest(status="resolved"),
+        x_user_id="ext-1",
+    )
+    assert updated.comment_id == COMMENT_ID
+
+    bound = await artifact_records_app.bind_artifact(
+        ARTIFACT_ID,
+        BindRequest(thread_id=THREAD_ID),
+        x_user_id="ext-1",
+    )
+    assert bound["artifact_id"] == ARTIFACT_ID
+
+    unbound = await artifact_records_app.unbind_artifact(ARTIFACT_ID, x_user_id="ext-1")
+    assert unbound["artifact_id"] == ARTIFACT_ID
 
     listed = await artifact_comments_app.list_comments(ARTIFACT_ID, x_user_id="ext-1")
     assert len(listed.comments) == 1

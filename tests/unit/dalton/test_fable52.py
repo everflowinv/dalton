@@ -70,11 +70,11 @@ USAGE = {
     "cache_1h_tokens": 50_000,
 }
 _SAMPLING = ("temperature", "top_p", "top_k")
+# src/dalton/dalton.yaml may name it: new accounts star it by default (user 12-20).
 _UNTOUCHED = (
     "agent_config.yaml",
     "agent_config.dalton.yaml",
     "config.yaml",
-    "src/dalton/dalton.yaml",
 )
 
 
