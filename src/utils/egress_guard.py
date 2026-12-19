@@ -455,6 +455,10 @@ async def pin_public_url(
         )
     else:
         ips = await resolve_public_ips(host, port=port, allow_non_global=allow_non_global)
+    # DALTON-HOOK(egress-fake-ip): verify fake-IP answers via DoH and pin the verified real IP.
+    from src.dalton.network import verify_pinned_ips
+
+    ips = await verify_pinned_ips(host, ips, allowed_networks)
     if (
         require_https
         and parts.scheme != "https"

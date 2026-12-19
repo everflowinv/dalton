@@ -1114,3 +1114,204 @@ async def test_crawl_worker_28_fake_ip_refused_by_proxy_and_public_dials_real(
         )
         assert out["ok"] is True
         dial_mock.assert_awaited_once_with(["93.184.216.34"], 443)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "real_ips",
+    [
+        ["127.0.0.1"],
+        ["10.0.0.5"],
+        ["169.254.169.254"],
+        ["192.168.1.10"],
+        ["::1"],
+        ["93.184.216.34", "172.16.0.1"],
+    ],
+)
+async def test_pin_public_url_28_fake_ip_private_real_address_raises(
+    configured_28, resolvers, monkeypatch, real_ips
+):
+    import socket
+
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"rebind.example": ["28.0.65.126"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): real_ips})
+
+    with patch.object(dalton_network, "doh_query", doh):
+        with pytest.raises(EgressBlockedError, match="real address"):
+            await pin_public_url("https://rebind.example/v1/resource")
+
+    assert doh.await_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_28_fake_ip_doh_failure_fails_closed(
+    configured_28, resolvers, monkeypatch
+):
+    import socket
+
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"api.example.com": ["28.0.15.227"]})
+        ),
+    )
+    doh = _doh({
+        (R1, "A"): httpx.ConnectTimeout("timeout"),
+        (R2, "A"): httpx.ConnectTimeout("timeout"),
+    })
+
+    with patch.object(dalton_network, "doh_query", doh):
+        with pytest.raises(EgressBlockedError, match="real address lookup"):
+            await pin_public_url("https://api.example.com/v1/resource")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("literal_host", ["28.0.15.227", "28.0.0.1."])
+async def test_pin_public_url_fake_ip_literal_rejected_without_doh(
+    configured_28, resolvers, literal_host
+):
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
+
+    doh = _doh({})
+    with patch.object(dalton_network, "doh_query", doh):
+        with pytest.raises(EgressBlockedError, match="fake-IP literal"):
+            await pin_public_url(f"https://{literal_host}/v1/resource")
+
+    doh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_28_fake_ip_public_real_address_pins_real_ip(
+    configured_28, resolvers, monkeypatch
+):
+    import socket
+
+    from src.utils.egress_guard import PinnedTarget, pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"api.example.com": ["28.0.15.227"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): ["93.184.216.34"], (R1, "AAAA"): []})
+
+    with patch.object(dalton_network, "doh_query", doh):
+        pinned = await pin_public_url("https://api.example.com:8443/v1/data?x=1")
+
+    assert pinned == PinnedTarget(
+        url="https://93.184.216.34:8443/v1/data?x=1",
+        host="api.example.com",
+        ip="93.184.216.34",
+        authority="api.example.com:8443",
+    )
+    url, headers, extensions = pinned.pinned_kwargs()
+    assert url == "https://93.184.216.34:8443/v1/data?x=1"
+    assert headers["Host"] == "api.example.com:8443"
+    assert extensions == {"sni_hostname": "api.example.com"}
+    assert [c.args[3] for c in doh.await_args_list] == ["A", "AAAA"]
+    assert all(c.args[2] == "api.example.com" for c in doh.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_unconfigured_fake_ip_skips_doh(
+    unconfigured, resolvers, monkeypatch
+):
+    import socket
+
+    from src.utils.egress_guard import pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"api.example.com": ["28.0.15.227"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): ["127.0.0.1"]})
+
+    with patch.object(dalton_network, "doh_query", doh):
+        pinned = await pin_public_url("https://api.example.com/v1/data")
+
+    assert pinned.ip == "28.0.15.227"
+    doh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_non_matching_public_ip_skips_doh(
+    configured_28, resolvers, monkeypatch
+):
+    import socket
+
+    from src.utils.egress_guard import pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"api.example.com": ["93.184.216.34"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): ["127.0.0.1"]})
+
+    with patch.object(dalton_network, "doh_query", doh):
+        pinned = await pin_public_url("https://api.example.com/v1/data")
+
+    assert pinned.ip == "93.184.216.34"
+    doh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_listed_fake_ip_range_skips_doh(configured_28, resolvers, monkeypatch):
+    import socket
+
+    from src.utils.egress_guard import pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"internal.example": ["28.0.15.227"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): ["127.0.0.1"]})
+
+    with patch.object(dalton_network, "doh_query", doh):
+        pinned = await pin_public_url(
+            "https://internal.example/mcp",
+            allowed_networks=(ipaddress.ip_network("28.0.0.0/8"),),
+        )
+
+    assert pinned.ip == "28.0.15.227"
+    doh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pin_public_url_other_allowed_network_still_verifies_fake_ip(
+    configured_28, resolvers, monkeypatch
+):
+    import socket
+
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        create_autospec(
+            socket.getaddrinfo, side_effect=_fake_getaddrinfo({"internal.example": ["28.0.15.227"]})
+        ),
+    )
+    doh = _doh({(R1, "A"): ["127.0.0.1"]})
+
+    with patch.object(dalton_network, "doh_query", doh), pytest.raises(EgressBlockedError):
+        await pin_public_url(
+            "https://internal.example/mcp",
+            allowed_networks=(ipaddress.ip_network("10.0.0.0/8"),),
+        )
+
+    doh.assert_awaited()
