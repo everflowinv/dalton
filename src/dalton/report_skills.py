@@ -33,6 +33,10 @@ A report skill declares, in its frontmatter:
 Core code only reads these fields; it never lists report skills by name. Only
 skills the registry currently exposes count: a skill stripped from the core
 release package, or whose capability is off, is absent here.
+
+When a skill is not present in the built-in skills directory, deployments may
+declare the same fields (plus ``requires_capabilities``) under ``skills:`` in
+``plugins/*/report_skills.yaml`` (skipped when ``is_core_profile()`` is true).
 """
 
 from __future__ import annotations
@@ -120,6 +124,7 @@ class ReportSkill:
     journal_cross_workspace: bool = False
     writes_tracker_calendar: bool = False
     skill_dir: Path | None = None
+    requires_capabilities: tuple[str, ...] = ()
 
     @property
     def declares_profiles(self) -> bool:
@@ -156,55 +161,131 @@ def _labels(raw: object) -> Mapping[str, Mapping[str, str]]:
     )
 
 
-def _build(skills_dir: Path) -> Mapping[str, ReportSkill]:
+def _plugins_dir(skills_dir: Path) -> Path | None:
+    if len(skills_dir.parents) < 2:
+        return None
+    candidate = skills_dir.parents[1]
+    return candidate if candidate.name == "plugins" else None
+
+
+def _skill_from_meta(
+    name: str,
+    meta: Mapping[str, Any],
+    *,
+    skill_dir: Path | None,
+) -> ReportSkill:
+    return ReportSkill(
+        name=name,
+        static_profiles=_str_tuple(meta.get("report_profiles")),
+        profiles_provider=str(meta.get("report_profiles_provider") or "").strip() or None,
+        inference=str(meta.get("report_profile_inference") or "").strip() or None,
+        reads_owner_watchlist=meta.get("reads_owner_watchlist") is True,
+        shared_helper_scripts=_str_tuple(meta.get("shared_helper_scripts")),
+        helper_report_profiles=_str_tuple(meta.get("helper_report_profiles")),
+        unsupported_ticker_explainer=str(meta.get("unsupported_ticker_explainer") or "").strip()
+        or None,
+        profile_labels=_labels(meta.get("report_profile_labels")),
+        radar=str(meta.get("report_radar") or "").strip()
+        or ("owner_watchlist" if meta.get("reads_owner_watchlist") is True else None),
+        journal_cross_workspace=meta.get("journal_cross_workspace") is True,
+        writes_tracker_calendar=meta.get("writes_tracker_calendar") is True,
+        skill_dir=skill_dir,
+        requires_capabilities=_str_tuple(meta.get("requires_capabilities")),
+    )
+
+
+def _is_declared_report_skill(skill: ReportSkill) -> bool:
+    return bool(
+        skill.declares_profiles
+        or skill.helper_report_profiles
+        or skill.shared_helper_scripts
+        or skill.radar
+        or skill.journal_cross_workspace
+        or skill.writes_tracker_calendar
+    )
+
+
+def _load_plugin_report_skills(plugins_dir: Path) -> dict[str, Mapping[str, Any]]:
+    import yaml
+
+    entries: dict[str, Mapping[str, Any]] = {}
+    if not plugins_dir.is_dir():
+        return entries
+    for decl_file in sorted(plugins_dir.glob("*/report_skills.yaml")):
+        raw = yaml.safe_load(decl_file.read_text(encoding="utf-8"))
+        if not isinstance(raw, Mapping):
+            continue
+        skills = raw.get("skills")
+        if not isinstance(skills, Mapping):
+            continue
+        for name, meta in skills.items():
+            skill_name = str(name).strip()
+            if skill_name and isinstance(meta, Mapping) and skill_name not in entries:
+                entries[skill_name] = meta
+    return entries
+
+
+def _build(
+    skills_dir: Path,
+    plugins_dir: Path | None = None,
+    core_mode: bool = False,
+) -> Mapping[str, ReportSkill]:
     from harness.agent.middleware.skills.dalton_registry import (
         loaded_dalton_skill_frontmatter,
     )
 
+    builtin = loaded_dalton_skill_frontmatter(skills_dir)
     skills: dict[str, ReportSkill] = {}
-    for name, meta in loaded_dalton_skill_frontmatter(skills_dir).items():
-        skill = ReportSkill(
-            name=name,
-            static_profiles=_str_tuple(meta.get("report_profiles")),
-            profiles_provider=str(meta.get("report_profiles_provider") or "").strip() or None,
-            inference=str(meta.get("report_profile_inference") or "").strip() or None,
-            reads_owner_watchlist=meta.get("reads_owner_watchlist") is True,
-            shared_helper_scripts=_str_tuple(meta.get("shared_helper_scripts")),
-            helper_report_profiles=_str_tuple(meta.get("helper_report_profiles")),
-            unsupported_ticker_explainer=str(meta.get("unsupported_ticker_explainer") or "").strip()
-            or None,
-            profile_labels=_labels(meta.get("report_profile_labels")),
-            radar=str(meta.get("report_radar") or "").strip()
-            or ("owner_watchlist" if meta.get("reads_owner_watchlist") is True else None),
-            journal_cross_workspace=meta.get("journal_cross_workspace") is True,
-            writes_tracker_calendar=meta.get("writes_tracker_calendar") is True,
-            skill_dir=skills_dir / name,
-        )
-        if (
-            skill.declares_profiles
-            or skill.helper_report_profiles
-            or skill.shared_helper_scripts
-            or skill.radar
-            or skill.journal_cross_workspace
-            or skill.writes_tracker_calendar
-        ):
+    for name, meta in builtin.items():
+        skill = _skill_from_meta(name, meta, skill_dir=skills_dir / name)
+        if _is_declared_report_skill(skill):
             skills[name] = skill
+    if not core_mode and plugins_dir is not None:
+        for name, meta in _load_plugin_report_skills(plugins_dir).items():
+            if name in builtin:
+                continue
+            skill = _skill_from_meta(name, meta, skill_dir=None)
+            if _is_declared_report_skill(skill):
+                skills[name] = skill
     return MappingProxyType(skills)
 
 
 @lru_cache(maxsize=None)
-def _cached(skills_dir: Path) -> Mapping[str, ReportSkill]:
-    return _build(skills_dir)
+def _cached(
+    skills_dir: Path,
+    plugins_dir: Path | None,
+    core_mode: bool,
+) -> Mapping[str, ReportSkill]:
+    return _build(skills_dir, plugins_dir, core_mode)
 
 
 def _enabled_declarations() -> list[ReportSkill]:
     from harness.agent.middleware.skills import dalton_registry
+    from src.dalton.capabilities import effective_capabilities, has_capability
+    from src.dalton.profile import is_core_profile
 
-    declared = _cached(dalton_registry.DALTON_SKILLS_DIR)
+    skills_dir = dalton_registry.DALTON_SKILLS_DIR
+    declared = _cached(skills_dir, _plugins_dir(skills_dir), is_core_profile())
     if not declared:
         return []
     disabled = dalton_registry.disabled_dalton_skills()
-    return [skill for name, skill in declared.items() if name not in disabled]
+    active_caps = (
+        effective_capabilities()
+        if any(skill.skill_dir is None and skill.requires_capabilities for skill in declared.values())
+        else None
+    )
+    return [
+        skill
+        for name, skill in declared.items()
+        if (
+            all(
+                has_capability(cap, capabilities=active_caps)
+                for cap in skill.requires_capabilities
+            )
+            if skill.skill_dir is None
+            else name not in disabled
+        )
+    ]
 
 
 def report_skills() -> Mapping[str, ReportSkill]:

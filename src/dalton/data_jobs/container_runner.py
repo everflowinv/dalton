@@ -108,6 +108,14 @@ class DataTaskPathMap:
         """
         return self.host_src_dir.parent / "plugins" / "dalton" / "skills" / "dalton-conventions" / "scripts"
 
+    @property
+    def host_report_skills_file(self) -> Path:
+        """Host ``plugins/dalton_data/report_skills.yaml``: report declarations for skills
+        that live outside the image's built-in skill directory; the image copy only
+        changes on a rebuild. Absent in core installs.
+        """
+        return self.host_src_dir.parent / "plugins" / "dalton_data" / "report_skills.yaml"
+
     def host_run_secrets_dir(self, run_id: str | UUID) -> Path:
         return self.host_var_dir / "run-secrets" / str(run_id)
 
@@ -126,7 +134,7 @@ class DataTaskPathMap:
         return str(self.container_outbox_tmp_dir / "outbox.json")
 
     def docker_binds(self, run_id: str | UUID) -> list[str]:
-        return [
+        binds = [
             f"{self.host_data_root}:{self.container_workspace_dir}:rw",
             f"{self.host_run_secrets_dir(run_id)}:{self.container_secrets_dir}:ro",
             f"{self.host_src_dir}:/app/src:ro",
@@ -134,6 +142,9 @@ class DataTaskPathMap:
             f"{self.host_deployment_data_jobs_dir}:/app/plugins/dalton_data/data_jobs:ro",
             f"{self.host_conventions_scripts_dir}:/app/plugins/dalton/skills/dalton-conventions/scripts:ro",
         ]
+        if self.host_report_skills_file.is_file():
+            binds.append(f"{self.host_report_skills_file}:/app/plugins/dalton_data/report_skills.yaml:ro")
+        return binds
 
     def docker_tmpfs(self) -> dict[str, str]:
         return {
