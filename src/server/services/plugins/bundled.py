@@ -161,7 +161,8 @@ def bundled_agent_plans() -> tuple[tuple[str, AgentPlan], ...]:
     ``plugins/`` is an image layer nothing writes while the server runs, which
     is why the server set the bundles ship is composed once at startup too.
     """
-    return _bundled_agent_plans(installed(), absent())
+    from src.dalton.bot_profiles import filter_bundled_agent_plans  # DALTON-HOOK(bot-profiles)
+    return filter_bundled_agent_plans(_bundled_agent_plans(installed(), absent()))  # DALTON-HOOK(bot-profiles)
 
 
 @functools.lru_cache(maxsize=8)

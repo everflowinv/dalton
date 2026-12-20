@@ -102,8 +102,7 @@ def _check_look_and_tools(
     if settings.get("profile") is None and not tools:
         return
     profiles = profiles_module()
-    from src.dalton.bot_profiles import offered_bot_profiles  # DALTON-HOOK(bot-profiles)
-    names = [p.name for p in offered_bot_profiles(profiles.profiles())]
+    names = [p.name for p in profiles.profiles()]
     if settings.get("profile") is not None and settings["profile"] not in names:
         _refuse(
             422,

@@ -297,9 +297,9 @@ async def test_options(client):
     ):
         resp = await client.get("/api/v1/bots/options")
     assert resp.status_code == 200
-    # DALTON-HOOK(bot-profiles): Dalton omits the general profile from GET /bots/options
     assert resp.json() == {
         "profiles": [
+            {"name": "general", "tool_words": ["web", "files", "code"], "switches": ["connectors"]},
             {
                 "name": "finance",
                 "tool_words": ["web", "files", "code"],

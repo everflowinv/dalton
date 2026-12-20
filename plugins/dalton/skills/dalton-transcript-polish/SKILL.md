@@ -8,7 +8,7 @@ visible_with_capabilities: [transcription]
 profile_scope: platform
 ---
 
-Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
+Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.（对应技能在本轮可用时加载）
 公司工作区投研上下文（对应技能在本轮可用时加载）：.agents/skills/dalton-knowledge/SKILL.md + .agents/skills/dalton-agenda/SKILL.md。
 
 # 录音转写与纪要整理（`dalton-transcript-polish`）
@@ -164,7 +164,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - **默认交付到工作区**：
   - 音频转写任务：保留 `transcriptions/<job_id>/transcript.txt` 与 `raw_response.json` 不覆盖，将成稿写入 `transcriptions/<job_id>/polished_transcript.md`。
-  - 非音频文字输入：按 `dalton-conventions` 交付物位置规则，写入工作区 `published/<YYYY-MM-DD>-<slug>-transcript.md`。
+  - 非音频文字输入：写入工作区 `published/<YYYY-MM-DD>-<slug>-transcript.md`。
   - 在回复中给出**工作区成稿路径**与**待核项清单**（姓名/数字/单位/术语，无则写"无"）；当 `ingest_research` 在本轮可用时，再询问是否确认入库（工作区开启自动入库时见 Step 4）。
 <!-- DALTON_CAP:feishu_docs -->- **仅当用户在本次对话中明确要求写飞书时**：
   - 调用 `feishu_create_doc(title="{公司名} — {会议类型} ({日期})", markdown=...)` 创建文档；若为双语长文（超过约 15,000 字符），先用 `feishu_create_doc` 写入中文主体（至校正说明结束），再在 `---` 分隔线处用 `feishu_append(token=<feishu_create_doc 返回的文档 token 或链接>, markdown=...)` 追加 `## 英文校订稿`。

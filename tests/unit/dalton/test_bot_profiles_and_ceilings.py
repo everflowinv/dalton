@@ -1,4 +1,4 @@
-"""Round 3/4 coverage: bot profile hiding (422), tool ceilings on Dalton paths,
+"""Round 3/4 coverage: general bot profile acceptance, tool ceilings on Dalton paths,
 and all three Dalton market_data plugin declarations."""
 
 from __future__ import annotations
@@ -51,17 +51,25 @@ async def bots_client():
 
 
 @pytest.mark.asyncio
-async def test_post_and_patch_bot_reject_general_profile_with_422(bots_client):
+async def test_options_lists_general_and_post_and_patch_accept_general_profile(
+    bots_client, mock_db_connection
+):
+    general_row = _bot_row(name="Alpha", handle="alpha", description="Track equities", settings={"profile": "general"})
     with (
         patch(f"{SERVICE}.user_feature_enabled", autospec=True) as user_feature_enabled,
         patch(f"{SERVICE}.get_or_create_home_workspace", autospec=True) as home_ws,
+        patch(f"{SERVICE}.create_thread", autospec=True) as create_thread,
+        patch(f"{SERVICE}.issue_new", autospec=True) as issue_new,
         patch(f"{SERVICE}.bots_db.get_bot", autospec=True) as get_bot,
         patch(f"{SERVICE}.bots_db.insert_bot", autospec=True) as insert_bot,
         patch(f"{SERVICE}.bots_db.update_bot", autospec=True) as update_bot,
     ):
         user_feature_enabled.return_value = True
         home_ws.return_value = {"workspace_id": "ws-home"}
-        get_bot.return_value = _bot_row()
+        get_bot.return_value = general_row
+        update_bot.return_value = general_row
+
+        options_resp = await bots_client.get("/api/v1/bots/options")
         post_resp = await bots_client.post(
             "/api/v1/bots",
             json={
@@ -76,15 +84,20 @@ async def test_post_and_patch_bot_reject_general_profile_with_422(bots_client):
             json={"settings": {"profile": "general"}},
         )
 
-    assert post_resp.status_code == 422
-    assert post_resp.json()["detail"]["type"] == "unknown_profile"
-    assert post_resp.json()["detail"]["field"] == "profile"
-    insert_bot.assert_not_awaited()
+    assert options_resp.status_code == 200
+    assert "general" in [p["name"] for p in options_resp.json()["profiles"]]
 
-    assert patch_resp.status_code == 422
-    assert patch_resp.json()["detail"]["type"] == "unknown_profile"
-    assert patch_resp.json()["detail"]["field"] == "profile"
-    update_bot.assert_not_awaited()
+    assert post_resp.status_code == 201
+    assert post_resp.json()["settings"]["profile"] == "general"
+    insert_bot.assert_awaited_once()
+    assert insert_bot.await_args.kwargs["settings"]["profile"] == "general"
+    create_thread.assert_awaited_once()
+    issue_new.assert_awaited_once()
+
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["settings"]["profile"] == "general"
+    update_bot.assert_awaited_once()
+    assert update_bot.await_args.kwargs["settings"]["profile"] == "general"
 
 
 def test_web_tool_ceiling_off_omits_x_search_from_main_agent():
@@ -300,12 +313,22 @@ def test_general_profile_scopes_dalton_tools_subagent_and_watchlist_market_data_
         general_purpose_tool_attacher("analyst", backend, gp_specs)
         gp_names = {t.name for t in gp_specs[0]["tools"]}
 
+    with parts.scope(installed_all, ceiling=None):
+        analyst_default = {
+            t.name for t in build_dalton_tools("analyst", backend, user_tier="internal")
+        }
+        cos_default = {
+            t.name for t in build_dalton_tools("chief_of_staff", backend, user_tier="internal")
+        }
+
     assert analyst_general
     assert analyst_general <= expected_platform_analyst
     assert not (analyst_general & expected_finance_analyst)
     assert "check_language" in analyst_general
-    assert "dalton_schedule_automation" in analyst_general
-    assert "dalton_system_jobs" in analyst_general
+    assert "dalton_schedule_automation" not in analyst_general
+    assert "dalton_system_jobs" not in analyst_general
+    assert "dalton_schedule_automation" in analyst_default
+    assert "dalton_system_jobs" in analyst_default
     assert "check_draft" not in analyst_general
     assert "publish_report" not in analyst_general
     assert "check_model_numbers" not in analyst_general
@@ -313,8 +336,10 @@ def test_general_profile_scopes_dalton_tools_subagent_and_watchlist_market_data_
     assert cos_general
     assert cos_general <= expected_platform_cos
     assert not (cos_general & expected_finance_cos)
-    assert "dalton_schedule_automation" in cos_general
-    assert "dalton_system_jobs" in cos_general
+    assert "dalton_schedule_automation" not in cos_general
+    assert "dalton_system_jobs" not in cos_general
+    assert "dalton_schedule_automation" in cos_default
+    assert "dalton_system_jobs" in cos_default
     assert "dalton_publish_earnings_calendar" not in cos_general
     assert "dalton_coverage_board" not in cos_general
 
@@ -521,8 +546,9 @@ def test_general_profile_withholds_finance_skills_and_market_data_off_drops_pric
     deploy("finance")
     installed_all = parts.process_parts()[0]
     runtime_only = tuple(p for p in installed_all if p.name != "finance")
-    platform_skills = {"dalton-onboarding", "dalton-language", "dalton-transcript-polish", "dalton-conventions"}
+    platform_skills = {"dalton-onboarding", "dalton-language", "dalton-transcript-polish"}
     assert {k for k, v in DALTON_SKILL_PROFILE_SCOPES.items() if v == "platform"} == platform_skills
+    assert DALTON_SKILL_PROFILE_SCOPES["dalton-conventions"] == "finance"
 
     cfg = AgentConfig(
         llm=LLMConfig(name="gpt-6.2-sol"),
@@ -536,8 +562,15 @@ def test_general_profile_withholds_finance_skills_and_market_data_off_drops_pric
     with parts.scope(runtime_only, ceiling=None):
         reg_general, withheld_general = turn_skill_registry(cfg, None, reach=None, connected=None)
 
+    with parts.scope(installed_all, ceiling=None):
+        reg_default, withheld_default = turn_skill_registry(cfg, None, reach=None, connected=None)
+
     for sk in platform_skills:
         assert sk not in withheld_general, sk
+    assert "dalton-conventions" in withheld_general
+    assert "dalton-conventions" not in reg_general
+    assert "dalton-conventions" not in withheld_default
+    assert "dalton-conventions" in reg_default
     for sk, scope in DALTON_SKILL_PROFILE_SCOPES.items():
         if scope == "finance":
             assert sk in withheld_general, sk
@@ -599,12 +632,33 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
     assert "dalton_sec" in full_map
     assert "market_quotes" in full_map
 
+    from types import SimpleNamespace
+
+    profile_kwargs = {
+        "role": "analyst",
+        "main_agent_steering": True,
+        "preferences": SimpleNamespace(empty=True),
+        "user_profile": {"name": "Alice", "timezone": "UTC", "locale": "en-US"},
+        "data_jobs_enabled": True,
+        "wakeups_enabled": False,
+        "channels_enabled": False,
+    }
+
+    with parts.scope(installed_all, ceiling=None):
+        user_profile_default = loader.render("components/user_profile.md.j2", **profile_kwargs)
+        cos_default_prompt = loader.render(
+            "system.md.j2",
+            role="chief_of_staff",
+            research_writing_enabled=True,
+        )
+
     with parts.scope(runtime_only, ceiling=None):
         analyst_prompt = loader.render(
             "system.md.j2",
             role="analyst",
             research_writing_enabled=True,
         )
+        user_profile_general = loader.render("components/user_profile.md.j2", **profile_kwargs)
         cos_prompt = loader.render(
             "system.md.j2",
             role="chief_of_staff",
@@ -624,11 +678,38 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
     assert "general-purpose AI assistant" in analyst_prompt
     assert "<research_writing>" not in analyst_prompt
     assert "Dalton deliverables are Markdown" not in analyst_prompt
+    assert "受覆盖单元管理的自动化任务" not in user_profile_general
+    assert "dalton_schedule_automation" not in user_profile_general
+    assert "dalton_coverage_tracking" not in user_profile_general
+    assert "dalton_system_jobs" not in user_profile_general
+    assert "个人自动化任务（定时或价格触发）通过 `.agents/user/automations/` 下的 JSON 文件管理" in user_profile_general
+
+    assert "受覆盖单元管理的自动化任务" in user_profile_default
+    assert "dalton_schedule_automation" in user_profile_default
+    assert "dalton_coverage_tracking" in user_profile_default
+    assert "dalton_system_jobs" in user_profile_default
+
     assert "dalton-model" not in cos_prompt
     assert "dalton-stock-move" not in cos_prompt
     assert "dalton_coverage_tracking" not in cos_prompt
     assert "dalton_coverage" not in cos_prompt
-    assert "dalton_schedule_automation" in cos_prompt
+    assert "dalton_schedule_automation" not in cos_prompt
+    assert "dalton_system_jobs" not in cos_prompt
+    assert "涉及多家公司的财务建模更新" not in cos_prompt
+    assert "coverage_kind" not in cos_prompt
+    assert "company_workspace_exists" not in cos_prompt
+    assert "受覆盖单元管理的任务" not in cos_prompt
+    assert "受覆盖单元管理的自动化任务" not in cos_prompt
+    assert "用户最新变更及完成标准。" in cos_prompt
+    assert "JSON（通用数据交换格式）文件维护。" in cos_prompt
+
+    assert "dalton_schedule_automation" in cos_default_prompt
+    assert "dalton_coverage_tracking" in cos_default_prompt
+    assert "dalton_system_jobs" in cos_default_prompt
+    assert "涉及多家公司的财务建模更新" in cos_default_prompt
+    assert "coverage_kind" in cos_default_prompt
+    assert "company_workspace_exists" in cos_default_prompt
+    assert "受覆盖单元管理的任务" in cos_default_prompt
 
     for dm in (cached_pruned, static_pruned, direct_pruned):
         for forbidden in (
@@ -643,3 +724,92 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
         ):
             assert forbidden not in dm, forbidden
         assert "未接直连，切勿以为已核查。" in dm
+
+
+@finance
+@pytest.mark.asyncio
+async def test_general_profile_excludes_dalton_finance_subagents_and_respects_frontmatter_scope(
+    deploy,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+
+    from src.dalton import plugin_loader
+    from src.dalton.bot_profiles import filter_bundled_agent_plans
+    from src.server.database import account_disables as db_account_disables
+    from src.server.database import plugin_subagents as db_plugin_subagents
+    from src.server.services.plugins import bundled as bundled_plugins
+    from src.server.services.plugins.agents import read_agent
+    from src.server.services.subagents.plugin_bases import plugin_bases
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+    dalton_agents = {"dalton-evidence", "dalton-reviewer", "dalton-model-reviewer"}
+
+    # 1. Full scope returns all three Dalton subagents without the filter reading
+    # plugin_loader. Warm the cached bundle plans first: a cold cache reads the
+    # plugin index while composing bundles, which is not the filter's doing.
+    with parts.scope(None, ceiling=None):
+        bundled_plugins.bundled_agent_plans()
+    with (
+        parts.scope(None, ceiling=None),
+        patch.object(plugin_loader, "load_plugin_index", autospec=True) as load_idx,
+    ):
+        full_plans = bundled_plugins.bundled_agent_plans()
+        load_idx.assert_not_called()
+    assert dalton_agents <= {plan.name for _bundle, plan in full_plans}
+
+    # 2. General scope omits all three Dalton subagents from bundled_agent_plans and plugin_bases roster.
+    monkeypatch.setattr(
+        db_account_disables,
+        "list_account_disables",
+        create_autospec(
+            db_account_disables.list_account_disables,
+            return_value=SimpleNamespace(bundles=frozenset()),
+        ),
+    )
+    monkeypatch.setattr(
+        db_plugin_subagents,
+        "list_user_plugin_subagents",
+        create_autospec(
+            db_plugin_subagents.list_user_plugin_subagents,
+            return_value=[],
+        ),
+    )
+    with parts.scope(runtime_only, ceiling=None):
+        general_plans = bundled_plugins.bundled_agent_plans()
+        general_roster = {base.definition.name for base, _on in await plugin_bases("u-1")}
+    with parts.scope(installed_all, ceiling=None):
+        default_roster = {base.definition.name for base, _on in await plugin_bases("u-1")}
+
+    assert not (dalton_agents & {plan.name for _bundle, plan in general_plans})
+    assert not (dalton_agents & general_roster)
+    assert dalton_agents <= default_roster
+
+    # 3. Subagent frontmatter parses profile_scope cleanly and invalid values emit diagnostics.
+    plat_plan = read_agent(
+        "helper-plat",
+        b"---\ndescription: Platform helper\nprofile_scope: platform\n---\nHelp.\n",
+    )
+    assert plat_plan.fields["profile_scope"] == "platform"
+    assert not any(d.code == "keys_ignored" for d in plat_plan.diagnostics)
+
+    bad_plan = read_agent(
+        "helper-bad",
+        b"---\ndescription: Bad scope\nprofile_scope: bogus\n---\nHelp.\n",
+    )
+    assert "profile_scope" not in bad_plan.fields
+    assert any(d.code == "profile_scope_ignored" for d in bad_plan.diagnostics)
+
+    dalton_default_plan = read_agent("dalton-fin", b"---\ndescription: Fin helper\n---\nFin.\n")
+    other_default_plan = read_agent("other-gen", b"---\ndescription: Gen helper\n---\nGen.\n")
+    with parts.scope(runtime_only, ceiling=None):
+        kept = filter_bundled_agent_plans(
+            [
+                ("dalton", plat_plan),
+                ("dalton", dalton_default_plan),
+                ("upstream-bundle", other_default_plan),
+            ]
+        )
+    assert [plan.name for _b, plan in kept] == ["helper-plat", "other-gen"]

@@ -150,7 +150,6 @@ async def bot_options(user_id: Reader) -> BotOptionsOut:
     with each one's tool words and switches, the default profile, and
     whether and what photo can be stored."""
     agent_profiles = bots.profiles_module()
-    from src.dalton.bot_profiles import offered_bot_profiles  # DALTON-HOOK(bot-profiles)
     return BotOptionsOut(
         profiles=[
             BotProfileOption(
@@ -158,7 +157,7 @@ async def bot_options(user_id: Reader) -> BotOptionsOut:
                 tool_words=list(agent_profiles.tool_words(p.name)),
                 switches=list(agent_profiles.switches(p.name)),
             )
-            for p in offered_bot_profiles(agent_profiles.profiles())
+            for p in agent_profiles.profiles()
         ],
         default_profile=agent_profiles.default_profile(),
         photo_upload=bot_avatar.storage.is_storage_enabled(),

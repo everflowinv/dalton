@@ -268,7 +268,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：研究总监自动化调度工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
-        profile_scope="platform",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="director_coverage_tracking_cos",
@@ -294,7 +294,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：研究总监系统任务工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
-        profile_scope="platform",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="coverage_tools_cos",
@@ -466,7 +466,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：分析师自动化调度工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
-        profile_scope="platform",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="director_tools_analyst",
@@ -492,7 +492,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：分析师系统任务工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
-        profile_scope="platform",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="conversation_tools_analyst",

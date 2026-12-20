@@ -121,16 +121,39 @@ describe('CreateBotDialog (Dalton bot presets)', () => {
     mockDeclaredBotPresets = [];
   });
 
-  // base presets require their profile in server options
-  it('hides base presets when general is absent or options are not yet loaded', async () => {
-    renderDialog({ options: { ...OPTIONS, profiles: [OPTIONS.profiles[1]] } });
+  // base presets and plugin-declared presets are shown together
+  it('shows base presets alongside plugin-declared presets, even before options load', async () => {
+    mockDeclaredBotPresets = [
+      {
+        id: 'research-director',
+        handle: 'director',
+        name: { 'zh-CN': '研究总监', 'en-US': 'Chief of Staff' },
+        summary: { 'zh-CN': '统筹', 'en-US': 'Coordinates' },
+        description: { 'zh-CN': '统筹我所有工作区', 'en-US': 'Coordinate research across workspaces' },
+        work_style: 'auto',
+        reply_style: 'one_answer',
+      },
+    ];
+    renderDialog({ options: OPTIONS });
     const group = screen.getByRole('group', { name: 'Start from' });
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Area']);
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'General assistant',
+      'Writing partner',
+      'Researcher',
+      'Area',
+      'Chief of Staff',
+    ]);
     cleanup();
 
     vi.mocked(getBotOptions).mockReturnValueOnce(new Promise(() => {}));
     renderDialog({ options: null });
-    expect(screen.queryByRole('group', { name: 'Start from' })).toBeNull();
+    const loadingGroup = screen.getByRole('group', { name: 'Start from' });
+    expect(within(loadingGroup).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'General assistant',
+      'Writing partner',
+      'Researcher',
+      'Chief of Staff',
+    ]);
   });
 
   // plugin-declared presets join the chip row and fill description/name/handle/styles
@@ -148,9 +171,15 @@ describe('CreateBotDialog (Dalton bot presets)', () => {
     ];
     mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
     mockSuggest.mockResolvedValueOnce({ suggestions: [{ name: 'Alt', handle: 'alt' }], workspace_id: 'ws-semis' });
-    renderDialog({ options: { ...OPTIONS, profiles: [OPTIONS.profiles[1]] } });
+    renderDialog({ options: OPTIONS });
     const group = screen.getByRole('group', { name: 'Start from' });
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Area', 'Chief of Staff']);
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'General assistant',
+      'Writing partner',
+      'Researcher',
+      'Area',
+      'Chief of Staff',
+    ]);
     await userEvent.click(within(group).getByRole('button', { name: 'Chief of Staff' }));
     expect(box().value).toBe('Coordinate research across workspaces');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
