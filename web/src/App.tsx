@@ -88,7 +88,7 @@ const InviteRedeemPage = React.lazy(() => import('./lib/dalton/InviteRedeemPage'
 // DALTON-HOOK(mcp-gateway): OAuth 2.1 consent page (/oauth/mcp/consent?req_id=...)
 const OAuthMcpConsentPage = React.lazy(withCopy(() => import('./lib/dalton/McpOAuthViews'), ['daltonIntegrations', 'mcp', 'settings']));
 // DALTON-HOOK(monitors): anonymous read-only viewer route for public monitors (/m/:slug)
-const PublicMonitorPage = React.lazy(withCopy(() => import('./pages/Monitors/PublicMonitorPage'), ['marketView', 'mcp', 'monitors']));
+const PublicMonitorPage = React.lazy(withCopy(() => import('./pages/Monitors/PublicMonitorPage'), ['mcp', 'monitors', ...__PACK_COPY_MONITORS__]));
 // DALTON-HOOK(standalone-core): first-admin bootstrap route (/setup/admin) in local auth mode
 const AdminBootstrapStep = React.lazy(() => import('./pages/Setup/AdminBootstrapStep'));
 import { isDaltonLocalAuth } from './config/daltonAuth';
@@ -97,7 +97,7 @@ import { isDaltonBuild } from './config/brand';
 const DaltonOnboardingRedirect = React.lazy(
   withCopy(
     () => import('./pages/Onboarding/dalton/interview').then((m) => ({ default: m.DaltonOnboardingRedirect })),
-    ['dashboard', 'welcome'],
+    ['welcome', ...__PACK_COPY_DALTON_ONBOARDING__],
   ),
 );
 
