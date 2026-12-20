@@ -1261,7 +1261,13 @@ def test_provenance_allows_all_batch3_servers_and_data_map_renders_core_wiki(
         }
     )
     extra_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_dir))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    from src.dalton.plugin_loader import clear_plugin_index_cache
+
+    clear_plugin_index_cache()
     plugin_idx = load_plugin_index(environ={"DALTON_EXTRA_PLUGINS_DIR": str(extra_dir)})
     for srv in (
         "dalton_sec",

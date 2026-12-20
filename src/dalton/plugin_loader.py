@@ -180,6 +180,29 @@ def iter_extra_plugin_dirs(environ: Mapping[str, str] | None = None) -> list[Pat
     return extra_dirs
 
 
+def dalton_prompt_release_sources(folders: Sequence[Path]) -> list[Path]:
+    """Return Dalton prompt release digest inputs across data_map, bundles, and extra plugins."""
+    data_map_dir = _REPO_ROOT / "src" / "dalton" / "data_map"
+    paths: list[Path] = [
+        data_map_dir / "__init__.py",
+        data_map_dir / "builder.py",
+        data_map_dir / "health.py",
+        data_map_dir / "sources.yaml",
+    ]
+    for pattern in ("*/agents/*.md", "*/plugin.json", "*/mcp.json"):
+        for folder in folders:
+            paths.extend(sorted(folder.glob(pattern)))
+    for extra_dir in iter_extra_plugin_dirs():
+        agents_dir = extra_dir / "agents"
+        if agents_dir.is_dir():
+            paths.extend(sorted(agents_dir.glob("*.md")))
+        for name in ("plugin.json", "mcp.json"):
+            candidate = extra_dir / name
+            if candidate.is_file():
+                paths.append(candidate)
+    return paths
+
+
 def primary_data_map_entry(spec: Any) -> PluginDataMapEntry | None:
     """Return the first ``PluginDataMapEntry`` declared on ``spec``, or ``None``."""
     raw_dm = getattr(spec, "data_map", ())
