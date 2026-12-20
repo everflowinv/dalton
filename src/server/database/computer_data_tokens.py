@@ -233,8 +233,10 @@ async def revoke(
                 )
                 if not await cur.fetchone():
                     return None
+            from src.dalton.database.member_removals import shared_minted_revoke_where_sql  # DALTON-HOOK(member-removal)
+            shared_minted_where = shared_minted_revoke_where_sql()  # DALTON-HOOK(member-removal)
             await cur.execute(
-                """
+                f"""
                 INSERT INTO computer_data_tokens AS t
                     (computer_id, user_id, expires_at, held_by, generation,
                      revoke_generation, revoke_users, revoke_attempted_at,
@@ -354,7 +356,7 @@ async def revoke(
                         -- This revoke sends it next unless deferred to a background worker.
                         revoke_attempted_at = CASE WHEN %(defer_settle)s THEN NULL ELSE NOW() END,
                         updated_at = NOW()
-                WHERE %(member)s::text IS NULL OR t.user_id = %(member)s
+                WHERE %(member)s::text IS NULL OR t.user_id = %(member)s {shared_minted_where}
                 RETURNING generation, revoke_users
                 """,
                 {

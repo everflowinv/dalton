@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -37,9 +38,21 @@ def sanitize_declared_sources(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Keep local: offline research-host self-test runs without src/server (cannot import pg_sanitize.drop_non_finite).
+def sanitize_non_finite(value: Any) -> Any:
+    """Recursively replace non-finite floats (NaN, +Inf, -Inf) with None."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: sanitize_non_finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [sanitize_non_finite(v) for v in value]
+    return value
+
+
 def mcp_tool_result(payload: dict[str, Any], *, is_error: bool | None = None) -> dict[str, Any]:
     """Wrap a connector payload in standard MCP `tools/call` result shape."""
-    cleaned = sanitize_declared_sources(payload)
+    cleaned = sanitize_non_finite(sanitize_declared_sources(payload))
     err_flag = (not bool(cleaned.get("ok", True))) if is_error is None else bool(is_error)
     return {
         "content": [
