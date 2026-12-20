@@ -47,7 +47,6 @@ def _make_fake_env(
     crawler_health_rc: int = 0,
     gateway_health_rc: int = 0,
     service_token: str | None = "test-internal-svc-token",
-    expected_gateway_token: str | None = "test-internal-svc-token",
 ) -> tuple[Path, Path, Path, Path]:
     """Create work_dir, release_dir, fake_bin, and docker trace log."""
     work_dir = tmp_path / "work"
@@ -257,18 +256,14 @@ if [[ "${{1:-}}" == "compose" ]]; then
         exit 0
       fi
       if [[ "$joined" == *"/health"* ]]; then
-        if [[ "$joined" == *"crawler"* ]]; then
-          exit {crawler_health_rc}
-        fi
-        if [[ "$joined" == *"channel-gateway"* ]]; then
-          expected_tok="{expected_gateway_token or ''}"
-          if [[ -n "$expected_tok" && "${{DALTON_HEALTH_TOKEN:-}}" != "$expected_tok" ]]; then
-            exit 1
-          fi
-          if [[ "$joined" != *"-e DALTON_HEALTH_TOKEN"* || "$joined" != *"X-Service-Token"* ]]; then
+        if [[ "$joined" == *"backend /app/.venv/bin/python"* && "$joined" == *"http://channel-gateway:8962/health"* ]]; then
+          if [[ "$joined" != *"ProxyHandler"* || "$joined" != *"INTERNAL_SERVICE_TOKEN"* ]]; then
             exit 1
           fi
           exit {gateway_health_rc}
+        fi
+        if [[ "$joined" == *"crawler"* ]]; then
+          exit {crawler_health_rc}
         fi
         exit {health_rc}
       fi
@@ -923,9 +918,11 @@ def test_r10_recovery_health_check_probes_crawler_and_gateway_health_endpoints(
         assert res.returncode == 1
         trace_txt = trace.read_text(encoding="utf-8")
         assert "exec -T crawler curl -sf http://127.0.0.1:8100/health" in trace_txt
-        assert "exec -T -e DALTON_HEALTH_TOKEN channel-gateway sh -c" in trace_txt
-        assert "http://127.0.0.1:8962" in trace_txt
-        assert "/health" in trace_txt and "ready" in trace_txt
+        assert "exec -T backend /app/.venv/bin/python -c" in trace_txt
+        assert "http://channel-gateway:8962/health" in trace_txt
+        assert "ProxyHandler({})" in trace_txt
+        assert "ready" in trace_txt
+        assert "DALTON_HEALTH_TOKEN" not in trace_txt
         assert "/agent/settings" not in trace_txt
         if expect_ok:
             assert "ALREADY restored the pre-upgrade release files" in res.stderr
@@ -938,19 +935,23 @@ def test_r10_recovery_health_check_probes_crawler_and_gateway_health_endpoints(
 def test_r11_gateway_health_auth_and_normal_upgrade_probes_crawler_and_gateway(
     tmp_path: Path,
 ) -> None:
-    """R11 (Codex #5 / Grok high):
-    1) channel-gateway /health probe reads INTERNAL_SERVICE_TOKEN from .env and sends
-       X-Service-Token (missing or mismatched token fails like HTTP 401, and token never leaks
-       into docker args/logs);
-    2) Normal upgrade branch probes crawler and configured channel-gateway /health before
-       reporting Upgrade Complete;
-    3) Exact sh -c probe snippet extracted from upgrade.sh executes both the curl branch and
-       the node fallback branch, failing on missing/wrong token and succeeding only on match.
+    """R11 / Step 4 r2:
+    1) channel-gateway readiness probe runs once via shared standalone_probe_channel_gateway_health
+       inside backend over core_internal, reading INTERNAL_SERVICE_TOKEN from backend's environment
+       (never argv) and bypassing proxies via ProxyHandler({});
+    2) Normal upgrade fails when crawler or channel-gateway fails /health;
+    3) Exact Python probe snippet extracted from scripts/standalone/_compose_env.sh passes only on
+       HTTP 200 with ok===true and ready===true, sends X-Service-Token, and uses ProxyHandler({});
+    4) upgrade.sh keeps polling when attempt 1 fails and succeeds on attempt 2.
     """
+    import io as _io
     import re as _re
+    import urllib.error as _urllib_error
+    import urllib.request as _urllib_request
+    from unittest.mock import create_autospec
 
-    # 1. Normal upgrade succeeds when token matches and both crawler + gateway are healthy;
-    #    secret token must NOT appear in docker trace or stderr.
+    # 1. Normal upgrade succeeds when both crawler + gateway are healthy;
+    #    secret token must NOT appear in docker trace, stdout, or stderr.
     secret_tok = "tok-r11-super-secret-xyz987"
     ok_dir = tmp_path / "normal-ok"
     ok_dir.mkdir()
@@ -961,7 +962,6 @@ def test_r11_gateway_health_auth_and_normal_upgrade_probes_crawler_and_gateway(
         drain_counts=("0",),
         migrate_rc=0,
         service_token=secret_tok,
-        expected_gateway_token=secret_tok,
     )
     env = {
         **os.environ,
@@ -987,18 +987,19 @@ def test_r11_gateway_health_auth_and_normal_upgrade_probes_crawler_and_gateway(
     assert res_ok.returncode == 0, res_ok.stderr
     trace_txt = trace.read_text(encoding="utf-8")
     assert "exec -T crawler curl -sf http://127.0.0.1:8100/health" in trace_txt
-    assert "exec -T -e DALTON_HEALTH_TOKEN channel-gateway sh -c" in trace_txt
+    assert "exec -T backend /app/.venv/bin/python -c" in trace_txt
+    assert "http://channel-gateway:8962/health" in trace_txt
+    assert "ProxyHandler({})" in trace_txt
     assert "X-Service-Token" in trace_txt
+    assert "DALTON_HEALTH_TOKEN" not in trace_txt
     assert secret_tok not in trace_txt
     assert secret_tok not in res_ok.stdout
     assert secret_tok not in res_ok.stderr
 
-    # 2. Normal upgrade fails when channel-gateway token is missing or wrong (401), or crawler fails /health
-    for case_name, svc_tok, exp_tok, c_rc, g_rc, expect_tag in (
-        ("missing-token", "", secret_tok, 0, 0, "channel-gateway(/health)"),
-        ("wrong-token", "wrong-tok", secret_tok, 0, 0, "channel-gateway(/health)"),
-        ("normal-crawler-fail", secret_tok, secret_tok, 1, 0, "crawler(/health)"),
-        ("normal-gateway-fail", secret_tok, secret_tok, 0, 1, "channel-gateway(/health)"),
+    # 2. Normal upgrade fails when crawler or channel-gateway fails /health
+    for case_name, c_rc, g_rc, expect_tag in (
+        ("normal-crawler-fail", 1, 0, "crawler(/health)"),
+        ("normal-gateway-fail", 0, 1, "channel-gateway(/health)"),
     ):
         cdir = tmp_path / case_name
         cdir.mkdir()
@@ -1008,8 +1009,7 @@ def test_r11_gateway_health_auth_and_normal_upgrade_probes_crawler_and_gateway(
             running_services="postgres\nredis\nbackend\ncrawler\nchannel-gateway\nedge\n",
             drain_counts=("0",),
             migrate_rc=0,
-            service_token=svc_tok,
-            expected_gateway_token=exp_tok,
+            service_token=secret_tok,
             crawler_health_rc=c_rc,
             gateway_health_rc=g_rc,
         )
@@ -1037,149 +1037,93 @@ def test_r11_gateway_health_auth_and_normal_upgrade_probes_crawler_and_gateway(
         assert res_fail.returncode != 0, f"{case_name}: expected failure"
         assert expect_tag in res_fail.stderr, f"{case_name}: {res_fail.stderr}"
 
-    # 3. Execute the exact channel-gateway sh -c readiness probe from upgrade.sh in both
-    #    the curl branch and the node branch without opening network sockets
-    #    (unit tests run under pytest-socket):
-    #    - probe MUST NOT fall back to /agent/settings;
-    #    - missing/wrong token -> fail;
-    #    - /health {"ok":true,"ready":false} -> fail (still starting, continues polling);
-    #    - /health {"ok":true} (missing ready field) -> fail (treated as not ready until timeout);
-    #    - /health {"ok":false,"ready":true} -> fail;
-    #    - /health {"ok":true,"ready":true} -> pass.
-    script_src = _UPGRADE_SCRIPT.read_text(encoding="utf-8")
-    m_probe = _re.search(
-        r"exec -T -e DALTON_HEALTH_TOKEN channel-gateway sh -c \\\n\s+'([^']+)'",
-        script_src,
-    )
-    assert m_probe is not None, "Expected channel-gateway sh -c readiness probe in upgrade.sh"
-    probe_snippet = m_probe.group(1)
-    assert "/agent/settings" not in probe_snippet
+    # 3. Execute the exact Python probe snippet from scripts/standalone/_compose_env.sh
+    #    with an in-process fake opener (no sockets opened; verifies token header, ProxyHandler({}),
+    #    and strict ok===true && ready===true check).
+    helper_src = (_REPO_ROOT / "scripts/standalone/_compose_env.sh").read_text(encoding="utf-8")
+    m_probe = _re.search(r"local py_probe='\n(.*?)\n'", helper_src, _re.DOTALL)
+    assert m_probe is not None, "Expected py_probe in scripts/standalone/_compose_env.sh"
+    probe_py = m_probe.group(1)
+    assert "/agent/settings" not in probe_py
 
-    base_url = "http://127.0.0.1:8962"
-    base_probe_env = {k: v for k, v in os.environ.items() if k != "DALTON_HEALTH_TOKEN"}
+    class _FakeResp(_io.BytesIO):
+        def __init__(self, status: int, body: str) -> None:
+            super().__init__(body.encode("utf-8"))
+            self.status = status
 
-    # 3a. curl branch (PATH contains fake curl + real python3, NO node)
-    curl_bin = tmp_path / "probe-curl-bin"
-    curl_bin.mkdir()
-    py3_bin = Path(sys.executable)
-    (curl_bin / "python3").symlink_to(py3_bin)
-    fake_curl = curl_bin / "curl"
-    fake_curl.write_text(
-        f"""#!/bin/bash
-set -euo pipefail
-hdr=""
-target=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -H)
-      hdr="${{2:-}}"
-      shift 2
-      ;;
-    -sf|-s|-f)
-      shift
-      ;;
-    *)
-      target="$1"
-      shift
-      ;;
-  esac
-done
-if [[ "$hdr" != "X-Service-Token: {secret_tok}" ]]; then
-  exit 22
-fi
-if [[ "$target" == "{base_url}/health" ]]; then
-  printf '%s' "${{FAKE_HEALTH_BODY:-}}"
-  exit "${{FAKE_HEALTH_RC:-0}}"
-fi
-exit 22
-""",
-        encoding="utf-8",
-    )
-    fake_curl.chmod(0o755)
-    curl_env = {**base_probe_env, "PATH": str(curl_bin)}
-    for label, extra_env, expect_ok in (
-        ("missing-token", {}, False),
-        ("wrong-token", {"DALTON_HEALTH_TOKEN": "wrong-token", "FAKE_HEALTH_BODY": '{"ok":true,"ready":true}'}, False),
-        ("health-ready-false", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok": true, "ready": false}'}, False),
-        ("health-missing-ready", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok": true}'}, False),
-        ("health-ok-false", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok": false, "ready": true}'}, False),
-        ("health-nested-ready-true-top-false", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":false,"checks":{"ready":true}}'}, False),
-        ("health-invalid-json-trueish", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":trueish}'}, False),
-        ("health-invalid-json-nan", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":true,"value":NaN}'}, False),
-        ("health-invalid-json-infinity", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":true,"value":Infinity}'}, False),
-        ("health-invalid-json-neg-infinity", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":true,"value":-Infinity}'}, False),
-        ("health-ready-string-true", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":true,"ready":"true"}'}, False),
-        ("health-ready-int-one", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok":1,"ready":1}'}, False),
-        ("health-ready-true", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ok": true, "ready": true}'}, True),
-        ("health-ready-true-reversed-keys", {"DALTON_HEALTH_TOKEN": secret_tok, "FAKE_HEALTH_BODY": '{"ready": true, "ok": true}'}, True),
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+    seen_proxy_handlers: list[dict[str, str]] = []
+    seen_headers: list[str | None] = []
+
+    def _run_probe(tok: str, status: int, body: str) -> int:
+        opener = create_autospec(_urllib_request.OpenerDirector, instance=True)
+
+        def _fake_open(
+            req: _urllib_request.Request, data: object = None, timeout: float = 5
+        ) -> _FakeResp:
+            assert data is None
+            assert req.full_url == "http://channel-gateway:8962/health"
+            assert timeout == 5
+            seen_headers.append(req.get_header("X-service-token"))
+            if status >= 400:
+                raise _urllib_error.HTTPError(
+                    req.full_url, status, "Unauthorized", None, None  # type: ignore[arg-type]
+                )
+            return _FakeResp(status, body)
+
+        opener.open.side_effect = _fake_open
+
+        fake_build_opener = create_autospec(_urllib_request.build_opener, return_value=opener)
+
+        orig_build = _urllib_request.build_opener
+        orig_tok = os.environ.get("INTERNAL_SERVICE_TOKEN")
+        _urllib_request.build_opener = fake_build_opener  # type: ignore[assignment]
+        if tok:
+            os.environ["INTERNAL_SERVICE_TOKEN"] = tok
+        else:
+            os.environ.pop("INTERNAL_SERVICE_TOKEN", None)
+        try:
+            exec(compile(probe_py, "_compose_env_probe", "exec"), {})
+            return 0
+        except SystemExit as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 1
+        except (_urllib_error.HTTPError, ValueError):
+            return 1
+        finally:
+            _urllib_request.build_opener = orig_build
+            for call in fake_build_opener.call_args_list:
+                assert len(call.args) == 1
+                assert isinstance(call.args[0], _urllib_request.ProxyHandler)
+                seen_proxy_handlers.append(call.args[0].proxies)
+            if orig_tok is None:
+                os.environ.pop("INTERNAL_SERVICE_TOKEN", None)
+            else:
+                os.environ["INTERNAL_SERVICE_TOKEN"] = orig_tok
+
+    for label, tok, status, body, expect_ok in (
+        ("missing-token", "", 200, '{"ok":true,"ready":true}', False),
+        ("blank-token", "   ", 200, '{"ok":true,"ready":true}', False),
+        ("http-401", secret_tok, 401, '{"ok":true,"ready":true}', False),
+        ("http-201", secret_tok, 201, '{"ok":true,"ready":true}', False),
+        ("health-ready-false", secret_tok, 200, '{"ok":true,"ready":false}', False),
+        ("health-missing-ready", secret_tok, 200, '{"ok":true}', False),
+        ("health-ok-false", secret_tok, 200, '{"ok":false,"ready":true}', False),
+        ("health-ready-string", secret_tok, 200, '{"ok":true,"ready":"true"}', False),
+        ("health-ready-int", secret_tok, 200, '{"ok":1,"ready":1}', False),
+        ("health-ready-true", secret_tok, 200, '{"ok":true,"ready":true}', True),
+        ("health-ready-true-reversed", secret_tok, 200, '{"ready":true,"ok":true}', True),
     ):
-        r_c = subprocess.run(
-            ["/bin/sh", "-c", probe_snippet, "_", base_url],
-            env={**curl_env, **extra_env},
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        assert (r_c.returncode == 0) is expect_ok, f"curl branch {label}: rc={r_c.returncode} err={r_c.stderr}"
+        rc = _run_probe(tok, status, body)
+        assert (rc == 0) is expect_ok, f"probe {label}: rc={rc}"
+    assert seen_proxy_handlers and all(p == {} for p in seen_proxy_handlers)
+    assert all(h == secret_tok for h in seen_headers)
 
-    # 3a-ii. curl branch without python3 -> fails closed (not ready)
-    curl_nopy_bin = tmp_path / "probe-curl-nopy-bin"
-    curl_nopy_bin.mkdir()
-    (curl_nopy_bin / "curl").symlink_to(fake_curl)
-    r_nopy = subprocess.run(
-        ["/bin/sh", "-c", probe_snippet, "_", base_url],
-        env={
-            **base_probe_env,
-            "PATH": str(curl_nopy_bin),
-            "DALTON_HEALTH_TOKEN": secret_tok,
-            "FAKE_HEALTH_BODY": '{"ok":true,"ready":true}',
-        },
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert r_nopy.returncode != 0, "curl branch without python3 must fail closed"
-
-    # 3b. node branch (PATH has fake node; verifies JS checks /health ok===true && ready===true only)
-    node_bin = tmp_path / "probe-node-bin"
-    node_bin.mkdir()
-    fake_node = node_bin / "node"
-    fake_node.write_text(
-        f"""#!/bin/bash
-set -euo pipefail
-if [[ "${{1:-}}" != "-e" ]]; then exit 2; fi
-js="${{2:-}}"
-target="${{3:-}}"
-if [[ "$js" != *"X-Service-Token"* || "$js" != *"DALTON_HEALTH_TOKEN"* ]]; then exit 3; fi
-if [[ "$js" != *"/health"* || "$js" != *"ready===true"* ]]; then exit 5; fi
-if [[ "$js" == *"/agent/settings"* ]]; then exit 6; fi
-if [[ "$target" != "{base_url}" ]]; then exit 4; fi
-if [[ "${{DALTON_HEALTH_TOKEN:-}}" != "{secret_tok}" ]]; then exit 1; fi
-exit 0
-""",
-        encoding="utf-8",
-    )
-    fake_node.chmod(0o755)
-    node_env = {**base_probe_env, "PATH": str(node_bin)}
-    r_node_wrong = subprocess.run(
-        ["/bin/sh", "-c", probe_snippet, "_", base_url],
-        env={**node_env, "DALTON_HEALTH_TOKEN": "wrong-token"},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert r_node_wrong.returncode != 0
-    r_node_good = subprocess.run(
-        ["/bin/sh", "-c", probe_snippet, "_", base_url],
-        env={**node_env, "DALTON_HEALTH_TOKEN": secret_tok},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert r_node_good.returncode == 0, r_node_good.stderr
-
-    # 3c. Verify upgrade.sh polling behavior: ready:false -> keeps polling and times out;
-    #     ready:false on attempt 1 then ready:true on attempt 2 -> succeeds!
+    # 3c. Verify upgrade.sh polling behavior: attempt 1 fails, attempt 2 succeeds.
     poll_dir = tmp_path / "poll-ready-transition"
     poll_dir.mkdir()
     poll_count_file = poll_dir / "gw_health_calls"
@@ -1191,14 +1135,18 @@ exit 0
         drain_counts=("0",),
         migrate_rc=0,
         service_token=secret_tok,
-        expected_gateway_token=secret_tok,
     )
-    # Patch fake docker so attempt 1 fails (simulating ready:false) and attempt 2 succeeds (ready:true)
     fd_path = fb_p / "docker"
     fd_src = fd_path.read_text(encoding="utf-8")
+    marker = '        if [[ "$joined" == *"backend /app/.venv/bin/python"* && "$joined" == *"http://channel-gateway:8962/health"* ]]; then\n'
+    assert marker in fd_src
     fd_src = fd_src.replace(
-        "exit 0\n        fi\n        exit 0",
-        f'c="$(cat "{poll_count_file}")"\nc=$((c + 1))\necho "$c" > "{poll_count_file}"\nif [[ "$c" -lt 2 ]]; then exit 1; fi\nexit 0\n        fi\n        exit 0',
+        marker,
+        marker
+        + f'          c="$(cat "{poll_count_file}")"\n'
+        + f'          c=$((c + 1))\n'
+        + f'          echo "$c" > "{poll_count_file}"\n'
+        + '          if [[ "$c" -lt 2 ]]; then exit 1; fi\n',
         1,
     )
     fd_path.write_text(fd_src, encoding="utf-8")
@@ -7249,3 +7197,354 @@ def test_standalone_upgrade_rejects_external_asr_endpoint_before_modifying_anyth
         check=False,
     )
     assert res_ok.returncode == 0, f"stdout:\n{res_ok.stdout}\nstderr:\n{res_ok.stderr}"
+
+
+def test_core_compose_and_env_optional_channel_gateway() -> None:
+    """Optional channel-gateway profile keeps host ports closed and delegates env toggle."""
+    import yaml
+
+    class _ComposeLoader(yaml.SafeLoader):
+        pass
+
+    _ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+    _ComposeLoader.add_constructor(
+        "!override",
+        lambda loader, node: (
+            loader.construct_mapping(node)
+            if isinstance(node, yaml.MappingNode)
+            else loader.construct_sequence(node)
+        ),
+    )
+    compose = yaml.load(
+        (_REPO_ROOT / "docker-compose.core.yml").read_text(encoding="utf-8"),
+        Loader=_ComposeLoader,
+    )
+    svc = compose["services"]["channel-gateway"]
+    assert svc["profiles"] == ["channel-gateway"]
+    assert "ports" not in svc
+    assert svc["networks"] == ["core_internal"]
+    assert svc["env_file"] == ".env"
+    assert svc["environment"] == {
+        "DALTON_BACKEND_URL": "http://backend:8000",
+        "DALTON_FEISHU_CREDENTIAL_SOURCE": "deployment",
+        "GATEWAY_PORT": "8962",
+    }
+    assert svc["depends_on"] == {"backend": {"condition": "service_healthy"}}
+    assert svc["volumes"] == ["dalton-channel-gateway-data:/var/dalton"]
+    assert "dalton-channel-gateway-data" in compose["volumes"]
+    hc_cmd = " ".join(svc["healthcheck"]["test"])
+    assert "ok===true&&d.ready===true" in hc_cmd
+
+    env_example = (_REPO_ROOT / ".env.core.example").read_text(encoding="utf-8")
+    assert "# COMPOSE_PROFILES=channel-gateway" in env_example
+    assert "# CHANNEL_GATEWAY_URL=http://channel-gateway:8962" in env_example
+    assert "DALTON_CAP_CHANNEL_GATEWAY" not in env_example
+
+
+def test_standalone_upgrade_channel_gateway_build_and_cross_container_probe(
+    tmp_path: Path,
+) -> None:
+    """upgrade.sh builds, tags, and probes channel-gateway only when configured."""
+    # Without channel-gateway: builds only backend edge and skips cross-container probe.
+    no_gw_dir = tmp_path / "without-gw"
+    no_gw_dir.mkdir()
+    w_no, r_no, fb_no, trace_no = _make_fake_env(
+        no_gw_dir,
+        compose_services="postgres\nredis\nbackend\ncrawler\nedge\n",
+        pre_up="148",
+        pre_da="d046",
+        post_up="148",
+        post_da="d049",
+        drain_counts=("0",),
+    )
+    res_no = subprocess.run(
+        ["bash", str(_UPGRADE_SCRIPT), "--work-dir", str(w_no), "--release-dir", str(r_no)],
+        env={
+            **os.environ,
+            "PATH": f"{fb_no}:/usr/bin:/bin",
+            "DALTON_MIGRATE_DRAIN_TIMEOUT_S": "5",
+            "DALTON_POST_UPGRADE_HEALTH_RETRIES": "1",
+            "DALTON_POST_UPGRADE_HEALTH_SLEEP_S": "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_no.returncode == 0, f"stdout:\n{res_no.stdout}\nstderr:\n{res_no.stderr}"
+    lines_no = trace_no.read_text(encoding="utf-8").splitlines()
+    build_no = [ln for ln in lines_no if " build " in ln]
+    assert build_no and build_no[0].endswith(" backend edge"), build_no
+    assert not any("http://channel-gateway:8962/health" in ln for ln in lines_no), lines_no
+
+    # With channel-gateway: builds gateway, tags pre-upgrade image, and runs proxy-bypassing probe.
+    gw_dir = tmp_path / "with-gw"
+    gw_dir.mkdir()
+    secret_tok = "tok-should-never-appear-in-argv-12345"
+    w_gw, r_gw, fb_gw, trace_gw = _make_fake_env(
+        gw_dir,
+        compose_services="postgres\nredis\nbackend\ncrawler\nedge\nchannel-gateway\n",
+        pre_up="148",
+        pre_da="d046",
+        post_up="148",
+        post_da="d049",
+        drain_counts=("0",),
+        service_token=secret_tok,
+    )
+    res_gw = subprocess.run(
+        ["bash", str(_UPGRADE_SCRIPT), "--work-dir", str(w_gw), "--release-dir", str(r_gw)],
+        env={
+            **os.environ,
+            "PATH": f"{fb_gw}:/usr/bin:/bin",
+            "DALTON_MIGRATE_DRAIN_TIMEOUT_S": "5",
+            "DALTON_POST_UPGRADE_HEALTH_RETRIES": "1",
+            "DALTON_POST_UPGRADE_HEALTH_SLEEP_S": "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_gw.returncode == 0, f"stdout:\n{res_gw.stdout}\nstderr:\n{res_gw.stderr}"
+    trace_txt = trace_gw.read_text(encoding="utf-8")
+    lines_gw = trace_txt.splitlines()
+    build_gw = [ln for ln in lines_gw if " build " in ln]
+    assert build_gw and build_gw[0].endswith(" backend edge channel-gateway"), build_gw
+    assert any("tag img1234567890 dalton-core-channel-gateway:pre-upgrade-" in ln for ln in lines_gw), lines_gw
+    probe_lines = [ln for ln in lines_gw if "http://channel-gateway:8962/health" in ln]
+    assert probe_lines, lines_gw
+    assert "ProxyHandler({})" in trace_txt
+    assert "backend /app/.venv/bin/python" in trace_txt
+    assert secret_tok not in trace_txt
+
+
+def test_standalone_backup_and_restore_channel_gateway_contract() -> None:
+    """backup.sh, restore.sh, and upgrade.sh share one gateway probe and handle volume ownership."""
+    helper_txt = (_REPO_ROOT / "scripts/standalone/_compose_env.sh").read_text(encoding="utf-8")
+    assert "standalone_probe_channel_gateway_health()" in helper_txt
+    assert "ProxyHandler({})" in helper_txt
+    assert 'data.get("ok") is True and data.get("ready") is True' in helper_txt
+    assert "X-Service-Token" in helper_txt
+
+    backup_txt = (_REPO_ROOT / "scripts/standalone/backup.sh").read_text(encoding="utf-8")
+    assert "channel-gateway-data.tar.gz" in backup_txt
+    assert '"channel_gateway":' in backup_txt
+    assert 'if compose_cmd config --services 2>/dev/null | grep -qx "channel-gateway"; then' in backup_txt
+    assert "wiki-data.tar.gz channel-gateway-data.tar.gz manifest.json env.enc" in backup_txt
+
+    upgrade_txt = (_REPO_ROOT / "scripts/standalone/upgrade.sh").read_text(encoding="utf-8")
+    assert "standalone_probe_channel_gateway_health 10" in upgrade_txt
+    assert "X-Service-Token" not in upgrade_txt
+    assert "DALTON_HEALTH_TOKEN" not in upgrade_txt
+
+    restore_txt = (_REPO_ROOT / "scripts/standalone/restore.sh").read_text(encoding="utf-8")
+    assert "config --images channel-gateway" not in restore_txt
+    assert 'COMPOSE_CFG_TMP' in restore_txt
+    prep_idx = restore_txt.index('compose_cmd build channel-gateway')
+    up_infra_idx = restore_txt.index('compose_cmd up -d postgres redis minio')
+    assert prep_idx < up_infra_idx
+    assert "--user 0:0 --entrypoint /bin/sh channel-gateway" in restore_txt
+    assert "chown -R 1000:1000 /var/dalton" in restore_txt
+    assert "standalone_probe_channel_gateway_health 10" in restore_txt
+    assert "X-Service-Token" not in restore_txt
+    probe_start = restore_txt.index("Waiting for channel-gateway cross-container /health check...")
+    probe_block = restore_txt[probe_start : probe_start + 550]
+    assert "for _ in $(seq 1 60); do" in probe_block
+    assert "up to 5s request timeout + 2s sleep" in probe_block
+
+
+def test_restore_builds_channel_gateway_when_config_images_first_line_is_backend(
+    tmp_path: Path,
+) -> None:
+    """restore.sh reads channel-gateway image from rendered Compose JSON, not config --images[0]."""
+    import hashlib
+    import json
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    (work_dir / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    (work_dir / "docker-compose.core.yml").write_text("services: {}\n", encoding="utf-8")
+    sql_dir = work_dir / "scripts/dalton/sql"
+    sql_dir.mkdir(parents=True)
+    shutil.copy2(
+        _REPO_ROOT / "scripts/dalton/sql/personal_integrations_restore_reset.sql",
+        sql_dir / "personal_integrations_restore_reset.sql",
+    )
+    scripts_dir = work_dir / "scripts/standalone"
+    scripts_dir.mkdir(parents=True)
+    for fname in ("restore.sh", "env_tokens.sh", "_compose_env.sh", "storage_config.py"):
+        shutil.copy2(_REPO_ROOT / "scripts/standalone" / fname, scripts_dir / fname)
+
+    env_file = work_dir / ".env"
+    env_file.write_text(
+        "COMPOSE_PROJECT_NAME=dalton-gw-restore-test\n"
+        "COMPOSE_PROFILES=channel-gateway\n"
+        "CHANNEL_GATEWAY_URL=http://channel-gateway:8962\n"
+        "DOMAIN=localhost\n"
+        "DALTON_TLS_MODE=loopback\n"
+        "DALTON_EDGE_PORT=8088\n"
+        "DB_HOST=postgres\n"
+        "DB_USER=postgres\n"
+        "DB_PASSWORD=testpass\n"
+        "DB_NAME=postgres\n",
+        encoding="utf-8",
+    )
+    env_file.chmod(0o600)
+
+    backup_dir = tmp_path / "backup"
+    backup_dir.mkdir()
+    dump_bytes = b"PGDMP-FAKE-BACKUP"
+    (backup_dir / "postgres.dump").write_bytes(dump_bytes)
+    manifest_bytes = json.dumps(
+        {
+            "schema_version": 1,
+            "db_name": "postgres",
+            "alembic_upstream": "148",
+            "alembic_dalton": "d049",
+            "minio_included": False,
+            "caddy_included": False,
+        }
+    ).encode("utf-8")
+    (backup_dir / "manifest.json").write_bytes(manifest_bytes)
+    (backup_dir / "SHA256SUMS").write_text(
+        f"{hashlib.sha256(dump_bytes).hexdigest()}  postgres.dump\n"
+        f"{hashlib.sha256(manifest_bytes).hexdigest()}  manifest.json\n",
+        encoding="utf-8",
+    )
+
+    trace_file = tmp_path / "docker.trace"
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text(
+        f"""#!/usr/bin/env python3
+import json, sys
+
+args = sys.argv[1:]
+with open({str(trace_file)!r}, "a", encoding="utf-8") as fh:
+    fh.write(" ".join(args) + "\\n")
+
+if args[:2] == ["image", "inspect"]:
+    # Backend image exists, channel-gateway image is missing.
+    target = args[2] if len(args) > 2 else ""
+    sys.exit(0 if target == "dalton-core-backend:local" else 1)
+
+if not args or args[0] != "compose":
+    sys.exit(0)
+
+i = 1
+while i < len(args):
+    if args[i] in ("-p", "-f", "--env-file", "--project-directory", "--profile"):
+        i += 2
+    else:
+        break
+sub = args[i] if i < len(args) else ""
+rest = args[i + 1 :]
+
+if sub == "config":
+    if "--services" in rest:
+        sys.stdout.write("postgres\\nredis\\nbackend\\nedge\\nchannel-gateway\\n")
+        sys.exit(0)
+    if "--images" in rest:
+        # Simulate Compose listing dependency image first.
+        sys.stdout.write("dalton-core-backend:local\\ndalton-core-channel-gateway:local\\n")
+        sys.exit(0)
+    if "--format" in rest and "json" in rest:
+        cfg = {{
+            "services": {{
+                "backend": {{
+                    "image": "dalton-core-backend:local",
+                    "environment": {{
+                        "DB_HOST": "postgres",
+                        "DB_USER": "postgres",
+                        "DB_PASSWORD": "testpass",
+                        "DB_NAME": "postgres",
+                    }},
+                }},
+                "channel-gateway": {{
+                    "image": "dalton-core-channel-gateway:local",
+                }},
+            }}
+        }}
+        sys.stdout.write(json.dumps(cfg))
+        sys.exit(0)
+    sys.exit(0)
+
+if sub == "ps":
+    sys.stdout.write("postgres\\nredis\\nbackend\\nedge\\nchannel-gateway\\n")
+    sys.exit(0)
+
+if sub in ("up", "build", "stop", "run"):
+    sys.exit(0)
+
+if sub == "port":
+    sys.stdout.write("127.0.0.1:8088\\n")
+    sys.exit(0)
+
+if sub == "exec":
+    joined = " ".join(rest)
+    if "pg_isready" in rest:
+        sys.exit(0)
+    if "pg_restore" in rest:
+        if "--list" in rest:
+            sys.stdout.write("1; 0 0 TABLE public users postgres\\n")
+        sys.exit(0)
+    if "postgres" in rest and "psql" in joined:
+        if "is_superuser" in joined or "rolsuper" in joined:
+            sys.stdout.write("on\\n")
+        elif "pg_database" in joined:
+            sys.stdout.write("postgres\\n")
+        elif "pg_class" in joined:
+            sys.stdout.write("0\\t0\\t0\\n")
+        elif "to_regclass" in joined:
+            sys.stdout.write("\\n")
+        elif "uploading" in joined:
+            sys.stdout.write("0\\n")
+        elif "alembic_version_dalton" in joined:
+            sys.stdout.write("d049\\n")
+        elif "alembic_version" in joined:
+            sys.stdout.write("148\\n")
+        sys.exit(0)
+    sys.exit(0)
+
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    fake_docker.chmod(0o755)
+    fake_curl = fake_bin / "curl"
+    fake_curl.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_curl.chmod(0o755)
+
+    res = subprocess.run(
+        [
+            "bash",
+            str(scripts_dir / "restore.sh"),
+            "--work-dir",
+            str(work_dir),
+            "--backup-dir",
+            str(backup_dir),
+            "--skip-minio",
+            "--skip-caddy",
+            "--skip-edge-build",
+        ],
+        cwd=str(work_dir),
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}:/usr/bin:/bin",
+            "PYTHONPATH": str(_REPO_ROOT),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
+    trace_txt = trace_file.read_text(encoding="utf-8")
+    lines = trace_txt.splitlines()
+    inspect_gw_idx = next(
+        i for i, ln in enumerate(lines) if ln == "image inspect dalton-core-channel-gateway:local"
+    )
+    build_gw_idx = next(i for i, ln in enumerate(lines) if ln.endswith(" build channel-gateway"))
+    up_infra_idx = next(i for i, ln in enumerate(lines) if ln.endswith(" up -d postgres redis minio"))
+    assert inspect_gw_idx < build_gw_idx < up_infra_idx, lines
+    assert "backend /app/.venv/bin/python -c" in trace_txt
+    assert "ProxyHandler({})" in trace_txt
+    assert "http://channel-gateway:8962/health" in trace_txt

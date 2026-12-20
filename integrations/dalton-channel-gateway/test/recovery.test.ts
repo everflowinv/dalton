@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  I2BindCodeConsumeResponse,
-  I7RecoverResponse,
-  RecoverInboundEventRow,
-  StoredBindingCommandResult,
-  ThreadStatusInfo,
+import {
+  BackendHttpError,
+  type I2BindCodeConsumeResponse,
+  type I7RecoverResponse,
+  type RecoverInboundEventRow,
+  type StoredBindingCommandResult,
+  type ThreadStatusInfo,
 } from "../src/backend-client.js";
 import { ChannelDeliveryError } from "../src/channels/adapter.js";
 import { expiredBindCodeUsage, notLinkedBindHelp } from "../src/commands.js";
@@ -149,6 +150,46 @@ describe("Startup Recovery & Non-Blocking Server Start (§5.2, Codex r2 #17/#18,
 
     resolveSlowRecovery();
     await h.app.orchestrator.waitForStartupRecovery();
+  });
+
+  it("treats 404 channel_platforms_disabled on startup recover as an empty snapshot and becomes ready", async () => {
+    vi.mocked(h.backend.recoverState).mockRejectedValueOnce(
+      new BackendHttpError("I-7 recover failed (404)", 404, {
+        code: "channel_platforms_disabled",
+        message: "All channel platform capabilities are disabled.",
+      }),
+    );
+
+    const { host, port } = await h.app.start();
+    const healthRes = await fetchGatewayServer(
+      h.app,
+      `http://${host}:${port}/health`,
+      {
+        headers: { "X-Service-Token": TEST_SERVICE_TOKEN },
+      },
+    );
+    expect(healthRes.status).toBe(200);
+    const body = (await healthRes.json()) as { ok?: boolean; ready?: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.ready).toBe(true);
+  });
+
+  it.each([
+    [
+      "other 404",
+      new BackendHttpError("I-7 recover failed (404)", 404, {
+        code: "not_found",
+      }),
+    ],
+    [
+      "500 server error",
+      new BackendHttpError("I-7 recover failed (500)", 500, {
+        code: "internal_error",
+      }),
+    ],
+  ])("rethrows startup recover %s instead of starting with empty state", async (_label, err) => {
+    vi.mocked(h.backend.recoverState).mockRejectedValueOnce(err);
+    await expect(h.app.start()).rejects.toBe(err);
   });
 
   it("executes full Startup Recovery (§5.2) using real `recover_startup` fixture (without top-level `platform_user_id`/`generation` on inbound rows)", async () => {

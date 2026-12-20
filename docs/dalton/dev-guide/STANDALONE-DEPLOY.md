@@ -483,6 +483,31 @@ docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core
 >   uv run --no-sync python -m src.dalton.storage_refs check --strict
 > ```
 
+### 5.7 可选消息网关（飞书、Discord、微信与自动任务推送）
+
+独立核心安装默认不启动消息网关。需要接入飞书、Discord、微信机器人或将自动任务报告推送到消息渠道时，可启用可选的 `channel-gateway` Compose 配置组：
+
+- **开启方式**：在部署目录 `.env` 中取消以下两项注释（若 `.env` 已有 `COMPOSE_PROFILES`，用逗号追加，例如 `COMPOSE_PROFILES=transcription,channel-gateway`），再沿用当前项目的 Compose 参数执行 `docker compose ... up -d --build`：
+  ```dotenv
+  COMPOSE_PROFILES=channel-gateway
+  CHANNEL_GATEWAY_URL=http://channel-gateway:8962
+  ```
+  `COMPOSE_PROFILES` 控制容器启动，`CHANNEL_GATEWAY_URL` 供后端现有能力解析使用；核心安装保持 `DALTON_CAP_CHANNEL_GATEWAY` 由网页管理。
+- **网络与数据卷**：网关容器仅接入内部网络 `core_internal`，不映射宿主机 `8962` 端口，后端通过 `http://channel-gateway:8962` 与之通信（默认 `incoming` 单实例模式，单活由数据库租约表保证）。容器内 `/var/dalton` 挂载命名卷 `dalton-channel-gateway-data`（属主 `1000:1000`，保存飞书文档登记）。
+- **网页首次配置顺序**：未配置任何渠道时网关也会正常就绪。在 **「设置 → 团队管理 → 集成凭据」** 按各渠道前置条件保存配置，全部配完后统一重启一次 `channel-gateway`：
+  1. **Discord**：先打开 Discord 开关以展开机器人凭据区，填写 Bot Token 与可选 Application ID，测试连通性后一并保存。
+  2. **飞书**：先填写 App ID 与 App Secret 并完成测试与保存，随后再打开飞书开关并保存。
+  3. **微信**：先打开微信开关并保存，**重启网关后再扫码**（网关启动时仅初始化已启用的渠道适配器）；重启完成后，成员在个人设置扫码并发送首条消息以激活会话。
+  ```bash
+  docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env restart channel-gateway
+  ```
+- **确认就绪与推送成功**：`upgrade.sh` 与 `restore.sh` 会自动从 `backend` 容器检查网关 `/health`（唯一探测实现见 `scripts/standalone/_compose_env.sh`）。手动排查时，可查看容器健康状态与日志，就绪后在网页发送测试通知并核对一次自动任务回执：
+  ```bash
+  docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env ps channel-gateway
+  docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core.yml --env-file .env logs --tail=100 channel-gateway
+  ```
+- **备份、恢复与升级**：启用 `channel-gateway` 后，`backup.sh` 会将 `/var/dalton` 归档为 `channel-gateway-data.tar.gz`；`restore.sh` 会在写入数据前准备网关镜像、恢复数据卷并保持属主 `1000:1000`，随后在限时等待循环中完成跨容器 `/health` 探测（若恢复时沿用目标机现有 `.env`，需先在其中开启 `COMPOSE_PROFILES=channel-gateway` 与 `CHANNEL_GATEWAY_URL=http://channel-gateway:8962`，网关数据卷才会恢复）；`upgrade.sh` 会同步构建、备份标签并探测网关容器（未启用时自动跳过）。
+
 ---
 
 ## 6. 备份、恢复与平滑升级
@@ -847,7 +872,7 @@ bash /tmp/dalton-core-new/scripts/standalone/upgrade.sh \
   ```
 - **改写前自动备份与失败自动还原**：只要本次升级释放或解锁了上述条目，脚本在改写 `.env` 之前会先写入 `0600` 权限的完整备份 `<部署目录>/.upgrade-backup/.env.pre-unlock-<时间戳>`。`.env` 一旦被改写，之后任意步骤（含迁移前的镜像构建阶段）发生失败退出时，脚本都会自动从该 `0600` 备份逐字节还原 `.env`。
 
-> **研究总监设置工具（归档与栅栏）发布说明**：核心安装不含渠道网关容器，经 `scripts/standalone/upgrade.sh` 一并更新 `backend` 与 `edge`（前端静态资源）即可完成发布，无新增数据库迁移；后端重启时启动钩子会自动将遗留在归档过渡态的电脑写回 `stopped`，并保留 `config.archiving` 栅栏直至提供商确认终态。若部署额外启用了渠道网关（`channel_gateway` 能力），请同步更新后端、前端与 `integrations/dalton-channel-gateway`。
+> **研究总监设置工具（归档与栅栏）发布说明**：经 `scripts/standalone/upgrade.sh` 更新 `backend` 与 `edge`（启用 `channel-gateway` 配置组时一并构建、备份标签并探测网关容器）即可完成发布，无新增数据库迁移；后端重启时启动钩子会自动将遗留在归档过渡态的电脑写回 `stopped`，并保留 `config.archiving` 栅栏直至提供商确认终态。
 
 #### 升级失败回滚与双链迁移条件
 

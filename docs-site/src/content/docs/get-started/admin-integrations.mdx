@@ -116,6 +116,17 @@ Everflow 部署在同一页面提供 **消息渠道机器人与通知投递** �
 - **后端即时生效参数**：`FEISHU_SEND_CARD_TIMEOUT_S`（飞书卡片发送超时，1–300 秒）与 `DALTON_WEIXIN_MAX_CONCURRENT_ACCOUNTS`（微信同时在线账号上限，1–5000）保存后在后端立即同步生效。
 - **Discord 机器人凭据**：填入原始 `DALTON_DISCORD_BOT_TOKEN` 与可选 `DALTON_DISCORD_APPLICATION_ID`，点击 **「测试连通性」** 直连 Discord 官方应用端点核验令牌与所属应用 ID。
 - **渠道网关运行期配置与重启生效**：`WEB_BASE_URL`（消息卡片前端跳转根地址）及对话进度反馈总/子开关（`DALTON_STATUS_FEEDBACK_ENABLED` 等）会在渠道网关使用新版启动配置（凭据来源 `DALTON_FEISHU_CREDENTIAL_SOURCE=deployment`）启动时随渠道能力与凭据一并拉取。保存后页面顶部展示重启命令 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway`，重启渠道网关即可加载最新配置；若宿主机当前仍使用旧版启动配置，网页修改会先保存在数据库中，待切换到新版启动配置后自动生效。微信官方固定协议地址 `DALTON_WEIXIN_API_BASE_URL` 与 `DALTON_WEIXIN_CDN_BASE_URL` 统一保留在网关运行环境中维护。
+{/* DALTON_DOC_ELSE */}
+### 7. 可选消息渠道机器人与通知投递
+
+在部署目录 `.env` 取消 `COMPOSE_PROFILES=channel-gateway` 与 `CHANNEL_GATEWAY_URL=http://channel-gateway:8962` 注释（`COMPOSE_PROFILES` 已有值时，用逗号追加，例如 `COMPOSE_PROFILES=transcription,channel-gateway`）并启动 `channel-gateway` 容器后，管理员可在同一页面管理 **消息渠道机器人与通知投递** 分区卡片（默认 `incoming` 单实例，仅接入内部网络，无需开放宿主机端口）：
+
+- **各渠道首次配置顺序**：
+  1. **Discord**：先打开 Discord 开关以展开机器人凭据区，填入 Bot Token 与可选 Application ID，点击 **「测试连通性」** 后一并保存。
+  2. **飞书**：先填入 App ID 与 App Secret，完成测试并保存，随后打开飞书开关并保存。
+  3. **微信**：先打开微信开关并保存，重启网关后再扫码。
+- **重启网关生效与微信扫码**：上述渠道配置全部保存后，统一执行一次 `docker compose ... restart channel-gateway`，网关启动时按最新配置拉取开关、凭据及进度反馈选项并创建适配器。重启就绪后，成员在个人设置扫码绑定微信并发送首条消息以激活会话。
+- **运维衔接**：容器内 `/var/dalton` 数据卷保存网关运行登记，启用网关后，`backup.sh` 会归档该网关数据卷，`restore.sh` 会恢复该数据卷，升级脚本 `upgrade.sh` 会同步更新网关镜像。
 {/* /DALTON_DOC */}
 
 ## 五、凭据来源与能力开关说明
