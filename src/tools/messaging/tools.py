@@ -16,7 +16,7 @@ import http.cookiejar
 import logging
 import os
 import re
-import time
+import time  # DALTON-HOOK(quota-exhaustion): monotonic deadline for standalone fallback notice
 import uuid
 from collections.abc import Sequence
 from typing import Annotated, Any, NamedTuple
@@ -60,7 +60,6 @@ UNKNOWN_SHOWN = "Whether the message went out is unknown."
 # before answering, and may wait on gateway preflight retries (<=180s budget),
 # so it gets far longer than a listing does.
 _SEND_TIMEOUT = httpx.Timeout(GATEWAY_DELIVERY_READ_TIMEOUT_S, connect=5.0)  # DALTON-HOOK(dalton-notify)
-_TARGETS_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 
 
 def _service_token() -> str:
@@ -233,84 +232,6 @@ def format_send_result(data: dict[str, Any]) -> str:
             detail = f" ({reason})" if reason else ""
             lines.append(f"- {entry.get('path')}: {outcome}{detail}")
     return "\n".join(lines)
-
-
-def _now() -> float:
-    """The clock the listing's ages are read against; tests replace it."""
-    return time.time()
-
-
-def _age(epoch: Any) -> str | None:
-    """How long ago an epoch-seconds time was, or None when it is not one."""
-    if isinstance(epoch, bool) or not isinstance(epoch, int):
-        return None
-    seconds = max(0, int(_now()) - epoch)
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{seconds // 60}m ago"
-    if seconds < 48 * 3600:
-        return f"{seconds // 3600}h ago"
-    return f"{seconds // 86400}d ago"
-
-
-def format_targets_result(data: dict[str, Any], *, here: bool = False) -> str:
-    """The gateway's list of reachable addresses, as the model reads it.
-    ``here`` is a web turn in a bot's own conversation, which ``send_message``
-    posts in with no target, where the gateway, which knows only the apps,
-    says the turn is in no conversation."""
-    if _listing_failed(data):
-        return (
-            "The messaging service could not list the targets. "
-            "Where you can send is unknown right now."
-        )
-    lines: list[str] = []
-    current = data.get("current")
-    if isinstance(current, dict) and current.get("address"):
-        lines.append(
-            f"This conversation: {current['address']}. Omit target to send here."
-        )
-    elif here:
-        lines.append("This conversation: omit target to post here.")
-    else:
-        lines.append(
-            "This turn is not in a messaging conversation, so every send needs a target."
-        )
-    targets = [t for t in data.get("targets") or [] if isinstance(t, dict)]
-    if targets:
-        lines.append("Targets:")
-        for target in targets:
-            kind = f" ({target['kind']})" if target.get("kind") else ""
-            name = f": {target['name']}" if target.get("name") else ""
-            thread = target.get("thread")
-            age = _age(thread.get("last_used_at")) if isinstance(thread, dict) else None
-            note = "; preferred" if target.get("preferred") is True else ""
-            if age:
-                note += f"; this conversation's thread is here, last used {age}"
-            lines.append(f"- {target.get('address')}{kind}{name}{note}")
-    else:
-        lines.append("Targets: none.")
-    unavailable = [u for u in data.get("unavailable") or [] if isinstance(u, dict)]
-    if unavailable:
-        lines.append("Unavailable:")
-        for entry in unavailable:
-            reason = f" ({entry['reason']})" if entry.get("reason") else ""
-            message = f": {entry['message']}" if entry.get("message") else ""
-            lines.append(f"- {entry.get('platform')}{reason}{message}")
-    if data.get("settings_url"):
-        lines.append(f"Settings: {data['settings_url']}")
-    return "\n".join(lines)
-
-
-def _listing_failed(data: dict[str, Any]) -> bool:
-    """Whether the answer is the one the messaging service gives when the listing
-    itself failed: nothing reachable, and every app it names unavailable. Its
-    current conversation is then unknown, not absent."""
-    current = data.get("current")
-    if (isinstance(current, dict) and current.get("address")) or data.get("targets"):
-        return False
-    unavailable = [u for u in data.get("unavailable") or [] if isinstance(u, dict)]
-    return bool(unavailable) and all(u.get("reason") == "unavailable" for u in unavailable)
 
 
 # -- transport ----------------------------------------------------------------
@@ -497,14 +418,14 @@ def _as_named(data: dict[str, Any], named: dict[int, str]) -> dict[str, Any]:
     }
 
 
-#: What a turn in a shared workspace gets from either tool, should a build
-#: path ever hand them to it.
+#: What a turn in a shared workspace gets from ``send_message``, should a
+#: build path ever hand it to one.
 _SHARED_REFUSAL = "Messaging is not available in a shared workspace."
 
 
 async def _in_shared_workspace(turn: dict[str, Any]) -> bool:
-    """Whether the turn is in a shared workspace, where the tools must not act:
-    they reach the sender's own chats, and other members write what steers
+    """Whether the turn is in a shared workspace, where the tool must not act:
+    it reaches the sender's own chats, and other members write what steers
     the agent. Unknown counts as shared."""
     try:
         return await shared_org_of(turn["workspace_id"]) is not None
@@ -861,7 +782,7 @@ _TEXT_ARG = Annotated[
 ]
 _TARGET_ARG = Annotated[
     str | None,
-    "An address from list_message_targets. Omit it to send into the conversation this "
+    "An address from `la message targets`. Omit it to send into the conversation this "
     "turn is in, which exists only when the turn arrived from a messaging app. Address "
     "a channel or chat, never a thread: where the chat has threads, this conversation's "
     "messages to it go in its thread there (made on the first send, or the one the user "
@@ -876,7 +797,7 @@ NEW_THREAD_ARG = Annotated[
     bool,
     "True to start a new thread in that chat (a new topic on Telegram and Feishu) instead of "
     "continuing this conversation's thread there; it then becomes this conversation's "
-    "thread. Use it for an unrelated update, or when list_message_targets shows the "
+    "thread. Use it for an unrelated update, or when `la message targets` shows the "
     "thread was last used long ago. Has no effect where the chat has no threads.",
 ]
 
@@ -978,52 +899,14 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
     )
 
 
-async def _list_message_targets(config: RunnableConfig) -> str:
-    return await targets_listing(config, here=False)
-
-
-async def targets_listing(config: RunnableConfig, *, here: bool) -> str:
-    turn = _turn(config)
-    if not turn["user_id"]:
-        return "This turn has no user attached, so there is no one to message."
-    if await _in_shared_workspace(turn):
-        return _SHARED_REFUSAL
-    params = {
-        key: value
-        for key, value in (
-            ("thread_id", turn["thread_id"]),
-            ("run_id", turn["run_id"]),
-            ("turn_platform", turn["turn_platform"]),
-        )
-        if value
-    }
-    try:
-        data = await gateway_call(
-            "GET",
-            "/agent/targets",
-            user_id=turn["user_id"],
-            timeout=_TARGETS_TIMEOUT,
-            params=params,
-        )
-    except GatewayError as e:
-        return f"{e.message} Where you can send is unknown right now."
-    return format_targets_result(data, here=here)
-
-
 # DALTON-HOOK(prompt-audit-text): clarify bare app name vs @me direct message and Dalton supported apps (Feishu, Discord, personal WeChat)
 SEND_MESSAGE_DESCRIPTION = """Send a message to the user on a messaging app connected to their account, with files attached if needed. Use it when the user asks for something to be sent to them or to a chat, or when this conversation's delivery rules say to reply through it.
-Reaches only the conversation this turn is in, the user's own direct messages, and the shared chats they allowed. Passing only an app name (such as `discord` or `feishu`) sends to that app's preferred chat, or to the user's direct messages when no preferred chat is set. To explicitly send to the user's direct messages, use `<app>:@me` (such as `discord:@me`, `feishu:@me`, or `weixin:@me`; personal WeChat supports direct messages only). For any other chat, use an address returned by `list_message_targets`.
+Reaches only the conversation this turn is in, the user's own direct messages, and the shared chats they allowed. Passing only an app name (such as `discord` or `feishu`) sends to that app's preferred chat, or to the user's direct messages when no preferred chat is set. To explicitly send to the user's direct messages, use `<app>:@me` (such as `discord:@me`, `feishu:@me`, or `weixin:@me`; personal WeChat supports direct messages only). For any other chat, use an address returned by `la message targets`.
 
 Returns:
-    The delivery status (sent, partial, failed or unknown), where it went, and each file's outcome.
+    The delivery status: sent, partial, failed or unknown.
 
-Tell the user something was sent only when the status is sent. On partial only part went, and the result's message says which."""
-
-LIST_MESSAGE_TARGETS_DESCRIPTION = """List where send_message can deliver for this user: the conversation this turn is in, if any, then their direct messages and allowed shared chats on each connected messaging app (Feishu, Discord, and personal WeChat) with each app's preferred chat marked, and the apps that are unavailable with the reason. A direct message is listed as `<app>:@me` (personal WeChat supports `weixin:@me` only); use returned addresses for group chats.
-
-Returns:
-    Addresses to pass as send_message's target, and a link to the settings where the user allows more."""
-
+Tell the user something was sent only when the status is sent."""
 
 _SEND_MESSAGE = StructuredTool.from_function(
     coroutine=_send_from_workspace,
@@ -1031,17 +914,14 @@ _SEND_MESSAGE = StructuredTool.from_function(
     description=SEND_MESSAGE_DESCRIPTION,
     response_format="content_and_artifact",
 )
-_LIST_MESSAGE_TARGETS = StructuredTool.from_function(
-    coroutine=_list_message_targets,
-    name="list_message_targets",
-    description=LIST_MESSAGE_TARGETS_DESCRIPTION,
-)
 
 
 def build_messaging_tools(
     role: AgentRole, *, computers: ComputerReach | None = None
 ) -> list[BaseTool]:
     """The messaging tools for one agent build, or none when unconfigured.
+    Where they reach is ``la message targets``
+    (:mod:`src.server.services.message_targets`), read when needed.
 
     ``role`` picks the ``send_message`` shape: an analyst attaches files from
     its workspace, and the Chief of Staff from Home or from the workspace it
@@ -1050,6 +930,7 @@ def build_messaging_tools(
     """
     if not channel_gateway_configured():
         return []
-    if role == "chief_of_staff":
-        return [_send_from_home(computers), _LIST_MESSAGE_TARGETS]
-    return [_SEND_MESSAGE, _LIST_MESSAGE_TARGETS]
+    from src.dalton.messaging_targets import build_list_message_targets_tool  # DALTON-HOOK(message-targets-tool)
+    from src.dalton.thread_handles import message_targets_tool_copy  # DALTON-HOOK(computer-cli-tokens-off)
+    send = _send_from_home(computers) if role == "chief_of_staff" else _SEND_MESSAGE
+    return [message_targets_tool_copy(send), build_list_message_targets_tool()]

@@ -166,6 +166,9 @@ def _tool_use(message_id: str) -> AIMessageChunk:
                 "index": 0,
             }
         ],
+        tool_call_chunks=[
+            {"name": "Bash", "args": "", "id": "toolu_a", "index": 0, "type": "tool_call_chunk"}
+        ],
         id=message_id,
     )
 
@@ -173,6 +176,9 @@ def _tool_use(message_id: str) -> AIMessageChunk:
 def _delta(message_id: str) -> AIMessageChunk:
     return AIMessageChunk(
         content=[{"type": "input_json_delta", "partial_json": '{"command":"ls"}', "index": 0}],
+        tool_call_chunks=[
+            {"name": None, "args": '{"command":"ls"}', "id": None, "index": 0, "type": "tool_call_chunk"}
+        ],
         id=message_id,
     )
 
@@ -194,6 +200,19 @@ async def test_the_live_stream_hides_a_marker_split_across_chunks_before_a_tool_
         _delta("m1"),
         _finish_tools("m1"),
     )
+    frames += producer._committed_calls({
+        "model": {
+            "messages": [
+                AIMessage(
+                    content="",
+                    id="m1",
+                    tool_calls=[
+                        {"name": "Bash", "args": {"command": "ls"}, "id": "toolu_a", "type": "tool_call"}
+                    ],
+                )
+            ]
+        }
+    })
     assert _shown(frames) == []
     assert any(frame.event == "tool_calls" for frame in frames)
     assert all(_TAG not in (frame.data.get("content") or "") for frame in frames)

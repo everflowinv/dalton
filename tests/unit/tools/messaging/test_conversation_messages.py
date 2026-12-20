@@ -97,10 +97,13 @@ class TestWhichToolsATurnGets:
         ],
     )
     def test_with_a_gateway_a_target_sends_to_an_app(self, gateway, role, props):
+        from src.dalton.thread_handles import message_targets_ref  # DALTON-HOOK(computer-cli-tokens-off)
+
         tools = _tools(role)
+        # DALTON-HOOK(message-targets-tool): Dalton keeps list_message_targets alongside send_message.
         assert list(tools) == ["send_message", "list_message_targets"]
         send = tools["send_message"]
-        assert send.description == CONVERSATION_AND_APPS_DESCRIPTION
+        assert send.description == message_targets_ref(CONVERSATION_AND_APPS_DESCRIPTION)
         # No reply: this conversation is no chat app's.
         assert set(send.tool_call_schema.model_json_schema()["properties"]) == props
 
@@ -114,6 +117,7 @@ class TestWhichToolsATurnGets:
         [
             (False, True, ("send_message",)),
             (True, False, ("send_message",)),
+            # DALTON-HOOK(message-targets-tool): list_message_targets needs no computer.
             (True, True, ("list_message_targets",)),
         ],
     )
@@ -174,7 +178,27 @@ class TestPostingHere:
         numbered.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_the_listing_says_how_to_post_here(self, gateway):
-        result = await _invoke(_tools()["list_message_targets"], {})
-        assert "This conversation: omit target to post here." in result.content
-        assert "every send needs a target" not in result.content
+    @pytest.mark.parametrize("apps", [True, False])
+    @pytest.mark.parametrize(
+        "target", ["group:ada-bots-1234", "group:ADA-bots-1234#2", " group: ada-bots-1234 "]
+    )
+    async def test_its_own_handle_as_a_group_is_refused(self, gateway, numbered, apps, target):
+        """A bot reads this chat's handle in its message ids; as a group
+        address it names no group chat, so it is refused before any lookup."""
+        from src.tools.messaging import conversation
+
+        with patch.object(conversation, "post_to_group", AsyncMock()) as post:
+            content, artifact = await conversation._route(
+                CHAT, "hi", None, target, None, key="k-1",
+                app=AsyncMock() if apps else None,
+            )
+
+        assert content == (
+            "status: failed\ncode: invalid_request\n"
+            '"ada-bots-1234" is this conversation, your LangAlpha DM with the user, not a '
+            "group chat. Omit target to post here."
+        )
+        assert artifact is None
+        post.assert_not_awaited()
+        numbered.assert_not_awaited()
+        assert gateway == []

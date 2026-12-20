@@ -241,6 +241,47 @@ async def resolve_transcript_file_namespaces(files: list[Any]) -> list[Any]:
     ]
 
 
+def message_targets_ref(text: str) -> str:
+    """Rewrite ``la message targets`` references to ``list_message_targets`` when la CLI is off."""
+    from src.dalton.settings import is_computer_cli_tokens_enabled
+
+    if is_computer_cli_tokens_enabled():
+        return text
+    return text.replace("`la message targets`", "`list_message_targets`")
+
+
+def message_targets_tool_copy(tool: BaseTool) -> BaseTool:
+    """Rewrite ``la message targets`` in a tool's description and arg schemas when la CLI is off."""
+    from src.dalton.settings import is_computer_cli_tokens_enabled
+
+    if is_computer_cli_tokens_enabled():
+        return tool
+    updates: dict[str, Any] = {}
+    desc = getattr(tool, "description", None)
+    if isinstance(desc, str) and "`la message targets`" in desc:
+        updates["description"] = message_targets_ref(desc)
+    schema = getattr(tool, "args_schema", None)
+    fields = getattr(schema, "model_fields", None) if schema is not None else None
+    if fields and any(
+        isinstance(f.description, str) and "`la message targets`" in f.description
+        for f in fields.values()
+    ):
+        import copy
+
+        from pydantic import create_model
+
+        new_fields: dict[str, Any] = {}
+        for name, field in fields.items():
+            if isinstance(field.description, str) and "`la message targets`" in field.description:
+                copied = copy.copy(field)
+                copied.description = message_targets_ref(field.description)
+                new_fields[name] = (field.annotation, copied)
+            else:
+                new_fields[name] = (field.annotation, field)
+        updates["args_schema"] = create_model(schema.__name__, **new_fields)
+    return tool.model_copy(update=updates) if updates else tool
+
+
 def chief_of_staff_tools(tools: Sequence[BaseTool]) -> tuple[BaseTool, ...]:
     """Return Chief of Staff tools with ``delegate_to_analyst`` handle wording gated on CLI tokens."""
     from src.dalton.settings import is_computer_cli_tokens_enabled
