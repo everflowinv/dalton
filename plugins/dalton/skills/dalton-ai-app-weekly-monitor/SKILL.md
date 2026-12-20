@@ -7,6 +7,7 @@ report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # AI 应用行业周度监控

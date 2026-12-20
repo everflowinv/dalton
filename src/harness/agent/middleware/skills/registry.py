@@ -517,6 +517,8 @@ def turn_skill_registry(
     withheld = frozenset(getattr(config, "withheld_skills", None) or ())
     if left_bundles := left_out_bundles():
         withheld |= bundle_skills(left_bundles)
+    from .dalton_registry import withheld_dalton_skills_for_turn  # DALTON-HOOK(bot-profiles)
+    withheld |= withheld_dalton_skills_for_turn()  # DALTON-HOOK(bot-profiles)
     off = sets_off(ceiling)
     if skill_servers := getattr(config, "skill_servers", None):
         available = (

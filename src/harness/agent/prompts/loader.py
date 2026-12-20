@@ -247,6 +247,8 @@ class PromptLoader:
         )
 
         active_caps = effective_capabilities()
+        from src.dalton.bot_profiles import apply_profile_prompt_context  # DALTON-HOOK(bot-profiles)
+        apply_profile_prompt_context(context)  # DALTON-HOOK(bot-profiles)
         context.setdefault("brand_name", get_brand_name())
         # DALTON-HOOK(computer-cli-tokens-off): gate `la` CLI prompt hints on computer_cli_tokens.enabled
         context.setdefault(
@@ -357,15 +359,11 @@ class PromptLoader:
                 team_memory_enabled=conversation_search_available
             )
         elif (
-            not conversation_search_available
-            and isinstance(context.get("dalton_data_map"), str)
+            isinstance(context.get("dalton_data_map"), str)
             and context["dalton_data_map"]
         ):
-            from src.dalton.data_map.builder import _apply_team_memory_filter
-
-            context["dalton_data_map"] = _apply_team_memory_filter(
-                context["dalton_data_map"], False
-            )
+            from src.dalton.data_map.builder import filter_prompt_data_map  # DALTON-HOOK(bot-profiles)
+            context["dalton_data_map"] = filter_prompt_data_map(context["dalton_data_map"], team_memory_enabled=conversation_search_available)  # DALTON-HOOK(bot-profiles)
         return template.render(**context)
 
     def get_system_prompt(self, **kwargs: Any) -> str:

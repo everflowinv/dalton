@@ -1,18 +1,19 @@
 ---
 name: dalton-transcript-polish
-description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区并由 ingest_research 分流入库。"
+description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区，入库工具可用时按说话人分流入库。"
 command: transcribe
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [transcription]
 visible_with_capabilities: [transcription]
+profile_scope: platform
 ---
 
 Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
-Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/skills/dalton-agenda/SKILL.md.
+公司工作区投研上下文（对应技能在本轮可用时加载）：.agents/skills/dalton-knowledge/SKILL.md + .agents/skills/dalton-agenda/SKILL.md。
 
 # 录音转写与纪要整理（`dalton-transcript-polish`）
 
-将工作区音频（通过 `prepare_transcription` + `dalton_asr.py`）或用户提供的原始逐字稿整理成保真投研纪要，默认交付到工作区，并按说话人分流入库。
+将工作区音频（通过 `prepare_transcription` + `dalton_asr.py`）或用户提供的原始逐字稿整理成保真纪要，默认交付到工作区；`ingest_research` 在本轮可用时按说话人分流入库。
 
 ## 参考文件（按条件加载，不要一次全读）
 
@@ -21,7 +22,7 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 | 开始整理正文前（必读） | `references/transcript-editing.md` — 可删/需保留/不能新增、句对句原则、跨段说话人、英译中、长文分块 |
 | 正文含金额、比例、日期或数量 | `references/numeric-integrity.md` — 数字账本、中英量级换算、双语交叉核对、数字审计脚本 |
 | 正文含公司名、人名、产品、论文或可疑术语 | `references/verification-protocol.md` — 搜索顺序、来源优先级、置信度分级、校正说明表 |
-| ASR 转写<!-- DALTON_CAP:feishu_docs -->、飞书写入<!-- /DALTON_CAP -->或 `ingest_research` 入库遇边界问题 | `references/pipeline-lessons.md` — 管线参数、分段说话人<!-- DALTON_CAP:feishu_docs -->、飞书分段追加<!-- /DALTON_CAP -->与入库分流细则 |
+| ASR 转写<!-- DALTON_CAP:feishu_docs -->、飞书写入<!-- /DALTON_CAP -->或 `ingest_research`（本轮可用时）入库遇边界问题 | `references/pipeline-lessons.md` — 管线参数、分段说话人<!-- DALTON_CAP:feishu_docs -->、飞书分段追加<!-- /DALTON_CAP -->与入库分流细则 |
 
 ---
 
@@ -86,7 +87,7 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 
 #### Step 2：四阶段纪要整理
 
-以深耕科技、消费、制造与金融行业的高级股票分析师视角执行：
+按专业、克制、保真的纪要整理标准执行（投研会议按对应行业视角整理）：
 
 - **阶段一 · 通读**：识别参与方身份、会议背景与讨论主题。超过 20,000 字的长稿分块前先建说话人映射表、术语标准写法表、时间线和待核专名清单（见 `references/transcript-editing.md` 第 6 节）。
 - **阶段二 · 精细化调整**：
@@ -164,14 +165,14 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 - **默认交付到工作区**：
   - 音频转写任务：保留 `transcriptions/<job_id>/transcript.txt` 与 `raw_response.json` 不覆盖，将成稿写入 `transcriptions/<job_id>/polished_transcript.md`。
   - 非音频文字输入：按 `dalton-conventions` 交付物位置规则，写入工作区 `published/<YYYY-MM-DD>-<slug>-transcript.md`。
-  - 在回复中给出**工作区成稿路径**与**待核项清单**（姓名/数字/单位/术语，无则写"无"），并询问是否确认入库（工作区开启自动入库时见 Step 4）。
+  - 在回复中给出**工作区成稿路径**与**待核项清单**（姓名/数字/单位/术语，无则写"无"）；当 `ingest_research` 在本轮可用时，再询问是否确认入库（工作区开启自动入库时见 Step 4）。
 <!-- DALTON_CAP:feishu_docs -->- **仅当用户在本次对话中明确要求写飞书时**：
   - 调用 `feishu_create_doc(title="{公司名} — {会议类型} ({日期})", markdown=...)` 创建文档；若为双语长文（超过约 15,000 字符），先用 `feishu_create_doc` 写入中文主体（至校正说明结束），再在 `---` 分隔线处用 `feishu_append(token=<feishu_create_doc 返回的文档 token 或链接>, markdown=...)` 追加 `## 英文校订稿`。
   - **不调用任何改权限脚本**（新建飞书文档只做新建与追加，文档权限由服务端自动处理）。<!-- /DALTON_CAP -->
 
-#### Step 4：入库（`ingest_research`）
+#### Step 4：入库（仅当 `ingest_research` 在本轮可用时执行）
 
-使用 `ingest_research` 按"谁在说"分流入库（细则见 `references/pipeline-lessons.md`）：
+当 `ingest_research` 在本轮工具中可用时，按"谁在说"分流入库（细则见 `references/pipeline-lessons.md`）：
 
 - **卖方观点（`speaker="sell_side"`）**：发言主体是券商分析师、策略师或销售自己的观点时，传 `speaker="sell_side"`、`institution="{机构}"`、`title="{标题}"`、`kind="卖方电话会"`（可选 `analyst`、`doc_date`、`tickers`）与 `file_path`（或 `content`）。
 - **专家会 / 公司会（`speaker="expert_or_company"`）**：外部专家访谈、公司管理层交流、NDR、Fireside Chat、买方交流等，传 `speaker="expert_or_company"`、`target_type`（`"company"` 或 `"sector"`）、`target`（大写 ticker / 英文品牌名，禁纯数字代码；若返回 `needs_alias` 则改用英文目录名并通过 `aliases` 传入原中文名与代码）、`content_type`、`date` 与 `file_path`（或 `content`）。

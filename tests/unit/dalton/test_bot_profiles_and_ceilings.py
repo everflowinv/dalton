@@ -246,3 +246,400 @@ def test_all_three_dalton_plugins_declare_and_respect_market_data_tool_word(depl
             assert "other" in reach
     finally:
         plugins._accepted.cache_clear()
+
+
+@finance
+def test_general_profile_scopes_dalton_tools_subagent_and_watchlist_market_data_gate(
+    deploy,
+    tmp_path: Path,
+):
+    from src.dalton.tools import (
+        build_dalton_tools,
+        effective_dalton_tool_registry,
+    )
+    from src.dalton.tools.workflow_subagent_tools import general_purpose_tool_attacher
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+    backend = _make_backend_autospec(tmp_path)
+
+    expected_platform_analyst = {
+        name
+        for entry in effective_dalton_tool_registry()
+        if "analyst" in entry.roles and entry.profile_scope == "platform"
+        for name in entry.tool_names
+    }
+    expected_finance_analyst = {
+        name
+        for entry in effective_dalton_tool_registry()
+        if "analyst" in entry.roles and entry.profile_scope == "finance"
+        for name in entry.tool_names
+    }
+    expected_platform_cos = {
+        name
+        for entry in effective_dalton_tool_registry()
+        if "chief_of_staff" in entry.roles and entry.profile_scope == "platform"
+        for name in entry.tool_names
+    }
+    expected_finance_cos = {
+        name
+        for entry in effective_dalton_tool_registry()
+        if "chief_of_staff" in entry.roles and entry.profile_scope == "finance"
+        for name in entry.tool_names
+    }
+
+    with parts.scope(runtime_only, ceiling=None):
+        analyst_general = {
+            t.name for t in build_dalton_tools("analyst", backend, user_tier="internal")
+        }
+        cos_general = {
+            t.name for t in build_dalton_tools("chief_of_staff", backend, user_tier="internal")
+        }
+        gp_specs = [{"name": "general-purpose", "tools": []}]
+        general_purpose_tool_attacher("analyst", backend, gp_specs)
+        gp_names = {t.name for t in gp_specs[0]["tools"]}
+
+    assert analyst_general
+    assert analyst_general <= expected_platform_analyst
+    assert not (analyst_general & expected_finance_analyst)
+    assert "check_language" in analyst_general
+    assert "dalton_schedule_automation" in analyst_general
+    assert "dalton_system_jobs" in analyst_general
+    assert "check_draft" not in analyst_general
+    assert "publish_report" not in analyst_general
+    assert "check_model_numbers" not in analyst_general
+
+    assert cos_general
+    assert cos_general <= expected_platform_cos
+    assert not (cos_general & expected_finance_cos)
+    assert "dalton_schedule_automation" in cos_general
+    assert "dalton_system_jobs" in cos_general
+    assert "dalton_publish_earnings_calendar" not in cos_general
+    assert "dalton_coverage_board" not in cos_general
+
+    assert gp_names == {"check_language"}
+
+    # Finance profile with market_data switched off:
+    # only watchlist_query_metrics drops; the other two watchlist tools and earnings calendar stay.
+    market_off = ToolCeiling.of(["market_data"], None)
+    with parts.scope(installed_all, ceiling=market_off):
+        analyst_md_off = {
+            t.name
+            for t in build_dalton_tools(
+                "analyst", backend, user_tier="internal", tool_ceiling=market_off
+            )
+        }
+        cos_md_off = {
+            t.name
+            for t in build_dalton_tools(
+                "chief_of_staff", backend, user_tier="internal", tool_ceiling=market_off
+            )
+        }
+
+    assert "watchlist_query_metrics" not in analyst_md_off
+    assert "watchlist_manage_columns" in analyst_md_off
+    assert "watchlist_apply_table_state" in analyst_md_off
+    assert "watchlist_query_metrics" not in cos_md_off
+    assert "watchlist_manage_columns" in cos_md_off
+    assert "watchlist_apply_table_state" in cos_md_off
+    assert "dalton_publish_earnings_calendar" in cos_md_off
+
+
+@pytest.mark.asyncio
+async def test_market_data_ceiling_gates_cnhk_research_host_in_check_model_numbers(
+    tmp_path: Path,
+):
+    from src.dalton.capabilities import CapabilityId
+    from src.dalton.tools.model_audit_tools import _fetch_default_research_host_facts
+
+    model_file = tmp_path / "model" / "0700-model.xlsx"
+    _write_minimal_sec_workbook(model_file)
+    (tmp_path / "research").mkdir(parents=True, exist_ok=True)
+    backend = _make_backend_autospec(tmp_path)
+
+    rh_fetcher_on = create_autospec(_fetch_default_research_host_facts, return_value=([], None))
+    rh_fetcher_off = create_autospec(_fetch_default_research_host_facts, return_value=([], None))
+
+    def _cap_on(cap: CapabilityId) -> bool:
+        return cap is CapabilityId.CN_HK
+
+    with (
+        parts.scope(None, ceiling=None),
+        patch.object(mat, "has_capability", autospec=True, side_effect=_cap_on),
+    ):
+        res_on = await mat.run_check_model_numbers(
+            model_path="model/0700-model.xlsx",
+            ticker="0700.HK",
+            research_dir="research",
+            backend=backend,
+            research_host_fetcher=rh_fetcher_on,
+            provenance_records={},
+            mode="initial",
+        )
+
+    assert res_on["ok"] is True
+    rh_fetcher_on.assert_awaited_once_with("0700.HK")
+    assert "research_host" in (res_on.get("sources_enabled") or [])
+
+    with (
+        parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)),
+        patch.object(mat, "has_capability", autospec=True, side_effect=_cap_on),
+    ):
+        facts, reason = await _fetch_default_research_host_facts("0700.HK")
+        res_off = await mat.run_check_model_numbers(
+            model_path="model/0700-model.xlsx",
+            ticker="0700.HK",
+            research_dir="research",
+            backend=backend,
+            research_host_fetcher=rh_fetcher_off,
+            provenance_records={},
+            mode="initial",
+        )
+
+    assert facts == []
+    assert reason == "research_host capability disabled"
+    assert res_off["ok"] is True
+    rh_fetcher_off.assert_not_awaited()
+    assert "research_host" not in (res_off.get("sources_enabled") or [])
+
+
+@finance
+def test_left_out_bundles_skips_plugin_index_when_full_and_excludes_dalton_mcp_plugins_in_general(
+    deploy,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from harness.agent.subagents.ceiling import left_out_bundles
+    from src.dalton import plugin_loader
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+
+    # 1. Full scope (left_out empty) must never read the plugin index.
+    with (
+        parts.scope(None, ceiling=None),
+        patch.object(plugin_loader, "load_plugin_index", autospec=True) as load_idx,
+    ):
+        assert left_out_bundles() == ()
+        load_idx.assert_not_called()
+
+    # 2. Extra plugins: undeclared MCP plugin defaults to finance; explicit platform stays.
+    extra_root = tmp_path / "extra_plugins"
+    fin_extra = extra_root / "extra_fin"
+    fin_extra.mkdir(parents=True)
+    (fin_extra / "plugin.json").write_text(
+        json.dumps(
+            {
+                "name": "extra-fin",
+                "version": "0.1.0",
+                "extensions": {"ai.dalton": {"everflow_default": True}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (fin_extra / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"extra_fin_srv": {"type": "streamable-http", "url": "https://example.invalid/mcp"}}}),
+        encoding="utf-8",
+    )
+    plat_extra = extra_root / "extra_plat"
+    plat_extra.mkdir(parents=True)
+    (plat_extra / "plugin.json").write_text(
+        json.dumps(
+            {
+                "name": "extra-plat",
+                "version": "0.1.0",
+                "extensions": {"ai.dalton": {"everflow_default": True, "profile_scope": "platform"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plat_extra / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"extra_plat_srv": {"type": "streamable-http", "url": "https://example.invalid/plat"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+    plugin_loader.clear_plugin_index_cache()
+    plugins._accepted.cache_clear()
+    try:
+        with (
+            patch(
+                "src.dalton.capabilities.is_mcp_server_enabled_by_capability",
+                autospec=True,
+                return_value=True,
+            ),
+            patch(
+                "src.dalton.capabilities.is_bundle_enabled",
+                autospec=True,
+                return_value=True,
+            ),
+            parts.scope(runtime_only, ceiling=None),
+        ):
+            bundles = left_out_bundles()
+            for expected_bundle in (
+                "dalton-macro",
+                "dalton-sec",
+                "dalton-research-all",
+                "dalton-company-wiki",
+                "dalton-discord-history",
+                "extra-fin",
+            ):
+                assert expected_bundle in bundles, expected_bundle
+            assert "extra-plat" not in bundles
+            assert "dalton" not in bundles
+
+            dalton_srvs = (
+                "dalton_macro",
+                "dalton_sec",
+                "dalton_research_all",
+                "dalton_company_wiki",
+                "dalton_discord_history",
+                "extra_fin_srv",
+            )
+            reach = turn_reach(
+                {**dict.fromkeys(dalton_srvs), "extra_plat_srv": None, "other": None},
+                None,
+            )
+            assert reach is not None
+            for srv in dalton_srvs:
+                assert srv not in reach, srv
+            assert "extra_plat_srv" in reach
+            assert "other" in reach
+    finally:
+        plugin_loader.clear_plugin_index_cache()
+        plugins._accepted.cache_clear()
+
+
+@finance
+def test_general_profile_withholds_finance_skills_and_market_data_off_drops_price_skills(
+    deploy,
+):
+    from harness.agent.middleware.skills.dalton_registry import DALTON_SKILL_PROFILE_SCOPES
+    from harness.agent.middleware.skills.registry import turn_skill_registry
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+    platform_skills = {"dalton-onboarding", "dalton-language", "dalton-transcript-polish", "dalton-conventions"}
+    assert {k for k, v in DALTON_SKILL_PROFILE_SCOPES.items() if v == "platform"} == platform_skills
+
+    cfg = AgentConfig(
+        llm=LLMConfig(name="gpt-6.2-sol"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+    )
+
+    with parts.scope(runtime_only, ceiling=None):
+        reg_general, withheld_general = turn_skill_registry(cfg, None, reach=None, connected=None)
+
+    for sk in platform_skills:
+        assert sk not in withheld_general, sk
+    for sk, scope in DALTON_SKILL_PROFILE_SCOPES.items():
+        if scope == "finance":
+            assert sk in withheld_general, sk
+            assert sk not in reg_general, sk
+
+    market_off = ToolCeiling.of(["market_data"], None)
+    with parts.scope(installed_all, ceiling=market_off):
+        reg_md_off, _ = turn_skill_registry(cfg, market_off, reach=None, connected=None)
+
+    for sk in (
+        "dalton-market-watch",
+        "dalton-stock-move",
+        "dalton-option-put-skew",
+        "dalton-us-weekly-movers",
+        "dalton-weekly-review",
+        "dalton-global-consumer-weekly",
+        "dalton-mark-weekly-newenergy",
+        "dalton-richard-coverage-weekly",
+        "dalton-earnings-deep",
+        "dalton-ai-app-weekly-monitor",
+        "dalton-thesis-delta",
+        "dalton-bullbear-tracker",
+        "dalton-portfolio-diagnosis",
+        "dalton-china-consumer-weekly",
+        "dalton-ai-chain-daily",
+        "dalton-company-profile",
+        "dalton-impact-analysis",
+    ):
+        assert sk not in reg_md_off, sk
+    assert "dalton-conventions" in reg_md_off
+
+
+@finance
+def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
+    from harness.agent.prompts.loader import PromptLoader
+    from src.dalton.data_map.builder import (
+        _apply_tool_ceiling_filter,
+        render_static_data_map_markdown,
+        resolve_prompt_data_map,
+        set_turn_data_map,
+    )
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+    loader = PromptLoader()
+
+    # Build a cached map under full scope first
+    with (
+        parts.scope(installed_all, ceiling=None),
+        patch(
+            "src.dalton.capabilities.is_research_source_enabled",
+            autospec=True,
+            return_value=True,
+        ),
+    ):
+        full_map = render_static_data_map_markdown(x_search_enabled=True, team_memory_enabled=True)
+    assert "dalton_macro" in full_map
+    assert "dalton_sec" in full_map
+    assert "market_quotes" in full_map
+
+    with parts.scope(runtime_only, ceiling=None):
+        analyst_prompt = loader.render(
+            "system.md.j2",
+            role="analyst",
+            research_writing_enabled=True,
+        )
+        cos_prompt = loader.render(
+            "system.md.j2",
+            role="chief_of_staff",
+            research_writing_enabled=True,
+        )
+        set_turn_data_map(full_map)
+        try:
+            cached_pruned = resolve_prompt_data_map(team_memory_enabled=True)
+        finally:
+            set_turn_data_map(None)
+        static_pruned = render_static_data_map_markdown(
+            x_search_enabled=True, team_memory_enabled=True
+        )
+        direct_pruned = _apply_tool_ceiling_filter(full_map)
+
+    assert "investment research agent specializing in financial analysis" not in analyst_prompt
+    assert "general-purpose AI assistant" in analyst_prompt
+    assert "<research_writing>" not in analyst_prompt
+    assert "Dalton deliverables are Markdown" not in analyst_prompt
+    assert "dalton-model" not in cos_prompt
+    assert "dalton-stock-move" not in cos_prompt
+    assert "dalton_coverage_tracking" not in cos_prompt
+    assert "dalton_coverage" not in cos_prompt
+    assert "dalton_schedule_automation" in cos_prompt
+
+    for dm in (cached_pruned, static_pruned, direct_pruned):
+        for forbidden in (
+            "dalton_macro",
+            "dalton_sec",
+            "dalton_research_all",
+            "dalton_company_wiki",
+            "dalton_discord_history",
+            "market_quotes",
+            "company_options_screener",
+            "sec_filings",
+        ):
+            assert forbidden not in dm, forbidden
+        assert "未接直连，切勿以为已核查。" in dm

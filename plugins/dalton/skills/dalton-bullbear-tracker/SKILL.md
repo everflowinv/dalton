@@ -17,6 +17,7 @@ config_source_pruning:
   server_flags:
     dalton_sec: sec
   internal_routes: true
+tool_set: finance
 ---
 
 # 公司日常多空跟踪（`dalton-bullbear-tracker`）

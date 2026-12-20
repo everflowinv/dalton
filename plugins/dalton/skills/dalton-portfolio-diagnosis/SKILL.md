@@ -4,6 +4,7 @@ description: "对照用户投资画像体检个人持仓组合：诊断集中度
 command: dalton-portfolio-diagnosis
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [portfolio-diagnosis]
+tool_set: finance
 ---
 
 # Portfolio Diagnosis

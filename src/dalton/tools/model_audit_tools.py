@@ -2742,7 +2742,9 @@ async def _fetch_default_research_host_facts(ticker: str) -> tuple[list[dict[str
     - Non-CN/HK tickers use ``_fetch_default_sec_facts()`` (public ``dalton_sec`` EDGAR connector).
     - Fails closed when ``CapabilityId.CN_HK`` is disabled or ``DALTON_RESEARCH_HOST_URL`` is unconfigured.
     """
-    if not has_capability(CapabilityId.CN_HK):
+    from src.dalton.bot_profiles import is_tool_word_on
+
+    if not has_capability(CapabilityId.CN_HK) or not is_tool_word_on("market_data"):
         return [], "research_host capability disabled"
 
     def _is_cn_hk_ticker(tk: str) -> bool:
@@ -4763,8 +4765,8 @@ async def run_check_model_numbers(
                 elif sec_err:
                     sources_unavailable.append(sec_err)
 
-    # 5. Research host CN/HK connector (strictly CapabilityId.CN_HK-gated)
-    research_host_allowed = has_capability(CapabilityId.CN_HK)
+    # 5. Research host CN/HK connector (strictly CapabilityId.CN_HK-gated and market_data tool_word)
+    research_host_allowed = has_capability(CapabilityId.CN_HK) and is_tool_word_on("market_data")
     if research_host_allowed:
         sources_enabled.append("research_host")
         if research_host_facts is not None:

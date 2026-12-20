@@ -4,6 +4,7 @@ description: "将宏观、政策、利率、大宗商品、地缘或行业冲击
 command: dalton-impact-analysis
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [impact-analysis]
+tool_set: finance
 ---
 
 # Impact Analysis

@@ -6,6 +6,7 @@ report_profile_labels: {richard-coverage-weekly: {zh-CN: "重点覆盖周报", e
 reads_owner_watchlist: true
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # Richard 覆盖周报（Core 逐家深查 + Watch 异动筛选）

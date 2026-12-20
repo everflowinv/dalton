@@ -26,6 +26,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="market_digest_output_tools",
@@ -36,6 +37,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="ai_finance_inputs_tools",
@@ -46,6 +48,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="ai_finance_signals_tools",
@@ -56,6 +59,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="ai_finance_report_tools",
@@ -66,6 +70,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="podcast_weekly_tools",
@@ -76,6 +81,7 @@ TOOL_REGISTRATIONS: tuple[DaltonToolRegistration, ...] = (
         min_tier=_MIN_TIER,
         capability=CapabilityId.FUND_AUTOMATIONS,
         kwarg_mode="filesystem",
+        profile_scope="finance",
     ),
 )
 
