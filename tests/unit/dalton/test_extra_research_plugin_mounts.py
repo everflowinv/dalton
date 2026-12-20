@@ -671,14 +671,10 @@ class TestExtraPluginDataMapAndHealth:
         )
 
         assert data_map_health.resolve_route_probe_target("acme-notes") == "research_host"
-        t_name, t_args = data_map_health.build_route_probe_spec("acme-notes", "research")
-        assert t_name == "research"
-        assert t_args == {"route": "acme-notes", "operation": "list", "limit": 1}
-        assert data_map_health.resolve_research_host_probe_call("acme-notes", t_args) == (
-            "acme-notes",
-            "list",
-            {"limit": 1},
-        )
+        acme_pair = plugin_loader.load_plugin_index().get_data_map_entry("acme-notes")
+        assert acme_pair is not None and acme_pair[1].probe is not None
+        assert acme_pair[1].probe.operation == "list"
+        assert dict(acme_pair[1].probe.args) == {"limit": 1}
 
         called: list[tuple[str, str, dict[str, Any]]] = []
 

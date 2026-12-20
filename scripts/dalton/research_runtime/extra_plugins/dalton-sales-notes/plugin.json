@@ -40,7 +40,8 @@
         "probe": {
           "operation": "search",
           "args": { "query": "NVDA", "limit": 3 },
-          "window_days": 30
+          "window_days": 30,
+          "expand_when_undated": true
         }
       }
     }

@@ -462,9 +462,6 @@ def test_bbg_core_default_off_everflow_default_on_plugin_and_data_map(
     ef_with_host_md = data_map_builder.render_static_data_map_markdown(team_memory_enabled=False)
     assert "- `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读" in ef_with_host_md
     assert data_map_health.resolve_route_probe_target("bbg") == "research_host"
-    assert data_map_health.resolve_research_host_probe_call(
-        "bbg", {"route": "bbg", "operation": "list_series"}
-    ) == ("bbg", "list_series", {})
 
     plugin_doc = json.loads((EXTRA_PLUGINS_DIR / "dalton-bbg" / "plugin.json").read_text(encoding="utf-8"))
     mcp_doc = json.loads((EXTRA_PLUGINS_DIR / "dalton-bbg" / "mcp.json").read_text(encoding="utf-8"))
@@ -660,6 +657,7 @@ async def test_bbg_health_check_and_status_recording(
             "ok": True,
             "status": "ok",
             "as_of": "2026-11-24",
+            "latest_date": "2026-11-24",
             "stale": True,
             "stale_days": 8,
             "warnings": [stale_warning],

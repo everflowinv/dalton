@@ -406,30 +406,28 @@ def test_prompt_loader_injects_data_map_and_rules_into_both_roles() -> None:
 def test_resolve_endpoint_and_cn_hk_probe_spec(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Health check probes `cn-hk` with `300750` and `end <= today` and never resolves legacy `:8960` endpoint."""
+    """Health check declares `cn-hk` (`300750`, 30d window), `xueqiu`, and `employee` probes via `PluginIndex`."""
+    from src.dalton.plugin_loader import load_plugin_index
+
     del monkeypatch
     assert not hasattr(health_mod, "resolve_researchdata_endpoint_and_token")
-    spec = map_builder.load_sources_spec()
-    handoff = {str(r).strip() for r in (spec.get("handoff_filtered_routes") or []) if str(r).strip()}
-    assert "agent-reach" in handoff
-    assert "xueqiu" not in handoff
-    assert "employee" not in handoff
-    assert "last30days" not in handoff
 
-    tool_name, args = health_mod.build_route_probe_spec("cn-hk", "finance")
-    assert tool_name == "finance"
-    assert args["route"] == "cn-hk"
-    assert args["operation"] == "filings"
-    assert args["ticker"] == "300750"
-    assert args["end"] <= map_builder.today_cache_date().isoformat()
+    idx = load_plugin_index()
+    cnhk = idx.get_data_map_entry("cn-hk")
+    assert cnhk is not None and cnhk[1].category == "finance" and cnhk[1].probe is not None
+    assert cnhk[1].probe.operation == "filings"
+    assert cnhk[1].probe.args["ticker"] == "300750"
+    assert cnhk[1].probe.window_days == 30
 
-    xq_tool, xq_args = health_mod.build_route_probe_spec("xueqiu", "community")
-    assert xq_tool == "community"
-    assert xq_args == {"route": "xueqiu", "operation": "posts", "ticker": "00700", "pages": 1}
+    xq = idx.get_data_map_entry("xueqiu")
+    assert xq is not None and xq[1].category == "community" and xq[1].probe is not None
+    assert xq[1].probe.operation == "xueqiu"
+    assert dict(xq[1].probe.args) == {"operation": "posts", "ticker": "00700", "pages": 1}
 
-    emp_tool, emp_args = health_mod.build_route_probe_spec("employee", "community")
-    assert emp_tool == "community"
-    assert emp_args == {"route": "employee", "operation": "blind", "company": "NVIDIA", "pages": 1}
+    emp = idx.get_data_map_entry("employee")
+    assert emp is not None and emp[1].category == "community" and emp[1].probe is not None
+    assert emp[1].probe.operation == "employee"
+    assert dict(emp[1].probe.args) == {"operation": "blind", "company": "NVIDIA", "pages": 1}
 
 
 @pytest.mark.asyncio
@@ -492,18 +490,6 @@ async def test_bridge_inner_proxy_error_and_web_search_empty_result(
     }
     with pytest.raises(RuntimeError, match="Guidepoint session expired"):
         health_mod._validate_bridge_payload(inner_err_payload)
-
-    monkeypatch.setattr(
-        health_mod,
-        "load_sources_spec",
-        create_autospec(
-            health_mod.load_sources_spec,
-            return_value={
-                "handoff_filtered_routes": list(FIXED_HANDOFF_ROUTES),
-                "catalog_routes": {"guidepoint": {"category": "research", "title": "专家访谈"}},
-            },
-        ),
-    )
 
     async def _rh_with_inner_err(
         route_id: str,
@@ -711,23 +697,6 @@ async def test_health_check_isolation_separate_backends_and_dedicated_lock(
     assert "sk-proj-abcdef" not in cleaned
     assert "superSecretPw" not in cleaned
     assert "[REDACTED]" in cleaned
-
-    sample_catalog_map = {
-        str(r["id"]): {"category": str(r.get("category") or "research"), "title": str(r.get("title") or r["id"])}
-        for r in _sample_catalog_routes()
-        if str(r.get("id") or "") not in FIXED_HANDOFF_ROUTES
-    }
-    monkeypatch.setattr(
-        health_mod,
-        "load_sources_spec",
-        create_autospec(
-            health_mod.load_sources_spec,
-            return_value={
-                "handoff_filtered_routes": list(FIXED_HANDOFF_ROUTES),
-                "catalog_routes": sample_catalog_map,
-            },
-        ),
-    )
 
     async def _fake_rh_rpc(
         route_id: str,
@@ -1166,14 +1135,16 @@ async def test_check_data_task_runs_health_and_run_all_health_checks_integration
         ),
     )
 
+    from dataclasses import replace
+    from src.dalton import plugin_loader
+
+    empty_idx = replace(plugin_loader.load_plugin_index(), by_data_map_id={})
     monkeypatch.setattr(
-        health_mod,
-        "load_sources_spec",
-        create_autospec(
-            health_mod.load_sources_spec,
-            return_value={"handoff_filtered_routes": list(FIXED_HANDOFF_ROUTES), "catalog_routes": {}},
-        ),
+        plugin_loader,
+        "load_plugin_index",
+        create_autospec(plugin_loader.load_plugin_index, return_value=empty_idx),
     )
+
     mock_rh = create_autospec(
         health_mod.default_call_research_host_connector,
         return_value={"ok": True, "results": []},
@@ -1293,10 +1264,16 @@ async def test_check_data_task_runs_health_and_run_all_health_checks_integration
 
 
 def test_sources_yaml_omits_retired_gcal_and_has_no_personal_names() -> None:
+    from src.dalton.plugin_loader import load_plugin_index
+
     cfg = map_builder.load_sources_spec()
-    assert "gcal" not in (cfg.get("catalog_routes") or {})
-    for section in ("catalog_routes", "direct_tools"):
-        for entry in (cfg.get(section) or {}).values():
-            assert "Richard" not in str(entry.get("title") or "")
+    assert "catalog_routes" not in cfg
+    assert "handoff_filtered_routes" not in cfg
+    for entry in (cfg.get("direct_tools") or {}).values():
+        assert "Richard" not in str(entry.get("title") or "")
+    idx = load_plugin_index()
+    assert idx.get_data_map_entry("gcal") is None
+    for _decl, dm in idx.all_data_map_entries():
+        assert "Richard" not in str(dm.title or "")
 
 

@@ -256,6 +256,9 @@
 2c. **紧缩预算的尾部截断位置随 #1 移动（Step 3 生效，实施时确认）**：只在测试用的 1200 / 900 预算下，`all` 说明变长使 Section 2 尾部截断多删一行（A1 的 `employee`、开启微信时 900 档的 `estimates`）。生产默认 1500 预算下路由集合不变。
 3. **体检差异 #3（Step 5 生效）**：B3（不挂外挂目录）下 `all` 聚合行的 `detail.missing_sources` 不再列出未挂载的 5 个商业子源。
 4. **体检差异 #4（Step 5 生效）**：Core 形态 `_execute_probes` 返回的 `catalog_routes` 由 `[]` 修正为 `None`。
+4a. **体检差异 #4a（Step 5 生效，实施时确认）**：删除 `sources.yaml` 的 `handoff_filtered_routes` 后，体检返回的 `handoff_routes` 由 5 项变为 `[]`。这 5 个路由 id 没有任何插件声明，原本的排除不起作用，地图渲染与 Everflow 快照逐字节不变。
+4b. **体检差异 #4b（Step 5 生效，实施时确认）**：Core 形态开启 `company-wiki` 时，体检按插件声明统一遍历后多出 `all` 聚合行（`checked_count` 4 → 5），与 Core 地图本来就渲染的 `all` 路由对应；关闭 `company-wiki` 时没有这一行。
+4c. **体检行为 #4c（Step 5 生效，实施时确认，基线夹具不覆盖）**：社区 `xueqiu`、`employee` 成功但零条记录（只有研究宿主附带的合成 `_sources`）时由 `available` 改判 `unavailable`（原因「空结果」），与 `x-timeline` 一致；日期提取允许 `YYYY-MM-DDTHH:MM:SSZ` 这类紧跟时间的日期（`employee` 的 Blind 时间戳因此能取到日期）；陈旧度与告警按 §2 透传到 `detail`（`market-regime`、`alphaengine`、`transcript`、`sales-notes`、`treasury` 等可能多出 `stale` / `warnings`，状态不变）。
 
 > 地图差异 #1、#2 在 Step 3 同步更新 `m9_data_map_baseline_*.json` 与 `tests/unit/dalton/snapshots/everflow/` 快照；体检差异 #3、#4 在 Step 5 同步更新 `m9_data_map_baseline_*.json`，`git diff` 逐行核验仅此 4 处变化。
 

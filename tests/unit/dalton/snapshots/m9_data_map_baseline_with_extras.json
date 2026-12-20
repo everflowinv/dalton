@@ -6,13 +6,7 @@
         "available_count": 22,
         "catalog_routes": null,
         "checked_count": 27,
-        "handoff_routes": [
-          "agent-reach",
-          "filings",
-          "web-news",
-          "web-page",
-          "x-search"
-        ],
+        "handoff_routes": [],
         "outbound_macro_calls": [
           [
             "get_fred_series",
@@ -500,13 +494,7 @@
         "available_count": 21,
         "catalog_routes": null,
         "checked_count": 26,
-        "handoff_routes": [
-          "agent-reach",
-          "filings",
-          "web-news",
-          "web-page",
-          "x-search"
-        ],
+        "handoff_routes": [],
         "outbound_macro_calls": [
           [
             "get_fred_series",
@@ -1091,16 +1079,10 @@
     },
     "A2_core_with_extras_mounted": {
       "health": {
-        "available_count": 4,
-        "catalog_routes": [],
-        "checked_count": 4,
-        "handoff_routes": [
-          "agent-reach",
-          "filings",
-          "web-news",
-          "web-page",
-          "x-search"
-        ],
+        "available_count": 5,
+        "catalog_routes": null,
+        "checked_count": 5,
+        "handoff_routes": [],
         "outbound_macro_calls": [],
         "outbound_research_host_calls": [
           [
@@ -1125,6 +1107,19 @@
           "sources_keys": []
         },
         "results": [
+          {
+            "category": "research",
+            "detail": {
+              "subroute_latest": {
+                "company-wiki": "2026-11-19"
+              }
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "all",
+            "status": "available"
+          },
           {
             "category": "research",
             "detail": {},
@@ -1200,13 +1195,7 @@
         "available_count": 21,
         "catalog_routes": null,
         "checked_count": 27,
-        "handoff_routes": [
-          "agent-reach",
-          "filings",
-          "web-news",
-          "web-page",
-          "x-search"
-        ],
+        "handoff_routes": [],
         "outbound_macro_calls": [
           [
             "get_fred_series",
