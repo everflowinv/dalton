@@ -20,7 +20,6 @@ Default run compares strictly and never writes files. Pass
 
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import subprocess
@@ -33,6 +32,10 @@ import pytest
 import tiktoken
 
 from src.dalton.data_map import builder as data_map_builder
+from tests.unit.dalton.unit_fixtures import (
+    assert_or_update_json as _shared_assert_or_update_json,
+    assert_or_update_text as _shared_assert_or_update_text,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
@@ -103,34 +106,16 @@ def _assert_or_update_text(
     update: bool,
 ) -> None:
     """Compare ``actual`` verbatim against snapshot ``path`` (or write when ``update``)."""
-    if update:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(actual, encoding="utf-8")
-        return
-
-    if not path.is_file():
-        pytest.fail(
-            f"Missing Everflow baseline snapshot: {path.relative_to(REPO_ROOT)}. "
-            "Run pytest with --update-everflow-snapshots to generate it."
-        )
-
-    expected = path.read_text(encoding="utf-8")
-    if actual != expected:
-        diff = "".join(
-            difflib.unified_diff(
-                expected.splitlines(keepends=True),
-                actual.splitlines(keepends=True),
-                fromfile=f"baseline/{path.relative_to(SNAPSHOT_ROOT)}",
-                tofile=f"actual/{path.relative_to(SNAPSHOT_ROOT)}",
-                n=3,
-            )
-        )
-        max_chars = 6000
-        if len(diff) > max_chars:
-            diff = diff[:max_chars] + f"\n... (diff truncated, total {len(diff)} chars)"
-        pytest.fail(
-            f"Everflow parity snapshot mismatch in {path.relative_to(REPO_ROOT)}:\n{diff}"
-        )
+    _shared_assert_or_update_text(
+        path,
+        actual,
+        update=update,
+        update_flag="--update-everflow-snapshots",
+        snapshot_root=SNAPSHOT_ROOT,
+        repo_root=REPO_ROOT,
+        label="Everflow parity snapshot",
+        max_diff_chars=6000,
+    )
 
 
 def _assert_or_update_json(
@@ -139,8 +124,16 @@ def _assert_or_update_json(
     *,
     update: bool,
 ) -> None:
-    actual = json.dumps(actual_obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    _assert_or_update_text(path, actual, update=update)
+    _shared_assert_or_update_json(
+        path,
+        actual_obj,
+        update=update,
+        update_flag="--update-everflow-snapshots",
+        snapshot_root=SNAPSHOT_ROOT,
+        repo_root=REPO_ROOT,
+        label="Everflow parity snapshot",
+        max_diff_chars=6000,
+    )
 
 
 @pytest.mark.parametrize(("app_env", "entry_slug"), ENTRY_CASES)

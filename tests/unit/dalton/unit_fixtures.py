@@ -2,11 +2,87 @@
 
 from __future__ import annotations
 
+import difflib
+import json
+from pathlib import Path
 import sys
+from typing import Any
 
 import pytest
 
 from tests.unit.packs.deployment import runs
+
+
+def offline_data_map_token_estimate(markdown: str) -> int:
+    """Deterministic offline token estimate matching ``builder.py`` fallback."""
+    return max(1, len(markdown) // 2)
+
+
+def assert_or_update_text(
+    path: Path,
+    actual: str,
+    *,
+    update: bool,
+    update_flag: str = "--update-snapshots",
+    snapshot_root: Path | None = None,
+    repo_root: Path | None = None,
+    label: str = "Snapshot",
+    max_diff_chars: int = 8000,
+) -> None:
+    """Compare ``actual`` as UTF-8 bytes against snapshot ``path`` (or write when ``update``)."""
+    actual_bytes = actual.encode("utf-8")
+    if update:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(actual_bytes)
+        return
+
+    display_path = str(path.relative_to(repo_root)) if repo_root is not None else path.name
+    if not path.is_file():
+        pytest.fail(
+            f"Missing {label}: {display_path}. "
+            f"Run pytest with {update_flag} to generate it."
+        )
+
+    expected_bytes = path.read_bytes()
+    if actual_bytes != expected_bytes:
+        expected_text = expected_bytes.decode("utf-8", errors="replace")
+        rel_name = str(path.relative_to(snapshot_root)) if snapshot_root is not None else path.name
+        diff = "".join(
+            difflib.unified_diff(
+                expected_text.splitlines(keepends=True),
+                actual.splitlines(keepends=True),
+                fromfile=f"baseline/{rel_name}",
+                tofile=f"actual/{rel_name}",
+                n=3,
+            )
+        )
+        if len(diff) > max_diff_chars:
+            diff = diff[:max_diff_chars] + f"\n... (diff truncated, total {len(diff)} chars)"
+        pytest.fail(f"{label} mismatch in {display_path}:\n{diff}")
+
+
+def assert_or_update_json(
+    path: Path,
+    actual_obj: dict[str, Any],
+    *,
+    update: bool,
+    update_flag: str = "--update-snapshots",
+    snapshot_root: Path | None = None,
+    repo_root: Path | None = None,
+    label: str = "Snapshot",
+    max_diff_chars: int = 8000,
+) -> None:
+    actual = json.dumps(actual_obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    assert_or_update_text(
+        path,
+        actual,
+        update=update,
+        update_flag=update_flag,
+        snapshot_root=snapshot_root,
+        repo_root=repo_root,
+        label=label,
+        max_diff_chars=max_diff_chars,
+    )
 
 
 def _clear_yahoo_cooldown() -> None:
