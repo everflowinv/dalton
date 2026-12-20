@@ -904,6 +904,30 @@ def default_app_settings(platform: str) -> dict[str, Any]:
     }
 
 
+async def get_user_channel_apps(
+    user_id: str, *, conn: Any = None
+) -> dict[str, Any] | None:
+    """Return ``dalton_channel_user_settings.apps`` for ``user_id``, or ``None`` if no row exists."""
+    cleaned_uid = str(user_id or "").strip()
+    if not cleaned_uid:
+        return None
+    async with (
+        get_db_connection(conn) as owned_conn,
+        owned_conn.cursor(row_factory=dict_row) as cur,
+    ):
+        await cur.execute(
+            """
+            SELECT apps FROM dalton_channel_user_settings
+            WHERE user_id = %s
+            """,
+            (cleaned_uid,),
+        )
+        row = await cur.fetchone()
+    if not row:
+        return None
+    return dict(row.get("apps") or {})
+
+
 def is_proactive_target_allowed_in_settings(
     apps_cfg: Mapping[str, Any] | None,
     platform: str,
@@ -1751,6 +1775,11 @@ BT2_MAX_DELIVERY_ATTEMPTS: int = 8
 BT2_SOURCE_OR_PARENT_LEASE_SECONDS: int = 180
 BT2_ITEM_LEASE_SECONDS: int = 90
 BT2_DENIED_ERROR_MESSAGE: str = "失败，已在网页通知"
+FORWARD_DELIVERY_KEY_PREFIX: str = "forward:"
+
+
+def is_forward_delivery_key(delivery_key: str | None) -> bool:
+    return str(delivery_key or "").strip().startswith(FORWARD_DELIVERY_KEY_PREFIX)
 
 
 def is_bt2_links_key(delivery_key: str | None) -> bool:
@@ -12463,7 +12492,7 @@ async def authorize_and_claim_delivery(
                     # Check whether explicit target matches the turn's current conversation
                     persisted_c_scope: str | None = None
                     persisted_c_gen: int | None = None
-                    if cleaned_rid or norm_tid:
+                    if (cleaned_rid or norm_tid) and not is_forward_delivery_key(cleaned_key):
                         cur_source = await _find_current_conversation_source(
                             cur,
                             user_id=resolved_user_id,

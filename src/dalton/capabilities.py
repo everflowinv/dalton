@@ -2204,6 +2204,7 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
             CapabilityId.CHANNEL_DISCORD,
         ),
         ("channels_router.py", "web_delete_binding_endpoint"): CapabilityId.CHANNEL_GATEWAY,
+        ("channels_router.py", "web_forward_reply_endpoint"): CapabilityId.CHANNEL_GATEWAY,
         ("channels_router.py", "web_weixin_qrcode_start_endpoint"): (
             CapabilityId.CHANNEL_GATEWAY,
             CapabilityId.CHANNEL_WEIXIN,
