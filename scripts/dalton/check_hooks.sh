@@ -133,6 +133,9 @@ AUDIT_EXEMPT_FILES = {
     "web/src/locales/setup/zh-CN.json",
     "web/src/locales/toolArtifact/en-US.json",
     "web/src/locales/toolArtifact/zh-CN.json",
+    # Finance pack copy sites for Dalton lazy routes (monitors, onboarding); the
+    # declarations sit under DALTON-HOOK(i18n) in copySites.d.ts. JSON carries no markers.
+    "web/src/packs/finance/locales/copy.json",
     # Lane 239 (Modeling v2 P1b): pure JSON toolset table carrying the pinned
     # gridcraft-cli tar_binary unit (paired with DALTON-HOOK(sandbox-gridcraft)
     # in units.py and converge.py).

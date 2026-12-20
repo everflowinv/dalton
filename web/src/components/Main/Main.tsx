@@ -35,7 +35,7 @@ const routeChunks = {
     'automation', 'chatView', 'computers', 'dalton', 'mcp', 'models', 'org', 'settings', ...__PACK_COPY_AUTOMATIONS__, // DALTON-HOOK(i18n)
   ]),
   // DALTON-HOOK(monitors): Monitors primary section chunk (also reaches providerLabels/freshness & McpPrimitives)
-  monitors: withCopy(() => import('../../pages/Monitors/Monitors'), ['marketView', 'mcp', 'monitors']),
+  monitors: withCopy(() => import('../../pages/Monitors/Monitors'), ['mcp', 'monitors', ...__PACK_COPY_MONITORS__]),
   // The knowledge base's former addresses, which forward to the Drive.
   knowledge: driveChunk,
   library: driveChunk,
