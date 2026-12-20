@@ -73,12 +73,6 @@ _TEXT_FILE_EXTENSIONS: frozenset[str] = frozenset({".md", ".txt", ".markdown", "
 _PDF_FILE_EXTENSIONS: frozenset[str] = frozenset({".pdf"})
 _DOCX_FILE_EXTENSIONS: frozenset[str] = frozenset({".docx"})
 _IMAGE_FILE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
-_IMAGE_SOURCE_CAPABILITY: dict[str, CapabilityId] = {
-    "company-wiki": CapabilityId.COMPANY_WIKI,
-    "sales-notes": CapabilityId.SALES_NOTES,
-    "tmtb": CapabilityId.TMTB,
-    "funda-ai": CapabilityId.FUNDA_AI,
-}
 
 # Reused credential/secret detection patterns matching legacy host ingest scanner.
 _INGEST_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -880,32 +874,27 @@ class OpenWikiStore:
                     "error_code": "capability_disabled",
                     "error": f"Image {document} belongs to source '{owner_source}', which is not enabled or not allowed.",
                 }
+        from src.dalton.plugin_loader import load_plugin_index
+
+        plugin_index = load_plugin_index(environ=environ)
         if active_caps is not None:
-            req_cap = _IMAGE_SOURCE_CAPABILITY.get(owner_source_norm)
-            if req_cap is not None and req_cap not in active_caps:
+            from src.dalton.capabilities import enabled_image_source_ids
+
+            if owner_source_norm not in enabled_image_source_ids(
+                capabilities=active_caps,
+                profile=profile,
+                environ=environ,
+                research_host_configured=True,
+                index=plugin_index,
+            ):
                 if is_external_gated:
                     return not_found_resp
                 return 403, {
                     "ok": False,
                     "status": "capability_disabled",
                     "error_code": "capability_disabled",
-                    "error": f"Capability '{req_cap.value}' is disabled for image {document}.",
+                    "error": f"Source '{owner_source}' is disabled or unavailable for image {document}.",
                 }
-            if req_cap is None:
-                from src.dalton.capabilities import extra_image_source_ids
-
-                if owner_source_norm not in extra_image_source_ids(
-                    profile=profile,
-                    environ=environ,
-                ):
-                    if is_external_gated:
-                        return not_found_resp
-                    return 403, {
-                        "ok": False,
-                        "status": "capability_disabled",
-                        "error_code": "capability_disabled",
-                        "error": f"Plugin for source '{owner_source}' is disabled or unavailable for image {document}.",
-                    }
 
         assets_root = (self.images_dir / "assets").resolve()
         orig_path = (self.data_root / str(row["path"])).resolve()
@@ -951,7 +940,20 @@ class OpenWikiStore:
             "note": "请查看返回的原图／预览再引用具体数字；embedding 不提供 OCR 或数值保证。",
         }
         src_entry = _make_wiki_source(doc)
-        if owner_source_norm not in _IMAGE_SOURCE_CAPABILITY:
+        owner_decl = plugin_index.get_by_route_id(owner_source_norm)
+        if owner_decl is None:
+            owner_decl = next(
+                (
+                    d
+                    for d in plugin_index.valid_declarations(dalton_only=True)
+                    if d.effective_image_source_id == owner_source_norm
+                ),
+                None,
+            )
+        is_capability_or_builtin = owner_decl is not None and (
+            owner_decl.is_builtin or owner_decl.capability_declared
+        )
+        if not is_capability_or_builtin:
             src_entry["route"] = owner_source_norm or owner_source
             src_entry["provider"] = f"dalton_research_all:{owner_source_norm or owner_source}"
         return 200, {

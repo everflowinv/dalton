@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -12,6 +13,16 @@ import pytest
 
 from src.dalton.data_map import health as health_mod
 from src.dalton.data_map.health import build_route_probe_spec
+
+_EXTRA_PLUGINS_DIR = (
+    Path(__file__).resolve().parents[3] / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+)
+
+
+@pytest.fixture(autouse=True)
+def _mount_extra_plugins_for_everflow_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    if _EXTRA_PLUGINS_DIR.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(_EXTRA_PLUGINS_DIR))
 
 
 def test_health_probe_is_a_short_list_messages_call() -> None:

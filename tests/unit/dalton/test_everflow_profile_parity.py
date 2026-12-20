@@ -35,7 +35,11 @@ import tiktoken
 from src.dalton.data_map import builder as data_map_builder
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
 SNAPSHOT_ROOT = Path(__file__).resolve().parent / "snapshots" / "everflow"
+
+if not EXTRA_PLUGINS_DIR.is_dir():
+    pytest.skip("commercial extra_plugins not present", allow_module_level=True)
 
 ENTRY_CASES = (
     pytest.param("dalton", "app_env_dalton", id="app_env=dalton"),
@@ -57,6 +61,7 @@ def _isolated_subprocess_env(app_env: str, empty_home: Path) -> dict[str, str]:
         "LANGSMITH_TRACING": "false",
         "LANGCHAIN_TRACING_V2": "false",
         "LANGCHAIN_TRACING": "false",
+        "DALTON_EXTRA_PLUGINS_DIR": str(EXTRA_PLUGINS_DIR),
     }
     return env
 
@@ -229,6 +234,8 @@ def test_data_map_render_when_tiktoken_vocab_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When tiktoken cannot load o200k_base (offline/no cache), data-map rendering falls back cleanly."""
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     failing_get_encoding = create_autospec(
         tiktoken.get_encoding,
         side_effect=OSError("offline: o200k_base vocab unavailable"),

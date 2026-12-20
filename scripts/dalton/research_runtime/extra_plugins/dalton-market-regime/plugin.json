@@ -14,6 +14,27 @@
           "instruction": "Use `snapshot`, `us_topbottom`, `crowding(top=10, order='high'|'low')`, and `cn_leverage` to read latest scheduled market-regime data."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "data_jobs",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_market_regime"],
+      "research_connector": {
+        "route_id": "market-regime",
+        "required_any_tools": ["snapshot", "us_topbottom", "crowding", "cn_leverage"]
+      },
+      "data_map": {
+        "id": "market-regime",
+        "category": "macro",
+        "title": "市场状态与拥挤度",
+        "rules": "operation=snapshot|us_topbottom|crowding|cn_leverage",
+        "description": "大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读",
+        "include_in_all": false,
+        "order": 130,
+        "probe": {
+          "operation": "snapshot"
+        }
+      }
     }
   }
 }

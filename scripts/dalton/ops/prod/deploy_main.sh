@@ -130,7 +130,7 @@ Usage: deploy_main.sh [--local-build] [--bridge] [--research-host] [--gateway] [
   before backend restart, compares pre-deploy DB revisions against TARGET heads (dalton +
   upstream) for backup reuse, against post-ff HEAD for migrating status, and against PRE_FF
   before auto-revert (unreadable DB revisions are treated as migrating).
-  Syncs host .venv and runs offline -B --self-test for research-host (with host_connectors) and
+  Syncs host .venv and runs offline -B --self-test for research-host and
   host-task-daemon when requested via flags or affected by PRE_FF..HEAD changes and loaded in launchd,
   before backend restart.
   When pyproject.toml, uv.lock, scripts/dalton/Dockerfile.dalton, or Dockerfile build inputs
@@ -4888,15 +4888,6 @@ def _resolve_service_path(raw: str, wd: str, eff_home: str) -> str:
     return os.path.abspath(p)
 
 workdir = _resolve_service_path(raw_workdir, repo_root, effective_home)
-
-if service == "research_host":
-    runtime_dir = os.path.join(repo_root, "scripts", "dalton", "research_runtime")
-    if not str(child_env.get("DALTON_RESEARCH_HOST_EXTRA_MODULES") or "").strip() and os.path.isdir(
-        os.path.join(runtime_dir, "host_connectors")
-    ):
-        child_env["DALTON_RESEARCH_HOST_EXTRA_MODULES"] = "host_connectors"
-        if not str(child_env.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH") or "").strip():
-            child_env["DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH"] = runtime_dir
 
 def _extract_cli_opt(args: list[str], opt: str) -> str:
     prefix = opt + "="

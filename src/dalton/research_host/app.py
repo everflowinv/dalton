@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import inspect
 import json
 import logging
@@ -41,10 +40,11 @@ from src.dalton.research_host.connector_quota import (
 )
 from src.dalton.research_host.connector_registry import (
     ConnectorRegistry,
+    discover_extra_shared_runtime_modules,
     extract_connector_source_meta,
     is_connector_external_readable,
-    load_extra_connector_modules,
     load_extra_plugin_connectors,
+    load_extra_shared_runtime,
 )
 from src.dalton.research_host.federated import (
     DEFAULT_FANOUT_GRACE_S,
@@ -151,29 +151,22 @@ async def _read_request_body_bounded(
     return b"".join(chunks), None
 
 
-def _parse_extra_modules(raw: str | None) -> list[str]:
+def _parse_csv_paths(raw: str | None) -> list[str]:
     if not raw or not raw.strip():
         return []
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
 def _resolve_extra_default_data_root(
-    extra_modules: list[str],
-    extra_python_paths: list[str],
     environ: Mapping[str, str],
 ) -> str:
-    """Allow an optional host extension module to supply a deployment-specific default data root."""
-    if not extra_modules:
+    """Allow a sibling shared runtime module beside ``DALTON_EXTRA_PLUGINS_DIR`` to supply a default data root."""
+    try:
+        mods = discover_extra_shared_runtime_modules(environ=environ)
+    except Exception as exc:
+        logger.debug("Skipping default data root lookup: %s", exc)
         return ""
-    for p in extra_python_paths:
-        if p and p not in sys.path:
-            sys.path.insert(0, p)
-    for mod_name in extra_modules:
-        try:
-            mod = importlib.import_module(mod_name)
-        except Exception as exc:
-            logger.debug("Skipping default data root lookup for %s: %s", mod_name, exc)
-            continue
+    for mod in mods:
         resolver = getattr(mod, "resolve_default_data_root", None)
         if callable(resolver):
             candidate = str(resolver(environ) or "").strip()
@@ -197,7 +190,6 @@ class ResearchHostConfig:
     wiki_audit_file: Path | None = None
     fanout_grace_s: float = DEFAULT_FANOUT_GRACE_S
     external_access_cache_ttl_s: float = DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S
-    extra_modules: list[str] = field(default_factory=list)
     extra_python_paths: list[str] = field(default_factory=list)
     profile: DeploymentProfile | None = None
     environ: dict[str, str] = field(default_factory=dict)
@@ -210,11 +202,10 @@ class ResearchHostConfig:
             app_env=env.get("APP_ENV", "") if environ is not None else None,
             dalton_profile=env.get("DALTON_PROFILE", "") if environ is not None else None,
         )
-        extra_modules = _parse_extra_modules(env.get("DALTON_RESEARCH_HOST_EXTRA_MODULES"))
-        extra_paths = _parse_extra_modules(env.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH"))
+        extra_paths = _parse_csv_paths(env.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH"))
         raw_home = str(env.get("DALTON_RESEARCH_HOME") or env.get("DALTON_WIKI_DATA_DIR") or "").strip()
         if not raw_home:
-            raw_home = _resolve_extra_default_data_root(extra_modules, extra_paths, env) or DEFAULT_DATA_ROOT
+            raw_home = _resolve_extra_default_data_root(env) or DEFAULT_DATA_ROOT
         raw_code = str(env.get("DALTON_RESEARCH_CODE") or "").strip()
         host = str(env.get("DALTON_RESEARCH_HOST_BIND") or DEFAULT_RESEARCH_HOST).strip() or DEFAULT_RESEARCH_HOST
         try:
@@ -239,7 +230,6 @@ class ResearchHostConfig:
             wiki_audit_file=Path(raw_audit).expanduser().resolve() if raw_audit else None,
             fanout_grace_s=max(0.05, grace_s),
             external_access_cache_ttl_s=resolve_cache_ttl_s(env),
-            extra_modules=extra_modules,
             extra_python_paths=extra_paths,
             profile=active_profile,
             environ=dict(env),
@@ -300,7 +290,7 @@ class ResearchHostRuntime:
         self._next_wiki_pause_lease_id: int = 0
         self._expired_wiki_pause_leases: dict[int, str | None] = {}
         self.wiki_writes_in_flight: int = 0
-        self.loaded_extra_modules: list[str] = []
+        self.loaded_shared_runtime: list[str] = []
         self.loaded_extra_plugin_connectors: list[str] = []
 
         # Register built-in open-source `company-wiki` connector & ingest handler
@@ -363,23 +353,33 @@ class ResearchHostRuntime:
             source_id="company-wiki",
         )
 
-        # Load optional host-side connector extension modules (excluded from Core release)
+        # Load optional sibling shared runtime & extra plugin connectors from DALTON_EXTRA_PLUGINS_DIR
         for p in config.extra_python_paths:
             if p and p not in sys.path:
                 sys.path.insert(0, p)
-        if config.extra_modules:
-            self.loaded_extra_modules = load_extra_connector_modules(
-                self.registry,
-                config.extra_modules,
-                config=config,
-                active_caps=self.current_capabilities(),
-            )
+        eff_env = self._effective_env()
+        self.loaded_shared_runtime = load_extra_shared_runtime(
+            self.registry,
+            config=config,
+            active_caps=self.current_capabilities(),
+            environ=eff_env,
+        )
         self.loaded_extra_plugin_connectors = load_extra_plugin_connectors(
             self.registry,
             config=config,
             active_caps=self.current_capabilities(),
             profile=config.profile,
-            environ=self._effective_env(),
+            environ=eff_env,
+        )
+        from src.dalton.plugin_loader import load_plugin_index
+
+        boot_index = load_plugin_index(environ=self._effective_env())
+        logger.info(
+            "Research host plugin declarations loaded: builtin=%d extra=%d invalid=%d connectors=%d",
+            len(boot_index.valid_declarations(builtin_only=True)),
+            len(boot_index.valid_declarations(extra_only=True)),
+            sum(1 for d in boot_index.declarations if not d.is_valid),
+            len(self.loaded_extra_plugin_connectors),
         )
 
         self.federated_connector = FederatedResearchConnector(
@@ -476,12 +476,13 @@ class ResearchHostRuntime:
 
     async def list_registered_sources(self) -> list[dict[str, Any]]:
         """Enumerate all loaded research data sources (excluding the federated aggregator)."""
-        from src.dalton.plugin_loader import find_extra_plugin_by_route_id
+        from src.dalton.plugin_loader import load_plugin_index, primary_data_map_entry
 
         active_caps = self.current_capabilities()
         overrides = await self.external_access.get_overrides_or_none()
         extra_plugin_routes = {str(r).strip().lower() for r in self.loaded_extra_plugin_connectors}
         eff_env = self._effective_env()
+        plugin_index = load_plugin_index(environ=eff_env)
         seen: set[str] = set()
         items: list[dict[str, Any]] = []
 
@@ -496,11 +497,11 @@ class ResearchHostRuntime:
             prefixes: list[str],
             include_in_federated: bool,
         ) -> tuple[str, str, str, str, str, list[str], bool]:
-            extra_spec = find_extra_plugin_by_route_id(sid, environ=eff_env)
+            extra_spec = plugin_index.get_by_route_id(sid)
             if extra_spec is None:
                 return label_zh, label_en, desc_zh, desc_en, server_name, prefixes, include_in_federated
             rc = getattr(extra_spec, "research_connector", None)
-            dm = getattr(extra_spec, "data_map", None)
+            dm = primary_data_map_entry(extra_spec)
             if not server_name and rc is not None:
                 server_name = str(getattr(rc, "server_name", "") or "").strip()
             if not prefixes and rc is not None:
@@ -972,8 +973,14 @@ class ResearchHostRuntime:
             "connector_metrics": {k: dict(v) for k, v in sorted(self.connector_metrics.items())},
             "ingest_metrics": {k: dict(v) for k, v in sorted(self.ingest_metrics.items())},
         }
-        if self.loaded_extra_modules:
-            payload["extra_modules"] = list(self.loaded_extra_modules)
+        from src.dalton.plugin_loader import load_plugin_index
+
+        idx = load_plugin_index(environ=self._effective_env())
+        payload["plugin_declarations"] = {
+            "builtin": len(idx.valid_declarations(builtin_only=True)),
+            "extra": len(idx.valid_declarations(extra_only=True)),
+            "invalid": sum(1 for d in idx.declarations if not d.is_valid),
+        }
         for field_name, (req_cap, provider) in sorted(self.registry.health_fields.items()):
             if req_cap is not None and req_cap not in active:
                 continue

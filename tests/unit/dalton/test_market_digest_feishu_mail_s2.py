@@ -1287,7 +1287,11 @@ def test_shadow_ledger_isolation_user_prod_plus_public_shadow_and_rollback_relab
 
 def test_research_image_ingest_feishu_proxy_and_channel_paused_preserves_attempts(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    extra_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    if extra_dir.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_dir))
     if str(RUNTIME_SCRIPTS_DIR) not in sys.path:
         sys.path.insert(0, str(RUNTIME_SCRIPTS_DIR))
     import research_images
@@ -3334,6 +3338,9 @@ async def test_s2_r5_item1_four_paths_reuse_personal_mail_identically_to_gmail(
         {"title": "Gmail Inline Chart", "date": "2026-11-28", "original_source": "a@gs.com", "gmail_message_id": "gmail-img-1"},
         root=img_root,
     )
+    extra_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    if extra_dir.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_dir))
     res_cross_shift = research_image_ingest.process(store, source="sales-notes", proxy_ctx=None)
     assert res_cross_shift["indexed"] == 2
     assert res_cross_shift["errors"] == 0

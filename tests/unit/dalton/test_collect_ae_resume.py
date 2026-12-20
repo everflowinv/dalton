@@ -1977,6 +1977,9 @@ def test_thesis_delta_alphaengine_capability_gating_in_skill_and_collect(
     )
 
     skill_dir = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-thesis-delta"
+    extra_plugins_dir = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
+    if extra_plugins_dir.is_dir():
+        monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_plugins_dir))
     skill_md_path = skill_dir / "SKILL.md"
     raw_md = skill_md_path.read_text(encoding="utf-8")
 

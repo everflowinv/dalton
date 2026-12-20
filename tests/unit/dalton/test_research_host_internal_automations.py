@@ -55,7 +55,7 @@ for _p in (str(REPO_ROOT), str(SCRIPTS_DALTON_DIR), str(RESEARCH_RUNTIME_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import host_connectors  # noqa: E402
+from host_connectors import shared_runtime as host_connectors  # noqa: E402
 from host_connectors.ai_finance_internal import (  # noqa: E402
     AI_FINANCE_REPORT_REQUEST_BYTES,
     AI_FINANCE_SIGNALS_REQUEST_BYTES,
@@ -161,8 +161,8 @@ def _make_host_app(
     _clean_env(monkeypatch, app_env="dalton")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", MCP_TOKEN)
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", ADMIN_TOKEN)
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_MODULES", "host_connectors")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH", str(RESEARCH_RUNTIME_DIR))
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path / "research-home"))
     monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
     monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
@@ -324,7 +324,7 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
                     "DALTON_RESEARCH_CODE=./rel-research-code",
                     f"DALTON_RESEARCH_HOST_TOKEN={MCP_TOKEN}",
                     f"DALTON_RESEARCH_ADMIN_TOKEN={ADMIN_TOKEN}",
-                    "DALTON_RESEARCH_HOST_EXTRA_MODULES=host_connectors",
+                    f"DALTON_EXTRA_PLUGINS_DIR={RESEARCH_RUNTIME_DIR / 'extra_plugins'}",
                     f"DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH={RESEARCH_RUNTIME_DIR}",
                     f"DALTON_ALPHAENGINE_OWNERSHIP_FILE={tmp_path / 'handoff.json'}",
                     f"DALTON_GUIDEPOINT_OWNERSHIP_FILE={tmp_path / 'handoff.json'}",

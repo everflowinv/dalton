@@ -385,14 +385,14 @@ def build_route_probe_spec(
         )
 
     tool_name = cat if cat in ("research", "finance", "macro", "news", "community") else "research"
-    from src.dalton.capabilities import is_extra_plugin_enabled
-    from src.dalton.plugin_loader import find_extra_plugin_by_route_id
+    from src.dalton.capabilities import is_bundle_enabled
+    from src.dalton.plugin_loader import load_plugin_index
 
-    extra_spec = find_extra_plugin_by_route_id(rid)
+    extra_spec = load_plugin_index().get_by_route_id(rid)
     if (
         extra_spec is not None
         and extra_spec.research_connector is not None
-        and is_extra_plugin_enabled(extra_spec)
+        and is_bundle_enabled(extra_spec)
     ):
         probe_op = extra_spec.research_connector.probe_operation or "list"
         if probe_op == "list":
@@ -460,9 +460,9 @@ def resolve_research_host_probe_call(
         return "community", "last30days", no_route_op
     if rid == "x-timeline":
         return "community", "x_timeline", no_route
-    from src.dalton.plugin_loader import find_extra_plugin_by_route_id
+    from src.dalton.plugin_loader import load_plugin_index
 
-    extra_spec = find_extra_plugin_by_route_id(rid)
+    extra_spec = load_plugin_index().get_by_route_id(rid)
     if extra_spec is not None and extra_spec.research_connector is not None:
         conn_id = extra_spec.research_connector.route_id or rid
         default_op = extra_spec.research_connector.probe_operation or "list"
@@ -964,13 +964,17 @@ async def _execute_probes(
             rc = extra_spec.research_connector
             if rc is None:
                 continue
-            extra_rid = extra_spec.data_map.id if extra_spec.data_map is not None else rc.route_id
-            extra_cat = extra_spec.data_map.category if extra_spec.data_map is not None else "research"
-            if extra_rid:
-                extra_plugin_route_ids.add(extra_rid)
-            if extra_rid and extra_rid not in handoff_routes and extra_rid not in scheduled_ids:
-                scheduled_ids.add(extra_rid)
-                routes_to_probe.append((extra_rid, extra_cat))
+            dm_items = (
+                [(dm.id, dm.category) for dm in extra_spec.data_map]
+                if extra_spec.data_map
+                else [(rc.route_id, "research")]
+            )
+            for extra_rid, extra_cat in dm_items:
+                if extra_rid and not extra_spec.capability_declared:
+                    extra_plugin_route_ids.add(extra_rid)
+                if extra_rid and extra_rid not in handoff_routes and extra_rid not in scheduled_ids:
+                    scheduled_ids.add(extra_rid)
+                    routes_to_probe.append((extra_rid, extra_cat))
 
     # 2. Schedule all probes with bounded concurrency and per-item timeout <= 60s
     tasks: list[asyncio.Task[dict[str, Any]]] = []
@@ -1274,12 +1278,14 @@ def _aggregate_all_route_row(probe_results: list[dict[str, Any]]) -> dict[str, A
     # `all` fans out to the local libraries plus AlphaEngine and Guidepoint (and enabled extra plugins).
     from src.dalton.capabilities import extra_data_map_specs
 
+    base_all_sources = (*LOCAL_LIBRARY_SUBROUTES, "alphaengine", "guidepoint")
     extra_all_ids = tuple(
-        spec.data_map.id
+        dm.id
         for spec in extra_data_map_specs()
-        if spec.data_map is not None and spec.data_map.include_in_all
+        for dm in spec.data_map
+        if dm.include_in_all and dm.id not in base_all_sources
     )
-    sources = (*LOCAL_LIBRARY_SUBROUTES, "alphaengine", "guidepoint", *extra_all_ids)
+    sources = (*base_all_sources, *extra_all_ids)
     sub_rows = [rows_by_id[sub] for sub in sources if isinstance(rows_by_id.get(sub), Mapping)]
     missing = [sub for sub in sources if not isinstance(rows_by_id.get(sub), Mapping)]
     if not sub_rows:

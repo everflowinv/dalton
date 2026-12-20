@@ -14,6 +14,28 @@
           "instruction": "Use `list_series()` to inspect available Bloomberg terminal-exported series and freshness, and `get_series(codes=[...], fields=[...], start='YYYY-MM-DD', end='YYYY-MM-DD', format='json'|'csv')` to fetch read-only time series."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "bbg",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_bbg"],
+      "research_connector": {
+        "route_id": "bbg",
+        "source_requires_host": true,
+        "required_any_tools": ["list_series", "get_series"]
+      },
+      "data_map": {
+        "id": "bbg",
+        "category": "macro",
+        "title": "彭博",
+        "rules": "",
+        "description": "终端导出只读",
+        "include_in_all": false,
+        "order": 140,
+        "probe": {
+          "operation": "list_series"
+        }
+      }
     }
   }
 }

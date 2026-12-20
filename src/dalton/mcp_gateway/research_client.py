@@ -11,7 +11,7 @@ Core-universal module (zero deployment-specific or single-vendor identifiers):
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 import importlib.util
@@ -28,15 +28,14 @@ from uuid import uuid4
 
 import httpx
 
-from src.dalton.capabilities import CapabilityId, effective_capabilities
+from src.dalton.capabilities import effective_capabilities, is_bundle_enabled
 from src.dalton.mcp_gateway.guards import MAX_SLICE_CHARS, McpToolError, slice_text
-from src.dalton.plugin_loader import DALTON_EXTENSION_NAMESPACE, iter_extra_plugin_dirs
-from src.dalton.profile import FALSY_ENV_VALUES, DeploymentProfile, resolve_profile
+from src.dalton.plugin_loader import load_plugin_index
+from src.dalton.profile import DeploymentProfile, resolve_profile
 from src.dalton.sandbox_caller_identity import resolve_caller_tier, sign_caller_token
 from src.dalton.settings import (
     get_dalton_research_host_base_url,
     get_dalton_research_host_token,
-    parse_env_bool,
 )
 
 logger = logging.getLogger(__name__)
@@ -526,175 +525,37 @@ class McpGatewayPluginSpec:
     entrypoint: Path
     register_fn_name: str = "register_mcp_gateway_tools"
     extra_sources: tuple[str, ...] = ()
-    required_capabilities: tuple[str, ...] = ()
     readable_library_prefixes: tuple[tuple[str, str | None], ...] = ()
-    enabled_env: str | None = None
-    profile_default_enabled: bool = True
-
-
-def _read_json_mapping(path: Path) -> dict[str, Any] | None:
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        logger.warning("Skipping unreadable MCP gateway plugin manifest %s: %s", path, exc)
-        return None
-    return loaded if isinstance(loaded, dict) else None
-
-
-def _parse_str_list(raw: Any) -> tuple[str, ...]:
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
-        return ()
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in raw:
-        if isinstance(item, str):
-            val = item.strip()
-            if val and val not in seen:
-                seen.add(val)
-                out.append(val)
-    return tuple(out)
-
-
-def _parse_readable_prefixes(raw: Any) -> tuple[tuple[str, str | None], ...]:
-    out: list[tuple[str, str | None]] = []
-    seen: set[str] = set()
-    if isinstance(raw, Mapping):
-        for pref_raw, cap_raw in raw.items():
-            if not isinstance(pref_raw, str):
-                continue
-            pref = pref_raw.strip().rstrip(":").lower()
-            if not pref or pref == "image" or pref in seen:
-                continue
-            cap = str(cap_raw).strip().lower() if isinstance(cap_raw, str) and cap_raw.strip() else None
-            seen.add(pref)
-            out.append((pref, cap))
-    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
-            if not isinstance(item, str):
-                continue
-            pref = item.strip().rstrip(":").lower()
-            if not pref or pref == "image" or pref in seen:
-                continue
-            seen.add(pref)
-            out.append((pref, None))
-    return tuple(out)
-
-
-def _resolve_entrypoint(plugin_dir: Path, rel_entry: str) -> Path | None:
-    cleaned = str(rel_entry or "connector_tools.py").strip()
-    if not cleaned:
-        return None
-    root = plugin_dir.resolve()
-    candidate = (root / cleaned).resolve()
-    try:
-        candidate.relative_to(root)
-    except ValueError:
-        logger.warning(
-            "MCP gateway plugin %s declared entrypoint outside plugin dir: %s",
-            plugin_dir.name,
-            rel_entry,
-        )
-        return None
-    return candidate if candidate.is_file() else None
 
 
 def discover_mcp_gateway_plugins(
     environ: Mapping[str, str] | None = None,
 ) -> tuple[McpGatewayPluginSpec, ...]:
-    """Scan ``DALTON_EXTRA_PLUGINS_DIR`` for ``extensions['ai.dalton']['mcp_gateway']`` plugins."""
+    """Return ``mcp_gateway`` plugins discovered via ``PluginIndex``."""
+    index = load_plugin_index(environ=environ)
     specs: list[McpGatewayPluginSpec] = []
-    for plugin_dir in iter_extra_plugin_dirs(environ):
-        manifest = _read_json_mapping(plugin_dir / "plugin.json")
-        if not manifest:
+    for decl in index.valid_declarations(extra_only=True, dalton_only=True):
+        gw = decl.mcp_gateway
+        if gw is None:
             continue
-        extensions = manifest.get("extensions")
-        if not isinstance(extensions, Mapping):
-            continue
-        dalton_ext = extensions.get(DALTON_EXTENSION_NAMESPACE)
-        if not isinstance(dalton_ext, Mapping):
-            continue
-        gw_ext = dalton_ext.get("mcp_gateway")
-        if not isinstance(gw_ext, Mapping) or not gw_ext:
-            continue
-
-        entry_path = _resolve_entrypoint(
-            plugin_dir,
-            str(gw_ext.get("entrypoint") or "connector_tools.py"),
-        )
-        if entry_path is None:
+        if gw.entrypoint is None or not gw.entrypoint.is_file():
             logger.warning(
                 "MCP gateway plugin %s missing entrypoint file; skipping.",
-                plugin_dir.name,
+                decl.dir_name,
             )
             continue
-
-        raw_name = manifest.get("name")
-        plugin_name = (
-            raw_name.strip()
-            if isinstance(raw_name, str) and raw_name.strip()
-            else plugin_dir.name
-        )
-        register_fn = str(
-            gw_ext.get("register_function") or "register_mcp_gateway_tools"
-        ).strip() or "register_mcp_gateway_tools"
-        raw_env = gw_ext.get("enabled_env") or dalton_ext.get("enabled_env")
-        enabled_env = raw_env.strip() if isinstance(raw_env, str) and raw_env.strip() else None
-        profile_default = bool(
-            gw_ext.get(
-                "everflow_default",
-                dalton_ext.get("everflow_default", True),
-            )
-        )
         specs.append(
             McpGatewayPluginSpec(
-                plugin_name=plugin_name,
-                dir_name=plugin_dir.name,
-                plugin_dir=plugin_dir,
-                entrypoint=entry_path,
-                register_fn_name=register_fn,
-                extra_sources=_parse_str_list(
-                    gw_ext.get("extra_sources") or gw_ext.get("sources")
-                ),
-                required_capabilities=_parse_str_list(
-                    gw_ext.get("required_capabilities")
-                ),
-                readable_library_prefixes=_parse_readable_prefixes(
-                    gw_ext.get("readable_library_prefixes")
-                ),
-                enabled_env=enabled_env,
-                profile_default_enabled=profile_default,
+                plugin_name=decl.plugin_name,
+                dir_name=decl.dir_name,
+                plugin_dir=decl.plugin_dir,
+                entrypoint=gw.entrypoint,
+                register_fn_name=gw.register_function,
+                extra_sources=gw.extra_sources,
+                readable_library_prefixes=gw.readable_library_prefixes,
             )
         )
     return tuple(specs)
-
-
-def _is_gateway_plugin_enabled(
-    spec: McpGatewayPluginSpec,
-    *,
-    profile: DeploymentProfile,
-    active_caps: frozenset[CapabilityId],
-    environ: Mapping[str, str],
-    check_required_capabilities: bool = True,
-) -> bool:
-    if spec.enabled_env:
-        raw_override = environ.get(spec.enabled_env)
-        if raw_override is not None and raw_override.strip():
-            lowered = raw_override.strip().lower()
-            if lowered in FALSY_ENV_VALUES:
-                return False
-            if parse_env_bool(lowered):
-                return True
-    if profile is DeploymentProfile.CORE:
-        return False
-    if not spec.profile_default_enabled:
-        return False
-    if check_required_capabilities and spec.required_capabilities:
-        cap_values = {c.value for c in active_caps}
-        if not any(req in cap_values for req in spec.required_capabilities):
-            return False
-    return True
 
 
 def enabled_mcp_gateway_readable_prefixes(
@@ -714,25 +575,21 @@ def enabled_mcp_gateway_readable_prefixes(
     )
     active_caps = effective_capabilities(profile=active_profile, environ=env)
     cap_values = {c.value for c in active_caps}
+    index = load_plugin_index(environ=env)
     prefixes: set[str] = set()
     for spec in discover_mcp_gateway_plugins(env):
         if not spec.readable_library_prefixes:
             continue
-        if not _is_gateway_plugin_enabled(
-            spec,
+        if not is_bundle_enabled(
+            spec.plugin_dir,
+            capabilities=active_caps,
             profile=active_profile,
-            active_caps=active_caps,
             environ=env,
-            check_required_capabilities=False,
+            index=index,
         ):
             continue
         for pref, req_cap in spec.readable_library_prefixes:
-            if req_cap is not None:
-                if req_cap in cap_values:
-                    prefixes.add(pref)
-            elif not spec.required_capabilities or any(
-                req in cap_values for req in spec.required_capabilities
-            ):
+            if req_cap is None or req_cap in cap_values:
                 prefixes.add(pref)
     return frozenset(prefixes)
 
@@ -759,14 +616,16 @@ def load_mcp_gateway_plugins(
         else profile
     )
     active_caps = effective_capabilities(profile=active_profile, environ=env)
+    index = load_plugin_index(environ=env)
     loaded: list[str] = []
 
     for spec in discover_mcp_gateway_plugins(env):
-        if not _is_gateway_plugin_enabled(
-            spec,
+        if not is_bundle_enabled(
+            spec.plugin_dir,
+            capabilities=active_caps,
             profile=active_profile,
-            active_caps=active_caps,
             environ=env,
+            index=index,
         ):
             logger.debug("Skipping disabled MCP gateway plugin: %s", spec.plugin_name)
             continue

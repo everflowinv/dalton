@@ -240,30 +240,10 @@ def plugin_definition(
     frame too: nothing a package ships is rendered as a template.
     """
     defn = replace(custom_definition(row), source="plugin", tools_narrowed=False)
-    # DALTON-HOOK(standalone-core): assemble capability-conditional markers and strip disabled
-    # researchdata connector only on shipped bundled plugin subagents; user-installed plugins stay untouched.
-    if not bundled:
-        return defn
-    from src.dalton.capabilities import is_mcp_server_enabled_by_capability
-    from src.dalton.content_assembly import assemble_markdown_text
+    # DALTON-HOOK(standalone-core): assemble capability markers and strip disabled connectors on bundled plugins.
+    from src.dalton.content_assembly import assemble_bundled_plugin_subagent
 
-    agent_path = f"agents/{defn.name}.md"
-    assembled_desc = assemble_markdown_text(defn.description, path=agent_path)
-    assembled_role = (
-        assemble_markdown_text(defn.role_prompt, path=agent_path)
-        if defn.role_prompt
-        else defn.role_prompt
-    )
-    preferred = [
-        c for c in defn.preferred_connectors if is_mcp_server_enabled_by_capability(c)
-    ]
-    return replace(
-        defn,
-        description=assembled_desc,
-        role_prompt=assembled_role,
-        preferred_connectors=preferred,
-        bundled_plugin=True,
-    )
+    return assemble_bundled_plugin_subagent(defn, bundled=bundled)  # DALTON-HOOK(standalone-core)
 
 
 def add_plugin_bases(

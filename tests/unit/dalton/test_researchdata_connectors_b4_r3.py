@@ -166,7 +166,6 @@ def _make_host_app(
     *,
     mcp_token: str = "host-mcp-tok",
     admin_token: str = "host-admin-tok",
-    extra_modules: list[str] | None = None,
     environ: dict[str, str] | None = None,
 ) -> Any:
     cfg = ResearchHostConfig(
@@ -174,7 +173,6 @@ def _make_host_app(
         mcp_token=mcp_token,
         admin_token=admin_token,
         profile=DeploymentProfile.EVERFLOW,
-        extra_modules=list(extra_modules) if extra_modules is not None else [],
         extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
         environ=dict(os.environ) if environ is None else dict(environ),
     )
@@ -227,7 +225,7 @@ async def test_r3_item3_host_acquire_lock_and_prepare_handoff_serialized_and_ide
     ae.initialize_from_ownership()
     assert ae.lock_held is True
 
-    app = _make_host_app(tmp_path, extra_modules=[])
+    app = _make_host_app(tmp_path)
     app.state.runtime.registry.register_connector(ae)
     app.state.runtime.registry.register_lock_prepare_handoff("alphaengine", CapabilityId.ALPHAENGINE, ae.handle_prepare_handoff)
     app.state.runtime.registry.register_lock_handoff("alphaengine", ae.handle_acquire_lock, capability=CapabilityId.ALPHAENGINE)
@@ -351,7 +349,7 @@ async def test_r3_item5_firecrawl_host_private_creds_and_last30days_plan(
     shared_env.write_text("DALTON_PROFILE=everflow\n", encoding="utf-8")
     host_env.write_text("FIRECRAWL_API_KEY=fc-host-env-secret\n", encoding="utf-8")
     target_env: dict[str, str] = {
-        "DALTON_RESEARCH_HOST_EXTRA_MODULES": "host_connectors",
+        "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
         "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH": str(RESEARCH_RUNTIME_DIR),
     }
     load_shared_and_host_env(
@@ -498,8 +496,9 @@ async def test_r3_item6_verified_caller_identity_thread_isolation_and_company_al
     monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(tmp_path / "gp_own.json"))
     monkeypatch.setenv("DALTON_GUIDEPOINT_TOKENS_FILE", str(tmp_path / "gp_toks.json"))
 
-    # Register through REAL `host_connectors.register` via `create_app` (no manual company_name_resolver override!)
-    app = _make_host_app(tmp_path, extra_modules=["host_connectors"])
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
+    # Register through sibling shared_runtime + extra plugin connector.py via `create_app`
+    app = _make_host_app(tmp_path)
     ae = app.state.runtime.registry.connectors["alphaengine"]
     assert isinstance(ae, AlphaEngineConnector)
 

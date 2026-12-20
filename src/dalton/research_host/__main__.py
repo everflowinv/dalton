@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import logging
 import os
 import sys
@@ -12,9 +11,12 @@ from pathlib import Path
 
 import uvicorn
 
-from src.dalton.capabilities import load_deployment_capability_env
-from src.dalton.config_env import parse_and_resolve_dotenv
+from src.dalton.capabilities import apply_service_dotenv_entries
+from src.dalton.config_env import load_shared_dotenv, parse_and_resolve_dotenv
 from src.dalton.research_host.app import ResearchHostConfig, create_app
+from src.dalton.research_host.connector_registry import (
+    discover_extra_shared_runtime_modules,
+)
 from src.dalton.uvicorn_runtime import configure_uv_threadpool_size, default_uvicorn_loop
 
 logger = logging.getLogger("dalton-research-host")
@@ -23,7 +25,7 @@ logger = logging.getLogger("dalton-research-host")
 # `DALTON_RESEARCH_HOST_ENV_FILE`). Only connection, token, path, and host-runtime
 # keys are accepted; any profile or capability-affecting key is ignored with a warning
 # so research-host capabilities can never diverge from the backend's shared `.env`.
-# Extra connector modules loaded via `DALTON_RESEARCH_HOST_EXTRA_MODULES` may declare
+# Extra host runtime modules under `DALTON_EXTRA_PLUGINS_DIR` may declare
 # additional credential/runtime keys via `EXTRA_HOST_ENV_KEYS`.
 ALLOWED_HOST_ENV_KEYS: frozenset[str] = frozenset(
     {
@@ -36,52 +38,27 @@ ALLOWED_HOST_ENV_KEYS: frozenset[str] = frozenset(
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "DALTON_WIKI_INGEST_AUDIT_FILE",
         "DALTON_RESEARCH_FANOUT_GRACE_S",
-        "DALTON_RESEARCH_HOST_EXTRA_MODULES",
         "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH",
+        "DALTON_EXTRA_PLUGINS_DIR",
         "DALTON_HOST_OWNERSHIP_FILE",
         "DALTON_RESEARCH_EXTERNAL_ACCESS_CACHE_TTL_S",
     }
 )
 
 
-def _resolve_extra_module_names(
-    env: Mapping[str, str],
-    host_env_file: str | None = None,
-) -> list[str]:
-    extra_mods_raw = str(env.get("DALTON_RESEARCH_HOST_EXTRA_MODULES") or "").strip()
-    extra_paths_raw = str(env.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH") or "").strip()
-    if host_env_file and (not extra_mods_raw or not extra_paths_raw):
-        host_path = Path(host_env_file).expanduser()
-        if host_path.is_file():
-            parsed = parse_and_resolve_dotenv(host_path.resolve(), base_env=env, override=False)
-            if not extra_mods_raw:
-                extra_mods_raw = str(parsed.get("DALTON_RESEARCH_HOST_EXTRA_MODULES") or "").strip()
-            if not extra_paths_raw:
-                extra_paths_raw = str(parsed.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH") or "").strip()
-    if not extra_mods_raw:
-        return []
-    for raw_p in extra_paths_raw.split(","):
-        p = raw_p.strip()
-        if p and p not in sys.path:
-            sys.path.insert(0, p)
-    return [raw_m.strip() for raw_m in extra_mods_raw.split(",") if raw_m.strip()]
-
-
-def _discover_extra_module_env_keys(
-    env: Mapping[str, str],
-    host_env_file: str | None = None,
-) -> frozenset[str]:
+def _discover_extra_module_env_keys(env: Mapping[str, str]) -> frozenset[str]:
     discovered: set[str] = set()
-    for mod_name in _resolve_extra_module_names(env, host_env_file):
-        try:
-            mod = importlib.import_module(mod_name)
-            keys = getattr(mod, "EXTRA_HOST_ENV_KEYS", None)
-            if keys:
-                for k in keys:
-                    if isinstance(k, str) and k.strip():
-                        discovered.add(k.strip())
-        except Exception as exc:
-            logger.debug("Skipping EXTRA_HOST_ENV_KEYS discovery for %s: %s", mod_name, exc)
+    try:
+        mods = discover_extra_shared_runtime_modules(environ=env)
+    except Exception as exc:
+        logger.debug("Skipping EXTRA_HOST_ENV_KEYS discovery: %s", exc)
+        return frozenset()
+    for mod in mods:
+        keys = getattr(mod, "EXTRA_HOST_ENV_KEYS", None)
+        if keys:
+            for k in keys:
+                if isinstance(k, str) and k.strip():
+                    discovered.add(k.strip())
     return frozenset(discovered)
 
 
@@ -89,19 +66,23 @@ def _apply_extra_module_host_env_overrides(
     target_env: MutableMapping[str, str],
     host_env_file: str,
 ) -> None:
-    """Allow loaded extension modules to apply host-env-file overrides onto `target_env`."""
+    """Allow extra host runtime modules under ``DALTON_EXTRA_PLUGINS_DIR`` to apply host-env overrides."""
     host_path = Path(host_env_file).expanduser()
     if not host_path.is_file():
         return
     resolved_path = host_path.resolve()
-    for mod_name in _resolve_extra_module_names(target_env, host_env_file):
-        try:
-            mod = importlib.import_module(mod_name)
-            hook = getattr(mod, "apply_host_env_overrides", None)
-            if callable(hook):
+    try:
+        mods = discover_extra_shared_runtime_modules(environ=target_env)
+    except Exception as exc:
+        logger.debug("Skipping apply_host_env_overrides discovery: %s", exc)
+        return
+    for mod in mods:
+        hook = getattr(mod, "apply_host_env_overrides", None)
+        if callable(hook):
+            try:
                 hook(target_env, resolved_path)
-        except Exception as exc:
-            logger.debug("Skipping apply_host_env_overrides for %s: %s", mod_name, exc)
+            except Exception as exc:
+                logger.debug("Skipping apply_host_env_overrides for %s: %s", getattr(mod, "__name__", mod), exc)
 
 
 def _is_allowed_host_env_key(key: str) -> bool:
@@ -114,18 +95,38 @@ def load_shared_and_host_env(
     repo_env_file: str | None = None,
     environ: MutableMapping[str, str] | None = None,
 ) -> list[Path]:
-    """Load shared backend `.env` and optional host env file via `load_deployment_capability_env`."""
+    """Load shared backend `.env` and optional host env file via shared `config_env` rules."""
     target_env: MutableMapping[str, str] = os.environ if environ is None else environ
     loaded: list[Path] = []
+    merged: dict[str, str] = dict(target_env)
+    shared_loaded = load_shared_dotenv(repo_env_file, environ=merged)
+    if shared_loaded is not None:
+        loaded.append(shared_loaded)
+
     host_raw = str(env_file or "").strip() or str(target_env.get("DALTON_RESEARCH_HOST_ENV_FILE") or "").strip()
-    extra_keys = _discover_extra_module_env_keys(target_env, host_raw or None)
-    merged = load_deployment_capability_env(
-        repo_env_file=repo_env_file,
-        service_env_file=host_raw or None,
-        environ=target_env,
-        allowed_service_keys=ALLOWED_HOST_ENV_KEYS | extra_keys,
-        loaded_files=loaded,
-    )
+    if host_raw:
+        host_path = Path(host_raw).expanduser()
+        if host_path.is_file():
+            resolved_host = host_path.resolve()
+            parsed_host = parse_and_resolve_dotenv(
+                resolved_host,
+                base_env=merged,
+                override=False,
+            )
+            probe_env = dict(merged)
+            if not str(probe_env.get("DALTON_EXTRA_PLUGINS_DIR") or "").strip():
+                host_extra_dir = str(parsed_host.get("DALTON_EXTRA_PLUGINS_DIR") or "").strip()
+                if host_extra_dir:
+                    probe_env["DALTON_EXTRA_PLUGINS_DIR"] = host_extra_dir
+            extra_keys = _discover_extra_module_env_keys(probe_env)
+            apply_service_dotenv_entries(
+                merged,
+                parsed_host,
+                resolved_path=resolved_host,
+                allowed_service_keys=ALLOWED_HOST_ENV_KEYS | extra_keys,
+            )
+            loaded.append(resolved_host)
+
     for k, v in merged.items():
         target_env.setdefault(k, v)
     if host_raw:
@@ -180,11 +181,10 @@ def main(argv: list[str] | None = None) -> int:
             p = raw_p.strip()
             if p and p not in sys.path:
                 sys.path.insert(0, p)
-        for mod_name in cfg.extra_modules:
-            importlib.import_module(mod_name)
-        loaded_extra = ",".join(cfg.extra_modules) if cfg.extra_modules else "none"
+        loaded_mods = discover_extra_shared_runtime_modules(environ=cfg.environ)
+        loaded_rt = ",".join(getattr(m, "__name__", "") for m in loaded_mods if getattr(m, "__name__", "")) or "none"
         print(
-            f"research-host self-test ok (host={cfg.host}, port={cfg.port}, extra_modules={loaded_extra})"
+            f"research-host self-test ok (host={cfg.host}, port={cfg.port}, shared_runtime={loaded_rt})"
         )
         return 0
 

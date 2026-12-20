@@ -16,6 +16,45 @@
           "instruction": "Use `get_fred_series(series, start, end, vintage=None)` for FRED/ALFRED macro series (e.g., DGS10, SOFR, CPIAUCSL, WALCL, RRPONTSYD, WTREGEN) with optional point-in-time `vintage` (YYYY-MM-DD). Use `get_treasury_data(dataset='tga'|'debt', start, end)` for official US Treasury General Account closing balance or Debt to the Penny. Use `list_macro_catalog()` to view common series IDs."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": null,
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_macro"],
+      "data_map": [
+        {
+          "id": "fred",
+          "category": "macro",
+          "title": "FRED宏观",
+          "rules": "series+start+end必填",
+          "description": "美国通胀/就业/GDP/利率序列，查宏观与折现率。",
+          "include_in_all": false,
+          "order": 110,
+          "core_section2": false,
+          "probe": {
+            "target": "dalton_macro",
+            "operation": "get_fred_series",
+            "args": { "series": "DGS10", "limit": 1 },
+            "window_days": 30
+          }
+        },
+        {
+          "id": "treasury",
+          "category": "macro",
+          "title": "TGA与联邦债务",
+          "rules": "operation=treasury, dataset=tga|debt",
+          "description": "财政部TGA余额与联邦债务，查流动性；收益率走fred。",
+          "include_in_all": false,
+          "order": 120,
+          "core_section2": false,
+          "probe": {
+            "target": "dalton_macro",
+            "operation": "get_treasury_data",
+            "args": { "dataset": "tga", "limit": 1 },
+            "window_days": 30
+          }
+        }
+      ]
     }
   }
 }

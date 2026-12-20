@@ -733,6 +733,10 @@ async def test_skill_assembly_distinguishes_specific_and_cross_library_connector
     from src.dalton.content_assembly import assemble_text
 
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.delenv("DALTON_CAPABILITIES", raising=False)
     monkeypatch.delenv("DALTON_CAPABILITIES_DISABLE", raising=False)
 
@@ -924,6 +928,10 @@ async def test_topic_research_guidepoint_gating_by_server_discovery(
     from src.dalton.tools.check_done_tools import run_check_done
 
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.delenv("DALTON_CAPABILITIES", raising=False)
     monkeypatch.delenv("DALTON_CAPABILITIES_DISABLE", raising=False)
 
@@ -1229,6 +1237,7 @@ async def test_check_bridge_sh_probes_research_host_connectors_without_legacy_br
     fake_lctl.write_text(_FAKE_LAUNCHCTL_NONE_LOADED, encoding="utf-8")
     fake_lctl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{_os.environ.get('PATH', '')}")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
@@ -1281,6 +1290,7 @@ def test_check_bridge_sh_fails_when_ingest_dry_run_probe_fails(
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_CAP_SALES_NOTES", "true")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
 
     sh_text = (REPO_ROOT / "scripts" / "dalton" / "check_bridge.sh").read_text(encoding="utf-8")
     m_py = re.search(r"<<'PY'\n(.*?)\nPY\s*$", sh_text, re.DOTALL)
@@ -1570,6 +1580,10 @@ async def test_data_map_health_probe_dispatches_to_research_host_after_cutover(
 
     monkeypatch.setenv("DALTON_PROFILE", "everflow")
     monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv(
+        "DALTON_EXTRA_PLUGINS_DIR",
+        str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"),
+    )
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "rh-tok")
 

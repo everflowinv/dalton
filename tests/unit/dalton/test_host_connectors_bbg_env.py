@@ -16,15 +16,14 @@ def test_host_connectors_env_whitelist_includes_dalton_bbg_csv_path(
 ) -> None:
     if str(RESEARCH_RUNTIME_DIR) not in sys.path:
         sys.path.insert(0, str(RESEARCH_RUNTIME_DIR))
-    import host_connectors
+    from host_connectors import shared_runtime
 
-    assert "DALTON_BBG_CSV_PATH" in host_connectors.EXTRA_HOST_ENV_KEYS
+    assert "DALTON_BBG_CSV_PATH" in shared_runtime.EXTRA_HOST_ENV_KEYS
 
     custom_csv = tmp_path / "bbg_data_latest.csv"
     host_env_file = tmp_path / "research-host.env"
     host_env_file.write_text(
-        f"DALTON_RESEARCH_HOST_EXTRA_MODULES=host_connectors\n"
-        f"DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH={RESEARCH_RUNTIME_DIR}\n"
+        f"DALTON_EXTRA_PLUGINS_DIR={RESEARCH_RUNTIME_DIR / 'extra_plugins'}\n"
         f"DALTON_BBG_CSV_PATH={custom_csv}\n",
         encoding="utf-8",
     )

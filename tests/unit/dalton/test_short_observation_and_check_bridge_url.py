@@ -147,6 +147,7 @@ def test_check_bridge_sh_normalizes_research_host_url_off_docker(
     fake_lctl.write_text(_FAKE_LAUNCHCTL_NONE_LOADED, encoding="utf-8")
     fake_lctl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_lctl_bin}:{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", "scripts/dalton/research_runtime/extra_plugins")
     urlopen_stub = create_autospec(urllib.request.urlopen, side_effect=_urlopen_side_effect)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen_stub)
     if str(REPO_ROOT) not in sys.path:

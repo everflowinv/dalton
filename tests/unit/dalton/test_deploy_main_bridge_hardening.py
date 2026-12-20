@@ -238,6 +238,7 @@ if "--self-test" in sys.argv:
     if create_host_connectors_dir:
         (repo / "scripts/dalton/research_runtime/host_connectors").mkdir(parents=True, exist_ok=True)
         (repo / "scripts/dalton/research_runtime/host_connectors/__init__.py").write_text("")
+        (repo / "scripts/dalton/research_runtime/host_connectors/shared_runtime.py").write_text("")
     if corrupt_handoff_journal:
         journal_path.parent.mkdir(parents=True, exist_ok=True)
         journal_path.write_text("{corrupt json", encoding="utf-8")
@@ -1493,7 +1494,7 @@ def test_research_host_and_bridge_self_test_cli_offline_no_writes_and_no_pycache
     gp_lock_dir = tmp_path / "gp-lock-dir"
     gp_tokens_file = gp_lock_dir / "guidepoint_mcp_tokens.json"
 
-    monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_MODULES", "host_connectors")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(runtime_dir / "extra_plugins"))
     monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH", str(runtime_dir))
     monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(gp_tokens_file))
 
@@ -1521,7 +1522,7 @@ def test_research_host_and_bridge_self_test_cli_offline_no_writes_and_no_pycache
         os.environ.clear()
         os.environ.update(saved_environ)
     assert rc == 0
-    assert "host_connectors" in sys.modules
+    assert "host_connectors.shared_runtime" in sys.modules
     mock_create_app.assert_not_called()
     mock_uvicorn_run.assert_not_called()
     mock_socket_connect.assert_not_called()
@@ -1546,7 +1547,7 @@ def test_research_host_and_bridge_self_test_cli_offline_no_writes_and_no_pycache
         stage_repo / "scripts/dalton/research_runtime",
         ignore=ignore_pyc,
     )
-    for fname in ("__init__.py", "capabilities.py", "config_env.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
+    for fname in ("__init__.py", "capabilities.py", "config_env.py", "plugin_loader.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
         src_f = _REPO_ROOT / "src/dalton" / fname
         if src_f.is_file():
             shutil.copy2(src_f, stage_repo / "src/dalton" / fname)
@@ -1737,7 +1738,7 @@ def test_launchagent_relative_paths_tilde_home_and_bridge_literal_dollar_secret_
         stage_repo / "scripts/dalton/research_runtime",
         ignore=ignore_pyc,
     )
-    for fname in ("__init__.py", "capabilities.py", "config_env.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
+    for fname in ("__init__.py", "capabilities.py", "config_env.py", "plugin_loader.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
         src_f = _REPO_ROOT / "src/dalton" / fname
         if src_f.is_file():
             shutil.copy2(src_f, stage_repo / "src/dalton" / fname)
@@ -1782,7 +1783,7 @@ def test_launchagent_relative_paths_tilde_home_and_bridge_literal_dollar_secret_
             "EnvironmentVariables": {
                 "HOME": str(plist_home),
                 "PYTHONPATH": f"{stage_repo}/src:{stage_repo}",
-                "DALTON_RESEARCH_HOST_EXTRA_MODULES": "host_connectors",
+                "DALTON_EXTRA_PLUGINS_DIR": str(stage_repo / "scripts/dalton/research_runtime/extra_plugins"),
                 "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH": str(stage_repo / "scripts/dalton/research_runtime"),
             },
         },
@@ -1844,7 +1845,7 @@ def test_launchagent_relative_paths_tilde_home_and_bridge_literal_dollar_secret_
             "EnvironmentVariables": {
                 "HOME": str(plist_home),
                 "PYTHONPATH": f"{stage_repo}/src:{stage_repo}",
-                "DALTON_RESEARCH_HOST_EXTRA_MODULES": "host_connectors",
+                "DALTON_EXTRA_PLUGINS_DIR": str(stage_repo / "scripts/dalton/research_runtime/extra_plugins"),
                 "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH": str(stage_repo / "scripts/dalton/research_runtime"),
             },
         },

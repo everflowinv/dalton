@@ -21,10 +21,10 @@ Design (separation principle):
 from __future__ import annotations
 
 import ast
-import importlib
+import hashlib
+import importlib.util
 import json
 import logging
-import os
 import re
 import sys
 import time
@@ -739,65 +739,39 @@ def _read_plugin_manifest_meta(plugin_dir: Path) -> tuple[str, str, bool | None]
     return top_desc, server_desc, declared_ext
 
 
-def _parse_csv_env(raw: str | None) -> list[str]:
-    if not raw or not raw.strip():
-        return []
-    return [part.strip() for part in raw.split(",") if part.strip()]
-
-
-def _default_extra_connector_runtime_dir(environ: Mapping[str, str] | None = None) -> Path | None:
-    """Locate an optional sibling runtime directory hosting extra connector modules."""
-    env = os.environ if environ is None else environ
-    raw_code = str(env.get("DALTON_RESEARCH_CODE") or "").strip()
-    candidates: list[Path] = []
-    if raw_code:
-        candidates.append(Path(raw_code).expanduser().resolve())
-    candidates.append(Path(__file__).resolve().parents[2] / "scripts" / "dalton" / "research_runtime")
-    for candidate in candidates:
-        if (candidate / "host_connectors").is_dir():
-            return candidate
+def _load_connector_cls_from_plugin_entrypoint(spec: Any) -> type[Any] | None:
+    """Safely import a single enabled plugin's ``connector.py`` to read class-level governance metadata."""
+    rc = getattr(spec, "research_connector", None)
+    entry_path = getattr(rc, "entrypoint", None) if rc is not None else None
+    if entry_path is None or not Path(entry_path).is_file():
+        return None
+    target_route = normalize_source_id(getattr(rc, "route_id", ""))
+    resolved = Path(entry_path).resolve()
+    mod_name = f"dalton_catalog_connector_{hashlib.sha256(str(resolved).encode('utf-8')).hexdigest()[:12]}"
+    try:
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            mod_spec = importlib.util.spec_from_file_location(mod_name, resolved)
+            if mod_spec is None or mod_spec.loader is None:
+                return None
+            mod = importlib.util.module_from_spec(mod_spec)
+            sys.modules[mod_name] = mod
+            try:
+                mod_spec.loader.exec_module(mod)
+            except Exception:
+                sys.modules.pop(mod_name, None)
+                raise
+        for cls in get_module_declared_connector_classes(mod):
+            cls_route = normalize_source_id(getattr(cls, "route_id", ""))
+            if cls_route and (not target_route or cls_route == target_route):
+                return cls
+    except Exception as exc:
+        logger.debug(
+            "Could not import connector entrypoint %s for metadata (%s); falling back to manifest",
+            resolved,
+            type(exc).__name__,
+        )
     return None
-
-
-def _load_declared_extra_connector_modules(
-    *,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> list[Any]:
-    """Import configured (or locally present non-Core) host connector modules safely."""
-    env = os.environ if environ is None else environ
-    active_profile = resolve_profile() if profile is None else profile
-
-    extra_paths = _parse_csv_env(env.get("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH"))
-    if "DALTON_RESEARCH_HOST_EXTRA_MODULES" in env:
-        module_names = _parse_csv_env(env.get("DALTON_RESEARCH_HOST_EXTRA_MODULES"))
-    elif active_profile is DeploymentProfile.CORE:
-        module_names = []
-    else:
-        runtime_dir = _default_extra_connector_runtime_dir(env)
-        if runtime_dir is not None:
-            runtime_str = str(runtime_dir)
-            if runtime_str not in extra_paths:
-                extra_paths.append(runtime_str)
-            module_names = ["host_connectors"]
-        else:
-            module_names = []
-
-    for p in extra_paths:
-        if p and p not in sys.path:
-            sys.path.insert(0, p)
-
-    loaded_mods: list[Any] = []
-    for mod_name in module_names:
-        try:
-            loaded_mods.append(importlib.import_module(mod_name))
-        except Exception as exc:
-            logger.debug(
-                "Could not import extra research connector module %r directly (%s); will rely on live host or fail-closed defaults",
-                mod_name,
-                type(exc).__name__,
-            )
-    return loaded_mods
 
 
 def _builtin_core_connector_classes() -> tuple[type[Any], ...]:
@@ -830,35 +804,53 @@ def _declare_from_connector_cls(cls: type[Any]) -> DeclaredSource | None:
     )
 
 
-def _declare_from_extra_plugin_spec(spec: Any) -> DeclaredSource | None:
+def _declare_from_extra_plugin_spec(
+    spec: Any,
+    *,
+    connector_cls: type[Any] | None = None,
+) -> DeclaredSource | None:
+    from src.dalton.plugin_loader import primary_data_map_entry
+
     rc = getattr(spec, "research_connector", None)
     if rc is None or not rc.route_id:
         return None
     sid = normalize_source_id(rc.route_id)
     if not sid or sid in _EXCLUDED_META_ROUTES:
         return None
-    dm = getattr(spec, "data_map", None)
+    dm = primary_data_map_entry(spec)
+    raw_dm = getattr(spec, "data_map", ())
+    dm_entries = raw_dm if isinstance(raw_dm, tuple) else ((dm,) if dm is not None else ())
     plugin_dir = getattr(spec, "plugin_dir", None)
     top_desc, server_desc, manifest_decl = (
         _read_plugin_manifest_meta(plugin_dir) if isinstance(plugin_dir, Path) else ("", "", None)
     )
+    cls_decl = _declare_from_connector_cls(connector_cls) if connector_cls is not None else None
     rc_ext = getattr(rc, "external_readable", None)
     if isinstance(rc_ext, bool):
         default_ext = rc_ext
     elif manifest_decl is not None:
         default_ext = manifest_decl
+    elif connector_cls is not None and getattr(connector_cls, "external_readable", None) is not None:
+        default_ext = bool(cls_decl.default_external_readable) if cls_decl is not None else False
     else:
         default_ext = _inspect_connector_file_external_readable(getattr(rc, "entrypoint", None))
 
     title = str(getattr(dm, "title", "") or "").strip() if dm is not None else ""
     plugin_name = str(getattr(spec, "plugin_name", "") or sid).strip()
-    label_zh = str(getattr(rc, "label_zh", "") or "").strip() or title or plugin_name
-    label_en = str(getattr(rc, "label_en", "") or "").strip() or plugin_name
+    cls_label_zh = str(getattr(connector_cls, "label_zh", "") or "").strip() if connector_cls is not None else ""
+    cls_label_en = str(getattr(connector_cls, "label_en", "") or "").strip() if connector_cls is not None else ""
+    cls_desc_zh = str(getattr(connector_cls, "description_zh", "") or "").strip() if connector_cls is not None else ""
+    cls_desc_en = str(getattr(connector_cls, "description_en", "") or "").strip() if connector_cls is not None else ""
+    label_zh = cls_label_zh or str(getattr(rc, "label_zh", "") or "").strip() or title or plugin_name
+    label_en = cls_label_en or str(getattr(rc, "label_en", "") or "").strip() or plugin_name
     dm_desc = str(getattr(dm, "description", "") or "").strip() if dm is not None else ""
-    desc_zh = str(getattr(rc, "description_zh", "") or "").strip() or dm_desc or server_desc or top_desc
-    desc_en = str(getattr(rc, "description_en", "") or "").strip() or top_desc or desc_zh
+    desc_zh = cls_desc_zh or str(getattr(rc, "description_zh", "") or "").strip() or dm_desc or server_desc or top_desc
+    desc_en = cls_desc_en or str(getattr(rc, "description_en", "") or "").strip() or top_desc or desc_zh
 
-    srv_name = str(getattr(rc, "server_name", "") or "").strip()
+    srv_name = (
+        (cls_decl.server_name if cls_decl is not None and cls_decl.server_name else "")
+        or str(getattr(rc, "server_name", "") or "").strip()
+    )
     mcp_servers_list: list[str] = []
     if srv_name:
         mcp_servers_list.append(srv_name)
@@ -866,14 +858,19 @@ def _declare_from_extra_plugin_spec(spec: Any) -> DeclaredSource | None:
         if isinstance(m_srv, str) and m_srv.strip() and m_srv.strip() not in mcp_servers_list:
             mcp_servers_list.append(m_srv.strip())
 
-    prefixes = tuple(str(p).strip().rstrip(":") for p in (getattr(rc, "prefixes", ()) or ()) if str(p).strip().rstrip(":"))
-    include_in_fed = bool(dm is not None and getattr(dm, "include_in_all", False))
+    manifest_prefixes = tuple(
+        str(p).strip().rstrip(":") for p in (getattr(rc, "prefixes", ()) or ()) if str(p).strip().rstrip(":")
+    )
+    prefixes = (cls_decl.prefixes if cls_decl is not None and cls_decl.prefixes else manifest_prefixes)
+    include_in_fed = bool(cls_decl is not None and cls_decl.include_in_federated) or any(
+        bool(getattr(entry, "include_in_all", False)) for entry in dm_entries
+    )
 
     return DeclaredSource(
         source_id=sid,
         server_name=srv_name,
-        required_capabilities=(),
-        require_all_capabilities=False,
+        required_capabilities=cls_decl.required_capabilities if cls_decl is not None else (),
+        require_all_capabilities=cls_decl.require_all_capabilities if cls_decl is not None else False,
         default_external_readable=bool(default_ext),
         label_zh=label_zh,
         label_en=label_en,
@@ -883,6 +880,7 @@ def _declare_from_extra_plugin_spec(spec: Any) -> DeclaredSource | None:
         include_in_federated=include_in_fed,
         is_extra_plugin=True,
         mcp_servers=tuple(mcp_servers_list),
+        daily_quota=cls_decl.daily_quota if cls_decl is not None else None,
     )
 
 
@@ -891,11 +889,13 @@ def collect_local_source_catalog(
     profile: DeploymentProfile | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> SourceCatalog:
-    """Collect declared research sources from directly importable connectors and plugin manifests."""
+    """Collect declared research sources from built-in connectors and enabled extra plugin manifests."""
+    from src.dalton.plugin_loader import merge_route_aliases
+    from src.dalton.research_host.connector_registry import ensure_extra_plugin_runtime_paths
+
     active_profile = resolve_profile() if profile is None else profile
     sources: list[DeclaredSource] = []
     seen: set[str] = set()
-    aliases: dict[str, tuple[str, ...]] = {}
 
     for cls in _builtin_core_connector_classes():
         decl = _declare_from_connector_cls(cls)
@@ -903,26 +903,16 @@ def collect_local_source_catalog(
             seen.add(decl.source_id)
             sources.append(decl)
 
-    for mod in _load_declared_extra_connector_modules(profile=active_profile, environ=environ):
-        for cls in get_module_declared_connector_classes(mod):
-            decl = _declare_from_connector_cls(cls)
-            if decl is not None and decl.source_id not in seen:
-                seen.add(decl.source_id)
-                sources.append(decl)
-        mod_aliases = getattr(mod, "FEDERATED_ALIASES", None)
-        if isinstance(mod_aliases, Mapping):
-            for alias_name, members in mod_aliases.items():
-                if isinstance(alias_name, str) and alias_name.strip() and isinstance(members, Sequence) and not isinstance(members, (str, bytes)):
-                    cleaned = tuple(normalize_source_id(m) for m in members if normalize_source_id(m))
-                    if cleaned:
-                        aliases[alias_name.strip()] = cleaned
-
-    for spec in extra_research_connector_specs(profile=active_profile, environ=environ):
-        decl = _declare_from_extra_plugin_spec(spec)
+    ensure_extra_plugin_runtime_paths(environ)
+    enabled_specs = extra_research_connector_specs(profile=active_profile, environ=environ)
+    for spec in enabled_specs:
+        connector_cls = _load_connector_cls_from_plugin_entrypoint(spec)
+        decl = _declare_from_extra_plugin_spec(spec, connector_cls=connector_cls)
         if decl is not None and decl.source_id not in seen:
             seen.add(decl.source_id)
             sources.append(decl)
 
+    aliases = merge_route_aliases(enabled_specs)
     return SourceCatalog(
         sources=tuple(sources),
         federated_aliases=aliases,

@@ -163,7 +163,12 @@ def evaluate_capability_expr(
                     CapabilityId.TMTB,
                     CapabilityId.FUNDA_AI,
                 )
-            ) or bool(extra_internal_library_servers(include_supplemental=False))
+            ) or bool(
+                extra_internal_library_servers(
+                    capabilities=active_caps,
+                    include_supplemental=False,
+                )
+            )
         try:
             cap = CapabilityId(cap_name)
         except ValueError as exc:
@@ -913,19 +918,35 @@ def assemble_json_text(
     if path_str.endswith("/dalton-thesis-delta/config/default-thresholds.json") or (
         path_str == "dalton-thesis-delta/config/default-thresholds.json"
     ):
+        from src.dalton.plugin_loader import load_plugin_index
+
         internal_research_on = has_internal_research_connectors(active_caps)
         ae_on = internal_research_on and (CapabilityId.ALPHAENGINE in active_caps)
-        all_internal_routes = ("company-wiki", "guidepoint", "funda-ai", "sales-notes", "tmtb")
+        idx = load_plugin_index()
+        all_internal_routes = tuple(
+            dm.id
+            for decl, dm in idx.all_data_map_entries()
+            if decl.capability_declared
+            and dm.include_in_all
+            and decl.capabilities != (CapabilityId.ALPHAENGINE.value,)
+        )
         enabled_internal_routes = (
             [
                 r
                 for r in all_internal_routes
-                if is_research_source_enabled(r, capabilities=active_caps)
+                if is_research_source_enabled(r, capabilities=active_caps, index=idx)
             ]
             if internal_research_on
             else []
         )
-        all_internal_on = len(enabled_internal_routes) == len(all_internal_routes)
+        expected_internal_caps = frozenset(INTERNAL_RESEARCH_CAPABILITIES) - {
+            CapabilityId.ALPHAENGINE
+        }
+        all_internal_on = (
+            expected_internal_caps.issubset(active_caps)
+            and len(all_internal_routes) >= len(expected_internal_caps)
+            and len(enabled_internal_routes) == len(all_internal_routes)
+        )
         if ae_on and all_internal_on:
             return text
         doc = json.loads(text)
@@ -942,36 +963,56 @@ def assemble_json_text(
     return text
 
 
-_DEDICATED_RESEARCH_SERVER_CAPS: dict[str, CapabilityId] = {
-    "dalton_company_wiki": CapabilityId.COMPANY_WIKI,
-    "dalton_sales_notes": CapabilityId.SALES_NOTES,
-    "dalton_tmtb": CapabilityId.TMTB,
-    "dalton_funda_ai": CapabilityId.FUNDA_AI,
-}
+_DISCOVERY_GATED_CONNECTOR_CAPS: frozenset[CapabilityId] = frozenset(
+    {
+        *INTERNAL_RESEARCH_CAPABILITIES,
+        CapabilityId.ESTIMATES,
+        CapabilityId.CN_HK,
+        CapabilityId.COMMUNITY_SOURCES,
+    }
+)
 
-_SERVER_REQUIRED_ANY_TOOLS: dict[str, frozenset[str]] = {
-    "dalton_company_wiki": frozenset({"search", "list", "read"}),
-    "dalton_sales_notes": frozenset({"search", "list", "read"}),
-    "dalton_tmtb": frozenset({"search", "list", "read"}),
-    "dalton_funda_ai": frozenset({"search", "list", "read"}),
-    "dalton_bbg": frozenset({"list_series", "get_series"}),
-    "dalton_research_all": frozenset({"search", "list", "read", "sales_mail"}),
-    "dalton_guidepoint": frozenset({"search_library"}),
-    "dalton_alphaengine": frozenset({"search_library", "get_document", "transcript"}),
-    "dalton_office": frozenset({"tmeet"}),
-    "dalton_estimates": frozenset({"consensus"}),
-    "dalton_cnhk": frozenset({"filings", "ask", "quote"}),
-    "dalton_market_regime": frozenset({"snapshot", "us_topbottom", "crowding", "cn_leverage"}),
-    "dalton_community": frozenset({"xueqiu", "employee", "last30days", "x_timeline"}),
-    "dalton_discord_history": frozenset({"research"}),
-}
 
-_BATCH4_COMMERCIAL_SERVER_CAPS: dict[str, CapabilityId] = {
-    "dalton_alphaengine": CapabilityId.ALPHAENGINE,
-    "dalton_cnhk": CapabilityId.CN_HK,
-    "dalton_estimates": CapabilityId.ESTIMATES,
-    "dalton_community": CapabilityId.COMMUNITY_SOURCES,
-}
+def _internal_library_server_caps() -> dict[str, CapabilityId]:
+    """Derive ``{server_name: CapabilityId}`` for non-supplemental internal-library connectors from ``PluginIndex``."""
+    from src.dalton.plugin_loader import load_plugin_index
+
+    out: dict[str, CapabilityId] = {}
+    for decl in load_plugin_index().valid_declarations(dalton_only=True):
+        rc = decl.research_connector
+        if (
+            rc is None
+            or rc.role != "internal_library"
+            or rc.supplemental
+            or not rc.server_name
+            or not decl.capability_declared
+            or not decl.capabilities
+            or len(decl.capabilities) != 1
+        ):
+            continue
+        out[rc.server_name] = CapabilityId(decl.capabilities[0])
+    return out
+
+
+def _discovery_gated_server_caps() -> dict[str, CapabilityId]:
+    """Derive ``{server_name: CapabilityId}`` for discovery-gated research connectors from ``PluginIndex``."""
+    from src.dalton.plugin_loader import load_plugin_index
+
+    out: dict[str, CapabilityId] = {}
+    for decl in load_plugin_index().valid_declarations(dalton_only=True):
+        rc = decl.research_connector
+        if (
+            rc is None
+            or not rc.server_name
+            or not decl.capability_declared
+            or not decl.capabilities
+            or len(decl.capabilities) != 1
+        ):
+            continue
+        cap = CapabilityId(decl.capabilities[0])
+        if cap in _DISCOVERY_GATED_CONNECTOR_CAPS:
+            out[rc.server_name] = cap
+    return out
 
 
 def _discovered_server_usable(
@@ -991,7 +1032,9 @@ def _discovered_server_usable(
     tools_meta = entry.get("tools")
     if tools_meta is None:
         return False
-    wanted = _SERVER_REQUIRED_ANY_TOOLS.get(server_name, frozenset())
+    from src.dalton.plugin_loader import load_plugin_index
+
+    wanted = load_plugin_index().required_any_tools_map().get(server_name, frozenset())
     if isinstance(tools_meta, Mapping):
         names = {str(k) for k in tools_meta.keys() if k}
     elif isinstance(tools_meta, (list, tuple, set, frozenset)):
@@ -1014,33 +1057,19 @@ def filter_capabilities_by_discovered_servers(
     active_caps: frozenset[CapabilityId],
     discovered_servers: Mapping[str, Any] | Iterable[str],
 ) -> frozenset[CapabilityId]:
-    """Narrow research connector capabilities to actually discovered usable MCP servers.
-
-    Each dedicated connector capability (`company_wiki`, `sales_notes`, `tmtb`,
-    `funda_ai`, `guidepoint`) is kept ONLY when that specific connector server is
-    discovered as usable; discovering `dalton_research_all` alone never turns on
-    individual connector capabilities (tracked separately via the `research_all`
-    assembly flag).
-
-    Returns the filtered capability set.
-    """
+    """Narrow discovery-gated research connector capabilities to actually discovered usable MCP servers."""
+    cap_to_servers: dict[CapabilityId, list[str]] = {}
+    for srv_name, cap in _discovery_gated_server_caps().items():
+        cap_to_servers.setdefault(cap, []).append(srv_name)
     filtered = set(active_caps)
-
-    for srv_name, cap in _DEDICATED_RESEARCH_SERVER_CAPS.items():
-        if cap not in active_caps:
+    for cap in _DISCOVERY_GATED_CONNECTOR_CAPS:
+        if cap not in filtered:
             continue
-        if not _discovered_server_usable(discovered_servers, srv_name):
+        servers = cap_to_servers.get(cap, ())
+        if not servers or not any(
+            _discovered_server_usable(discovered_servers, srv_name) for srv_name in servers
+        ):
             filtered.discard(cap)
-
-    if CapabilityId.GUIDEPOINT in active_caps:
-        gp_usable = _discovered_server_usable(discovered_servers, "dalton_guidepoint")
-        if not gp_usable:
-            filtered.discard(CapabilityId.GUIDEPOINT)
-
-    for srv_name, cap in _BATCH4_COMMERCIAL_SERVER_CAPS.items():
-        if cap in active_caps and not _discovered_server_usable(discovered_servers, srv_name):
-            filtered.discard(cap)
-
     return frozenset(filtered)
 
 
@@ -1059,8 +1088,13 @@ def assemble_text(
             discovered_servers,
         )
         has_any_research_cap = any(
-            cap in base_caps for cap in _DEDICATED_RESEARCH_SERVER_CAPS.values()
-        ) or bool(extra_internal_library_servers(include_supplemental=False))
+            cap in base_caps for cap in _internal_library_server_caps().values()
+        ) or bool(
+            extra_internal_library_servers(
+                capabilities=base_caps,
+                include_supplemental=False,
+            )
+        )
         has_research_all = has_any_research_cap and _discovered_server_usable(
             discovered_servers, "dalton_research_all"
         )
@@ -1186,9 +1220,12 @@ def decide_topic_research_internal_memory(
 ) -> dict[str, Any]:
     """Decide whether `topic-research` runs internal-memory retrieval from server-discovered tools."""
     active_direct_servers = [
-        srv for srv, cap in _DEDICATED_RESEARCH_SERVER_CAPS.items() if cap in active_caps
+        srv for srv, cap in _internal_library_server_caps().items() if cap in active_caps
     ]
-    for extra_srv in extra_internal_library_servers(include_supplemental=False):
+    for extra_srv in extra_internal_library_servers(
+        capabilities=active_caps,
+        include_supplemental=False,
+    ):
         if extra_srv not in active_direct_servers:
             active_direct_servers.append(extra_srv)
     direct_ok = any(
@@ -1489,7 +1526,7 @@ async def resolve_launch_discovered_mcp_servers(
         discovery_status=discovery_status,
     )
     if discovery_status != "ok" and (
-        any(cap in active_caps for cap in _DEDICATED_RESEARCH_SERVER_CAPS.values())
+        any(cap in active_caps for cap in _internal_library_server_caps().values())
         or CapabilityId.GUIDEPOINT in active_caps
     ):
         logger.warning(
@@ -1595,4 +1632,39 @@ async def assemble_skill_upload_entries_for(
         assemble_skill_upload_entries,
         entries,
         discovered_servers=discovered_servers_for(sandbox),
+    )
+
+
+def assemble_bundled_plugin_subagent(defn: Any, *, bundled: bool = True) -> Any:
+    """Assemble capability markers and filter disabled connectors on a bundled plugin subagent."""
+    if not bundled:
+        return defn
+    from dataclasses import replace
+
+    from src.dalton.capabilities import is_mcp_server_enabled_by_capability
+    from src.dalton.plugin_loader import load_plugin_index
+
+    agent_path = f"agents/{defn.name}.md"
+    assembled_desc = assemble_markdown_text(defn.description, path=agent_path)
+    assembled_role = (
+        assemble_markdown_text(defn.role_prompt, path=agent_path)
+        if defn.role_prompt
+        else defn.role_prompt
+    )
+    plugin_index = load_plugin_index()
+    preferred = [
+        c
+        for c in defn.preferred_connectors
+        if is_mcp_server_enabled_by_capability(
+            c,
+            require_known=str(c or "").strip().startswith("dalton_"),
+            index=plugin_index,
+        )
+    ]
+    return replace(
+        defn,
+        description=assembled_desc,
+        role_prompt=assembled_role,
+        preferred_connectors=preferred,
+        bundled_plugin=True,
     )

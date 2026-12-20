@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -757,6 +758,16 @@ class TestDataMapD046AndFiltering:
         # and core_section2=false routes (sec/fred/treasury) stay in section 1 instead of section 2.
         monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
         monkeypatch.setenv("DALTON_CAP_ALPHAENGINE", "true")
+        monkeypatch.setenv(
+            "DALTON_EXTRA_PLUGINS_DIR",
+            str(
+                Path(__file__).resolve().parents[3]
+                / "scripts"
+                / "dalton"
+                / "research_runtime"
+                / "extra_plugins"
+            ),
+        )
         partial_routes = [r["id"] for r in map_builder.merge_catalog_routes(catalog_routes=None)]
         assert "alphaengine" in partial_routes
         assert "transcript" in partial_routes
@@ -824,6 +835,16 @@ class TestDataMapD046AndFiltering:
         from src.dalton.data_map import health as map_health
 
         _clean_env(monkeypatch, app_env="dalton")
+        monkeypatch.setenv(
+            "DALTON_EXTRA_PLUGINS_DIR",
+            str(
+                Path(__file__).resolve().parents[3]
+                / "scripts"
+                / "dalton"
+                / "research_runtime"
+                / "extra_plugins"
+            ),
+        )
         fp = capabilities_fingerprint()
         stored_scoped: dict[tuple[date, str], dict[str, Any]] = {}
 

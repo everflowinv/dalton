@@ -2,7 +2,7 @@
 
 Covers:
   Step 1:
-    - Shared deployment capability env (`load_deployment_capability_env`, `find_capability_env_conflicts`)
+    - Shared deployment capability env (`load_deployment_capability_env`)
       across backend, `dalton-research-host`, and `researchdata_bridge` + `route_migrated` consistency.
     - PostgreSQL transaction advisory lock serialization (`pg_advisory_xact_lock_shared` vs
       `pg_advisory_xact_lock`) at `begin_run` `before_commit`, `subagent_runs`, `dalton_data_task_slot`
@@ -52,7 +52,6 @@ from src.dalton.app.router import router as dalton_router
 from src.dalton.capabilities import (
     CapabilityId,
     effective_capabilities,
-    find_capability_env_conflicts,
     is_batch3_connectors_enabled,
     load_deployment_capability_env,
 )
@@ -251,29 +250,11 @@ async def test_step1_two_way_capability_env_and_conflict_detection(
         encoding="utf-8",
     )
 
-    # 1. Conflicts detector flags control keys in service env, plist overrides, and Guidepoint URL overrides.
-    conflicts = find_capability_env_conflicts(
-        repo_env_file=repo_env,
-        service_env_file=host_env,
-        environ={},
-        extra_sources={
-            "plist:host": {
-                "DALTON_GUIDEPOINT_MCP_URL": "http://127.0.0.1:8943/mcp",
-            },
-            "plist:bad": {
-                "DALTON_CAP_SALES_NOTES": "true",
-            },
-        },
-    )
-    reasons = {(c["source"], c["key"], c["reason"]) for c in conflicts}
-    assert any(r[2] == "control_key_in_service_env" and r[1] == "DALTON_CAP_SALES_NOTES" for r in reasons)
-    assert any(r[2] == "control_key_in_service_env" and r[1] == "DALTON_RESEARCH_HOST_URL" for r in reasons)
-    assert any(r[2] == "guidepoint_url_env_override" for r in reasons)
-    assert any(r[0] == "plist:bad" and r[2] == "control_key_override" for r in reasons)
-
-    # 2. Backend and research-host effective capabilities match
+    # 1. Backend and research-host effective capabilities match (service env control keys are ignored)
     backend_env = load_deployment_capability_env(repo_env_file=repo_env, environ={})
-    host_loaded_env: dict[str, str] = {}
+    host_loaded_env: dict[str, str] = {
+        "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
+    }
     load_shared_and_host_env(env_file=str(host_env), repo_env_file=str(repo_env), environ=host_loaded_env)
 
     caps_backend = effective_capabilities(environ=backend_env)
@@ -290,7 +271,6 @@ async def test_step1_two_way_capability_env_and_conflict_detection(
             mcp_token="rh-tok-1",
             admin_token="rh-adm-1",
             profile=DeploymentProfile.EVERFLOW,
-            extra_modules=["host_connectors"],
             extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
             environ=host_loaded_env,
         ),
@@ -708,10 +688,10 @@ async def test_step2_guidepoint_startup_ownership_and_admin_acquire_lock(
                 mcp_token="mcp-s2",
                 admin_token="adm-s2",
                 profile=DeploymentProfile.EVERFLOW,
-                extra_modules=["host_connectors"],
                 extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
                 environ={
                     **os.environ,
+                    "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
                     "DALTON_GUIDEPOINT_OWNERSHIP_FILE": str(journal_file),
                     "GUIDEPOINT_TOKENS_FILE": str(token_file),
                 },
@@ -1702,15 +1682,18 @@ async def test_r2_item11_federated_sales_mail_alias_only_registered_in_everflow(
         assert "sales_mail" not in core_tools
     await core_rt.shutdown()
 
-    # Everflow runtime (with host_connectors) -> tools/list HAS sales_mail
+    # Everflow runtime (with host_connectors.shared_runtime + extra_plugins) -> tools/list HAS sales_mail
     ef_rt = ResearchHostRuntime(
         ResearchHostConfig(
             data_root=tmp_path / "ef",
             mcp_token="ef-tok",
             admin_token="ef-adm",
             profile=DeploymentProfile.EVERFLOW,
-            extra_modules=["host_connectors"],
             extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
+            environ={
+                **os.environ,
+                "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
+            },
         ),
         capabilities_provider=lambda: frozenset(
             {CapabilityId.COMPANY_WIKI, CapabilityId.SALES_NOTES, CapabilityId.TMTB}
@@ -2291,24 +2274,24 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
     assert "DALTON_BRIDGE_TOKEN" not in app_src and "DALTON_BRIDGE_TOKEN" not in main_src
     assert "sales_mail" not in reg_src
 
-    # 4. Private host_connectors extension supplies Everflow default dir, legacy bridge keys, and caller secret registration
+    # 4. Private host_connectors.shared_runtime extension supplies Everflow default dir, env keys, and internal routes
     hc_cfg = ResearchHostConfig.from_env(
         {
             "DALTON_PROFILE": "everflow",
-            "DALTON_RESEARCH_HOST_EXTRA_MODULES": "host_connectors",
+            "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
             "DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH": str(RESEARCH_RUNTIME_DIR),
         }
     )
     assert hc_cfg.data_root == (Path.home() / "Library" / "Application Support" / "Everflow" / "research").resolve()
 
-    import host_connectors
+    from host_connectors import shared_runtime as host_connectors_shared
 
     for removed_priv_key in (
         "DALTON_LEGACY_BRIDGE_MCP_URL",
         "DALTON_BRIDGE_TOKEN",
         "DALTON_BRIDGE_ENV_FILE",
     ):
-        assert removed_priv_key not in host_connectors.EXTRA_HOST_ENV_KEYS
+        assert removed_priv_key not in host_connectors_shared.EXTRA_HOST_ENV_KEYS
 
     reg = ConnectorRegistry()
     ext_cfg = ResearchHostConfig(
@@ -2318,7 +2301,7 @@ def test_r3_item4_public_research_host_stripped_and_everflow_ext_provides_legacy
         profile=DeploymentProfile.EVERFLOW,
         environ={},
     )
-    host_connectors.register(reg, ext_cfg, active_caps=frozenset({CapabilityId.ALPHAENGINE}))
+    host_connectors_shared.register(reg, ext_cfg, active_caps=frozenset({CapabilityId.ALPHAENGINE}))
     assert "alphaengine" not in reg.federated_sources
 
     # 5. Out-of-package release scan wordlist stays at zero hits across public source dirs

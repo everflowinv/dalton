@@ -42,7 +42,7 @@ Dalton 靠**双形态配置叠加 + 能力注册表 + 目录隔离 + Hook 标记
 
 - `src/dalton/tools/`、`src/dalton/middleware/` 与 `plugins/dalton_data/backend/extensions.py`：核心工具包注册知识读写、发布提交、自主任务、同事工作区访问（`colleague_workspace_tools.py` + `src/dalton/colleague_outbound_guard.py` 跨区只读与外发暂停守卫）、研究总监设置与归档确认工具、个人日历与邮箱工具、对话内切模型（`thread_model_tools.py`）及自动化报告提交（`automation_report_tools.py`）；Everflow 专属自动化工具（`market_digest_*`、`ai_finance_*`、`podcast_weekly_*`）与专属路由由 `plugins/dalton_data/backend/extensions.py` 按 `CapabilityId.FUND_AUTOMATIONS` 声明式注入。自动任务专用工具组标为 `automation_only`，仅在自动任务回合挂载。
 - `src/dalton/llm/` & `src/dalton/budget/`：管理模型叠加目录（`native_overlay.json`、`overlay.py`）、团队模型目录版本化管理与价格来源标签、Antigravity 按系列合并与厂商级额度冷却（`antigravity_series.py`）及输出前 503 退避重试、核心版工具调用探测（`tool_probe.py`）、无人值守现金保底（`unattended_cash_fallback.py`）、按实际调用身份记账（`dalton_llm_journal_attempts`）与本地美元预算控制（`LocalBudgetPort`）。
-- `src/dalton/research_host/`：独立研究宿主服务（Everflow 宿主机为 `com.dalton.research-host`，监听 `127.0.0.1:8951`；核心安装为 `research-host` 容器，运行在 `sandbox-net`），提供开源公司 Wiki 存储与检索（`wiki_store.py`）、跨库联合检索（`federated.py`）、连接器注册表（`connector_registry.py`，支持通过 `DALTON_EXTRA_PLUGINS_DIR` 声明式加载扩展插件如 `dalton-wechat-mp`、`dalton-mcp-gateway`）、按账号层级的数据源访问控制（`external_access.py` + `src/dalton/research_source_access.py`）及按 `DALTON_RESEARCH_HOST_EXTRA_MODULES=host_connectors` 加载的 Everflow 商业连接器包（`scripts/dalton/research_runtime/host_connectors/`）。
+- `src/dalton/research_host/`：独立研究宿主服务（Everflow 宿主机为 `com.dalton.research-host`，监听 `127.0.0.1:8951`；核心安装为 `research-host` 容器，运行在 `sandbox-net`），提供开源公司 Wiki 存储与检索（`wiki_store.py`）、跨库联合检索（`federated.py`）、连接器注册表（`connector_registry.py`，按 `DALTON_EXTRA_PLUGINS_DIR` 声明式加载商业研究连接器、旁侧共用运行时 `scripts/dalton/research_runtime/host_connectors/shared_runtime.py` 及扩展插件如 `dalton-wechat-mp`、`dalton-mcp-gateway`）与按账号层级的数据源访问控制（`external_access.py` + `src/dalton/research_source_access.py`）。
 - `src/dalton/transcription_service/`：独立语音转写服务（Everflow 宿主机为 `com.dalton.transcription`，监听 `127.0.0.1:8965`；核心安装为独立 `transcription` 容器），前置 `.owner.lock` 排他锁，内置开源 `whisper` 与测试 `fake` 工作器（容器启动时经令牌拉取网页配置的 Whisper 参数），Everflow 宿主机按 `worker_registry.py` 懒加载 `scripts/dalton/seed_asr_worker.py` 接入火山 Seed-ASR 2.0。
 - `src/dalton/embeddings/`：后端直连向量嵌入模块（`client.py`、`config.py`、`metadata.py`）；迁移 `d052` 锁定提供商、模型、维度（Everflow 3072 维，核心新装默认 1536 维）与 `task_type`。
 - `src/dalton/integrations/`：个人日历与邮箱 OAuth 底座（Google 日历、Gmail、飞书日历、飞书邮箱），包含私密会话门禁、断开清理账本与财报日历官方接口通道（`tracker_calendar.py`）。
@@ -88,7 +88,7 @@ FastAPI backend（Everflow 监听 127.0.0.1:8000；核心安装监听容器内 :
           ├── 频道只读历史 MCP：plugins/dalton_discord_history/ → dalton-channel-gateway（:8962）
           └── 研究宿主 HTTP MCP：→ dalton-research-host（Everflow 127.0.0.1:8951 / 核心 sandbox-net 容器）
                                  ├── 开源连接器：company-wiki、federated（跨库联搜）
-                                 ├── 商业连接器包（DALTON_RESEARCH_HOST_EXTRA_MODULES=host_connectors，按 CapabilityId 启用）：
+                                 ├── 商业连接器插件与共用运行时（DALTON_EXTRA_PLUGINS_DIR，按 plugin.json 能力声明启用）：
                                  │   alphaengine（对接 :8950）、guidepoint（归属锁接管或对接 :8943）、
                                  │   sales-notes、tmtb、funda-ai、bbg、estimates、cnhk、
                                  │   market-regime、community、office

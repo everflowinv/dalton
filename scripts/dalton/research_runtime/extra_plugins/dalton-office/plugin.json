@@ -14,6 +14,30 @@
           "instruction": "Use `tmeet` to inspect login status, search recorded meetings, and fetch minutes, todos, and transcripts."
         }
       }
+    },
+    "ai.dalton": {
+      "capability": "fund_automations",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_office"],
+      "research_connector": {
+        "route_id": "office",
+        "required_any_tools": ["tmeet"]
+      },
+      "data_map": [
+        {
+          "id": "tmeet",
+          "category": "research",
+          "title": "腾讯会议录制纪要",
+          "rules": "operation=auth_status|record_search|record_content",
+          "description": "检索并读取腾讯会议录制的会议纪要与逐字稿，用于周度内部会议复盘。",
+          "include_in_all": false,
+          "order": 190,
+          "probe": {
+            "operation": "tmeet",
+            "args": { "operation": "auth_status" }
+          }
+        }
+      ]
     }
   }
 }

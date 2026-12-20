@@ -24,6 +24,26 @@
           ]
         }
       }
+    },
+    "ai.dalton": {
+      "capability": null,
+      "connector_tier": "direct",
+      "trusted_provenance_servers": ["dalton_sec"],
+      "data_map": {
+        "id": "sec",
+        "category": "finance",
+        "title": "美股SEC",
+        "rules": "10-K/10-Q/8-K/20-F/6-K",
+        "description": "美股SEC公告原文与报表，核实法定披露与附注。",
+        "include_in_all": false,
+        "order": 80,
+        "core_section2": false,
+        "probe": {
+          "target": "dalton_sec",
+          "operation": "list-filings",
+          "args": { "ticker": "NVDA", "limit": 1 }
+        }
+      }
     }
   }
 }
