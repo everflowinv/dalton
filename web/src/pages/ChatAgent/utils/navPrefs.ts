@@ -11,6 +11,10 @@ export type NavOrderBy = 'activity' | 'name' | 'custom';
 /** Display count cap for a sidebar section; `'all'` disables truncation. */
 export type DisplayLimit = number | 'all';
 
+/** Where the threads a person's bots handed work to are listed: under the
+ *  bot, in their workspace, or in both. */
+export type BotThreadsPlace = 'bot' | 'workspace' | 'both';
+
 export interface NavDisplayPrefs {
   /** Workspaces visible before the "Load all" row; 'all' shows everything. */
   workspaceLimit: DisplayLimit;
@@ -19,8 +23,9 @@ export interface NavDisplayPrefs {
   /** Workspace order: recency ('activity'), alphabetical ('name'), or the
    *  manual/pinned arrangement ('custom', synced with the gallery). */
   orderBy: NavOrderBy;
-  /** Under each bot, the threads it handed work to; off, a bot is one row. */
-  groupBotThreads: boolean;
+  /** Where a bot's handed-off threads are listed. With 'workspace' a bot is
+   *  one row; with 'bot' its workspace's list leaves them out. */
+  botThreadsIn: BotThreadsPlace;
   // DALTON-HOOK(coverage-sidebar): display prefs for coverage tree & standalone companies sections
   /** Top-level sectors visible in the coverage tree before "Show more"; 'all' shows everything. */
   coverageLimit: DisplayLimit;
@@ -41,7 +46,7 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   workspaceLimit: 'all',
   threadPageSize: 10,
   orderBy: 'custom',
-  groupBotThreads: true,
+  botThreadsIn: 'bot',
   // DALTON-HOOK(coverage-sidebar): default limits & ordering for Dalton sidebar sections
   coverageLimit: 'all',
   coverageOrderBy: 'custom',
@@ -64,6 +69,7 @@ function sanitize(raw: unknown): NavDisplayPrefs {
       workspaceLimit,
       threadPageSize,
       orderBy,
+      botThreadsIn,
       groupBotThreads,
       // DALTON-HOOK(coverage-sidebar)
       coverageLimit,
@@ -80,7 +86,12 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     if (isValidOrderBy(orderBy)) {
       prefs.orderBy = orderBy;
     }
-    if (typeof groupBotThreads === 'boolean') prefs.groupBotThreads = groupBotThreads;
+    if (botThreadsIn === 'bot' || botThreadsIn === 'workspace' || botThreadsIn === 'both') {
+      prefs.botThreadsIn = botThreadsIn;
+    } else if (groupBotThreads === false) {
+      // The switch this choice replaced: off listed them in their workspace only.
+      prefs.botThreadsIn = 'workspace';
+    }
     // DALTON-HOOK(coverage-sidebar)
     if (isValidLimit(coverageLimit)) {
       prefs.coverageLimit = coverageLimit;

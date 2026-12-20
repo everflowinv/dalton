@@ -75,7 +75,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 5：优先级 3 —— 核心 Debate 与 Narrative 共性 + 一轮 X
 
 1. **先合并内部观点，再补一轮公开 X**：
-   - 先将内部四入口中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 调用 `x_api.search_posts` 做一轮公开主题检索（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
+   - 先将内部四入口中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 做一轮公开主题检索：有 `x_search` 时用它做一轮公开 X 检索；没有时用公开网页检索代替，仍查不到就在缺口里登记（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
 2. **按因果机制聚类（禁止按表面关键词合并）**：
    - 沿着“**共同前提 → 因果机制 → 关键变量 → 对盈利/估值的含义**”聚类。例如两位作者都谈订单，一个讲需求加速、一个讲供给受限，必须分成两条机制，不能因为都出现“订单”而合并。
 3. **独立性与来源链去重**：称为“共享 narrative（叙事）”至少需要 **≥2 个独立原始来源**支持；同源转述去重、单源标注与热度辨别，写作前先读 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §3、§4 并按其执行。

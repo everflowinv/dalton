@@ -1047,23 +1047,6 @@
       "args": [
         "run",
         "python",
-        "plugins/alternative_data/x_mcp_server.py"
-      ],
-      "call_timeout_s": null,
-      "command": "uv",
-      "enabled": true,
-      "env_keys": [],
-      "header_keys": [],
-      "name": "x_api",
-      "source": "builtin",
-      "tool_exposure_mode": "summary",
-      "transport": "stdio",
-      "url": null
-    },
-    {
-      "args": [
-        "run",
-        "python",
         "plugins/alternative_data/scrape_mcp_server.py"
       ],
       "call_timeout_s": null,
@@ -1076,6 +1059,21 @@
       "tool_exposure_mode": "summary",
       "transport": "stdio",
       "url": null
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "monid",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:7782/mcp"
     },
     {
       "args": [
@@ -1192,21 +1190,6 @@
       "tool_exposure_mode": "summary",
       "transport": "stdio",
       "url": null
-    },
-    {
-      "args": [],
-      "call_timeout_s": null,
-      "command": null,
-      "enabled": true,
-      "env_keys": [],
-      "header_keys": [
-        "Authorization"
-      ],
-      "name": "monid",
-      "source": "builtin",
-      "tool_exposure_mode": "summary",
-      "transport": "http",
-      "url": "http://127.0.0.1:7782/mcp"
     },
     {
       "args": [

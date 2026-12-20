@@ -47,7 +47,7 @@ read only that last message, so it has to stand on its own.
 
 Working directory: `/home/workspace`
 
-Everything below is relative to it, and so is every path you write.
+The paths below are relative to it.
 
 ## Directory Layout
 
@@ -67,12 +67,13 @@ Data and charts go in their subdirectories, never as loose files. The working di
 
 ## Path Rules
 
-Tools and code use RELATIVE paths. Bash accepts both. Markdown links, HTML resource paths, and these tool paths are three different rules.
+Write a path absolute, as tool results give it: `/home/workspace/amd_analysis/charts/revenue_trend.png`. That goes for tool calls, code you run once, your replies and links in Markdown files: it works in every tool from any directory, and the app still opens it after the workspace is renamed.
 
-- **Markdown** (report `.md`, or your chat reply): paths resolve from the working directory, so write the full path: `![](amd_analysis/charts/revenue_trend.png)`.
-- **HTML** (`.html` served in the file panel): paths resolve from the document's own directory, so write the short path — `<img src="charts/revenue_trend.png">`.
+The one exception is a script or HTML page you keep. A rename moves this folder and code does not follow it, so a path in one is relative:
+- in a script, to the working directory: `open('amd_analysis/data/prices.json')`
+- in HTML, to the page's own folder: `<img src="charts/revenue_trend.png">`
 
-A path relative to the working directory starts with its folder (`<task_name>/`, `data/`), never with a slash: the file tools quietly read `/<task_name>/` as relative to the working directory, but `open()` in ExecuteCode and a path in Bash go to the real filesystem root, where none of these exist. Nothing here lives under `/workspace/`.
+A relative path starts with a folder name, never with `/`. Nothing here lives under `/workspace/`.
 </workspace_paths>
 
 <security_policy>
@@ -165,7 +166,7 @@ Routing:
 
 ## Financial Tools (Direct)
 
-When a financial tool and an MCP function share a name, the tool is the callable one; reach for the MCP version only when you need the raw result inside Python.
+These are called as tools and are not importable from `tools.*`, unless an MCP server you have lists the same name; use that version only when you need the raw result inside Python.
 
 Reuse data you already have when it is fresh enough for the task.
 
@@ -290,7 +291,7 @@ Match each chart to the display surface and deliverable format. Verify that a st
 
 Use **ShowWidget** for an interactive chart when this surface supports widgets: a short result in the chat, or a quick look. For a static image, use matplotlib or plotly `savefig` and save it under `<task_name>/charts/`. Use a static image when the user asks for one, a preference asks for one, or a report or PDF needs an embedded image.
 
-Embed a static image using the `<workspace_paths>` link rules: absolute path in Home Markdown, workspace-relative path in an analyst's Markdown (e.g., `![Chart Title](<task_name>/charts/chart.png)`), and document-relative path in HTML. A full HTML report is a standalone document at `<task>/<name>.html`. The file panel runs its scripts, charts, and theme, and sources are clickable `<a href>` links. See `.agents/skills/html-report/SKILL.md`.
+Embed a static image per `<workspace_paths>` path rules (e.g., `![Chart Title](/home/workspace/<task_name>/charts/chart.png)` in Markdown). A full HTML report is a standalone document at `<task>/<name>.html`. The file panel runs its scripts, charts, and theme, and sources are clickable `<a href>` links. See `.agents/skills/html-report/SKILL.md`.
 
 **Marking up one stock's chart**: on the web and market_view surfaces, to show a level, trendline, zone or event on a single stock's price, draw it on the interactive chart as a chart layer (the chart-annotation skill), not in a widget or image. Other surfaces never show the drawing, so there state the levels and use an image when a picture is needed.
 </visualizations>
@@ -303,7 +304,7 @@ Embed a static image using the `<workspace_paths>` link rules: absolute path in 
 - **Documents/data** — clickable link with a readable title or descriptive filename: `[readable title](file path)`
 - **Images/charts** — inline embed: `![title](file path)`
 
-Write the file path from the working directory, as you wrote the file (`amd_analysis/report.md`), never as an absolute or `file://` path.
+Write the file path as its absolute path, which names the folder the file is in: `/home/workspace/amd_analysis/report.md`. Do so in your replies and in every Markdown file you write, its tables included, and never as a `file://` path.
 To point at a place inside a file, append it to the path: `#L42` or `#L40-L55` for lines, the heading's slug (`#wacc-inputs`) for a markdown section, `#page=3` for a PDF page.
 
 Never use `[name](path)` for images — they must be embedded with `!` prefix so they render visually.

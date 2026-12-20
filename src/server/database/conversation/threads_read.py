@@ -191,6 +191,7 @@ async def get_workspace_threads(
     owner_user_id: Optional[str] = None,
     # DALTON-HOOK(personal-integrations): hide other users' personal-integration private threads.
     viewer_user_id: Optional[str] = None,
+    hide_bot_work_of: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Get threads for a workspace with pagination.
 
@@ -203,6 +204,10 @@ async def get_workspace_threads(
     active threads, True lists only archived ones. Active listings sort
     pinned-first ahead of the requested sort. A bot's conversation is never
     listed (``_sql.listed``).
+
+    `hide_bot_work_of`: a user id; leaves out the threads that user's bots
+    handed work to, so a sidebar can show them under their bot. Done here so
+    the total stays the list's own.
     """
     # Validate sort parameters
     valid_sort_fields = ["created_at", "updated_at", "thread_index"]
@@ -220,6 +225,9 @@ async def get_workspace_threads(
 
     where_extra = f" AND {_sql.listed('conversation_threads')}"
     extra_params: List[Any] = []
+    if hide_bot_work_of:
+        where_extra += f" AND {_sql.not_bot_work_of('%s', 'conversation_threads')}"
+        extra_params.append(hide_bot_work_of)
     if platform_prefix:
         where_extra += " AND platform LIKE %s ESCAPE '\\'"
         extra_params.append(f"{like_escape(platform_prefix)}%")

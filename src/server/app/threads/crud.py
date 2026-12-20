@@ -124,6 +124,11 @@ async def list_threads(
         description="List archived threads instead of active ones. Requires "
         "workspace_id — the archived view is per-workspace only.",
     ),
+    bot_work: bool = Query(
+        True,
+        description="False leaves out the threads the caller's own bots "
+        "handed work to. Applies only with workspace_id.",
+    ),
     group_chats: bool = Query(
         False,
         description="List only the group chats of the shared workspace "
@@ -161,16 +166,19 @@ async def list_threads(
             from src.server.database.workspace import get_workspace as db_get_workspace
 
             workspace = await db_get_workspace(workspace_id)
+            hide = None if bot_work else x_user_id
             if workspace is not None and is_holder(workspace.get("user_id")):
                 access = await workspace_access(workspace, x_user_id)
                 shared_list = access.is_shared
                 if shared_list:
                     threads, total = await workspace_threads_for_member(
-                        workspace_id, x_user_id, team_ids=access.team_ids, archived=archived, **page
+                        workspace_id, x_user_id, team_ids=access.team_ids, archived=archived,
+                        hide_bot_work_of=hide, **page
                     )
                 else:
                     threads, total = await get_workspace_threads(
-                        workspace_id=workspace_id, archived=archived, **page
+                        workspace_id=workspace_id, archived=archived,
+                        hide_bot_work_of=hide, **page
                     )
             else:
                 # --- DALTON-HOOK(workspace-sharing-settings): begin ---
@@ -224,6 +232,7 @@ async def list_threads(
                 threads, total = await get_workspace_threads(
                     workspace_id=workspace_id,
                     archived=archived,
+                    hide_bot_work_of=hide,
                     **page,
                     **gen_kwargs,
                 )

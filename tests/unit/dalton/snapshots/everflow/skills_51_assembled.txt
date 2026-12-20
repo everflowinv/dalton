@@ -19716,7 +19716,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 5：优先级 3 —— 核心 Debate 与 Narrative 共性 + 一轮 X
 
 1. **先合并内部观点，再补一轮公开 X**：
-   - 先将内部四入口中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 调用 `x_api.search_posts` 做一轮公开主题检索（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
+   - 先将内部四入口中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 做一轮公开主题检索：有 `x_search` 时用它做一轮公开 X 检索；没有时用公开网页检索代替，仍查不到就在缺口里登记（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
 2. **按因果机制聚类（禁止按表面关键词合并）**：
    - 沿着“**共同前提 → 因果机制 → 关键变量 → 对盈利/估值的含义**”聚类。例如两位作者都谈订单，一个讲需求加速、一个讲供给受限，必须分成两条机制，不能因为都出现“订单”而合并。
 3. **独立性与来源链去重**：称为“共享 narrative（叙事）”至少需要 **≥2 个独立原始来源**支持；同源转述去重、单源标注与热度辨别，写作前先读 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §3、§4 并按其执行。
@@ -19794,7 +19794,7 @@ python3 .agents/skills/dalton-earnings-preview/scripts/predictions.py validate \
 ### 1. 证据笔记必留字段
 
 边查边把已采用的原文短摘和上下文写入 `research/<D>-preview-<季度>/evidence-notes.md`。每条证据记录必须保留以下 12 项字段：
-1. **来源入口**：`alphaengine` / `dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `estimates` / `sec`（及公开社媒 `x_api.search_posts`）
+1. **来源入口**：`alphaengine` / `dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `estimates` / `sec`（及公开社媒 `x_search`）
 2. **原始 ID / URL**：如 `doc_id`、`mail:<ID>`、`tmtb:<ID>`、`funda:<ID>`、SEC accession 或原帖 URL
 3. **文件标题**
 4. **作者与真实身份**：区分买方原话、机构 sales 转述买方、机构 sales 个人观点、卖方分析师、独立研究作者（FUNDA AI / TMTB）、公司管理层
@@ -19916,7 +19916,7 @@ dalton_estimates.consensus(ticker="<TICKER>")
 ## 五、一轮公开 X 检索：找 Narrative 共性，不做情绪投票
 
 1. **调用方式与时间窗**：
-   - 使用公开 X 检索工具（`x_api.search_posts`），设置 `from_date`（近 90 天起点）与 `to_date`（严格等于 `as-of` 冻结日期），按需开启图片理解。
+   - 有 `x_search` 时用它做一轮公开 X 检索，设置 `from_date`（近 90 天起点）与 `to_date`（严格等于 `as-of` 冻结日期），按需开启图片理解；没有 `x_search` 时用公开网页检索代替，仍查不到就在缺口里登记。
    - **历史回测防泄漏**：必须逐条复核帖子实际发布时间戳，严格剔除 `as-of` 之后发布的帖子。
 2. **保密与合规边界**：
    - 公开 X 查询词只允许包含公开公司名、ticker、行业术语与公开业务问题；**严禁将内部 sales 邮件原文、私有 buyside bogey 数字或未公开研报段落放入公共搜索框**。
@@ -19929,7 +19929,7 @@ dalton_estimates.consensus(ticker="<TICKER>")
 
 ## 六、停止与降级规则
 
-- 完成已启用的内部研究入口分别检索、行业前瞻排查与一轮公开 X 后，即以已核实的证据成稿。
+- 完成已启用的内部研究入口分别检索、行业前瞻排查与一轮公开主题检索后，即以已核实的证据成稿。
 - 若存在明确缺口，仅围绕该缺口用可用备用路径补查一次；遇到工具报错、凭证失效或配额告警时，如实记录到“来源与覆盖”章节（区分“无相关结果”与“渠道失败”；表格只登记状态，影响判断的缺口在正文相关判断处说明一次，表格不再重复写影响），不绕过权限、不编造替代数字。
 
 
@@ -21445,7 +21445,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 ## 产出章节结构（D1–D9，按顺序撰写）
 
 ### D1. X（Twitter）专业投资者与产业一线讨论
-- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（若有 `x_api` 工具则优先调用，否则通过公开检索获取）。
+- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（若有 `x_search` 工具则优先调用，否则通过公开检索获取）。
 - **严格筛选**：只采信机构买方、行业资深从业者、独立深度研究员或客户/合作伙伴发布的有具体论据或一线观察的帖子；看线喊单、纯情绪宣泄的内容一律剔除。
 - **逻辑边界**：合成式或公开检索不保证枚举完整，**严禁用“X 上没搜到某负面消息”来证明该风险不存在**。
 

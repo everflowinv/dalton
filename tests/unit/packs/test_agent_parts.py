@@ -116,6 +116,7 @@ ORDER_BUILD_MIDDLEWARE = [
     "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
     "ToolArgumentParsingMiddleware",
     "ComputerArgumentGuardMiddleware",
     "ProtectedPathMiddleware",
@@ -374,6 +375,8 @@ AGENTS_OWN_SKILLS = [
     "browser",
     "html-report",
     "ui-design",
+    "data-catalog",
+    "alt-data",
 ]
 
 
@@ -474,9 +477,8 @@ def _dalton_expected_no_pack_servers() -> list[str]:
         "dalton_sec": ["dalton_sec"],
     }
     base_servers_by_bundle = {
-        "alternative_data": ["x_api", "scrape"],
+        "alternative_data": ["scrape", "monid"],
         "firecrawl": ["firecrawl"],
-        "monid": ["monid"],
     }
     expected: list[str] = []
     for b in bundles():
@@ -557,6 +559,8 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "browser",
         "html-report",
         "ui-design",
+        "data-catalog",
+        "alt-data",
         *_dalton_skill_names(),  # DALTON-HOOK(sync17-contract)
     ]
     assert subagent_withheld_skills() == {
@@ -1866,7 +1870,6 @@ BASE_BUNDLES = [
     "firecrawl",
     "langalpha_deliverables",
     "langalpha_service",
-    "monid",
 ]
 SHIPPED_BUNDLES = {
     "alternative-data",
@@ -1875,7 +1878,6 @@ SHIPPED_BUNDLES = {
     "langalpha-market-data",
     "langalpha-research",
     "langalpha-service",
-    "monid",
     "yfinance",
 }
 

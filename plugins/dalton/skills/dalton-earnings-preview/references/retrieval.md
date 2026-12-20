@@ -9,7 +9,7 @@
 ### 1. 证据笔记必留字段
 
 边查边把已采用的原文短摘和上下文写入 `research/<D>-preview-<季度>/evidence-notes.md`。每条证据记录必须保留以下 12 项字段：
-1. **来源入口**：<!-- DALTON_CAP:alphaengine|sales_notes|tmtb|funda_ai|research_all --><!-- DALTON_CAP:alphaengine -->`alphaengine` / <!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes` / <!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb` / <!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai` / <!-- /DALTON_CAP --><!-- DALTON_CAP:!sales_notes,!tmtb,!funda_ai,research_all -->`dalton_research_all` / <!-- /DALTON_CAP -->`estimates` / `sec`<!-- DALTON_CAP_ELSE -->`dalton_sec` / `estimates` / `WebSearch`<!-- /DALTON_CAP -->（及公开社媒 `x_api.search_posts`<!-- DALTON_CAP:wechat_mp -->；可选补充 `dalton_wechat_mp`<!-- /DALTON_CAP -->）
+1. **来源入口**：<!-- DALTON_CAP:alphaengine|sales_notes|tmtb|funda_ai|research_all --><!-- DALTON_CAP:alphaengine -->`alphaengine` / <!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes` / <!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb` / <!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai` / <!-- /DALTON_CAP --><!-- DALTON_CAP:!sales_notes,!tmtb,!funda_ai,research_all -->`dalton_research_all` / <!-- /DALTON_CAP -->`estimates` / `sec`<!-- DALTON_CAP_ELSE -->`dalton_sec` / `estimates` / `WebSearch`<!-- /DALTON_CAP -->（及公开社媒 `x_search`<!-- DALTON_CAP:wechat_mp -->；可选补充 `dalton_wechat_mp`<!-- /DALTON_CAP -->）
 2. **原始 ID / URL**：如 <!-- DALTON_CAP:alphaengine -->`doc_id`、<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`mail:<ID>`、<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`tmtb:<ID>`、<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`funda:<ID>`、<!-- /DALTON_CAP --><!-- DALTON_CAP:wechat_mp -->`wxmp:<ID>`、<!-- /DALTON_CAP -->SEC accession 或原帖 URL
 3. **文件标题**
 4. **作者与真实身份**：区分买方原话、机构 sales 转述买方、机构 sales 个人观点、卖方分析师、独立研究作者<!-- DALTON_CAP:tmtb|funda_ai -->（FUNDA AI / TMTB）<!-- /DALTON_CAP -->、公司管理层
@@ -164,7 +164,7 @@ dalton_estimates.consensus(ticker="<TICKER>")
 ## 五、一轮公开 X 检索：找 Narrative 共性，不做情绪投票
 
 1. **调用方式与时间窗**：
-   - 使用公开 X 检索工具（`x_api.search_posts`），设置 `from_date`（近 90 天起点）与 `to_date`（严格等于 `as-of` 冻结日期），按需开启图片理解。
+   - 有 `x_search` 时用它做一轮公开 X 检索，设置 `from_date`（近 90 天起点）与 `to_date`（严格等于 `as-of` 冻结日期），按需开启图片理解；没有 `x_search` 时用公开网页检索代替，仍查不到就在缺口里登记。
    - **历史回测防泄漏**：必须逐条复核帖子实际发布时间戳，严格剔除 `as-of` 之后发布的帖子。
 2. **保密与合规边界**：
    - 公开 X 查询词只允许包含公开公司名、ticker、行业术语与公开业务问题；**严禁将内部 sales 邮件原文、私有 buyside bogey 数字或未公开研报段落放入公共搜索框**。
@@ -177,5 +177,5 @@ dalton_estimates.consensus(ticker="<TICKER>")
 
 ## 六、停止与降级规则
 
-- 完成<!-- DALTON_CAP:alphaengine|sales_notes|tmtb|funda_ai -->已启用的内部研究入口分别检索<!-- DALTON_CAP_ELSE -->核心公开渠道分别检索<!-- /DALTON_CAP -->、行业前瞻排查与一轮公开 X 后，即以已核实的证据成稿。
+- 完成<!-- DALTON_CAP:alphaengine|sales_notes|tmtb|funda_ai -->已启用的内部研究入口分别检索<!-- DALTON_CAP_ELSE -->核心公开渠道分别检索<!-- /DALTON_CAP -->、行业前瞻排查与一轮公开主题检索后，即以已核实的证据成稿。
 - 若存在明确缺口，仅围绕该缺口用可用备用路径补查一次；遇到工具报错、凭证失效或配额告警时，如实记录到“来源与覆盖”章节（区分“无相关结果”与“渠道失败”；表格只登记状态，影响判断的缺口在正文相关判断处说明一次，表格不再重复写影响），不绕过权限、不编造替代数字。

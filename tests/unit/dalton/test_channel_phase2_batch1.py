@@ -27,7 +27,10 @@ from src.dalton.database import weixin_multi_account as wx_db
 from src.dalton.monitors.models import MonitorRecord
 from src.dalton.notify import dispatch as notify_dispatch
 from harness.core.sandbox.file_version import FileStamp
-from src.server.services.workspace_file_containment import ContainedFile
+from src.server.services.workspace_file_containment import (
+    ContainedFile,
+    read_contained_sandbox_file_versioned,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -571,6 +574,90 @@ async def test_turn_deliverable_recorder_exact_hash_and_race_overwrite_rejected(
     assert items[0]["sha256"] == good_sha
     assert items[0]["size"] == len(good_bytes)
     assert items[0]["workspace_id"] == "ws-1"
+
+
+@pytest.mark.asyncio
+async def test_turn_deliverable_recorder_skips_folded_noop_edit_and_records_real_edit() -> None:
+    """Folded no-op edits emit no written_sha256/written_size and must not register as
+    deliverables; a real edit on the same file registers normally."""
+    from harness.agent.backends.sandbox import SandboxBackend
+    from harness.agent.tools.file_ops import create_filesystem_tools
+    from tests.unit.core.sandbox.test_file_write_locking import (
+        WORK_DIR,
+        _FakeRuntime,
+        _make_sandbox,
+    )
+
+    path = f"{WORK_DIR}/results/note.md"
+    initial = "range 1–2%\n"
+    runtime = _FakeRuntime(files={path: initial.encode("utf-8")})
+    sandbox = _make_sandbox(runtime)
+    backend = SandboxBackend(sandbox, WORK_DIR)
+
+    async def _read_runtime_file(
+        _sb: Any, read_path: str, *, work_dir: str, unless: Any = ()
+    ) -> ContainedFile | None:
+        raw = runtime.files.get(read_path)
+        if raw is None:
+            return None
+        return ContainedFile(
+            canonical=read_path,
+            size=len(raw),
+            content=raw,
+            stamp=FileStamp(size=len(raw), mtime="1700000000.0", ctime="1700000000.0", inode="42"),
+            settled=True,
+        )
+
+    recorder = cd.TurnDeliverableRecorder(
+        thread_id="tid-1",
+        run_id="run-1",
+        workspace_id="ws-1",
+        sandbox=sandbox,
+        work_dir=WORK_DIR,
+        versioned_reader=create_autospec(
+            read_contained_sandbox_file_versioned, side_effect=_read_runtime_file
+        ),
+    )
+    events: list[dict[str, Any]] = []
+
+    async def _callback(event: dict[str, Any]) -> None:
+        events.append(event)
+        await recorder.on_file_operation(event)
+
+    _read, _write, edit = create_filesystem_tools(backend, operation_callback=_callback)
+
+    # Folded match whose replacement equals file content: upstream success stays intact,
+    # no written_sha256/written_size is emitted, and no deliverable is recorded.
+    noop_res = await edit.ainvoke(
+        {"file_path": path, "old_string": "1-2%", "new_string": "1–2%"}
+    )
+    assert "File edited successfully" in noop_res
+    assert len(events) == 1
+    assert "written_sha256" not in events[0]
+    assert "written_size" not in events[0]
+    assert recorder.snapshot() == []
+
+    # Normal edit writes new bytes, emits digest/size, and records the deliverable.
+    real_res = await edit.ainvoke(
+        {"file_path": path, "old_string": "1–2%", "new_string": "3–4%"}
+    )
+    assert "File edited successfully" in real_res
+    expected_bytes = "range 3–4%\n".encode("utf-8")
+    expected_sha = hashlib.sha256(expected_bytes).hexdigest()
+    assert len(events) == 2
+    assert events[1]["written_sha256"] == expected_sha
+    assert events[1]["written_size"] == len(expected_bytes)
+    items = recorder.snapshot()
+    assert len(items) == 1
+    assert items[0]["path"] == "results/note.md"
+    assert items[0]["sha256"] == expected_sha
+    assert items[0]["size"] == len(expected_bytes)
+
+    # A later no-op edit keeps the record already confirmed for this path.
+    await edit.ainvoke({"file_path": path, "old_string": "3-4%", "new_string": "3–4%"})
+    assert len(events) == 3
+    assert "written_sha256" not in events[2]
+    assert recorder.snapshot() == items
 
 
 def test_deliverable_path_allowlist_and_magic_bytes() -> None:

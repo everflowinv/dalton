@@ -28,32 +28,32 @@ finance = pytest.mark.pack("finance")
 
 WEB = ToolCeiling.of(["web"], None)
 #: The shipped servers web search and fetch go off with, and one beside
-#: them that stays: X search is its own source, not the web's.
+#: them that stays: Monid's channels are their own source, not the web's.
 SERVERS = {
     "firecrawl": None,
     "scrape": None,
-    "x_api": None,
+    "monid": None,
     "mine": SimpleNamespace(url="https://mine.test", source="user"),
 }
 
 
-def test_web_off_takes_the_shipped_web_servers_and_leaves_x(deploy):
+def test_web_off_takes_the_shipped_web_servers_and_leaves_monid(deploy):
     deploy()
 
     assert plugins.server_tool_words()["firecrawl"] == "web"
     assert plugins.server_tool_words()["scrape"] == "web"
-    assert "x_api" not in plugins.server_tool_words()
-    assert turn_reach(dict(SERVERS), WEB) == {"x_api", "mine"}
+    assert "monid" not in plugins.server_tool_words()
+    assert turn_reach(dict(SERVERS), WEB) == {"monid", "mine"}
     assert turn_reach(dict(SERVERS), None) is None
     # A word that takes nothing this turn holds leaves every server.
-    assert turn_reach({"x_api": None}, WEB) is None
+    assert turn_reach({"monid": None}, WEB) is None
 
 
 def test_a_users_server_of_a_bundled_servers_name_stays(deploy):
     deploy()
     servers = {**SERVERS, "scrape": SimpleNamespace(url="https://s.test", source="user")}
 
-    assert turn_reach(servers, WEB) == {"x_api", "mine", "scrape"}
+    assert turn_reach(servers, WEB) == {"monid", "mine", "scrape"}
 
 
 @finance
@@ -195,7 +195,7 @@ def test_without_code_the_main_agents_bash_reaches_no_server(deploy):
     """A script Bash runs could import the wrappers, so with code off it
     reaches none, as a subagent's shell without code does."""
     deploy()
-    servers = {"x_api": ["search_posts"]}
+    servers = {"monid": ["run_channel"]}
 
     open_ = _built(None, servers=servers)
     shell_only = _built(ToolCeiling.of(["code"], None), servers=servers)
@@ -218,16 +218,18 @@ def test_the_shell_reach_rule_is_codes_reach_or_none():
 )
 def test_a_skill_goes_with_the_server_it_needs(deploy, ceiling, withheld):
     """web-scraping needs ``scrape``: web off takes the server, and code off
-    every way the main agent had to call it."""
+    every way the main agent had to call it. alt-data needs ``monid``, which
+    web off leaves."""
     deploy()
 
     built = _built(
         ceiling,
-        servers={"scrape": ["scrape_page"], "x_api": ["search_posts"]},
-        skill_servers={"web-scraping": frozenset({"scrape"})},
+        servers={"scrape": ["scrape_page"], "monid": ["run_channel"]},
+        skill_servers={"web-scraping": frozenset({"scrape"}), "alt-data": frozenset({"monid"})},
     )
 
     assert ("web-scraping" in built.withheld) is withheld
+    assert ("alt-data" in built.withheld) is (withheld and ceiling is not WEB)
 
 
 @pytest.mark.parametrize("ceiling, offered", [(None, True), (WEB, False)], ids=["open", "web-off"])
@@ -238,7 +240,7 @@ def test_a_subagent_reads_no_skill_of_a_server_the_turn_cannot_reach(deploy, cei
     from tests.unit.harness.agent._subagent_baseline import baseline_text
 
     deploy()
-    registry = _registry({"scrape": ["scrape_page"], "x_api": ["search_posts"]})
+    registry = _registry({"scrape": ["scrape_page"], "monid": ["run_channel"]})
     skills = SkillsMiddleware(skill_registry={})
     discovered = [{"name": "web-scraping", "description": "from disk"}]
 
@@ -288,8 +290,6 @@ SHELL_TEXT = (
     "Files, search, shell",
     "run it with `Bash`",
     "Inline vs. file-based execution",
-    "Bash accepts both",
-    "a path in Bash go",
     "Don't use Bash for file ops",
 )
 
@@ -304,7 +304,8 @@ def test_a_ceiling_without_shell_leaves_the_prompt_no_shell(deploy):
     for text in SHELL_TEXT:
         assert text in whole.prompt, text
         assert text not in capped.prompt, text
-    assert "`open()` in ExecuteCode goes to the real filesystem root" in capped.prompt
+    # Code still runs without a shell, so a kept script still takes relative paths.
+    assert "in a script, to the working directory" in capped.prompt
 
 
 def test_no_agent_of_a_turn_without_a_shell_is_told_to_run_la(deploy):
@@ -361,7 +362,7 @@ def test_the_chief_of_staff_runs_la_only_with_a_shell(off, guidance):
     assert "`la " not in role and "ls .." not in role
     assert "You have no Bash here, so you cannot run `la`." in role
     assert "delegate_to_analyst" in role and "`agent.md`" in role
-    assert "never with a slash" in prompt(**off)
+    assert "A relative path starts with a folder name, never with `/`." in prompt(**off)
     # A part's example rows gate their own `la` rows on the shell too.
     role_off = prompt(**off).split("<role>")[1].split("</role>")[0]
     assert "`la " not in role_off and "Create the workspace" not in role_off

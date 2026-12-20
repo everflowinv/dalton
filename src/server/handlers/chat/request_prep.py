@@ -566,8 +566,11 @@ async def ensure_thread(
     callers.
 
     ``row_ensured``: ``make_thread`` already found or made the row, which is
-    then the only call that applies creation-time fields, so this one has the
-    status to resume and nothing to create or title.
+    then the only call that applies creation-time fields, so this one has
+    nothing to create or title.
+
+    A thread this finds keeps its status: the send may yet be refused at
+    START, which writes ``in_progress`` in the transaction that admits its run.
     """
     prior = await _read_prior_thread(
         thread_id,
@@ -577,7 +580,7 @@ async def ensure_thread(
     # A side chat was created by the fork endpoint. Deletion between
     # authorization and START must never recreate it as an ordinary thread.
     if row_ensured or request.require_side_chat is True:
-        await qr_db.update_thread_status(thread_id, "in_progress")
+        await qr_db.touch_thread(thread_id)
         return prior
     # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and origin_channel
     # through to the shared row maker (comments.take may have made the row via
@@ -640,7 +643,6 @@ async def make_thread(
         workspace_id,
         user_id,
         initial_query="",
-        resume=False,
         workspace_owner_id=workspace_owner_id,
         origin_channel=origin_channel,
         is_colleague_turn=is_colleague_turn,
@@ -654,7 +656,6 @@ async def _ensure_thread_row(
     user_id: str,
     *,
     initial_query: str,
-    resume: bool = True,
     # DALTON-HOOK(colleague-dispatch): dispatched_by metadata for a thread
     # created in a colleague's workspace.
     workspace_owner_id: str | None = None,
@@ -666,10 +667,7 @@ async def _ensure_thread_row(
         conversation_thread_id=thread_id,
         user_id=user_id,
         initial_query=initial_query,
-        initial_status="in_progress",
     )
-    if not resume:
-        ensure_kwargs["resume"] = False
     if request.platform:
         ensure_kwargs["platform"] = request.platform
     if request.external_thread_id:
