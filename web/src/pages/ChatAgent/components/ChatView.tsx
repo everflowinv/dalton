@@ -2317,7 +2317,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               holding={heldBeforeWork}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
-                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
+                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} look={botChat.bot?.settings?.avatar} />}
                               onCountedRows={setCountedRows}
                             />
                             </TurnEndContext>

@@ -471,6 +471,7 @@ async def test_agent_inputs_and_budget_attribution_keep_caller_for_billing_and_o
     view = create_autospec(WorkspaceToolView, instance=True)
     view.trading_rule = None
     view.turn_profile = {}
+    view.mcp_registry = None
     wm.tool_view.return_value = view
     monkeypatch.setattr(
         WorkspaceManager,
@@ -496,6 +497,7 @@ async def test_agent_inputs_and_budget_attribution_keep_caller_for_billing_and_o
         caller_user_id: str | None = None,
         workspace_id: str,
         view: Any = None,
+        servers: Any = None,
     ) -> Any:
         direct_calls.append(
             {
@@ -600,6 +602,7 @@ async def test_thread_maintenance_summarize_uses_workspace_owner_for_session_and
     view = create_autospec(WorkspaceToolView, instance=True)
     view.trading_rule = None
     view.turn_profile = {}
+    view.mcp_registry = None
     wm.tool_view.return_value = view
     monkeypatch.setattr(
         WorkspaceManager,
@@ -633,6 +636,7 @@ async def test_thread_maintenance_summarize_uses_workspace_owner_for_session_and
         caller_user_id: str | None = None,
         workspace_id: str,
         view: Any = None,
+        servers: Any = None,
     ) -> Any:
         direct_calls.append(
             {

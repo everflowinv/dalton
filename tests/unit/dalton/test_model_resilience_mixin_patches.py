@@ -36,7 +36,7 @@ async def test_a_patched_upstream_answering_applies_on_the_single_candidate_path
     )
 
     assert record is None and answer is not None
-    spy.assert_called_once_with(1)
+    spy.assert_called_once_with(1, client)
 
 
 def test_a_patched_upstream_quota_redis_key_applies_to_the_quota_check(monkeypatch):

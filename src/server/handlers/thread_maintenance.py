@@ -11,12 +11,15 @@ services/thread_status.py.
 import asyncio
 import logging
 from collections.abc import Mapping  # DALTON-HOOK(cos-settings-tools)
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
 
+from harness.agent import parts
+from harness.agent.parts import AgentPart
+from harness.agent.subagents.ceiling import ToolCeiling
 from harness.agent.middleware.runtime_context import TurnContext
 from harness.core.project_context import ProjectContext
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed, claude_replied_last, is_claude_code_model
@@ -61,6 +64,9 @@ class ThreadAgent:
     #: Pinned to the thread's workspace folder; None without a sandbox.
     backend: Any
     project: ProjectContext | None
+    #: The agent parts it was built with, which its calls run with, as a
+    #: turn's run does (``AgentInputs.scope``): None for every installed one.
+    parts_scope: tuple[AgentPart, ...] | None
     #: Whether the thread runs on Claude Code, whose graph runs a CLI session.
     claude_code: bool = False
     #: The account its calls' usage row names (``TurnIdentity.recorded_as``).
@@ -70,6 +76,12 @@ class ThreadAgent:
     #: The step its writes land as, for a graph that cannot infer it from
     #: the turn's steps (``claude_code.runtime.session_graph``); None infers it.
     writes_as: str | None = None
+    #: The tool ceiling its turns run under, bound beside the parts so a
+    #: call's pin reads the configuration the turn's does.
+    ceiling: ToolCeiling | None = None
+
+    def _scope(self) -> AbstractContextManager[None]:
+        return parts.scope(self.parts_scope, ceiling=self.ceiling)
 
     async def ask(self, ask, values: dict | None = None):
         """``ask`` answered by the agent's own model chain
@@ -79,7 +91,7 @@ class ThreadAgent:
         from harness.agent.middleware.compaction import ask_between_turns
         from harness.core.project_context import project_bound
 
-        with project_bound(self.project):
+        with self._scope(), project_bound(self.project):
             return await ask_between_turns(
                 self.graph.agent,
                 self.state.values if values is None else values,
@@ -94,7 +106,7 @@ class ThreadAgent:
         run binds it; None when there is nothing to compact."""
         from harness.core.project_context import project_bound
 
-        with project_bound(self.project):
+        with self._scope(), project_bound(self.project):
             turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
             return await turn.compact_between_turns(self.state.values)
 
@@ -107,9 +119,10 @@ class ThreadAgent:
 
         if not self.claude_code:
             return await self.ask(Parts())
-        with project_bound(self.project):
-            turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
-        return await turn.ahead_parts(self.state.values)
+        with self._scope():
+            with project_bound(self.project):
+                turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+            return await turn.ahead_parts(self.state.values)
 
     async def write(self, values: dict, verb: str, *, saver: Any = None) -> bool:
         """Write ``values`` where the state was read (``_update_graph_state``),
@@ -241,6 +254,7 @@ async def _thread_agent(
     from src.server.models.bot import conversation_bot_id
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
+    from src.server.services.agent_profiles import TurnBot
     from src.server.services.thread_agent import AgentInputs
 
     # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to AgentInputs.read
@@ -261,7 +275,7 @@ async def _thread_agent(
         ),
         acting_for=workspace_id,
         fork=ForkLineage.of(await get_thread_metadata(thread_id)),
-        bot_id=conversation_bot_id(thread_info),
+        bot=await TurnBot.read(conversation_bot_id(thread_info), user_id=identity.owner),
     )
     # A summary written here points at the transcript where the turns' agent finds it.
     backend = layout and SandboxBackend(
@@ -314,6 +328,8 @@ async def _thread_agent(
         workspace_id=workspace_id,
         backend=backend,
         project=inputs.project,
+        parts_scope=inputs.parts_scope,
+        ceiling=inputs.scope.ceiling,
         claude_code=isinstance(getattr(effective_config, "llm_client", None), ClaudeCodeTarget),
         recorded_as=identity.recorded_as,
         shared=identity.shared,

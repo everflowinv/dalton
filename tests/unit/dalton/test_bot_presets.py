@@ -426,6 +426,5 @@ def test_plugin_manifest_conforms_to_schema_and_locales_stay_generic() -> None:
         )
         data = json.loads(raw)
         assert data["create"]["presetsLabel"]
-        assert data["create"]["presetCreate"]
         assert "研究总监" not in raw
         assert "director" not in raw.lower()

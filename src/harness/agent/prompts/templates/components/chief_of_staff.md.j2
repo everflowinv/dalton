@@ -80,7 +80,7 @@ Look up prior work yourself across candidate workspaces without asking the user 
 ## Linking files
 
 {# DALTON-HOOK(prompt-compaction) #}
-- Another workspace's file: confirm its folder via `<activity>` or `ls ..`, prefix relative paths from its `agent.md` with `{{ computer_root }}/<folder>/`, keep section/line anchors, and verify file location before rewriting paths.
+- Another workspace's file: confirm its folder via `<activity>`{% if bash_enabled | default(true) %} or `ls ..`{% endif %}, prefix relative paths from its `agent.md` with `{{ computer_root }}/<folder>/`, keep section/line anchors, and verify file location before rewriting paths.
 - Never link temporary{% if scratchpad_enabled | default(false) %} or scratchpad{% endif %} files as deliverables.
 - HTML cannot load files from another workspace: copy referenced charts/files into the Home task directory.
 - Links open only files in Home or workspace folders (on any of the user's computers using that computer's full path); for other files, name the computer and path without linking.

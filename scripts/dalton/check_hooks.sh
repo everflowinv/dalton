@@ -143,7 +143,7 @@ AUDIT_EXEMPT_FILES = {
     "plugins/langalpha_market_data/plugin.json",
     "plugins/firecrawl/plugin.json",
     # sync22 step 3 (bot-presets): pure JSON locale files carrying the two generic
-    # preset labels (presetsLabel, presetCreate) in the bots namespace; no inline markers possible.
+    # preset label (presetsLabel) in the bots namespace; no inline markers possible.
     "web/src/locales/bots/en-US.json",
     "web/src/locales/bots/zh-CN.json",
     # sync27a (#1066): upstream moved lazy copy into new locales/<ns>/ folders; Dalton keys
