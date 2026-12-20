@@ -683,20 +683,22 @@ class TestDataMapD046AndFiltering:
         spec = map_builder.load_sources_spec()
         valid_cap_values = {c.value for c in CapabilityId}
 
-        for section in ("catalog_routes", "direct_tools"):
-            entries = spec.get(section)
-            assert isinstance(entries, dict) and entries
-            for key, entry in entries.items():
-                assert "capability" in entry, f"sources.yaml {section}.{key} missing 'capability'"
-                cap = entry["capability"]
-                if cap is None:
-                    continue
-                if isinstance(cap, str):
-                    assert cap in valid_cap_values
-                elif isinstance(cap, list):
-                    assert cap and all(c in valid_cap_values for c in cap)
-                else:
-                    pytest.fail(f"Invalid capability value for {section}.{key}: {cap!r}")
+        entries = spec.get("direct_tools")
+        assert isinstance(entries, dict) and entries
+        for key, entry in entries.items():
+            assert "capability" in entry, f"sources.yaml direct_tools.{key} missing 'capability'"
+            cap = entry["capability"]
+            if cap is None:
+                continue
+            if isinstance(cap, str):
+                assert cap in valid_cap_values
+            elif isinstance(cap, list):
+                assert cap and all(c in valid_cap_values for c in cap)
+            else:
+                pytest.fail(f"Invalid capability value for direct_tools.{key}: {cap!r}")
+
+        # Plugin route declarations (including their capabilities) are validated by
+        # test_m8_m9_declaration_parity.py, which loads the full index with the extras dir.
 
         unavail = spec.get("unavailable_sources")
         assert isinstance(unavail, list) and unavail
@@ -877,7 +879,7 @@ class TestDataMapD046AndFiltering:
 
         recent_ts = datetime.now(UTC) - timedelta(hours=2)
         recent_health = {
-            "researchdata:alphaengine": {
+            "alphaengine": {
                 "status": "available",
                 "latest_date": "2026-11-22",
                 "checked_at": recent_ts,

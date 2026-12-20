@@ -18,13 +18,6 @@ import uuid
 
 PUBLIC_STDIO_SOURCES: frozenset[str] = frozenset({"dalton_sec", "dalton_macro"})
 
-PUBLIC_STDIO_SOURCE_BY_PROBE_ID: dict[str, str] = {
-    "sec_filings": "dalton_sec",
-    "sec": "dalton_sec",
-    "fred": "dalton_macro",
-    "treasury": "dalton_macro",
-}
-
 _PROCESS_BOOT_ID: str = f"worker-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 _VALID_KINDS: frozenset[str] = frozenset({"real", "probe"})
 
@@ -392,7 +385,6 @@ def load_public_stdio_metrics_document(
 
 __all__ = [
     "PUBLIC_STDIO_SOURCES",
-    "PUBLIC_STDIO_SOURCE_BY_PROBE_ID",
     "ensure_public_stdio_metrics_file",
     "load_public_stdio_metrics_document",
     "record_public_stdio_call",

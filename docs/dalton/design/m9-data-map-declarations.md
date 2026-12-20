@@ -336,7 +336,7 @@
 ### 第 4 步：BBG 标准日期字段、指纹同步、旧前缀清理与目录测试断言收口（9 个文件）
 - **改动文件（9 个）**：
   1. `scripts/dalton/research_runtime/host_connectors/bbg.py`（`:271` `_list_series_sync` 新增 `"latest_date": snap["as_of"]`，保留 `as_of`）
-  2. `src/dalton/database/data_map.py`（`:56-68` `_plugin_data_map_fingerprint_items` 纳入 `listed`、`alt_data_secondary`）
+  2. `src/dalton/capabilities.py`（`_serialize_plugin_declarations_for_fingerprint` 的 `data_map` 每项纳入 `listed`、`alt_data_secondary`）
   3. `src/dalton/public_stdio_metrics.py`（`:21, 395` 删除零调用的 `PUBLIC_STDIO_SOURCE_BY_PROBE_ID`）
   4. `src/dalton/data_map/builder.py`（`:729` 删除 `or health_lookup.get(f"researchdata:{rid}")` 旧前缀读回退）
   5. `tests/unit/dalton/_everflow_parity_capture.py`（`:126-129` `_FIXED_HEALTH_MAP` 改为裸键 `"alphaengine"`、`"guidepoint"`、`"sec"`，渲染快照逐字节不变）

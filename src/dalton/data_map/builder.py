@@ -531,7 +531,7 @@ def _build_data_map_lines(
             rules_text = r["rules"]
             desc = r["description"]
             entry_name = str(r.get("server_name") or "").strip() or rid
-            st_label = format_health_status(health_lookup.get(rid) or health_lookup.get(f"researchdata:{rid}"))
+            st_label = format_health_status(health_lookup.get(rid))
             rules_part = f"({rules_text})" if rules_text else ""
             lines.append(f"- `{rid}`[{cat}/{title}|{st_label}|`{entry_name}`]:{desc}{rules_part}")
 

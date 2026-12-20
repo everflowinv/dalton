@@ -276,6 +276,7 @@ class BbgConnector:
             "source_note": "彭博终端导出、只读",
             "updated_at": snap["updated_at"],
             "as_of": snap["as_of"],
+            "latest_date": snap["as_of"],
             "stale_days": snap["stale_days"],
             "stale": snap["stale"],
             "series_count": len(items),

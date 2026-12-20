@@ -732,6 +732,8 @@ def _serialize_plugin_declarations_for_fingerprint(decls: Iterable[Any]) -> str:
                         "include_in_all": dm.include_in_all,
                         "order": dm.order,
                         "core_section2": dm.core_section2,
+                        "listed": dm.listed,
+                        "alt_data_secondary": dm.alt_data_secondary,
                         "probe": (
                             {
                                 "target": dm.probe.target,
