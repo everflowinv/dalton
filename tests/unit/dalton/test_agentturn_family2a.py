@@ -1,4 +1,4 @@
-"""OC-1 family 2a: weekly trend scan and CT semiconductor sentiment, plain text."""
+"""OC-1 family 2a: CT semiconductor sentiment, plain text."""
 
 from __future__ import annotations
 
@@ -19,11 +19,8 @@ from src.dalton.database.automation_reports import REPORT_PROFILES
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILLS = REPO_ROOT / "plugins" / "dalton" / "skills"
-SKILL_NAMES = (
-    "dalton-weekly-trend-impact-scan",
-    "dalton-ct-semi-sentiment",
-)
-PROFILES = ("weekly-trend-impact-scan", "ct-semi-sentiment")
+SKILL_NAMES = ("dalton-ct-semi-sentiment",)
+PROFILES = ("ct-semi-sentiment",)
 BANNED = (
     "discord",
     "feishu",
@@ -41,7 +38,6 @@ BANNED = (
 _RECIPIENT_OC_RE = re.compile(r"(?<![A-Za-z])oc_")
 _TEXT_SUFFIXES = {".py", ".md", ".yaml", ".yml", ".json", ".txt"}
 _LINE = "2026-11-12 | 3/10 | 存储回调仍是共同话题"
-_REPORT_DATE = "2026-11-08"
 _SUMMARY_DATE = "2026-11-12"
 _END_ISO = "2026-11-12T07:45:00-05:00"
 
@@ -54,13 +50,6 @@ def _load(name: str, path: Path):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
-
-
-def _weekly():
-    return _load(
-        "weekly_scan_family2a",
-        SKILLS / "dalton-weekly-trend-impact-scan" / "scripts" / "weekly_scan.py",
-    )
 
 
 def _sentiment():
@@ -127,25 +116,6 @@ def _skill_argvs(skill: str, replacements: dict[str, str]) -> list[list[str]]:
 
 def _python_blocks(text: str) -> list[str]:
     return re.findall(r"```python\n(.*?)```", text, re.DOTALL)
-
-
-def _weekly_report(report_date: str, *, trends: int = 3) -> str:
-    blocks = []
-    for number in range(1, trends + 1):
-        blocks.append(
-            "\n".join(
-                [
-                    f"趋势 {number}：需求在过去一周变化。",
-                    "承压方向：甲公司（AAA）— 事实是订单下降。传导判断是收入承压。",
-                    "近期股价：2026-11-01 至 2026-11-08 收盘 -3%，未复权与复权一致。",
-                    "受益方向：乙公司（BBB）— 事实是份额上升。传导判断是定价权改善。",
-                    "近期股价：2026-11-01 至 2026-11-08 收盘 +4%，未复权与复权一致。",
-                    "主要不确定性：政策口径。",
-                ]
-            )
-        )
-    watch = "本周更值得跟踪的方向：\n- 偏空观察：AAA — 订单继续下降\n- 偏多观察：BBB — 份额继续上升"
-    return f"📊 本周趋势影响扫描 — {report_date}\n\n" + "\n\n".join(blocks) + "\n\n" + watch + "\n"
 
 
 def _daily_report(summary_date: str, *, temperature: str) -> str:
@@ -250,39 +220,14 @@ def test_skill_trees_omit_delivery_targets() -> None:
 
 
 def test_skill_text_locks_research_and_delivery() -> None:
-    weekly = _weekly()
     sentiment = _sentiment()
-    weekly_text = (SKILLS / "dalton-weekly-trend-impact-scan" / "SKILL.md").read_text(encoding="utf-8")
     daily_text = (SKILLS / "dalton-ct-semi-sentiment" / "SKILL.md").read_text(encoding="utf-8")
-    for text in (weekly_text, daily_text):
-        assert "cards=" not in text
-        assert "text=BODY" in text
-        assert 'material="yes"' in text
-        assert "NO_REPLY" in text
-        assert "content_kind" in text
-        assert "无人值守" in text
-
-    for scope, _query in weekly.QUERIES:
-        assert scope in weekly_text
-        assert not re.search(r"\d{4}-\d{2}-\d{2}", _query)
-    assert "Asia/Hong_Kong" in weekly_text
-    assert "weekly-trend-impact-scan-<report_date>" in weekly_text
-    assert "start_date" in weekly_text and "end_date" in weekly_text
-    assert "可能已部分反映" in weekly_text
-    assert "20%" in weekly_text
-    assert "暂无" in weekly_text
-    assert "不明确" in weekly_text
-    assert "行情缺失" in weekly_text
-    assert "get_stock_history" in weekly_text
-    assert "get_dividends_and_splits" in weekly_text
-    assert "`adjusted` 分别为 false 和 true" in weekly_text
-    assert "0700.HK" in weekly_text
-    assert "趋势影响周扫第 N 步失败" in weekly_text
-    web_blocks = [block for block in _python_blocks(weekly_text) if "WebSearch" in block]
-    assert web_blocks
-    assert "start_date=START_DATE" in web_blocks[0]
-    assert "end_date=END_DATE" in web_blocks[0]
-    assert "freshness" not in web_blocks[0]
+    assert "cards=" not in daily_text
+    assert "text=BODY" in daily_text
+    assert 'material="yes"' in daily_text
+    assert "NO_REPLY" in daily_text
+    assert "content_kind" in daily_text
+    assert "无人值守" in daily_text
 
     assert "America/New_York" in daily_text
     assert "ct-semi-sentiment-<summary_date>" in daily_text
@@ -322,12 +267,8 @@ def test_profiles_are_registered() -> None:
 
 
 def test_helpers_match_real_signatures() -> None:
-    weekly = _weekly()
     sentiment = _sentiment()
     window = sentiment.compute_window(_END_ISO)
-    inspect.signature(weekly.workspace_file).bind(Path("ws"), "temp/a.txt")
-    inspect.signature(weekly.validate_text).bind("text", _REPORT_DATE)
-    inspect.signature(weekly.write_bytes_exclusive).bind(Path("ws/a.txt"), b"ok")
     inspect.signature(sentiment.workspace_file).bind(Path("ws"), sentiment.LOG_REL)
     inspect.signature(sentiment.validate_line).bind(_LINE, _SUMMARY_DATE)
     inspect.signature(sentiment.validate_report).bind("text", _SUMMARY_DATE, require_change=False)
@@ -336,20 +277,7 @@ def test_helpers_match_real_signatures() -> None:
 
 
 def test_windows_use_market_timezones() -> None:
-    weekly = _weekly()
     sentiment = _sentiment()
-    hong_kong = weekly.compute_window("2026-11-08T20:00:00+08:00")
-    assert hong_kong["timezone"] == "Asia/Hong_Kong"
-    assert hong_kong["report_date"] == "2026-11-08"
-    assert hong_kong["start_date"] == "2026-11-01"
-    assert hong_kong["end_date"] == "2026-11-08"
-    assert hong_kong["report_run_id"] == "weekly-trend-impact-scan-2026-11-08"
-    assert datetime.fromisoformat(hong_kong["end_iso"]) - datetime.fromisoformat(hong_kong["start_iso"]) == timedelta(days=7)
-    assert [(item["scope"], item["query"]) for item in hong_kong["queries"]] == list(weekly.QUERIES)
-    assert weekly.compute_window("2026-11-08T20:00:00+00:00")["report_date"] == "2026-11-09"
-    assert weekly.compute_window("2026-11-08T20:00:00")["report_date"] == "2026-11-08"
-    assert weekly.compute_window("2026-11-08T16:00:00Z")["report_date"] == "2026-11-09"
-
     new_york = sentiment.compute_window(_END_ISO)
     assert new_york["timezone"] == "America/New_York"
     assert new_york["summary_date"] == "2026-11-12"
@@ -383,59 +311,9 @@ def test_windows_use_market_timezones() -> None:
     assert fall["start_date"] == "2026-10-31"
     assert fall["summary_date"] == "2026-11-01"
 
-    for module in (weekly, sentiment):
-        code, payload, stderr = _run(module, ["--json", "window", "--as-of", "not-a-date"])
-        assert code == 1, stderr
-        assert payload["error"] == "invalid as-of"
-
-
-def test_weekly_text_keeps_three_to_five_trends(tmp_path: Path) -> None:
-    weekly = _weekly()
-    assert weekly.validate_text(_weekly_report(_REPORT_DATE), _REPORT_DATE) == []
-    short = weekly.validate_text(_weekly_report(_REPORT_DATE, trends=2), _REPORT_DATE)
-    assert any("3 到 5" in item for item in short)
-    long = weekly.validate_text(_weekly_report(_REPORT_DATE, trends=6), _REPORT_DATE)
-    assert any("3 到 5" in item for item in long)
-    headed = _weekly_report(_REPORT_DATE).replace("趋势 1：", "# 标题\n趋势 1：", 1)
-    assert any("Markdown" in item for item in weekly.validate_text(headed, _REPORT_DATE))
-    dirty = _weekly_report(_REPORT_DATE) + ("fei" + "shu")
-    assert weekly.validate_text(dirty, _REPORT_DATE) == ["正文含有接收方痕迹"]
-    thin = _weekly_report(_REPORT_DATE).replace(
-        "近期股价：2026-11-01 至 2026-11-08 收盘 -3%，未复权与复权一致。\n",
-        "",
-        1,
-    )
-    assert any("趋势 1" in item and "近期股价" in item for item in weekly.validate_text(thin, _REPORT_DATE))
-    swapped = _weekly_report(_REPORT_DATE).replace(
-        "承压方向：甲公司（AAA）— 事实是订单下降。传导判断是收入承压。\n"
-        "近期股价：2026-11-01 至 2026-11-08 收盘 -3%，未复权与复权一致。\n"
-        "受益方向：乙公司（BBB）— 事实是份额上升。传导判断是定价权改善。\n",
-        "受益方向：乙公司（BBB）— 事实是份额上升。传导判断是定价权改善。\n"
-        "近期股价：2026-11-01 至 2026-11-08 收盘 +4%，未复权与复权一致。\n"
-        "承压方向：甲公司（AAA）— 事实是订单下降。传导判断是收入承压。\n",
-        1,
-    )
-    assert any("趋势 1" in item and "栏目顺序" in item for item in weekly.validate_text(swapped, _REPORT_DATE))
-
-    workspace = tmp_path / "ws"
-    report = workspace / "temp" / "weekly-trend-impact-scan" / f"{_REPORT_DATE}.txt"
-    report.parent.mkdir(parents=True)
-    report.write_text(_weekly_report(_REPORT_DATE), encoding="utf-8")
-    code, payload, stderr = _run(
-        weekly,
-        [
-            "--json",
-            "check",
-            "--workspace-dir",
-            str(workspace),
-            "--file",
-            f"temp/weekly-trend-impact-scan/{_REPORT_DATE}.txt",
-            "--date",
-            _REPORT_DATE,
-        ],
-    )
-    assert code == 0, (payload, stderr)
-    assert payload["trends"] == 3
+    code, payload, stderr = _run(sentiment, ["--json", "window", "--as-of", "not-a-date"])
+    assert code == 1, stderr
+    assert payload["error"] == "invalid as-of"
 
 
 def test_daily_text_cap_order_and_change_arrow(tmp_path: Path) -> None:
@@ -842,57 +720,36 @@ def test_log_tail_keeps_history_and_rejects_conflicts(tmp_path: Path) -> None:
 
 
 def test_paths_and_symlinks_stay_inside_workspace(tmp_path: Path) -> None:
-    weekly = _weekly()
     sentiment = _sentiment()
     outside = tmp_path / "outside"
     outside.mkdir()
     sentinel = outside / "keep.txt"
     sentinel.write_text("keep", encoding="utf-8")
-    weekly_workspace = tmp_path / "weekly-escape"
     select_escape = tmp_path / "select-escape"
     append_escape = tmp_path / "append-escape"
-    for folder in (weekly_workspace, select_escape, append_escape):
+    for folder in (select_escape, append_escape):
         folder.mkdir()
     (select_escape / "raw.json").write_text(
         json.dumps({"accounts": {}, "x_search": {"ok": False, "items": []}}),
         encoding="utf-8",
     )
 
-    for module, argv in (
-        (
-            weekly,
-            [
-                "--json",
-                "check",
-                "--workspace-dir",
-                str(weekly_workspace),
-                "--file",
-                "../keep.txt",
-                "--date",
-                _REPORT_DATE,
-            ],
-        ),
-        (
-            sentiment,
-            [
-                "--json",
-                "select",
-                "--workspace-dir",
-                str(select_escape),
-                "--as-of",
-                _END_ISO,
-                "--input",
-                "raw.json",
-                "--output",
-                "../selected.json",
-            ],
-        ),
-        (
-            sentiment,
-            _append_argv(append_escape, file="../keep.txt"),
-        ),
+    for argv in (
+        [
+            "--json",
+            "select",
+            "--workspace-dir",
+            str(select_escape),
+            "--as-of",
+            _END_ISO,
+            "--input",
+            "raw.json",
+            "--output",
+            "../selected.json",
+        ],
+        _append_argv(append_escape, file="../keep.txt"),
     ):
-        code, payload, stderr = _run(module, argv)
+        code, payload, stderr = _run(sentiment, argv)
         assert code == 1, stderr
         assert "path must stay inside the workspace" in payload["error"]
     assert not (tmp_path / "keep.txt").exists()
@@ -903,13 +760,9 @@ def test_paths_and_symlinks_stay_inside_workspace(tmp_path: Path) -> None:
     real_workspace = tmp_path / "real-workspace"
     real_workspace.mkdir()
     os.symlink(real_workspace, linked_workspace)
-    for module, argv in (
-        (weekly, ["--json", "check", "--workspace-dir", str(linked_workspace), "--file", "a.txt", "--date", _REPORT_DATE]),
-        (sentiment, ["--json", "tail", "--workspace-dir", str(linked_workspace)]),
-    ):
-        code, payload, stderr = _run(module, argv)
-        assert code == 1, stderr
-        assert payload["error"] == "workspace is a symlink"
+    code, payload, stderr = _run(sentiment, ["--json", "tail", "--workspace-dir", str(linked_workspace)])
+    assert code == 1, stderr
+    assert payload["error"] == "workspace is a symlink"
 
     file_link_workspace = tmp_path / "file-link"
     log_dir = file_link_workspace / "state" / "ct-semi-sentiment"
@@ -986,21 +839,17 @@ def test_paths_and_symlinks_stay_inside_workspace(tmp_path: Path) -> None:
     assert (select_workspace / "temp").is_symlink()
     assert list(select_outside.iterdir()) == []
 
-    for module, folder in ((weekly, tmp_path / "weekly-bytes"), (sentiment, tmp_path / "sentiment-bytes")):
-        folder.mkdir()
-        os.symlink(sentinel, folder / "draft.txt")
-        _raises_value(lambda path=folder / "draft.txt", writer=module.write_bytes_exclusive: writer(path, b"new"), "refusing symlink")
-        assert sentinel.read_text(encoding="utf-8") == "keep"
-        assert (folder / "draft.txt").is_symlink()
+    folder = tmp_path / "sentiment-bytes"
+    folder.mkdir()
+    os.symlink(sentinel, folder / "draft.txt")
+    _raises_value(lambda path=folder / "draft.txt", writer=sentiment.write_bytes_exclusive: writer(path, b"new"), "refusing symlink")
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+    assert (folder / "draft.txt").is_symlink()
 
 
 def test_documented_commands_run_in_skill_order(tmp_path: Path) -> None:
-    weekly = _weekly()
     sentiment = _sentiment()
     workspace = tmp_path / "ws"
-    weekly_report = workspace / "temp" / "weekly-trend-impact-scan" / f"{_REPORT_DATE}.txt"
-    weekly_report.parent.mkdir(parents=True)
-    weekly_report.write_text(_weekly_report(_REPORT_DATE), encoding="utf-8")
     day = workspace / "temp" / "ct-semi-sentiment" / _SUMMARY_DATE
     day.mkdir(parents=True)
     accounts = {handle: {"ok": True, "has_more": False, "items": []} for handle in sentiment.HANDLE_ORDER}
@@ -1014,26 +863,11 @@ def test_documented_commands_run_in_skill_order(tmp_path: Path) -> None:
     )
     replacements = {
         "<workspace>": str(workspace),
-        "<report_date>": _REPORT_DATE,
         "<summary_date>": _SUMMARY_DATE,
         "<end_iso>": _END_ISO,
         "<line>": _LINE,
     }
-    weekly_argvs = _skill_argvs("dalton-weekly-trend-impact-scan", replacements)
     daily_argvs = _skill_argvs("dalton-ct-semi-sentiment", replacements)
-    assert weekly_argvs == [
-        ["--json", "window"],
-        [
-            "--json",
-            "check",
-            "--workspace-dir",
-            str(workspace),
-            "--file",
-            f"temp/weekly-trend-impact-scan/{_REPORT_DATE}.txt",
-            "--date",
-            _REPORT_DATE,
-        ],
-    ]
     assert daily_argvs == [
         ["--json", "window"],
         ["--json", "tail", "--workspace-dir", str(workspace)],
@@ -1076,11 +910,6 @@ def test_documented_commands_run_in_skill_order(tmp_path: Path) -> None:
             _LINE,
         ],
     ]
-    for argv in weekly_argvs:
-        code, payload, stderr = _run(weekly, argv)
-        assert code == 0, (argv, payload, stderr)
-        if argv[1] == "check":
-            assert payload["trends"] == 3
     for argv in daily_argvs:
         code, payload, stderr = _run(sentiment, argv)
         assert code == 0, (argv, payload, stderr)

@@ -59,7 +59,6 @@ AUTOMATION_TURN_SKILL_DIRS: frozenset[str] = frozenset(
         "dalton-tob-industry-weekly",
         "dalton-us-weekly-movers",
         "dalton-vip-news-alert",
-        "dalton-weekly-trend-impact-scan",
         "dalton-wiki-auto-ingest",
         "dalton-x-accounts-daily",
     }

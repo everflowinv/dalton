@@ -770,14 +770,6 @@
         "dalton-model"
       ]
     },
-    "dalton-weekly-trend-impact-scan": {
-      "command": null,
-      "enabled_in_registry": true,
-      "hidden": false,
-      "in_list_skills": true,
-      "in_sandbox": true,
-      "requires": []
-    },
     "dalton-wiki-auto-ingest": {
       "command": null,
       "enabled_in_registry": true,
