@@ -66,6 +66,12 @@ async def _terminate_subprocess(proc: asyncio.subprocess.Process | None) -> None
 @pytest.mark.asyncio
 async def test_weixin_real_http_backend_gateway_and_postgres_full_stack() -> None:
     """Run the full 4-part Weixin real-HTTP + real-Postgres integration suite end-to-end and verify clean, scoped teardown."""
+    vitest_mjs = GATEWAY_DIR / "node_modules" / "vitest" / "vitest.mjs"
+    if not vitest_mjs.is_file():
+        pytest.skip(
+            f"dalton-channel-gateway vitest not found ({vitest_mjs}); "
+            "install gateway node_modules to run this test"
+        )
     dsn = _get_test_dsn()
     await _ensure_alembic_upgraded_to_head(dsn)
 

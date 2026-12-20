@@ -14,11 +14,14 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from unittest.mock import create_autospec, patch
 from urllib.parse import urlsplit, urlunsplit
 import uuid
 
 from alembic import command
 from alembic.config import Config
+import dotenv
+import dotenv.main
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
@@ -26,6 +29,22 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from tests.integration.dalton._db_guard import extract_effective_test_db_name
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+# Capture the real function at import time so create_autospec stays valid even
+# after the session-scoped disable_dotenv_loading fixture patches dotenv.
+_ORIGINAL_LOAD_DOTENV = dotenv.load_dotenv
+
+
+@contextmanager
+def disable_dotenv_loading_context() -> Iterator[object]:
+    """Temporarily replace ``dotenv.load_dotenv`` with an autospec no-op."""
+    noop_load_dotenv = create_autospec(
+        _ORIGINAL_LOAD_DOTENV, spec_set=True, return_value=False
+    )
+    with (
+        patch.object(dotenv, "load_dotenv", noop_load_dotenv),
+        patch.object(dotenv.main, "load_dotenv", noop_load_dotenv),
+    ):
+        yield noop_load_dotenv
 
 
 def _replace_dsn_dbname(base_dsn: str, db_name: str) -> str:
@@ -71,6 +90,13 @@ def build_upstream_alembic_cfg(dsn: str) -> Config:
     cfg.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     cfg.set_main_option("sqlalchemy.url", _to_sqlalchemy_url(dsn))
     return cfg
+
+
+def upgrade_dalton_to_head(dsn: str) -> None:
+    """Upgrade the Dalton Alembic chain (``alembic_version_dalton``) to head on a ``*_test`` DB."""
+    extract_effective_test_db_name(dsn, source="test_db_uri")
+    with disable_dotenv_loading_context():
+        command.upgrade(build_dalton_alembic_cfg(dsn), "head")
 
 
 def _create_and_upgrade_isolated_db(

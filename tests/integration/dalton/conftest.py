@@ -8,19 +8,16 @@ import os
 # before any application module is imported during pytest collection.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
-from pathlib import Path
-from unittest.mock import create_autospec, patch
 
-import dotenv
-import dotenv.main
 import pytest
 import pytest_asyncio
-from alembic import command
-from alembic.config import Config
 
 from tests.integration.dalton._db_guard import (
     ALL_DALTON_DSN_ENV_VARS as _DSN_ENV_VARS,
     extract_effective_test_db_name,
+)
+from tests.integration.dalton._isolated_migration_db import (
+    disable_dotenv_loading_context,
 )
 
 _DALTON_TABLES = [
@@ -101,31 +98,15 @@ def disable_dotenv_loading():
     ``dotenv.load_dotenv(...)`` against the repo ``.env``. Patching it at
     session start guarantees neither Alembic chain ever reads ``.env``.
     """
-    noop_load_dotenv = create_autospec(
-        dotenv.load_dotenv, spec_set=True, return_value=False
-    )
-    with (
-        patch.object(dotenv, "load_dotenv", noop_load_dotenv),
-        patch.object(dotenv.main, "load_dotenv", noop_load_dotenv),
-    ):
+    with disable_dotenv_loading_context() as noop_load_dotenv:
         yield noop_load_dotenv
 
 
 @pytest.fixture(scope="session", autouse=True)
 def dalton_schema(disable_dotenv_loading, test_db_pool, test_db_uri: str):
-    """Upgrade Dalton Alembic chain (`src/dalton/alembic.ini`) to head on the test database."""
+    """Dalton tables are at head: ``test_db_pool`` upgrades the Dalton chain once per session."""
     _ensure_safe_test_db_name()
     extract_effective_test_db_name(test_db_uri, source="test_db_uri")
-
-    project_root = Path(__file__).resolve().parents[3]
-    alembic_cfg = Config(str(project_root / "src" / "dalton" / "alembic.ini"))
-    alembic_cfg.set_main_option(
-        "script_location", str(project_root / "src" / "dalton" / "migrations")
-    )
-    sa_url = test_db_uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    alembic_cfg.set_main_option("sqlalchemy.url", sa_url.replace("%", "%%"))
-
-    command.upgrade(alembic_cfg, "head")
     yield
 
 
