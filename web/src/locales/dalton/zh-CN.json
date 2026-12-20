@@ -78,6 +78,33 @@
     "title": "飞书团队群",
     "unnamedGroup": "未命名飞书群"
   },
+  "forwardReply": {
+    "channels": {
+      "discord": "Discord",
+      "feishu": "飞书",
+      "weixin": "微信"
+    },
+    "errors": {
+      "agent_messages_off": "你在渠道设置里关闭了主动消息",
+      "dm_not_allowed": "渠道设置不允许发到私聊",
+      "generic": "渠道暂时不可用，请稍后再试",
+      "not_linked": "还没有绑定这个渠道",
+      "nothing_to_forward": "这条回复没有可发送的文字",
+      "outbound_blocked": "这条回复包含受保护的数据，不能发到外部渠道",
+      "reply_replaced": "这条回复已被重新生成，请刷新后再发送",
+      "weixin_context_token_stale": "微信需要你先给机器人发一条消息"
+    },
+    "partial": "已发送部分内容，请到渠道里查看",
+    "platforms": {
+      "discord": "Discord 私信",
+      "feishu": "飞书私聊",
+      "weixin": "微信"
+    },
+    "sent": "已发送到{{platform}}",
+    "trigger": "发送到…",
+    "unknown": "发送结果未确认，请到{{channel}}里看一下，先不要重复发送",
+    "weixinNeedsMessage": "先在微信给机器人发一条消息"
+  },
   "homeTeamMemoryCard": {
     "disabledBadge": "未接入",
     "enabledBadge": "已接入团队记忆",

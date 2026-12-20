@@ -79,6 +79,33 @@
     "title": "Feishu team groups",
     "unnamedGroup": "Unnamed Feishu group"
   },
+  "forwardReply": {
+    "channels": {
+      "discord": "Discord",
+      "feishu": "Feishu",
+      "weixin": "WeChat"
+    },
+    "errors": {
+      "agent_messages_off": "Proactive messages are turned off in your channel settings.",
+      "dm_not_allowed": "Your channel settings do not allow sending to direct messages.",
+      "generic": "Channel temporarily unavailable. Please try again later.",
+      "not_linked": "This channel is not linked yet.",
+      "nothing_to_forward": "This reply has no text to send.",
+      "outbound_blocked": "This reply contains protected data and cannot be sent to external channels.",
+      "reply_replaced": "This reply has been regenerated. Refresh before sending.",
+      "weixin_context_token_stale": "Send a message to the bot in WeChat first."
+    },
+    "partial": "Only part of the message was sent. Check the channel.",
+    "platforms": {
+      "discord": "Discord DM",
+      "feishu": "Feishu DM",
+      "weixin": "WeChat"
+    },
+    "sent": "Sent to {{platform}}",
+    "trigger": "Send to…",
+    "unknown": "Delivery could not be confirmed. Check {{channel}} before sending again.",
+    "weixinNeedsMessage": "Send a message to the bot in WeChat first"
+  },
   "homeTeamMemoryCard": {
     "disabledBadge": "Disabled",
     "enabledBadge": "Team memory linked",

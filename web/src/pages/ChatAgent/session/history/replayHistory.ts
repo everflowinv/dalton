@@ -24,6 +24,7 @@ import { handleContextWindowEvent } from '../../hooks/utils/contextWindowEvent';
 import { applyCallUsage } from '../tokenUsage';
 // DALTON-HOOK(provenance-batch): batch replay provenance per assistant message and flush once at replay end
 import { accumulateReplayProvenance, flushReplayProvenance } from '../stream/provenanceBatch';
+import { noteTurnRun } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(forward-reply)
 // DALTON-HOOK(personal-integrations): replay persisted first-touch privacy notice on its owning turn
 import { handleCliQueue, handlePersonalIntegrationNotice, handlePlanBilled } from '../stream/mainEventHandlers';
 import { eventOrder } from '../eventOrder';
@@ -489,6 +490,7 @@ export async function loadConversationHistory(
       // Handle user_message events from history
       // Note: event.content may be empty for HITL resume pairs (an approval carries no text)
       if (eventType === 'user_message' && hasPairIndex) {
+        noteTurnRun(threadIdToUse, event.turn_index!, typeof event.run_id === 'string' ? event.run_id : undefined); // DALTON-HOOK(forward-reply)
         if (typeof event.run_id === 'string' && event.run_id) {
           replayedRunIds.push(event.run_id);
           runningTurn = null;
