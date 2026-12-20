@@ -463,8 +463,14 @@ class TestCapabilityRegistry:
         from dataclasses import replace
         from pathlib import Path
         from src.dalton.capabilities import _serialize_plugin_declarations_for_fingerprint
-        from src.dalton.plugin_loader import PluginDataMapEntry, PluginDeclaration
+        from src.dalton.plugin_loader import DataMapProbeSpec, PluginDataMapEntry, PluginDeclaration
 
+        base_probe = DataMapProbeSpec(
+            target="research_host",
+            operation="list",
+            require_non_empty=False,
+            expand_when_undated=False,
+        )
         base_dm = PluginDataMapEntry(
             id="sample-src",
             category="research",
@@ -473,6 +479,7 @@ class TestCapabilityRegistry:
             description="Sample source",
             listed=True,
             alt_data_secondary=False,
+            probe=base_probe,
         )
         base_decl = PluginDeclaration(
             plugin_dir=Path("plugins/sample"),
@@ -491,9 +498,18 @@ class TestCapabilityRegistry:
         alt_fp = _serialize_plugin_declarations_for_fingerprint(
             [replace(base_decl, data_map=(replace(base_dm, alt_data_secondary=True),))]
         )
+        req_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, probe=replace(base_probe, require_non_empty=True)),))]
+        )
+        expand_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, probe=replace(base_probe, expand_when_undated=True)),))]
+        )
         assert listed_fp != base_fp
         assert alt_fp != base_fp
         assert listed_fp != alt_fp
+        assert req_fp != base_fp
+        assert expand_fp != base_fp
+        assert req_fp != expand_fp
 
     def test_host_platform_exclusively_gates_alphaengine_independent_of_sys_platform(
         self,
@@ -2073,6 +2089,7 @@ class TestBackendCapabilityPruning:
             persist=False,
         )
         assert {r["source_id"] for r in summary["results"]} == {
+            "all",
             "company-wiki",
             "market_quotes",
             "sec_filings",

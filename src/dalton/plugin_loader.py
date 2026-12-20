@@ -544,7 +544,6 @@ def load_declared_bot_presets() -> list[dict[str, Any]]:
 
 _VALID_CONNECTOR_TIERS: frozenset[str] = frozenset({"research_host", "direct", "mcp_gateway"})
 _VALID_DATA_MAP_CATEGORIES: frozenset[str] = frozenset({"research", "finance", "macro", "community"})
-_VALID_PROBE_TARGETS: frozenset[str] = frozenset({"research_host", "dalton_macro", "dalton_sec"})
 _RESERVED_CORE_ROUTE_IDS: frozenset[str] = frozenset({"all", "federated"})
 _EMPTY_PROBE_ARGS: Mapping[str, Any] = MappingProxyType({})
 
@@ -558,6 +557,8 @@ class DataMapProbeSpec:
     args: Mapping[str, Any] = _EMPTY_PROBE_ARGS
     window_days: int | None = None
     unprobed_reason: str | None = None
+    require_non_empty: bool = False
+    expand_when_undated: bool = False
 
 
 @dataclass(frozen=True)
@@ -882,48 +883,83 @@ def _parse_readable_library_prefixes(raw: Any) -> tuple[tuple[str, str | None], 
     return tuple(out)
 
 
+def _invalid_probe_spec(dm_id: str, reason: str) -> DataMapProbeSpec:
+    logger.warning(
+        "Invalid data_map[%r].probe declaration (%s); marking probe invalid without disabling bundle.",
+        dm_id,
+        reason,
+    )
+    return DataMapProbeSpec(
+        target="research_host",
+        operation="",
+        unprobed_reason="探测声明无效",
+    )
+
+
 def _parse_data_map_probe(
     raw_probe: Any,
     rc_spec: PluginResearchConnectorSpec | None,
     *,
     probe_present: bool = False,
-) -> tuple[DataMapProbeSpec | None, str | None]:
+    is_builtin: bool = False,
+    stdio_servers: frozenset[str] = frozenset(),
+    dm_id: str = "",
+) -> DataMapProbeSpec | None:
     if raw_probe is None:
         if probe_present:
             # Explicit `"probe": null` disables default probe synthesis (e.g. aggregate routes).
-            return None, None
+            return None
         if rc_spec is not None:
-            return (
-                DataMapProbeSpec(
-                    target="research_host",
-                    operation=rc_spec.probe_operation or "list",
-                    args=MappingProxyType({"limit": 1}),
-                ),
-                None,
+            op = rc_spec.probe_operation or "list"
+            if op == "list":
+                default_args: dict[str, Any] = {"limit": 1}
+            elif op == "search":
+                default_args = {"query": "NVDA", "limit": 1}
+            else:
+                default_args = {}
+            return DataMapProbeSpec(
+                target="research_host",
+                operation=op,
+                args=MappingProxyType(default_args),
             )
-        return None, None
+        return None
     if not isinstance(raw_probe, Mapping):
-        return None, "data_map.probe must be an object"
+        return _invalid_probe_spec(dm_id, "data_map.probe must be an object")
+
+    raw_unprobed = raw_probe.get("unprobed_reason")
+    if raw_unprobed is not None and not isinstance(raw_unprobed, str):
+        return _invalid_probe_spec(dm_id, "data_map.probe.unprobed_reason must be a string")
+    unprobed_reason = raw_unprobed.strip() if isinstance(raw_unprobed, str) and raw_unprobed.strip() else None
 
     raw_target = raw_probe.get("target")
     if raw_target is None or (isinstance(raw_target, str) and not raw_target.strip()):
         target = "research_host"
-    elif isinstance(raw_target, str) and raw_target.strip().lower() in _VALID_PROBE_TARGETS:
-        target = raw_target.strip().lower()
+    elif isinstance(raw_target, str):
+        cleaned_target = raw_target.strip().lower()
+        if cleaned_target == "research_host":
+            target = "research_host"
+        elif is_builtin and cleaned_target in stdio_servers:
+            target = cleaned_target
+        else:
+            return _invalid_probe_spec(dm_id, f"invalid data_map.probe.target {raw_target!r}")
     else:
-        return None, f"invalid data_map.probe.target {raw_target!r}"
+        return _invalid_probe_spec(dm_id, f"invalid data_map.probe.target {raw_target!r}")
 
-    raw_unprobed = raw_probe.get("unprobed_reason")
-    if raw_unprobed is not None and not isinstance(raw_unprobed, str):
-        return None, "data_map.probe.unprobed_reason must be a string"
-    unprobed_reason = raw_unprobed.strip() if isinstance(raw_unprobed, str) and raw_unprobed.strip() else None
+    if target == "research_host" and rc_spec is None and not unprobed_reason:
+        return _invalid_probe_spec(
+            dm_id,
+            "target 'research_host' requires research_connector or unprobed_reason",
+        )
 
     raw_op = raw_probe.get("operation")
     if raw_op is not None and not isinstance(raw_op, str):
-        return None, "data_map.probe.operation must be a string"
+        return _invalid_probe_spec(dm_id, "data_map.probe.operation must be a string")
     operation = raw_op.strip() if isinstance(raw_op, str) else ""
     if target == "research_host" and not unprobed_reason and not operation:
-        return None, "data_map.probe.operation is required when target == 'research_host' and unprobed_reason is unset"
+        return _invalid_probe_spec(
+            dm_id,
+            "data_map.probe.operation is required when target == 'research_host' and unprobed_reason is unset",
+        )
 
     raw_args = raw_probe.get("args")
     if raw_args is None:
@@ -931,7 +967,7 @@ def _parse_data_map_probe(
     elif isinstance(raw_args, Mapping):
         args_map = MappingProxyType(dict(raw_args))
     else:
-        return None, "data_map.probe.args must be an object"
+        return _invalid_probe_spec(dm_id, "data_map.probe.args must be an object")
 
     raw_window = raw_probe.get("window_days")
     if raw_window is None:
@@ -939,23 +975,36 @@ def _parse_data_map_probe(
     elif isinstance(raw_window, int) and not isinstance(raw_window, bool) and raw_window > 0:
         window_days = raw_window
     else:
-        return None, f"data_map.probe.window_days must be a positive integer, got {raw_window!r}"
+        return _invalid_probe_spec(
+            dm_id,
+            f"data_map.probe.window_days must be a positive integer, got {raw_window!r}",
+        )
 
-    return (
-        DataMapProbeSpec(
-            target=target,
-            operation=operation,
-            args=args_map,
-            window_days=window_days,
-            unprobed_reason=unprobed_reason,
-        ),
-        None,
+    raw_req_non_empty = raw_probe.get("require_non_empty", False)
+    if not isinstance(raw_req_non_empty, bool):
+        return _invalid_probe_spec(dm_id, "data_map.probe.require_non_empty must be a boolean")
+
+    raw_expand = raw_probe.get("expand_when_undated", False)
+    if not isinstance(raw_expand, bool):
+        return _invalid_probe_spec(dm_id, "data_map.probe.expand_when_undated must be a boolean")
+
+    return DataMapProbeSpec(
+        target=target,
+        operation=operation,
+        args=args_map,
+        window_days=window_days,
+        unprobed_reason=unprobed_reason,
+        require_non_empty=raw_req_non_empty,
+        expand_when_undated=raw_expand,
     )
 
 
 def _parse_data_map_entries(
     raw_dm: Any,
     rc_spec: PluginResearchConnectorSpec | None,
+    *,
+    is_builtin: bool = False,
+    stdio_servers: frozenset[str] = frozenset(),
 ) -> tuple[tuple[PluginDataMapEntry, ...], str | None]:
     if raw_dm is None:
         return (), None
@@ -1029,13 +1078,14 @@ def _parse_data_map_entries(
             return (), f"data_map[{dm_id!r}] alt_data_secondary must be a boolean"
         alt_data_secondary = raw_alt_secondary
 
-        probe_spec, probe_err = _parse_data_map_probe(
+        probe_spec = _parse_data_map_probe(
             item.get("probe"),
             rc_spec,
             probe_present=("probe" in item),
+            is_builtin=is_builtin,
+            stdio_servers=stdio_servers,
+            dm_id=dm_id,
         )
-        if probe_err is not None:
-            return (), f"data_map[{dm_id!r}]: {probe_err}"
 
         entries.append(
             PluginDataMapEntry(
@@ -1072,15 +1122,26 @@ def _parse_plugin_declaration(
 
     mcp_names: list[str] = []
     seen_mcp: set[str] = set()
+    stdio_servers: set[str] = set()
     mcp_invalid = False
     if mcp_doc is not None and "mcpServers" in mcp_doc and mcp_doc["mcpServers"] is not None:
         if isinstance(mcp_doc["mcpServers"], Mapping):
-            for srv_key in mcp_doc["mcpServers"]:
+            try:
+                from harness.config.plugins import _TRANSPORTS
+            except ImportError:
+                # Standalone scripts (e.g. research_images.sh) run without harness installed.
+                _TRANSPORTS = {"stdio": "stdio"}
+
+            for srv_key, srv_cfg in mcp_doc["mcpServers"].items():
                 if isinstance(srv_key, str) and srv_key.strip():
                     cleaned = srv_key.strip()
                     if cleaned not in seen_mcp:
                         seen_mcp.add(cleaned)
                         mcp_names.append(cleaned)
+                    if isinstance(srv_cfg, Mapping):
+                        raw_type = srv_cfg.get("type") or "stdio"
+                        if isinstance(raw_type, str) and _TRANSPORTS.get(raw_type) == "stdio":
+                            stdio_servers.add(cleaned.lower())
         else:
             mcp_invalid = True
 
@@ -1283,7 +1344,12 @@ def _parse_plugin_declaration(
     )
 
     # 6. data_map
-    dm_entries, dm_err = _parse_data_map_entries(dalton_ext.get("data_map"), rc_spec)
+    dm_entries, dm_err = _parse_data_map_entries(
+        dalton_ext.get("data_map"),
+        rc_spec,
+        is_builtin=is_builtin,
+        stdio_servers=frozenset(stdio_servers),
+    )
     if dm_err is not None:
         return _invalid(dm_err)
 

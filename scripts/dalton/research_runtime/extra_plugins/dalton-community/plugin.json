@@ -34,7 +34,8 @@
           "order": 150,
           "probe": {
             "operation": "xueqiu",
-            "args": { "operation": "posts", "ticker": "00700", "pages": 1 }
+            "args": { "operation": "posts", "ticker": "00700", "pages": 1 },
+            "require_non_empty": true
           }
         },
         {
@@ -47,7 +48,8 @@
           "order": 160,
           "probe": {
             "operation": "employee",
-            "args": { "operation": "blind", "company": "NVIDIA", "pages": 1 }
+            "args": { "operation": "blind", "company": "NVIDIA", "pages": 1 },
+            "require_non_empty": true
           }
         },
         {
@@ -74,7 +76,8 @@
           "order": 180,
           "probe": {
             "operation": "x_timeline",
-            "args": { "operation": "tweets", "handle": "nvidia", "count": 3 }
+            "args": { "operation": "tweets", "handle": "nvidia", "count": 3 },
+            "require_non_empty": true
           }
         }
       ]

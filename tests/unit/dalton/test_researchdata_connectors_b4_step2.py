@@ -159,10 +159,12 @@ def test_sources_yaml_builder_and_health_probe_routing(
         assert dm_health.resolve_route_probe_target(route_id) == "research_host", (
             f"{route_id} must probe research_host"
         )
-    spec_ae = dm_health.resolve_research_host_probe_call("alphaengine", {"operation": "auth_status"})
-    assert spec_ae is not None and spec_ae[0] == "alphaengine"
-    spec_cnhk = dm_health.resolve_research_host_probe_call("cn-hk", {"operation": "filings"})
-    assert spec_cnhk is not None and spec_cnhk[0] == "cnhk"
+    ae_pair = plugin_idx.get_data_map_entry("alphaengine")
+    assert ae_pair is not None and ae_pair[0].research_connector is not None
+    assert ae_pair[0].research_connector.route_id == "alphaengine"
+    cnhk_pair = plugin_idx.get_data_map_entry("cn-hk")
+    assert cnhk_pair is not None and cnhk_pair[0].research_connector is not None
+    assert cnhk_pair[0].research_connector.route_id == "cnhk"
     md_rendered = dm_builder.render_static_data_map_markdown(team_memory_enabled=False)
     assert "`tmeet`" in md_rendered
     assert "dalton_alphaengine" in md_rendered

@@ -398,10 +398,49 @@ def _capture_health_scenario(
         if route_id == "cnhk" and tool_name == "filings":
             return {"ok": True, "results": []}
         if route_id == "community" and tool_name == "xueqiu":
-            # Omit synthetic `_sources` here so pre-Step-5 baseline records `空结果`.
-            return {"ok": True, "data": {"items": [], "returned": 0}}
+            return {
+                "ok": True,
+                "status": "ok",
+                "route": "xueqiu",
+                "operation": "posts",
+                "data": {"items": [], "returned": 0},
+                "_sources": [
+                    {
+                        "document_id": "community:xueqiu:posts",
+                        "identifier": "community:xueqiu:posts",
+                        "route": "xueqiu",
+                        "source_type": "research_doc",
+                        "identity": "news",
+                        "detail": "community_xueqiu",
+                        "publisher": "xueqiu",
+                        "provider": "dalton_community:xueqiu",
+                        "title": "xueqiu posts",
+                        "private": True,
+                    }
+                ],
+            }
         if route_id == "community" and tool_name == "employee":
-            return {"ok": True, "data": {"reviews": [], "count": 0}}
+            return {
+                "ok": True,
+                "status": "ok",
+                "route": "employee",
+                "operation": "blind",
+                "data": {"reviews": [], "count": 0},
+                "_sources": [
+                    {
+                        "document_id": "community:employee:blind",
+                        "identifier": "community:employee:blind",
+                        "route": "employee",
+                        "source_type": "research_doc",
+                        "identity": "news",
+                        "detail": "community_employee",
+                        "publisher": "employee",
+                        "provider": "dalton_community:employee",
+                        "title": "employee blind",
+                        "private": True,
+                    }
+                ],
+            }
         if route_id == "community" and tool_name == "x_timeline":
             return {
                 "ok": True,
@@ -419,6 +458,7 @@ def _capture_health_scenario(
                 "ok": True,
                 "status": "ok",
                 "as_of": "2026-11-11",
+                "latest_date": "2026-11-11",
                 "stale": True,
                 "stale_days": 9,
                 "warnings": ["BBG export is 9 days stale"],

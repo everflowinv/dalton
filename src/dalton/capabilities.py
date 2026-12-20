@@ -741,6 +741,8 @@ def _serialize_plugin_declarations_for_fingerprint(decls: Iterable[Any]) -> str:
                                 "args": dict(dm.probe.args),
                                 "window_days": dm.probe.window_days,
                                 "unprobed_reason": dm.probe.unprobed_reason,
+                                "require_non_empty": dm.probe.require_non_empty,
+                                "expand_when_undated": dm.probe.expand_when_undated,
                             }
                             if dm.probe is not None
                             else None
