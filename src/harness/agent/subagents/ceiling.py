@@ -168,9 +168,11 @@ def registry_servers(mcp_registry: Any) -> dict[str, Any] | None:
 def left_out_bundles() -> tuple[str, ...]:
     """The plugin bundles of the parts a turn's scope leaves out, whose
     servers and skills the computer carries and the turn does not reach."""
-    return tuple(
-        name for part in left_out() if part.bundles is not None for name in part.bundles()
-    )
+    left = left_out()
+    if not left:
+        return ()
+    from src.dalton.bot_profiles import extra_left_out_bundles  # DALTON-HOOK(bot-profiles)
+    return (*tuple(name for part in left if part.bundles is not None for name in part.bundles()), *extra_left_out_bundles(left))  # DALTON-HOOK(bot-profiles)
 
 
 def turn_reach(

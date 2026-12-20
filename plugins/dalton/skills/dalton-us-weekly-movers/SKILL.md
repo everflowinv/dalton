@@ -6,6 +6,7 @@ report_profile_labels: {us-weekly-movers: {zh-CN: "美股周度异动", en-US: "
 report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
+tool_set: finance
 ---
 
 # 美股周涨跌幅共性周报

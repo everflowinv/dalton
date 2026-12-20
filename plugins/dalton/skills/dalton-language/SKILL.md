@@ -1,6 +1,7 @@
 ---
 name: dalton-language
 description: "正式产物（研报草稿）的语言审查规则：只标问题、不改稿，供 check_language 工具与写稿分析师共用。清理不承载独有信息的招呼、包装语、套话与翻译腔；严格保住事实、数字、术语与判断强度；不打'AI 含量'分。"
+profile_scope: platform
 ---
 
 # Dalton 语言审查（`dalton-language`）

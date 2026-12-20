@@ -647,6 +647,7 @@ report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # AI 应用行业周度监控
@@ -5264,6 +5265,7 @@ report_profile_labels: {ai-chain-daily: {zh-CN: "AI 产业链日报", en-US: "AI
 requires_capabilities: [fund_automations]
 depends_on_skills: [dalton-conventions]
 release: everflow_only
+tool_set: finance
 ---
 
 # AI 产业链日报
@@ -10984,6 +10986,7 @@ config_source_pruning:
   server_flags:
     dalton_sec: sec
   internal_routes: true
+tool_set: finance
 ---
 
 # 公司日常多空跟踪（`dalton-bullbear-tracker`）
@@ -12800,6 +12803,7 @@ report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # 中国消费周报
@@ -15536,6 +15540,7 @@ description: "制作一页公司概览 pptx（业务、财务、股价图与关�
 command: dalton-company-profile
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [company-profile]
+tool_set: finance
 ---
 
 # Company Profile
@@ -16567,6 +16572,7 @@ The build script writes this sheet **last**, once the peer block and the statist
 name: dalton-conventions
 description: "Dalton 投研方法论总纲：规定覆盖阶段问题、六级来源层级与去重、专家合规、模型期间、风险收益、五词结论与中文规范。产出 Dalton 交付物、模型或改知识层前必读，也适用于聊天中解释涨跌、事件或分歧；纯规范读取，轻量快速。"
 supersedes_upstream: [research-conventions]
+profile_scope: platform
 ---
 
 # Dalton 投研方法论
@@ -18857,6 +18863,7 @@ name: dalton-earnings-deep
 description: "财报后并行产出八节深度点评报告与更新后的 Excel 财务模型，逐条对账财报前瞻预测、校准核心论点支柱并更新管理层指引兑现记录。卖方点评与电话会到齐后需要完整复盘季报并滚动模型与认知时使用；属于完整深度研究工作流。"
 command: dalton-earnings-deep
 depends_on_skills: [dalton-conventions, dalton-model, run-workflow]
+tool_set: finance
 ---
 
 # Dalton 财报深度链与八节点评（`dalton-earnings-deep`）
@@ -21965,6 +21972,7 @@ report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # 美国与日本消费周报
@@ -24983,6 +24991,7 @@ description: "将宏观、政策、利率、大宗商品、地缘或行业冲击
 command: dalton-impact-analysis
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [impact-analysis]
+tool_set: finance
 ---
 
 # Impact Analysis
@@ -26844,6 +26853,7 @@ Three things per sector: the metrics a pillar can actually rest on, the warning 
 ---
 name: dalton-language
 description: "正式产物（研报草稿）的语言审查规则：只标问题、不改稿，供 check_language 工具与写稿分析师共用。清理不承载独有信息的招呼、包装语、套话与翻译腔；严格保住事实、数字、术语与判断强度；不打'AI 含量'分。"
+profile_scope: platform
 ---
 
 # Dalton 语言审查（`dalton-language`）
@@ -27075,6 +27085,7 @@ report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # 新能源与中概股周度动态
@@ -28531,6 +28542,7 @@ name: dalton-onboarding
 description: First-time user onboarding interview — collect holdings, markets, style, risk, and answer preferences.
 hidden: true
 gated_upstream_skills: [onboarding]
+profile_scope: platform
 ---
 
 # Dalton Onboarding
@@ -28638,6 +28650,7 @@ Minimal `preference.json` example (include only keys answered):
 ---
 name: dalton-option-put-skew
 description: "评估卖出看跌期权（put）应选 ETF 还是成分股、开盘卖出时点及期权隐含波动率偏度（skew）与隐含相关性，比较权利金溢价、历史回测赔付、买卖价差与执行约束"
+tool_set: finance
 ---
 
 # 卖出看跌期权（put）与偏度（skew）：标的选择、开盘时点和成交验证
@@ -29088,6 +29101,7 @@ description: "对照用户投资画像体检个人持仓组合：诊断集中度
 command: dalton-portfolio-diagnosis
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [portfolio-diagnosis]
+tool_set: finance
 ---
 
 # Portfolio Diagnosis
@@ -29394,6 +29408,7 @@ report_profile_labels: {richard-coverage-weekly: {zh-CN: "重点覆盖周报", e
 reads_owner_watchlist: true
 requires_capabilities: [fund_automations]
 release: everflow_only
+tool_set: finance
 ---
 
 # Richard 覆盖周报（Core 逐家深查 + Watch 异动筛选）
@@ -31677,6 +31692,7 @@ name: dalton-stock-move
 description: "解释某只股票一段时间内的大幅涨跌：先量化分解、读 thesis / debate 并冻结竞争解释，再查一手公告、新闻、同业与卖方，最后查社媒，给出对投资逻辑的含义与五词结论。用户想知道股票为什么涨跌时使用，不要求先有覆盖工作区。"
 command: dalton-stock-move
 depends_on_skills: [dalton-conventions, dalton-model]
+tool_set: finance
 ---
 
 # Dalton 股价异动归因（`dalton-stock-move`）
@@ -31992,6 +32008,7 @@ description: "采集覆盖公司最新一致预期变化、新公告、内部研
 command: dalton-thesis-delta
 depends_on_skills: [dalton-conventions, dalton-model]
 supersedes_upstream: [thesis-tracker, morning-note]
+tool_set: finance
 ---
 
 # Dalton 每日 Thesis 增量跟踪（`dalton-thesis-delta`）
@@ -34148,19 +34165,20 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 --- FILE: dalton-transcript-polish/SKILL.md ---
 ---
 name: dalton-transcript-polish
-description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区并由 ingest_research 分流入库。"
+description: "录音转写、逐字稿纪要整理与入库：主代理调用 Seed-ASR 转写音频，按句对句原则保真整理纪要、核对数字量级与专名，交付工作区，入库工具可用时按说话人分流入库。"
 command: transcribe
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [transcription]
 visible_with_capabilities: [transcription]
+profile_scope: platform
 ---
 
 Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
-Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/skills/dalton-agenda/SKILL.md.
+公司工作区投研上下文（对应技能在本轮可用时加载）：.agents/skills/dalton-knowledge/SKILL.md + .agents/skills/dalton-agenda/SKILL.md。
 
 # 录音转写与纪要整理（`dalton-transcript-polish`）
 
-将工作区音频（通过 `prepare_transcription` + `dalton_asr.py`）或用户提供的原始逐字稿整理成保真投研纪要，默认交付到工作区，并按说话人分流入库。
+将工作区音频（通过 `prepare_transcription` + `dalton_asr.py`）或用户提供的原始逐字稿整理成保真纪要，默认交付到工作区；`ingest_research` 在本轮可用时按说话人分流入库。
 
 ## 参考文件（按条件加载，不要一次全读）
 
@@ -34169,7 +34187,7 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 | 开始整理正文前（必读） | `references/transcript-editing.md` — 可删/需保留/不能新增、句对句原则、跨段说话人、英译中、长文分块 |
 | 正文含金额、比例、日期或数量 | `references/numeric-integrity.md` — 数字账本、中英量级换算、双语交叉核对、数字审计脚本 |
 | 正文含公司名、人名、产品、论文或可疑术语 | `references/verification-protocol.md` — 搜索顺序、来源优先级、置信度分级、校正说明表 |
-| ASR 转写、飞书写入或 `ingest_research` 入库遇边界问题 | `references/pipeline-lessons.md` — 管线参数、分段说话人、飞书分段追加与入库分流细则 |
+| ASR 转写、飞书写入或 `ingest_research`（本轮可用时）入库遇边界问题 | `references/pipeline-lessons.md` — 管线参数、分段说话人、飞书分段追加与入库分流细则 |
 
 ---
 
@@ -34234,7 +34252,7 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 
 #### Step 2：四阶段纪要整理
 
-以深耕科技、消费、制造与金融行业的高级股票分析师视角执行：
+按专业、克制、保真的纪要整理标准执行（投研会议按对应行业视角整理）：
 
 - **阶段一 · 通读**：识别参与方身份、会议背景与讨论主题。超过 20,000 字的长稿分块前先建说话人映射表、术语标准写法表、时间线和待核专名清单（见 `references/transcript-editing.md` 第 6 节）。
 - **阶段二 · 精细化调整**：
@@ -34312,14 +34330,14 @@ Company workspace context: .agents/skills/dalton-knowledge/SKILL.md + .agents/sk
 - **默认交付到工作区**：
   - 音频转写任务：保留 `transcriptions/<job_id>/transcript.txt` 与 `raw_response.json` 不覆盖，将成稿写入 `transcriptions/<job_id>/polished_transcript.md`。
   - 非音频文字输入：按 `dalton-conventions` 交付物位置规则，写入工作区 `published/<YYYY-MM-DD>-<slug>-transcript.md`。
-  - 在回复中给出**工作区成稿路径**与**待核项清单**（姓名/数字/单位/术语，无则写"无"），并询问是否确认入库（工作区开启自动入库时见 Step 4）。
+  - 在回复中给出**工作区成稿路径**与**待核项清单**（姓名/数字/单位/术语，无则写"无"）；当 `ingest_research` 在本轮可用时，再询问是否确认入库（工作区开启自动入库时见 Step 4）。
 - **仅当用户在本次对话中明确要求写飞书时**：
   - 调用 `feishu_create_doc(title="{公司名} — {会议类型} ({日期})", markdown=...)` 创建文档；若为双语长文（超过约 15,000 字符），先用 `feishu_create_doc` 写入中文主体（至校正说明结束），再在 `---` 分隔线处用 `feishu_append(token=<feishu_create_doc 返回的文档 token 或链接>, markdown=...)` 追加 `## 英文校订稿`。
   - **不调用任何改权限脚本**（新建飞书文档只做新建与追加，文档权限由服务端自动处理）。
 
-#### Step 4：入库（`ingest_research`）
+#### Step 4：入库（仅当 `ingest_research` 在本轮可用时执行）
 
-使用 `ingest_research` 按"谁在说"分流入库（细则见 `references/pipeline-lessons.md`）：
+当 `ingest_research` 在本轮工具中可用时，按"谁在说"分流入库（细则见 `references/pipeline-lessons.md`）：
 
 - **卖方观点（`speaker="sell_side"`）**：发言主体是券商分析师、策略师或销售自己的观点时，传 `speaker="sell_side"`、`institution="{机构}"`、`title="{标题}"`、`kind="卖方电话会"`（可选 `analyst`、`doc_date`、`tickers`）与 `file_path`（或 `content`）。
 - **专家会 / 公司会（`speaker="expert_or_company"`）**：外部专家访谈、公司管理层交流、NDR、Fireside Chat、买方交流等，传 `speaker="expert_or_company"`、`target_type`（`"company"` 或 `"sector"`）、`target`（大写 ticker / 英文品牌名，禁纯数字代码；若返回 `needs_alias` 则改用英文目录名并通过 `aliases` 传入原中文名与代码）、`content_type`、`date` 与 `file_path`（或 `content`）。
@@ -34688,6 +34706,7 @@ report_profile_labels: {us-weekly-movers: {zh-CN: "美股周度异动", en-US: "
 report_radar: industry_weekly
 depends_on_skills: [dalton-conventions]
 requires_capabilities: [fund_automations]
+tool_set: finance
 ---
 
 # 美股周涨跌幅共性周报
@@ -35224,6 +35243,7 @@ name: dalton-weekly-review
 description: "在 Home 对全覆盖名单做周度异动筛选及盈利修正与估值归因，对核心覆盖逐家五源深挖、观察名单按命中定向检索，汇总一周观点变化与投资建议。用于每周复盘全组合覆盖标的的边际变化与投资机会；属于跨公司多支线深度工作流，耗时较长。"
 command: weekly-review
 depends_on_skills: [dalton-conventions, run-workflow, dalton-model]
+tool_set: finance
 ---
 
 # Dalton 覆盖周报与周会启动器（`dalton-weekly-review`）

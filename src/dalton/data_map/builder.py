@@ -25,7 +25,7 @@ import yaml
 
 from harness.agent import parts as harness_parts
 from harness.config import plugins as harness_plugins
-from src.dalton.bot_profiles import is_tool_word_on
+from src.dalton.bot_profiles import is_profile_scope_active, is_tool_word_on
 from src.dalton.capabilities import (
     CapabilityId,
     effective_capabilities,
@@ -230,16 +230,48 @@ def _has_words_off() -> bool:
     return ceiling is not None and bool(ceiling.words_off)
 
 
+def _left_out_bundle_servers() -> frozenset[str]:
+    if not harness_parts.left_out():
+        return frozenset()
+    from harness.agent.subagents.ceiling import left_out_bundles
+
+    bundles = left_out_bundles()
+    return harness_plugins.bundle_servers(bundles) if bundles else frozenset()
+
+
+def _has_turn_filters() -> bool:
+    return (
+        _has_words_off()
+        or bool(harness_parts.left_out())
+        or not is_profile_scope_active("finance")
+    )
+
+
 def _item_allowed_by_ceiling(item: Mapping[str, Any]) -> bool:
     raw = item.get("tool_word")
     word = raw.strip() if isinstance(raw, str) else ""
+    if word == "market_data" and not is_profile_scope_active("finance"):
+        return False
     return not word or is_tool_word_on(word)
 
 
-def _route_allowed_by_ceiling(server_name: str = "") -> bool:
+def _route_allowed_by_ceiling(
+    server_name: str = "",
+    *,
+    decl: Any = None,
+    unreachable_servers: frozenset[str] | None = None,
+) -> bool:
+    if decl is not None and getattr(decl, "profile_scope", None):
+        if not is_profile_scope_active(decl.profile_scope):
+            return False
     if not server_name:
         return True
+    blocked = _left_out_bundle_servers() if unreachable_servers is None else unreachable_servers
+    if server_name in blocked:
+        return False
     word = harness_plugins.server_tool_words().get(server_name)
+    if word == "market_data" and not is_profile_scope_active("finance"):
+        return False
     return word is None or is_tool_word_on(word)
 
 
@@ -255,13 +287,15 @@ def _strip_execute_code_clauses(text: str) -> str:
 
 
 def _apply_tool_ceiling_filter(markdown: str) -> str:
-    """Filter a rendered/cached data map by the active turn's ToolCeiling."""
-    if not _has_words_off():
+    """Filter a rendered/cached data map by the active turn's reachability and ToolCeiling."""
+    if not _has_turn_filters():
         return markdown
     if not markdown or not markdown.strip():
         return ""
 
     code_on = is_tool_word_on("code")
+    unreachable_servers = _left_out_bundle_servers()
+    finance_active = is_profile_scope_active("finance")
 
     from src.dalton.plugin_loader import load_plugin_index
 
@@ -348,7 +382,11 @@ def _apply_tool_ceiling_filter(markdown: str) -> str:
                 pair = idx.get_data_map_entry(rid)
                 decl = pair[0] if pair is not None else None
                 server_name = _entry_server_name(decl) if decl is not None else ""
-                if not _route_allowed_by_ceiling(server_name):
+                if not _route_allowed_by_ceiling(
+                    server_name,
+                    decl=decl,
+                    unreachable_servers=unreachable_servers,
+                ):
                     continue
             sec2_lines.append(line)
         else:
@@ -360,10 +398,11 @@ def _apply_tool_ceiling_filter(markdown: str) -> str:
                 if item is not None:
                     if not _item_allowed_by_ceiling(item):
                         continue
-                    # Only narrow: the warmed line already honours the caller's
-                    # excluded sources, so recompute nothing while code is on.
-                    if "note_template" in item and not code_on:
-                        line = f"- {title}:{str(item.get('fallback_note') or '').strip()}"
+                    # Recompute alt-data secondary list when code is off or turn reachability narrowed.
+                    if "note_template" in item and (
+                        not code_on or unreachable_servers or not finance_active
+                    ):
+                        line = f"- {title}:{_resolve_unavailable_source_note(item, effective_capabilities(), index=idx, unreachable_servers=unreachable_servers)}"
             sec3_lines.append(line)
 
     has_sec1_entries = any(ln.startswith("- ") for ln in sec1_lines)
@@ -398,6 +437,7 @@ def _resolve_unavailable_source_note(
     *,
     excluded_sources: frozenset[str] = frozenset(),
     index: Any = None,
+    unreachable_servers: frozenset[str] | None = None,
 ) -> str:
     """Resolve an ``unavailable_sources`` note from plugin declarations and access filters."""
     if "note_template" in item:
@@ -407,6 +447,7 @@ def _resolve_unavailable_source_note(
         from src.dalton.profile import is_core_profile
 
         idx = load_plugin_index() if index is None else index
+        blocked = _left_out_bundle_servers() if unreachable_servers is None else unreachable_servers
         core_profile = is_core_profile()
         enabled_source_ids = sorted(
             dm.id
@@ -416,7 +457,11 @@ def _resolve_unavailable_source_note(
             and not (core_profile and dm.core_section2 is False)
             and not _is_route_excluded(dm.id, excluded_sources, index=idx)
             and is_research_source_enabled(dm.id, capabilities=active_caps, index=idx)
-            and _route_allowed_by_ceiling(_entry_server_name(_decl))
+            and _route_allowed_by_ceiling(
+                _entry_server_name(_decl),
+                decl=_decl,
+                unreachable_servers=blocked,
+            )
         )
         if enabled_source_ids:
             template = str(item.get("note_template") or "").strip()
@@ -469,6 +514,7 @@ def merge_catalog_routes(
     )
     from src.dalton.capabilities import extra_data_map_specs
 
+    unreachable_servers = _left_out_bundle_servers()
     extra_dm_entries = [
         (decl, dm)
         for decl in extra_data_map_specs(capabilities=active_caps)
@@ -477,7 +523,11 @@ def merge_catalog_routes(
         and not _hidden_in_core(dm)
         and not _is_route_excluded(dm.id, excluded, index=idx)
         and _route_enabled(dm.id)
-        and _route_allowed_by_ceiling(_entry_server_name(decl))
+        and _route_allowed_by_ceiling(
+            _entry_server_name(decl),
+            decl=decl,
+            unreachable_servers=unreachable_servers,
+        )
     ]
 
     merged: list[dict[str, Any]] = []
@@ -519,7 +569,11 @@ def merge_catalog_routes(
             decl, dm = pair
             if _hidden_in_core(dm):
                 continue
-            if not _route_allowed_by_ceiling(_entry_server_name(decl)):
+            if not _route_allowed_by_ceiling(
+                _entry_server_name(decl),
+                decl=decl,
+                unreachable_servers=unreachable_servers,
+            ):
                 continue
             seen_ids.add(route_id)
             if route_id == "all":
@@ -547,7 +601,11 @@ def merge_catalog_routes(
                 or _is_route_excluded(rid, excluded, index=idx)
                 or _hidden_in_core(dm)
                 or not _route_enabled(rid)
-                or not _route_allowed_by_ceiling(_entry_server_name(decl))
+                or not _route_allowed_by_ceiling(
+                    _entry_server_name(decl),
+                    decl=decl,
+                    unreachable_servers=unreachable_servers,
+                )
             ):
                 continue
             seen_ids.add(rid)
@@ -977,7 +1035,7 @@ async def get_or_build_data_map_markdown(
         )
         cached = await asyncio.wait_for(read_coro, timeout=timeout_s)
         if cached and cached.get("rendered_markdown"):
-            ceiling_filtered = _has_words_off()
+            ceiling_filtered = _has_turn_filters()
             raw_payload = cached.get("payload")
             has_payload = isinstance(raw_payload, Mapping) and bool(raw_payload)
             if excluded or (ceiling_filtered and has_payload):
@@ -1065,6 +1123,13 @@ def _configured_x_search_enabled() -> bool:
     return value if isinstance(value, bool) else False
 
 
+def filter_prompt_data_map(dm: str, *, team_memory_enabled: bool | None) -> str:
+    """Apply team-memory (skipped when ``None``) and turn reachability/tool-ceiling filters."""
+    if team_memory_enabled is not None:
+        dm = _apply_team_memory_filter(dm, team_memory_enabled)
+    return _apply_tool_ceiling_filter(dm)
+
+
 def resolve_prompt_data_map(*, team_memory_enabled: bool | None = None) -> str:
     """Return the current turn's pre-warmed data map, or the static `未体检` fallback if unset.
 
@@ -1075,12 +1140,7 @@ def resolve_prompt_data_map(*, team_memory_enabled: bool | None = None) -> str:
     if current == "":
         return ""
     if current and current.strip():
-        md = (
-            _apply_team_memory_filter(current, team_memory_enabled)
-            if team_memory_enabled is not None
-            else current
-        )
-        return _apply_tool_ceiling_filter(md)
+        return filter_prompt_data_map(current, team_memory_enabled=team_memory_enabled)
     if team_memory_enabled is None:
         effective = has_capability(CapabilityId.CONVERSATION_ARCHIVE)
     else:

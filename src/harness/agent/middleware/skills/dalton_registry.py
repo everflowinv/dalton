@@ -16,6 +16,8 @@ import time. Fields this module reads besides ``description``:
 - ``gated_upstream_skills``: upstream skills gated with ``UPSTREAM_RESEARCH_SKILLS``.
 - ``visible_with_capabilities``: the skill is hidden unless one of these
   capabilities is on.
+- ``profile_scope``: ``"finance"`` (default) or ``"platform"``; skills outside
+  the active turn scope are withheld in ``turn_skill_registry()``.
 A deployment plugin may change a skill for one profile with a
 ``plugins/<plugin>/skill_overrides.yaml`` file (``profile: <profile>`` plus
 ``skills: {<skill>: {...}}``), applied while ``src.dalton.profile`` resolves to
@@ -40,6 +42,7 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+from src.dalton.bot_profiles import normalize_profile_scope
 from src.dalton.capabilities import (
     CORE_CAPABILITY,
     CapabilityId,
@@ -288,6 +291,34 @@ DALTON_SKILL_CAPABILITY_MAP: Mapping[
         for name, meta in _DECLARED.items()
     }
 )
+
+DALTON_SKILL_PROFILE_SCOPES: Mapping[str, str] = MappingProxyType(
+    {
+        name: normalize_profile_scope(
+            meta.get("profile_scope"),
+            f"Dalton SKILL.md for '{name}'",
+        )
+        for name, meta in _DECLARED.items()
+    }
+)
+
+
+def withheld_dalton_skills_for_turn() -> frozenset[str]:
+    """Return built-in Dalton skill names whose ``profile_scope`` is inactive for this turn."""
+    from harness.agent.parts import left_out
+
+    if not left_out():
+        return frozenset()
+    from src.dalton.bot_profiles import is_profile_scope_active
+
+    active_scopes: dict[str, bool] = {}
+    out: set[str] = set()
+    for name, scope in DALTON_SKILL_PROFILE_SCOPES.items():
+        if scope not in active_scopes:
+            active_scopes[scope] = is_profile_scope_active(scope)
+        if not active_scopes[scope]:
+            out.add(name)
+    return frozenset(out)
 
 
 def is_dalton_skill_enabled(

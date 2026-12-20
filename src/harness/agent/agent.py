@@ -1445,6 +1445,7 @@ class AgentBuilder:
                 workspace_owner_id=workspace_owner_id,
             ),
             mcp_registry=skill_assembly_mcp_registry,  # DALTON-HOOK(standalone-core)
+            tool_ceiling=tool_ceiling,  # DALTON-HOOK(bot-profiles)
         )
         conversation_search_available = any(
             getattr(t, "name", None) == "conversation_search" for t in dalton_tools

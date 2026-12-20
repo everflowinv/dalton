@@ -4,6 +4,7 @@ description: "采集覆盖公司最新一致预期变化、新公告、内部研
 command: dalton-thesis-delta
 depends_on_skills: [dalton-conventions, dalton-model]
 supersedes_upstream: [thesis-tracker, morning-note]
+tool_set: finance
 ---
 
 # Dalton 每日 Thesis 增量跟踪（`dalton-thesis-delta`）

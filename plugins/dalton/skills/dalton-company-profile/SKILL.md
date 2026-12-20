@@ -4,6 +4,7 @@ description: "制作一页公司概览 pptx（业务、财务、股价图与关�
 command: dalton-company-profile
 depends_on_skills: [dalton-conventions]
 supersedes_upstream: [company-profile]
+tool_set: finance
 ---
 
 # Company Profile

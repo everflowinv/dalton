@@ -6,6 +6,7 @@ report_profile_labels: {ai-chain-daily: {zh-CN: "AI 产业链日报", en-US: "AI
 requires_capabilities: [fund_automations]
 depends_on_skills: [dalton-conventions]
 release: everflow_only
+tool_set: finance
 ---
 
 # AI 产业链日报

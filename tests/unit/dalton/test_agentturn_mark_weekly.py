@@ -348,7 +348,7 @@ def test_frontmatter_registry_and_profile() -> None:
     assert text.startswith("---\n")
     end = text.find("\n---\n", 4)
     meta = yaml.safe_load(text[4:end])
-    assert set(meta) == {"name", "description", "report_profiles", "report_profile_labels", "report_radar", "depends_on_skills", "requires_capabilities", "release"}
+    assert set(meta) == {"name", "description", "report_profiles", "report_profile_labels", "report_radar", "depends_on_skills", "requires_capabilities", "release", "tool_set"}
     assert meta["name"] == SKILL_NAME
     description = meta["description"].strip()
     assert description == read_skill_description(SKILL_NAME)

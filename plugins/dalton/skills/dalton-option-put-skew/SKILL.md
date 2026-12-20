@@ -1,6 +1,7 @@
 ---
 name: dalton-option-put-skew
 description: "评估卖出看跌期权（put）应选 ETF 还是成分股、开盘卖出时点及期权隐含波动率偏度（skew）与隐含相关性，比较权利金溢价、历史回测赔付、买卖价差与执行约束"
+tool_set: finance
 ---
 
 # 卖出看跌期权（put）与偏度（skew）：标的选择、开盘时点和成交验证

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from langchain_core.tools import BaseTool
 
+from src.dalton.bot_profiles import ProfileScope as ToolProfileScope
 from src.dalton.capabilities import (
     CORE_CAPABILITY,
     CapabilityId,
@@ -26,7 +27,7 @@ from src.dalton.tools.watchlist_tools import build_watchlist_tools
 logger = logging.getLogger(__name__)
 
 _PERSONAL_WATCHLIST_TOOL_IDS: frozenset[str] = frozenset(
-    {"coverage_tools_cos", "watchlist_tools"}
+    {"coverage_tools_cos", "watchlist_query_tools", "watchlist_tools"}
 )
 
 ToolRole = Literal["analyst", "chief_of_staff"]
@@ -65,6 +66,8 @@ class DaltonToolRegistration:
     swallow_errors: bool = True
     automation_only: bool = False
     pass_mcp_registry: bool = False
+    profile_scope: ToolProfileScope = "finance"
+    tool_word: str | None = None
 
 
 # Canonical ordered registry of every Dalton tool factory under `src/dalton/tools/`.
@@ -83,6 +86,7 @@ _DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
         min_tier="non_external",
         capability=CapabilityId.CHANNEL_GATEWAY,
         description="飞书/Discord 个人与群推送通知设置",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="automation_report_tools",
@@ -94,6 +98,7 @@ _DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
         capability=CapabilityId.FUND_AUTOMATIONS,
         description="内部定时简报卡片/文本提交与状态查询",
         automation_only=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="report_delivery_tools",
@@ -104,6 +109,7 @@ _DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
         min_tier="non_external",
         capability=CapabilityId.FUND_AUTOMATIONS,
         description="内部定时简报发送对象（report_profile）自助配置",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="card_push_tools",
@@ -114,6 +120,7 @@ _DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
         min_tier="non_external",
         capability=CapabilityId.CHANNEL_GATEWAY,
         description="对话里把卡片推送到群或本人私信（每次弹确认卡；没有已启用的卡片发送器时不出现）",
+        profile_scope="platform",
     ),
 )
 
@@ -135,6 +142,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CapabilityId.FEISHU_DOCS,
         description="飞书文档与知识空间读写",
         kwarg_mode="filesystem",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="issue_tools",
@@ -145,6 +153,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         min_tier="any",
         capability=CapabilityId.PROBLEM_REPORTS,
         description="内部运行问题工单上报工具（report_issue）",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="thread_model_tools",
@@ -155,6 +164,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         min_tier="any",
         capability=CORE_CAPABILITY,
         description="核心：当前线程模型切换",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="monitor_tools",
@@ -167,6 +177,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：工作区交互式监控面板发布与更新",
         kwarg_mode="allow_home",
         setting_gate="artifact_publishing",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="calendar_tools",
@@ -181,21 +192,35 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
             CapabilityId.FEISHU_CALENDAR,
         ),
         description="个人日历：查看 Google 日历与飞书日历，并在本人确认后新建、修改或删除日程（按已启用能力门控）",
+        profile_scope="platform",
+    ),
+    DaltonToolRegistration(
+        id="watchlist_query_tools",
+        module="src.dalton.tools.watchlist_tools",
+        builder_name="build_watchlist_tools",
+        tool_names=("watchlist_query_metrics",),
+        roles=_ALL_ROLES,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：本人私有会话关注列表指标查询",
+        swallow_errors=False,
+        profile_scope="finance",
+        tool_word="market_data",
     ),
     DaltonToolRegistration(
         id="watchlist_tools",
         module="src.dalton.tools.watchlist_tools",
         builder_name="build_watchlist_tools",
         tool_names=(
-            "watchlist_query_metrics",
             "watchlist_manage_columns",
             "watchlist_apply_table_state",
         ),
         roles=_ALL_ROLES,
         min_tier="any",
         capability=CORE_CAPABILITY,
-        description="核心：本人私有会话关注列表指标查询、自定义指标列与表头预设管理以及表格状态指令",
+        description="核心：本人私有会话关注列表自定义指标列与表头预设管理以及表格状态指令",
         swallow_errors=False,
+        profile_scope="finance",
     ),
     # --- Chief of Staff role tools ---
     DaltonToolRegistration(
@@ -208,6 +233,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CORE_CAPABILITY,
         description="核心：公司与行业投研知识层读写",
         kwarg_mode="role_and_fs",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="director_tools_cos",
@@ -222,16 +248,53 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
             "dalton_watch_event",
             "dalton_resolve_signals",
             "dalton_publish_earnings_calendar",
-            "dalton_schedule_automation",
-            "dalton_coverage_tracking",
-            "dalton_system_jobs",
         ),
         roles=_COS_ONLY,
         min_tier="any",
         capability=CORE_CAPABILITY,
-        description="核心：研究总监看板、覆盖单元、追踪与系统任务工具",
+        description="核心：研究总监看板与覆盖单元工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
+        profile_scope="finance",
+    ),
+    DaltonToolRegistration(
+        id="director_schedule_automation_cos",
+        module="src.dalton.tools.director_tools",
+        builder_name="build_director_tools",
+        tool_names=("dalton_schedule_automation",),
+        roles=_COS_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：研究总监自动化调度工具",
+        kwarg_mode="role_and_fs",
+        swallow_errors=False,
+        profile_scope="platform",
+    ),
+    DaltonToolRegistration(
+        id="director_coverage_tracking_cos",
+        module="src.dalton.tools.director_tools",
+        builder_name="build_director_tools",
+        tool_names=("dalton_coverage_tracking",),
+        roles=_COS_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：研究总监覆盖追踪工具",
+        kwarg_mode="role_and_fs",
+        swallow_errors=False,
+        profile_scope="finance",
+    ),
+    DaltonToolRegistration(
+        id="director_system_jobs_cos",
+        module="src.dalton.tools.director_tools",
+        builder_name="build_director_tools",
+        tool_names=("dalton_system_jobs",),
+        roles=_COS_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：研究总监系统任务工具",
+        kwarg_mode="role_and_fs",
+        swallow_errors=False,
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="coverage_tools_cos",
@@ -244,6 +307,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：用户覆盖标的名单管理",
         kwarg_mode="role",
         swallow_errors=False,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="mandate_tools_cos",
@@ -256,6 +320,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：赔率门槛查看与确认卡修改（管理员改团队一套，外部成员改自己的一套）",
         kwarg_mode="role",
         swallow_errors=False,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="company_task_tools_cos",
@@ -266,6 +331,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         min_tier="non_external",
         capability=CORE_CAPABILITY,
         description="核心：公司公共 Agent 定时任务查看与管理员确认后管理",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="conversation_tools_cos",
@@ -277,6 +343,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CapabilityId.CONVERSATION_ARCHIVE,
         description="历史团队对话归档检索",
         kwarg_mode="role",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="language_tools_cos",
@@ -288,6 +355,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CORE_CAPABILITY,
         description="核心：研究文稿语言审校",
         kwarg_mode="filesystem",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="check_done_tools_cos",
@@ -300,6 +368,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：研究总监工作流闭环检查",
         kwarg_mode="fs_and_cos_role",
         pass_mcp_registry=True,
+        profile_scope="finance",
     ),
     # --- Analyst role tools ---
     DaltonToolRegistration(
@@ -311,6 +380,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         min_tier="any",
         capability=CapabilityId.COLLEAGUE_SHARING,
         description="工作区分析师跨工作区读取与向当前工作区服务端复制",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="knowledge_tools_analyst",
@@ -322,6 +392,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CORE_CAPABILITY,
         description="核心：公司与行业投研知识层读写",
         kwarg_mode="role_and_fs",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="check_done_tools_analyst",
@@ -334,17 +405,43 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="核心：分析师工作流闭环检查",
         kwarg_mode="filesystem",
         pass_mcp_registry=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="publish_tools_analyst",
         module="src.dalton.tools.publish_tools",
         builder_name="create_publish_tools",
-        tool_names=("check_draft", "check_language", "publish_report"),
+        tool_names=("check_draft",),
         roles=_ANALYST_ONLY,
         min_tier="any",
         capability=CORE_CAPABILITY,
-        description="核心：研报数字核验、语言审校与正式发布",
+        description="核心：研报数字核验",
         kwarg_mode="filesystem",
+        profile_scope="finance",
+    ),
+    DaltonToolRegistration(
+        id="language_tools_analyst",
+        module="src.dalton.tools.publish_tools",
+        builder_name="create_publish_tools",
+        tool_names=("check_language",),
+        roles=_ANALYST_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：文稿语言审校",
+        kwarg_mode="filesystem",
+        profile_scope="platform",
+    ),
+    DaltonToolRegistration(
+        id="publish_report_tools_analyst",
+        module="src.dalton.tools.publish_tools",
+        builder_name="create_publish_tools",
+        tool_names=("publish_report",),
+        roles=_ANALYST_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：研报正式发布",
+        kwarg_mode="filesystem",
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="model_audit_tools_analyst",
@@ -356,22 +453,46 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CORE_CAPABILITY,
         description="核心：财务模型历史实际值与累计拆单季服务端数字核验",
         kwarg_mode="filesystem",
+        profile_scope="finance",
+    ),
+    DaltonToolRegistration(
+        id="director_schedule_automation_analyst",
+        module="src.dalton.tools.director_tools",
+        builder_name="build_director_tools",
+        tool_names=("dalton_schedule_automation",),
+        roles=_ANALYST_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：分析师自动化调度工具",
+        kwarg_mode="role_and_fs",
+        swallow_errors=False,
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="director_tools_analyst",
         module="src.dalton.tools.director_tools",
         builder_name="build_director_tools",
-        tool_names=(
-            "dalton_schedule_automation",
-            "dalton_coverage_tracking",
-            "dalton_system_jobs",
-        ),
+        tool_names=("dalton_coverage_tracking",),
         roles=_ANALYST_ONLY,
         min_tier="any",
         capability=CORE_CAPABILITY,
-        description="核心：分析师自动化调度、覆盖追踪与系统任务工具",
+        description="核心：分析师覆盖追踪工具",
         kwarg_mode="role_and_fs",
         swallow_errors=False,
+        profile_scope="finance",
+    ),
+    DaltonToolRegistration(
+        id="director_system_jobs_analyst",
+        module="src.dalton.tools.director_tools",
+        builder_name="build_director_tools",
+        tool_names=("dalton_system_jobs",),
+        roles=_ANALYST_ONLY,
+        min_tier="any",
+        capability=CORE_CAPABILITY,
+        description="核心：分析师系统任务工具",
+        kwarg_mode="role_and_fs",
+        swallow_errors=False,
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="conversation_tools_analyst",
@@ -383,6 +504,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=CapabilityId.CONVERSATION_ARCHIVE,
         description="历史团队对话归档检索",
         kwarg_mode="role",
+        profile_scope="platform",
     ),
     # --- Bridge-backed ingest & transcription tools (both roles) ---
     DaltonToolRegistration(
@@ -396,6 +518,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="内部公司资料库（Wiki）入库",
         kwarg_mode="fs_and_allow_home",
         single_tool=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="ingest_sales_note_tool",
@@ -408,6 +531,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="销售笔记入库",
         kwarg_mode="fs_and_allow_home",
         single_tool=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="ingest_research_tool",
@@ -420,6 +544,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         description="研究资料统一入库路由（Wiki / 销售笔记）",
         kwarg_mode="fs_and_allow_home",
         single_tool=True,
+        profile_scope="finance",
     ),
     DaltonToolRegistration(
         id="workspace_auto_ingest_tool",
@@ -445,6 +570,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         kwarg_mode="fs_and_allow_home",
         single_tool=True,
         setting_gate="transcription",
+        profile_scope="platform",
     ),
     DaltonToolRegistration(
         id="mail_tools",
@@ -459,6 +585,7 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
             CapabilityId.GOOGLE_GMAIL,
         ),
         description="个人邮箱只读查询（飞书邮箱与 Gmail，按已启用能力门控）",
+        profile_scope="platform",
     ),
 )
 
@@ -560,7 +687,8 @@ def _invoke_tool_builder(
 
     if entry.single_tool:
         return [built]
-    return list(built)
+    allowed = set(entry.tool_names)
+    return [t for t in built if getattr(t, "name", None) in allowed]
 
 
 def build_dalton_tools(
@@ -572,6 +700,7 @@ def build_dalton_tools(
     allow_personal_watchlist: bool = True,
     is_automation_turn: bool = False,
     mcp_registry: Any | None = None,
+    tool_ceiling: Any = None,
 ) -> list[BaseTool]:
     """Return role- and capability-appropriate Dalton tools for the main agent (`DALTON-HOOK(dalton-tools)`).
 
@@ -586,6 +715,7 @@ def build_dalton_tools(
     """
     _ = team_memory_enabled
     from src.dalton.access_tiers import is_internal_tier
+    from src.dalton.bot_profiles import is_profile_scope_active, is_tool_word_on
     from src.dalton.services.transcriptions import is_transcription_enabled
     from src.dalton.settings import is_artifact_publishing_enabled
 
@@ -603,6 +733,10 @@ def build_dalton_tools(
         if entry.automation_only and not is_automation_turn:
             continue
         if active_role not in entry.roles:
+            continue
+        if not is_profile_scope_active(entry.profile_scope):
+            continue
+        if entry.tool_word is not None and not is_tool_word_on(entry.tool_word, tool_ceiling):
             continue
         if entry.id in _PERSONAL_WATCHLIST_TOOL_IDS and not allow_personal_watchlist:
             continue
@@ -736,6 +870,7 @@ __all__ = [
     "DALTON_TOOL_REGISTRY",
     "DaltonToolRegistration",
     "ToolMinTier",
+    "ToolProfileScope",
     "build_coverage_tools",
     "build_dalton_tools",
     "build_director_tools",

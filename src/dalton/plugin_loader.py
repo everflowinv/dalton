@@ -634,6 +634,7 @@ class PluginDeclaration:
     image_source_id: str = ""
     mcp_gateway: PluginMcpGatewaySpec | None = None
     bot_presets: tuple[Mapping[str, Any], ...] = ()
+    profile_scope: str | None = None
     invalid_reason: str | None = None
     conflict_reason: str | None = None
 
@@ -1402,6 +1403,18 @@ def _parse_plugin_declaration(
                     continue
                 bot_presets.append(MappingProxyType(dict(raw_entry)))
 
+    # 10. profile_scope (optional; MCP-bearing Dalton plugins default to "finance")
+    raw_profile_scope = dalton_ext.get("profile_scope")
+    if raw_profile_scope is None:
+        profile_scope = "finance" if mcp_names else None
+    else:
+        from src.dalton.bot_profiles import normalize_profile_scope
+
+        try:
+            profile_scope = normalize_profile_scope(raw_profile_scope, f"plugin {plugin_name!r}")
+        except ValueError as exc:
+            return _invalid(str(exc))
+
     return PluginDeclaration(
         plugin_name=plugin_name,
         dir_name=dir_name,
@@ -1423,6 +1436,7 @@ def _parse_plugin_declaration(
         image_source_id=image_source_id,
         mcp_gateway=gw_spec,
         bot_presets=tuple(bot_presets),
+        profile_scope=profile_scope,
         conflict_reason=conflict_reason,
     )
 

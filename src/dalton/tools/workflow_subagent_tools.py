@@ -32,6 +32,7 @@ def general_purpose_tool_attacher(
 
     extra_gp_tools: list[Any] = []
     try:
+        from src.dalton.bot_profiles import is_profile_scope_active
         from src.dalton.tools.publish_tools import create_publish_tools
 
         check_language = next(
@@ -41,14 +42,15 @@ def general_purpose_tool_attacher(
         )
         extra_gp_tools.append(check_language)
 
-        from src.dalton.tools.model_audit_tools import create_model_audit_tools
+        if is_profile_scope_active("finance"):
+            from src.dalton.tools.model_audit_tools import create_model_audit_tools
 
-        check_model_numbers = next(
-            tool
-            for tool in create_model_audit_tools(filesystem_backend)
-            if getattr(tool, "name", "") == "check_model_numbers"
-        )
-        extra_gp_tools.append(check_model_numbers)
+            check_model_numbers = next(
+                tool
+                for tool in create_model_audit_tools(filesystem_backend)
+                if getattr(tool, "name", "") == "check_model_numbers"
+            )
+            extra_gp_tools.append(check_model_numbers)
     except Exception as e:
         logger.debug("[DALTON_TOOLS] workflow subagent tools not bound: %s", e)
 

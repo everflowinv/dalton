@@ -3,6 +3,7 @@ name: dalton-onboarding
 description: First-time user onboarding interview — collect holdings, markets, style, risk, and answer preferences.
 hidden: true
 gated_upstream_skills: [onboarding]
+profile_scope: platform
 ---
 
 # Dalton Onboarding
