@@ -22,10 +22,11 @@ HK_TZ = timezone(timedelta(hours=8))
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CHANNELS_PATH = (
     REPO_ROOT
-    / "plugins"
+    / "scripts"
     / "dalton"
+    / "data_assets"
     / "skills"
-    / "dalton-podcast-weekly"
+    / "podcast-weekly-digest"
     / "references"
     / "channels.json"
 )

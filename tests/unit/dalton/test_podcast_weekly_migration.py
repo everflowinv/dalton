@@ -4282,7 +4282,14 @@ async def test_publish_doc_create_and_resume_use_real_default_channels_json(
     store, pwt, data_root = _setup_podcast_tool_env(tmp_path, monkeypatch)
 
     expected_channels_path = (
-        REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-podcast-weekly" / "references" / "channels.json"
+        REPO_ROOT
+        / "scripts"
+        / "dalton"
+        / "data_assets"
+        / "skills"
+        / "podcast-weekly-digest"
+        / "references"
+        / "channels.json"
     )
     assert store.DEFAULT_CHANNELS_PATH == expected_channels_path
     assert store.DEFAULT_CHANNELS_PATH.is_file()

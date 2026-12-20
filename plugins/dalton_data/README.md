@@ -6,6 +6,7 @@ Everflow deployment data-job manifests, default parameters, and custom builders/
 - `data_jobs/workspace.dalton.yaml`: deployment workspace routing defaults for data tasks.
 - `data_jobs/everflow_defaults.yaml`: Everflow default notification targets and host runner overrides (read when present; overridden by environment variables or `config/data_tasks.env`).
 - `data_jobs/builders.py` & `data_jobs/evaluators.py`: deployment-specific message builders and evaluators loaded by `src/dalton/data_jobs/`.
+- `report_skills.yaml`: Everflow report-skill declarations (profiles, labels, radar, owner-watchlist flag, and `requires_capabilities`) read by `src/dalton/report_skills.py` when a skill is absent from the built-in skills directory.
 
 This directory is excluded from Standalone Core releases (`scripts/standalone/release_exclusions.py`) and is skipped by built-in plugin discovery because it declares neither `plugin.json` nor `mcp.json`.
 

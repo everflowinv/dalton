@@ -7172,6 +7172,22 @@ def test_task_container_mounts_shared_conventions_scripts_read_only(monkeypatch:
     assert bind in paths.docker_binds("run-1")
 
 
+def test_task_container_mounts_report_skills_file_only_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from src.dalton.data_jobs.container_runner import build_path_map
+
+    monkeypatch.setenv("DALTON_HOST_SRC_DIR", str(tmp_path / "src"))
+    paths = build_path_map(host_var_dir=str(tmp_path / "var" / "dalton"), backend_var_dir="/app/var/dalton")
+    target = ":/app/plugins/dalton_data/report_skills.yaml:ro"
+    assert not any(b.endswith(target) for b in paths.docker_binds("run-1"))
+
+    decl = tmp_path / "plugins" / "dalton_data" / "report_skills.yaml"
+    decl.parent.mkdir(parents=True)
+    decl.write_text("skills: {}\n", encoding="utf-8")
+    assert f"{decl}{target}" in paths.docker_binds("run-1")
+
+
 def test_wrapper_prewarms_yfinance_caches_before_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
     import yfinance.cache as yf_cache
 

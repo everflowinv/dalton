@@ -1,0 +1,153 @@
+# Everflow 专属报告技能声明（由 src/dalton/report_skills.py 自动发现 plugins/*/report_skills.yaml）。
+# 技能迁出内置目录转为个人技能后，后端仍由此读取报告类型、标签、雷达与能力门禁声明。
+# 仅收录有报告声明字段的 18 个待迁技能；内置目录中同名技能仍以其 SKILL.md frontmatter 为准。
+skills:
+  dalton-ai-app-weekly-monitor:
+    report_profiles: [ai-app-weekly]
+    report_profile_labels:
+      ai-app-weekly:
+        zh-CN: "AI 应用周报"
+        en-US: "AI Apps Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-bdc-analyst:
+    report_radar: industry_weekly
+
+  dalton-china-consumer-weekly:
+    report_profiles: [china-consumer-weekly]
+    report_profile_labels:
+      china-consumer-weekly:
+        zh-CN: "中国消费周报"
+        en-US: "China Consumer Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-ai-chain-daily:
+    report_profiles: [ai-chain-daily]
+    report_profile_labels:
+      ai-chain-daily:
+        zh-CN: "AI 产业链日报"
+        en-US: "AI Supply Chain Daily"
+    requires_capabilities: [fund_automations]
+
+  dalton-ai-finance-daily:
+    report_profiles: [ai-finance-daily]
+    report_profile_labels:
+      ai-finance-daily:
+        zh-CN: "AI + 金融日报"
+        en-US: "AI + Finance Daily"
+    requires_capabilities: [fund_automations]
+
+  dalton-global-consumer-weekly:
+    report_profiles: [global-consumer-weekly]
+    report_profile_labels:
+      global-consumer-weekly:
+        zh-CN: "全球消费周报"
+        en-US: "Global Consumer Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-humanoid-robot-weekly:
+    report_profiles: [humanoid-robot-weekly]
+    report_profile_labels:
+      humanoid-robot-weekly:
+        zh-CN: "人形机器人周报"
+        en-US: "Humanoid Robotics Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-tob-industry-weekly:
+    report_profiles: [tob-industry-weekly]
+    report_profile_labels:
+      tob-industry-weekly:
+        zh-CN: "ToB 行业周报"
+        en-US: "ToB Industry Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-us-weekly-movers:
+    report_profiles: [us-weekly-movers]
+    report_profile_labels:
+      us-weekly-movers:
+        zh-CN: "美股周度异动"
+        en-US: "US Weekly Movers"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+
+  dalton-market-digest:
+    report_profiles: [market-digest-am, market-digest-pm]
+    report_profile_labels:
+      market-digest-am:
+        zh-CN: "盘前市场摘要"
+        en-US: "Pre-Market Digest"
+      market-digest-pm:
+        zh-CN: "盘后市场摘要"
+        en-US: "Post-Market Digest"
+    report_profile_inference: am_pm
+    requires_capabilities: [fund_automations]
+
+  dalton-vip-news-alert:
+    report_profiles: [vip-news-alert]
+    report_profile_labels:
+      vip-news-alert:
+        zh-CN: "重要资讯快讯"
+        en-US: "VIP News Alert"
+    requires_capabilities: [fund_automations]
+
+  dalton-x-accounts-daily:
+    report_profiles: [x-accounts-daily]
+    report_profile_labels:
+      x-accounts-daily:
+        zh-CN: "X 账号日报"
+        en-US: "X Accounts Daily"
+    requires_capabilities: [fund_automations]
+
+  dalton-ct-semi-sentiment:
+    report_profiles: [ct-semi-sentiment]
+    report_profile_labels:
+      ct-semi-sentiment:
+        zh-CN: "半导体情绪周报"
+        en-US: "Semiconductor Sentiment Weekly"
+    requires_capabilities: [fund_automations]
+
+  dalton-podcast-weekly:
+    report_profiles: [podcast-weekly]
+    report_profile_labels:
+      podcast-weekly:
+        zh-CN: "播客周报"
+        en-US: "Podcast Weekly"
+    requires_capabilities: [fund_automations]
+
+  dalton-richard-coverage-weekly:
+    report_profiles: [richard-coverage-weekly]
+    report_profile_labels:
+      richard-coverage-weekly:
+        zh-CN: "重点覆盖周报"
+        en-US: "Core Coverage Weekly"
+    reads_owner_watchlist: true
+    requires_capabilities: [fund_automations]
+
+  dalton-wiki-auto-ingest:
+    report_profiles: [wiki-auto-ingest]
+    report_profile_labels:
+      wiki-auto-ingest:
+        zh-CN: "知识库入库日报"
+        en-US: "Wiki Auto-Ingest Daily"
+    requires_capabilities: [company_wiki, channel_discord]
+
+  dalton-tmeet-weekly-minutes:
+    report_profiles: [tmeet-weekly-minutes]
+    report_profile_labels:
+      tmeet-weekly-minutes:
+        zh-CN: "周会纪要"
+        en-US: "Weekly Meeting Minutes"
+    requires_capabilities: [fund_automations, feishu_docs]
+
+  dalton-daily-filing-alert:
+    report_profiles: [daily-filing-alert]
+    report_profile_labels:
+      daily-filing-alert:
+        zh-CN: "每日公告提醒"
+        en-US: "Daily Filing Alert"
+    requires_capabilities: [fund_automations]

@@ -727,3 +727,207 @@ def test_writes_tracker_calendar_declaration_and_automation_check(
         )
         is False
     )
+
+
+def _write_plugin_layout(tmp_path: Path, plugin_yaml: str) -> tuple[Path, Path]:
+    skills_dir = tmp_path / "plugins" / "builtin" / "skills"
+    skills_dir.mkdir(parents=True)
+    plugin_dir = tmp_path / "plugins" / "sample_plugin"
+    plugin_dir.mkdir(parents=True)
+    decl_file = plugin_dir / "report_skills.yaml"
+    decl_file.write_text(plugin_yaml, encoding="utf-8")
+    return skills_dir, decl_file
+
+
+def test_plugin_declaration_applies_when_skill_absent_from_builtin_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton import report_skills as rs
+
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
+    skills_dir, _ = _write_plugin_layout(
+        tmp_path,
+        """
+skills:
+  sample-weekly-digest:
+    report_profiles: [sample-weekly]
+    report_profile_labels:
+      sample-weekly:
+        zh-CN: "示例周报"
+        en-US: "Sample Weekly"
+    report_radar: industry_weekly
+    requires_capabilities: [fund_automations]
+  sample-owner-digest:
+    report_profiles: [sample-owner]
+    reads_owner_watchlist: true
+""",
+    )
+    real_disabled = dalton_registry.disabled_dalton_skills
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(real_disabled, return_value=frozenset()),
+    )
+
+    declared = rs.report_skills()
+    assert set(declared) == {"sample-weekly-digest", "sample-owner-digest"}
+    assert "sample-weekly" in REPORT_PROFILES
+    assert "sample-owner" in REPORT_PROFILES
+
+    catalog = rs.report_profile_catalog()
+    profiles = {entry["profile"]: entry for entry in catalog["profiles"]}
+    assert profiles["sample-weekly"] == {
+        "profile": "sample-weekly",
+        "skill": "sample-weekly-digest",
+        "label": {"zh-CN": "示例周报", "en-US": "Sample Weekly"},
+        "radar": "industry_weekly",
+    }
+    assert profiles["sample-owner"]["radar"] == "owner_watchlist"
+    assert {"skill": "sample-weekly-digest", "radar": "industry_weekly"} in catalog["radar_skills"]
+    assert rs.is_industry_weekly_radar_enabled() is True
+    assert rs.declared_report_radars() == frozenset({"industry_weekly", "owner_watchlist"})
+
+    base = {"scope": "company", "user_id": "company"}
+    assert task_owner.automation_uses_owner_watchlist(
+        {**base, "metadata": {"report_profile": {"profile": "sample-owner"}}}
+    )
+    assert task_owner.automation_uses_owner_watchlist(
+        {**base, "metadata": {}, "instruction": "run sample-owner-digest"}
+    )
+
+
+def test_builtin_frontmatter_wins_over_plugin_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton import report_skills as rs
+
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    skills_dir, _ = _write_plugin_layout(
+        tmp_path,
+        """
+skills:
+  sample-overlap:
+    report_profiles: [from-plugin]
+    report_radar: industry_weekly
+""",
+    )
+    skill_dir = skills_dir / "sample-overlap"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: sample-overlap\n"
+        "description: builtin version\n"
+        "report_profiles: [from-builtin]\n"
+        "---\n",
+        encoding="utf-8",
+    )
+    real_disabled = dalton_registry.disabled_dalton_skills
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(real_disabled, return_value=frozenset()),
+    )
+
+    declared = rs.report_skills()
+    assert declared["sample-overlap"].profiles() == ("from-builtin",)
+    assert declared["sample-overlap"].radar is None
+    assert "from-builtin" in REPORT_PROFILES
+    assert "from-plugin" not in REPORT_PROFILES
+
+
+def test_plugin_declaration_respects_requires_capabilities(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton import report_skills as rs
+
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    skills_dir, _ = _write_plugin_layout(
+        tmp_path,
+        """
+skills:
+  sample-gated:
+    report_profiles: [sample-gated-profile]
+    requires_capabilities: [fund_automations, feishu_docs]
+""",
+    )
+    real_disabled = dalton_registry.disabled_dalton_skills
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(real_disabled, return_value=frozenset()),
+    )
+
+    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
+    monkeypatch.setenv("DALTON_CAP_FEISHU_DOCS", "false")
+    assert rs.report_skills() == {}
+    assert "sample-gated-profile" not in REPORT_PROFILES
+
+    monkeypatch.setenv("DALTON_CAP_FEISHU_DOCS", "true")
+    assert "sample-gated" in rs.report_skills()
+    assert "sample-gated-profile" in REPORT_PROFILES
+
+
+def test_core_profile_ignores_plugin_declarations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton import report_skills as rs
+
+    _core_profile(monkeypatch)
+    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
+    skills_dir, _ = _write_plugin_layout(
+        tmp_path,
+        """
+skills:
+  sample-plugin-only:
+    report_profiles: [sample-plugin-profile]
+    requires_capabilities: [fund_automations]
+""",
+    )
+    real_disabled = dalton_registry.disabled_dalton_skills
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(
+        dalton_registry,
+        "disabled_dalton_skills",
+        create_autospec(real_disabled, return_value=frozenset()),
+    )
+
+    assert rs.report_skills() == {}
+    assert "sample-plugin-profile" not in REPORT_PROFILES
+
+
+def test_repo_dalton_data_report_skills_yaml_matches_skill_frontmatter() -> None:
+    import yaml
+
+    repo_root = dalton_registry.DALTON_SKILLS_DIR.parents[2]
+    decl_path = repo_root / "plugins" / "dalton_data" / "report_skills.yaml"
+    data = yaml.safe_load(decl_path.read_text(encoding="utf-8"))
+    skills = data["skills"]
+    assert len(skills) == 18
+    assert "dalton-13f-tracker" not in skills
+
+    checked_fields = (
+        "report_profiles",
+        "report_profiles_provider",
+        "report_profile_inference",
+        "reads_owner_watchlist",
+        "shared_helper_scripts",
+        "helper_report_profiles",
+        "unsupported_ticker_explainer",
+        "report_profile_labels",
+        "report_radar",
+        "journal_cross_workspace",
+        "writes_tracker_calendar",
+        "requires_capabilities",
+    )
+    for skill_name, declared in skills.items():
+        skill_meta = dalton_registry.read_skill_frontmatter(skill_name)
+        for field in checked_fields:
+            assert declared.get(field) == skill_meta.get(field), f"{skill_name}.{field}"
