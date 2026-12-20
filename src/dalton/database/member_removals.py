@@ -925,3 +925,15 @@ async def list_owed_data_token_revocations_for_member(
                 {"uid": uid},
             )
             return [dict(r) for r in (await cur.fetchall() or [])]
+
+
+def shared_minted_revoke_where_sql() -> str:
+    """SQL OR-clause matching shared computers with unexpired prior-minter history for ``%(member)s``."""
+    from src.server.database.computer_data_tokens import _MINTED_PREFIX
+    from src.server.database.shared_workspaces import HOLDER_PREFIX
+
+    return (
+        f"OR (EXCLUDED.user_id LIKE '{HOLDER_PREFIX}%%' "
+        "AND GREATEST(t.tokens_until, t.expires_at) > NOW() "
+        f"AND ('{_MINTED_PREFIX}' || %(member)s::text) = ANY(COALESCE(t.revoke_users, ARRAY[]::text[])))"
+    )

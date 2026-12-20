@@ -971,7 +971,6 @@ async def enqueue_settled_failure_notification(
     ``conversation_responses``), so pre-START / threadless executions never lose
     their failure notice if the settling process crashes right after commit.
     """
-    now_iso = datetime.now(timezone.utc).isoformat()
     effective_ws = workspace_id or (
         str(automation["workspace_id"]) if automation.get("workspace_id") else None
     )
@@ -987,8 +986,6 @@ async def enqueue_settled_failure_notification(
         "attempts": 0,
         "recorded": False,
         "answered": False,
-        "next_retry_at": now_iso,
-        "created_at": now_iso,
     }
     async with conn.cursor() as cur:
         await cur.execute(
@@ -997,7 +994,10 @@ async def enqueue_settled_failure_notification(
             SET delivery = jsonb_set(
                 COALESCE(delivery, '{}'::jsonb),
                 '{failure_notify}',
-                %s::jsonb,
+                %s::jsonb || jsonb_build_object(
+                    'next_retry_at', to_jsonb(NOW()),
+                    'created_at', to_jsonb(NOW())
+                ),
                 true
             )
             WHERE automation_execution_id = %s::uuid

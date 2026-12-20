@@ -55,6 +55,7 @@ from src.dalton.research_host.mcp_protocol import (
     jsonrpc_result,
     make_initialize_result,
     mcp_tool_result,
+    sanitize_non_finite,
 )
 from src.dalton.research_host.wiki_store import CompanyWikiConnector, OpenWikiStore
 from src.dalton.research_host.external_access import (
@@ -1682,7 +1683,7 @@ def create_app(
                 is_5xx=(status_code >= 500),
                 is_probe=is_probe,
             )
-            return JSONResponse(status_code=status_code, content=payload)
+            return JSONResponse(status_code=status_code, content=sanitize_non_finite(payload))
         finally:
             if is_wiki_write:
                 rt.wiki_writes_in_flight = max(0, rt.wiki_writes_in_flight - 1)
@@ -1842,11 +1843,11 @@ def create_app(
                 CURRENT_CALLER_HEADERS.reset(ctx_tok)
             if isinstance(result, tuple) and len(result) == 2:
                 status_code, payload = result
-                return JSONResponse(status_code=int(status_code), content=dict(payload))
+                return JSONResponse(status_code=int(status_code), content=sanitize_non_finite(dict(payload)))
             if isinstance(result, dict):
                 res_copy = dict(result)
                 code = int(res_copy.pop("http_status", 200))
-                return JSONResponse(status_code=code, content=res_copy)
+                return JSONResponse(status_code=code, content=sanitize_non_finite(res_copy))
             return JSONResponse(status_code=200, content={"ok": True})
         finally:
             rt.in_flight = max(0, rt.in_flight - 1)
