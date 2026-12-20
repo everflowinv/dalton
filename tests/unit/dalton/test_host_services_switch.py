@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-# These scripts drive macOS host tools (launchctl, plutil, osascript, shlock).
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS host tools")
+# Most tests here drive macOS host tools (launchctl, plutil, shlock).
+_needs_macos = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS host tools")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
@@ -32,6 +32,7 @@ def _make_stub(path: Path, body: str) -> Path:
     return path
 
 
+@_needs_macos
 def test_desktop_watchdog_uses_header_file_without_token_in_argv_and_falls_back_to_osascript(
     tmp_path: Path,
 ) -> None:
@@ -137,6 +138,7 @@ printf '503'
     assert "AlphaEngine 登录失效" in osa_log.read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_desktop_watchdog_alerts_login_required_on_upstream_rejected_health(
     tmp_path: Path,
 ) -> None:
@@ -606,6 +608,7 @@ exit 7
     }
 
 
+@_needs_macos
 def test_new_mode_injects_dalton_research_home_and_runs_disable_on_switch(
     tmp_path: Path,
 ) -> None:
@@ -649,6 +652,7 @@ def test_new_mode_injects_dalton_research_home_and_runs_disable_on_switch(
     assert "--rollback is removed" in rb_res.stderr
 
 
+@_needs_macos
 def test_aborts_without_starting_new_service_when_port_not_released(tmp_path: Path) -> None:
     ctx = _setup_switch_env(tmp_path, mode="new")
     env = ctx["env"]
@@ -673,6 +677,7 @@ exit 0
     assert "ai.openclaw.alphaengine-mcp" in ctx["loaded_file"].read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_health_check_fails_and_rolls_back_when_port_owned_by_other_pid(tmp_path: Path) -> None:
     ctx = _setup_switch_env(tmp_path, mode="new")
     env = ctx["env"]
@@ -720,6 +725,7 @@ PY
     assert "com.dalton.guidepoint-mcp-proxy" not in loaded_file.read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_rerender_only_updates_loaded_services_and_restores_plist_on_failure(
     tmp_path: Path,
 ) -> None:
@@ -815,6 +821,7 @@ exit 7
     assert not list(launch_agents.glob("*.tmp.*"))
 
 
+@_needs_macos
 def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Path) -> None:
     app_bundle = tmp_path / "AlphaEngine.app"
     app_exec = app_bundle / "Contents" / "MacOS" / "AlphaEngine"
@@ -874,6 +881,7 @@ def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Pat
         sleeper.wait(timeout=5)
 
 
+@_needs_macos
 def test_old_watchdog_state_write_during_bootout_does_not_pass_new_watchdog_health_check(
     tmp_path: Path,
 ) -> None:
@@ -974,6 +982,7 @@ PY
             assert " -k " not in f" {line} "
 
 
+@_needs_macos
 def test_rerender_only_restores_earlier_services_when_a_later_template_fails_to_render(
     tmp_path: Path,
 ) -> None:

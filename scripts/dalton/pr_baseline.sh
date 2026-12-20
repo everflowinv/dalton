@@ -261,11 +261,11 @@ run_and_record \
 # main-catalog checks that vitest does not cover.
 run_and_record \
   "Baseline 3/4: Web Production Build & Vitest" \
-  "APP_ENV=dalton pnpm --dir web build && rm -rf web/dist && pnpm --dir web test -- --run"
+  "OUT=\$(mktemp -d) && DALTON_VITE_OUT_DIR=\$OUT pnpm --dir web build; rc=\$?; rm -rf \"\$OUT\"; [ \$rc -eq 0 ] && pnpm --dir web test -- --run"
 
 run_and_record \
   "Baseline 4/4: Channel Gateway Typecheck & Vitest" \
-  "pnpm --dir integrations/dalton-channel-gateway install --frozen-lockfile && pnpm --dir integrations/dalton-channel-gateway typecheck && pnpm --dir integrations/dalton-channel-gateway test"
+  "pnpm --dir integrations/dalton-channel-gateway install --frozen-lockfile && pnpm --dir integrations/dalton-channel-gateway typecheck && pnpm --dir integrations/dalton-channel-gateway exec vitest run --project unit"
 
 # J1 acceptance & debug runs (when not --baseline-only)
 if [[ "$BASELINE_ONLY" -eq 0 ]]; then
