@@ -63,6 +63,7 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 // DALTON-HOOK(perf-streaming): decouple settled bubble loading state into leaf LoadingGate
 import { useSessionLoadingStoreContext } from '@/lib/dalton/sessionLoadingStore';
 import { LoadingGate } from '@/lib/dalton/LoadingGate';
+import { ForwardReplySlot } from '@/lib/dalton/ForwardReplySlot'; // DALTON-HOOK(forward-reply)
 
 // --- MessageBubble ---
 
@@ -502,6 +503,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           ? (revealed === 'actions' ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
           : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100')
         : 'opacity-0 pointer-events-none',
+      'has-[[data-state=open]]:opacity-100', // DALTON-HOOK(forward-reply): keep the row shown while its menu is open
       atEnd ? 'justify-end' : 'justify-start',
       // The top margin belongs to the user placement only: under a bubble the
       // row needs its own gap, while beside the Sources pill the meta row's
@@ -537,6 +539,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       />
     </button>
     )}
+    {/* DALTON-HOOK(forward-reply) */}{visible.copy && isAssistant && isTurnTail && !!message.isHistory && !readOnly && !isSubagentView && !borrowedFrom && (!hasError || hasBody) && !unloaded && <ForwardReplySlot threadId={reportThreadId} turnIndex={turnIndex} messageId={messageId} buttonClassName={ACTION_BUTTON} iconClassName={ICON} iconStyle={QUIET_INK} doneIcon={<Check className={ICON} style={{ color: 'var(--color-text-primary)' }} />} />}
     {visible.thumbUp && (
       <button
         onClick={handleThumbUpClick}

@@ -11,6 +11,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { queryKeys } from '@/lib/queryKeys';
 import { resolveTargetDisplayItems } from '@/lib/dalton/automationNotify';
+import { isWeixinAccountUsable } from '@/lib/dalton/weixinUsable';
 import {
   fetchDaltonChannelBindings,
   fetchDaltonFeishuGroups,
@@ -230,13 +231,7 @@ export function useChannelTargetDirectory(
 
   if (canWeixin) {
     const wxAccount = bindingsQuery.data?.weixin_account;
-    if (
-      wxAccount &&
-      wxAccount.status === 'active' &&
-      wxAccount.channel_enabled !== false &&
-      wxAccount.member_allowed !== false &&
-      wxAccount.platform_user_id
-    ) {
+    if (isWeixinAccountUsable(wxAccount)) {
       const tgt = `weixin:user:${wxAccount.platform_user_id}`;
       const wxName = (
         wxAccount.ilink_username ||
