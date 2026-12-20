@@ -153,7 +153,7 @@ def _normalize_rules_text(rules: Any) -> str:
 
 
 def _parse_capability_requirement(raw: Any) -> tuple[CapabilityId, ...]:
-    """Normalize a YAML ``capability`` / ``note_capability`` field to a tuple of ``CapabilityId``."""
+    """Normalize a YAML ``capability`` field to a tuple of ``CapabilityId``."""
     if raw is None:
         return ()
     if isinstance(raw, CapabilityId):
@@ -175,27 +175,9 @@ def _parse_capability_requirement(raw: Any) -> tuple[CapabilityId, ...]:
 def _capabilities_satisfied(
     raw_requirement: Any,
     active_caps: frozenset[CapabilityId],
-    *,
-    any_requirement: Any = None,
 ) -> bool:
     req = _parse_capability_requirement(raw_requirement)
-    if not all(cap in active_caps for cap in req):
-        return False
-    any_req = _parse_capability_requirement(any_requirement)
-    if any_req and not any(cap in active_caps for cap in any_req):
-        return False
-    return True
-
-
-_ROUTE_ID_TO_SOURCE_ID: dict[str, str] = {
-    "tmeet": "office",
-    "transcript": "alphaengine",
-    "cn-hk": "cnhk",
-    "xueqiu": "community",
-    "employee": "community",
-    "last30days": "community",
-    "x-timeline": "community",
-}
+    return all(cap in active_caps for cap in req)
 
 
 def _normalize_excluded_sources(
@@ -206,7 +188,12 @@ def _normalize_excluded_sources(
     return frozenset(str(s).strip().lower() for s in excluded_sources if str(s).strip())
 
 
-def _is_route_excluded(route_id: str, excluded: frozenset[str]) -> bool:
+def _is_route_excluded(
+    route_id: str,
+    excluded: frozenset[str],
+    *,
+    index: Any = None,
+) -> bool:
     if not excluded:
         return False
     norm = str(route_id or "").strip().lower()
@@ -214,8 +201,23 @@ def _is_route_excluded(route_id: str, excluded: frozenset[str]) -> bool:
         return False
     if norm in excluded:
         return True
-    mapped = _ROUTE_ID_TO_SOURCE_ID.get(norm)
-    return bool(mapped and mapped in excluded)
+    if index is None:
+        from src.dalton.plugin_loader import load_plugin_index
+
+        index = load_plugin_index()
+    pair = index.get_data_map_entry(norm)
+    if pair is not None and pair[0].research_connector is not None:
+        return pair[0].research_connector.route_id.lower() in excluded
+    return False
+
+
+def _entry_server_name(decl: Any) -> str:
+    rc = decl.research_connector
+    if rc is not None and rc.server_name:
+        return str(rc.server_name).strip()
+    if len(decl.mcp_servers) == 1:
+        return str(decl.mcp_servers[0]).strip()
+    return ""
 
 
 def _resolve_unavailable_source_note(
@@ -223,19 +225,24 @@ def _resolve_unavailable_source_note(
     active_caps: frozenset[CapabilityId],
     *,
     excluded_sources: frozenset[str] = frozenset(),
+    index: Any = None,
 ) -> str:
-    """Resolve an ``unavailable_sources`` note according to enabled capabilities and access filters."""
-    note_sources = item.get("note_sources")
-    if isinstance(note_sources, Sequence) and not isinstance(note_sources, (str, bytes)):
-        enabled_source_ids: list[str] = []
-        for src in note_sources:
-            if not isinstance(src, Mapping):
-                continue
-            sid = str(src.get("id") or "").strip()
-            if not sid or _is_route_excluded(sid, excluded_sources):
-                continue
-            if _capabilities_satisfied(src.get("capability"), active_caps):
-                enabled_source_ids.append(sid)
+    """Resolve an ``unavailable_sources`` note from plugin declarations and access filters."""
+    if "note_template" in item:
+        from src.dalton.plugin_loader import load_plugin_index
+        from src.dalton.profile import is_core_profile
+
+        idx = load_plugin_index() if index is None else index
+        core_profile = is_core_profile()
+        enabled_source_ids = sorted(
+            dm.id
+            for _decl, dm in idx.all_data_map_entries()
+            if dm.alt_data_secondary
+            and dm.listed
+            and not (core_profile and dm.core_section2 is False)
+            and not _is_route_excluded(dm.id, excluded_sources, index=idx)
+            and is_research_source_enabled(dm.id, capabilities=active_caps, index=idx)
+        )
         if enabled_source_ids:
             template = str(item.get("note_template") or "").strip()
             if template:
@@ -243,108 +250,17 @@ def _resolve_unavailable_source_note(
             return str(item.get("note") or "").strip()
         return str(item.get("fallback_note") or "").strip()
 
-    if "note_capability" in item:
-        if _capabilities_satisfied(item.get("note_capability"), active_caps):
-            return str(item.get("note") or "").strip()
-        return str(item.get("fallback_note") or "").strip()
-
     return str(item.get("note") or "").strip()
 
 
 def _format_all_route_copy(
-    yaml_entry: Mapping[str, Any],
-    active_caps: frozenset[CapabilityId],
-    *,
-    visible_route_ids: frozenset[str],
-    extra_all_dms: Sequence[Any] = (),
-    excluded_sources: frozenset[str] = frozenset(),
+    visible_all_titles: Sequence[str],
 ) -> tuple[str, str]:
-    """Return ``(rules, description)`` for the aggregate ``all`` route.
-
-    Preserves the exact Everflow copy when every sub-source behind ``all`` is
-    enabled and visible, and narrows the wording to visible enabled sub-sources
-    when only a subset is active or readable by the caller.
-    """
-    full_all_pairs = (
-        (CapabilityId.COMPANY_WIKI, "company-wiki"),
-        (CapabilityId.SALES_NOTES, "sales-notes"),
-        (CapabilityId.TMTB, "tmtb"),
-        (CapabilityId.FUNDA_AI, "funda-ai"),
-        (CapabilityId.ALPHAENGINE, "alphaengine"),
-        (CapabilityId.GUIDEPOINT, "guidepoint"),
-    )
-    base_all_ids = {sid for _cap, sid in full_all_pairs}
-    visible_extra_all_dms = [
-        dm
-        for dm in extra_all_dms
-        if dm.id in visible_route_ids
-        and dm.id not in base_all_ids
-        and not _is_route_excluded(dm.id, excluded_sources)
-    ]
-
-    def _subsource_visible(cap: CapabilityId, sid: str) -> bool:
-        return (
-            sid in visible_route_ids
-            and cap in active_caps
-            and not _is_route_excluded(sid, excluded_sources)
-        )
-
-    if all(_subsource_visible(cap, sid) for cap, sid in full_all_pairs):
-        rules = _normalize_rules_text(yaml_entry.get("rules"))
-        desc = str(yaml_entry.get("description") or "").strip() or "未写说明"
-        if not visible_extra_all_dms:
-            return rules, desc
-        extra_ids = "+".join(dm.id for dm in visible_extra_all_dms)
-        extra_titles = "/".join(dm.title or dm.id for dm in visible_extra_all_dms)
-        if ",不含transcript" in rules:
-            rules = rules.replace(",不含transcript", f"+{extra_ids},不含transcript", 1)
-        elif rules:
-            rules = f"{rules}+{extra_ids}"
-        else:
-            rules = extra_ids
-        if "联搜" in desc:
-            desc = desc.replace("联搜", f"/{extra_titles}联搜", 1)
-        else:
-            desc = f"{desc}（含{extra_titles}）"
-        return rules, desc
-
-    rule_parts: list[str] = []
-    desc_parts: list[str] = []
-    four_libs = (
-        (CapabilityId.COMPANY_WIKI, "company-wiki", "公司资料库"),
-        (CapabilityId.SALES_NOTES, "sales-notes", "销售邮件"),
-        (CapabilityId.TMTB, "tmtb", "TMT总结"),
-        (CapabilityId.FUNDA_AI, "funda-ai", "FUNDA AI"),
-    )
-    enabled_four = [item for item in four_libs if _subsource_visible(item[0], item[1])]
-    if len(enabled_four) == 4:
-        rule_parts.append("四库")
-        desc_parts.append("四库")
-    else:
-        for _cap, short_id, label in enabled_four:
-            rule_parts.append(short_id)
-            desc_parts.append(label)
-    ae_visible = _subsource_visible(CapabilityId.ALPHAENGINE, "alphaengine")
-    if ae_visible:
-        rule_parts.append("AE")
-        desc_parts.append("卖方研报")
-    if _subsource_visible(CapabilityId.GUIDEPOINT, "guidepoint"):
-        rule_parts.append("GP")
-        desc_parts.append("专家访谈")
-    for dm in visible_extra_all_dms:
-        rule_parts.append(dm.id)
-        desc_parts.append(dm.title or dm.id)
-
-    if not rule_parts:
+    """Return ``(rules, description)`` for the aggregate ``all`` route from visible entry titles."""
+    titles = [t for t in visible_all_titles if t]
+    if not titles:
         return "仅覆盖当前已启用的桥接子源", "跨已启用研究子源联搜，不确定资料在哪时初筛。"
-
-    rules_prefix = "+".join(rule_parts)
-    if ae_visible:
-        rules_text = f"{rules_prefix},不含transcript"
-    else:
-        rules_text = rules_prefix
-    desc_text = f"{'/'.join(desc_parts)}联搜，不确定资料在哪时初筛。"
-    return rules_text, desc_text
+    return "+".join(titles), f"{'/'.join(titles)}联搜，不确定资料在哪时初筛。"
 
 
 def merge_catalog_routes(
@@ -355,43 +271,27 @@ def merge_catalog_routes(
     capabilities: frozenset[CapabilityId] | None = None,
     excluded_sources: frozenset[str] | set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Merge live `catalog()` routes with `sources.yaml` descriptions.
+    """Merge live `catalog()` routes with `PluginIndex` data-map declarations.
 
-    - Routes in `handoff_routes` (or with `kind` in `('agent_tool', 'skill')`) are excluded.
-    - Routes whose required capability is disabled are excluded.
+    - Routes in `handoff_routes` are excluded.
+    - Routes whose required capability is disabled or omitted from `PluginIndex` are excluded.
     - Routes whose canonical source ID is in `excluded_sources` are omitted before rendering.
-    - Routes present in `catalog_routes` but absent from `sources.yaml` are still included
-      and marked with `description = "未写说明"`.
     """
-    active_caps = effective_capabilities() if capabilities is None else capabilities
-    excluded = _normalize_excluded_sources(excluded_sources)
-    from src.dalton.capabilities import extra_data_map_specs
+    from src.dalton.plugin_loader import load_plugin_index
     from src.dalton.profile import is_core_profile
 
+    active_caps = effective_capabilities() if capabilities is None else capabilities
+    excluded = _normalize_excluded_sources(excluded_sources)
+    idx = load_plugin_index()
     core_profile = is_core_profile()
 
-    def _hidden_in_core(entry: Mapping) -> bool:
-        return core_profile and entry.get("core_section2") is False
+    def _hidden_in_core(dm: Any) -> bool:
+        return core_profile and dm.core_section2 is False
 
     def _route_enabled(rid: str) -> bool:
-        return is_research_source_enabled(rid, capabilities=active_caps)
-
-    extra_dm_entries = [
-        (extra_spec, dm)
-        for extra_spec in extra_data_map_specs(capabilities=active_caps)
-        for dm in extra_spec.data_map
-        if not _is_route_excluded(dm.id, excluded) and _route_enabled(dm.id)
-    ]
-    extra_by_id = {dm.id: (extra_spec, dm) for extra_spec, dm in extra_dm_entries}
-    extra_all_dms = tuple(dm for _spec, dm in extra_dm_entries if dm.include_in_all)
-    extra_all_ids = frozenset(dm.id for dm in extra_all_dms)
+        return is_research_source_enabled(rid, capabilities=active_caps, index=idx)
 
     loaded_spec = dict(spec) if isinstance(spec, Mapping) else load_sources_spec()
-    yaml_routes = (
-        dict(loaded_spec.get("catalog_routes") or {})
-        if isinstance(loaded_spec.get("catalog_routes"), Mapping)
-        else {}
-    )
     default_handoff = {
         str(r).strip()
         for r in (loaded_spec.get("handoff_filtered_routes") or [])
@@ -403,186 +303,114 @@ def merge_catalog_routes(
         else default_handoff
     )
 
+    all_entries = idx.all_data_map_entries()
+    all_subsource_ids = frozenset(
+        dm.id for _decl, dm in all_entries if dm.id != "all" and dm.include_in_all
+    )
+    from src.dalton.capabilities import extra_data_map_specs
+
+    extra_dm_entries = [
+        (decl, dm)
+        for decl in extra_data_map_specs(capabilities=active_caps)
+        for dm in decl.data_map
+        if dm.listed
+        and not _hidden_in_core(dm)
+        and not _is_route_excluded(dm.id, excluded, index=idx)
+        and _route_enabled(dm.id)
+    ]
+
     merged: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    all_row_info: tuple[int, Mapping[str, Any], str] | None = None
+    all_row_idx: int | None = None
+
+    def _make_row(
+        route_id: str,
+        decl: Any,
+        dm: Any,
+        *,
+        category_override: str = "",
+        raw_rules: str = "",
+    ) -> dict[str, Any]:
+        rules_text = _normalize_rules_text(dm.rules) or raw_rules
+        row: dict[str, Any] = {
+            "id": route_id,
+            "category": str(category_override or dm.category or "research").strip(),
+            "title": str(dm.title or route_id).strip(),
+            "call": "",
+            "rules": "" if route_id == "all" else rules_text,
+            "description": "" if route_id == "all" else (dm.description or "未写说明"),
+        }
+        server_name = _entry_server_name(decl)
+        if server_name:
+            row["server_name"] = server_name
+        return row
 
     if catalog_routes is not None:
         for raw_route in catalog_routes:
             if not isinstance(raw_route, Mapping):
                 continue
             route_id = str(raw_route.get("id") or "").strip()
-            if not route_id or route_id in effective_handoff or _is_route_excluded(route_id, excluded):
-                continue
-            kind = str(raw_route.get("kind") or "").strip().lower()
-            if kind in ("agent_tool", "skill") and route_id not in (
-                "xueqiu",
-                "employee",
-                "last30days",
+            if (
+                not route_id
+                or route_id in effective_handoff
+                or _is_route_excluded(route_id, excluded, index=idx)
             ):
                 continue
-            if not _route_enabled(route_id):
+            pair = idx.get_data_map_entry(route_id)
+            if pair is None or not _route_enabled(route_id):
                 continue
-            yaml_entry = yaml_routes.get(route_id)
-            if isinstance(yaml_entry, Mapping):
-                if _hidden_in_core(yaml_entry):
-                    continue
-                if not (
-                    _capabilities_satisfied(
-                        yaml_entry.get("capability"),
-                        active_caps,
-                        any_requirement=yaml_entry.get("any_capability"),
-                    )
-                    or (route_id == "all" and bool(extra_all_ids))
-                ):
-                    continue
+            decl, dm = pair
+            if _hidden_in_core(dm):
+                continue
             seen_ids.add(route_id)
-            extra_pair = extra_by_id.get(route_id)
-            if isinstance(yaml_entry, Mapping):
-                category = str(
-                    raw_route.get("category") or yaml_entry.get("category") or "research"
-                ).strip()
-                title = str(
-                    yaml_entry.get("title") or raw_route.get("title") or route_id
-                ).strip()
-                call_hint = str(yaml_entry.get("call") or "").strip()
-                cat_rules = _normalize_rules_text(raw_route.get("rules"))[:60]
-                if route_id == "all":
-                    all_row_info = (len(merged), yaml_entry, cat_rules)
-                    yaml_rules, desc = "", ""
-                else:
-                    yaml_rules = _normalize_rules_text(yaml_entry.get("rules"))
-                    desc = str(yaml_entry.get("description") or "").strip() or "未写说明"
-                rules_text = yaml_rules or cat_rules
-                server_name = ""
-            elif extra_pair is not None:
-                extra_spec, dm = extra_pair
-                category = str(raw_route.get("category") or dm.category or "research").strip()
-                title = str(dm.title or raw_route.get("title") or route_id).strip()
-                call_hint = ""
-                rules_text = _normalize_rules_text(dm.rules) or _normalize_rules_text(raw_route.get("rules"))[:60]
-                desc = dm.description or "未写说明"
-                server_name = (
-                    extra_spec.research_connector.server_name
-                    if extra_spec.research_connector is not None
-                    else ""
+            if route_id == "all":
+                all_row_idx = len(merged)
+            merged.append(
+                _make_row(
+                    route_id,
+                    decl,
+                    dm,
+                    category_override=str(raw_route.get("category") or "").strip(),
+                    raw_rules=_normalize_rules_text(raw_route.get("rules"))[:60],
                 )
-            else:
-                category = str(raw_route.get("category") or "research").strip()
-                title = str(raw_route.get("title") or route_id).strip()
-                call_hint = f'{category}(route="{route_id}", ...)'
-                rules_text = _normalize_rules_text(raw_route.get("rules"))[:60]
-                desc = "未写说明"
-                server_name = ""
-            item_row: dict[str, Any] = {
-                "id": route_id,
-                "category": category,
-                "title": title,
-                "call": call_hint,
-                "rules": rules_text,
-                "description": desc,
-            }
-            if server_name:
-                item_row["server_name"] = server_name
-            merged.append(item_row)
-        for extra_spec, dm in extra_dm_entries:
+            )
+        for decl, dm in extra_dm_entries:
             if dm.id in seen_ids or dm.id in effective_handoff:
                 continue
             seen_ids.add(dm.id)
-            row: dict[str, Any] = {
-                "id": dm.id,
-                "category": dm.category,
-                "title": dm.title or dm.id,
-                "call": "",
-                "rules": _normalize_rules_text(dm.rules),
-                "description": dm.description or "未写说明",
-            }
-            if extra_spec.research_connector is not None and extra_spec.research_connector.server_name:
-                row["server_name"] = extra_spec.research_connector.server_name
-            merged.append(row)
+            merged.append(_make_row(dm.id, decl, dm))
     else:
-        for route_id, raw_entry in yaml_routes.items():
-            rid = str(route_id).strip()
+        for decl, dm in all_entries:
+            rid = dm.id
             if (
-                not rid
+                not dm.listed
+                or not rid
                 or rid in effective_handoff
-                or _is_route_excluded(rid, excluded)
-                or not isinstance(raw_entry, Mapping)
-            ):
-                continue
-            if _hidden_in_core(raw_entry):
-                continue
-            if not _route_enabled(rid):
-                continue
-            if not (
-                _capabilities_satisfied(
-                    raw_entry.get("capability"),
-                    active_caps,
-                    any_requirement=raw_entry.get("any_capability"),
-                )
-                or (rid == "all" and bool(extra_all_ids))
+                or _is_route_excluded(rid, excluded, index=idx)
+                or _hidden_in_core(dm)
+                or not _route_enabled(rid)
             ):
                 continue
             seen_ids.add(rid)
             if rid == "all":
-                all_row_info = (len(merged), raw_entry, "")
-                rules_text, desc_text = "", ""
-            else:
-                rules_text = _normalize_rules_text(raw_entry.get("rules"))
-                desc_text = str(raw_entry.get("description") or "").strip() or "未写说明"
-            merged.append(
-                {
-                    "id": rid,
-                    "category": str(raw_entry.get("category") or "research").strip(),
-                    "title": str(raw_entry.get("title") or rid).strip(),
-                    "call": str(raw_entry.get("call") or "").strip(),
-                    "rules": rules_text,
-                    "description": desc_text,
-                }
-            )
-        for extra_spec, dm in extra_dm_entries:
-            if dm.id in seen_ids or dm.id in effective_handoff:
-                continue
-            seen_ids.add(dm.id)
-            row = {
-                "id": dm.id,
-                "category": dm.category,
-                "title": dm.title or dm.id,
-                "call": "",
-                "rules": _normalize_rules_text(dm.rules),
-                "description": dm.description or "未写说明",
-            }
-            if extra_spec.research_connector is not None and extra_spec.research_connector.server_name:
-                row["server_name"] = extra_spec.research_connector.server_name
-            merged.append(row)
+                all_row_idx = len(merged)
+            merged.append(_make_row(rid, decl, dm))
 
-    _all_subsource_ids = (
-        frozenset(
-            {
-                "company-wiki",
-                "sales-notes",
-                "tmtb",
-                "funda-ai",
-                "guidepoint",
-                "alphaengine",
-            }
-        )
-        | extra_all_ids
-    )
-    if not any(item["id"] in _all_subsource_ids for item in merged):
+    if not any(item["id"] in all_subsource_ids for item in merged):
         merged = [item for item in merged if item["id"] != "all"]
-    elif all_row_info is not None:
-        all_idx, all_yaml_entry, all_cat_rules = all_row_info
+    elif all_row_idx is not None:
         visible_ids = frozenset(item["id"] for item in merged if item["id"] != "all")
-        all_rules, all_desc = _format_all_route_copy(
-            all_yaml_entry,
-            active_caps,
-            visible_route_ids=visible_ids,
-            extra_all_dms=extra_all_dms,
-            excluded_sources=excluded,
-        )
-        merged[all_idx]["rules"] = all_rules or all_cat_rules
-        merged[all_idx]["description"] = all_desc
+        visible_all_titles = [
+            dm.title or dm.id
+            for _decl, dm in all_entries
+            if dm.id != "all"
+            and dm.include_in_all
+            and dm.id in visible_ids
+            and not _is_route_excluded(dm.id, excluded, index=idx)
+        ]
+        all_rules, all_desc = _format_all_route_copy(visible_all_titles)
+        merged[all_row_idx]["rules"] = all_rules
+        merged[all_row_idx]["description"] = all_desc
 
     return merged
 
@@ -686,29 +514,6 @@ def _build_data_map_lines(
     if routes:
         from src.dalton.profile import is_core_profile
 
-        route_entry_map: dict[str, str] = {
-            "sec": "dalton_sec",
-            "fred": "dalton_macro",
-            "treasury": "dalton_macro",
-            "company-wiki": "dalton_company_wiki",
-            "guidepoint": "dalton_guidepoint",
-            "sales-notes": "dalton_sales_notes",
-            "tmtb": "dalton_tmtb",
-            "funda-ai": "dalton_funda_ai",
-            "bbg": "dalton_bbg",
-            "all": "dalton_research_all",
-            "alphaengine": "dalton_alphaengine",
-            "transcript": "dalton_alphaengine",
-            "tmeet": "dalton_office",
-            "estimates": "dalton_estimates",
-            "cn-hk": "dalton_cnhk",
-            "market-regime": "dalton_market_regime",
-            "xueqiu": "dalton_community",
-            "employee": "dalton_community",
-            "last30days": "dalton_community",
-            "x-timeline": "dalton_community",
-            "discord-history": "dalton_discord_history",
-        }
         lines.append("")
         if is_core_profile():
             lines.append(
@@ -725,10 +530,9 @@ def _build_data_map_lines(
             title = r["title"]
             rules_text = r["rules"]
             desc = r["description"]
-            declared_server = str(r.get("server_name") or "").strip()
+            entry_name = str(r.get("server_name") or "").strip() or rid
             st_label = format_health_status(health_lookup.get(rid) or health_lookup.get(f"researchdata:{rid}"))
             rules_part = f"({rules_text})" if rules_text else ""
-            entry_name = declared_server or route_entry_map.get(rid, rid)
             lines.append(f"- `{rid}`[{cat}/{title}|{st_label}|`{entry_name}`]:{desc}{rules_part}")
 
     unavail_idx = 3 if routes else 2

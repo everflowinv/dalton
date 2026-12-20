@@ -572,6 +572,8 @@ class PluginDataMapEntry:
     include_in_all: bool = False
     order: int = 1000
     core_section2: bool = True
+    listed: bool = True
+    alt_data_secondary: bool = False
     probe: DataMapProbeSpec | None = None
 
 
@@ -883,8 +885,13 @@ def _parse_readable_library_prefixes(raw: Any) -> tuple[tuple[str, str | None], 
 def _parse_data_map_probe(
     raw_probe: Any,
     rc_spec: PluginResearchConnectorSpec | None,
+    *,
+    probe_present: bool = False,
 ) -> tuple[DataMapProbeSpec | None, str | None]:
     if raw_probe is None:
+        if probe_present:
+            # Explicit `"probe": null` disables default probe synthesis (e.g. aggregate routes).
+            return None, None
         if rc_spec is not None:
             return (
                 DataMapProbeSpec(
@@ -1012,7 +1019,21 @@ def _parse_data_map_entries(
 
         core_section2 = bool(item.get("core_section2", True))
 
-        probe_spec, probe_err = _parse_data_map_probe(item.get("probe"), rc_spec)
+        raw_listed = item.get("listed", True)
+        if not isinstance(raw_listed, bool):
+            return (), f"data_map[{dm_id!r}] listed must be a boolean"
+        listed = raw_listed
+
+        raw_alt_secondary = item.get("alt_data_secondary", False)
+        if not isinstance(raw_alt_secondary, bool):
+            return (), f"data_map[{dm_id!r}] alt_data_secondary must be a boolean"
+        alt_data_secondary = raw_alt_secondary
+
+        probe_spec, probe_err = _parse_data_map_probe(
+            item.get("probe"),
+            rc_spec,
+            probe_present=("probe" in item),
+        )
         if probe_err is not None:
             return (), f"data_map[{dm_id!r}]: {probe_err}"
 
@@ -1026,6 +1047,8 @@ def _parse_data_map_entries(
                 include_in_all=include_in_all,
                 order=order,
                 core_section2=core_section2,
+                listed=listed,
+                alt_data_secondary=alt_data_secondary,
                 probe=probe_spec,
             )
         )

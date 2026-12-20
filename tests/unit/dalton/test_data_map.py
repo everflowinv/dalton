@@ -256,6 +256,7 @@ def test_render_data_map_token_limit_trimming() -> None:
         handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
+        max_tokens=10000,
     )
     full_tokens = map_builder.estimate_data_map_tokens(full_md)
     assert "Top10：" in full_md

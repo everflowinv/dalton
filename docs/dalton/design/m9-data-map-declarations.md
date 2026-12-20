@@ -247,10 +247,13 @@
    - 将返回的 `results`（将非确定性的 `latency_ms > 0` 归一化为 `1`，`unprobed` 保持 `0`）按 `source_id` 排序，比对 `source_id`、`category`、`status`、`latest_date`、`error_type`、`detail`，并记录 `_execute_probes` 返回的 `catalog_routes` / `handoff_routes`；
    - 同时断言 `DALTON_PUBLIC_STDIO_METRICS_FILE` 中 `probes.dalton_sec`（`sec` + `sec_filings` 共 2 次）与 `probes.dalton_macro`（`fred` + `treasury` 共 2 次）写入 `probes` 桶，且 `sources` 桶为 0。
 
-### 5.3 获批的 4 处预期差异清单（其余全量逐字节零差异）
+### 5.3 获批的预期差异清单（4 处设计时确定 + 2 处实施时确认；其余全量逐字节零差异）
 
 1. **地图差异 #1（Step 3 生效）**：`all` 路由 `rules` 与 `description` 统一按可见已启用 `include_in_all` 条目的 `title` 生成（Everflow 默认下说明由 `"四库+卖方/专家联搜，不确定资料在哪时初筛。"` 变为 `"卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/FUNDA AI联搜，不确定资料在哪时初筛。"`；无 `x_search` 静态回退下 `cn-hk` 行同步进入括号剥离）。
 2. **地图差异 #2（Step 3 生效）**：`institutional_13f_flow` 说明统一为核心通用文案 `"未接通(期权链用get_options_chain)。"`。
+2a. **地图差异 #2a（Step 3 生效，实施时确认）**：显式传入的 `catalog_routes` 含 `discord-history` 时，该行说明由 `"未写说明"` 改为 `plugins/dalton_discord_history/plugin.json` 声明的说明（`listed: false` 只影响无目录列表时的默认展示）。
+2b. **地图差异 #2b（Step 3 生效，实施时确认）**：Everflow 形态未挂载外挂目录（B3）时，`alt_data` 由写死的 `"仅从alphaengine/funda-ai/guidepoint查二手引述"` 改为按 `alt_data_secondary` 实际启用情况渲染（无启用二级源时为 `"未接直连，切勿以为已核查。"`）。生产挂载外挂目录，文案不变。
+2c. **紧缩预算的尾部截断位置随 #1 移动（Step 3 生效，实施时确认）**：只在测试用的 1200 / 900 预算下，`all` 说明变长使 Section 2 尾部截断多删一行（A1 的 `employee`、开启微信时 900 档的 `estimates`）。生产默认 1500 预算下路由集合不变。
 3. **体检差异 #3（Step 5 生效）**：B3（不挂外挂目录）下 `all` 聚合行的 `detail.missing_sources` 不再列出未挂载的 5 个商业子源。
 4. **体检差异 #4（Step 5 生效）**：Core 形态 `_execute_probes` 返回的 `catalog_routes` 由 `[]` 修正为 `None`。
 
