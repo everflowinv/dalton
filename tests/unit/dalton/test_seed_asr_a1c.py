@@ -39,6 +39,11 @@ from src.dalton.transcription_service import worker_registry as ts_registry  # n
 
 DiskUsage = namedtuple("usage", ["total", "used", "free"])
 
+# The real segmentation test calls ffmpeg/ffprobe at the Homebrew path used on the production Mac.
+_needs_homebrew_ffmpeg = pytest.mark.skipif(
+    not Path("/opt/homebrew/bin/ffmpeg").is_file(), reason="needs /opt/homebrew/bin/ffmpeg"
+)
+
 
 def _test_credentials() -> sac.SeedAsrCredentials:
     return sac.SeedAsrCredentials(
@@ -116,6 +121,13 @@ def _generate_synthetic_audio(
     return raw_bytes, hashlib.sha256(raw_bytes).hexdigest()
 
 
+def _fake_audio_bytes(dest_path: Path) -> tuple[bytes, str]:
+    """Write fixed stand-in audio bytes for tests whose duration probe and splitter are doubles."""
+    raw_bytes = b"ID3\x03\x00\x00\x00\x00\x00\x00" + bytes(range(256)) * 8
+    dest_path.write_bytes(raw_bytes)
+    return raw_bytes, hashlib.sha256(raw_bytes).hexdigest()
+
+
 def _make_fake_source_store(audio_bytes: bytes) -> ts_worker_base.SourceObjectStore:
     """Create a `create_autospec(SourceObjectStore)` that streams `audio_bytes` in fixed-size chunks."""
     store = create_autospec(ts_worker_base.SourceObjectStore, instance=True)
@@ -179,7 +191,7 @@ async def test_30_minute_boundary_1799_1800_1801_and_last_short_segment(
     ]
 
     sample_audio = tmp_path / "sample.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.2)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
 
     # Verify worker behavior across 1799s, 1800s, and 1801s
     for dur_s, expect_split, expect_seg_count in (
@@ -339,6 +351,7 @@ async def test_30_minute_boundary_1799_1800_1801_and_last_short_segment(
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_real_ffprobe_and_ffmpeg_segmentation_on_synthetic_audio(
     tmp_path: Path,
 ) -> None:
@@ -600,7 +613,7 @@ async def test_lost_submit_and_unreachable_query_stays_indeterminate_until_retry
 ) -> None:
     """When submit response is lost AND query also times out, job stays `indeterminate`; subsequent retry queries the existing `request_id` without re-submitting."""
     sample_audio = tmp_path / "indet.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     tos_client = create_autospec(sac.VolcTosClient, instance=True)
@@ -719,7 +732,7 @@ async def test_partial_segment_failure_retries_only_failed_segment_and_deduplica
 ) -> None:
     """When segment 1 fails after segment 0 succeeds, `retry_job` skips segment 0 and only re-submits segment 1; duplicate `retry_job` calls do not double-submit."""
     sample_audio = tmp_path / "multi.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.5)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     tos_client = create_autospec(sac.VolcTosClient, instance=True)
@@ -1131,7 +1144,7 @@ async def test_terminal_cleanup_on_success_failure_and_cancel_and_cleanup_error_
 ) -> None:
     """TOS objects and `<job_dir>/work/` are cleaned up on `succeeded`, `failed`, and `cancelled`; TOS delete errors are logged and never break the result."""
     sample_audio = tmp_path / "clean.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     # 1. Succeeded job where TOS cleanup raises an exception -> job still succeeds and local work dir is removed!
@@ -1582,7 +1595,7 @@ async def test_fix1_item2_query_exhaustion_marks_indeterminate_not_failed_and_pr
 ) -> None:
     """Item 2: After submit succeeds, query network/429/5xx exhaustion marks segment & job `indeterminate` (not `failed`), keeps TOS object, and retries via `API_QUERY` with the original ID."""
     sample_audio = tmp_path / "q_exhaust.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     tos_client = create_autospec(sac.VolcTosClient, instance=True)
@@ -1695,7 +1708,7 @@ async def test_fix1_item3_persist_request_id_failure_aborts_before_submit(
 ) -> None:
     """Item 3: When `_write_state` returns `False` or raises while persisting `request_id`, `API_SUBMIT` is never called and the segment fails as retryable with `provider_request_id=None`."""
     sample_audio = tmp_path / "persist_fail.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     tos_client = create_autospec(sac.VolcTosClient, instance=True)
@@ -1866,7 +1879,7 @@ async def test_fix1_item5_job_deadline_constrains_download_probe_split_and_uploa
 ) -> None:
     """Item 5: `job_deadline_s` constrains download, probe, split, and upload; pre-submit timeout marks `failed` (no ID generated), post-submit timeout marks `indeterminate`."""
     sample_audio = tmp_path / "dl_timeout.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
 
     # 1. Download chunk loop checks `deadline_monotonic`
     real_store = ts_worker_base.SourceObjectStore(
@@ -1937,7 +1950,7 @@ async def test_fix1_item6_and_item7_pre_persisted_tos_key_cancel_mid_upload_and_
 ) -> None:
     """Item 6 & Item 7: `tos_object_key` is persisted before upload; cancelling mid-upload deletes the TOS object once upload thread finishes; uncategorized exception (`FileNotFoundError`) cleans up work dir and TOS."""
     sample_audio = tmp_path / "up_cancel.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     upload_started = asyncio.Event()
@@ -2045,7 +2058,7 @@ async def test_fix1_item8_and_item9_duration_persisted_across_restart_and_backen
 ) -> None:
     """Item 8 & Item 9: Probed `duration_seconds` is persisted immediately after probing and preserved on restart recovery; backend `_sync_job_from_bridge_state` accepts `indeterminate -> transcribing` within the same attempt."""
     sample_audio = tmp_path / "dur_restart.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     tos_client = create_autospec(sac.VolcTosClient, instance=True)
@@ -2210,7 +2223,7 @@ async def test_fix2_items_1_to_4_query_errors_retain_id_and_indeterminate_while_
 ) -> None:
     """Items 1-4: Query-side 401/403/404(bare)/422/missing-header/invalid-JSON/structure-invalid/45000151 ALWAYS retain `provider_request_id`, mark `indeterminate`, and keep TOS; ONLY query business-code `task_not_found` (a) or pre-accept submit rejection (b) clears ID."""
     sample_audio = tmp_path / "fix2_q.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     source_store = _make_fake_source_store(audio_bytes)
 
     query_error_responses: list[tuple[str, httpx.Response]] = [
@@ -2561,7 +2574,7 @@ async def test_fix2_item6_and_item7_blocking_download_and_upload_wait_bounded_by
 ) -> None:
     """Items 6 & 7: Blocking download/upload threads are bounded by `asyncio.wait_for(..., remaining_s)` and transition on time (`failed` if unsubmitted, `indeterminate` if a prior segment was submitted); `interrupted` upload NEVER deletes TOS."""
     sample_audio = tmp_path / "fix2_dl.mp3"
-    audio_bytes, audio_sha = _generate_synthetic_audio(sample_audio, duration_s=1.0)
+    audio_bytes, audio_sha = _fake_audio_bytes(sample_audio)
     jobs_dir = tmp_path / "jobs_fix2_dl_up"
 
     # 1. Blocking `download_to_path` (simulating a hung `get_object` / `body.read` in thread)
