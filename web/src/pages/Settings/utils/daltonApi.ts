@@ -1759,3 +1759,33 @@ export async function resolveTeamCatalogLegacyImport(
   );
   return data;
 }
+
+export type DaltonFeedbackRating = 'thumbs_up' | 'thumbs_down';
+
+export interface DaltonFeedbackItem {
+  feedback_id: string;
+  created_at: string | null;
+  member_display_name: string;
+  thread_id: string;
+  thread_title: string | null;
+  thread_readable: boolean;
+  turn_index: number | null;
+  rating: DaltonFeedbackRating;
+  issue_categories: string[];
+  comment: string | null;
+  consent_human_review: boolean;
+}
+
+export interface DaltonFeedbackListResponse {
+  items: DaltonFeedbackItem[];
+}
+
+export async function fetchDaltonFeedback(
+  params?: { rating?: DaltonFeedbackRating; limit?: number },
+): Promise<DaltonFeedbackListResponse> {
+  const { data } = await api.get<DaltonFeedbackListResponse>(
+    '/api/v1/dalton/feedback',
+    { params },
+  );
+  return data;
+}

@@ -22,12 +22,25 @@ def _normalize_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def _iso_or_none(value: Any) -> str | None:
+def iso_or_none(value: Any) -> str | None:
     if value is None:
         return None
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value)
+
+
+def resolve_member_display_name(
+    *,
+    name: Any = None,
+    email: Any = None,
+    user_id: Any = None,
+) -> str:
+    """Return ``name or email or user_id`` after trimming whitespace."""
+    clean_name = name.strip() if isinstance(name, str) and name.strip() else None
+    clean_email = email.strip() if isinstance(email, str) and email.strip() else None
+    uid = str(user_id or "").strip()
+    return clean_name or clean_email or uid
 
 
 def _float_or_none(value: Any) -> float | None:
@@ -54,10 +67,10 @@ def _format_member_role_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "user_id": uid,
         "name": name,
         "email": email,
-        "display_name": name or email or uid,
+        "display_name": resolve_member_display_name(name=name, email=email, user_id=uid),
         "tier": tier,
         "granted_by": granted_by,
-        "updated_at": _iso_or_none(row.get("updated_at")),
+        "updated_at": iso_or_none(row.get("updated_at")),
         "is_credential_holder": bool(row.get("is_credential_holder")),
         "daily_cap_usd": _float_or_none(row.get("daily_cap_usd")),
         "notional_daily_cap_usd": _float_or_none(row.get("notional_daily_cap_usd")),

@@ -58,6 +58,24 @@
     "verifyFailed": "Could not verify Discord channel. Ensure the bot can see it and it is a guild text channel.",
     "versionConflict": "Channel settings changed elsewhere. Refresh and try again."
   },
+  "feedback": {
+    "description": "Recent thumbs up and thumbs down ratings submitted on replies (read-only, latest 100).",
+    "empty": "No feedback yet.",
+    "emptyThumbsDown": "No thumbs-down feedback yet.",
+    "filterAll": "All",
+    "filterAria": "Filter feedback rating",
+    "filterThumbsDown": "Thumbs down",
+    "hideComment": "Hide comment",
+    "humanReviewRequested": "Human review requested",
+    "loadFailed": "Could not load user feedback",
+    "ratingDown": "Thumbs down",
+    "ratingUp": "Thumbs up",
+    "showComment": "Show full comment",
+    "title": "User feedback",
+    "turn": "Turn {{turn}}",
+    "unreadableThread": "Conversation not visible to you",
+    "untitledThread": "Untitled conversation"
+  },
   "feishuGroups": {
     "chatIdLabel": "Chat ID",
     "description": "Feishu group chats where the {{botName}} bot is a member and available for team Q&A or scheduled reports.",

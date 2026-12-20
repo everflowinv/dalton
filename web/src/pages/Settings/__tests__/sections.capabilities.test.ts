@@ -14,6 +14,7 @@ const EVERFLOW_DEFAULT_CAPABILITY_SET: ReadonlySet<CapabilityId> = new Set<Capab
   CAPABILITY_IDS.filter((id) => !['transcription', 'problem_reports', 'upstream_research_skills', 'mcp_gateway'].includes(id)),
 );
 import {
+  readSection,
   searchableSettings,
   sectionDescKey,
   sectionShown,
@@ -52,7 +53,12 @@ describe('Settings sections & search capability gating', () => {
     expect(sectionShown('chat', coreAdminCtx)).toBe(true);
     expect(sectionShown('model', coreAdminCtx)).toBe(true);
     expect(sectionShown('teamModels', coreAdminCtx)).toBe(true);
-    expect(sectionShown('teamChannels', coreAdminCtx)).toBe(false);
+    // Admins still see teamChannels in Core so the read-only feedback card and its deep link stay reachable.
+    expect(sectionShown('teamChannels', coreAdminCtx)).toBe(true);
+    expect(readSection(new URLSearchParams('tab=teamChannels'), '', coreAdminCtx)).toBe('teamChannels');
+    const coreInternalCtx: DaltonSettingVisibilityContext = { ...coreAdminCtx, callerTier: 'internal' };
+    expect(sectionShown('teamChannels', coreInternalCtx)).toBe(false);
+    expect(readSection(new URLSearchParams('tab=teamChannels'), '', coreInternalCtx)).toBe('account');
     expect(sectionShown('integrations', coreAdminCtx)).toBe(false);
 
     const coreAnchors = new Set(

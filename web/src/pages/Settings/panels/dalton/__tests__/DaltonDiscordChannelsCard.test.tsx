@@ -196,6 +196,10 @@ vi.mock('../DaltonSystemJobsCard', () => ({
   DaltonSystemJobsCard: () => <div data-testid="mock-system-jobs-card" />,
 }));
 
+vi.mock('../DaltonFeedbackCard', () => ({
+  DaltonFeedbackCard: () => <div data-testid="mock-feedback-card" />,
+}));
+
 vi.mock('../DaltonNotifyTargetsCard', () => ({
   DaltonNotifyTargetsCard: () => <div data-testid="mock-notify-targets-card" />,
 }));
