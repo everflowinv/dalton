@@ -186,9 +186,12 @@ def test_registry_report_profile_paths_and_skill_tree() -> None:
         read_skill_description,
     )
     from src.dalton.database.automation_reports import REPORT_PROFILES
+    from tests.unit.dalton._skill_inventory import disk_skill_specs
 
+    expected_specs = disk_skill_specs()
+    assert expected_specs
     assert (SKILL_NAME, None, ()) in _DALTON_SKILL_SPECS
-    assert len(_DALTON_SKILL_SPECS) == 61
+    assert list(_DALTON_SKILL_SPECS) == expected_specs
     assert SKILL_NAME in DALTON_SKILL_DEFINITIONS
     assert SKILL_NAME in builtin_skills()
     assert PROFILE in REPORT_PROFILES

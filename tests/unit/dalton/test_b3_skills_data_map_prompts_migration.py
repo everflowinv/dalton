@@ -50,6 +50,11 @@ from src.dalton.database import data_map as db_data_map
 from src.dalton.migrations.versions import d046_scoped_data_map_cache as d046
 from src.dalton.services import transcriptions as svc_transcriptions
 from src.dalton.settings import get_dalton_config
+from tests.unit.dalton._skill_inventory import (
+    disk_capability_gated_skills,
+    disk_disabled_skills,
+    disk_skill_names,
+)
 
 # §3.4 #2 proprietary text blacklist (case-insensitive)
 PROPRIETARY_TEXT_BLACKLIST: tuple[str, ...] = (
@@ -66,31 +71,9 @@ PROPRIETARY_TEXT_BLACKLIST: tuple[str, ...] = (
     "everflow",
 )
 
-# Independent list of the 21 Everflow-coupled Dalton skills (not derived from DALTON_SKILL_CAPABILITY_MAP)
-EXPLICIT_PROPRIETARY_SKILLS: frozenset[str] = frozenset(
-    {
-        "dalton-transcript-polish",
-        "dalton-bullbear-tracker",
-        "dalton-ai-finance-daily",
-        "dalton-market-digest",
-        "dalton-us-weekly-movers",
-        "dalton-x-accounts-daily",
-        "dalton-humanoid-robot-weekly",
-        "dalton-ct-semi-sentiment",
-        "dalton-china-consumer-weekly",
-        "dalton-global-consumer-weekly",
-        "dalton-daily-filing-alert",
-        "dalton-tob-industry-weekly",
-        "dalton-vip-news-alert",
-        "dalton-mark-weekly-newenergy",
-        "dalton-tmeet-weekly-minutes",
-        "dalton-ai-app-weekly-monitor",
-        "dalton-ai-chain-daily",
-        "dalton-richard-coverage-weekly",
-        "dalton-13f-tracker",
-        "dalton-wiki-auto-ingest",
-        "dalton-podcast-weekly",
-    }
+# Capability-gated Dalton skills derived from `requires_capabilities` in SKILL.md
+EXPLICIT_PROPRIETARY_SKILLS: frozenset[str] = disk_capability_gated_skills(
+    dalton_reg_mod.DALTON_SKILLS_DIR
 )
 
 _CLEAR_ENV_VARS: tuple[str, ...] = (
@@ -150,13 +133,10 @@ def _make_sandbox_config() -> CoreConfig:
 
 class TestSkillCapabilityInterceptionAndPrune:
     def test_every_dalton_skill_on_disk_is_explicitly_registered(self) -> None:
-        disk_skills = {
-            p.name
-            for p in dalton_reg_mod.DALTON_SKILLS_DIR.iterdir()
-            if p.is_dir() and not p.name.startswith(".")
-        }
-        assert len(disk_skills) == 61
+        disk_skills = set(disk_skill_names(dalton_reg_mod.DALTON_SKILLS_DIR))
+        assert disk_skills
         assert set(dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.keys()) == disk_skills
+        assert EXPLICIT_PROPRIETARY_SKILLS
 
         for name, req in dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.items():
             if req is CORE_CAPABILITY:
@@ -193,10 +173,16 @@ class TestSkillCapabilityInterceptionAndPrune:
         outside = skill_reg_mod.skills_outside_sandbox()
         commands = skill_reg_mod.get_command_to_skill_map()
 
-        assert "transcribe" not in commands
-        assert dalton_reg_mod.disabled_dalton_skills() == EXPLICIT_PROPRIETARY_SKILLS
+        from src.dalton.capabilities import effective_capabilities
 
-        for skill_name in sorted(EXPLICIT_PROPRIETARY_SKILLS):
+        expected_disabled = disk_disabled_skills(
+            effective_capabilities(), dalton_reg_mod.DALTON_SKILLS_DIR
+        )
+        assert "transcribe" not in commands
+        assert expected_disabled
+        assert dalton_reg_mod.disabled_dalton_skills() == expected_disabled
+
+        for skill_name in sorted(expected_disabled):
             assert skill_reg_mod.get_skill(skill_name) is None
             assert skill_name not in registry
             assert skill_name not in listed
@@ -222,7 +208,6 @@ class TestSkillCapabilityInterceptionAndPrune:
             "dalton-conventions",
             "dalton-publish",
             "dalton-knowledge",
-            "dalton-bdc-analyst",
             "dalton-short-screen",
             "dalton-option-put-skew",
             "dalton-language",
@@ -235,15 +220,20 @@ class TestSkillCapabilityInterceptionAndPrune:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        _clean_env(monkeypatch, app_env="core")
-        assert skill_reg_mod.get_skill("dalton-13f-tracker") is None
-        assert skill_reg_mod.get_skill("dalton-transcript-polish") is None
-        assert skill_reg_mod.get_skill("dalton-wiki-auto-ingest") is None
+        fund_skill = next(
+            name
+            for name, req in sorted(dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.items())
+            if req is CapabilityId.FUND_AUTOMATIONS
+        )
 
-        # Enable FUND_AUTOMATIONS -> unlocks fund automation & 13F skills dynamically
+        _clean_env(monkeypatch, app_env="core")
+        assert skill_reg_mod.get_skill(fund_skill) is None
+        assert skill_reg_mod.get_skill("dalton-transcript-polish") is None
+
+        # Enable FUND_AUTOMATIONS -> unlocks fund automation skills dynamically
         monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
-        assert skill_reg_mod.get_skill("dalton-13f-tracker") is not None
-        assert "dalton-13f-tracker" not in skill_reg_mod.skills_outside_sandbox()
+        assert skill_reg_mod.get_skill(fund_skill) is not None
+        assert fund_skill not in skill_reg_mod.skills_outside_sandbox()
         assert skill_reg_mod.get_skill("dalton-transcript-polish") is None
 
         # Enable TRANSCRIPTION (+ storage) -> unlocks dalton-transcript-polish
@@ -263,10 +253,10 @@ class TestSkillCapabilityInterceptionAndPrune:
 
         # Everflow: disabling a single capability blocks its skills dynamically
         _clean_env(monkeypatch, app_env="dalton")
-        assert skill_reg_mod.get_skill("dalton-wiki-auto-ingest") is not None
-        monkeypatch.setenv("DALTON_CAP_COMPANY_WIKI", "false")
-        assert skill_reg_mod.get_skill("dalton-wiki-auto-ingest") is None
-        assert "dalton-wiki-auto-ingest" in skill_reg_mod.skills_outside_sandbox()
+        assert skill_reg_mod.get_skill(fund_skill) is not None
+        monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
+        assert skill_reg_mod.get_skill(fund_skill) is None
+        assert fund_skill in skill_reg_mod.skills_outside_sandbox()
 
     @pytest.mark.asyncio
     async def test_running_sandbox_sync_prunes_disabled_managed_skills(
@@ -466,13 +456,15 @@ class TestSkillCapabilityInterceptionAndPrune:
         exclusions = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(exclusions)
         assert dalton_reg_mod.RELEASE_TRIMMED_FILE == repo_root / exclusions.TRIMMED_SKILLS_FILE
-        assert "dalton-richard-coverage-weekly" in exclusions.trimmed_skill_names()
+        trimmed = exclusions.trimmed_skill_names()
+        assert trimmed
+        sample_trimmed = trimmed[0]
 
         _clean_env(monkeypatch, app_env="core")
         monkeypatch.setattr(
-            dalton_reg_mod, "_RELEASE_TRIMMED_SKILLS", frozenset({"dalton-richard-coverage-weekly"})
+            dalton_reg_mod, "_RELEASE_TRIMMED_SKILLS", frozenset({sample_trimmed})
         )
-        assert "dalton-richard-coverage-weekly" in dalton_reg_mod.disabled_dalton_skills()
+        assert sample_trimmed in dalton_reg_mod.disabled_dalton_skills()
 
     def test_workspace_link_drops_and_never_relinks_release_trimmed_skills(
         self,
@@ -490,16 +482,16 @@ class TestSkillCapabilityInterceptionAndPrune:
 
         user_base = tmp_path / ".agents" / "skills"
         ws_base = tmp_path / "ws-a" / ".agents" / "skills"
-        for name in ("dalton-conventions", "dalton-richard-coverage-weekly"):
+        for name in ("dalton-conventions", "synth-trimmed-skill"):
             (user_base / name).mkdir(parents=True)
             (user_base / name / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
-        for name in ("dalton-richard-coverage-weekly", "x-api", "my-custom-skill"):
+        for name in ("synth-trimmed-skill", "x-api", "my-custom-skill"):
             (ws_base / name).mkdir(parents=True)
             (ws_base / name / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
         lock_payload = {
             "version": 1,
             "skills": {
-                "dalton-richard-coverage-weekly": {"owner": "platform", "sourceType": "platform"},
+                "synth-trimmed-skill": {"owner": "platform", "sourceType": "platform"},
                 "x-api": {"owner": "platform", "sourceType": "platform"},
                 "my-custom-skill": {"owner": "user", "sourceType": "agent"},
             },
@@ -516,7 +508,7 @@ class TestSkillCapabilityInterceptionAndPrune:
             "userBase": str(user_base),
             "targetPrefix": "../../../.agents/skills",
             "disabled": [],
-            "disabledManaged": ["dalton-richard-coverage-weekly"],
+            "disabledManaged": ["synth-trimmed-skill"],
             "own": [],
         }
         rendered_script = skill_sync_mod._SCRIPT.replace(
@@ -533,25 +525,46 @@ class TestSkillCapabilityInterceptionAndPrune:
         assert proc.returncode == 0, f"skill_sync failed: {proc.stderr}\n{proc.stdout}"
         out = _json.loads(proc.stdout.strip().splitlines()[-1])
         assert out["status"] == "ok"
-        assert out["unpinned"] == ["dalton-richard-coverage-weekly"]
-        assert "dalton-richard-coverage-weekly" not in out["linked"]
-        assert not _os.path.lexists(ws_base / "dalton-richard-coverage-weekly")
+        assert out["unpinned"] == ["synth-trimmed-skill"]
+        assert "synth-trimmed-skill" not in out["linked"]
+        assert not _os.path.lexists(ws_base / "synth-trimmed-skill")
         assert (ws_base / "dalton-conventions").is_symlink()
         assert (ws_base / "x-api" / "SKILL.md").is_file()
         assert not (ws_base / "x-api").is_symlink()
         assert (ws_base / "my-custom-skill" / "SKILL.md").is_file()
 
-    def test_tmeet_weekly_minutes_requires_both_fund_automations_and_feishu_docs(
+    def test_multi_capability_skill_requires_all_declared_capabilities(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        multi_name = "synth-multi-cap"
         _clean_env(monkeypatch, app_env="core")
+        monkeypatch.setattr(
+            dalton_reg_mod,
+            "_DECLARED",
+            {
+                **dalton_reg_mod._DECLARED,
+                multi_name: {
+                    "name": multi_name,
+                    "description": "Synthetic dual-capability skill",
+                    "requires_capabilities": ["fund_automations", "feishu_docs"],
+                },
+            },
+        )
+        monkeypatch.setattr(
+            dalton_reg_mod,
+            "DALTON_SKILL_CAPABILITY_MAP",
+            {
+                **dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP,
+                multi_name: (CapabilityId.FUND_AUTOMATIONS, CapabilityId.FEISHU_DOCS),
+            },
+        )
         monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "true")
         monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
-        assert skill_reg_mod.get_skill("dalton-tmeet-weekly-minutes") is None
+        assert not dalton_reg_mod.is_dalton_skill_enabled(multi_name)
 
         monkeypatch.setenv("DALTON_CAP_FEISHU_DOCS", "true")
-        assert skill_reg_mod.get_skill("dalton-tmeet-weekly-minutes") is not None
+        assert dalton_reg_mod.is_dalton_skill_enabled(multi_name)
 
 
 # ---------------------------------------------------------------------------

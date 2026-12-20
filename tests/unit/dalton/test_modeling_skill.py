@@ -1,7 +1,7 @@
 """Unit tests for the ``dalton-model`` financial modeling skill (Batch 1 r3).
 
 Tests cover:
-- Skill registration (Core & Everflow profiles, 52 total / 30 core skills)
+- Skill registration (Core & Everflow profiles, matching disk ``SKILL.md`` declarations)
 - 3-capability combination assembly (zero proprietary terms in Standalone Core)
 - ``model_style.py`` default style writing, observed profile extraction & application
   (fonts, header fill, section fill), column style cloning (protection + MergedCell),
@@ -129,11 +129,15 @@ def _inject_cached_errors_and_ext_parts(
 def test_dalton_model_registration_core_and_everflow(monkeypatch: pytest.MonkeyPatch) -> None:
     from harness.agent.middleware.skills import dalton_registry as dr_mod
     from harness.agent.middleware.skills import registry as reg_mod
+    from tests.unit.dalton._skill_inventory import disk_skill_names, disk_skill_specs
 
+    expected_specs = disk_skill_specs(dr_mod.DALTON_SKILLS_DIR)
+    expected_names = disk_skill_names(dr_mod.DALTON_SKILLS_DIR)
+    assert expected_specs
     assert ("dalton-model", "dalton-model", ("dalton-conventions",)) in dr_mod._DALTON_SKILL_SPECS
     assert dr_mod.DALTON_SKILL_CAPABILITY_MAP["dalton-model"] is CORE_CAPABILITY
-    assert len(dr_mod._DALTON_SKILL_SPECS) == 61
-    assert len(dr_mod.DALTON_SKILL_DEFINITIONS) == 61
+    assert list(dr_mod._DALTON_SKILL_SPECS) == expected_specs
+    assert sorted(dr_mod.DALTON_SKILL_DEFINITIONS) == expected_names
 
     defn = dr_mod.DALTON_SKILL_DEFINITIONS["dalton-model"]
     assert defn.command == "dalton-model"

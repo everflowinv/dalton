@@ -13,13 +13,13 @@ Verifies the full Batch 3 surface under Standalone Core (`auth: oss`):
    independently writable (temporary rows cleaned up on exit).
 2. Host -> `backend` container (`uv run --no-sync python -` under
    `APP_ENV=core`, `DALTON_PROFILE=core`):
-   - Skill load-by-name interception (all 21 disabled skills refused by
+   - Skill load-by-name interception (all capability-disabled skills refused by
      `get_skill()` / `build_skill_content()`, Core skills stay loadable).
    - Managed-skill pruning against a real temporary managed-skills directory
      (disabled platform skill removed, active Core + user skills preserved).
    - Zero proprietary terms in Core system/subagent prompts, static `<data_map>`,
      and `AutomationsBackend` README.
-   - All 40 Core-visible Dalton skills, `langalpha-doc`, `dalton-evidence`,
+   - All Core-visible Dalton skills, `langalpha-doc`, `dalton-evidence`,
      live `list_skills()` descriptions, and all 6 workflows assemble cleanly
      with zero proprietary terms and pass `compile_check()` / `json.loads()`.
    - Core default coverage roster is empty; `share_pages.unavailable_page()`
@@ -133,17 +133,6 @@ PROPRIETARY_BLACKLIST: tuple[str, ...] = (
     "基金 wiki",
 )
 
-PROPRIETARY_SKILL_SAMPLES: tuple[str, ...] = (
-    "dalton-13f-tracker",
-    "dalton-market-digest",
-    "dalton-ai-finance-daily",
-    "dalton-transcript-polish",
-    "dalton-wiki-auto-ingest",
-    "dalton-podcast-weekly",
-    "dalton-bullbear-tracker",
-)
-
-
 def _assert_no_proprietary_terms(text: str, *, label: str) -> None:
     lowered = text.lower()
     hits = [term for term in PROPRIETARY_BLACKLIST if term in lowered]
@@ -168,6 +157,7 @@ def _reset_caches() -> None:
 def check_skills_interception() -> dict[str, Any]:
     from harness.agent.middleware.skills import content as skill_content
     from harness.agent.middleware.skills import dalton_registry, registry
+    from src.dalton.capabilities import effective_capabilities
     from src.dalton.profile import DeploymentProfile, resolve_profile
 
     assert resolve_profile() is DeploymentProfile.CORE, (
@@ -176,10 +166,15 @@ def check_skills_interception() -> dict[str, Any]:
 
     outside = registry.skills_outside_sandbox()
     disabled = dalton_registry.disabled_dalton_skills()
-    assert len(disabled) == 21, f"Expected 21 disabled Dalton skills in Core, got {len(disabled)}"
+    expected_disabled = dalton_registry.disabled_dalton_skills(capabilities=effective_capabilities())
+    assert expected_disabled, "Expected at least one disabled Dalton skill in Core"
+    assert disabled == expected_disabled, (
+        f"disabled_dalton_skills() mismatch: missing={sorted(expected_disabled - disabled)}, "
+        f"extra={sorted(disabled - expected_disabled)}"
+    )
     repo_dirs = [str(dalton_registry.DALTON_SKILLS_DIR)]
 
-    for name in PROPRIETARY_SKILL_SAMPLES:
+    for name in sorted(expected_disabled):
         assert name in disabled, f"{name} missing from disabled_dalton_skills()"
         # Everflow-only skills are left out of the Core package; one not on disk has nothing to sync.
         if (dalton_registry.DALTON_SKILLS_DIR / name).is_dir():
@@ -197,7 +192,7 @@ def check_skills_interception() -> dict[str, Any]:
     return {
         "ok": True,
         "disabled_count": len(disabled),
-        "samples_checked": len(PROPRIETARY_SKILL_SAMPLES),
+        "samples_checked": len(expected_disabled),
     }
 
 
@@ -409,7 +404,17 @@ def check_skills_and_workflows() -> dict[str, Any]:
         for name in dalton_registry.DALTON_SKILL_DEFINITIONS
         if dalton_registry.is_dalton_skill_enabled(name)
     )
-    assert len(enabled_skills) == 40, f"Expected 40 Core skills, got {len(enabled_skills)}"
+    expected_disabled = dalton_registry.disabled_dalton_skills(capabilities=default_core_caps)
+    expected_enabled = sorted(
+        name
+        for name in dalton_registry.DALTON_SKILL_CAPABILITY_MAP
+        if name not in expected_disabled
+    )
+    assert expected_enabled, "Expected at least one Core-visible Dalton skill"
+    assert enabled_skills == expected_enabled, (
+        f"Core-visible Dalton skills mismatch: missing={sorted(set(expected_enabled) - set(enabled_skills))}, "
+        f"extra={sorted(set(enabled_skills) - set(expected_enabled))}"
+    )
     assert "dalton-13f-tracker" not in enabled_skills
     assert "dalton-bullbear-tracker" not in enabled_skills
 

@@ -72,71 +72,19 @@ def _profile(
 
 
 def test_profile_accepts_only_named_profiles() -> None:
-    for profile_id in (
-        "msft-tracker",
-        "meta-tracker",
-        "amzn-tracker",
-        "googl-tracker",
-        "ant-tracker",
-        "spcx-tracker",
-        "market-digest-am",
-        "market-digest-pm",
-        "ai-finance-daily",
-        "us-weekly-movers",
-        "x-accounts-daily",
-        "humanoid-robot-weekly",
-        "ct-semi-sentiment",
-        "china-consumer-weekly",
-        "global-consumer-weekly",
-        "daily-filing-alert",
-        "tob-industry-weekly",
-        "vip-news-alert",
-        "mark-weekly-newenergy",
-        "tmeet-weekly-minutes",
-        "ai-app-weekly",
-        "earnings-calendar-sync",
-        "richard-coverage-weekly",
-        "wiki-auto-ingest",
-        "podcast-weekly",
-        "market-alert-ta-screen",
-        "general-card-report",
-    ):
+    from src.dalton.database.automation_reports import GENERAL_CARD_REPORT_PROFILE
+    from tests.unit.dalton._skill_inventory import disk_report_profiles
+
+    expected_profiles = disk_report_profiles() | {GENERAL_CARD_REPORT_PROFILE}
+    assert expected_profiles
+    for profile_id in sorted(expected_profiles):
         parsed, err = parse_report_profile(_profile(profile_id))
         assert err is None
         assert parsed is not None
         assert parsed["profile"] == profile_id
         assert parsed["report_targets"] == ["feishu:chat:oc_msftboard"]
         assert parsed["failure_targets"] == ["discord:user:424242424242424242"]
-    assert REPORT_PROFILES == {
-        "general-card-report",
-        "ai-chain-daily",
-        "msft-tracker",
-        "meta-tracker",
-        "amzn-tracker",
-        "googl-tracker",
-        "ant-tracker",
-        "spcx-tracker",
-        "market-digest-am",
-        "market-digest-pm",
-        "ai-finance-daily",
-        "us-weekly-movers",
-        "x-accounts-daily",
-        "humanoid-robot-weekly",
-        "ct-semi-sentiment",
-        "china-consumer-weekly",
-        "global-consumer-weekly",
-        "daily-filing-alert",
-        "tob-industry-weekly",
-        "vip-news-alert",
-        "mark-weekly-newenergy",
-        "tmeet-weekly-minutes",
-        "ai-app-weekly",
-        "earnings-calendar-sync",
-        "richard-coverage-weekly",
-        "wiki-auto-ingest",
-        "podcast-weekly",
-        "market-alert-ta-screen",
-    }
+    assert REPORT_PROFILES == expected_profiles
 
 
 def test_report_profiles_accepts_dynamic_bullbear_config_without_code_change(

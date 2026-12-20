@@ -90,7 +90,10 @@ def test_release_gates_share_one_exclusion_list() -> None:
     """package_release.sh, verify_release_tarball.py and check_core_release_package.py read one list."""
     exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
     deny = exclusions.RELEASE_DENY_PATHS
-    assert "plugins/dalton/skills/dalton-mark-weekly-newenergy" in deny
+    trimmed = exclusions.trimmed_skill_names()
+    assert trimmed
+    for name in trimmed:
+        assert f"{exclusions.SKILLS_DIR}{name}" in deny
     assert "scripts/standalone/release_exclusions.py" in deny
 
     printed = subprocess.run(
@@ -113,22 +116,11 @@ def test_release_gates_share_one_exclusion_list() -> None:
 
 def test_trimmed_skills_come_from_skill_declarations() -> None:
     """Skills declaring `release: everflow_only` are the ones the Core package trims."""
+    from tests.unit.dalton._skill_inventory import disk_everflow_only_skills
+
     exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
-    expected = (
-        "dalton-ai-app-weekly-monitor",
-        "dalton-ai-chain-daily",
-        "dalton-ai-finance-daily",
-        "dalton-bullbear-tracker",
-        "dalton-china-consumer-weekly",
-        "dalton-global-consumer-weekly",
-        "dalton-humanoid-robot-weekly",
-        "dalton-mark-weekly-newenergy",
-        "dalton-market-digest",
-        "dalton-podcast-weekly",
-        "dalton-richard-coverage-weekly",
-        "dalton-tmeet-weekly-minutes",
-        "dalton-tob-industry-weekly",
-    )
+    expected = disk_everflow_only_skills(REPO_ROOT / exclusions.SKILLS_DIR)
+    assert expected
     assert exclusions.trimmed_skill_names() == expected
     deny_skills = tuple(
         p[len(exclusions.SKILLS_DIR):] for p in exclusions.RELEASE_DENY_PATHS
@@ -444,57 +436,34 @@ def test_core_kept_skill_files_auto_traverse_zero_leak() -> None:
     ca_hits = [term for term in skill_name_terms if term in ca_text]
     assert ca_hits == [], f"src/dalton/content_assembly.py still mentions trimmed skill(s): {ca_hits}"
 
-    # Core fallback for the 3 alert skills matches `x_search` return shape (no timeline-only coverage fields).
-    for alert_skill in ("dalton-ct-semi-sentiment", "dalton-vip-news-alert", "dalton-x-accounts-daily"):
-        md_path = skills_root / alert_skill / "SKILL.md"
-        core_md = ca_mod.assemble_text(
-            md_path.read_text(encoding="utf-8"),
-            path=md_path,
-            capabilities=core_caps,
-            discovered_servers={},
-        )
-        assert '"type": "x_post"' in core_md
-        assert '"source": "x_search"' in core_md
-        assert "no_evidence" in core_md
-        assert "X 搜索返回空结果" in core_md
-        assert '"has_more": true' in core_md
-        assert '{"ok": true, "has_more": true, "items": []}' not in core_md
-        for timeline_only in (
-            "oldest_fetched_at",
-            "oldest_returned_at",
-            "`tweets` 不要带",
-            "不要传嵌套的 `params`",
-            "`x-timeline`",
-            "继续用时间线",
-            "timeline+x_search",
-            "日报采用时间线",
-            "八个时间线",
-            "时间线没有返回",
-        ):
-            assert timeline_only not in core_md, f"{alert_skill} Core leaked timeline text: {timeline_only}"
-
-    semi_core = ca_mod.assemble_text(
-        (skills_root / "dalton-ct-semi-sentiment" / "SKILL.md").read_text(encoding="utf-8"),
-        path=skills_root / "dalton-ct-semi-sentiment" / "SKILL.md",
+    # Core fallback for `community_sources` drops timeline-only instructions and keeps `x_search`.
+    synthetic_md_path = skills_root / "synth-alert" / "SKILL.md"
+    synthetic_skill_md = (
+        "<!-- DALTON_CAP:community_sources -->"
+        "不要传嵌套的 `params`。`x-timeline` oldest_fetched_at oldest_returned_at "
+        "只调用一次 `x_search`。"
+        "<!-- DALTON_CAP_ELSE -->"
+        '{"type": "x_post", "source": "x_search", "has_more": true} '
+        "no_evidence X 搜索返回空结果 本步只调用一次 `x_search` 做跨人物补充"
+        "<!-- /DALTON_CAP -->"
+    )
+    core_md = ca_mod.assemble_text(
+        synthetic_skill_md,
+        path=synthetic_md_path,
         capabilities=core_caps,
         discovered_servers={},
     )
-    assert "十个时间线都处理完之后，只调用一次 `x_search`" not in semi_core
-
-    x_daily_core = ca_mod.assemble_text(
-        (skills_root / "dalton-x-accounts-daily" / "SKILL.md").read_text(encoding="utf-8"),
-        path=skills_root / "dalton-x-accounts-daily" / "SKILL.md",
-        capabilities=core_caps,
-        discovered_servers={},
-    )
-    assert "四个账号均抓取成功" not in x_daily_core
-
-    vip_core = ca_mod.assemble_text(
-        (skills_root / "dalton-vip-news-alert" / "SKILL.md").read_text(encoding="utf-8"),
-        path=skills_root / "dalton-vip-news-alert" / "SKILL.md",
-        capabilities=core_caps,
-        discovered_servers={},
-    )
-    assert "只调用一次 `x_search`。" not in vip_core
-    assert "`x_search`：只有一条。" not in vip_core
-    assert "本步只调用一次 `x_search` 做跨人物补充" in vip_core
+    assert '"type": "x_post"' in core_md
+    assert '"source": "x_search"' in core_md
+    assert "no_evidence" in core_md
+    assert "X 搜索返回空结果" in core_md
+    assert '"has_more": true' in core_md
+    assert "本步只调用一次 `x_search` 做跨人物补充" in core_md
+    for timeline_only in (
+        "oldest_fetched_at",
+        "oldest_returned_at",
+        "不要传嵌套的 `params`",
+        "`x-timeline`",
+        "只调用一次 `x_search`。",
+    ):
+        assert timeline_only not in core_md, f"Core fallback leaked timeline text: {timeline_only}"

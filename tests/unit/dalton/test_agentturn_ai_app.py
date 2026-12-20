@@ -136,8 +136,12 @@ def test_frontmatter_registry_and_profile() -> None:
     description = meta["description"].strip()
     assert description == read_skill_description(SKILL_NAME)
     assert len(description) <= 120
+    from tests.unit.dalton._skill_inventory import disk_skill_specs
+
+    expected_specs = disk_skill_specs()
+    assert expected_specs
     assert (SKILL_NAME, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
-    assert len(_DALTON_SKILL_SPECS) == 61
+    assert list(_DALTON_SKILL_SPECS) == expected_specs
     assert PROFILE in REPORT_PROFILES
     assert "gpt-6.2-sol-oauth" not in text
     assert "gpt-6.2-astra-oauth" not in text
