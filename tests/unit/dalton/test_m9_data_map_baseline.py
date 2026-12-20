@@ -578,9 +578,8 @@ def _capture_health_scenario(
 
     async def _spy_execute_probes(*args: Any, **kwargs: Any) -> Any:
         res_tuple = await _ORIG_EXECUTE_PROBES(*args, **kwargs)
-        _probe_results, catalog_routes, handoff_routes = res_tuple
+        _probe_results, catalog_routes = res_tuple
         captured_meta["catalog_routes"] = catalog_routes
-        captured_meta["handoff_routes"] = sorted(handoff_routes)
         return res_tuple
 
     monkeypatch.setattr(
@@ -656,7 +655,6 @@ def _capture_health_scenario(
         "available_count": summary["available_count"],
         "catalog_routes": captured_meta.get("catalog_routes"),
         "checked_count": summary["checked_count"],
-        "handoff_routes": captured_meta.get("handoff_routes"),
         "outbound_macro_calls": macro_calls,
         "outbound_research_host_calls": rh_calls,
         "outbound_sec_call_count": len(sec_calls),

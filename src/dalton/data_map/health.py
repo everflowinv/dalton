@@ -686,7 +686,7 @@ async def _execute_probes(
     probe_sec_filings: Callable[..., Any] | None,
     probe_conv: Callable[..., Any],
     research_host_caller: Callable[..., Any] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None, set[str]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
     from src.dalton.capabilities import (
         CapabilityId,
         effective_capabilities,
@@ -710,7 +710,6 @@ async def _execute_probes(
 
     # 1. Discover enabled entries from `PluginIndex` in a single pass.
     catalog_routes: list[dict[str, Any]] | None = None
-    handoff_routes: set[str] = set()
     enabled_all_subsources: list[str] = []
     entries_to_schedule: list[tuple[Any, Any]] = []
 
@@ -952,7 +951,7 @@ async def _execute_probes(
         probe_results.append(
             _aggregate_all_route_row(probe_results, all_subsource_ids=tuple(enabled_all_subsources))
         )
-    return probe_results, catalog_routes, handoff_routes
+    return probe_results, catalog_routes
 
 
 def _aggregate_all_route_row(
@@ -1091,7 +1090,7 @@ async def run_all_health_checks(
         probe_market = market_quote_prober or default_market_quote_probe
         probe_conv = conversation_prober or (lambda: default_conversation_probe(conn=conn))
 
-        probe_results, catalog_routes, handoff_routes = await _execute_probes(
+        probe_results, catalog_routes = await _execute_probes(
             clamped_timeout=clamped_timeout,
             clamped_concurrency=clamped_concurrency,
             probe_web=probe_web,
@@ -1140,7 +1139,6 @@ async def run_all_health_checks(
             refreshed_map = await refresh_daily_data_map(
                 cache_date=target_date,
                 catalog_routes=catalog_routes,
-                handoff_routes=handoff_routes,
                 conn=conn,
             )
 
@@ -1204,14 +1202,14 @@ async def _has_recent_health_check_within_24h(*, conn: Any = None) -> bool:
 
 async def _load_saved_route_metadata(
     *, conn: Any = None
-) -> tuple[list[dict[str, Any]] | None, set[str] | None]:
-    """Load persisted ``catalog_routes`` / ``handoff_routes`` for startup cache backfill."""
+) -> list[dict[str, Any]] | None:
+    """Load persisted ``catalog_routes`` for startup cache backfill."""
     try:
         return await db_data_map.get_latest_cached_route_metadata(conn=conn)
     except asyncio.CancelledError:
         raise
     except Exception:
-        return None, None
+        return None
 
 
 async def _is_data_health_paused_by_user(*, conn: Any = None) -> bool:
@@ -1306,11 +1304,10 @@ async def run_startup_health_check_once(
             # probing external data sources.
             try:
                 if not await _has_today_scoped_cache() and await _has_recent_source_health_within_24h():
-                    saved_catalog, saved_handoff = await _load_saved_route_metadata()
+                    saved_catalog = await _load_saved_route_metadata()
                     refreshed = await refresh_daily_data_map(
                         cache_date=today_cache_date(),
                         catalog_routes=saved_catalog,
-                        handoff_routes=saved_handoff,
                     )
                     logger.info(
                         "[DaltonDataMap] Backfilled today's scoped data map cache from existing health rows while paused"
@@ -1386,11 +1383,10 @@ async def run_startup_health_check_once(
             )
             has_recent_health = False
         if has_recent_health:
-            saved_catalog, saved_handoff = await _load_saved_route_metadata()
+            saved_catalog = await _load_saved_route_metadata()
             refreshed = await refresh_daily_data_map(
                 cache_date=today_cache_date(),
                 catalog_routes=saved_catalog,
-                handoff_routes=saved_handoff,
             )
             logger.info(
                 "[DaltonDataMap] Backfilled today's scoped data map cache from existing health rows without re-probing"

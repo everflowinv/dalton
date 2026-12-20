@@ -25,7 +25,7 @@
 | 2 | `src/dalton/data_map/sources.yaml:26-59, 88-105, 121-155` | 15 条商业路由元数据：`alphaengine`、`guidepoint`、`transcript`、`sales-notes`、`tmtb`、`funda-ai`、`estimates`、`cn-hk`、`market-regime`、`bbg`、`xueqiu`、`employee`、`last30days`、`x-timeline`、`tmeet` | 已在 `scripts/dalton/research_runtime/extra_plugins/dalton-*/plugin.json` 的 `extensions["ai.dalton"].data_map` 声明；核心改由 `PluginIndex` 读取，从 `sources.yaml` 删除 |
 | 3 | `src/dalton/data_map/sources.yaml:192-206` | `unavailable_sources` 中 `alt_data` 的 `note_sources` 硬编码 `alphaengine`、`funda-ai`、`guidepoint` | 在 `dalton-alphaengine`、`dalton-funda-ai`、`dalton-guidepoint` 的 `data_map` 条目声明 `"alt_data_secondary": true`；`builder.py` 动态收集当前已启用且未被 `excluded_sources` 排除的条目 `id` 填入 `note_template` |
 | 4 | `src/dalton/data_map/health.py:91-98, 276-282, 1148-1153` | `WINDOWED_PROBE_ROUTE_IDS` 硬编码 `alphaengine`、`guidepoint`、`transcript`、`sales-notes`（初始窗口无日期时扩窗至 365 天重试） | 在这 4 条路由的 `data_map.probe` 声明 `"expand_when_undated": true`；与 `window_days`（初始时间窗）解耦，沿用核心常量 `PROBE_WINDOW_DAYS_EXPANDED = 365` |
-| 5 | `src/dalton/data_map/health.py:284-322, 344-374, 987-1002` | `build_route_probe_spec` 按路由名硬编码商业路由探测参数及 `last30days` 跳过探测原因 | 已在对应外挂 `plugin.json` 的 `data_map.probe`（`operation`、`args`、`window_days`、`unprobed_reason`）完整声明；`health.py` 直接读取 `dm.probe` |
+| 5 | `src/dalton/data_map/health.py`（已删） | `build_route_probe_spec` 曾按路由名硬编码商业路由探测参数及 `last30days` 跳过探测原因 | 已迁至对应外挂 `plugin.json` 的 `data_map.probe`（`operation`、`args`、`window_days`、`unprobed_reason`）；`health.py` 直接读取 `dm.probe`，旧函数及重导出已在第 5 步删除 |
 | 6 | `src/dalton/data_map/health.py:1072-1120` | `_execute_probes` 按 `r_id in ("xueqiu", "employee", "x-timeline")` 硬编码三条社区路由的空结果判定 | 在 `dalton-community/plugin.json` 的 `xueqiu`、`employee`、`x-timeline` 三条 `probe` 声明 `"require_non_empty": true`，由 `health.py` 统一校验真实数据载荷非空（详见 §2.3 与 §4.2） |
 | 7 | `src/dalton/data_map/health.py:1121-1138, 1175-1188` | `_execute_probes` 按 `r_id == "bbg"` 读取 `as_of`、检查失效 `status` 并透传 `stale` / `stale_days` / `warnings` | `scripts/dalton/research_runtime/host_connectors/bbg.py:271` `_list_series_sync` 在保留 `as_of` 的同时输出标准 `"latest_date": snap["as_of"]`；`health.py` 对所有路由通用识别失效 `status` 枚举与 `stale` / `stale_days` / `warnings` 字段，删除 `r_id == "bbg"` 分支 |
 | 8 | `src/dalton/provenance/declared_sources.py:13-31` | `_ALLOWED_SERVERS` 硬编码 11 个商业连接器名（`dalton_alphaengine`、`dalton_guidepoint`、`dalton_sales_notes`、`dalton_tmtb`、`dalton_funda_ai`、`dalton_bbg`、`dalton_office`、`dalton_estimates`、`dalton_cnhk`、`dalton_market_regime`、`dalton_community`） | 已在各外挂 `plugin.json` 的 `trusted_provenance_servers` 声明；核心改调统一的 `enabled_trusted_provenance_servers()` |
@@ -135,7 +135,7 @@
      - `plugins/dalton_macro/plugin.json`（`fred`、`treasury`，无需改动）
      - `plugins/dalton_discord_history/plugin.json`（`discord-history`，补 `"listed": false`）
      - `plugins/dalton_research_all/plugin.json`（补 `data_map: [{"id": "all", "category": "research", "title": "跨库初筛", "order": 5, "probe": null}]`）
-   - `handoff_filtered_routes`（原 `agent-reach`、`web-news`、`guidepoint`、`alphaengine`）整段删除：`builder.py` 的 `merge_catalog_routes` 已有 `kind in ("agent_tool", "skill")` 通用过滤，且支持调用方显式传入 `handoff_routes` 参数覆盖。
+   - `handoff_filtered_routes`（原 `agent-reach`、`web-news`、`guidepoint`、`alphaengine`）整段删除：展示哪些来源由 `PluginIndex` 声明、来源启用状态和调用方传入的 `excluded_sources` 决定；第 6 步连同 `handoff_routes` 参数一并删除。
 
 2. **核心 `src/dalton/data_map/sources.yaml` 保留内容（约 50 行，零供应商名）**：
    - 仅保留核心平台自有的两段静态配置：
@@ -158,7 +158,7 @@
 
 1. **统一路由发现与顺序**：
    - `PluginIndex.all_data_map_entries()` 已按 `(dm.order, dm.id)` 排序（`all`=5、`alphaengine`=10、`guidepoint`=20、`transcript`=30、`company-wiki`=40、`sales-notes`=50、`tmtb`=60、`funda-ai`=70、`sec`=80、`estimates`=90、`cn-hk`=100、`fred`=110、`treasury`=120、`market-regime`=130、`bbg`=140、`xueqiu`=150、`employee`=160、`last30days`=170、`x-timeline`=180、`tmeet`=190、`discord-history`=210 [`listed=False`]、`wechat-mp`=1000）。
-   - `catalog_routes=None` 时：直接遍历 `PluginIndex.all_data_map_entries()`，过滤 `dm.listed is True`、Core 形态下 `dm.core_section2 is True`、`is_research_source_enabled(dm.id, capabilities=active_caps)`（`all` 则要求存在至少 1 个可见已启用的 `include_in_all` 子条目）、且未被 `excluded_sources` 与 `handoff_routes` 排除。
+   - `catalog_routes=None` 时：直接遍历 `PluginIndex.all_data_map_entries()`，过滤 `dm.listed is True`、Core 形态下 `dm.core_section2 is True`、`is_research_source_enabled(dm.id, capabilities=active_caps)`（`all` 则要求存在至少 1 个可见已启用的 `include_in_all` 子条目）、且未被 `excluded_sources` 排除。
    - `catalog_routes is not None` 时（传入缓存/动态目录列表）：对列表中的每个 `route_id` 查 `idx.get_data_map_entry(route_id)` 取元数据与服务名（未知动态路由仍保留 `"未写说明"` 兜底，但过滤 `kind in ("agent_tool", "skill")` 且未在 `PluginIndex` 声明 `data_map` 的项），再补齐 `catalog_routes` 未列出但当前已启用的非声明扩展插件（`not decl.capability_declared and dm.listed`，如 `wechat-mp` 或第三方自定义插件）。
    - `_is_route_excluded(route_id, excluded)` 改为查 `idx.get_data_map_entry(norm)`：命中时同时匹配 `norm in excluded` 与 `decl.research_connector.route_id.lower() in excluded`。
    - Section 2 每行末尾连接器标识直接取 `decl.research_connector.server_name`（无 `research_connector` 时取 `decl.mcp_server_names[0]`）。
@@ -190,7 +190,7 @@
 | 内置 `dalton_sec`（Section 2 `sec` 与 Section 1 `sec_filings`） | `sec` 来自 `PluginIndex`（`dm.probe.target == "dalton_sec"`）；`sec_filings` 来自 `health.py` 直接工具调度 | **单一探测实现、双 `source_id` 与原有指标桶**：`sec` 与 `sec_filings` 共用同一个可调用对象 `probe_sec_filings`（外部传入 `sec_filings_prober` 时两者均调用该注入对象，未传时默认 `default_sec_filings_probe`，不写任何检测测试替身的分支）；两者均把 `stdio_source="dalton_sec"` 直接传入 `_run_single_probe`，保持 `probes.dalton_sec` 计数口径不变 |
 | 平台其他直接工具与 36h 数据库巡检 | `web_search`、`x_search`、`market_quotes`、`conversation_search`、`data_tasks` | 保持 `health.py` 现有直接 Python 函数与注入参数调度（`web_search_prober`、`x_search_prober`、`market_quote_prober`、`conversation_prober`、`check_data_task_runs_health`），不在 `sources.yaml` 新增分发表 |
 
-同时，`health.py` 中导出的辅助函数 `resolve_route_probe_target`、`build_route_probe_spec`（由 `src/dalton/data_map/__init__.py:28` 与 `scripts/dalton/data_source_health.py:22` 重导出）及 `resolve_research_host_probe_call` 全部改为直接查询 `PluginIndex.get_data_map_entry(route_id)` 的十几行无分支纯函数，既彻底清除供应商名，又保持 CLI 与外部导入契约不断裂。
+`health.py` 直接读取 `PluginIndex` 中的 `dm.probe`；`resolve_route_probe_target` 改为查询 `PluginIndex.get_data_map_entry(route_id)` 的无分支纯函数。无生产调用方的 `build_route_probe_spec`（原 `src/dalton/data_map/__init__.py`、`scripts/dalton/data_source_health.py` 重导出）与 `resolve_research_host_probe_call` 已在第 5 步删除。
 
 ### 4.2 扩窗重试、通用响应校验与 `_aggregate_all_route_row`
 
@@ -244,7 +244,7 @@
    - 同时覆盖 `catalog_routes=None`、`catalog_routes=[]`、传入含 `discord-history` 与未知动态路由的 `catalog_routes=[...]`，以及通过 `get_or_build_data_map_markdown` 回放带内容的数据库缓存行（校验 `team_memory_enabled`、`x_search_enabled`、`excluded_sources` 二次过滤）。
 2. **体检外发请求与执行结果快照**：
    - 通过 `run_all_health_checks(persist=False, ...)` 真实驱动 `_execute_probes`，用 `create_autospec` 替身覆盖 6 类响应：**① 正常带日期响应**、**② 首次无日期触发 365 天扩窗重试并采纳新窗口日期**（同时验证 `cn-hk`/`fred`/`treasury` 无日期时不扩窗）、**③ 超时异常（不触发扩窗）**、**④ `ok=True` 但数据为空包**（验证 `xueqiu`/`employee`/`x-timeline` 带合成 `_sources` 的空包判为 `unavailable` + `error_type="空结果"`，而普通路由保持 `available`）、**⑤ BBG 陈旧包**（`status="ok", stale=True, stale_days=9, warnings=[...]` -> `status="available"` 且 `detail` 保留 `stale`/`stale_days`/`warnings`）、**⑥ BBG 失效包**（`status="source_missing"` -> `status="unavailable"`）；
-   - 将返回的 `results`（将非确定性的 `latency_ms > 0` 归一化为 `1`，`unprobed` 保持 `0`）按 `source_id` 排序，比对 `source_id`、`category`、`status`、`latest_date`、`error_type`、`detail`，并记录 `_execute_probes` 返回的 `catalog_routes` / `handoff_routes`；
+   - 将返回的 `results`（将非确定性的 `latency_ms > 0` 归一化为 `1`，`unprobed` 保持 `0`）按 `source_id` 排序，比对 `source_id`、`category`、`status`、`latest_date`、`error_type`、`detail`，并记录 `_execute_probes` 返回的 `catalog_routes`；
    - 同时断言 `DALTON_PUBLIC_STDIO_METRICS_FILE` 中 `probes.dalton_sec`（`sec` + `sec_filings` 共 2 次）与 `probes.dalton_macro`（`fred` + `treasury` 共 2 次）写入 `probes` 桶，且 `sources` 桶为 0。
 
 ### 5.3 获批的预期差异清单（4 处设计时确定 + 2 处实施时确认；其余全量逐字节零差异）
@@ -256,7 +256,7 @@
 2c. **紧缩预算的尾部截断位置随 #1 移动（Step 3 生效，实施时确认）**：只在测试用的 1200 / 900 预算下，`all` 说明变长使 Section 2 尾部截断多删一行（A1 的 `employee`、开启微信时 900 档的 `estimates`）。生产默认 1500 预算下路由集合不变。
 3. **体检差异 #3（Step 5 生效）**：B3（不挂外挂目录）下 `all` 聚合行的 `detail.missing_sources` 不再列出未挂载的 5 个商业子源。
 4. **体检差异 #4（Step 5 生效）**：Core 形态 `_execute_probes` 返回的 `catalog_routes` 由 `[]` 修正为 `None`。
-4a. **体检差异 #4a（Step 5 生效，实施时确认）**：删除 `sources.yaml` 的 `handoff_filtered_routes` 后，体检返回的 `handoff_routes` 由 5 项变为 `[]`。这 5 个路由 id 没有任何插件声明，原本的排除不起作用，地图渲染与 Everflow 快照逐字节不变。
+4a. **体检差异 #4a（Step 5–6 生效，实施时确认）**：删除 `sources.yaml` 的 `handoff_filtered_routes` 后，第 5 步 `handoff_routes` 变为 `[]`；第 6 步已删除 `handoff_routes` / `saved_handoff` / `handoff_filtered_routes` 整条路由链及基线快照中的该字段（旧缓存行 payload 残留键读取时忽略）。
 4b. **体检差异 #4b（Step 5 生效，实施时确认）**：Core 形态开启 `company-wiki` 时，体检按插件声明统一遍历后多出 `all` 聚合行（`checked_count` 4 → 5），与 Core 地图本来就渲染的 `all` 路由对应；关闭 `company-wiki` 时没有这一行。
 4c. **体检行为 #4c（Step 5 生效，实施时确认，基线夹具不覆盖）**：社区 `xueqiu`、`employee` 成功但零条记录（只有研究宿主附带的合成 `_sources`）时由 `available` 改判 `unavailable`（原因「空结果」），与 `x-timeline` 一致；日期提取允许 `YYYY-MM-DDTHH:MM:SSZ` 这类紧跟时间的日期（`employee` 的 Blind 时间戳因此能取到日期）；陈旧度与告警按 §2 透传到 `detail`（`market-regime`、`alphaengine`、`transcript`、`sales-notes`、`treasury` 等可能多出 `stale` / `warnings`，状态不变）。
 
@@ -392,7 +392,7 @@
 2. **指纹变化后的冷缓存窗口与启动回填**：
    - 本批向 `_plugin_data_map_fingerprint_items` 加入 `listed`、`alt_data_secondary` 并在 `dalton_research_all` 补入 `all` 条目后，`data_map_cache_fingerprint()`（`src/dalton/database/data_map.py:71-82`）会生成新指纹。
    - **回填完成前的冷缓存窗口**：后端进程刚重启、后台 `run_startup_health_check_once`（`src/dalton/data_map/health.py:1600-1715`）尚未写完新指纹缓存行前，并发到达的用户回合读 `get_cached_data_map` 未命中，自动降级为 `render_static_data_map_markdown`（所有来源临时显示 `未体检`，且对话归档行显示 `归档统计：未统计…`，无卡片数量与 Top10）。
-   - **存在 24 小时内健康行时的免重探回填**：`_has_recent_source_health_within_24h()`（`health.py:1497-1514, 1689`）只需 `dalton_data_source_health` 任一行 `checked_at` 在 24 小时内即触发回填分支。此时 `_load_saved_route_metadata()` 调用 `get_latest_cached_route_metadata()`（`database/data_map.py:359-429`）**按新指纹查询**，因新指纹尚无历史缓存行会返回 `(None, None)`；随后 `refresh_daily_data_map(catalog_routes=None, handoff_routes=None)` 直接从 `PluginIndex` 完整生成全部已启用路由并合并 `dalton_data_source_health` 现有健康状态与 `dalton_conversation_cards` 归档统计写入新缓存行，不触发外部探测。
+   - **存在 24 小时内健康行时的免重探回填**：`_has_recent_source_health_within_24h()`只需 `dalton_data_source_health` 任一行 `checked_at` 在 24 小时内即触发回填分支。此时 `_load_saved_route_metadata()` 调用 `get_latest_cached_route_metadata()`（`database/data_map.py:359-429`）**按新指纹查询**，最新一行缓存说了算：新指纹尚无缓存行（且旧表无可用目录）或最新行不带目录时返回 `None`；随后 `refresh_daily_data_map(catalog_routes=None)` 直接从 `PluginIndex` 完整生成全部已启用路由并合并 `dalton_data_source_health` 现有健康状态（对应能力开启时再合并 `dalton_conversation_cards` 归档统计）写入新缓存行，不触发外部探测。
    - **无 24 小时内健康行时的完整重探**：若部署前超过 24 小时未跑过体检（且 `dalton-data-health` 未被用户暂停），启动任务自动走 `run_all_health_checks(persist=True)` 完整探测并写库。
 3. **每日正式体检调用链与镜像/挂载一致性**：
    - 生产每日定时体检由后端容器内的 `dalton-data-health` 自动化经 `src/dalton/autonomy/preflight.py:1851-1888`（`kind == "data_health"` -> `run_all_health_checks(persist=persist)`）执行。

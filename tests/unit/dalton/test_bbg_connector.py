@@ -553,7 +553,7 @@ async def test_bbg_health_check_and_status_recording(
         rh_calls.append((conn_id, op_name))
         return {"ok": True, "status": "ok", "as_of": "2026-12-01", "stale": False, "warnings": []}
 
-    results_off, cat_off, _ = await data_map_health._execute_probes(
+    results_off, cat_off = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -577,7 +577,7 @@ async def test_bbg_health_check_and_status_recording(
             side_effect=AssertionError("Must not issue any outbound HTTP call when DALTON_RESEARCH_HOST_URL is unset"),
         )
         mp.setattr(httpx, "AsyncClient", http_spy)
-        results_unconf, _cat_unconf, _ = await data_map_health._execute_probes(
+        results_unconf, _cat_unconf = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -622,7 +622,7 @@ async def test_bbg_health_check_and_status_recording(
                 "warnings": [_w],
             }
 
-        res_bad, cat_bad, _ = await data_map_health._execute_probes(
+        res_bad, cat_bad = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -663,7 +663,7 @@ async def test_bbg_health_check_and_status_recording(
             "warnings": [stale_warning],
         }
 
-    res_stale, cat_stale, _ = await data_map_health._execute_probes(
+    res_stale, cat_stale = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -783,7 +783,7 @@ async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
             active_caps=frozenset({CapabilityId.BBG}),
         )
 
-    res_na, _cat_na, _ = await data_map_health._execute_probes(
+    res_na, _cat_na = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,

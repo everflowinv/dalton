@@ -558,11 +558,16 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
             assert wx_prov[0].detail == "news"
 
             # 9. Data map rendering includes 公众号文章库 & all route mentions it
+            from src.dalton.plugin_loader import load_plugin_index
+
+            wx_entry = load_plugin_index().get_data_map_entry("wechat-mp")
+            assert wx_entry is not None
+            wx_title = wx_entry[1].title
             caps = effective_capabilities()
             routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=caps)
             all_row = next(r for r in routes if r["id"] == "all")
-            assert "+wechat-mp" in all_row["rules"]
-            assert "公众号文章库联搜" in all_row["description"]
+            assert f"+{wx_title}" in all_row["rules"]
+            assert f"{wx_title}联搜" in all_row["description"]
 
             md = data_map_builder.render_data_map_markdown(
                 catalog_routes=None,
