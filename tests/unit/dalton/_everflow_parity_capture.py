@@ -147,7 +147,9 @@ class _FixedDatetime(datetime):
 
 def _offline_token_estimate(markdown: str) -> int:
     """Deterministic offline token estimate matching ``builder.py:62`` fallback."""
-    return max(1, len(markdown) // 2)
+    from tests.unit.dalton.unit_fixtures import offline_data_map_token_estimate
+
+    return offline_data_map_token_estimate(markdown)
 
 
 def _has_dot_part(rel_path: Path) -> bool:

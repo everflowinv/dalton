@@ -28,6 +28,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="Regenerate Everflow profile parity snapshot baselines under tests/unit/dalton/snapshots/everflow/.",
     )
+    parser.addoption(
+        "--update-m9-data-map-baseline",
+        action="store_true",
+        default=False,
+        help="Regenerate M9 data-map and health-check baseline snapshots under tests/unit/dalton/snapshots/.",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
