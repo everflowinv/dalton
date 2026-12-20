@@ -167,6 +167,10 @@ function resolveCliModeOverride(
   return undefined;
 }
 
+function resolveCliListenAllInterfaces(argv: readonly string[]): boolean {
+  return argv.includes("--listen-all-interfaces");
+}
+
 export interface PrepareGatewayRuntimeOptions {
   env?: NodeJS.ProcessEnv;
   argv?: readonly string[];
@@ -205,11 +209,12 @@ export async function prepareGatewayRuntime(
     options.logger ?? createSubsystemLogger("dalton-channel-gateway/startup");
 
   const cliMode = resolveCliModeOverride(argv);
+  const listenAllInterfaces = resolveCliListenAllInterfaces(argv);
   const effectiveEnv = cliMode
     ? { ...env, DALTON_GATEWAY_MODE: cliMode }
     : env;
 
-  let config = loadConfig(effectiveEnv);
+  let config = loadConfig(effectiveEnv, undefined, { listenAllInterfaces });
   if (!config.serviceToken || config.serviceToken.length < 32) {
     throw new Error(
       "INTERNAL_SERVICE_TOKEN must be set and at least 32 characters long.",

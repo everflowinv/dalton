@@ -484,9 +484,9 @@ export function createGatewayApp(options: {
   onBackendRecoveredExit?: () => void;
 }): GatewayApp {
   const { config, backend, adapters } = options;
-  if (config.host !== "127.0.0.1") {
+  if (config.host !== "127.0.0.1" && config.host !== "0.0.0.0") {
     throw new Error(
-      `Gateway server must bind only to 127.0.0.1 (got "${config.host}")`,
+      `Gateway server must bind only to 127.0.0.1 or 0.0.0.0 (got "${config.host}")`,
     );
   }
 
@@ -1539,7 +1539,7 @@ export function createGatewayApp(options: {
       }
       await new Promise<void>((resolveListen, rejectListen) => {
         server.once("error", rejectListen);
-        server.listen(config.port, "127.0.0.1", () => {
+        server.listen(config.port, config.host, () => {
           server.removeListener("error", rejectListen);
           resolveListen();
         });
