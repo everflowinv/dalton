@@ -107,3 +107,46 @@ def test_sources_yaml_content_changes_the_digest() -> None:
             yaml_path.write_bytes(original)
     finally:
         release._source_digest.cache_clear()
+
+
+def test_extra_plugin_manifests_change_the_digest(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """Extra plugin ``plugin.json`` / ``mcp.json`` (and optional ``agents/*.md``)
+    ride ``source_digest()`` via ``dalton_prompt_release_sources``."""
+    extra_root = tmp_path / "extra_plugins"
+    bundle_dir = extra_root / "sample-extra"
+    agents_dir = bundle_dir / "agents"
+    agents_dir.mkdir(parents=True)
+    plugin_json = bundle_dir / "plugin.json"
+    mcp_json = bundle_dir / "mcp.json"
+    agent_md = agents_dir / "helper.md"
+
+    plugin_json.write_text('{"name":"sample-extra","version":"0.1.0"}\n', encoding="utf-8")
+    mcp_json.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+    agent_md.write_text("---\ndescription: v1\n---\n", encoding="utf-8")
+
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+    release._source_digest.cache_clear()
+    try:
+        sources = {p.resolve() for p in release._sources()}
+        assert {plugin_json.resolve(), mcp_json.resolve(), agent_md.resolve()} <= sources
+
+        base = release.source_digest()
+
+        plugin_json.write_text('{"name":"sample-extra","version":"0.1.1"}\n', encoding="utf-8")
+        release._source_digest.cache_clear()
+        after_plugin = release.source_digest()
+        assert after_plugin != base
+
+        mcp_json.write_text('{"mcpServers":{"s":{}}}\n', encoding="utf-8")
+        release._source_digest.cache_clear()
+        after_mcp = release.source_digest()
+        assert after_mcp != after_plugin
+
+        agent_md.write_text("---\ndescription: v2\n---\n", encoding="utf-8")
+        release._source_digest.cache_clear()
+        assert release.source_digest() != after_mcp
+    finally:
+        release._source_digest.cache_clear()

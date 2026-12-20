@@ -3,7 +3,7 @@
 Verifies:
 1. Built-in & commercial declarations parse cleanly and remain in parity with
    ``sources.yaml``, ``builder._ROUTE_ID_TO_SOURCE_ID``, ``health.py`` probe specs,
-   and ``declared_sources._ALLOWED_SERVERS``.
+   and ``capabilities.enabled_trusted_provenance_servers``.
 2. Batch 2 M8 cutover contracts:
    - Unmounted ``DALTON_EXTRA_PLUGINS_DIR`` causes ``is_research_source_enabled(<commercial>)``
      to return ``False`` (intentional behavior change).
@@ -34,8 +34,8 @@ from src.dalton.capabilities import (
     capabilities_fingerprint,
     enabled_extra_plugin_dalton_specs,
     enabled_image_source_ids,
+    enabled_trusted_provenance_servers,
     extra_data_map_specs,
-    extra_trusted_provenance_servers,
     is_bundle_enabled,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
@@ -59,7 +59,6 @@ from src.dalton.plugin_loader import (
     load_plugin_index,
 )
 from src.dalton.profile import DeploymentProfile
-from src.dalton.provenance.declared_sources import _ALLOWED_SERVERS
 from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime
 from src.dalton.research_source_access import collect_local_source_catalog
 
@@ -200,11 +199,14 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
 
 
 @_SKIP_NO_EXTRA
-def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
+def test_parity_with_sources_yaml_provenance_and_health_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     idx = _load_full_index()
     assert [d.plugin_name for d in idx.declarations if not d.is_valid] == []
 
-    # Trusted provenance servers across capability-declared bundles == _ALLOWED_SERVERS - {"researchdata"}
+    # Trusted provenance servers across capability-declared bundles == enabled_trusted_provenance_servers()
+    # (excluding supplemental non-capability-declared bundles like dalton-wechat-mp)
     derived_trusted = frozenset(
         srv
         for decl in idx.valid_declarations(dalton_only=True)
@@ -212,7 +214,15 @@ def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
         for srv in decl.trusted_provenance_servers
     )
     assert len(derived_trusted) == 16
-    assert derived_trusted == (_ALLOWED_SERVERS - {"researchdata"})
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    monkeypatch.setenv("DALTON_DISCORD_HISTORY_MCP_URL", "http://127.0.0.1:8952/mcp")
+    monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
+    monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "false")
+    clear_plugin_index_cache()
+    assert enabled_trusted_provenance_servers() == derived_trusted
 
     # All 11 commercial research_host connectors carry thin connector.py entrypoints
     commercial_decls = [
@@ -363,7 +373,9 @@ def test_batch2_cutover_core_everflow_and_research_host_binding(
 
     assert enabled_extra_plugin_dalton_specs() == ()
     assert extra_data_map_specs() == ()
-    assert extra_trusted_provenance_servers() == frozenset()
+    core_trusted = enabled_trusted_provenance_servers()
+    assert "dalton_alphaengine" not in core_trusted
+    assert "dalton_wechat_mp" not in core_trusted
     assert enabled_mcp_gateway_readable_prefixes() == frozenset()
 
     core_bundle_names = {b.package or b.name for b in bundles_on_disk()}
@@ -395,8 +407,9 @@ def test_batch2_cutover_core_everflow_and_research_host_binding(
 
     # Trusted provenance & image sources derived from PluginIndex
     assert "dalton_alphaengine" in load_plugin_index().trusted_provenance_servers()
-    assert "dalton_alphaengine" in extra_trusted_provenance_servers()
-    assert "dalton_wechat_mp" in extra_trusted_provenance_servers()
+    ef_trusted = enabled_trusted_provenance_servers()
+    assert "dalton_alphaengine" in ef_trusted
+    assert "dalton_wechat_mp" in ef_trusted
     assert enabled_image_source_ids() == frozenset(
         {"company-wiki", "sales-notes", "tmtb", "funda-ai", "wechat-mp"}
     )

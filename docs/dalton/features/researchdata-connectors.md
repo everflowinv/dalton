@@ -73,7 +73,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 
 1. **条目与扁平分页字段**：常规研究与金融连接器在顶层或 `data.structuredContent` 下返回 `results`（`guidepoint` 保持 `data.structuredContent.data`；`transcript` 保持 `data.transcripts` + `data.coverage`），并在同一字典层级返回扁平分页键 `cursor`、`has_more`、`total_upstream`、`returned`。
 2. **联邦检索部分失败状态契约**：顶层 `status` 取值为 `"ok"` | `"partial"` | `"empty"` | `"error"`。当任一已启用子来源超时（超过 20 秒 `fanout_grace_s`）、触发熔断或产生分块告警，同时其余已启用子来源正常返回时，顶层保持 `"ok": true`、`"status": "partial"`，并在 `"source_status"` 中按来源记录 `{"ok": false, "status": "timeout"|"error", "reason": "...", "count": 0}`，同时保留 `"alphaengine"`、`"guidepoint"` 顶层摘要块。
-3. **溯源字段契约**：连接器统一写入非空的顶层 `"_sources": [...]`（省略空的 `_declared_sources` 键），所有连接器服务名均登记在 `src/dalton/provenance/declared_sources.py` 的 `_ALLOWED_SERVERS` 中。
+3. **溯源字段契约**：连接器统一写入非空的顶层 `"_sources": [...]`（省略空的 `_declared_sources` 键），每个连接器在自己的 `plugin.json` 里用 `trusted_provenance_servers` 声明服务名；插件启用时，`src/dalton/capabilities.py` 的 `enabled_trusted_provenance_servers()` 把它算作可信来源。
 
 #### （2）核心连接器关键签名与逐操作规范
 

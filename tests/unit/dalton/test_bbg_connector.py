@@ -27,6 +27,7 @@ from src.dalton.capabilities import (
 )
 from src.dalton.data_map import builder as data_map_builder
 from src.dalton.data_map import health as data_map_health
+from src.dalton.plugin_loader import clear_plugin_index_cache
 from src.dalton.provenance.declared_sources import expand_declared_sources
 from src.dalton.research_host.app import ResearchHostConfig, create_app
 from src.dalton.settings import get_dalton_config
@@ -137,6 +138,7 @@ def _parse_mcp_payload(resp: Any) -> dict[str, Any]:
 
 def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     csv_path = tmp_path / "temp" / "bbg_data_latest.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +238,12 @@ def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     ]
     assert "points" not in csv_payload["series"][0]
 
-    # 5. Provenance declared_sources whitelists `dalton_bbg`
+    # 5. Provenance declared_sources whitelists `dalton_bbg` when extra plugins and research host are active
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    clear_plugin_index_cache()
     expanded = expand_declared_sources(
         "dalton_bbg",
         "get_series",

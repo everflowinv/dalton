@@ -65,7 +65,7 @@ from harness.agent.provenance.trace import (
     sources_from_relay,
     sources_from_trace,
 )
-from src.dalton.provenance.declared_sources import expand_declared_sources  # DALTON-HOOK(provenance-declared)
+from src.dalton.provenance.declared_sources import expand_declared_sources, expand_declared_sources_for_trace_batch, expand_declared_sources_for_trace_entry  # DALTON-HOOK(provenance-declared)
 from src.dalton.public_stdio_metrics import (  # DALTON-HOOK(public-stdio-metrics): record real dalton_sec/dalton_macro tool outcomes
     record_public_stdio_direct_call,
     record_public_stdio_trace_outcomes,
@@ -517,23 +517,7 @@ class ProvenanceMiddleware(AgentMiddleware):
                 trace.call_id,
                 record_seed=command_id,
             )
-            # DALTON-HOOK(provenance-declared): a whitelisted server's result
-            # body names the sources it stands for, on a reported command's
-            # trace exactly as on a live call's result.
-            declared: list[ProvenanceSource] = []
-            for source in sources:
-                server = (source.provider or "").removeprefix("mcp:")
-                _, _, tool = source.identifier.partition(":")
-                if server and tool:
-                    declared.extend(
-                        expand_declared_sources(
-                            server,
-                            tool,
-                            source.result_body,
-                            source.tool_call_id,
-                            timestamp=source.timestamp,
-                        )
-                    )
+            declared = expand_declared_sources_for_trace_batch(sources)  # DALTON-HOOK(provenance-declared)
             await self._emit([*sources, *declared], command_id)
 
     async def _with_relayed(
@@ -922,17 +906,6 @@ class ProvenanceMiddleware(AgentMiddleware):
         """
         artifact = getattr(result, "artifact", None)
         trace = artifact.get("mcp_trace") if isinstance(artifact, dict) else []
-        # DALTON-HOOK(provenance-declared): a whitelisted server's result body
-        # names the sources it stands for; expand them beside the call's own.
         for source in sources_from_trace(trace, request.tool_call.get("id")):
             yield source
-            server = (source.provider or "").removeprefix("mcp:")
-            _, _, tool = source.identifier.partition(":")
-            if server and tool:
-                yield from expand_declared_sources(
-                    server,
-                    tool,
-                    source.result_body,
-                    source.tool_call_id,
-                    timestamp=source.timestamp,
-                )
+            yield from expand_declared_sources_for_trace_entry(source)  # DALTON-HOOK(provenance-declared)
